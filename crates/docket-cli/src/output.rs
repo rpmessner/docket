@@ -1,7 +1,7 @@
 //! All terminal output is written through locked handles with propagated errors.
 use std::io::{self, Write};
 
-use docket_core::{Ticket, Tree};
+use docket_core::{Repository, Ticket, TicketType, Tree};
 use serde::Serialize;
 
 pub(crate) fn version() -> io::Result<()> {
@@ -17,9 +17,12 @@ pub(crate) fn path(path: &std::path::Path, use_json: bool) -> io::Result<()> {
     }
     writeln!(io::stdout().lock(), "{}", path.display())
 }
-pub(crate) fn check(report: &docket_core::check::Report, use_json: bool) -> io::Result<()> {
+pub(crate) fn check(
+    report: &docket_core::check::Report,
+    use_json: bool,
+) -> Result<(), crate::CliError> {
     if use_json {
-        return json(report);
+        return json(report).map_err(crate::CliError::Stdout);
     }
     let mut err = io::stderr().lock();
     for warning in &report.warnings {
@@ -32,7 +35,7 @@ pub(crate) fn check(report: &docket_core::check::Report, use_json: bool) -> io::
         }
     }
     if report.valid {
-        writeln!(io::stdout().lock(), "tickets valid")?;
+        writeln!(io::stdout().lock(), "tickets valid").map_err(crate::CliError::Stdout)?;
     }
     Ok(())
 }
@@ -74,11 +77,56 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
     }
     writeln!(out, "\n{}", ticket.body)
 }
-pub(crate) fn tickets(tickets: &[&Ticket], use_json: bool) -> io::Result<()> {
+pub(crate) fn tickets(
+    repo: &Repository,
+    status: Option<&str>,
+    kind: Option<&str>,
+    ready: bool,
+    use_json: bool,
+) -> io::Result<()> {
+    let tickets = if ready {
+        repo.ready(status, kind)
+    } else {
+        repo.list(status, kind)
+    };
     if use_json {
         return json(&tickets);
     }
     let mut out = io::stdout().lock();
+    if tickets.is_empty() {
+        let filters = [
+            status.map(|s| format!("status={s}")),
+            kind.map(|k| format!("type={k}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+        if ready {
+            // Count by type, independent of the status filter. An open epic is
+            // a container, not blocked work. Reuse the core eligibility rule.
+            let open = repo
+                .list(Some("open"), kind)
+                .into_iter()
+                .filter(|t| t.ticket_type != TicketType::Epic)
+                .count();
+            let blocked = open.saturating_sub(repo.ready(None, kind).len());
+            let active = repo.list(Some("in_progress"), kind).len();
+            let scope = if filters.is_empty() {
+                String::new()
+            } else {
+                format!(" matching {filters}")
+            };
+            return writeln!(
+                out,
+                "Nothing ready{scope}: {blocked} blocked, {active} in progress."
+            );
+        }
+        if filters.is_empty() {
+            return writeln!(out, "No tickets.");
+        }
+        return writeln!(out, "No tickets match {filters}.");
+    }
     for ticket in tickets {
         summary(&mut out, ticket, "")?;
     }
@@ -102,6 +150,9 @@ pub(crate) fn trees(trees: &[Tree<'_>], use_json: bool) -> io::Result<()> {
         return json(&trees);
     }
     let mut out = io::stdout().lock();
+    if trees.is_empty() {
+        return writeln!(out, "No root tickets.");
+    }
     for tree in trees {
         branch(&mut out, tree, "")?;
     }

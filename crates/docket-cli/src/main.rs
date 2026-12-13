@@ -1,28 +1,33 @@
+mod args;
+mod catalog;
 mod check;
 mod doc;
 mod graph;
+mod help;
 mod output;
 mod question;
 mod ui;
 mod write;
 
+use args::{Args, Request};
+use catalog::Job;
+use docket_core::{Repository, RepositoryError};
 use std::{
     env, fmt,
-    io::{self, IsTerminal},
+    io::{self, Write},
     process::ExitCode,
 };
-
-use docket_core::{Repository, RepositoryError};
 
 #[derive(Debug)]
 enum CliError {
     Io(io::Error),
+    Stdout(io::Error),
     Repository(RepositoryError),
 }
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(error) => error.fmt(f),
+            Self::Io(error) | Self::Stdout(error) => error.fmt(f),
             Self::Repository(error) => error.fmt(f),
         }
     }
@@ -37,154 +42,90 @@ impl From<RepositoryError> for CliError {
         Self::Repository(error)
     }
 }
-
-#[derive(Debug)]
-struct Arguments {
-    verb: String,
-    id: Option<String>,
-    status: Option<String>,
-    ticket_type: Option<String>,
-    json: bool,
-    write_args: Option<Vec<String>>,
-    doc: Vec<String>,
-}
-
-fn arguments() -> Result<Arguments, io::Error> {
-    let mut args = env::args_os()
-        .skip(1)
-        .map(|arg| {
-            arg.into_string()
-                .map_err(|_argument| usage("arguments must be valid UTF-8"))
-        })
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter();
-    let mut result = Arguments {
-        verb: String::new(),
-        doc: Vec::new(),
-        id: None,
-        status: None,
-        ticket_type: None,
-        json: false,
-        write_args: None,
-    };
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--json" => result.json = true,
-            _ if matches!(result.verb.as_str(), "doc" | "question") => result.doc.push(arg),
-            value if value.starts_with("--status=") => {
-                result.status = value.strip_prefix("--status=").map(str::to_owned);
-            }
-            value if value.starts_with("--type=") => {
-                result.ticket_type = value.strip_prefix("--type=").map(str::to_owned);
-            }
-            "--status" | "--type" => {
-                let value = args.next().ok_or_else(|| usage("filter needs a value"))?;
-                if arg == "--status" {
-                    result.status = Some(value);
-                } else {
-                    result.ticket_type = Some(value);
-                }
-            }
-            _ if result.verb.is_empty() && write::VERBS.contains(&arg.as_str()) => {
-                if result.status.is_some() || result.ticket_type.is_some() {
-                    return Err(usage("write options follow the verb"));
-                }
-                result.verb = arg;
-                result.json = result.json || !io::stdout().is_terminal();
-                result.write_args = Some(args.collect());
-                return Ok(result);
-            }
-            _ if result.verb.is_empty() => result.verb = arg,
-            _ if !arg.starts_with('-') && result.id.is_none() => result.id = Some(arg),
-            _ => return Err(usage("unexpected argument")),
-        }
-    }
-    match result.verb.as_str() {
-        "show" if result.id.is_some() => {}
-        "tree" | "doc" | "graph" | "question" => {}
-        "check" | "ls" | "ready" | "ui" | "--version" if result.id.is_none() => {}
-        _ => {
-            return Err(usage(
-                "expected show <id>, ls, ready, tree [id], graph [epic], check, doc path, question, new, update, note, close, reopen, dep, stage, ui or --version",
-            ));
-        }
-    }
-    if !["ls", "ready"].contains(&result.verb.as_str())
-        && (result.status.is_some() || result.ticket_type.is_some())
-    {
-        return Err(usage("filters are supported by ls and ready only"));
-    }
-    // `doc path` is used in $(...) like Foreman's: only explicit --json wraps the path.
-    if !matches!(result.verb.as_str(), "doc" | "ui") && !io::stdout().is_terminal() {
-        result.json = true;
-    }
-    Ok(result)
-}
 fn usage(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
 fn run() -> Result<ExitCode, CliError> {
-    let args = arguments()?;
-    if args.verb == "check" {
-        return check::run(args.json);
+    let input = env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|_arg| help::error(None, &"arguments must be valid UTF-8"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    match args::parse(&input)? {
+        Request::Help(None) => help::root(),
+        Request::Help(Some(cmd)) => help::page(cmd, &mut io::stdout().lock()),
+        Request::Skill => io::stdout().lock().write_all(include_bytes!("skill.txt")),
+        Request::Version => output::version(),
+        Request::Run(args) => {
+            let cmd = args.cmd;
+            return dispatch(args).map_err(|e| match e {
+                CliError::Stdout(_) => e,
+                CliError::Io(_) | CliError::Repository(_) => help::error(Some(cmd), &e).into(),
+            });
+        }
     }
-    if args.verb == "question" {
-        return question::run(&args.doc, args.json);
-    }
-    dispatch(args)?;
+    .map_err(CliError::Stdout)?;
     Ok(ExitCode::SUCCESS)
 }
-fn dispatch(args: Arguments) -> Result<(), CliError> {
-    if args.verb == "ui" {
-        return ui::run(args.json);
+fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
+    let json = args.json;
+    match args.cmd.job {
+        Job::Questions => {
+            let words: Vec<_> = args.words.into_iter().map(str::to_owned).collect();
+            return question::run(args.cmd.path, &words, json);
+        }
+        Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
+        Job::Window => ui::run(json)?,
+        Job::Write => write::run(&Repository::discover(&env::current_dir()?)?, args)?,
+        Job::Read if args.cmd.path == "check" => return check::run(json),
+        Job::Read => read(&args)?,
     }
-    if args.verb == "--version" {
-        return Ok(output::version()?);
-    }
-    if args.verb == "doc" {
-        return doc::run(&args.doc, args.json);
-    }
+    Ok(ExitCode::SUCCESS)
+}
+fn read(args: &Args<'_>) -> Result<(), CliError> {
     let root = Repository::discover(&env::current_dir()?)?;
-    if let Some(tail) = args.write_args {
-        return write::run(&root, &args.verb, &tail, args.json);
-    }
     let repository = Repository::load(&root)?;
-    match args.verb.as_str() {
+    let id = args.words.first().copied();
+    let status = args.options.get("--status").copied();
+    let ticket_type = args.options.get("--type").copied();
+    match args.cmd.path {
         "show" => {
-            let ticket = args
-                .id
-                .as_deref()
+            let ticket = id
                 .and_then(|id| repository.get(id))
                 .ok_or_else(|| usage("ticket not found"))?;
-            output::ticket(ticket, args.json)?;
+            output::ticket(ticket, args.json)
         }
-        "ls" => output::tickets(
-            &repository.list(args.status.as_deref(), args.ticket_type.as_deref()),
+        "ls" | "ready" => output::tickets(
+            &repository,
+            status,
+            ticket_type,
+            args.cmd.path == "ready",
             args.json,
-        )?,
-        "ready" => output::tickets(
-            &repository.ready(args.status.as_deref(), args.ticket_type.as_deref()),
-            args.json,
-        )?,
-        "graph" => graph::run(&repository, args.id.as_deref(), args.json)?,
+        ),
+        "graph" => return graph::run(&repository, id, args.json),
         "tree" => {
-            if let Some(id) = args.id {
+            if let Some(id) = id {
                 let tree = repository
-                    .tree(&id)
+                    .tree(id)
                     .ok_or_else(|| usage("ticket not found"))?;
-                output::tree(&tree, args.json)?;
+                output::tree(&tree, args.json)
             } else {
-                output::trees(&repository.roots(), args.json)?;
+                output::trees(&repository.roots(), args.json)
             }
         }
         _ => return Err(usage("unknown command").into()),
     }
-    Ok(())
+    .map_err(CliError::Stdout)
 }
 fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
+        Err(CliError::Stdout(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             match output::error(&error) {
                 Ok(()) => {}

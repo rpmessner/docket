@@ -2,7 +2,7 @@
 id: docket-dnc.7
 title: "Window: shell and Dashboard"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.5"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #19: window shell and Dashboard; captured live on the real config; gate passes; Ryan's first look led to the board decision (docket-dnc.18)"
 ---
 
 ## What to build
