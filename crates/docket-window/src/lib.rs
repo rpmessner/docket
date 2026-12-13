@@ -92,7 +92,8 @@ struct Shell {
     builds: Option<Vec<String>>,
     limits: builds::State,
     limit_error: Option<(Option<String>, String)>,
-    poll: Option<gpui::Task<()>>,
+    wakes: wake::Ledger,
+    installed: Option<Instant>,
 }
 impl Shell {
     fn owner_name(&self) -> Option<&str> {
@@ -109,12 +110,12 @@ impl Shell {
             loop {
                 let reload = Instant::now();
                 let config = path.clone();
-                // Polling pauses in hidden windows. Check current labels for
-                // disk-triggered wakes even when the Board isn't visible.
+                // Disk-triggered wakes and readiness share the same listing.
                 let (mut model, builds) = cx
                     .background_spawn(async move {
-                        let model = Model::read(&config);
-                        (model, docket_core::herdr::live_builds())
+                        let mut model = Model::read(&config);
+                        let builds = model.refresh_routes();
+                        (model, builds)
                     })
                     .await;
                 // The drawer adds the selected build directory while this task waits.
@@ -166,10 +167,8 @@ impl Shell {
             }
         })
         .detach();
-        cx.observe_window_visibility(window, |shell, visibility, _, cx| {
-            shell.poll = visibility.is_visible().then(|| Self::poll(cx));
-        })
-        .detach();
+        // A coordinator can appear while the window is on another workspace.
+        Self::poll(cx).detach();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(201))
@@ -195,7 +194,6 @@ impl Shell {
             started,
             alerts: alerts::Alerts::new(docket_platform::notify),
             active: window.is_window_active(),
-            poll: window.is_visible().then(|| Self::poll(cx)),
             ..Self::empty(journal)
         }
     }
@@ -239,7 +237,8 @@ impl Shell {
             builds: None,
             limits: builds::State::Closed,
             limit_error: None,
-            poll: None,
+            wakes: wake::Ledger::default(),
+            installed: None,
         }
     }
     fn install(&mut self, mut model: Model, started: Instant, cx: &mut Context<Self>) -> bool {
@@ -255,7 +254,8 @@ impl Shell {
         let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
         let current = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root));
         self.update_health(&mut model, cx);
-        self.wake_ready(&model, cx);
+        let startup = self.model.is_none();
+        self.installed = Some(Instant::now());
         self.go.reload();
         for view in self.views.values_mut() {
             view.go.reload();
@@ -265,6 +265,7 @@ impl Shell {
             self.save_view();
         }
         self.model = Some(model);
+        self.wake_ready(startup, cx);
         self.start_pulls(cx);
         self.repo = current.unwrap_or_default();
         if current.is_none() {
@@ -344,12 +345,34 @@ impl Shell {
     fn poll(cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                let builds = cx
-                    .background_spawn(async { docket_core::herdr::live_builds() })
+                cx.background_executor()
+                    .timer(Duration::from_secs(15))
+                    .await;
+                let started = Instant::now();
+                let config = match this.update(cx, |shell, _| {
+                    shell.model.as_ref().map(|m| m.routing.clone())
+                }) {
+                    Ok(Some(config)) => config,
+                    Ok(None) => continue,
+                    Err(_) => break,
+                };
+                let (routes, builds) = cx
+                    .background_spawn(async move {
+                        let snapshot = docket_core::herdr::snapshot();
+                        (config.routes(&snapshot), snapshot.map(|s| s.builds))
+                    })
                     .await;
                 if this
                     .update(cx, |shell, cx| {
-                        if shell.set_builds(builds) {
+                        if shell.installed.is_some_and(|t| t > started) {
+                            return;
+                        }
+                        let changed = shell.set_builds(builds);
+                        if let Some(model) = &mut shell.model
+                            && (changed || model.routes != routes)
+                        {
+                            model.routes = routes;
+                            shell.wake_ready(false, cx);
                             cx.notify();
                         }
                     })
@@ -357,9 +380,6 @@ impl Shell {
                 {
                     break;
                 }
-                cx.background_executor()
-                    .timer(Duration::from_secs(15))
-                    .await;
             }
         })
     }

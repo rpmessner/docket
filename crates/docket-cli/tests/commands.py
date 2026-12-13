@@ -77,7 +77,11 @@ class Commands(unittest.TestCase):
                               (['question', 'reopen'], [question, old])]:
                 result = self.run_cli(*cmd, *args)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stderr, f'warning: {old} is deprecated; use --owner\n')
+                warnings = f'warning: {old} is deprecated; use --owner\n'
+                if 'question' in cmd:
+                    warnings += 'warning: saved but not delivered to coordinator: Herdr is unavailable\n'
+                    self.assertIs(json.loads(result.stdout)['delivered'], False)
+                self.assertEqual(result.stderr, warnings)
                 if 'answer' in cmd:
                     self.assertIn(old, result.stdout)
                 help_text = self.run_cli(*cmd, '--help').stdout
@@ -123,6 +127,57 @@ class Commands(unittest.TestCase):
                 self.assertFalse(self.read('ready', '--go', cwd=clone))
                 self.assertFalse((Path(clone) / '.git/docket').exists())
 
+    def test_linked_checkout_predates_go_ticket(self):
+        def git(*args, cwd=self.root):
+            return subprocess.check_output(['git', '-c', 'user.name=Demo', '-c', 'user.email=t@example.org', *args], cwd=cwd)
+        self.put('test-1')
+        git('add', '.')
+        git('commit', '-qm', 'base')
+        with tempfile.TemporaryDirectory() as linked:
+            git('worktree', 'add', '-q', '-b', 'older', linked)
+            self.put('test-2')
+            # An older branch cannot distinguish deleted tickets from newly filed ones.
+            entry = self.root / '.git/docket/not-now/test-2'
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_text('0' * 64)
+            self.assertFalse(self.read('check', cwd=linked).get('warnings'))
+            refused = self.run_cli('check', '--clean-go', '--owner', cwd=linked)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn('main checkout', refused.stderr)
+            self.assertTrue(entry.exists())
+            mark = self.read('go', 'test-2', '--owner')
+            check = self.run_cli('check', cwd=linked)
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            result = json.loads(check.stdout)
+            self.assertTrue(result['valid'])
+            self.assertFalse(result.get('warnings'))
+            self.assertFalse(self.read('ready', '--go', cwd=linked))
+            cleaned = self.run_cli('check', '--clean-go', '--owner', cwd=linked)
+            self.assertNotEqual(cleaned.returncode, 0)
+            self.assertIn('main checkout', cleaned.stderr)
+            self.assertEqual(self.read('ready', '--go'), [mark])
+            self.read('update', 'test-1', '--title', 'Change', cwd=linked)
+            hook = self.root / '.git/hooks/pre-commit'
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text('#!/bin/sh\nexec "$DOCKET_BIN" check > /dev/null\n')
+            hook.chmod(0o700)
+            from unittest.mock import patch
+            with patch.dict(os.environ, DOCKET_BIN=BINARY):
+                git('-c', f'core.hooksPath={hook.parent}', 'commit', '-qam', 'change', cwd=linked)
+            (self.root / '.git/docket/go/test-2').write_text('{}')
+            self.assertEqual(self.run_cli('check', cwd=linked).returncode, 2)
+
+    def test_not_now_missing_in_main(self):
+        self.put('test-1')
+        entry = self.root / '.git/docket/not-now/test-2'
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_text('0' * 64)
+        report = self.read('check')
+        self.assertTrue(report['valid'])
+        self.assertIn('test-2', str(report['warnings']))
+        self.read('check', '--clean-go', '--owner')
+        self.assertFalse(entry.exists())
+
     def test_store_check(self):
         self.put('test-1')
         mark = self.read('go', 'test-1', '--owner')['go']
@@ -132,8 +187,12 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.run_cli('check').returncode, 2)
         limit.unlink()
         path.rename(path.with_name('test-2'))
-        self.assertEqual(self.run_cli('check').returncode, 2)
-        path.with_name('test-2').unlink()
+        report = self.read('check')
+        self.assertTrue(report['valid'])
+        self.assertEqual(len(report['warnings']), 1)
+        self.assertIn('test-2', report['warnings'][0])
+        self.read('check', '--clean-go', '--owner')
+        self.assertFalse(path.with_name('test-2').exists())
         for invalid in [{}, mark | {'by': 'agent'}, mark | {'at': 'today'}, mark | {'x': 1}]:
             path.write_text(json.dumps(invalid))
             self.assertEqual(self.run_cli('check').returncode, 2)
@@ -173,6 +232,8 @@ class Commands(unittest.TestCase):
             self.put(ident, priority=1 if ident == 'test-3' else 2,
                      status='in_progress' if ident == 'test-3' else 'open')
             self.read('go', ident, '--owner')
+        marks = self.root / '.git/docket/go'
+        (marks / 'test-4').write_bytes((marks / 'test-1').read_bytes())
         hc = self.root / 'hc'
         hc.write_text('''#!/bin/sh
 case "$1:$2" in

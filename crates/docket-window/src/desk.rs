@@ -201,7 +201,13 @@ impl Shell {
     pub(super) fn checkout_root(&self) -> Option<&std::path::Path> {
         Some(&self.model.as_ref()?.repos.get(self.repo)?.root)
     }
-    pub(super) fn question_view(
+    pub(super) fn question_view(&self, root: &std::path::Path) -> Option<&crate::questions::Inbox> {
+        if self.checkout_root() == Some(root) {
+            return Some(&self.inbox);
+        }
+        Some(&self.views.get(root)?.inbox)
+    }
+    pub(super) fn question_view_mut(
         &mut self,
         root: &std::path::Path,
     ) -> Option<(&mut crate::questions::Inbox, &mut Desk)> {

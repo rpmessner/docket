@@ -48,6 +48,8 @@ mod tests {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
             cmd.current_dir(&self.cwd)
                 .env_remove("HC_TERMINAL_ID")
+                .env("XDG_CONFIG_HOME", &self.cwd)
+                .env("PATH", "/usr/bin:/bin")
                 .arg("question")
                 .args(args);
             cmd
@@ -229,6 +231,82 @@ mod tests {
             serde_json::from_slice(&repo.cmd(&["ls"]).output().expect("ls").stdout).expect("list");
         assert_eq!(list, [q]);
     }
+    #[cfg(unix)]
+    #[test]
+    fn answer_prefers_same_asker_then_falls_back_without_private_text() {
+        use std::os::unix::fs::PermissionsExt;
+        #[derive(serde::Deserialize)]
+        struct Outcome {
+            delivered: bool,
+        }
+        let repo = Repo::new();
+        let hc = repo.cwd.join("hc");
+        seed(
+            &hc,
+            r#"#!/bin/sh
+case "$1" in
+ ls) echo '{"terminals":[{"address":"t8","state":"live"}]}' ;;
+ get) echo '{"address":"'"$2"'","labels":{},"name":"'"$NAME"'","foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"},"state":"live"}' ;;
+ send) echo "$*" > message; echo '{}' ;;
+esac
+"#,
+        );
+        fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).expect("mode");
+        fs::create_dir(repo.cwd.join("docket")).expect("config");
+        seed(&repo.cwd.join("docket/config.toml"), "coordinator = 't8'");
+        let run = |args: &[&str], name: &str| {
+            repo.cmd(args)
+                .env(
+                    "PATH",
+                    std::env::join_paths([repo.cwd.as_path(), Path::new("/usr/bin")])
+                        .expect("path"),
+                )
+                .env("NAME", name)
+                .env("HC_TERMINAL_ID", "t7")
+                .output()
+                .expect("run")
+        };
+        for name in ["builder", "renamed"] {
+            let q = success(&run(
+                &[
+                    "new", "--ticket", "test-1", "--kind", "text", "--title", "Test", "--ask",
+                    "what?",
+                ],
+                "builder",
+            ));
+            let id = q.header.id;
+            let out = run(&["answer", &id, "--owner", "private"], name);
+            assert!(out.status.success());
+            assert!(
+                serde_json::from_slice::<Outcome>(&out.stdout)
+                    .expect("receipt")
+                    .delivered
+            );
+            let line = fs::read_to_string(repo.cwd.join("message")).expect("line");
+            if name == "builder" {
+                assert!(line.contains("idle t7 ") && line.contains("private"));
+            } else {
+                assert!(line.contains("idle t8 ") && !line.contains("private"));
+            }
+        }
+        let id = repo.ask();
+        let out = repo
+            .cmd(&["answer", &id, "--owner", "--accept"])
+            .output()
+            .expect("answer");
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            !serde_json::from_slice::<Outcome>(&out.stdout)
+                .expect("receipt")
+                .delivered
+        );
+        assert!(
+            std::str::from_utf8(&out.stderr)
+                .expect("warning")
+                .contains("not delivered")
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn sends_only_after_publication_and_notifies_on_reopen() {

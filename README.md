@@ -81,16 +81,39 @@ The window sends the coordinator a one-line notice when a ticket enters the appr
 when a listed pull request merges or closes. docket launches nothing itself, and `--owner` is an
 assertion, not authentication: agents are told never to pass it.
 
+### Start a coordinator
+
+Open one top-level Herdr agent session in the repo’s **main checkout**, not a linked
+worktree. Start with `docket capacity --json` to see which approved tickets fit.
+No config edit or label is needed. Run `docket coordinator --json` to see which
+terminal the window will notify and why.
+
+The window looks first for `role=coordinator` in that folder, then for a single
+foreground agent with no parent terminal or `ticket` label. If two agents qualify,
+it sends nothing. Pick one with `hc label t7 role=coordinator` (replace `t7` with
+its address). If neither rule finds a session, the window tries the optional
+per-repo address, then the global one. It never saves a discovered address.
+
+Keep the window open. When a new coordinator appears, it gets one line listing
+ready Go marks. If notices are waiting, look for `!` on the repo button and the
+reason beside Builds on the bottom status line. `docket check` and `docket ui state` also report delivery warnings.
+
+The CLI and window send answers to the original asking agent first. If that
+terminal is gone or renamed, the coordinator gets a pointer, not the answer text.
+If delivery fails, the answer stays saved. Choose **Resend** in Questions for a
+window answer. The CLI warns on stderr and reports `"delivered": false` in JSON.
+
 ### Where approvals live
 
 All worktrees of one clone share Go marks, Not now and the repo build limit. Git does not track them.
 A fresh clone or a second machine gets **no marks and no repo limit**. The global limit stays
 in your user config. To inspect the live files, run `git rev-parse --git-common-dir` and look
 under `docket/go/<ticket-id>` (owner and UTC timestamp) and `docket/build-limit` (a number).
-Closing a ticket clears its mark. `docket check` warns about leftover marks on closed tickets;
-the owner can remove them with `docket check --clean-go --owner`. This also removes
-`docket/not-now/<ticket-id>` entries for closed or missing tickets. Each entry holds
-the SHA-256 hash of the ticket file when the owner hid it.
+Each `docket/not-now/<ticket-id>` holds the SHA-256 hash of the ticket file when the owner hid it.
+Closing a ticket clears its Go mark. `docket check` warns about leftover Go marks and Not now
+entries for closed tickets. Only the main checkout warns about entries for missing tickets:
+a linked worktree may predate them. Run `docket check --clean-go --owner` in the main
+checkout to remove both kinds.
 
 **Upgrading:** Before removing any `go:` lines, have the owner run `docket go --migrate --owner`
 in each main checkout with the new binary. It copies the marks and lists files to clean in a PR,
@@ -105,11 +128,11 @@ longer controls capacity. Verify with `docket ready --go` and `docket capacity -
 
 ```toml
 repos = ["~/code/app", "~/code/site"]
-coordinator = "t1"                 # terminal that receives notices
+coordinator = "t1"                 # optional global fallback
 notifications = true               # desktop notifications; false turns them off
 owner_name = "Alex"                # optional; used in window copy only
 
-[coordinators]                     # per repo, overrides coordinator
+[coordinators]                     # optional per-repo fallbacks
 "~/code/site" = "t7"
 
 [builds]

@@ -89,6 +89,18 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
         Job::Read if args.cmd.path == "check" => {
             return check::run(&args);
         }
+        Job::Read if args.cmd.path == "coordinator" => {
+            let config = docket_core::coordinator::Config::read()?;
+            let routes = config.routes(&docket_core::herdr::snapshot());
+            if json {
+                output::json(&routes).map_err(CliError::Stdout)?;
+            } else {
+                for (root, route) in routes {
+                    writeln!(io::stdout().lock(), "{}: {route}", root.display())
+                        .map_err(CliError::Stdout)?;
+                }
+            }
+        }
         Job::Read => read(&args)?,
     }
     Ok(ExitCode::SUCCESS)

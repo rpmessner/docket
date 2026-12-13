@@ -191,16 +191,21 @@ Rules, in the owner's terms:
     read Herdr and works without it; Herdr stores no ticket state; anything that connects the two (launching
     a build for a ticket, notifying a terminal) is glue outside both. The window stays its own program, not
     a Herdr panel. One narrow exception (user, 2026-12-13, question docket-q-1e1dac3b6f14f0ee): after
-    an answer is written, docket sends a best-effort notice to the asking terminal through Herdr; a failed
-    or missing Herdr never blocks or undoes the answer. The interim tickets view inside Herdr is retired at cutover.
+    an answer is written, both window and CLI notify the live asking terminal if its name still matches
+    and the agent is in the foreground. Otherwise they send the repo coordinator a pointer, never answer
+    text. If neither is reachable the window reports the saved answer and offers Resend; the CLI warns
+    on stderr and returns `delivered: false` in JSON without failing the write. Never automatically
+    repeat an attempted send. Missing Herdr never undoes an answer. The interim tickets view inside
+    Herdr is retired at cutover.
 22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
     checkout. GitHub stays the source of truth. Approve records only an accepted confirm question
     about the pull request in one click, reusing an open or accepted confirmation for its URL.
     An inferred ticket is a hint, never required or created. Approve never reviews or merges on GitHub.
-    For approval and answer notices the window looks up the checkout path in `[coordinators]`
-    (for example `"~/dev/form-engine" = "t66"`), then falls back to `coordinator = "t1"` at
-    the top level. Both paths and `repos` expand `~`. Without a coordinator, answers go to the
-    asking terminal and approvals stay local. A different coordinator gets a pointer, not answer text.
+    For coordinator notices, prefer the live `role=coordinator` terminal in the main checkout,
+    then the sole foreground agent there with no parent or ticket label. Multiple matches at either
+    step stop delivery. Otherwise try the checkout path in `[coordinators]`, then top-level
+    `coordinator`. Both paths and `repos` expand `~`. Without a coordinator approvals stay local.
+    The window catches up a new coordinator with one wake for the ready Go queue.
 22d. While the window runs, new open questions and unapproved pull requests raise normal desktop
     notifications with the repo and title (plus the pull number). Startup sends at most one count
     summary. Repeat reads, local actions and the active window's current list in the same repo
@@ -283,14 +288,17 @@ Screen states and their words:
 
     Not now stores the lowercase SHA-256 of the ticket file in `not-now/<ticket-id>`.
     Only the owner can hide or bring back a ticket. It stays out of Decisions → Go and
-    `ready --unmarked` while the bytes match. `check --clean-go --owner` also clears
-    Not now files for closed or missing tickets.
+    `ready --unmarked` while the bytes match. The same missing-ticket warnings and
+    cleanup rules below apply to both Go marks and Not now files.
 
     Publish by atomic rename, clear by deletion. Stage the whole batch before publishing;
     roll back on failure. Undo checks timestamps. The open window watches the store and sends
     one wake for newly ready approved IDs per batch. `capacity` applies both limits.
-    `check` reports malformed files and unknown IDs, and warns on stale closed-ticket marks.
-    The owner can clean those with `check --clean-go --owner`. Legacy fields remain readable;
+    `check` rejects malformed files and warns on stale closed-ticket marks in every checkout.
+    Readers skip marks for tickets absent from the checkout. Only the main checkout warns
+    about them on `check`: a linked worktree may predate the ticket. `check --clean-go --owner`
+    removes stale marks and, in the main checkout, marks for missing tickets. A linked worktree
+    with missing tickets refuses cleanup before deleting any marks. Legacy fields remain readable;
     `go --migrate --owner` copies them and lists files for PR cleanup. `migrated/<ticket-id>`
     remembers the consumed timestamp so a clear survives reading an old branch.
 

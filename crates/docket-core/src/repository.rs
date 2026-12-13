@@ -69,7 +69,8 @@ pub struct Repository {
 pub(crate) struct Deferred {
     hashes: BTreeMap<String, String>,
     hidden: BTreeSet<String>,
-    pub(crate) obsolete: Vec<String>,
+    pub(crate) closed: Vec<String>,
+    pub(crate) missing: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]

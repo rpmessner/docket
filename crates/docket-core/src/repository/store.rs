@@ -159,10 +159,13 @@ impl Repository {
             {
                 return Err(invalid(&path, "expected a lowercase SHA-256 ticket hash"));
             }
-            if self.get(id).is_none_or(|t| t.status == Status::Closed) {
-                self.deferred.obsolete.push(id.to_owned());
-            } else if self.deferred.hashes.get(id) == Some(&digest) {
-                self.deferred.hidden.insert(id.to_owned());
+            match self.get(id) {
+                None => self.deferred.missing.push(id.to_owned()),
+                Some(t) if t.status == Status::Closed => self.deferred.closed.push(id.to_owned()),
+                Some(_) if self.deferred.hashes.get(id) == Some(&digest) => {
+                    self.deferred.hidden.insert(id.to_owned());
+                }
+                Some(_) => (),
             }
         }
         Ok(())
@@ -205,6 +208,10 @@ impl Repository {
         })
     }
 
+    pub(crate) fn has_missing_steering(&self) -> bool {
+        !self.unknown.is_empty() || !self.deferred.missing.is_empty()
+    }
+
     pub(crate) fn unknown_go(&self) -> &[String] {
         &self.unknown
     }
@@ -213,15 +220,27 @@ impl Repository {
     }
 
     /// # Errors
-    /// Refuses non-owner cleanup or an unreadable store.
+    /// Refuses non-owner cleanup, an unreadable store, or cleaning unknown marks
+    /// from a linked worktree that may simply predate the tickets.
     pub fn clean_go(root: &Path, role: Option<Role>) -> Result<(), RepositoryError> {
         owner(root, role)?;
         Self::with_store(root, |dir| {
             let repo = Self::load_snapshot(root, None, Some(dir))?;
-            for id in repo.deferred.obsolete {
+            if repo.has_missing_steering() && !Self::is_main_checkout(root)? {
+                return Err(invalid(
+                    root,
+                    "Run docket check --clean-go --owner in the main checkout to clean Go marks and Not now entries for missing tickets.",
+                ));
+            }
+            for id in repo
+                .deferred
+                .closed
+                .into_iter()
+                .chain(repo.deferred.missing)
+            {
                 remove(&dir.join("not-now").join(id))?;
             }
-            for id in repo.stale {
+            for id in repo.stale.into_iter().chain(repo.unknown) {
                 remove(&dir.join("go").join(id))?;
             }
             Ok(())

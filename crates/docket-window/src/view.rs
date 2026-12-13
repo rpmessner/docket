@@ -136,6 +136,8 @@ impl Shell {
         let button = if repo.readable().is_some() {
             let mut button = t
                 .button_frame(("repo", index), active)
+                .relative()
+                .map(crate::hit!(format!("repo frame {label}")))
                 .child(
                     div()
                         .relative()
@@ -146,7 +148,19 @@ impl Shell {
                 .items_center()
                 .flex_none()
                 .px_2()
-                .gap_0p5();
+                .gap_0p5()
+                .when(self.coordinator_warning(&repo.root).is_some(), |button| {
+                    button.child(
+                        div()
+                            .relative()
+                            .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
+                            .flex_none()
+                            .px_0p5()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(if active { t.background } else { t.colors[0] }))
+                            .child("!"),
+                    )
+                });
             for (name, event, color, n) in [
                 (
                     "questions",
@@ -234,13 +248,20 @@ impl Shell {
     }
     fn footer(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut footer = row()
-            .flex_wrap()
+            .flex_none()
             .px_4()
             .py_2()
             .border_t_1()
             .border_color(rgb(t.border));
         if let Some(indicator) = self.build_indicator(t, cx) {
-            footer = footer.child(div().flex_1()).child(indicator);
+            let warning = self.repo().and_then(|r| self.coordinator_warning(&r.root));
+            footer = footer
+                .child(div().flex_1().min_w_0().when_some(warning, |line, text| {
+                    line.map(crate::hit!("coordinator warning"))
+                        .text_color(rgb(t.colors[2]))
+                        .child(text)
+                }))
+                .child(indicator.map(crate::hit!("build indicator")));
         }
         footer
     }

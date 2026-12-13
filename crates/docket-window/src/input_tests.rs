@@ -1165,7 +1165,8 @@ fn pull_branch_match_notifies_resting_coordinator_after_publication() {
         stub(
             bin.path(),
             r#"case "$1" in
-get) echo '{"address":"t99","name":"lead","status":{"app":"claude-code","state":"done"},"foreground":{"name":"claude"},"state":"live"}' ;;
+ls) echo '{"terminals":[{"address":"t99","state":"live"}]}' ;;
+get) echo '{"labels":{},"address":"t99","name":"lead","status":{"app":"claude-code","state":"done"},"foreground":{"name":"claude"},"state":"live"}' ;;
 send) grep -q '"answer": "accept"' "$TMPDIR"/.tmp*/alpha/questions/*.md || exit 1; echo "$*" >> "$TMPDIR/message"; echo '{}' ;;
 esac"#,
         );
@@ -1208,7 +1209,8 @@ esac"#,
         "repos = ['{0}/alpha', '{0}/beta']\ncoordinator = 't1'\nnotifications = false\n[coordinators]\n'{0}/alpha' = 't99'", s.dir.path().display()).expect("config");
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     s.shell.update(&mut s.app, |shell, _| {
-        let model = Model::read(&config);
+        let mut model = Model::read(&config);
+        model.refresh_routes().expect("snapshot");
         assert_eq!(model.notifications, Some(false));
         shell.model = Some(model);
         shell.pulls.path = Some(s.dir.path().into());
@@ -2097,14 +2099,14 @@ fn answers_are_published_before_delivery_and_never_logged() {
         ));
         assert!(matches!(send(s, reply()), Reply::State(_)));
         let qid = id.clone();
-        s.deliver_using(cx, move |asker, question, status, text| {
+        s.deliver_using(cx, move |asker, _, question, status, text| {
             assert_eq!(question, qid);
             assert_eq!(status, Status::Answered);
-            assert_eq!(asker.address, "stub");
+            assert_eq!(asker.expect("asker").address, "stub");
             assert!(text.contains(secret));
             let q = store.show(&qid).expect("saved before send");
             tx.send((q.header.status, q.history.len())).expect("result");
-            Err("hc timed out".into())
+            ("stub".into(), Err("hc timed out".into()))
         });
     });
     session.app.run_until_parked();
@@ -2231,7 +2233,7 @@ fn pending_reopen_notice_does_not_block_a_new_answer() {
         ] {
             let request = Request::Send(Action::Answer(id.clone(), response));
             assert!(matches!(s.request(request).0, Reply::State(_)));
-            s.deliver_using(cx, |_, _, _, _| Ok(()));
+            s.deliver_using(cx, |_, _, _, _, _| ("stub".into(), Ok(())));
         }
     });
     session.app.run_until_parked();

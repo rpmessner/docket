@@ -81,6 +81,7 @@ impl Shell {
     pub(super) fn state(&self) -> WindowState {
         let graph = self.screen.graph();
         let (selection, zoom, pan) = self.graph.state();
+        let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
         WindowState {
             pid: std::process::id(),
             screen: format!("{:?}", self.current()),
@@ -127,24 +128,35 @@ impl Shell {
                 self.selected.clone()
             },
             question_exits: self.inbox.phases(),
-            pulls: self.pulls.numbers(),
-            pulls_by_repo: self
+            coordinators: self
                 .model
                 .iter()
-                .flat_map(|m| m.repos.iter().enumerate())
+                .flat_map(|m| &m.routes)
+                .map(|(root, route)| (root.clone(), route.to_string()))
+                .collect(),
+            coordinator_warnings: self
+                .model
+                .iter()
+                .flat_map(|m| m.routes.keys())
+                .filter_map(|root| self.coordinator_warning(root).map(|w| (root.clone(), w)))
+                .collect(),
+            undelivered_answers: self
+                .model
+                .iter()
+                .flat_map(|m| m.routes.keys())
+                .filter_map(|root| {
+                    let count = self.failed_answers(root);
+                    (count > 0).then(|| (root.clone(), count))
+                })
+                .collect(),
+            pulls: self.pulls.numbers(),
+            pulls_by_repo: repos()
                 .filter_map(|(i, r)| self.pull_count(i).map(|n| (r.root.clone(), n)))
                 .collect(),
-            go_by_repo: self
-                .model
-                .iter()
-                .flat_map(|m| m.repos.iter().enumerate())
+            go_by_repo: repos()
                 .map(|(index, repo)| (repo.root.clone(), self.go_count(index)))
                 .collect(),
-            waiting_by_repo: self
-                .model
-                .iter()
-                .flat_map(|m| m.repos.iter())
-                .enumerate()
+            waiting_by_repo: repos()
                 .map(|(index, repo)| (repo.root.clone(), self.waiting_count(index)))
                 .collect(),
             epic: self.epic(),

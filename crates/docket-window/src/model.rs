@@ -9,13 +9,10 @@ use std::{
 #[derive(Deserialize, Default)]
 struct Config {
     owner_name: Option<String>,
-    #[serde(default)]
-    repos: Vec<PathBuf>,
+    #[serde(flatten)]
+    routing: docket_core::coordinator::Config,
     #[serde(default)]
     builds: docket_core::capacity::Limits,
-    coordinator: Option<String>,
-    #[serde(default)]
-    coordinators: BTreeMap<PathBuf, String>,
     notifications: Option<bool>,
 }
 
@@ -148,8 +145,8 @@ pub(super) struct Model {
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
     pub config_path: PathBuf,
     pub limits: docket_core::capacity::Limits,
-    pub coordinator: Option<String>,
-    pub coordinators: BTreeMap<PathBuf, String>,
+    pub routing: docket_core::coordinator::Config,
+    pub routes: BTreeMap<PathBuf, docket_core::coordinator::Route>,
     pub notifications: Option<bool>,
     // Compare disk candidates before checking liveness. A poll failure or an
     // optimistic drawer edit must not manufacture a second Go edge.
@@ -165,10 +162,12 @@ pub(super) struct Model {
 }
 impl Model {
     pub(super) fn coordinator(&self, root: &Path) -> Option<&str> {
-        self.coordinators
-            .get(root)
-            .or(self.coordinator.as_ref())
-            .map(String::as_str)
+        self.routes.get(root)?.address()
+    }
+    pub(super) fn refresh_routes(&mut self) -> std::io::Result<Vec<String>> {
+        let snapshot = docket_core::herdr::snapshot();
+        self.routes = self.routing.routes(&snapshot);
+        snapshot.map(|s| s.builds)
     }
     pub(super) fn add_repo(&mut self, repo: docket_core::Repository) {
         match crate::timeline::Timeline::read(&repo) {
@@ -258,22 +257,17 @@ impl Model {
             })
             .and_then(|s| toml::from_str::<Config>(&s).map_err(std::io::Error::other));
         match config_data {
-            Ok(data) if data.repos.is_empty() => model.notices.push(format!(
+            Ok(data) if data.routing.repos.is_empty() => model.notices.push(format!(
                 "No repos yet. Add one to the config file at {}.",
                 config.display()
             )),
             Ok(data) => {
                 model.owner_name = data.owner_name.filter(|name| !name.trim().is_empty());
-                model.coordinator = data.coordinator;
+                model.routing = data.routing;
                 config.clone_into(&mut model.config_path);
                 model.limits = data.builds;
-                model.coordinators = data
-                    .coordinators
-                    .into_iter()
-                    .map(|(path, address)| (docket_platform::expand_home(path), address))
-                    .collect();
                 model.notifications = data.notifications;
-                for path in data.repos {
+                for path in model.routing.repos.clone() {
                     let root = docket_platform::expand_home(path);
                     match model.load_checkout(&root) {
                         Ok(repo) => model.add_repo(repo),
@@ -406,7 +400,7 @@ mod tests {
         }
     }
     #[test]
-    fn coordinator_override_matches_expanded_path_and_falls_back_to_global() {
+    fn configured_addresses_are_not_live_until_observed() {
         use std::io::Write;
         let tmp = tempfile::tempdir().expect("fixture");
         let path = tmp.path().join("config.toml");
@@ -417,14 +411,16 @@ mod tests {
         )
         .expect("write");
         let model = Model::read(&path);
+        assert_eq!(model.routing.coordinator.as_deref(), Some("t1"));
         assert_eq!(
-            model.coordinator(&docket_platform::expand_home("~/other/project".into())),
+            model
+                .routing
+                .coordinators
+                .get(Path::new("~/other/project"))
+                .map(String::as_str),
             Some("t66")
         );
-        assert_eq!(
-            model.coordinator(Path::new("/different/project")),
-            Some("t1")
-        );
+        assert_eq!(model.coordinator(tmp.path()), None);
     }
     #[test]
     fn slow_read_only() {
