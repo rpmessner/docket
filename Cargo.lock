@@ -67,6 +67,7 @@ name = "docket-core"
 version = "0.1.0"
 dependencies = [
  "docket-fsm",
+ "getrandom",
  "jiff",
  "proptest",
  "serde",

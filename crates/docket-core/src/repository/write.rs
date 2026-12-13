@@ -3,7 +3,56 @@ use std::{collections::BTreeMap, fs, io::Write, path::Path, process::Command};
 use super::{Repository, RepositoryError, invalid, io};
 use crate::{Ticket, parse, print};
 
+const CODES: u32 = 46_656;
+
+fn code(bytes: [u8; 4]) -> String {
+    let value = u32::from_be_bytes(bytes) % CODES;
+    [value / 1296, value / 36, value]
+        .into_iter()
+        .filter_map(|digit| char::from_digit(digit % 36, 36))
+        .collect()
+}
+
 impl Repository {
+    /// Allocate inside the write callback so the snapshot stays locked.
+    ///
+    /// # Errors
+    /// Missing parent or prefix, exhausted namespace or unavailable randomness.
+    pub fn next_id(&self, parent: Option<&str>) -> std::io::Result<String> {
+        use std::io::Error;
+        if let Some(parent) = parent {
+            if self.get(parent).is_none() {
+                return Err(Error::other("missing parent"));
+            }
+            return (1..=usize::MAX)
+                .map(|n| format!("{parent}.{n}"))
+                .find(|id| self.get(id).is_none())
+                .ok_or_else(|| Error::other("child ids exhausted"));
+        }
+        let prefix = self
+            .prefix()
+            .ok_or_else(|| Error::other("cannot infer a unique ticket prefix"))?;
+        let occupied = self
+            .tickets
+            .keys()
+            .filter(|id| {
+                id.split_once('-')
+                    .is_some_and(|(_, tail)| tail.len() == 3 && !tail.contains('.'))
+            })
+            .count();
+        if u32::try_from(occupied) == Ok(CODES) {
+            return Err(Error::other("ticket ids exhausted"));
+        }
+        loop {
+            let mut bytes = [0; 4];
+            getrandom::fill(&mut bytes).map_err(Error::other)?;
+            let id = format!("{prefix}-{}", code(bytes));
+            if self.get(&id).is_none() {
+                return Ok(id);
+            }
+        }
+    }
+
     /// Read, edit and validate under the same per-worktree lock as foreman.
     ///
     /// # Errors
@@ -86,5 +135,17 @@ impl Repository {
         }
         .map_err(|error| io(&path, error.error))?;
         Ok(ticket)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::code;
+
+    #[test]
+    fn big_endian_modulo_and_padding() {
+        assert_eq!(code([0, 0, 0, 10]), "00a");
+        assert_eq!(code(46_655_u32.to_be_bytes()), "zzz");
+        assert_eq!(code(46_656_u32.to_be_bytes()), "000");
     }
 }

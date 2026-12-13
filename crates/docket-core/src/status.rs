@@ -15,6 +15,27 @@ docket_fsm::machine! {
     refuse {}
 }
 
+impl crate::Ticket {
+    pub fn transition(&mut self, event: Event, date: &str) {
+        let next = match step(self.status, event) {
+            Ok(next) => next,
+            Err(never) => match never {},
+        };
+        self.status = next.to;
+        for effect in next.effects {
+            match effect {
+                Effect::ClearClosure => {
+                    self.closed = None;
+                    self.close_reason = None;
+                }
+                Effect::StampIfMissing => {
+                    self.closed.get_or_insert_with(|| date.to_owned());
+                }
+            }
+        }
+    }
+}
+
 #[must_use]
 pub fn today() -> String {
     date_at(Timestamp::now(), TimeZone::system())

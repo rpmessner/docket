@@ -118,7 +118,7 @@ fn run() -> Result<(), CliError> {
     }
     let root = Repository::discover(&env::current_dir()?)?;
     if let Some(tail) = args.write_args {
-        return write::run(&root, &args.verb, tail, args.json);
+        return write::run(&root, &args.verb, &tail, args.json);
     }
     let repository = Repository::load(&root)?;
     match args.verb.as_str() {
