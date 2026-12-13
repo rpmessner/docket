@@ -73,7 +73,27 @@ impl Theme {
             } else {
                 self.foreground
             }))
-            .hover(|s| s.bg(rgb(self.border)).text_color(rgb(self.foreground)))
+            .hover(|s| {
+                if active {
+                    // Keep the selection visible until the pointer moves away.
+                    s.underline().shadow(vec![
+                        gpui::BoxShadow::new(px(0.), px(0.), rgb(self.background).into())
+                            .spread_radius(px(2.))
+                            .inset(),
+                    ])
+                } else {
+                    s.bg(rgb(self.foreground)).text_color(rgb(self.background))
+                }
+            })
+            .active(|s| {
+                s.bg(rgb(self.background))
+                    .text_color(rgb(self.foreground))
+                    .shadow(vec![
+                        gpui::BoxShadow::new(px(0.), px(0.), rgb(self.accent).into())
+                            .spread_radius(px(2.))
+                            .inset(),
+                    ])
+            })
             .child(label)
     }
 }
