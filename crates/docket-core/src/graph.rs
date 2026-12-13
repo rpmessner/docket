@@ -99,6 +99,35 @@ fn documents(root: &Path, id: &str) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
+/// Regular build files and evidence names relative to this ticket's build directory.
+/// # Errors
+/// Returns an error for invalid IDs or unreadable directory entries.
+pub fn drawer_documents(root: &Path, id: &str) -> io::Result<Vec<String>> {
+    if !crate::valid_id(id) {
+        return Err(io::Error::other("invalid ticket id"));
+    }
+    let dir = root.join("builds").join(id);
+    let mut files = Vec::new();
+    for name in documents(root, id)? {
+        let path = dir.join(&name);
+        let meta = path.symlink_metadata()?;
+        if meta.is_file() {
+            files.push(name);
+        } else if meta.is_dir() && name == "evidence" {
+            for item in fs::read_dir(path)? {
+                let item = item?;
+                if item.file_type()?.is_file()
+                    && let Some(file) = item.file_name().to_str()
+                {
+                    files.push(format!("evidence/{file}"));
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| crate::natural_cmp(a, b));
+    Ok(files)
+}
+
 fn unblock_counts<'a>(tickets: &[&'a Ticket]) -> BTreeMap<&'a str, usize> {
     let mut counts = BTreeMap::<&str, usize>::new();
     for t in tickets.iter().filter(|t| t.status != Status::Closed) {

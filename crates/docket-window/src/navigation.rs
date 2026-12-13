@@ -1,64 +1,106 @@
 docket_fsm::machine! {
-    states { Dashboard, Reading, Graph, Questions }
-    events { Home, Pick, Close, ShowGraph, ShowQuestions, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle }
-    effects { Clear }
-    refusals { NotOnDashboard, NotOnGraph }
+    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions }
+    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle }
+    effects { Clear, Select, ReadDocument, Return }
+    refusals { NoTicket, NoDocument, NotOnGraph }
     transitions {
-        Dashboard | Reading | Graph | Questions + Home => Dashboard / [Clear];
-        Dashboard | Reading + Pick => Reading;
-        Dashboard | Reading + Close => Dashboard / [Clear];
-        Dashboard | Reading | Graph | Questions + ShowGraph => Graph / [Clear];
-        Dashboard | Reading | Graph | Questions + ShowQuestions => Questions / [Clear];
-        Dashboard | Reading + Switch => Dashboard / [Clear];
-        Graph + Switch => Graph / [Clear];
-        Graph + Next => Graph;
-        Graph + Previous => Graph;
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions + Home => Dashboard / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions + ShowGraph => Graph / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions + ShowQuestions => Questions / [Clear];
+        Dashboard | Reading | Document + Switch => Dashboard / [Clear];
+        Graph | GraphReading | GraphDocument + Switch => Graph / [Clear];
+        Questions + Switch => Questions / [Clear];
+
+        Dashboard | Reading | Document + Pick => Reading / [Select];
+        GraphReading + Pick => GraphReading / [Select];
+        Graph | GraphReading | GraphDocument + Toggle => GraphReading / [Select];
+        Reading | Document + Close => Dashboard / [Clear];
+        GraphReading | GraphDocument + Close => Graph / [Clear];
+        Reading + OpenDocument => Document / [ReadDocument];
+        GraphReading + OpenDocument => GraphDocument / [ReadDocument];
+        Document + Back => Reading / [Return];
+        GraphDocument + Back => GraphReading / [Return];
+
+        Graph | GraphReading | GraphDocument + Next => Graph / [Clear];
+        Graph | GraphReading | GraphDocument + Previous => Graph / [Clear];
+        Graph | GraphReading | GraphDocument + Reset => Graph / [Clear];
         Graph + ZoomIn => Graph;
         Graph + ZoomOut => Graph;
-        Graph + Reset => Graph;
-        Graph + Toggle => Graph;
-        Questions + Switch => Questions / [Clear];
+        GraphReading + ZoomIn => GraphReading;
+        GraphReading + ZoomOut => GraphReading;
+        GraphDocument + ZoomIn => GraphDocument;
+        GraphDocument + ZoomOut => GraphDocument;
     }
     refuse {
-        Graph | Questions + Pick => NotOnDashboard;
-        Graph | Questions + Close => NotOnDashboard;
-        Dashboard | Reading | Questions + Next => NotOnGraph;
-        Dashboard | Reading | Questions + Previous => NotOnGraph;
-        Dashboard | Reading | Questions + ZoomIn => NotOnGraph;
-        Dashboard | Reading | Questions + ZoomOut => NotOnGraph;
-        Dashboard | Reading | Questions + Reset => NotOnGraph;
-        Dashboard | Reading | Questions + Toggle => NotOnGraph;
+        Graph | GraphDocument | Questions + Pick => NoTicket;
+        Dashboard | Graph | Questions + Close => NoTicket;
+        Dashboard | Graph | Questions | Document | GraphDocument + OpenDocument => NoTicket;
+        Dashboard | Graph | Questions | Reading | GraphReading + Back => NoDocument;
+        Dashboard | Reading | Document | Questions + Next => NotOnGraph;
+        Dashboard | Reading | Document | Questions + Previous => NotOnGraph;
+        Dashboard | Reading | Document | Questions + ZoomIn => NotOnGraph;
+        Dashboard | Reading | Document | Questions + ZoomOut => NotOnGraph;
+        Dashboard | Reading | Document | Questions + Reset => NotOnGraph;
+        Dashboard | Reading | Document | Questions + Toggle => NotOnGraph;
     }
 }
-
+impl State {
+    pub(super) fn graph(self) -> bool {
+        matches!(self, Self::Graph | Self::GraphReading | Self::GraphDocument)
+    }
+    pub(super) fn drawer(self) -> bool {
+        matches!(
+            self,
+            Self::Reading | Self::Document | Self::GraphReading | Self::GraphDocument
+        )
+    }
+    pub(super) fn document(self) -> bool {
+        matches!(self, Self::Document | Self::GraphDocument)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn drawer_opens_only_on_dashboard_and_clears_on_navigation() {
+    fn document_back_preserves_origin() {
+        for (from, reading, doc) in [
+            (State::Dashboard, State::Reading, State::Document),
+            (State::Graph, State::GraphReading, State::GraphDocument),
+        ] {
+            assert_eq!(step(reading, Event::OpenDocument).expect("open").to, doc);
+            assert_eq!(step(doc, Event::Back).expect("back").to, reading);
+            assert_eq!(step(doc, Event::Close).expect("close").to, from);
+        }
+    }
+    #[test]
+    fn drawer_guards_and_effects() {
         for row in TABLE {
             for &from in row.from {
                 let result = step(from, row.event);
                 match row.event {
-                    Event::Pick if matches!(from, State::Dashboard | State::Reading) => {
-                        assert_eq!(result.map(|s| s.to), Ok(State::Reading));
+                    Event::OpenDocument => {
+                        assert_eq!(result.is_ok(), from.drawer() && !from.document());
                     }
-                    Event::Pick => assert_eq!(result, Err(Refused::NotOnDashboard)),
-                    Event::Next
+                    Event::Back => assert_eq!(result.is_ok(), from.document()),
+                    Event::Close => assert_eq!(result.is_ok(), from.drawer()),
+                    Event::Toggle
+                    | Event::Next
                     | Event::Previous
-                    | Event::ZoomIn
-                    | Event::ZoomOut
                     | Event::Reset
-                    | Event::Toggle => assert_eq!(result.is_ok(), from == State::Graph),
-                    Event::Close
-                    | Event::Home
-                    | Event::ShowGraph
-                    | Event::ShowQuestions
-                    | Event::Switch => {
-                        if let Ok(s) = result {
-                            assert_ne!(s.to, State::Reading);
-                            assert_eq!(s.effects, &[Effect::Clear]);
-                        }
+                    | Event::ZoomIn
+                    | Event::ZoomOut => assert_eq!(result.is_ok(), from.graph()),
+                    Event::Pick => assert_eq!(
+                        result.is_ok(),
+                        matches!(
+                            from,
+                            State::Dashboard
+                                | State::Reading
+                                | State::Document
+                                | State::GraphReading
+                        )
+                    ),
+                    Event::Home | Event::ShowQuestions | Event::ShowGraph | Event::Switch => {
+                        assert_eq!(result.expect("transition").effects, &[Effect::Clear]);
                     }
                 }
             }

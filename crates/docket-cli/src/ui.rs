@@ -53,6 +53,8 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["questions"] => Action::Questions,
         ["repo", name] => Action::Repo((*name).into()),
         ["select", id] => Action::Select((*id).into()),
+        ["document", name] => Action::Document((*name).into()),
+        ["back"] => Action::Back,
         ["close"] => Action::Close,
         ["next"] => Action::Next,
         ["previous"] => Action::Previous,

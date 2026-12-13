@@ -496,9 +496,13 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ui send",
         "Navigate the running window.",
         "<event> [arg]",
-        "board | graph [board epic ID] | questions | repo NAME | select ID | close\nGraph only: next | previous | zoom in | zoom out | reset. Select toggles\na graph card or opens a board card. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
+        "board | graph [board epic ID] | questions | repo NAME | select ID | close\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nGraph only: next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
         &[],
-        ["ui send graph", "ui send select app-1.2", "ui send zoom in"],
+        [
+            "ui send select app-1.2",
+            "ui send document brief.md",
+            "ui send back"
+        ],
         "Window state as JSON. Refused actions exit non-zero."
     ),
 ];

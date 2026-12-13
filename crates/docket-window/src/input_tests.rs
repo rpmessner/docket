@@ -37,6 +37,12 @@ impl Session {
                     .write_all(text.as_bytes())
                     .expect("write");
             }
+            let docs = repo.join("builds/test-1.1");
+            fs::create_dir_all(&docs).expect("docs");
+            fs::File::create_new(docs.join("brief.md"))
+                .expect("brief")
+                .write_all(b"# Brief")
+                .expect("write");
             model
                 .repos
                 .push(docket_core::Repository::load(&repo).expect("load"));
@@ -136,11 +142,33 @@ impl Session {
 }
 
 #[test]
+fn drawer_document_and_back_from_both_screens() {
+    for graph in [false, true] {
+        let mut test = Session::open();
+        if graph {
+            test.graph();
+            test.click(500., 375.);
+        } else {
+            test.click(320., 155.);
+        }
+        let reading = if graph { "GraphReading" } else { "Reading" };
+        assert_eq!(test.state().screen, reading);
+        test.click(765., 346.);
+        assert_eq!(
+            test.state().screen,
+            if graph { "GraphDocument" } else { "Document" }
+        );
+        test.click(660., 85.);
+        assert_eq!(test.state().screen, reading);
+        assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
+    }
+}
+#[test]
 fn clicks_name_the_board_ticket_repo_and_controls() {
     let mut test = Session::open();
     test.click(320., 155.);
     assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
-    test.click(800., 85.);
+    test.click(950., 85.);
     assert_eq!(test.state().screen, "Dashboard");
     test.click(970., 25.);
     test.graph();
@@ -155,7 +183,7 @@ fn clicks_name_the_board_ticket_repo_and_controls() {
         ("Close", "Dashboard", "Close"),
         ("Switch", "Dashboard", "beta"),
         ("ShowGraph", "Graph", "Graph"),
-        ("Toggle", "Graph", "test-1.1"),
+        ("Toggle", "GraphReading", "test-1.1"),
         ("ShowQuestions", "Questions", "Questions"),
         ("Home", "Dashboard", "Board"),
     ] {

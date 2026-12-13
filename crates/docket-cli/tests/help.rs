@@ -59,6 +59,12 @@ mod tests {
             let page = help(&[&["help"][..], &words].concat());
             assert_eq!(page, help(&[&words[..], &["--help"]].concat()));
             assert!(page.contains(&format!("Usage: docket {path}")), "{page}");
+            if path == "ui send" {
+                assert!(
+                    page.contains("document NAME") && page.contains("ui send back"),
+                    "{page}"
+                );
+            }
             for heading in ["Examples", "Output", "Exit"] {
                 assert!(page.contains(heading), "{page}");
             }
@@ -127,6 +133,8 @@ mod tests {
             &["state"][..],
             &["events"],
             &["send", "board"],
+            &["send", "document", "brief.md"],
+            &["send", "back"],
             &["shot", "board.png"],
         ] {
             let result = Command::new(env!("CARGO_BIN_EXE_docket"))

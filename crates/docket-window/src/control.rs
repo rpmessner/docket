@@ -42,7 +42,8 @@ fn control(event: Event) -> Option<&'static str> {
         Event::ZoomIn => "Zoom in",
         Event::ZoomOut => "Zoom out",
         Event::Reset => "Reset view",
-        Event::Pick | Event::Switch | Event::Toggle => return None,
+        Event::Back => "Back",
+        Event::OpenDocument | Event::Pick | Event::Switch | Event::Toggle => return None,
     })
 }
 impl Shell {
@@ -50,7 +51,7 @@ impl Shell {
         self.model.as_ref()?.repos.get(self.repo)
     }
     pub(super) fn state(&self) -> WindowState {
-        let graph = self.screen == State::Graph;
+        let graph = self.screen.graph();
         let (selection, zoom, pan) = self.graph.state();
         WindowState {
             pid: std::process::id(),
@@ -75,7 +76,7 @@ impl Shell {
         }
     }
     fn epic(&self) -> Option<String> {
-        if self.screen == State::Graph {
+        if self.screen.graph() {
             self.selected.clone()
         } else {
             self.repo()?.get(self.selected.as_deref()?)?.parent.clone()
@@ -130,7 +131,7 @@ impl Shell {
         result
     }
     pub(super) fn prepare(&mut self) {
-        if self.screen == State::Graph
+        if self.screen.graph()
             && let Some(repo) = self.model.as_ref().and_then(|m| m.repos.get(self.repo))
             && let Some(cancelled) =
                 self.graph
@@ -171,9 +172,7 @@ impl Shell {
         let from = self.screen;
         let result = navigation::step(from, event).map_err(|e| format!("{e:?}"));
         if let Ok(next) = result {
-            if from == State::Graph
-                && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut)
-            {
+            if from.graph() && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut) {
                 self.cancel_gesture();
             }
             if matches!(event, Event::Switch | Event::ShowGraph) {
@@ -182,15 +181,35 @@ impl Shell {
             self.screen = next.to;
             for effect in next.effects {
                 match effect {
-                    Effect::Clear => self.selected = None,
+                    Effect::Clear => {
+                        if !from.graph()
+                            || !self.screen.graph()
+                            || matches!(event, Event::Switch | Event::ShowGraph)
+                        {
+                            self.selected = None;
+                        }
+                        self.document = None;
+                    }
+                    Effect::Select => {
+                        if !self.screen.graph() {
+                            self.selected = target.map(str::to_owned);
+                        }
+                        self.document = None;
+                    }
+                    Effect::ReadDocument => self.document = target.map(str::to_owned),
+                    Effect::Return => self.document = None,
                 }
             }
-            if matches!(event, Event::Pick | Event::ShowGraph) {
+            if event == Event::ShowGraph {
                 self.selected = target.map(str::to_owned);
             }
             self.prepare();
-            if self.screen == State::Graph {
+            if self.screen.graph() {
                 self.graph.apply(event, target, &mut self.selected);
+            }
+            if !next.effects.is_empty() {
+                self.scroll.drawer = ScrollHandle::default();
+                self.refresh_drawer();
             }
         }
         result.map(|_| ())
@@ -225,14 +244,43 @@ impl Shell {
         if navigation::step(self.screen, event).is_err() {
             return Ok(());
         }
-        if event == Event::Close && self.screen != State::Reading {
-            return Err("drawer is closed".into());
+        if event == Event::OpenDocument
+            && !self
+                .drawer
+                .documents
+                .iter()
+                .any(|d| Some(d.as_str()) == target)
+        {
+            return Err("not a ticket document".into());
+        }
+        if event == Event::Pick
+            && self.screen.drawer()
+            && !self.screen.document()
+            && target.is_some_and(|id| self.drawer.links(id))
+        {
+            return Ok(());
+        }
+        if self.screen.graph()
+            && self.screen.drawer()
+            && self.size.width < gpui::px(860.)
+            && matches!(
+                event,
+                Event::Next
+                    | Event::Previous
+                    | Event::Reset
+                    | Event::ZoomIn
+                    | Event::ZoomOut
+                    | Event::Toggle
+            )
+        {
+            return Err("graph is hidden".into());
         }
         if matches!(event, Event::Pick | Event::ShowGraph)
             && let Some(id) = target
         {
             let board = self.screen == State::Dashboard
-                || (self.screen == State::Reading && self.size.width >= gpui::px(860.));
+                || (matches!(self.screen, State::Reading | State::Document)
+                    && self.size.width >= gpui::px(860.));
             if !board
                 || !self.repo().is_some_and(|r| {
                     docket_core::graph::dashboard(r, self.live.as_ref())
@@ -264,19 +312,27 @@ impl Shell {
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
             Action::Close => (Event::Close, None),
+            Action::Document(name) => (Event::OpenDocument, Some(name)),
+            Action::Back => (Event::Back, None),
             Action::Next => (Event::Next, None),
             Action::Previous => (Event::Previous, None),
             Action::ZoomIn => (Event::ZoomIn, None),
             Action::ZoomOut => (Event::ZoomOut, None),
             Action::Reset => (Event::Reset, None),
-            Action::Select(id) => (
-                if self.screen == State::Graph {
-                    Event::Toggle
-                } else {
-                    Event::Pick
-                },
-                Some(id),
-            ),
+            Action::Select(id)
+                if self.screen.graph()
+                    && self.ticket_id() == Some(&id)
+                    && self.graph.available(Event::Toggle, Some(&id))
+                    && self.size.width >= gpui::px(860.) =>
+            {
+                (Event::Close, None)
+            }
+            Action::Select(id)
+                if self.screen.graph() && (self.screen.document() || !self.drawer.links(&id)) =>
+            {
+                (Event::Toggle, Some(id))
+            }
+            Action::Select(id) => (Event::Pick, Some(id)),
             Action::Repo(name) => {
                 let mut hits = self
                     .model
@@ -437,6 +493,7 @@ mod tests {
             repos: vec![docket_core::Repository::load(tmp.path()).expect("repo")],
             ..Default::default()
         });
+        shell.size.width = gpui::px(1200.);
         let mut roundtrip = |req: Request| {
             let (a, b) = UnixStream::pair().expect("socket");
             docket_wire::write(&a, &req, &[]).expect("request");
@@ -459,7 +516,7 @@ mod tests {
             Reply::Error(_)
         ));
         assert!(
-            matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="Graph" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(35))
+            matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="GraphReading" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(35))
         );
         let records = shell.records().expect("records");
         assert!(records.iter().any(|r|matches!(&r.detail,Detail::Navigation(t) if t.event=="Toggle" && t.target.as_deref()==Some("test-1.1"))));
@@ -482,7 +539,9 @@ mod tests {
         assert!(matches!(shell.request(Request::State).0,Reply::State(s) if s.screen=="Questions"));
         shell.click(None);
         let records = shell.records().expect("log");
-        assert!(records.iter().any(|v| matches!(&v.detail,Detail::Navigation(t) if t.refused.as_deref()==Some("NotOnDashboard"))));
+        assert!(records.iter().any(
+            |v| matches!(&v.detail,Detail::Navigation(t) if t.refused.as_deref()==Some("NoTicket"))
+        ));
         assert!(
             records
                 .iter()
