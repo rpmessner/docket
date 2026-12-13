@@ -15,6 +15,7 @@ impl Shell {
             repo: self.repo,
             filters: self.filters.clone(),
             time_view: self.time_view,
+            triage: self.triage.snapshot(),
             pulls: self.pulls.snapshot(),
             graph: std::mem::take(&mut self.graph),
             selected: self.selected.clone(),

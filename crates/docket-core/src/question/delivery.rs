@@ -115,6 +115,7 @@ pub fn send(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), 
 /// The only non-question lines allowed on the unguarded resting-agent path.
 #[derive(Debug)]
 pub enum Wake {
+    Triage(String, Option<crate::Triage>),
     Ready(Vec<String>),
     Merged(String, u64),
     Closed(String, u64),
@@ -125,6 +126,12 @@ impl Wake {
     /// Reject invalid identifiers and oversized pastes before contacting the coordinator.
     pub fn send(&self, address: String) -> Result<(), String> {
         let line = match self {
+            Self::Triage(id, action) if crate::valid_id(id) => {
+                format!(
+                    "[docket] triage: {id} {}",
+                    action.map_or("undo", crate::Triage::name)
+                )
+            }
             Self::Ready(ids) if !ids.is_empty() && ids.iter().all(|id| crate::valid_id(id)) => {
                 format!("[docket] ready: {}", ids.join(" "))
             }
@@ -142,7 +149,7 @@ impl Wake {
                 };
                 format!("[docket] {repo} #{number} {verb}")
             }
-            Self::Ready(_) | Self::Merged(..) | Self::Closed(..) => {
+            Self::Triage(..) | Self::Ready(_) | Self::Merged(..) | Self::Closed(..) => {
                 return Err("invalid wake identifier".into());
             }
         };
