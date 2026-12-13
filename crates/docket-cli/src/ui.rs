@@ -46,7 +46,32 @@ fn connect(pid: Option<u32>) -> io::Result<(u32, UnixStream)> {
 }
 
 fn action(words: &[&str]) -> io::Result<Action> {
+    use docket_wire::Response;
+    let index = |s: &str| {
+        s.parse::<usize>()
+            .map_err(|_e| usage("expected a number starting at 1"))?
+            .checked_sub(1)
+            .ok_or_else(|| usage("expected a number starting at 1"))
+    };
     Ok(match words {
+        ["question", id] => Action::Question((*id).into()),
+        ["evidence", id, n] => Action::Evidence((*id).into(), index(n)?),
+        ["answer", id, tail @ ..] => Action::Answer(
+            (*id).into(),
+            match tail {
+                ["accept"] => Response::Accept,
+                ["pick", options @ ..] if !options.is_empty() => {
+                    Response::Pick(options.iter().map(|s| (*s).to_owned()).collect())
+                }
+                ["mark", n] => Response::Mark(index(n)?),
+                ["text", text] => Response::Write((*text).to_owned()),
+                ["needs-evidence"] => Response::RequestEvidence,
+                ["not-now"] => Response::SetAside,
+                ["reopen"] => Response::Reopen,
+                ["resend"] => Response::Resend,
+                _ => return Err(usage("expected a question response")),
+            },
+        ),
         ["board"] => Action::Board,
         ["graph"] => Action::Graph(None),
         ["graph", id] => Action::Graph(Some((*id).into())),

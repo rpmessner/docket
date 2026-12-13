@@ -46,7 +46,8 @@ inspect status:
 
 Run `docket ui state` first, on its own. The current repo does not select a
 window. Check the PID and repo: an open window may be the user's. Get permission
-before capturing or driving someone else's window.
+before capturing or driving someone else's window. `docket ui send answer`
+records a real answer. Agents must not answer, reopen or resend on the user's behalf.
 
 `docket ui shot board.png` saves a new PNG. For actions from now on, run
 `docket ui events --since $(date +%s)000 --summary --follow` (Unix milliseconds).

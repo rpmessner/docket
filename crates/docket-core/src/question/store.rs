@@ -123,8 +123,29 @@ impl Questions {
     /// # Errors
     /// Refuses invalid transitions, bad input, concurrent edits and failed writes.
     pub fn change(&self, id: &str, action: Action, ryan: bool) -> Result<Change, RepositoryError> {
+        self.publish(id, action, ryan, None)
+    }
+    /// Apply a window response only to the exact card Ryan saw.
+    /// # Errors
+    /// Also refuses a stale card, including one reopened in a different window.
+    pub fn respond(&self, card: &Question, action: Action) -> Result<Change, RepositoryError> {
+        self.publish(&card.header.id, action, true, Some(card))
+    }
+    fn publish(
+        &self,
+        id: &str,
+        action: Action,
+        ryan: bool,
+        expected: Option<&Question>,
+    ) -> Result<Change, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
             let (mut question, original) = self.read(id)?;
+            if expected.is_some_and(|card| card != &question) {
+                return Err(invalid(
+                    &self.root,
+                    "question changed; read it again before responding",
+                ));
+            }
             let path = self.path(id)?;
             let next = question.apply(action, ryan).map_err(|e| io(&path, e))?;
             let mut notification = None;

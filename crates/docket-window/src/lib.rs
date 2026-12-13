@@ -2,6 +2,7 @@
 mod board;
 mod control;
 mod drawer;
+mod editor;
 mod graph;
 #[cfg(test)]
 mod input_tests;
@@ -10,6 +11,7 @@ mod markdown;
 mod model;
 mod navigation;
 mod prose;
+mod questions;
 mod server;
 mod shot;
 mod theme;
@@ -44,6 +46,7 @@ struct Shell {
     selected: Option<String>,
     document: Option<String>,
     drawer: drawer::Sections,
+    inbox: questions::Inbox,
     screen: State,
     live: Option<BTreeSet<String>>,
     poll: Option<gpui::Task<()>>,
@@ -137,6 +140,7 @@ impl Shell {
             selected: None,
             document: None,
             drawer: drawer::Sections::default(),
+            inbox: questions::Inbox::default(),
             screen: State::Dashboard,
             live: None,
             poll: None,
@@ -153,6 +157,7 @@ impl Shell {
         }
         self.graph.invalidate();
         self.refresh_drawer();
+        self.refresh_evidence();
         cx.notify();
     }
     fn poll(cx: &Context<Self>) -> gpui::Task<()> {

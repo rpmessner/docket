@@ -15,6 +15,9 @@ pub enum Action {
     Board,
     Graph(Option<String>),
     Questions,
+    Question(String),
+    Evidence(String, usize),
+    Answer(String, Response),
     Repo(String),
     Select(String),
     Document(String),
@@ -25,6 +28,19 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     Reset,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Response {
+    Accept,
+    Pick(Vec<String>),
+    Write(String),
+    RequestEvidence,
+    SetAside,
+    Reopen,
+    Resend,
+    Mark(usize),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

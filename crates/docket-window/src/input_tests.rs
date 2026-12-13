@@ -11,7 +11,7 @@ struct Session {
     app: HeadlessAppContext,
     handle: WindowHandle<Shell>,
     shell: Entity<Shell>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 impl Session {
     fn open() -> Self {
@@ -57,7 +57,7 @@ impl Session {
             app,
             handle,
             shell,
-            _dir: dir,
+            dir,
         };
         test.draw();
         test
@@ -126,6 +126,47 @@ impl Session {
         self.app.advance_clock(Duration::from_millis(ms));
         self.app.run_until_parked();
     }
+    fn ask(
+        &mut self,
+        asker: Option<docket_core::question::Asker>,
+    ) -> (docket_core::question::Questions, String) {
+        use docket_core::question::{Draft, Kind, Questions};
+        let repo = self.dir.path().join("alpha");
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&repo)
+                .status()
+                .expect("git")
+                .success()
+        );
+        fs::File::create_new(repo.join("docket.toml"))
+            .expect("config")
+            .write_all(b"prefix='test'\n")
+            .expect("write");
+        let store = Questions::open(&repo).expect("open");
+        let question = store
+            .create(Draft {
+                ticket: "test-1.1".into(),
+                kind: Kind::Confirm,
+                title: "Ready?".into(),
+                ask: "Publish?".into(),
+                recommendation: Some("Yes".into()),
+                options: Vec::new(),
+                evidence: vec!["test-1.1".into()],
+                asked_by: asker,
+            })
+            .expect("create");
+        let id = question.header.id.clone();
+        self.shell.update(&mut self.app, |shell, cx| {
+            let model = shell.model.as_mut().expect("model");
+            model.roots.insert(repo.clone(), repo.clone());
+            model.questions.insert(repo, vec![question]);
+            cx.notify();
+        });
+        self.draw();
+        (store, id)
+    }
     fn records(&mut self) -> Vec<Record> {
         let (_, body) = self.shell.update(&mut self.app, |s, _| {
             s.request(Request::Events {
@@ -141,6 +182,95 @@ impl Session {
     }
 }
 
+#[test]
+fn badges_focus_the_question_instead_of_the_ticket() {
+    for graph in [false, true] {
+        let mut session = Session::open();
+        let (_store, id) = session.ask(None);
+        if graph {
+            session.graph();
+            session.click(596., 354.);
+        } else {
+            session.click(480., 171.);
+        }
+        assert_eq!(
+            session.state().screen,
+            "Questions",
+            "graph={graph} {:?}",
+            session.records()
+        );
+        assert_eq!(session.state().selection, Some(id));
+    }
+}
+#[test]
+fn confirm_card_publishes_from_a_real_pointer_click() {
+    let mut session = Session::open();
+    let (store, id) = session.ask(None);
+    session.click(225., 698.);
+    assert_eq!(session.state().screen, "Questions");
+    session.click(64., 305.);
+    let card = store.show(&id).expect("saved");
+    assert_eq!(
+        card.header.answer,
+        Some(docket_core::question::Action::Accept),
+        "{:?}",
+        session.records()
+    );
+    assert_eq!(card.history.len(), 1);
+}
+#[test]
+fn a_stale_card_cannot_replace_a_newer_decision() {
+    use docket_core::question::Action;
+    let mut session = Session::open();
+    let (store, id) = session.ask(None);
+    let card = store.show(&id).expect("original");
+    store.change(&id, Action::Accept, true).expect("accept");
+    store.change(&id, Action::Reopen, true).expect("reopen");
+    assert!(store.respond(&card, Action::Accept).is_err());
+    assert_eq!(store.show(&id).expect("newer").history.len(), 2);
+}
+#[test]
+fn answers_are_published_before_delivery_and_never_logged() {
+    use docket_core::question::{Asker, State as Status};
+    use docket_wire::{Action, Reply, Response};
+    let mut session = Session::open();
+    let (store, id) = session.ask(Some(Asker {
+        address: "stub".into(),
+        name: None,
+    }));
+    let send = |s: &mut Shell, action| s.request(Request::Send(action)).0;
+    let secret = "private answer 🌿";
+    let reply = || Action::Answer(id.clone(), Response::Write(secret.into()));
+    let (tx, rx) = std::sync::mpsc::channel();
+    session.shell.update(&mut session.app, |s, cx| {
+        assert!(matches!(send(s, reply()), Reply::Error(_)));
+        assert!(matches!(
+            send(s, Action::Question(id.clone())),
+            Reply::State(_)
+        ));
+        assert!(matches!(
+            send(s, Action::Evidence(id.clone(), 0)),
+            Reply::State(_)
+        ));
+        assert!(matches!(send(s, reply()), Reply::State(_)));
+        let qid = id.clone();
+        s.deliver_using(cx, move |asker, text| {
+            assert_eq!(asker.address, "stub");
+            assert!(text.contains(secret));
+            let q = store.show(&qid).expect("saved before send");
+            tx.send((q.header.status, q.history.len())).expect("result");
+            false
+        });
+    });
+    session.app.run_until_parked();
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(2)).expect("delivery"),
+        (Status::Answered, 1)
+    );
+    let records = session.records();
+    assert!(!format!("{records:?}").contains(secret));
+    assert!(records.iter().any(|r|matches!(&r.detail,Detail::Navigation(t) if t.event=="Write" && t.target.as_ref()==Some(&id))));
+}
 #[test]
 fn drawer_document_and_back_from_both_screens() {
     for graph in [false, true] {

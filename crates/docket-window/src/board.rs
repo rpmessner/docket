@@ -34,12 +34,8 @@ impl Theme {
         }
     }
 
-    pub(super) fn board(
-        self,
-        board: &Dashboard<'_>,
-        scroll: &crate::control::Scroll,
-        cx: &Context<Shell>,
-    ) -> Div {
+    pub(super) fn board(self, board: &Dashboard<'_>, shell: &Shell, cx: &Context<Shell>) -> Div {
+        let scroll = &shell.scroll;
         let colors = board.headers.each_ref().map(|h| self.color(h.state));
         let mut headings = columns()
             .flex_none()
@@ -81,7 +77,11 @@ impl Theme {
                         column()
                             .flex_col()
                             .gap(px(CARD_GAP))
-                            .children(cell.cards.iter().map(|card| self.card(card, color, cx)))
+                            .children(
+                                cell.cards
+                                    .iter()
+                                    .map(|card| self.card(card, color, shell, cx)),
+                            )
                             .children(cell.note.clone().map(|text| {
                                 div().text_xs().text_color(rgb(self.muted)).child(text)
                             })),
@@ -161,7 +161,13 @@ impl Theme {
         )
     }
 
-    fn card(self, card: &Card<'_>, color: u32, cx: &Context<Shell>) -> impl IntoElement + use<> {
+    fn card(
+        self,
+        card: &Card<'_>,
+        color: u32,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> impl IntoElement + use<> {
         let id = card.ticket.id.clone();
         div()
             .id(SharedString::from(id.clone()))
@@ -182,7 +188,13 @@ impl Theme {
                     .line_height(px(LINE_HEIGHT))
                     .child(card.ticket.title.clone()),
             )
-            .child(self.metadata(card))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(self.metadata(card)))
+                    .children(shell.badge(&card.ticket.id, self, cx)),
+            )
     }
 
     fn metadata(self, card: &Card<'_>) -> Div {

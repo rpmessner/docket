@@ -62,7 +62,10 @@ mod tests {
             assert!(page.contains(&format!("Usage: docket {path}")), "{page}");
             if path == "ui send" {
                 assert!(
-                    page.contains("document NAME") && page.contains("ui send back"),
+                    page.contains("document NAME")
+                        && page.contains("ui send back")
+                        && page.contains("records a real answer")
+                        && page.contains("Agents must not answer"),
                     "{page}"
                 );
             }
@@ -151,6 +154,9 @@ mod tests {
             &["send", "board"],
             &["send", "document", "brief.md"],
             &["send", "back"],
+            &["send", "question", "test-q-1"],
+            &["send", "evidence", "test-q-1", "1"],
+            &["send", "answer", "test-q-1", "pick", "A", "B"],
             &["shot", "board.png"],
         ] {
             let result = Command::new(env!("CARGO_BIN_EXE_docket"))

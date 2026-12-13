@@ -1,15 +1,34 @@
 docket_fsm::machine! {
-    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions }
-    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle }
-    effects { Clear, Select, ReadDocument, Return }
-    refusals { NoTicket, NoDocument, NotOnGraph }
+    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Evidence }
+    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark }
+    effects { Clear, Select, ReadDocument, Return, Respond, Preview }
+    refusals { NoTicket, NoDocument, NotOnGraph, NotOnQuestions }
     transitions {
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions + Home => Dashboard / [Clear];
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions + ShowGraph => Graph / [Clear];
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions + ShowQuestions => Questions / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + Home => Dashboard / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + ShowGraph => Graph / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + ShowQuestions => Questions / [Clear];
         Dashboard | Reading | Document + Switch => Dashboard / [Clear];
         Graph | GraphReading | GraphDocument + Switch => Graph / [Clear];
-        Questions + Switch => Questions / [Clear];
+        Questions | Evidence + Switch => Questions / [Clear];
+        Questions | Evidence + Inspect => Evidence / [Preview];
+        Evidence + Back => Questions / [Return];
+        Evidence + Close => Questions / [Return];
+        Questions + Accept => Questions / [Respond];
+        Questions + Choose => Questions / [Respond];
+        Questions + Write => Questions / [Respond];
+        Questions + AskEvidence => Questions / [Respond];
+        Questions + Defer => Questions / [Respond];
+        Questions + Reopen => Questions / [Respond];
+        Questions + Resend => Questions / [Respond];
+        Questions + Mark => Questions / [Respond];
+        Evidence + Accept => Evidence / [Respond];
+        Evidence + Choose => Evidence / [Respond];
+        Evidence + Write => Evidence / [Respond];
+        Evidence + AskEvidence => Evidence / [Respond];
+        Evidence + Defer => Evidence / [Respond];
+        Evidence + Reopen => Evidence / [Respond];
+        Evidence + Resend => Evidence / [Respond];
+        Evidence + Mark => Evidence / [Respond];
 
         Dashboard | Reading | Document + Pick => Reading / [Select];
         GraphReading + Pick => GraphReading / [Select];
@@ -32,16 +51,25 @@ docket_fsm::machine! {
         GraphDocument + ZoomOut => GraphDocument;
     }
     refuse {
-        Graph | GraphDocument | Questions + Pick => NoTicket;
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Inspect => NotOnQuestions;
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Accept => NotOnQuestions;
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Choose => NotOnQuestions;
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Write => NotOnQuestions;
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + AskEvidence => NotOnQuestions;
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Defer => NotOnQuestions;
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Reopen => NotOnQuestions;
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Resend => NotOnQuestions;
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Mark => NotOnQuestions;
+        Graph | GraphDocument | Questions | Evidence + Pick => NoTicket;
         Dashboard | Graph | Questions + Close => NoTicket;
-        Dashboard | Graph | Questions | Document | GraphDocument + OpenDocument => NoTicket;
+        Dashboard | Graph | Questions | Evidence | Document | GraphDocument + OpenDocument => NoTicket;
         Dashboard | Graph | Questions | Reading | GraphReading + Back => NoDocument;
-        Dashboard | Reading | Document | Questions + Next => NotOnGraph;
-        Dashboard | Reading | Document | Questions + Previous => NotOnGraph;
-        Dashboard | Reading | Document | Questions + ZoomIn => NotOnGraph;
-        Dashboard | Reading | Document | Questions + ZoomOut => NotOnGraph;
-        Dashboard | Reading | Document | Questions + Reset => NotOnGraph;
-        Dashboard | Reading | Document | Questions + Toggle => NotOnGraph;
+        Dashboard | Reading | Document | Questions | Evidence + Next => NotOnGraph;
+        Dashboard | Reading | Document | Questions | Evidence + Previous => NotOnGraph;
+        Dashboard | Reading | Document | Questions | Evidence + ZoomIn => NotOnGraph;
+        Dashboard | Reading | Document | Questions | Evidence + ZoomOut => NotOnGraph;
+        Dashboard | Reading | Document | Questions | Evidence + Reset => NotOnGraph;
+        Dashboard | Reading | Document | Questions | Evidence + Toggle => NotOnGraph;
     }
 }
 impl State {
@@ -51,11 +79,15 @@ impl State {
     pub(super) fn drawer(self) -> bool {
         matches!(
             self,
-            Self::Reading | Self::Document | Self::GraphReading | Self::GraphDocument
+            Self::Reading
+                | Self::Document
+                | Self::GraphReading
+                | Self::GraphDocument
+                | Self::Evidence
         )
     }
     pub(super) fn document(self) -> bool {
-        matches!(self, Self::Document | Self::GraphDocument)
+        matches!(self, Self::Document | Self::GraphDocument | Self::Evidence)
     }
 }
 #[cfg(test)]
@@ -81,6 +113,21 @@ mod tests {
                     Event::OpenDocument => {
                         assert_eq!(result.is_ok(), from.drawer() && !from.document());
                     }
+                    Event::Inspect => assert_eq!(
+                        result.is_ok(),
+                        matches!(from, State::Questions | State::Evidence)
+                    ),
+                    Event::Accept
+                    | Event::Choose
+                    | Event::Write
+                    | Event::AskEvidence
+                    | Event::Defer
+                    | Event::Reopen
+                    | Event::Resend
+                    | Event::Mark => assert_eq!(
+                        result.is_ok(),
+                        matches!(from, State::Questions | State::Evidence)
+                    ),
                     Event::Back => assert_eq!(result.is_ok(), from.document()),
                     Event::Close => assert_eq!(result.is_ok(), from.drawer()),
                     Event::Toggle

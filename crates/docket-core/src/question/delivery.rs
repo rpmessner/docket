@@ -1,5 +1,5 @@
-use docket_core::herdr::query;
-use docket_core::question::Asker;
+use super::Asker;
+use crate::herdr::query;
 use serde::Deserialize;
 use std::{
     env,
@@ -29,7 +29,9 @@ fn get(address: &str) -> Option<Terminal> {
     }
     None
 }
-pub(super) fn asker() -> Option<Asker> {
+/// Capture the terminal that is asking the question.
+#[must_use]
+pub fn asker() -> Option<Asker> {
     let Ok(address) = env::var("HC_TERMINAL_ID") else {
         return None;
     };
@@ -38,8 +40,9 @@ pub(super) fn asker() -> Option<Asker> {
         address,
     })
 }
-// Never paste into a shell or an agent waiting for a permission decision.
-pub(super) fn send(asker: &Asker, message: &str) -> bool {
+/// Deliver a published change, never pasting into a shell or blocked agent.
+#[must_use]
+pub fn send(asker: &Asker, message: &str) -> bool {
     let Some(terminal) = get(&asker.address) else {
         return false;
     };
