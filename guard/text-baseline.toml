@@ -1,0 +1,3 @@
+# Counts in first-party Rust sources. Increases to expectations need approval.
+max_expectations = 0
+min_tests = 1

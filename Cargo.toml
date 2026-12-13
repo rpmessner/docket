@@ -1,0 +1,105 @@
+[workspace]
+members = ["crates/docket-core", "crates/docket-cli", "crates/docket-window"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/rpmessner/docket"
+keywords = ["tickets", "cli"]
+categories = ["command-line-utilities"]
+
+[profile.release]
+overflow-checks = true
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unstable_features = "forbid"
+unused_must_use = "deny"
+unexpected_cfgs = "deny"
+unfulfilled_lint_expectations = "deny"
+unknown_lints = "deny"
+renamed_and_removed_lints = "deny"
+non_ascii_idents = "deny"
+let_underscore_drop = "deny"
+trivial_casts = "deny"
+trivial_numeric_casts = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+redundant_imports = "warn"
+redundant_lifetimes = "warn"
+single_use_lifetimes = "warn"
+ambiguous_negative_literals = "warn"
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+
+[workspace.lints.clippy]
+# Groups have lower priority so individual entries take precedence.
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+
+# These guards cannot be overridden by allow or expect attributes.
+allow_attributes = "forbid"
+allow_attributes_without_reason = "forbid"
+
+# Panics and unfinished code.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unwrap_in_result = "deny"
+panic_in_result_fn = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+arithmetic_side_effects = "deny"
+exit = "deny"
+dbg_macro = "deny"
+mem_forget = "deny"
+
+# Casts and lossy conversions.
+as_conversions = "deny"
+as_underscore = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+cast_precision_loss = "deny"
+float_arithmetic = "deny"
+
+# Discarded results and swallowed errors.
+let_underscore_must_use = "deny"
+let_underscore_untyped = "deny"
+map_err_ignore = "deny"
+unused_result_ok = "deny"
+match_wild_err_arm = "deny"
+must_use_candidate = "deny"
+
+# Matches that hide new enum variants.
+wildcard_enum_match_arm = "deny"
+match_wildcard_for_single_variants = "deny"
+
+# Dynamic typing and shared mutability.
+coerce_container_to_any = "deny"
+rc_buffer = "deny"
+rc_mutex = "deny"
+clone_on_ref_ptr = "deny"
+redundant_clone = "warn"
+fallible_impl_from = "deny"
+iter_over_hash_type = "deny"
+
+# Terminal output belongs in one module; tests stay honest.
+print_stdout = "deny"
+print_stderr = "deny"
+ignore_without_reason = "deny"
+should_panic_without_expect = "deny"
+tests_outside_test_module = "deny"
+cfg_not_test = "deny"
+
+multiple_crate_versions = "allow"
