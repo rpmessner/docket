@@ -2,7 +2,7 @@
 id: docket-dnc.37.6
 title: "Graph and epic navigation that hold up at 15 to 20 epics"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Three concepts delivered as mock-ups; the owner chose C, Map. Build slices filed as tickets."
 ---
 
 ## What to build
