@@ -186,9 +186,16 @@ impl Shell {
             if repo.readable().is_none() {
                 continue;
             }
+            let visible = self.questions_visible();
             let event = |screen, item| {
                 if model.notifications == Some(false)
-                    || (self.active && index == self.repo && self.screen == screen)
+                    || (self.active
+                        && index == self.repo
+                        && self.desk.pinned.is_none()
+                        && (self.screen == screen
+                            || (screen == Screen::Questions
+                                && visible
+                                && self.desk.decision == screen)))
                 {
                     Event::Suppressed
                 } else {

@@ -7,6 +7,8 @@ use std::{io, time::Instant};
 #[derive(Default)]
 pub(super) struct Scroll {
     pub board: ScrollHandle,
+    pub questions: ScrollHandle,
+    pub preview: ScrollHandle,
     pub timeline: ScrollHandle,
     pub drawer: ScrollHandle,
     pub repos: ScrollHandle,
@@ -22,6 +24,8 @@ impl Scroll {
         }
         Self {
             board: copy(&self.board),
+            questions: copy(&self.questions),
+            preview: copy(&self.preview),
             timeline: copy(&self.timeline),
             drawer: copy(&self.drawer),
             repos: copy(&self.repos),
@@ -33,7 +37,7 @@ impl Scroll {
 fn xy(p: Point<Pixels>) -> [f32; 2] {
     [p.x.into(), p.y.into()]
 }
-fn control(event: Event) -> Option<&'static str> {
+pub(super) fn control(event: Event) -> Option<&'static str> {
     Some(match event {
         Event::Home => "Board",
         Event::Close => "Close",
@@ -74,7 +78,46 @@ impl Shell {
         let (selection, zoom, pan) = self.graph.state();
         WindowState {
             pid: std::process::id(),
-            screen: format!("{:?}", self.screen),
+            screen: format!("{:?}", self.current()),
+            layout: format!("{:?}", self.desk.layout),
+            tickets: format!(
+                "{:?}",
+                self.desk
+                    .parked
+                    .as_ref()
+                    .filter(|p| !p.0.pulls())
+                    .map_or(self.screen, |p| p.0)
+            ),
+            ticket_selection: if self.screen.pulls() {
+                self.desk.parked.as_ref().and_then(|p| {
+                    if p.0.graph() {
+                        selection.map(str::to_owned)
+                    } else {
+                        p.1.clone()
+                    }
+                })
+            } else {
+                self.ticket_id().map(str::to_owned)
+            },
+            decisions: format!(
+                "{:?}",
+                if self.screen.pulls() {
+                    self.screen
+                } else {
+                    self.parked_pull().unwrap_or(self.desk.decision)
+                }
+            ),
+            question: self
+                .desk
+                .engaged
+                .clone()
+                .or_else(|| self.desk.question.clone()),
+            decision_repo: self
+                .desk
+                .pinned
+                .as_ref()
+                .map(|p| p.repo.clone())
+                .or_else(|| self.repo().map(|r| model::name(&r.root))),
             viewer: self
                 .viewer
                 .as_ref()
@@ -86,7 +129,9 @@ impl Shell {
                 .as_ref()
                 .and_then(|m| m.repos.get(self.repo))
                 .map(|r| model::name(&r.root)),
-            selection: if graph {
+            selection: if self.current() == self.desk.decision {
+                self.desk.question.clone()
+            } else if graph {
                 selection.map(str::to_owned)
             } else {
                 self.selected.clone()
@@ -111,6 +156,9 @@ impl Shell {
             pan: graph.then_some(pan),
             scroll: docket_wire::Scroll {
                 board: xy(self.scroll.board.offset()),
+                questions: xy(self.scroll.questions.offset()),
+                timeline: xy(self.scroll.timeline.offset()),
+                list: xy(self.list_scroll.0.borrow().base_handle.offset()),
                 drawer: xy(self.scroll.drawer.offset()),
                 repos: xy(self.scroll.repos.offset()),
                 notices: xy(self.scroll.notices.offset()),
@@ -192,7 +240,18 @@ impl Shell {
         event: Event,
         target: Option<String>,
     ) -> Result<(), String> {
-        let from = self.screen;
+        if event == Event::ShowQuestions {
+            return self.decision_transition(event, target);
+        }
+        let from = self.current();
+        if self.screen.pulls()
+            && matches!(
+                event,
+                Event::Home | Event::ShowList | Event::ShowTimeline | Event::ShowGraph
+            )
+        {
+            self.restore_parked();
+        }
         let target = if event == Event::Switch {
             self.repo().map(|r| model::name(&r.root))
         } else {
@@ -219,6 +278,16 @@ impl Shell {
         let from = self.screen;
         let result = navigation::step(from, event).map_err(|e| format!("{e:?}"));
         if let Ok(next) = result {
+            if event == Event::ShowPulls && !from.pulls() {
+                self.desk.parked = Some((from, self.selected.clone(), self.document.clone()));
+            }
+            if event != Event::Switch {
+                self.layout(if next.to.pulls() {
+                    crate::desk::Event::Decisions
+                } else {
+                    crate::desk::Event::Tickets
+                });
+            }
             if from.graph() && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut) {
                 self.cancel_gesture();
             }
@@ -264,11 +333,21 @@ impl Shell {
             }
             if event == Event::Switch {
                 self.inbox = crate::questions::Inbox::default();
+                self.scroll.questions = ScrollHandle::default();
+                if let Some((state, _, _)) = self.desk.parked.as_mut() {
+                    *state = navigation::step(*state, Event::Switch)
+                        .map_err(|e| format!("{e:?}"))?
+                        .to;
+                    self.desk.parked = Some((*state, None, None));
+                }
+                if self.desk.pinned.is_none() {
+                    self.dismiss_decision();
+                }
             }
             if !next.effects.is_empty() && !next.effects.contains(&Effect::Respond) {
                 self.evidence.clear();
             }
-            if event == Event::Switch {
+            if event == Event::Switch && self.desk.pinned.is_none() {
                 self.viewer = None;
             }
             self.prepare();
@@ -292,7 +371,7 @@ impl Shell {
         self.record(Detail::Navigation(Transition {
             state: format!("{from:?}"),
             event: format!("{event:?}"),
-            next: format!("{:?}", self.screen),
+            next: format!("{:?}", self.current()),
             refused: error.cloned(),
             // Never echo arbitrary command arguments into the persistent log.
             target: target.filter(|_| error.is_none()),
@@ -336,7 +415,7 @@ impl Shell {
         }
         if self.screen.graph()
             && self.screen.drawer()
-            && self.size.width < gpui::px(860.)
+            && self.ticket_width() < 860
             && matches!(
                 event,
                 Event::Next
@@ -353,15 +432,13 @@ impl Shell {
             && let Some(id) = target
         {
             if self.screen.list() && event == Event::Pick {
-                if (!self.screen.drawer() || self.size.width >= gpui::px(860.))
-                    && self.list_contains(id)
-                {
+                if (!self.screen.drawer() || self.ticket_width() >= 860) && self.list_contains(id) {
                     return Ok(());
                 }
                 return Err("not a list target".into());
             }
             if self.screen.timeline() && event == Event::Pick {
-                if (!self.screen.drawer() || self.size.width >= gpui::px(860.))
+                if (!self.screen.drawer() || self.ticket_width() >= 860)
                     && self.timeline().is_some_and(|chart| chart.contains(id))
                 {
                     return Ok(());
@@ -370,7 +447,7 @@ impl Shell {
             }
             let board = self.screen == State::Dashboard
                 || (matches!(self.screen, State::Reading | State::Document)
-                    && self.size.width >= gpui::px(860.));
+                    && self.ticket_width() >= 860);
             if !board
                 || !self.repo().is_some_and(|r| {
                     docket_core::graph::dashboard(r, self.live.as_ref())
@@ -400,14 +477,78 @@ impl Shell {
         }
         Ok(())
     }
+    fn check_pane(&self, action: &Action) -> Result<(), String> {
+        let decision = match action {
+            Action::Repo(_)
+            | Action::Tickets
+            | Action::Decisions
+            | Action::Focus
+            | Action::ViewerNext
+            | Action::ViewerPrevious
+            | Action::ViewerClose => return Ok(()),
+            Action::Answer(..)
+            | Action::Evidence(..)
+            | Action::Question(_)
+            | Action::Questions
+            | Action::Pulls => true,
+            Action::Back | Action::Close
+                if self.current() == State::Evidence || self.desk.pinned.is_some() =>
+            {
+                self.desk.layout.decisions()
+            }
+            Action::Board | Action::Graph(_) | Action::List | Action::Timeline => false,
+            Action::Select(_)
+            | Action::Go(_)
+            | Action::Ungo(_)
+            | Action::Document(_)
+            | Action::Back
+            | Action::Close
+            | Action::Next
+            | Action::Previous
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::Reset => {
+                if !self.tickets_visible() && !self.screen.pulls() {
+                    return Err("Open Tickets first.".into());
+                }
+                false
+            }
+        };
+        if self.viewer.is_some()
+            && (self.screen.pulls() || self.desk.image_question.is_some() == decision)
+        {
+            return Err("Close the image viewer first.".into());
+        }
+        Ok(())
+    }
     fn send(&mut self, action: Action) -> Result<(), String> {
         use crate::viewer::Event as Image;
+        self.check_pane(&action)?;
         self.prepare();
         let (event, target) = match action {
             Action::ViewerNext => return self.viewer_event(Image::Next, None),
             Action::ViewerPrevious => return self.viewer_event(Image::Previous, None),
             Action::ViewerClose => return self.viewer_event(Image::Close, None),
-            _ if self.viewer.is_some() => return Err("Close the image viewer first.".into()),
+            Action::Focus => return self.pane(crate::desk::Event::Focus),
+            Action::Tickets => return self.pane(crate::desk::Event::Tickets),
+            Action::Decisions => return self.pane(crate::desk::Event::Decisions),
+            Action::List => (Event::ShowList, None),
+            Action::Back | Action::Close
+                if self.desk.layout.decisions() && self.desk.pinned.is_some() =>
+            {
+                self.dismiss_decision();
+                return Ok(());
+            }
+            Action::Back | Action::Close if self.current() == State::Evidence => {
+                return self.decision_transition(
+                    if matches!(action, Action::Back) {
+                        Event::Back
+                    } else {
+                        Event::Close
+                    },
+                    None,
+                );
+            }
             Action::Board => (Event::Home, None),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
@@ -436,7 +577,7 @@ impl Shell {
                 if self.screen.graph()
                     && self.ticket_id() == Some(&id)
                     && self.graph.available(Event::Toggle, Some(&id))
-                    && self.size.width >= gpui::px(860.) =>
+                    && self.ticket_width() >= 860 =>
             {
                 (Event::Close, None)
             }
@@ -458,7 +599,7 @@ impl Shell {
                     self.log_transition(self.screen, Event::Switch, None, Some(&reason));
                     return Err(reason);
                 };
-                self.repo = index;
+                self.change_repo(index);
                 (Event::Switch, Some(name))
             }
         };
@@ -515,6 +656,9 @@ mod tests {
             for &from in row.from {
                 let mut shell = Shell::empty(Some(Journal(tmp.path().to_owned())));
                 shell.screen = from;
+                if from.pulls() {
+                    shell.desk.parked = Some((State::Dashboard, None, None));
+                }
                 let result = shell.transition(row.event, None);
                 // Approval also requires a real ticket in the drawer.
                 assert_eq!(
@@ -544,20 +688,28 @@ mod tests {
         }
     }
     #[test]
-    fn gpui_distinguishes_empty_space_from_a_footer_click() {
+    fn gpui_distinguishes_empty_space_from_a_tab_click() {
         use gpui::{
             AppContext, HeadlessAppContext, MouseDownEvent, MouseUpEvent, PlatformInput, point, px,
             size,
         };
         let tmp = tempfile::tempdir().expect("state");
         let mut app = HeadlessAppContext::new(gpui_platform::current_platform(true).text_system());
-        let shell = app.new(|_| Shell::empty(Some(Journal(tmp.path().to_owned()))));
+        let shell = app.new(|_| {
+            let mut shell = Shell::empty(Some(Journal(tmp.path().to_owned())));
+            shell.model = Some(crate::Model::default());
+            shell
+        });
         let handle = app
             .open_window(size(px(800.), px(600.)), |_, _| shell.clone())
             .expect("headless");
-        for position in [point(px(400.), px(300.)), point(px(40.), px(580.))] {
+        for label in [None, Some("Board")] {
             app.update_window(handle.into(), |_, window, cx| {
                 window.draw(cx).clear(cx);
+                let position = label.map_or_else(
+                    || point(px(400.), px(300.)),
+                    |name| crate::input_tests::bounds(cx, name).center(),
+                );
                 window.simulate_mouse_move(position, cx);
                 window.dispatch_event(
                     PlatformInput::MouseDown(MouseDownEvent {
@@ -622,7 +774,8 @@ mod tests {
             ],
             ..Default::default()
         });
-        shell.size.width = gpui::px(1200.);
+        // Keep the graph visible beside its drawer and the Questions pane.
+        shell.size.width = gpui::px(1600.);
         let mut roundtrip = |req: Request| {
             let (a, b) = UnixStream::pair().expect("socket");
             docket_wire::write(&a, &req, &[]).expect("request");

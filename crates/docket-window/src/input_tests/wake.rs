@@ -174,9 +174,9 @@ fn queue() {
             .success()
     );
     reload(&mut s, Some("t99"));
-    s.click(440., 205.);
+    s.hit("test-1.1");
     s.draw();
-    s.click(860., 85.);
+    s.hit("Mark go");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
     let line = "send --json --if working t99 [docket] ready: test-1.1\n";

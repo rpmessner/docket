@@ -3,6 +3,19 @@ mod alerts;
 mod board;
 mod builds;
 mod control;
+// HeadlessAppContext has no TestAppContext::debug_bounds. Observe real painted
+// bounds without adding a hitbox or a layout child to production windows.
+macro_rules! hit {
+    ($name:expr) => {
+        |element| {
+            #[cfg(test)]
+            let element = element.child(crate::input_tests::target($name));
+            element
+        }
+    };
+}
+pub(crate) use hit;
+mod desk;
 mod drawer;
 mod editor;
 mod evidence;
@@ -64,6 +77,7 @@ struct Shell {
     evidence: evidence::Evidence,
     viewer: Option<viewer::Viewer>,
     screen: State,
+    desk: desk::Desk,
     live: Option<BTreeSet<String>>,
     builds: Option<Vec<String>>,
     limits: builds::State,
@@ -193,6 +207,7 @@ impl Shell {
             evidence: evidence::Evidence::default(),
             viewer: None,
             screen: State::Dashboard,
+            desk: desk::Desk::default(),
             live: None,
             builds: None,
             limits: builds::State::Closed,

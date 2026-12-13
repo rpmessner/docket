@@ -68,6 +68,7 @@ impl Shell {
         Some(
             div()
                 .id(SharedString::from(format!("badge-{ticket}")))
+                .map(crate::hit!("question badge"))
                 .rounded_md()
                 .px_1()
                 .bg(rgb(t.accent))
@@ -97,7 +98,7 @@ impl Shell {
             .collect();
         open.sort_by_key(|q| {
             (
-                self.selected.as_ref() != Some(&q.header.id),
+                self.desk.question.as_ref() != Some(&q.header.id),
                 q.header.status == Status::SetAside,
                 &q.header.created,
                 &q.header.id,
@@ -233,6 +234,7 @@ impl Shell {
             meta = meta.child(
                 div()
                     .id("pull-subject")
+                    .map(crate::hit!("pull subject"))
                     .text_color(rgb(t.accent))
                     .child(format!("{repo} #{number}{title} ↗"))
                     .when(exit.is_none(), |link| {
@@ -262,8 +264,16 @@ impl Shell {
         let h = &q.header;
         let id = &h.id;
         let exit = self.inbox.exits.get(id);
+        let key = id.clone();
         let mut card = stack()
             .id(SharedString::from(id.clone()))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, _, _, _| {
+                    s.desk.engaged = Some(key.clone());
+                    s.layout(crate::desk::Event::Decisions);
+                }),
+            )
             .p_4()
             .rounded_md()
             .bg(rgb(t.surface))
@@ -271,7 +281,7 @@ impl Shell {
             .when(exit.is_some(), Styled::h_full)
             .border_color(rgb(if exit.is_some() {
                 t.colors[1]
-            } else if self.selected.as_ref() == Some(id) {
+            } else if self.desk.question.as_ref() == Some(id) {
                 t.accent
             } else {
                 t.border
@@ -286,7 +296,10 @@ impl Shell {
             .child(if exit.is_some() {
                 q.ask.clone().into_any_element()
             } else {
-                crate::prose::Prose::new(t, self, cx).ask(q)
+                div()
+                    .map(crate::hit!("ask text"))
+                    .child(crate::prose::Prose::new(t, self, cx).ask(q))
+                    .into_any_element()
             });
         if let Some(rec) = &h.recommendation {
             card = card.child(
@@ -302,6 +315,7 @@ impl Shell {
                 evidence = evidence.child(
                     div()
                         .id(("evidence", n))
+                        .map(crate::hit!("evidence"))
                         .child(format!("{}. {name}", n.saturating_add(1)))
                         .when(exit.is_none(), |item| {
                             item.cursor_pointer()

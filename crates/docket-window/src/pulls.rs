@@ -133,6 +133,19 @@ impl Shell {
             .iter()
             .find(|p| p.url == url)
     }
+    pub(super) fn pull_reading(&self, repo: String) -> Option<crate::desk::Reading> {
+        let url = if self.screen.pulls() {
+            self.selected.as_deref()
+        } else {
+            self.desk.parked.as_ref()?.1.as_deref()
+        };
+        let p = self.pull(url?)?;
+        Some(crate::desk::Reading {
+            repo,
+            title: p.title.clone(),
+            body: p.body.to_string(),
+        })
+    }
     pub(super) fn pull_title(&self, url: &str) -> Option<&str> {
         self.pull(url).map(|p| p.title.as_str())
     }

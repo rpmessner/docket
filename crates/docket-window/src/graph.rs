@@ -668,6 +668,7 @@ impl Camera {
             .bg(rgb(if chosen { t.border } else { t.surface }))
             .hover(|s| s.bg(rgb(t.border)))
             .when(faded, |s| s.opacity(0.35))
+            .map(crate::hit!(card.id.clone()))
             .child(meta)
             .when(!compact, |s| {
                 s.child(

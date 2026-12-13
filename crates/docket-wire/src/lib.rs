@@ -12,6 +12,10 @@ use std::{
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Board,
+    List,
+    Focus,
+    Tickets,
+    Decisions,
     Graph(Option<String>),
     Questions,
     Timeline,
@@ -77,6 +81,18 @@ pub enum Reply {
 pub struct WindowState {
     pub pid: u32,
     pub screen: String,
+    #[serde(default)]
+    pub layout: String,
+    #[serde(default)]
+    pub tickets: String,
+    #[serde(default)]
+    pub ticket_selection: Option<String>,
+    #[serde(default)]
+    pub decisions: String,
+    #[serde(default)]
+    pub question: Option<String>,
+    #[serde(default)]
+    pub decision_repo: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,6 +116,12 @@ pub struct WindowState {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Scroll {
     pub board: [f32; 2],
+    #[serde(default)]
+    pub questions: [f32; 2],
+    #[serde(default)]
+    pub list: [f32; 2],
+    #[serde(default)]
+    pub timeline: [f32; 2],
     pub drawer: [f32; 2],
     pub repos: [f32; 2],
     pub notices: [f32; 2],

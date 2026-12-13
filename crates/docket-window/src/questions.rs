@@ -129,7 +129,7 @@ impl Shell {
         self.questions().iter().find(|q| q.header.id == id)
     }
     pub(super) fn prepare_editors(&mut self, t: Theme, cx: &mut Context<Self>) {
-        if !matches!(self.screen, State::Questions | State::Evidence) {
+        if !self.questions_visible() {
             return;
         }
         let ids: Vec<_> = self
@@ -151,14 +151,20 @@ impl Shell {
     fn inspect(&mut self, id: &str, n: usize) -> Result<(), String> {
         let q = self.question(id).ok_or("unknown question")?;
         let target = q.evidence.get(n).ok_or("unknown evidence entry")?.clone();
-        let siblings = crate::prose::question_links(q, self.evidence_root());
+        let siblings = crate::prose::question_links(q, self.evidence_root(true));
         self.open_target(&target, Some(id), &siblings)
     }
     pub(super) fn question_action(&mut self, id: &str, cmd: Command) -> Result<(), String> {
         let event = cmd.event();
-        let from = self.screen;
+        let from = self.desk.decision;
         let result: Result<(), String> = (|| {
             let step = navigation::step(from, event).map_err(|e| format!("{e:?}"))?;
+            if self.desk.pinned.is_some() {
+                return Err("Dismiss the previous decision first.".into());
+            }
+            if !self.questions_visible() && !matches!(cmd, Command::Focus) {
+                return Err("Open Questions first.".into());
+            }
             if from == State::Evidence
                 && self.size.width < gpui::px(860.)
                 && !matches!(cmd, Command::Focus)
@@ -198,7 +204,7 @@ impl Shell {
         if event == Event::Inspect {
             return Ok(());
         }
-        self.transition(event, Some(id.to_owned()))
+        self.decision_transition(event, Some(id.to_owned()))
     }
     fn respond(&mut self, id: &str, r: Response) -> Result<(), String> {
         let q = self.question(id).ok_or("question removed")?;

@@ -69,7 +69,7 @@ fn resolve(root: &Path, name: &str) -> Result<(Route, PathBuf), String> {
 }
 
 use crate::{
-    Event, Shell, State,
+    Event, Shell,
     markdown::{self, Block, Span, Style},
     theme::Theme,
 };
@@ -174,17 +174,17 @@ fn folder(root: &Path, path: &Path) -> Result<Vec<Block>, String> {
 }
 
 impl Shell {
-    pub(super) fn evidence_root(&self) -> Option<&Path> {
+    pub(super) fn evidence_root(&self, decision: bool) -> Option<&Path> {
         let root = &self.repo()?.root;
-        if matches!(self.screen, State::Questions | State::Evidence) {
+        if decision {
             self.model.as_ref()?.roots.get(root).map(PathBuf::as_path)
         } else {
             Some(root)
         }
     }
-    fn page(&self, name: &str) -> Result<Page, String> {
+    fn page(&self, name: &str, decision: bool) -> Result<Page, String> {
         let canonical = self
-            .evidence_root()
+            .evidence_root(decision)
             .ok_or("No repository.")?
             .canonicalize()
             .map_err(|e| e.to_string())?;
@@ -222,8 +222,19 @@ impl Shell {
         })
     }
     pub(super) fn refresh_evidence(&mut self) {
+        if self.desk.pinned.is_none()
+            && let Some(page) = &self.desk.preview.page
+        {
+            match self.page(&page.name, true) {
+                Ok(updated) => self.desk.preview.page = Some(updated),
+                Err(error) => {
+                    self.desk.preview.clear();
+                    self.desk.preview.error = Some(error);
+                }
+            }
+        }
         if let Some(page) = &self.evidence.page {
-            match self.page(&page.name) {
+            match self.page(&page.name, false) {
                 Ok(page) => self.evidence.page = Some(page),
                 Err(e) => {
                     self.evidence.clear();
@@ -233,8 +244,25 @@ impl Shell {
         }
     }
     pub(super) fn evidence_view(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        let page = self.evidence.page.as_ref()?;
-        let prose = crate::prose::Prose::new(t, self, cx).document(&page.source, &page.blocks);
+        self.render_page(&self.evidence, None, t, cx)
+    }
+    pub(super) fn preview_view(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        if let Some(error) = &self.desk.preview.error {
+            return Some(div().text_color(rgb(t.colors[2])).child(error.clone()));
+        }
+        self.render_page(&self.desk.preview, self.desk.question.clone(), t, cx)
+    }
+    fn render_page(
+        &self,
+        data: &Evidence,
+        question: Option<String>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let page = data.page.as_ref()?;
+        let prose = crate::prose::Prose::new(t, self, cx)
+            .question(question)
+            .document(&page.source, &page.blocks);
         Some(
             div()
                 .flex()
@@ -244,7 +272,7 @@ impl Shell {
                     page.blocks
                         .iter()
                         .enumerate()
-                        .map(|(i, b)| prose.block(i, b)),
+                        .map(|(i, b)| prose.block(i, b).map(crate::hit!("preview text"))),
                 ),
         )
     }
@@ -254,12 +282,15 @@ impl Shell {
         question: Option<&str>,
         siblings: &[String],
     ) -> Result<(), String> {
+        if question.is_some() && self.desk.pinned.is_some() {
+            return Err("Dismiss the previous decision first.".into());
+        }
         if question.is_some_and(|id| self.inbox.exiting(id)) {
             return Err("Wait for the receipt to finish before opening evidence.".into());
         }
         self.evidence.error = None;
         let root = self
-            .evidence_root()
+            .evidence_root(question.is_some())
             .ok_or("No repository.")?
             .canonicalize()
             .map_err(|e| e.to_string())?;
@@ -292,14 +323,22 @@ impl Shell {
                             paths.len().saturating_sub(1)
                         });
                     self.viewer = Some(crate::viewer::Viewer::open(root, paths, index)?);
+                    self.desk.image_question = question.map(str::to_owned);
+                    if question.is_some() {
+                        self.layout(crate::desk::Event::Decisions);
+                        self.desk.question.clone_from(&self.desk.image_question);
+                    }
                     return Ok(());
                 }
                 Route::Folder | Route::Markdown => relative(&root, &path)?,
             }
         };
-        let page = self.page(&name)?;
+        let page = self.page(&name, question.is_some())?;
         if let Some(id) = question {
-            self.transition(Event::Inspect, Some(id.to_owned()))?;
+            self.decision_transition(Event::Inspect, Some(id.to_owned()))?;
+            self.scroll.preview = gpui::ScrollHandle::default();
+            self.desk.preview.page = Some(page);
+            return Ok(());
         } else if !self.screen.document() {
             self.transition(Event::OpenDocument, Some(name))?;
         }
@@ -318,7 +357,7 @@ impl Shell {
             .collect::<Vec<_>>();
         let path = format!("{prefix}{name}");
         if matches!(
-            resolve(self.evidence_root().ok_or("No repo.")?, &path),
+            resolve(self.evidence_root(false).ok_or("No repo.")?, &path),
             Ok((Route::Markdown, _))
         ) {
             return self.transition(Event::OpenDocument, Some(name.into()));

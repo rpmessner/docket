@@ -119,6 +119,7 @@ impl Shell {
                 return tile.child(
                     div()
                         .id(key)
+                        .map(crate::hit!(alt.to_owned()))
                         .cursor_pointer()
                         .w_full()
                         .child(
@@ -152,18 +153,23 @@ impl Shell {
             }
         }
         let name = url.to_owned();
-        let link = div().id(key).truncate().child(name.clone()).when(
-            url.starts_with("https://") && !url.contains(char::is_control),
-            |d| {
-                d.cursor_pointer()
-                    .text_color(rgb(t.accent))
-                    .underline()
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.evidence.external(name.clone().into());
-                        s.evidence.launch(cx);
-                    }))
-            },
-        );
+        let link = div()
+            .id(key)
+            .map(crate::hit!("failed image"))
+            .truncate()
+            .child(name.clone())
+            .when(
+                url.starts_with("https://") && !url.contains(char::is_control),
+                |d| {
+                    d.cursor_pointer()
+                        .text_color(rgb(t.accent))
+                        .underline()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.evidence.external(name.clone().into());
+                            s.evidence.launch(cx);
+                        }))
+                },
+            );
         tile.p_2()
             .text_sm()
             .bg(rgb(t.background))

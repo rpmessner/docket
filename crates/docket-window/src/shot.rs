@@ -24,6 +24,7 @@ impl Shell {
             viewer: self.viewer.clone(),
             evidence: self.evidence.clone(),
             screen: self.screen,
+            desk: self.desk.clone(),
             live: self.live.clone(),
             builds: self.builds.clone(),
             limits: self.limits,

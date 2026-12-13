@@ -37,6 +37,7 @@ impl Theme {
     pub(super) fn filter(self, label: &'static str, active: bool) -> gpui::Stateful<Div> {
         div()
             .id(label)
+            .map(crate::hit!(label))
             .text_xs()
             .px_2()
             .py_1()
@@ -119,6 +120,7 @@ impl Theme {
                 .underline()
                 .text_color(rgb(self.accent))
                 .hover(|d| d.text_color(rgb(self.foreground)))
+                .map(crate::hit!("View all"))
                 .child(format!("+{hidden} more · View all {}", cell.count))
                 .on_click(cx.listener(move |s, _, _, cx| s.view_all(epic.as_deref(), state, cx))),
         )
@@ -274,6 +276,7 @@ impl Theme {
         let id = card.ticket.id.clone();
         div()
             .id(SharedString::from(id.clone()))
+            .map(crate::hit!(id.clone()))
             .rounded_md()
             .bg(rgb(self.surface))
             .border_l(px(STRIPE_WIDTH))

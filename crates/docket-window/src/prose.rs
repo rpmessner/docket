@@ -134,9 +134,13 @@ impl<'a> Prose<'a> {
         self.siblings = links.into();
         self
     }
+    pub(super) fn question(mut self, id: Option<String>) -> Self {
+        self.question = id;
+        self
+    }
     pub(super) fn ask(mut self, q: &Question) -> AnyElement {
         self.question = Some(q.header.id.clone());
-        self.siblings = question_links(q, self.shell.evidence_root()).into();
+        self.siblings = question_links(q, self.shell.evidence_root(true)).into();
         self.prose(
             "ask".into(),
             &[Span {
@@ -157,7 +161,7 @@ impl<'a> Prose<'a> {
                 .map(|url| (0..span.text.len(), url.clone()))
                 .collect();
         }
-        let root = self.shell.evidence_root();
+        let root = self.shell.evidence_root(self.question.is_some());
         if let Some(url) = &span.style.link {
             vec![(0..span.text.len(), destination(root, &self.source, url))]
         } else {

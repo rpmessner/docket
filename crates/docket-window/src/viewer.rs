@@ -140,6 +140,7 @@ impl Shell {
                 }
                 Effect::Dismiss => {
                     self.viewer = None;
+                    self.desk.image_question = None;
                     return Ok(());
                 }
                 Effect::Grow => v.zoom = v.zoom.saturating_add(1).min(8),
@@ -180,7 +181,7 @@ impl Shell {
             v.paths.len(),
             v.path()?
         );
-        let narrow = self.size.width < px(860.);
+        let narrow = self.size.width < px(860.) || self.desk.layout.split();
         let bar = div()
             .flex()
             .items_center()
@@ -322,10 +323,15 @@ impl Shell {
     }
     pub(super) fn modal(&self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let v = self.viewer.as_ref()?;
-        let focus = w.use_state(cx, |_, cx| cx.focus_handle()).read(cx).clone();
-        if !focus.is_focused(w) {
-            focus.focus(w, cx);
-        }
+        // Focus once on open, not on every redraw of the other pane's editor.
+        let focus = w
+            .use_state(cx, |window, cx| {
+                let focus = cx.focus_handle();
+                focus.focus(window, cx);
+                focus
+            })
+            .read(cx)
+            .clone();
         let bar = self.viewer_toolbar(t, cx)?;
         let canvas = Self::image_area(v, w, cx);
         Some(
@@ -335,7 +341,7 @@ impl Shell {
                 .occlude()
                 .flex()
                 .flex_col()
-                .bg(gpui::rgba(0x090b_10ef))
+                .bg(rgb(t.background))
                 .track_focus(&focus)
                 .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
                     let event = match e.keystroke.key.as_str() {
@@ -356,6 +362,9 @@ impl Shell {
                         }
                     }),
                 )
+                .when_some(self.desk.pinned.as_ref(), |area, pin| {
+                    area.child(div().p_2().child(self.reading_label(&pin.repo)))
+                })
                 .child(bar)
                 .children(v.error.clone())
                 .child(

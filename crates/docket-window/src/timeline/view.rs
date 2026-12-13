@@ -23,7 +23,7 @@ impl Shell {
         if chart.rows.is_empty() {
             return div().p_4().child("No open tickets.");
         }
-        let width = i32::try_from(u32::from(self.size.width))
+        let width = i32::try_from(self.ticket_width())
             .unwrap_or(i32::MAX)
             .saturating_sub(if self.screen.drawer() { 380 } else { 0 });
         let title = width.saturating_mul(2).div_euclid(5);
@@ -196,6 +196,7 @@ impl Row {
         let idle = self.idle.map_or_else(|| "—".into(), |d| format!("{d}d"));
         strip()
             .id(SharedString::from(id.clone()))
+            .map(crate::hit!(id.clone()))
             .rounded_md()
             .h(px(50.))
             .mb(px(4.))

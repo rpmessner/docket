@@ -359,6 +359,7 @@ impl Shell {
                 body = body.child(
                     div()
                         .id(("document", index))
+                        .map(crate::hit!(name.clone()))
                         .py_1()
                         .cursor_pointer()
                         .text_color(rgb(t.accent))

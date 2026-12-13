@@ -106,11 +106,14 @@ impl Shell {
                         shell.inbox.highlight = Some(token);
                     }
                     let next = shell.inbox.advance(&id, event);
+                    if next.is_none() && shell.desk.engaged.as_ref() == Some(&id) {
+                        shell.desk.engaged = None;
+                    }
                     if next.is_none()
-                        && shell.selected.as_ref() == Some(&id)
-                        && shell.screen == crate::State::Questions
+                        && shell.desk.question.as_ref() == Some(&id)
+                        && shell.desk.decision == crate::State::Questions
                     {
-                        shell.selected = None;
+                        shell.desk.question = None;
                     }
                     cx.notify();
                     next

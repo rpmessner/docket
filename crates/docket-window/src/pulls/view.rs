@@ -46,6 +46,7 @@ impl Shell {
             if let Some(url) = url {
                 header = header.child(
                     link.id("host-pulls")
+                        .map(crate::hit!("host pulls"))
                         .text_color(rgb(t.accent))
                         .cursor_pointer()
                         .hover(Styled::underline)
@@ -120,6 +121,7 @@ impl Shell {
                     list = list.child(
                         self.pull_row(repo, p, t, cx, false)
                             .id(("pull", p.number))
+                            .map(crate::hit!("pull row"))
                             .cursor_pointer()
                             .hover(|d| d.border_color(rgb(t.accent)))
                             .on_click(cx.listener(move |s, _, _, cx| {

@@ -43,7 +43,9 @@ impl Shell {
         self.navigate(Event::ShowList, cx);
     }
     pub(crate) fn prepare_search(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) {
-        let visible = self.screen.list() && (!self.screen.drawer() || self.size.width >= px(860.));
+        let visible = self.tickets_visible()
+            && self.screen.list()
+            && (!self.screen.drawer() || self.ticket_width() >= 860);
         let Some(repo) = self.repo().filter(|_| visible) else {
             self.search = None;
             return;
@@ -253,6 +255,7 @@ impl Shell {
         };
         div()
             .id(gpui::SharedString::from(id.clone()))
+            .map(crate::hit!(id.clone()))
             .flex()
             .items_center()
             .gap_3()

@@ -1,3 +1,4 @@
+mod panes;
 use crate::{Event, Shell, State, model, theme::Theme};
 use docket_core::{Repository, graph};
 use gpui::{Div, Window, div, prelude::*, px, rgb};
@@ -62,6 +63,7 @@ impl Theme {
     ) -> gpui::Stateful<Div> {
         div()
             .id(id)
+            .map(crate::hit!(label.clone()))
             .rounded_md()
             .px_3()
             .py_1()
@@ -117,9 +119,7 @@ impl Shell {
                     .child(self.graph.render(t, self, cx)),
             );
         } else if !drawer || !narrow {
-            let content = if matches!(self.screen, State::Questions | State::Evidence) {
-                self.question_cards(t, cx)
-            } else if self.screen.pulls() {
+            let content = if self.screen.pulls() {
                 self.pull_cards(repo, t, cx)
             } else {
                 t.board(&graph::dashboard(repo, self.live.as_ref()), self, cx)
@@ -159,7 +159,7 @@ impl Shell {
         };
         button.on_click(cx.listener(move |shell, _, _, cx| {
             shell.flush_wheel();
-            shell.repo = index;
+            shell.change_repo(index);
             shell.navigate(Event::Switch, cx);
         }))
     }
@@ -171,36 +171,6 @@ impl Shell {
             .py_2()
             .border_t_1()
             .border_color(rgb(t.border));
-        for (label, event, active) in [
-            (
-                "Board",
-                Event::Home,
-                matches!(
-                    self.screen,
-                    State::Dashboard | State::Reading | State::Document
-                ),
-            ),
-            ("List", Event::ShowList, self.screen.list()),
-            ("Graph", Event::ShowGraph, self.screen.graph()),
-            ("Timeline", Event::ShowTimeline, self.screen.timeline()),
-            (
-                "Questions",
-                Event::ShowQuestions,
-                matches!(self.screen, State::Questions | State::Evidence),
-            ),
-            ("Pull requests", Event::ShowPulls, self.screen.pulls()),
-        ] {
-            footer = footer.child(
-                t.button(label, label.into(), active)
-                    .when(matches!(event, Event::ShowQuestions), |button| {
-                        t.counted(button, self.waiting_count(self.repo), false)
-                    })
-                    .when(event == Event::ShowPulls, |button| {
-                        t.counted(button, self.pull_count(self.repo).unwrap_or_default(), true)
-                    })
-                    .on_click(cx.listener(move |shell, _, _, cx| shell.navigate(event, cx))),
-            );
-        }
         if let Some(indicator) = self.build_indicator(t, cx) {
             footer = footer.child(div().flex_1()).child(indicator);
         }
@@ -212,22 +182,25 @@ impl Render for Shell {
         let start = std::time::Instant::now();
         if self.size != window.viewport_size() {
             self.size = window.viewport_size();
+            self.resize_desk();
             self.record(docket_wire::Detail::Resize {
                 size: self.state().size,
             });
         }
         self.scale = window.scale_factor();
         self.prepare();
-        let narrow = self.size.width < px(860.);
-        let graph_visible =
-            self.screen.graph() && !(narrow && self.screen.drawer()) && self.repo().is_some();
+        let narrow = self.ticket_width() < 860;
+        let graph_visible = self.tickets_visible()
+            && self.screen.graph()
+            && !(narrow && self.screen.drawer())
+            && self.repo().is_some();
         self.graph.animate(graph_visible, self.started, start, cx);
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
         self.prepare_editors(t, cx);
         self.prepare_search(t, window, cx);
         self.refresh_pulls(cx);
         let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
-        let mut body = div().flex_1();
+        let mut body = self.panes(t, window, cx);
         let mut notices = div()
             .id("notices")
             .track_scroll(&self.scroll.notices)
@@ -243,17 +216,6 @@ impl Render for Shell {
             );
             if let Some(repo) = model.repos.get(self.repo) {
                 header = header.child(div().flex_1().truncate().child(model::name(&repo.root)));
-                if let Some(snapshot) = repo.readable() {
-                    body = self.body(t, snapshot, narrow, cx);
-                } else {
-                    body = body
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .p_6()
-                        .children(self.outage_heading(t, cx))
-                        .child(div().text_color(rgb(t.colors[2])).children(repo.message()));
-                }
             }
             let mut switcher = row()
                 .id("repos")
@@ -269,7 +231,9 @@ impl Render for Shell {
             }
             header = header.child(switcher);
         } else {
-            body = body.children(model::loading(self.started.elapsed()));
+            body = div()
+                .flex_1()
+                .children(model::loading(self.started.elapsed()));
         }
         let this = cx.entity();
         let monitor = gpui::canvas(
@@ -307,9 +271,6 @@ impl Render for Shell {
             .children(self.limit_controls(t, cx))
             .child(self.footer(t, cx))
             .child(monitor)
-            .when(self.repo().is_some(), |page| {
-                page.children(self.modal(t, window, cx))
-            })
     }
 }
 

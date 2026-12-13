@@ -44,9 +44,9 @@ fn board_filters_survive_install_and_more_opens_all_closed_children() {
             .write_all(ticket.as_bytes())
             .expect("write");
     }
-    s.click(940., 80.);
+    s.hit("Show Done");
     s.draw();
-    s.click(120., 698.);
+    s.hit("List");
     s.draw();
     s.shell.update(&mut s.app, |shell, cx| {
         let mut model = Model::default();
@@ -70,9 +70,9 @@ fn board_filters_survive_install_and_more_opens_all_closed_children() {
         shell.repo = 1;
     });
     s.draw();
-    s.click(40., 698.);
+    s.hit("Board");
     s.draw();
-    s.click(820., 377.);
+    s.hit("View all");
     s.draw();
     assert_eq!(s.state().screen, "List");
     s.shell.update(&mut s.app, |shell, _| {
@@ -82,19 +82,19 @@ fn board_filters_survive_install_and_more_opens_all_closed_children() {
         }
     });
     s.type_search("test-1.7");
-    s.click(150., 232.);
+    s.hit("test-1.7");
     assert_eq!(s.state().selection.as_deref(), Some("test-1.7"));
 }
 #[test]
 fn list_search_is_private_and_keyboard_opens_a_result() {
     let mut s = Session::open();
-    s.click(120., 698.);
+    s.hit("List");
     s.draw();
     assert_eq!(s.state().screen, "List");
     s.type_search("private-query");
-    s.click(40., 698.);
+    s.hit("Board");
     s.draw();
-    s.click(120., 698.);
+    s.hit("List");
     s.draw();
     s.shell.update(&mut s.app, |shell, _| {
         assert!(!shell.list_contains("test-1.1"));
@@ -110,6 +110,6 @@ fn list_search_is_private_and_keyboard_opens_a_result() {
     s.type_search("READ test-1.1");
     s.list_key("enter");
     assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
-    s.click(950., 85.);
+    s.hit("Close");
     assert_eq!(s.state().screen, "List");
 }
