@@ -140,7 +140,10 @@ mod tests {
         put(root.join("foreman.toml"), &registry).expect("registry");
         stage(root, &["custom/test.md"]);
         result(&docket(root, &["check"]), 0);
-        result(&docket(root, &["doc", "path", "review", "old-a"]), 0);
+        result(
+            &docket(root, &["doc", "path", "review", "old-a", "--json"]),
+            0,
+        );
         put(root.join("docket.toml"), "prefix='new'").expect("cutover");
         result(&docket(root, &["check"]), 2);
         assert_eq!(
@@ -206,6 +209,17 @@ mod tests {
         );
     }
     #[test]
+    fn piped_doc_path_is_a_bare_path_for_command_substitution() {
+        let repo = fixture();
+        let root = repo.path();
+        let out = docket(root, &["doc", "path", "report", "ex-a", "--next"]);
+        assert!(out.status.success(), "{out:?}");
+        let expected = root.join("builds/ex-a/report.md");
+        assert_eq!(out.stdout, format!("{}\n", expected.display()).as_bytes());
+        let json = docket(root, &["--json", "doc", "path", "report", "ex-a", "--next"]);
+        assert_eq!(result(&json, 0).path.as_deref(), expected.to_str());
+    }
+    #[test]
     fn paths_use_main_even_from_a_nested_worktree_directory() {
         let repo = fixture();
         let root = repo.path();
@@ -240,9 +254,12 @@ mod tests {
                 ("evidence", "evidence"),
             ] {
                 assert_eq!(
-                    result(&docket(cwd, &["doc", "path", kind, "ex-a.1", "--next"]), 0)
-                        .path
-                        .as_deref(),
+                    result(
+                        &docket(cwd, &["doc", "path", kind, "ex-a.1", "--next", "--json"]),
+                        0
+                    )
+                    .path
+                    .as_deref(),
                     build.join(name).to_str()
                 );
             }
@@ -256,7 +273,10 @@ mod tests {
                 "decision",
                 "retro",
             ] {
-                let value = result(&docket(cwd, &["doc", "path", "note", kind, "my-slug"]), 0);
+                let value = result(
+                    &docket(cwd, &["doc", "path", "note", kind, "my-slug", "--json"]),
+                    0,
+                );
                 let path = value.path.as_deref().expect("path");
                 assert!(
                     Path::new(path).starts_with(root.join("notes"))
@@ -266,7 +286,10 @@ mod tests {
         }
         assert!(!root.join("notes").exists());
         fs::remove_file(root.join("linked/docket.toml")).expect("simulate pre-cutover worktree");
-        result(&docket(&nested, &["doc", "path", "brief", "ex-a"]), 0);
+        result(
+            &docket(&nested, &["doc", "path", "brief", "ex-a", "--json"]),
+            0,
+        );
         fs::create_dir(root.join("linked/tickets")).expect("linked tickets");
         stage(&root.join("linked"), &["stray.md"]);
         result(&docket(&nested, &["check"]), 2);

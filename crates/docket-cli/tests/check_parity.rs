@@ -22,17 +22,26 @@ mod tests {
     };
     const DOCKET: &str = env!("CARGO_BIN_EXE_docket");
     fn compare(root: &Path, args: &[&str]) {
-        let run = |bin: &str| {
+        let run = |bin: &str, flags: &[&str]| {
             let out = Command::new(bin)
                 .current_dir(root)
                 .args(args)
-                .arg("--json")
+                .args(flags)
                 .output()
                 .expect("run");
             assert!(out.status.success(), "{bin} {args:?}: {out:?}");
-            serde_json::from_slice::<Answer>(&out.stdout).expect("JSON")
+            out.stdout
         };
-        assert_eq!(run(DOCKET), run("foreman"), "{} {args:?}", root.display());
+        if args.starts_with(&["doc", "path"]) {
+            assert_eq!(
+                run(DOCKET, &[]),
+                run("foreman", &[]),
+                "{} {args:?}",
+                root.display()
+            );
+        }
+        let json = |bin| serde_json::from_slice::<Answer>(&run(bin, &["--json"])).expect("JSON");
+        assert_eq!(json(DOCKET), json("foreman"), "{} {args:?}", root.display());
     }
     #[test]
     fn registered_checks() {

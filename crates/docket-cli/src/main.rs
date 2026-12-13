@@ -65,7 +65,7 @@ fn arguments() -> Result<Arguments, io::Error> {
         id: None,
         status: None,
         ticket_type: None,
-        json: !io::stdout().is_terminal(),
+        json: false,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -98,6 +98,10 @@ fn arguments() -> Result<Arguments, io::Error> {
         && (result.status.is_some() || result.ticket_type.is_some())
     {
         return Err(usage("filters are supported by ls and ready only"));
+    }
+    // `doc path` is used in $(...) like Foreman's: only explicit --json wraps the path.
+    if result.verb != "doc" && !io::stdout().is_terminal() {
+        result.json = true;
     }
     Ok(result)
 }
