@@ -2,7 +2,7 @@
 id: docket-dnc.30.2
 title: "Pull requests view: what is waiting on Ryan, with assent"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.30
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 48; Ryan approved dotfiles 25 and docket 48 from the screen and the coordinator merged them under the merge rule. Follow-ups: .30.5 (done), docket-dnc.30.9, .30.8."
 ---
 
 ## What to build

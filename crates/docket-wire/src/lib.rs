@@ -1,12 +1,11 @@
 //! One request per Unix connection. A JSON line in each direction, followed
 //! by a binary payload (PNG or JSONL) to EOF for shot and events only.
+pub use docket_platform::control::runtime;
+use docket_platform::control::{self, Connection};
 use serde::{Deserialize, Serialize};
 use std::{
-    env,
     io::{self, BufRead, BufReader, Read, Write},
-    os::unix::net::UnixStream,
     path::PathBuf,
-    time::Duration,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -169,22 +168,11 @@ pub struct Transition {
 }
 
 /// # Errors
-/// Requires an absolute runtime directory.
-pub fn runtime() -> io::Result<PathBuf> {
-    env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .map(|p| p.join("docket"))
-        .ok_or_else(|| io::Error::other("no running docket window: set XDG_RUNTIME_DIR"))
-}
-
-/// # Errors
 /// Fails on timeout, invalid JSON, truncation or oversized headers.
 pub fn read<T: serde::de::DeserializeOwned>(
-    stream: &UnixStream,
-) -> io::Result<(T, BufReader<&UnixStream>)> {
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let mut reader = BufReader::new(stream);
+    stream: &Connection,
+) -> io::Result<(T, BufReader<&Connection>)> {
+    let mut reader = control::reader(stream)?;
     let mut bytes = Vec::new();
     reader.by_ref().take(16384).read_until(b'\n', &mut bytes)?;
     if bytes.last() != Some(&b'\n') {
@@ -195,8 +183,8 @@ pub fn read<T: serde::de::DeserializeOwned>(
 
 /// # Errors
 /// Fails on serialization, timeout or disconnect.
-pub fn write(mut stream: &UnixStream, header: &impl Serialize, body: &[u8]) -> io::Result<()> {
-    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+pub fn write(stream: &Connection, header: &impl Serialize, body: &[u8]) -> io::Result<()> {
+    let mut stream = control::writer(stream)?;
     let mut bytes = serde_json::to_vec(header)?;
     bytes.push(b'\n');
     stream.write_all(&bytes)?;

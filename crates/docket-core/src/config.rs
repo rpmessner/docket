@@ -5,7 +5,7 @@ use crate::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
-    env, fs,
+    fs,
     io::ErrorKind,
     path::{Path, PathBuf},
     process::Command,
@@ -46,19 +46,8 @@ fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, RepositoryError> 
         Err(e) => Err(io(path, e)),
     }
 }
-fn expand(path: PathBuf) -> PathBuf {
-    if let Ok(relative) = path.strip_prefix("~")
-        && let Some(home) = env::home_dir()
-    {
-        return home.join(relative);
-    }
-    path
-}
 fn registry() -> Result<Vec<Registration>, RepositoryError> {
-    let Some(dir) = env::var_os("FOREMAN_CONFIG_DIR")
-        .map(PathBuf::from)
-        .or_else(|| env::home_dir().map(|home| home.join(".config/foreman")))
-    else {
+    let Some(dir) = docket_platform::registry_dir() else {
         return Ok(Vec::new());
     };
     let mut repos = read::<Registry>(&dir.join("foreman.toml"))?
@@ -78,8 +67,8 @@ fn registry() -> Result<Vec<Registration>, RepositoryError> {
         }
     }
     for repo in &mut repos {
-        repo.path = repo.path.take().map(expand);
-        repo.code_path = repo.code_path.take().map(expand);
+        repo.path = repo.path.take().map(docket_platform::expand_home);
+        repo.code_path = repo.code_path.take().map(docket_platform::expand_home);
     }
     Ok(repos)
 }

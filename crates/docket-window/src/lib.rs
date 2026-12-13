@@ -20,7 +20,6 @@ mod theme;
 mod timeline;
 mod view;
 mod viewer;
-mod watch;
 mod wheel;
 
 use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
@@ -280,14 +279,9 @@ impl Shell {
 /// # Errors
 /// Returns an error when no config directory is available or the window cannot open.
 pub fn run() -> io::Result<()> {
-    let path = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| env::home_dir().map(|h| h.join(".config")))
-        .ok_or_else(|| io::Error::other("no user config directory"))?
-        .join("docket/config.toml");
+    let path = docket_platform::window_config()?;
     let (result, failure) = mpsc::channel();
-    gpui_platform::application().run(move |cx: &mut App| {
+    docket_platform::application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
