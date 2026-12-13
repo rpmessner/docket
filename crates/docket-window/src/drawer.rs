@@ -193,7 +193,8 @@ impl Shell {
             } else {
                 (Event::Go, "Mark go")
             };
-            bar = bar.child(t.button("go", label.into(), marked).flex_none().on_click(
+            let label = format!("{label} · {}", self.owner_name().unwrap_or("Owner"));
+            bar = bar.child(t.button("go", label, marked).min_w_0().truncate().on_click(
                 cx.listener(move |s, _, _, cx| {
                     s.evidence.error = s.pointer_transition(event, Some(id.clone())).err();
                     cx.notify();

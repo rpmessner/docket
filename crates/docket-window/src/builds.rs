@@ -45,8 +45,12 @@ impl Shell {
         let model = self.model.as_ref()?;
         let repo = model.repos.get(self.repo)?;
         let capacity = model.limits.capacity(repo.prefix(), self.builds.as_deref());
+        let owner = self.owner_name().unwrap_or("Owner");
+        let text = format!("{} · {owner}", label(&capacity));
         Some(
-            t.button("builds", label(&capacity), self.limits == State::Open)
+            t.button("builds", text, self.limits == State::Open)
+                .min_w_0()
+                .truncate()
                 .on_click(cx.listener(|shell, _, _, cx| {
                     shell.change_limit(Event::Toggle, None, None, cx);
                 })),

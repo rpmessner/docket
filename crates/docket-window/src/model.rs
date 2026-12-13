@@ -8,6 +8,7 @@ use std::{
 };
 #[derive(Deserialize, Default)]
 struct Config {
+    owner_name: Option<String>,
     #[serde(default)]
     repos: Vec<PathBuf>,
     #[serde(default)]
@@ -70,6 +71,7 @@ impl QuestionFeed {
 
 #[derive(Default)]
 pub(super) struct Model {
+    pub owner_name: Option<String>,
     pub repos: Vec<docket_core::Repository>,
     pub config_path: PathBuf,
     pub limits: docket_core::capacity::Limits,
@@ -146,6 +148,7 @@ impl Model {
                 config.display()
             )),
             Ok(data) => {
+                model.owner_name = data.owner_name.filter(|name| !name.trim().is_empty());
                 model.coordinator = data.coordinator;
                 config.clone_into(&mut model.config_path);
                 model.limits = data.builds;
@@ -258,6 +261,25 @@ mod tests {
         let board = docket_core::graph::dashboard(repo, None);
         assert_eq!(board.empty, Some("No open work."));
         assert!(board.rows.is_empty());
+    }
+    #[test]
+    fn owner_label_is_optional_and_ignores_blank_names() {
+        let tmp = tempfile::tempdir().expect("fixture");
+        let path = tmp.path().join("config.toml");
+        for (setting, expected) in [
+            ("", None),
+            ("owner_name = '  '", None),
+            ("owner_name = 'Alex'", Some("Alex")),
+        ] {
+            use std::io::Write;
+            writeln!(
+                std::fs::File::create(&path).expect("config"),
+                "repos = ['{}']\n{setting}",
+                tmp.path().display()
+            )
+            .expect("write");
+            assert_eq!(Model::read(&path).owner_name.as_deref(), expected);
+        }
     }
     #[test]
     fn coordinator_override_matches_expanded_path_and_falls_back_to_global() {

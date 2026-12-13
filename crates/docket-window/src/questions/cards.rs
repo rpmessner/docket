@@ -228,13 +228,18 @@ impl Shell {
             } else {
                 t.border
             }));
+        let recipient = if waiting(q) && exit.is_none() {
+            format!("For {} · ", self.owner_name().unwrap_or("the owner"))
+        } else {
+            String::new()
+        };
         let asker = h
             .asked_by
             .as_ref()
             .map_or("No terminal", |a| a.name.as_deref().unwrap_or(&a.address));
         card = card
             .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
-                "{} · {asker} · {} · {id}",
+                "{recipient}{} · {asker} · {} · {id}",
                 h.ticket,
                 if exit.is_some() {
                     "recorded"

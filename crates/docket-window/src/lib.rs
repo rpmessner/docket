@@ -66,6 +66,10 @@ struct Shell {
     poll: Option<gpui::Task<()>>,
 }
 impl Shell {
+    fn owner_name(&self) -> Option<&str> {
+        self.model.as_ref()?.owner_name.as_deref()
+    }
+
     fn new(path: PathBuf, window: &mut gpui::Window, cx: &mut Context<Self>) -> Self {
         if env::var("DOCKET_REDUCED_MOTION").as_deref() == Ok("1") {
             cx.set_reduce_motion(true);
