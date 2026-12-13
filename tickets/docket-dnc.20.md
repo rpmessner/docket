@@ -2,7 +2,7 @@
 id: docket-dnc.20
 title: "Interaction log: agents can see and drive the window"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.8"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PRs #29 and #30: log, state, shot, events --summary and send; coordinator read back Ryan's real session on 2026-12-13 and he confirmed it matched"
 ---
 
 ## What to build
