@@ -1,3 +1,4 @@
+//! Read-only board. Counts include hidden completions and finished projects.
 use super::{Repository, State, Ticket};
 use crate::{Status, TicketType};
 use std::{
@@ -5,109 +6,190 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+const RECENT: usize = 3;
+
 #[derive(Debug)]
 pub struct Card<'a> {
     pub ticket: &'a Ticket,
-    pub parent: Option<&'a str>,
-    pub unblocks: usize,
-    pub blockers: Vec<&'a str>,
+    pub detail: String,
+    pub compact: Option<String>,
+    blockers: Vec<&'a str>,
+    unblocks: usize,
 }
-#[derive(Debug)]
-pub struct Progress<'a> {
-    pub epic: &'a Ticket,
-    pub states: Vec<State>,
-}
+
 #[derive(Debug, Default)]
-pub struct Dashboard<'a> {
-    pub epics: Vec<Progress<'a>>,
-    pub building: Vec<Card<'a>>,
-    pub ready: Vec<Card<'a>>,
-    pub blocked: Vec<Card<'a>>,
+pub struct Cell<'a> {
+    pub cards: Vec<Card<'a>>,
+    pub count: usize,
+    pub note: Option<String>,
 }
+
+#[derive(Debug)]
+pub struct Row<'a> {
+    pub title: &'a str,
+    pub epic_id: Option<&'a str>,
+    pub progress: String,
+    pub cells: [Cell<'a>; 4],
+}
+
+#[derive(Debug)]
+pub struct Header {
+    pub state: State,
+    pub title: &'static str,
+    pub count: usize,
+}
+
+#[derive(Debug)]
+pub struct Dashboard<'a> {
+    pub headers: [Header; 4],
+    pub rows: Vec<Row<'a>>,
+    pub finished: Option<String>,
+    pub empty: Option<&'static str>,
+}
+
+impl Dashboard<'_> {
+    #[must_use]
+    pub fn blockers(&self, id: &str) -> Option<String> {
+        self.rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .flat_map(|cell| &cell.cards)
+            .find(|card| card.ticket.id == id)
+            .filter(|card| !card.blockers.is_empty())
+            .map(|card| format!("Blocked by {}", card.blockers.join(", ")))
+    }
+}
+
+fn detail(
+    ticket: &Ticket,
+    state: State,
+    blockers: &[&str],
+    unblocks: usize,
+) -> (String, Option<String>) {
+    let id = &ticket.id;
+    match state {
+        State::Closed => match &ticket.closed {
+            Some(date) => (
+                format!("{id} · closed {date}"),
+                date.split_once('-')
+                    .map(|(_, day)| format!("{id} · closed {day}")),
+            ),
+            None => (format!("{id} · closed"), None),
+        },
+        State::Blocked => match blockers {
+            [one] => (
+                format!("{id} · blocked by {one}"),
+                Some(format!("{id} · blocked by 1")),
+            ),
+            many => (format!("{id} · blocked by {}", many.len()), None),
+        },
+        State::Ready | State::Building if unblocks > 0 => {
+            (format!("{id} · unblocks {unblocks}"), None)
+        }
+        State::Ready | State::Building => (id.clone(), None),
+    }
+}
+
 #[must_use]
 pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> Dashboard<'a> {
     let tickets = repo.list(None, None);
     let counts = super::unblock_counts(&tickets);
-    let mut children = BTreeMap::<&str, Vec<State>>::new();
-    let mut board = Dashboard::default();
+    let mut groups = BTreeMap::<Option<&str>, [Cell<'_>; 4]>::new();
     for ticket in &tickets {
-        let state = super::state(repo, ticket, live);
-        let parent = ticket.parent.as_deref();
-        if let Some(id) = parent {
-            children.entry(id).or_default().push(state);
-        }
         if ticket.ticket_type == TicketType::Epic {
             continue;
         }
-        let column = match state {
-            State::Closed => continue,
-            State::Building => &mut board.building,
-            State::Ready => &mut board.ready,
-            State::Blocked => &mut board.blocked,
+        let parent = ticket.parent.as_deref().filter(|id| {
+            repo.get(id)
+                .is_some_and(|t| t.ticket_type == TicketType::Epic)
+        });
+        let [blocked, ready, building, done] = groups.entry(parent).or_default();
+        let state = super::state(repo, ticket, live);
+        let cell = match state {
+            State::Closed => done,
+            State::Building => building,
+            State::Ready => ready,
+            State::Blocked => blocked,
         };
-        column.push(Card {
+        let blockers: Vec<_> = ticket
+            .blocked_by
+            .iter()
+            .filter(|id| repo.get(id).is_none_or(|t| t.status != Status::Closed))
+            .map(String::as_str)
+            .collect();
+        let unblocks = counts.get(ticket.id.as_str()).copied().unwrap_or_default();
+        let (detail, compact) = detail(ticket, state, &blockers, unblocks);
+        cell.cards.push(Card {
             ticket,
-            parent: parent.and_then(|id| repo.get(id)).map(|t| t.title.as_str()),
-            blockers: ticket
-                .blocked_by
-                .iter()
-                .filter(|id| repo.get(id).is_none_or(|t| t.status != Status::Closed))
-                .map(String::as_str)
-                .collect(),
-            unblocks: counts.get(ticket.id.as_str()).copied().unwrap_or_default(),
+            detail,
+            compact,
+            blockers,
+            unblocks,
         });
     }
-    board
-        .ready
-        .sort_by_key(|c| (Reverse(c.unblocks), c.ticket.priority));
-    for epic in tickets
+    let mut headers = [
+        (State::Blocked, "Blocked"),
+        (State::Ready, "Ready"),
+        (State::Building, "Building"),
+        (State::Closed, "Done"),
+    ]
+    .map(|(state, title)| Header {
+        state,
+        title,
+        count: 0,
+    });
+    let mut rows = Vec::new();
+    let mut finished = Vec::new();
+    let mut epics: Vec<_> = tickets
         .into_iter()
         .filter(|t| t.ticket_type == TicketType::Epic)
-    {
-        if let Some(states) = children.remove(epic.id.as_str()) {
-            board.epics.push(Progress { epic, states });
+        .collect();
+    epics.sort_by_key(|t| (t.status == Status::Closed, &t.created));
+    for epic in epics.into_iter().map(Some).chain([None]) {
+        let parent = epic.map(|t| t.id.as_str());
+        let Some(mut cells) = groups.remove(&parent) else {
+            continue;
+        };
+        let title = epic.map_or("No project", |t| t.title.as_str());
+        let mut total = 0_usize;
+        for (header, cell) in headers.iter_mut().zip(&mut cells) {
+            cell.count = cell.cards.len();
+            header.count = header.count.saturating_add(cell.count);
+            total = total.saturating_add(cell.count);
+            if cell.count == 0 {
+                cell.note = Some(String::from("—"));
+            }
         }
+        let [_, ready, _, done] = &mut cells;
+        if done.count == total {
+            finished.push(format!("{title} ({total})"));
+            continue;
+        }
+        ready
+            .cards
+            .sort_by_key(|c| (Reverse(c.unblocks), c.ticket.priority));
+        done.cards.sort_by_key(|c| Reverse(&c.ticket.closed));
+        if done.count > RECENT {
+            done.note = Some(format!("+{} more", done.count.saturating_sub(RECENT)));
+            done.cards.truncate(RECENT);
+        }
+        rows.push(Row {
+            title,
+            epic_id: parent,
+            progress: format!("{} of {total} done", done.count),
+            cells,
+        });
     }
-    board
-        .epics
-        .sort_by_key(|p| (p.epic.status == Status::Closed, &p.epic.created));
-    board
+    let empty = rows.is_empty().then_some("No open work.");
+    let finished =
+        (!finished.is_empty()).then(|| format!("Finished projects: {}", finished.join(" · ")));
+    Dashboard {
+        headers,
+        rows,
+        finished,
+        empty,
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    #[test]
-    fn parentless_blocker_leads_ready_until_claimed() {
-        use std::io::Write;
-        let root = tempfile::tempdir().expect("fixture root");
-        let dir = root.path().join("tickets");
-        fs::create_dir(&dir).expect("tickets");
-        let text = include_str!("../../tests/fixtures/canonical.ticket");
-        for id in ["test-1", "test-2", "test-3"] {
-            let mut ticket = text.replace("test-1", id);
-            if id == "test-3" {
-                ticket = ticket.replace("blocked_by: []", "blocked_by: [test-2]");
-            }
-            fs::File::create(dir.join(format!("{id}.md")))
-                .expect("ticket")
-                .write_all(ticket.as_bytes())
-                .expect("fixture");
-        }
-        let repo = Repository::load(root.path()).expect("repo");
-        let board = dashboard(&repo, None);
-        assert_eq!(
-            board
-                .ready
-                .first()
-                .map(|c| (c.ticket.id.as_str(), c.unblocks)),
-            Some(("test-2", 1))
-        );
-        assert_eq!(board.blocked.len(), 1);
-        assert_eq!(board.blocked[0].blockers, ["test-2"]);
-        let live = BTreeSet::from([String::from("test-2")]);
-        assert_eq!(dashboard(&repo, Some(&live)).building.len(), 1);
-    }
-}
+mod tests;

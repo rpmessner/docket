@@ -1,9 +1,6 @@
 use crate::{Event, Shell, State, model, theme::Theme};
-use docket_core::{
-    Repository,
-    graph::{self, State as Status},
-};
-use gpui::{Div, SharedString, Window, div, prelude::*, px, rgb};
+use docket_core::{Repository, graph};
+use gpui::{Div, Window, div, prelude::*, px, rgb};
 
 fn row() -> Div {
     div().flex().items_center().gap_2()
@@ -35,96 +32,6 @@ impl Theme {
             .hover(|s| s.bg(rgb(self.border)).text_color(rgb(self.foreground)))
             .child(label)
     }
-
-    fn progress(self, states: &[Status]) -> (Div, usize) {
-        let mut bar = row()
-            .gap_0()
-            .h(px(8.))
-            .w(px(260.))
-            .max_w(gpui::relative(0.36))
-            .rounded_md()
-            .overflow_hidden();
-        let (mut closed, mut building, mut ready, mut blocked) =
-            (0_usize, 0_usize, 0_usize, 0_usize);
-        for state in states {
-            let count = match state {
-                Status::Closed => &mut closed,
-                Status::Building => &mut building,
-                Status::Ready => &mut ready,
-                Status::Blocked => &mut blocked,
-            };
-            *count = count.saturating_add(1);
-        }
-        let colors = std::iter::once(self.closed).chain(self.colors);
-        for (count, color) in [closed, building, ready, blocked].into_iter().zip(colors) {
-            if count > 0 {
-                bar = bar.child(
-                    div()
-                        .h_full()
-                        .flex_basis(px(0.))
-                        .flex_grow(f32::from(u16::try_from(count).unwrap_or(u16::MAX)))
-                        .bg(rgb(color)),
-                );
-            }
-        }
-        (bar, closed)
-    }
-
-    fn dashboard(self, board: &graph::Dashboard<'_>, shell: &Shell, cx: &Context<Shell>) -> Div {
-        let mut epics = stack()
-            .id("epics")
-            .max_h(gpui::relative(0.38))
-            .overflow_y_scroll();
-        for p in &board.epics {
-            let (bar, done) = self.progress(&p.states);
-            let id = p.epic.id.clone();
-            epics = epics.child(
-                row()
-                    .id(SharedString::from(id.clone()))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(rgb(self.accent)))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.navigate(Event::ShowGraph, cx);
-                        shell.selected = Some(id.clone());
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(p.epic.title.clone()),
-                    )
-                    .child(bar)
-                    .child(
-                        div()
-                            .text_xs()
-                            .w(px(86.))
-                            .text_right()
-                            .whitespace_nowrap()
-                            .text_color(rgb(self.muted))
-                            .child(format!("{done}/{} done", p.states.len())),
-                    ),
-            );
-        }
-        let mut legend = row().gap_4().text_size(px(11.)).text_color(rgb(self.muted));
-        for (label, color) in ["Done", "Building", "Ready", "Blocked"]
-            .into_iter()
-            .zip(std::iter::once(self.closed).chain(self.colors))
-        {
-            legend = legend.child(
-                row()
-                    .gap_1()
-                    .child(div().size(px(8.)).rounded_sm().bg(rgb(color)))
-                    .child(label),
-            );
-        }
-        stack()
-            .size_full()
-            .gap_3()
-            .p_4()
-            .when(!board.epics.is_empty(), |s| s.child(epics).child(legend))
-            .child(shell.columns.render(self, board, cx))
-    }
 }
 
 impl Shell {
@@ -134,7 +41,7 @@ impl Shell {
         let board = graph::dashboard(repo, self.live.as_ref());
         if !drawer || !narrow {
             let content = match self.screen {
-                State::Dashboard | State::Reading => t.dashboard(&board, self, cx),
+                State::Dashboard | State::Reading => t.board(&board, cx),
                 State::Graph => stack()
                     .p_4()
                     .children(
@@ -167,13 +74,7 @@ impl Shell {
                         .on_click(cx.listener(|shell, _, _, cx| shell.navigate(Event::Close, cx))),
                 );
             if let Some(ticket) = self.selected.as_deref().and_then(|id| repo.get(id)) {
-                let blockers = board
-                    .blocked
-                    .iter()
-                    .chain(&board.building)
-                    .find(|card| card.ticket.id == ticket.id)
-                    .filter(|card| !card.blockers.is_empty())
-                    .map(|card| format!("Blocked by {}", card.blockers.join(", ")));
+                let blockers = board.blockers(&ticket.id);
                 pane = pane
                     .child(ticket.id.clone())
                     .child(ticket.title.clone())
@@ -197,7 +98,7 @@ impl Shell {
         let mut footer = row().px_4().py_2().border_t_1().border_color(rgb(t.border));
         for (label, event, active) in [
             (
-                "Dashboard",
+                "Board",
                 Event::Home,
                 matches!(self.screen, State::Dashboard | State::Reading),
             ),
