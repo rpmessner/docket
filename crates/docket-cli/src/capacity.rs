@@ -32,9 +32,9 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         _ => status,
     };
     let next = ids.as_ref().map_or_else(Vec::new, |live| {
-        repo.ready_go(None, None)
+        let labels = live.iter().cloned().collect();
+        repo.ready_go_with_live(None, None, Some(&labels))
             .into_iter()
-            .filter(|ticket| !live.contains(&ticket.id))
             .take(capacity.remaining.unwrap_or(usize::MAX))
             .map(|ticket| ticket.id.as_str())
             .collect()

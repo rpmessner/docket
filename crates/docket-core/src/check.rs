@@ -160,16 +160,22 @@ fn foreman_hook(root: &Path) -> bool {
 /// Validate the current checkout without changing the working tree or index.
 #[must_use]
 pub fn check(root: &Path) -> Report {
-    validate(root, false)
+    validate(root, false, false)
 }
 
 /// Include tracked and non-ignored untracked documents on disk.
 #[must_use]
 pub fn check_all(root: &Path) -> Report {
-    validate(root, true)
+    validate(root, true, false)
 }
 
-fn validate(root: &Path, all: bool) -> Report {
+/// Include advisory Herdr diagnostics only for an explicit CLI check.
+#[must_use]
+pub fn check_claims(root: &Path, all: bool) -> Report {
+    validate(root, all, true)
+}
+
+fn validate(root: &Path, all: bool, claims: bool) -> Report {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let repo = match Repository::load(root) {
@@ -179,6 +185,22 @@ fn validate(root: &Path, all: bool) -> Report {
             None
         }
     };
+    if claims && let Some(repo) = &repo {
+        let claimed = repo.list(Some("in_progress"), None);
+        if !claimed.is_empty() {
+            match crate::herdr::live_tickets() {
+                Ok(ids) => warnings.extend(
+                    claimed
+                        .into_iter()
+                        .filter(|ticket| crate::graph::stale_claim(ticket, Some(&ids)))
+                        .map(|ticket| format!("{}: claimed, nothing running", ticket.id)),
+                ),
+                Err(_unavailable) => {
+                    warnings.push("Herdr unavailable; build liveness unknown".into());
+                }
+            }
+        }
+    }
     let stage = repo
         .as_ref()
         .is_some_and(|repo| repo.list(None, None).iter().any(|t| t.stage.is_some()));

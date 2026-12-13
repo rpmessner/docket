@@ -79,6 +79,9 @@ mod tests {
             let out = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(&self.0)
                 .env("PATH", &self.0)
+                .env("XDG_RUNTIME_DIR", &self.0)
+                .env("XDG_CONFIG_HOME", &self.0)
+                .env("XDG_STATE_HOME", &self.0)
                 .args(args)
                 .output()
                 .unwrap();
@@ -101,6 +104,30 @@ mod tests {
             file.set_permissions(fs::Permissions::from_mode(0o700))
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn stale_claim_go() {
+        #[derive(Deserialize, Debug)]
+        struct Ready {
+            id: String,
+            status: String,
+            stale_claim: bool,
+        }
+        let repo = Fixture::new("claim");
+        repo.fake_hc(r#"echo '{"terminals":[]}'"#);
+        repo.run(&["go", "x-a.1", "--owner"]);
+        for args in [&["ready", "--go", "--json"][..], &["ready", "--json"]] {
+            let rows: Vec<Ready> = serde_json::from_slice(&repo.run(args)).unwrap();
+            assert_eq!(rows.len(), 1, "{args:?}: {rows:?}");
+            assert_eq!(rows[0].id, "x-a.1");
+            assert_eq!(rows[0].status, "in_progress");
+            assert!(rows[0].stale_claim);
+        }
+        let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
+        assert!(check.contains("x-a.1: claimed, nothing running"));
+        repo.fake_hc("exit 1");
+        assert_eq!(repo.run(&["ready", "--go", "--json"]), b"[]\n");
     }
 
     #[test]

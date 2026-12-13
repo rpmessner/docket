@@ -25,6 +25,8 @@ class Commands(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="docket-commands-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        from unittest.mock import patch
+        self.enterContext(patch.dict(os.environ, PATH='/usr/bin'))
         subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
         (self.root / "tickets").mkdir()
 
@@ -92,7 +94,8 @@ class Commands(unittest.TestCase):
     def test_capacity_counts_terminals_and_applies_both_limits(self):
         from unittest.mock import patch
         for ident in ['test-1', 'test-2', 'test-3']:
-            self.put(ident, priority=1 if ident == 'test-3' else 2)
+            self.put(ident, priority=1 if ident == 'test-3' else 2,
+                     status='in_progress' if ident == 'test-3' else 'open')
             self.read('go', ident, '--owner')
         hc = self.root / 'hc'
         hc.write_text('''#!/bin/sh
@@ -110,6 +113,7 @@ esac
             self.assertEqual(result['running'], 3)
             self.assertCountEqual(result['ids'], ['test-1', 'test-1', 'other-1'])
             self.assertEqual(result['next'], ['test-3', 'test-2'])
+            self.assertEqual([t['id'] for t in self.read('ready', '--go')], result['next'])
             config = self.root / 'docket/config.toml'
             config.parent.mkdir()
             original = ('# Keep this\nrepos = ["~/demo"]\ncoordinator = "t1"\n'
@@ -140,6 +144,9 @@ esac
             os.environ['PATH'] = str(self.root)
             result = self.read('capacity')
             self.assertIsNone(result['running'])
+            fallback = self.run_cli('ready', '--go')
+            self.assertIn('liveness unknown', fallback.stderr)
+            self.assertEqual([t['id'] for t in json.loads(fallback.stdout)], ['test-1', 'test-2'])
             self.assertEqual(result['next'], [])
 
     def test_ages_follow_commits_not_working_copy_or_import_dates(self):

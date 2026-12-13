@@ -120,7 +120,11 @@ mod tests {
         }
         let load = || Repository::load(dir.path()).expect("load");
         let mut repo = load();
-        let live = ["test-8".to_owned()].into();
+        let live = ["test-8".to_owned(), "test-5".to_owned()].into();
+        assert!(
+            repo.unmarked_ready(Some(&std::collections::BTreeSet::new()))
+                .contains("test-5")
+        );
         let ids = repo.unmarked_ready(Some(&live));
         assert_eq!(ids, ["test-1".to_owned(), "test-2".to_owned()].into());
         let owner = Some(Role::Owner);

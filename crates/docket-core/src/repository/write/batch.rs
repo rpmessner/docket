@@ -22,12 +22,9 @@ impl GoReceipt {
 impl Repository {
     #[must_use]
     pub fn unmarked_ready(&self, live: Option<&BTreeSet<String>>) -> BTreeSet<String> {
-        self.ready(None, None)
+        self.ready_with_live(None, None, live)
             .into_iter()
-            .filter(|ticket| {
-                self.go_source(&ticket.id).is_none()
-                    && !live.is_some_and(|ids| ids.contains(&ticket.id))
-            })
+            .filter(|ticket| self.go_source(&ticket.id).is_none())
             .map(|ticket| ticket.id.clone())
             .collect()
     }
