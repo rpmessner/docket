@@ -31,6 +31,9 @@ fn action(record: &Record, repo: &str) -> Option<String> {
     Some(match &record.detail {
         Detail::Navigation(t) => return navigation(t, record.epic.as_deref(), repo),
         Detail::Approved { number } => format!("approved #{number}"),
+        Detail::WakeFailed { ids, reason } => {
+            format!("could not wake coordinator for {ids}: {reason}")
+        }
         Detail::NoticeFailed { question, reason } => {
             format!("{question}: notice not delivered: {reason}")
         }

@@ -15,6 +15,18 @@ for work Ryan approved directly or via an epic. Agents must never change
 marks on real repos. Never pass `--ryan`. `docket ui send go ID` and
 `docket ui send ungo ID` act as Ryan: scratch tests only, with that ticket open.
 
+Only an open window sends coordinator wakes. It notices new `ready --go`
+entries on reload (including CLI edits) and checks previously listed pull
+requests for merge or closure when they disappear. Startup sets a baseline,
+not a replay. Notices contain IDs only and can fail. With the window closed,
+CLI edits send nothing. Read `docket ready --go --json` at every wake.
+
+Before each go dispatch, coordinators run `docket capacity --json`. Start only
+an ID in `next`, label its terminal `ticket=<id>`, then recheck. This is a
+snapshot, not a reservation. Both global and repo limits apply. `remaining`
+null with known `running` means no limit configured. If `running` is null,
+Herdr is unavailable: wait and retry. Never change build limits as an agent.
+
     docket ready
     docket show app-1
     docket update app-1 --status in_progress
@@ -46,6 +58,22 @@ inspect status:
 - answered: read answer or run `docket question show <id>`.
 - needs_evidence: run `docket question evidence <id> <repo-path>` and wait again.
 - withdrawn: stop. To withdraw an obsolete request use `docket question withdraw <id>`.
+
+## Window notifications
+
+In $XDG_CONFIG_HOME/docket/config.toml (default ~/.config/docket/config.toml):
+
+    repos = ["~/dev/docket", "~/dev/form-engine"]
+    coordinator = "t1"
+    notifications = true
+
+    [coordinators]
+    "~/dev/form-engine" = "t66"
+
+For window approvals and answers, a checkout's coordinator overrides the
+global coordinator. Without either, answers go to the asker and
+approvals stay local. Use the path from repos. Set notifications = false
+above [coordinators] to silence desktop alerts, not terminal notices.
 
 ## Watch and drive the window
 

@@ -10,7 +10,12 @@ use std::{
 struct Config {
     #[serde(default)]
     repos: Vec<PathBuf>,
+    #[serde(default)]
+    builds: docket_core::capacity::Limits,
     coordinator: Option<String>,
+    #[serde(default)]
+    coordinators: BTreeMap<PathBuf, String>,
+    notifications: Option<bool>,
 }
 
 pub(super) fn loading(elapsed: Duration) -> Option<&'static str> {
@@ -66,7 +71,13 @@ impl QuestionFeed {
 #[derive(Default)]
 pub(super) struct Model {
     pub repos: Vec<docket_core::Repository>,
+    pub config_path: PathBuf,
+    pub limits: docket_core::capacity::Limits,
     pub coordinator: Option<String>,
+    pub coordinators: BTreeMap<PathBuf, String>,
+    pub notifications: Option<bool>,
+    // Keep the last disk snapshot independent of optimistic drawer edits.
+    pub queue: BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
@@ -77,6 +88,12 @@ pub(super) struct Model {
     pub theme: crate::theme::Theme,
 }
 impl Model {
+    pub(super) fn coordinator(&self, root: &Path) -> Option<&str> {
+        self.coordinators
+            .get(root)
+            .or(self.coordinator.as_ref())
+            .map(String::as_str)
+    }
     pub(super) fn add_repo(&mut self, repo: docket_core::Repository) {
         match crate::timeline::Timeline::read(&repo) {
             Ok(chart) => {
@@ -87,6 +104,13 @@ impl Model {
                 name(&repo.root)
             )),
         }
+        self.queue.insert(
+            repo.root.clone(),
+            repo.ready_go(None, None)
+                .into_iter()
+                .map(|ticket| ticket.id.clone())
+                .collect(),
+        );
         self.repos.push(repo);
     }
     pub(super) fn read(config: &Path) -> Self {
@@ -123,6 +147,14 @@ impl Model {
             )),
             Ok(data) => {
                 model.coordinator = data.coordinator;
+                config.clone_into(&mut model.config_path);
+                model.limits = data.builds;
+                model.coordinators = data
+                    .coordinators
+                    .into_iter()
+                    .map(|(path, address)| (docket_platform::expand_home(path), address))
+                    .collect();
+                model.notifications = data.notifications;
                 for path in data.repos {
                     let root = docket_platform::expand_home(path);
                     model.observe(&root.join("tickets"));
@@ -226,6 +258,27 @@ mod tests {
         let board = docket_core::graph::dashboard(repo, None);
         assert_eq!(board.empty, Some("No open work."));
         assert!(board.rows.is_empty());
+    }
+    #[test]
+    fn coordinator_override_matches_expanded_path_and_falls_back_to_global() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().expect("fixture");
+        let path = tmp.path().join("config.toml");
+        writeln!(
+            std::fs::File::create_new(&path).expect("config"),
+            "repos = ['{}']\ncoordinator = 't1'\n[coordinators]\n'~/other/project' = 't66'",
+            tmp.path().display()
+        )
+        .expect("write");
+        let model = Model::read(&path);
+        assert_eq!(
+            model.coordinator(&docket_platform::expand_home("~/other/project".into())),
+            Some("t66")
+        );
+        assert_eq!(
+            model.coordinator(Path::new("/different/project")),
+            Some("t1")
+        );
     }
     #[test]
     fn slow_read_only() {

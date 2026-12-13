@@ -306,11 +306,7 @@ impl Shell {
             Status::Open => "Reopened",
             Status::SetAside | Status::Withdrawn | Status::Absent => "Saved",
         };
-        let target = notice
-            .asker
-            .name
-            .as_deref()
-            .unwrap_or(&notice.asker.address);
+        let target = notice.recipient.label();
         let message = match &notice.result {
             Some(Ok(())) => format!("{verb} · sent to {target}"),
             None => format!("{verb} · sending to {target}…"),

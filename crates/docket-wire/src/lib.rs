@@ -123,6 +123,10 @@ pub enum Detail {
     Approved {
         number: u64,
     },
+    WakeFailed {
+        ids: String,
+        reason: String,
+    },
     NoticeFailed {
         question: String,
         reason: String,

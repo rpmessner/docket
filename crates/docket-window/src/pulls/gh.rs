@@ -140,6 +140,35 @@ pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Lis
     .and_then(|bytes| parse(&bytes))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub(super) enum Outcome {
+    Open,
+    Merged,
+    Closed,
+}
+
+pub(super) fn outcome(
+    root: &Path,
+    path: Option<&OsStr>,
+    url: &str,
+) -> Result<Outcome, &'static str> {
+    #[derive(serde::Deserialize)]
+    struct View {
+        state: Outcome,
+    }
+    let bytes = run(
+        root,
+        path,
+        Duration::from_secs(12),
+        1024 * 1024,
+        &["pr", "view", url, "--json", "state"],
+    )?;
+    serde_json::from_slice::<View>(&bytes)
+        .map(|v| v.state)
+        .map_err(|_e| INVALID)
+}
+
 pub(super) fn run(
     root: &Path,
     path: Option<&OsStr>,

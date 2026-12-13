@@ -28,6 +28,8 @@ mod tests {
             "ls",
             "ages",
             "ready",
+            "capacity",
+            "build-limit",
             "tree",
             "graph",
             "check",

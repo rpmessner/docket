@@ -130,6 +130,16 @@ macro_rules! command {
 pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
+        "capacity",
+        "Check build slots before dispatching go work.",
+        "",
+        "Counts live ticket-labelled terminals, including repeated IDs. Missing hc means unknown running count and no next tickets. No limit configured means unlimited.",
+        &[],
+        ["capacity", "capacity --json"],
+        "Global and repo limits, running counts, IDs, remaining slots and next go IDs."
+    ),
+    command!(
+        Read,
         "ready",
         "Find unblocked work in priority order.",
         "[options]",
@@ -313,6 +323,24 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[],
         ["reopen app-1", "reopen app-1.2 --json"],
         TICKET
+    ),
+    command!(
+        Write,
+        "build-limit",
+        "Set or clear a build limit (Ryan only).",
+        "<number> | --clear [--repo] --ryan",
+        "Zero pauses dispatch. The global limit counts all builds. A repo limit also caps builds with this repo's ticket prefix. Agents must never change limits.",
+        &[
+            (
+                "--repo",
+                "",
+                "Apply to the current repo instead of globally."
+            ),
+            ("--clear", "", "Remove this limit."),
+            ("--ryan", "", "Required. Only Ryan may change limits.")
+        ],
+        ["build-limit 3 --ryan", "build-limit --repo --clear --ryan"],
+        "The updated limit and prefix (null for global)."
     ),
     command!(
         Write,

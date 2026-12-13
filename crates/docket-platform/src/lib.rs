@@ -4,13 +4,28 @@ pub mod control;
 #[cfg(feature = "window")]
 mod desktop;
 #[cfg(feature = "window")]
+mod notification;
+#[cfg(feature = "window")]
+pub use notification::{Notification, notify};
+#[cfg(feature = "window")]
 mod watch;
 #[cfg(feature = "window")]
 pub use desktop::*;
 #[cfg(feature = "window")]
 pub use watch::Watch;
 
-use std::{env, path::PathBuf};
+use std::{env, io, path::PathBuf};
+
+/// # Errors
+/// Fails when no config directory is available.
+pub fn window_config() -> io::Result<PathBuf> {
+    Ok(env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| env::home_dir().map(|h| h.join(".config")))
+        .ok_or_else(|| io::Error::other("no user config directory"))?
+        .join("docket/config.toml"))
+}
 
 #[must_use]
 pub fn expand_home(path: PathBuf) -> PathBuf {
@@ -30,7 +45,7 @@ pub fn registry_dir() -> Option<PathBuf> {
 }
 
 #[cfg(feature = "client")]
-use std::{fs, io, os::unix::fs::OpenOptionsExt, path::Path, process::Command};
+use std::{fs, os::unix::fs::OpenOptionsExt, path::Path, process::Command};
 
 /// # Errors
 /// Returns a launch error, or no date if the local clock command failed.
