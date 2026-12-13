@@ -1,0 +1,191 @@
+//! Repository graph shared by the command line and the window.
+mod herdr;
+mod layout;
+pub use herdr::live_tickets;
+
+use crate::{Repository, Status, Ticket, TicketType};
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::Path,
+};
+
+#[derive(Debug, Serialize)]
+pub struct Graph<'a> {
+    pub root: &'a Path,
+    pub epics: Vec<Epic<'a>>,
+}
+#[derive(Debug, Serialize)]
+pub struct Epic<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub status: Status,
+    pub nodes: Vec<Node<'a>>,
+    pub edges: Vec<Edge<'a>>,
+}
+#[derive(Debug, Serialize)]
+pub struct Node<'a> {
+    #[serde(flatten)]
+    pub ticket: &'a Ticket,
+    pub state: State,
+    pub layer: usize,
+    pub row: usize,
+    pub unblocks: usize,
+    pub docs: Vec<String>,
+}
+#[derive(Debug, Serialize)]
+pub struct Edge<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+    /// Empty slot rows, one for every intermediate layer in traversal order.
+    pub waypoints: Vec<usize>,
+    /// Zero-based track per gutter, starting at the source layer. None for a straight, unbundled hop.
+    pub tracks: Vec<Option<usize>>,
+}
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Closed,
+    Building,
+    Ready,
+    Blocked,
+}
+
+fn state(repo: &Repository, ticket: &Ticket, live: Option<&BTreeSet<String>>) -> State {
+    if ticket.status == Status::Closed {
+        State::Closed
+    } else if live.map_or(ticket.status == Status::InProgress, |ids| {
+        ids.contains(&ticket.id)
+    }) {
+        State::Building
+    } else if ticket
+        .blocked_by
+        .iter()
+        .all(|id| repo.get(id).is_some_and(|t| t.status == Status::Closed))
+    {
+        State::Ready
+    } else {
+        State::Blocked
+    }
+}
+
+fn documents(root: &Path, id: &str) -> io::Result<Vec<String>> {
+    let mut path = root.join("builds");
+    for directory in [&path, &path.join(id)] {
+        match directory.symlink_metadata() {
+            Ok(meta) if !meta.is_dir() => return Ok(Vec::new()),
+            Ok(_) => (),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        }
+    }
+    path.push(id);
+    let mut names = Vec::new();
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_file() || kind.is_dir() {
+            names.push(entry.file_name().into_string().map_err(|name| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid document name: {}", name.display()),
+                )
+            })?);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Build the selected nonempty epic graphs. `None` for live labels means Herdr is unavailable.
+///
+/// # Errors
+/// Reports unknown epic ids, inaccessible documents or inconsistent dependencies.
+pub fn build<'a>(
+    repo: &'a Repository,
+    selected: Option<&str>,
+    live: Option<&BTreeSet<String>>,
+) -> io::Result<Graph<'a>> {
+    if let Some(id) = selected
+        && !repo
+            .get(id)
+            .is_some_and(|t| t.ticket_type == TicketType::Epic)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("epic not found: {id}"),
+        ));
+    }
+    let tickets = repo.list(None, None);
+    let mut counts = BTreeMap::<&str, usize>::new();
+    let mut children = BTreeMap::<&str, Vec<&Ticket>>::new();
+    for t in &tickets {
+        if let Some(parent) = t.parent.as_deref() {
+            children.entry(parent).or_default().push(t);
+        }
+        if t.status != Status::Closed {
+            for id in t.blocked_by.iter().collect::<BTreeSet<_>>() {
+                let count = counts.entry(id).or_default();
+                *count = count.saturating_add(1);
+            }
+        }
+    }
+    let mut epics = Vec::new();
+    for t in tickets
+        .into_iter()
+        .filter(|t| t.ticket_type == TicketType::Epic && selected.is_none_or(|id| id == t.id))
+    {
+        let Some(kids) = children.get(t.id.as_str()) else {
+            continue;
+        };
+        let ids: BTreeSet<_> = kids.iter().map(|k| k.id.as_str()).collect();
+        let mut links = Vec::new();
+        let mut nodes = Vec::new();
+        for ticket in kids {
+            let id = ticket.id.as_str();
+            for blocker in &ticket.blocked_by {
+                if ids.contains(blocker.as_str()) {
+                    links.push((blocker.as_str(), id));
+                }
+            }
+            nodes.push(Node {
+                ticket,
+                state: state(repo, ticket, live),
+                layer: 0,
+                row: 0,
+                unblocks: counts.get(id).copied().unwrap_or(0),
+                docs: documents(&repo.root, id)?,
+            });
+        }
+        let layout = layout::arrange(nodes.iter().map(|n| n.ticket.id.as_str()).collect(), &links)
+            .ok_or_else(|| io::Error::other("invalid epic layout"))?;
+        for node in &mut nodes {
+            (node.layer, node.row) = *layout
+                .cards
+                .get(node.ticket.id.as_str())
+                .ok_or_else(|| io::Error::other("missing card"))?;
+        }
+        epics.push((
+            t.created.as_str(),
+            Epic {
+                id: &t.id,
+                title: &t.title,
+                status: t.status,
+                nodes,
+                edges: layout.edges,
+            },
+        ));
+    }
+    epics.sort_by_key(|(created, e)| {
+        (
+            e.status == Status::Closed,
+            std::cmp::Reverse(e.edges.len()),
+            *created,
+        )
+    });
+    Ok(Graph {
+        root: &repo.root,
+        epics: epics.into_iter().map(|(_, e)| e).collect(),
+    })
+}
