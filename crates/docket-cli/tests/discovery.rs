@@ -138,6 +138,49 @@ mod tests {
         assert_eq!(result.header.answer, Some(Action::Accept));
     }
 
+    #[test]
+    fn existing_option_positions_and_literal_values_survive_help_parsing() {
+        let repo = Repo::new();
+        let ticket = repo.ticket(&["new", "--", "--help"]);
+        assert_eq!(ticket.title, "--help");
+        let id = &ticket.id;
+        let [found]: [Ticket; 1] = repo.json(&["--type=task", "ls"]);
+        assert_eq!(found.id, *id);
+        let path = repo
+            .cmd(&["doc", "--next", "path", "report", id])
+            .output()
+            .expect("path");
+        assert!(path.status.success(), "{path:?}");
+        assert!(path.stdout.ends_with(b"/report.md\n"));
+        let q: Question = repo.json(&[
+            "question",
+            "new",
+            "--ticket",
+            "--json",
+            id,
+            "--kind",
+            "text",
+            "--title",
+            "Flag?",
+            "--ask",
+            "--literal",
+            "--evidence",
+            id,
+            "--recommend",
+            "yes",
+        ]);
+        assert_eq!(q.ask, "--literal");
+        let q: Question = repo.json(&[
+            "question",
+            "answer",
+            &q.header.id,
+            "--ryan",
+            "--text",
+            "--literal",
+        ]);
+        assert_eq!(q.header.answer, Some(Action::Write("--literal".into())));
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn empty_lists_explain_themselves_only_on_a_terminal() {

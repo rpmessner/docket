@@ -108,6 +108,11 @@ const ANSWER: &[Flag] = &[
     ("--needs-evidence", "", "Ask for more evidence."),
     ("--not-now", "", "Set aside without ending the wait."),
 ];
+const NEXT: &[Flag] = &[(
+    "--next",
+    "",
+    "Next brief/message/report/review round (default 1).",
+)];
 const TICKET: &str = "Ticket details on a terminal; a JSON ticket when piped.";
 const LIST: &str = "Ticket summaries on a terminal; a JSON array when piped.";
 const QUESTION: &str = "Question and history on a terminal; a JSON question when piped.";
@@ -295,7 +300,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Find where documents belong.",
         "<command>",
         GROUP,
-        &[],
+        NEXT,
         ["doc path brief app-1", "doc path note audit cli"],
         GROUP_OUT
     ),
@@ -305,11 +310,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Print a build or note path.",
         "<kind> <id> [--next]\n       docket doc path note <kind> <slug>",
         "Build: brief, message, report, review, loop, pr, plan or evidence and a\nticket ID. Note: research, diagnostic, audit, update, message, check,\ndecision or retro and a lowercase kebab-case slug (up to 40 characters).\nUses the main checkout and today's local date for notes.",
-        &[(
-            "--next",
-            "",
-            "Next brief/message/report/review round (default 1)."
-        )],
+        NEXT,
         [
             "doc path report app-1 --next",
             "doc path note research search-index"

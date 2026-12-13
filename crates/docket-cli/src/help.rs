@@ -53,16 +53,11 @@ fn distance(word: &str, name: &str) -> usize {
 
 pub(super) fn lookup(parent: Option<&Command>, word: &str) -> io::Result<&'static Command> {
     let path = parent.map_or("", |c| c.path);
-    let nearest = children(path).min_by_key(|c| {
-        distance(
-            word,
-            c.path.rsplit_once(' ').map_or(c.path, |(_, name)| name),
-        )
-    });
-    if let Some(cmd) = nearest {
-        if cmd.path.rsplit_once(' ').map_or(cmd.path, |(_, name)| name) == word {
-            return Ok(cmd);
-        }
+    let name = |c: &Command| c.path.rsplit_once(' ').map_or(c.path, |(_, name)| name);
+    if let Some(cmd) = children(path).find(|c| name(c) == word) {
+        return Ok(cmd);
+    }
+    if let Some(cmd) = children(path).min_by_key(|c| distance(word, name(c))) {
         return Err(error(
             parent,
             &format!(
@@ -119,7 +114,9 @@ pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
             "  --                      Treat remaining words as literal arguments."
         )?;
     }
-    if matches!(c.job, Job::Write | Job::Read) && !c.flags.is_empty() {
+    if matches!(c.job, Job::Write | Job::Read)
+        && c.flags.iter().any(|(_, value, _)| !value.is_empty())
+    {
         writeln!(out, "  Value options also accept --name=value.")?;
     }
     if c.job != Job::Window {

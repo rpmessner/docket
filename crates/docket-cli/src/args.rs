@@ -33,13 +33,21 @@ pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
     let mut json = false;
     let mut prefix = Vec::new();
     let mut asking = false;
-    let mut current = None;
+    let mut current: Option<&Command> = None;
     while let Some(word) = args.next() {
         match word {
             "--json" => json = true,
             "--help" => return Ok(Request::Help(current)),
             "help" if current.is_none() && !asking => asking = true,
-            "--skill" if current.is_none() && args.peek().is_none() => return Ok(Request::Skill),
+            "--skill"
+                if current.is_none() && !asking && prefix.is_empty() && args.peek().is_none() =>
+            {
+                return Ok(Request::Skill);
+            }
+            "--" if current.is_some_and(|cmd| cmd.job == Job::Write) => prefix.push(word),
+            _ if current.is_some_and(|cmd| cmd.flags.iter().any(|(key, _, _)| *key == word)) => {
+                prefix.push(word);
+            }
             "--version"
                 if current.is_none()
                     && prefix.is_empty()
@@ -81,11 +89,19 @@ pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
     if help::children(cmd.path).next().is_some() {
         return Err(help::error(current, &"missing subcommand"));
     }
-    if !prefix.is_empty() && !matches!(cmd.path, "ls" | "ready") {
+    if prefix.first().is_some_and(|word| filter(word)) && !matches!(cmd.path, "ls" | "ready") {
         return Err(help::error(
             current,
             &"filters before the command require ls or ready",
         ));
+    }
+    // Question commands historically strip --json even between an option
+    // and its value. Writes instead preserve every word after --.
+    if cmd.job == Job::Questions {
+        let mut tail: Vec<_> = args.collect();
+        json |= tail.contains(&"--json");
+        tail.retain(|arg| *arg != "--json");
+        return options(cmd, json, tail.into_iter());
     }
     options(cmd, json, prefix.into_iter().chain(args))
 }
@@ -129,13 +145,23 @@ fn options<'a>(
                     ""
                 } else {
                     inline
-                        .or_else(|| tail.next_if(|v| !v.starts_with("--") || v.starts_with("---")))
+                        .or_else(|| {
+                            tail.next_if(|v| {
+                                cmd.job != Job::Write
+                                    || !v.starts_with("--")
+                                    || v.starts_with("---")
+                            })
+                        })
                         .ok_or_else(|| help::error(current, &format!("{key} needs {metavar}")))?
                 };
                 if cmd.job == Job::Questions {
                     result.words.push(key);
                     if !metavar.is_empty() {
                         result.words.push(value);
+                    }
+                    if key == "--pick" {
+                        result.words.extend(tail);
+                        break;
                     }
                 } else if result.options.insert(key, value).is_some() && cmd.job == Job::Write {
                     return Err(help::error(current, &format!("duplicate option {key}")));
