@@ -2,7 +2,7 @@
 id: docket-dnc.37.12
 title: "Split desk: drag the divider to resize the panes"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "The divider drags with clamps, Escape cancel, double-click reset, keyboard nudge and a remembered share; gate passes on the merged stack."
 ---
 
 ## What to build
