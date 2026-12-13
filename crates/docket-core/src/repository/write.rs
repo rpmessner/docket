@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fs, io::Write, path::Path, process::Command};
+use std::{collections::BTreeMap, fs, io::Write, path::Path};
 
 use super::{Repository, RepositoryError, invalid, io};
 use crate::{Ticket, parse, print};
@@ -92,50 +92,14 @@ impl Repository {
         root: &Path,
         edit: impl FnOnce(&Self) -> std::io::Result<Ticket>,
     ) -> Result<Ticket, RepositoryError> {
-        Self::with_write_lock(root, || Self::write_locked(root, edit))
-    }
-
-    /// Apply a go edit to the ticket as displayed, not a newer revision.
-    /// # Errors
-    /// Refuses a missing, changed or unwritable ticket.
-    pub fn edit_go(
-        &mut self,
-        id: &str,
-        enabled: bool,
-        role: Option<crate::Role>,
-    ) -> Result<(), RepositoryError> {
-        let shown = self
-            .get(id)
-            .ok_or_else(|| invalid(&self.root, "ticket not found"))?;
-        let updated = Self::write(&self.root, |repo| {
-            if repo.get(id) != Some(shown) {
-                return Err(std::io::Error::other(
-                    "Ticket changed. Review it before changing go.",
-                ));
-            }
-            let mut ticket = shown.clone();
-            ticket.set_go(enabled, role)?;
-            Ok(ticket)
-        })?;
-        self.tickets.insert(updated.id.clone(), updated);
-        Ok(())
+        Self::with_store(root, |dir| Self::write_locked(root, dir, edit))
     }
 
     pub(crate) fn with_write_lock<T>(
         root: &Path,
         operation: impl FnOnce() -> Result<T, RepositoryError>,
     ) -> Result<T, RepositoryError> {
-        let git = Command::new("git")
-            .args(["rev-parse", "--absolute-git-dir"])
-            .current_dir(root)
-            .output()
-            .map_err(|error| io(root, error))?;
-        if !git.status.success() {
-            return Err(invalid(root, "cannot locate git directory"));
-        }
-        let dir =
-            String::from_utf8(git.stdout).map_err(|error| invalid(root, error.to_string()))?;
-        let lock = Path::new(dir.trim_end_matches('\n')).join(".foreman-write-lock");
+        let lock = Self::git_dir(root)?.join(".foreman-write-lock");
         fs::create_dir(&lock).map_err(|error| io(&lock, error))?;
         let result = operation();
         fs::remove_dir(&lock).map_err(|error| io(&lock, error))?;
@@ -144,14 +108,26 @@ impl Repository {
 
     fn write_locked(
         root: &Path,
+        store: &Path,
         edit: impl FnOnce(&Self) -> std::io::Result<Ticket>,
     ) -> Result<Ticket, RepositoryError> {
         let mut sources = BTreeMap::new();
-        let mut repo = Self::load_snapshot(root, Some(&mut sources))?;
+        let mut repo = Self::load_snapshot(root, Some(&mut sources), Some(store))?;
         let ticket = edit(&repo).map_err(|error| io(root, error))?;
         if repo.get(&ticket.id) == Some(&ticket) {
             return Ok(ticket);
         }
+        let mark = store.join("go").join(&ticket.id);
+        if repo.legacy.contains_key(&ticket.id)
+            && repo.get(&ticket.id).is_some_and(|t| t.go.is_some())
+            && !mark.try_exists().map_err(|e| io(&mark, e))?
+        {
+            return Err(invalid(
+                root,
+                "ask the owner to run docket go --migrate before editing this ticket",
+            ));
+        }
+        let closing = ticket.status == crate::Status::Closed || repo.stale.contains(&ticket.id);
         let text = print(&ticket).map_err(|error| invalid(root, error.to_string()))?;
         let checked = parse(&text).map_err(|source| RepositoryError::Parse {
             path: root.into(),
@@ -174,12 +150,15 @@ impl Repository {
         repo.validate()?;
         Self::publish(&path, &text, original.is_some(), "read-only ticket", || {
             let mut current = BTreeMap::new();
-            Self::load_snapshot(root, Some(&mut current))?;
+            Self::load_snapshot(root, Some(&mut current), Some(store))?;
             if current != sources {
                 return Err(invalid(root, "tickets changed since read"));
             }
             Ok(())
         })?;
+        if closing {
+            super::store::remove(&mark)?;
+        }
         Ok(ticket)
     }
 

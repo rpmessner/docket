@@ -44,7 +44,10 @@ impl Shell {
     ) -> Option<gpui::Stateful<Div>> {
         let model = self.model.as_ref()?;
         let repo = self.repo()?;
-        let capacity = model.limits.capacity(repo.prefix(), self.builds.as_deref());
+        let capacity =
+            model
+                .limits
+                .capacity(repo.prefix(), repo.repo_limit, self.builds.as_deref());
         let text = label(&capacity);
         Some(
             t.button("builds", text, self.limits == State::Open)
@@ -75,8 +78,28 @@ impl Shell {
         }));
         for Effect::Save in next.effects {
             if let Some(model) = &mut self.model {
-                match Limits::set(&model.config_path, prefix, value) {
-                    Ok(limits) => model.limits = limits,
+                let saved = if prefix.is_some() {
+                    model
+                        .repos
+                        .get_mut(self.repo)
+                        .and_then(|checkout| match &mut checkout.health {
+                            crate::model::Health::Readable(repo) if repo.prefix() == prefix => {
+                                Some(repo)
+                            }
+                            crate::model::Health::Readable(_)
+                            | crate::model::Health::Unreadable { .. } => None,
+                        })
+                        .ok_or_else(|| std::io::Error::other("repository changed"))
+                        .and_then(|repo| {
+                            repo.set_repo_limit(value, Some(docket_core::Role::Owner))
+                                .map_err(std::io::Error::other)
+                        })
+                } else {
+                    Limits::set_global(&model.config_path, value)
+                        .map(|limits| model.limits = limits)
+                };
+                match saved {
+                    Ok(()) => (),
                     Err(e) => {
                         let reason = if e.kind() == std::io::ErrorKind::IsADirectory {
                             "the config path is a folder".into()
@@ -111,7 +134,7 @@ impl Shell {
         let mut feedback = None;
         for key in std::iter::once(None).chain(prefix.map(Some)) {
             let limit = match key {
-                Some(p) => model.limits.repos.get(p).copied(),
+                Some(_) => self.repo()?.repo_limit,
                 None => model.limits.global,
             };
             let scope = key.map_or_else(|| "Global".into(), |p| format!("Repo ({p})"));
@@ -178,12 +201,15 @@ mod tests {
     #[test]
     fn unavailable_is_not_idle_and_a_full_repo_explains_the_wait() {
         let mut settings = Limits::default();
-        let unknown = label(&settings.capacity(Some("demo"), None));
+        let unknown = label(&settings.capacity(Some("demo"), None, None));
         assert!(unknown.contains("unknown"));
         assert!(unknown.contains("no limit configured"));
         settings.global = Some(3);
-        settings.repos.insert("demo".into(), 1);
-        let full = settings.capacity(Some("demo"), Some(&["demo-1".into(), "other-2".into()]));
+        let full = settings.capacity(
+            Some("demo"),
+            Some(1),
+            Some(&["demo-1".into(), "other-2".into()]),
+        );
         assert_eq!(
             label(&full),
             "Builds 2/3 · repo 1/1 · Go waits: limit reached"

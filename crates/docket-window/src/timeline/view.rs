@@ -23,9 +23,7 @@ impl Shell {
         if chart.rows.is_empty() {
             return div().p_4().child("No open tickets.");
         }
-        let width = i32::try_from(self.ticket_width())
-            .unwrap_or(i32::MAX)
-            .saturating_sub(if self.screen.drawer() { 380 } else { 0 });
+        let width = i32::try_from(self.ticket_width()).unwrap_or(i32::MAX);
         let title = width.saturating_mul(2).div_euclid(5);
         let axis = chart.axis(
             width.saturating_sub(title).saturating_sub(142).max(1),
@@ -182,17 +180,24 @@ impl Row {
         shell: &Shell,
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
+        use docket_core::graph::{self, State};
         let picked = shell.selected.as_deref() == Some(&self.id);
         let [building, ready, blocked] = t.colors;
-        let color = match self.label {
-            "Building" => building,
-            "Ready" => ready,
-            "Blocked" => blocked,
-            _ => t.accent,
+        let state = shell.repo().and_then(|repo| {
+            let ticket = repo.get(&self.id)?;
+            (ticket.ticket_type != docket_core::TicketType::Epic)
+                .then(|| graph::state(repo, ticket, shell.live.as_ref()))
+        });
+        let (label, color) = match state {
+            Some(State::Building) => ("Building", building),
+            Some(State::Ready) => ("Ready", ready),
+            Some(State::Blocked) => ("Blocked", blocked),
+            Some(State::Closed) => ("Closed", t.closed),
+            None => ("Epic", t.accent),
         };
         let id = self.id.clone();
         let marker = if self.single { "¹" } else { "" };
-        let meta = format!("{}{marker} · {}", self.id, self.label);
+        let meta = format!("{}{marker} · {label}", self.id);
         let idle = self.idle.map_or_else(|| "—".into(), |d| format!("{d}d"));
         strip()
             .id(SharedString::from(id.clone()))

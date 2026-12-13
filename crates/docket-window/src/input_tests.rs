@@ -66,7 +66,6 @@ fn focus_and_narrow_toggle_keep_each_selection_and_scroll() {
         let (_, id) = s.ask(None);
         s.draw();
         s.hit("List");
-        s.hit("test-1.1");
         if width < 860. {
             s.hit("Decisions");
         }
@@ -82,8 +81,11 @@ fn focus_and_narrow_toggle_keep_each_selection_and_scroll() {
         } else {
             s.hit("Focus tickets");
         }
+        assert_eq!(s.state().screen, "List");
+        s.hit("test-1.1");
         assert_eq!(s.state().screen, "ListReading");
         assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
+        s.hit("Close");
         if width < 860. {
             s.hit("Decisions");
         } else {
@@ -104,6 +106,8 @@ fn repo_change_keeps_evidence_until_dismissed_and_blocks_stale_answers() {
     });
     s.draw();
     s.hit("test-1.1");
+    assert_eq!(s.state().close_to.as_deref(), Some("Evidence"));
+    s.hit("Close");
     assert_eq!(s.state().decisions, "Evidence");
     s.hit("beta");
     let state = s.state();
@@ -200,7 +204,9 @@ fn repo_pull_count_reaches_approval_in_two_clicks_even_from_hidden_decisions() {
         s.draw();
         s.draw();
         if width >= 860. {
+            let height = s.bounds("Focus tickets").size.height;
             s.hit("Focus tickets");
+            assert_eq!(s.bounds("Show decisions").size.height, height);
         }
         s.hit("waiting pulls alpha");
         s.hit("Approve");
@@ -252,6 +258,9 @@ fn pull_list_and_card_scroll_survive_switching_decision_tabs() {
     s.draw();
     s.hit("Questions");
     s.hit("Pull requests");
+    s.hit("test-1.1");
+    assert_eq!(s.state().close_to.as_deref(), Some("PullReading"));
+    s.hit("Close");
     s.shell.update(&mut s.app, |shell, _| {
         assert_eq!(shell.scroll.pull_card.offset().y, px(-60.));
     });
@@ -1376,6 +1385,10 @@ fn pull_card_renders_screenshot_pair_and_opens_viewer() {
     s.draw();
     s.hit("original");
     assert_eq!(s.state().viewer.as_deref(), Some(before));
+    s.hit("test-1.1");
+    assert_eq!(s.state().viewer, None);
+    s.hit("Close");
+    assert_eq!(s.state().viewer.as_deref(), Some(before));
     s.shell
         .update(&mut s.app, |shell, _| {
             shell.viewer_event(crate::viewer::Event::Next, None)
@@ -1588,6 +1601,145 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
     }));
 }
 
+#[test]
+fn right_reader_keeps_each_finder_in_place_and_restores_questions() {
+    for tab in ["Board", "List", "Graph", "Timeline"] {
+        let mut s = Session::sized(1198., 480.);
+        let (_, id) = s.ask(None);
+        s.hit("question badge");
+        s.hit(tab);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
+        });
+        s.draw();
+        let before = s.state();
+        assert!(before.scroll.questions[1] < 0.);
+        let rect = s.bounds("test-1.1");
+        s.hit("test-1.1");
+        let open = s.state();
+        assert_eq!(open.tickets, before.tickets);
+        assert_eq!(open.decisions, "Ticket");
+        assert_eq!(open.ticket_selection.as_deref(), Some("test-1.1"));
+        assert_eq!(s.bounds("test-1.1"), rect);
+        assert!(s.bounds("Close").origin.x > rect.right());
+        assert_eq!(open.scroll.timeline, before.scroll.timeline);
+        assert_eq!(open.scroll.board, before.scroll.board);
+        assert_eq!(open.scroll.list, before.scroll.list);
+        assert_eq!((open.pan, open.zoom), (before.pan, before.zoom));
+        s.hit("Close");
+        let after = s.state();
+        assert_eq!(after.decisions, "Questions");
+        assert_eq!(after.question, Some(id));
+        assert_eq!(after.scroll.questions, before.scroll.questions);
+    }
+}
+#[test]
+fn right_reader_returns_to_scrolled_list_in_both_layouts() {
+    for width in [760., 1198.] {
+        let mut s = Session::sized(width, 520.);
+        let root = s.dir.path().join("alpha");
+        let template = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        for i in 2..=24 {
+            let id = format!("test-{i}");
+            fs::File::create_new(root.join(format!("tickets/{id}.md")))
+                .expect("ticket")
+                .write_all(template.replace("test-1", &id).as_bytes())
+                .expect("write");
+        }
+        s.shell.update(&mut s.app, |shell, cx| {
+            let mut model = Model::default();
+            model.add_repo(docket_core::Repository::load(&root).expect("repo"));
+            assert!(shell.install(model, std::time::Instant::now(), cx));
+        });
+        s.hit("List");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell
+                .list_scroll
+                .0
+                .borrow()
+                .base_handle
+                .set_offset(point(px(0.), px(-90.)));
+        });
+        s.draw();
+        let before = s.state().scroll.list;
+        assert!(before[1] < 0.);
+        let id = s.shell.update(&mut s.app, |shell, cx| {
+            let viewport = shell.list_scroll.0.borrow().base_handle.bounds();
+            cx.global::<Targets>()
+                .0
+                .iter()
+                .find(|(id, rect)| id.starts_with("test-") && viewport.contains(&rect.center()))
+                .expect("visible list row")
+                .0
+                .clone()
+        });
+        s.hit(&id);
+        assert_eq!(s.state().ticket_selection, Some(id));
+        s.hit("Close");
+        assert_eq!(s.state().scroll.list, before);
+    }
+}
+#[test]
+fn right_reader_child_link_replaces_parent_without_a_back_stack() {
+    let mut s = Session::sized(760., 689.);
+    s.hit("Timeline");
+    s.hit("test-1");
+    s.hit("Children test-1.1");
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+    s.hit("Close");
+    assert_eq!(s.state().screen, "Timeline");
+}
+#[test]
+fn right_reader_replaces_then_returns_to_open_pull() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.hit("Timeline");
+    s.hit("Pull requests");
+    s.draw();
+    s.hit("pull row");
+    s.hit("test-1");
+    s.hit("test-1.1");
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+    s.hit("brief.md");
+    s.hit("Close");
+    assert_eq!(s.state().decisions, "Ticket");
+    s.list_key("escape");
+    assert_eq!(s.state().decisions, "PullReading");
+    s.hit("Open on GitHub ↗");
+    assert_eq!(
+        s.state().recorded_open.as_deref(),
+        Some("https://github.com/demo/alpha/pull/7")
+    );
+}
+#[test]
+fn right_reader_focus_narrow_and_repo_pin() {
+    let mut s = Session::open();
+    s.hit("Focus tickets");
+    s.hit("test-1.1");
+    s.bounds("Questions");
+    s.hit("Close");
+    assert_eq!(s.state().layout, "Focused");
+    s.hit("test-1.1");
+    s.hit("beta");
+    assert_eq!(s.state().decision_repo.as_deref(), Some("alpha"));
+    s.hit("pinned ticket");
+    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+    s.hit("Questions");
+    assert_eq!(s.state().ticket_selection, None);
+    let (_, id) = s.ask(None);
+    s.hit("test-1.1");
+    s.hit("View open question");
+    assert_eq!(s.state().question, Some(id));
+    assert_eq!(s.state().decisions, "Questions");
+    let mut s = Session::sized(760., 689.);
+    s.hit("List");
+    s.hit("test-1.1");
+    s.hit("Close");
+    assert_eq!(s.state().screen, "List");
+    s.bounds("test-1.1");
+}
 #[test]
 fn timeline_row_opens_ticket_and_close_keeps_timeline() {
     let mut session = Session::open();
@@ -2002,21 +2154,24 @@ fn builds_button_opens_limit_controls() {
     assert!(session.records().iter().any(
         |record| matches!(&record.detail, Detail::Click { hit: Some(label) } if label == "Builds")
     ));
-    fs::create_dir(&path).expect("invalid config");
+    let store = session.dir.path().join("alpha/.git/docket");
+    fs::File::create_new(&store).expect("invalid store");
     session.click(795., 650.);
     session.shell.update(&mut session.app, |shell, _| {
         let (prefix, reason) = shell.limit_error.as_ref().expect("failed limit");
         assert_eq!(prefix.as_deref(), Some("test"));
-        assert!(reason.contains("config path is a folder"));
+        assert!(reason.contains("Build limit not saved"));
     });
-    fs::remove_dir(&path).expect("restore");
+    fs::remove_file(&store).expect("restore");
     session.click(795., 650.);
     session.shell.update(&mut session.app, |shell, _| {
         assert!(shell.limit_error.is_none());
     });
-    let limits = docket_core::capacity::Limits::read(&path).expect("config");
-    assert_eq!(limits.repos.get("test"), Some(&1));
-    assert_eq!(limits.global, None);
+    assert_eq!(
+        fs::read_to_string(store.join("build-limit")).expect("repo cap"),
+        "1"
+    );
+    assert!(!path.exists());
 }
 
 #[test]

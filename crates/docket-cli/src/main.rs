@@ -84,7 +84,7 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
         Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
         Job::Write => write::run(&Repository::discover(&env::current_dir()?)?, args)?,
         Job::Read if args.cmd.path == "check" => {
-            return check::run(json, args.options.contains_key("--all"));
+            return check::run(&args);
         }
         Job::Read => read(&args)?,
     }

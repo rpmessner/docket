@@ -3,8 +3,8 @@ use crate::{Shell, navigation};
 use gpui::px;
 
 docket_fsm::machine! {
-    states { SplitTickets, SplitDecisions, Focused, NarrowTickets, NarrowDecisions, NarrowFocused }
-    events { Tickets, Decisions, Focus, Narrow, Wide }
+    states { SplitTickets, SplitDecisions, Focused, NarrowTickets, NarrowDecisions, NarrowFocused, SplitReading, ReadingFromFocus, NarrowReading, NarrowReadingFromFocus }
+    events { Tickets, Decisions, Focus, Narrow, Wide, Read, Return }
     effects { }
     refusals { NotWide }
     transitions {
@@ -22,13 +22,43 @@ docket_fsm::machine! {
         SplitTickets | NarrowTickets + Wide => SplitTickets;
         SplitDecisions | NarrowDecisions + Wide => SplitDecisions;
         Focused | NarrowFocused + Wide => Focused;
+
+        SplitTickets | SplitDecisions | SplitReading + Read => SplitReading;
+        Focused | ReadingFromFocus + Read => ReadingFromFocus;
+        NarrowTickets | NarrowDecisions | NarrowReading + Read => NarrowReading;
+        NarrowFocused | NarrowReadingFromFocus + Read => NarrowReadingFromFocus;
+        SplitReading | NarrowReading + Narrow => NarrowReading;
+        ReadingFromFocus | NarrowReadingFromFocus + Narrow => NarrowReadingFromFocus;
+        SplitReading | NarrowReading + Wide => SplitReading;
+        ReadingFromFocus | NarrowReadingFromFocus + Wide => ReadingFromFocus;
+        SplitTickets | SplitDecisions | SplitReading + Return => SplitTickets;
+        Focused | ReadingFromFocus + Return => Focused;
+        NarrowTickets | NarrowDecisions | NarrowReading + Return => NarrowTickets;
+        NarrowFocused | NarrowReadingFromFocus + Return => NarrowFocused;
+        SplitReading | ReadingFromFocus + Tickets => SplitTickets;
+        SplitReading | ReadingFromFocus + Decisions => SplitDecisions;
+        SplitReading | ReadingFromFocus + Focus => Focused;
+        NarrowReading | NarrowReadingFromFocus + Tickets => NarrowTickets;
+        NarrowReading | NarrowReadingFromFocus + Decisions => NarrowDecisions;
     }
-    refuse { NarrowTickets | NarrowDecisions | NarrowFocused + Focus => NotWide; }
+    refuse { NarrowTickets | NarrowDecisions | NarrowFocused | NarrowReading | NarrowReadingFromFocus + Focus => NotWide; }
 }
 
 impl State {
     pub(super) fn split(self) -> bool {
-        matches!(self, Self::SplitTickets | Self::SplitDecisions)
+        matches!(
+            self,
+            Self::SplitTickets | Self::SplitDecisions | Self::SplitReading | Self::ReadingFromFocus
+        )
+    }
+    pub(super) fn reading(self) -> bool {
+        matches!(
+            self,
+            Self::SplitReading
+                | Self::ReadingFromFocus
+                | Self::NarrowReading
+                | Self::NarrowReadingFromFocus
+        )
     }
     pub(super) fn decisions(self) -> bool {
         matches!(self, Self::SplitDecisions | Self::NarrowDecisions)
@@ -36,7 +66,11 @@ impl State {
     pub(super) fn narrow(self) -> bool {
         matches!(
             self,
-            Self::NarrowTickets | Self::NarrowDecisions | Self::NarrowFocused
+            Self::NarrowTickets
+                | Self::NarrowDecisions
+                | Self::NarrowFocused
+                | Self::NarrowReading
+                | Self::NarrowReadingFromFocus
         )
     }
 }
@@ -50,6 +84,10 @@ pub(super) struct Reading {
 #[derive(Clone)]
 pub(super) enum Snapshot {
     Pull(String),
+    Ticket {
+        root: std::path::PathBuf,
+        id: String,
+    },
     Question {
         id: String,
         blocks: std::sync::Arc<[crate::markdown::Block]>,
@@ -66,6 +104,7 @@ pub(super) struct Desk {
     pub engaged: Option<String>,
     pub preview: crate::evidence::Evidence,
     pub image_question: Option<String>,
+    covered_image: Option<(crate::viewer::Viewer, Option<String>)>,
     pub pull: Option<String>,
 }
 impl Default for Desk {
@@ -78,6 +117,7 @@ impl Default for Desk {
             engaged: None,
             preview: crate::evidence::Evidence::default(),
             image_question: None,
+            covered_image: None,
             pull: None,
         }
     }
@@ -86,8 +126,73 @@ impl Shell {
     pub(super) fn pane(&mut self, event: Event) -> Result<(), String> {
         let next = step(self.desk.layout, event)
             .map_err(|_reason| "Use Tickets or Decisions in a narrow window.")?;
-        self.desk.layout = next.to;
+        self.uncover()?;
+        self.set_layout(next.to);
         Ok(())
+    }
+    fn uncover(&mut self) -> Result<(), String> {
+        if self.desk.layout.reading() {
+            if self.screen.document() {
+                self.apply_transition(navigation::Event::Back, None)?;
+            }
+            self.apply_transition(navigation::Event::Close, None)?;
+        }
+        Ok(())
+    }
+    pub(super) fn route_reader(&mut self, event: navigation::Event, next: navigation::State) {
+        use navigation::Event as Nav;
+        let reading = self.desk.layout.reading();
+        let pane = if event == Nav::Switch {
+            if !reading {
+                return;
+            }
+            Event::Decisions
+        } else if next.drawer() {
+            Event::Read
+        } else if reading {
+            Event::Return
+        } else {
+            Event::Tickets
+        };
+        if !reading && pane == Event::Read {
+            self.desk.covered_image = self
+                .viewer
+                .take()
+                .map(|viewer| (viewer, self.desk.image_question.take()));
+        } else if reading && pane != Event::Read {
+            (self.viewer, self.desk.image_question) = self
+                .desk
+                .covered_image
+                .take()
+                .map_or((None, None), |(viewer, question)| (Some(viewer), question));
+        } else if reading && matches!(event, Nav::Pick | Nav::Toggle) {
+            self.viewer = None;
+        }
+        self.layout(pane);
+    }
+    pub(super) fn finder(&self) -> navigation::State {
+        // The navigation table already maps every ticket and document back to its finder.
+        navigation::step(self.screen, navigation::Event::Switch).map_or(self.screen, |step| step.to)
+    }
+    pub(super) fn finder_visible(&self) -> bool {
+        self.tickets_visible() && !(self.desk.layout.narrow() && self.desk.layout.reading())
+    }
+    pub(super) fn reader_return(&self) -> Option<String> {
+        let layout = self.desk.layout;
+        if !layout.reading() {
+            return None;
+        }
+        if self.screen.document() {
+            return Some("Ticket".into());
+        }
+        let destination = step(layout, Event::Return).map_or(layout, |next| next.to);
+        Some(if destination.narrow() {
+            format!("{:?}", self.finder())
+        } else if destination == State::Focused {
+            "Focused".into()
+        } else {
+            format!("{:?}", self.desk.decision)
+        })
     }
     pub(super) fn change_repo(&mut self, index: usize) {
         if index != self.repo
@@ -96,7 +201,19 @@ impl Shell {
         {
             // Freeze text, not executable controls: never route an old card's actions to the new checkout.
             let question = self.desk.engaged.as_ref().or(self.desk.question.as_ref());
-            self.desk.pinned = if self.desk.decision.pulls() {
+            self.desk.pinned = if self.desk.layout.reading() {
+                self.repo().and_then(|repo| {
+                    let ticket = repo.get(self.ticket_id()?)?;
+                    Some(Reading {
+                        repo: root,
+                        title: format!("{} · {} ↗", ticket.id, ticket.title),
+                        content: Snapshot::Ticket {
+                            root: repo.root.clone(),
+                            id: ticket.id.clone(),
+                        },
+                    })
+                })
+            } else if self.desk.decision.pulls() {
                 self.pull_reading(root)
             } else {
                 self.repo_questions(self.repo)
@@ -166,6 +283,11 @@ impl Shell {
         let from = self.current();
         let previous = self.desk.decision;
         let next = navigation::step(previous, event).map_err(|e| format!("{e:?}"))?;
+        self.uncover()?;
+        if self.decision_image() && matches!(event, Nav::ShowQuestions | Nav::ShowPulls) {
+            self.viewer = None;
+            self.desk.image_question = None;
+        }
         self.layout(Event::Decisions);
         self.desk.decision = next.to;
         // Switching tabs resumes the other tab's selection; reselecting Pull requests returns to its list.
@@ -208,10 +330,13 @@ impl Shell {
     }
     pub(super) fn layout(&mut self, event: Event) {
         if let Ok(next) = step(self.desk.layout, event) {
-            self.desk.layout = next.to;
-            if !next.to.split() {
-                self.cancel_divider();
-            }
+            self.set_layout(next.to);
+        }
+    }
+    fn set_layout(&mut self, layout: State) {
+        self.desk.layout = layout;
+        if !layout.split() {
+            self.cancel_divider();
         }
     }
     pub(super) fn resize_desk(&mut self) {
@@ -222,7 +347,7 @@ impl Shell {
         });
     }
     pub(super) fn decisions_visible(&self) -> bool {
-        self.desk.layout.split() || self.desk.layout.decisions()
+        !self.desk.layout.reading() && (self.desk.layout.split() || self.desk.layout.decisions())
     }
     pub(super) fn questions_visible(&self) -> bool {
         self.decisions_visible() && !self.desk.decision.pulls()

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 pub(crate) struct Search {
     root: PathBuf,
     pub(crate) editor: Entity<Editor>,
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
 }
 fn label(state: State) -> &'static str {
     match state {
@@ -43,9 +43,7 @@ impl Shell {
         self.navigate(Event::ShowList, cx);
     }
     pub(crate) fn prepare_search(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) {
-        let visible = self.tickets_visible()
-            && self.screen.list()
-            && (!self.screen.drawer() || self.ticket_width() >= 860);
+        let visible = self.finder_visible() && self.screen.list();
         let Some(repo) = self.repo().filter(|_| visible) else {
             self.search = None;
             return;
@@ -215,12 +213,13 @@ impl Shell {
                     .text_sm()
                     .child("Search ID or title  /")
                     .child(div().flex_1().min_w_0().child(search.editor.clone()))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.muted))
-                            .child("Enter opens first · Esc clears"),
-                    ),
+                    .child(div().text_xs().text_color(rgb(t.muted)).child(
+                        if self.desk.layout.reading() {
+                            "Enter opens first · Esc closes"
+                        } else {
+                            "Enter opens first · Esc clears"
+                        },
+                    )),
             )
             .child(Self::list_controls(t, &filters, cx));
         if indices.is_empty() {

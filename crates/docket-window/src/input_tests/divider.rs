@@ -22,16 +22,15 @@ fn split_commands_preserve_the_preference_when_clamped() {
 fn dragging_keeps_question_scroll_and_both_selections() {
     let mut s = Session::sized(1000., 480.);
     let (_, id) = s.ask(None);
-    s.draw();
+    s.hit("question badge");
     s.hit("List");
-    s.hit("test-1.1");
     s.shell.update(&mut s.app, |shell, _| {
-        shell.request(Request::Send(docket_wire::Action::Question(id.clone())));
         shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
     });
     s.draw();
     let before = s.state();
     assert!(before.scroll.questions[1] < 0.);
+    s.hit("test-1.1");
     s.press(650., 350.);
     s.drag_to(680.);
     s.dispatch(PlatformInput::Scroll(ScrollEvent {
@@ -43,8 +42,49 @@ fn dragging_keeps_question_scroll_and_both_selections() {
     assert_eq!(s.divider_x(), px(680.));
     let after = s.state();
     assert_eq!(after.ticket_selection.as_deref(), Some("test-1.1"));
-    assert_eq!(after.question, Some(id));
-    assert_eq!(after.scroll.questions, before.scroll.questions);
+    assert_eq!(after.decisions, "Ticket");
+    s.hit("Close");
+    let restored = s.state();
+    assert_eq!(restored.question, Some(id));
+    assert_eq!(restored.scroll.questions, before.scroll.questions);
+}
+
+#[test]
+fn reader_escape_cancels_the_drag_before_closing_the_ticket() {
+    for tab in ["List", "Board"] {
+        let mut s = Session::open();
+        s.hit(tab);
+        s.hit("test-1.1");
+        s.press(650., 350.);
+        s.drag_to(600.);
+        assert_eq!(s.divider_x(), px(600.));
+        s.list_key("escape");
+        s.release(600., 350.);
+        assert_eq!(s.divider_x(), px(650.));
+        assert_eq!(s.state().layout, "SplitReading");
+        s.list_key("f6");
+        s.list_key("left");
+        assert_eq!(s.divider_x(), px(640.));
+        s.list_key("escape");
+        assert_eq!(s.state().decisions, "Questions");
+        assert_eq!(s.divider_x(), px(640.));
+    }
+}
+
+#[test]
+fn reading_from_focus_uses_and_restores_the_split() {
+    let mut s = Session::open();
+    s.hit("Focus tickets");
+    s.hit("test-1.1");
+    assert_eq!(s.state().layout, "ReadingFromFocus");
+    s.press(650., 350.);
+    s.drag_to(600.);
+    s.release(600., 350.);
+    assert_eq!(s.divider_x(), px(600.));
+    s.hit("Close");
+    assert_eq!(s.state().layout, "Focused");
+    s.hit("Show decisions");
+    assert_eq!(s.divider_x(), px(600.));
 }
 
 impl Session {

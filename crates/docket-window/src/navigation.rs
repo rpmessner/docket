@@ -12,7 +12,8 @@ docket_fsm::machine! {
         List | ListReading | ListDocument + ShowPulls => Pulls / [Clear];
         List | ListReading | ListDocument + Switch => List / [Clear];
         List | ListReading | ListDocument + Pick => ListReading / [Select];
-        ListReading | ListDocument + Close => List / [Clear];
+        ListReading + Close => List / [Clear];
+        ListDocument + Close => ListReading / [Return];
         ListReading + OpenDocument => ListDocument / [ReadDocument];
         ListDocument + Back => ListReading / [Return];
         ListReading + Go => ListReading / [WriteGo];
@@ -40,7 +41,8 @@ docket_fsm::machine! {
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument + ShowTimeline => Timeline / [Clear];
         Timeline | TimelineReading | TimelineDocument + Switch => Timeline / [Clear];
         Timeline | TimelineReading | TimelineDocument + Pick => TimelineReading / [Select];
-        TimelineReading | TimelineDocument + Close => Timeline / [Clear];
+        TimelineReading + Close => Timeline / [Clear];
+        TimelineDocument + Close => TimelineReading / [Return];
         TimelineReading + OpenDocument => TimelineDocument / [ReadDocument];
         TimelineDocument + Back => TimelineReading / [Return];
         Dashboard | Reading | Document + Switch => Dashboard / [Clear];
@@ -69,8 +71,10 @@ docket_fsm::machine! {
         Dashboard | Reading | Document + Pick => Reading / [Select];
         GraphReading + Pick => GraphReading / [Select];
         Graph | GraphReading | GraphDocument + Toggle => GraphReading / [Select];
-        Reading | Document + Close => Dashboard / [Clear];
-        GraphReading | GraphDocument + Close => Graph / [Clear];
+        Reading + Close => Dashboard / [Clear];
+        Document + Close => Reading / [Return];
+        GraphReading + Close => Graph / [Clear];
+        GraphDocument + Close => GraphReading / [Return];
         Reading + OpenDocument => Document / [ReadDocument];
         GraphReading + OpenDocument => GraphDocument / [ReadDocument];
         Document + Back => Reading / [Return];
@@ -224,7 +228,8 @@ mod tests {
         ] {
             assert_eq!(step(reading, Event::OpenDocument).expect("open").to, doc);
             assert_eq!(step(doc, Event::Back).expect("back").to, reading);
-            assert_eq!(step(doc, Event::Close).expect("close").to, from);
+            assert_eq!(step(doc, Event::Close).expect("close").to, reading);
+            assert_eq!(step(reading, Event::Close).expect("close").to, from);
         }
     }
     #[test]

@@ -40,9 +40,22 @@ impl Shell {
             let Some(previous) = old.queue.get(root) else {
                 continue;
             };
+            let Some(repo) = model
+                .repos
+                .iter()
+                .find(|r| &r.root == root)
+                .and_then(model::Checkout::readable)
+            else {
+                continue;
+            };
             let ids: Vec<_> = queue
                 .iter()
                 .filter(|id| change(previous.contains(*id), true) == Some(Effect::Enter))
+                .filter(|id| {
+                    repo.get(id).is_some_and(|ticket| {
+                        !docket_core::graph::building(ticket, self.live.as_ref())
+                    })
+                })
                 .cloned()
                 .collect();
             if !ids.is_empty() {

@@ -25,16 +25,16 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         Ok(ids) => (Some(ids), "available"),
         Err(_unavailable) => (None, "running count unknown"),
     };
-    let capacity = limits.capacity(repo.prefix(), ids.as_deref());
+    let capacity = limits.capacity(repo.prefix(), repo.repo_limit, ids.as_deref());
     let status = match capacity.remaining {
         Some(0) => "limit reached",
         None if ids.is_some() => "no limit configured",
         _ => status,
     };
     let next = ids.as_ref().map_or_else(Vec::new, |live| {
-        repo.ready_go(None, None)
+        let labels = live.iter().cloned().collect();
+        repo.ready_go_with_live(None, None, Some(&labels))
             .into_iter()
-            .filter(|ticket| !live.contains(&ticket.id))
             .take(capacity.remaining.unwrap_or(usize::MAX))
             .map(|ticket| ticket.id.as_str())
             .collect()
@@ -95,16 +95,17 @@ pub(super) fn set(args: &Args<'_>) -> Result<(), CliError> {
         _ => return Err(usage("give one limit or --clear").into()),
     };
     let prefix = if args.options.contains_key("--repo") {
-        let repo = Repository::load(&Repository::discover(&env::current_dir()?)?)?;
-        Some(
-            repo.prefix()
-                .ok_or_else(|| usage("no unique repo prefix"))?
-                .to_owned(),
-        )
+        let mut repo = Repository::load(&Repository::discover(&env::current_dir()?)?)?;
+        let prefix = repo
+            .prefix()
+            .ok_or_else(|| usage("no unique repo prefix"))?
+            .to_owned();
+        repo.set_repo_limit(value, Some(docket_core::Role::Owner))?;
+        Some(prefix)
     } else {
+        Limits::set_global(&docket_platform::window_config()?, value)?;
         None
     };
-    Limits::set(&docket_platform::window_config()?, prefix.as_deref(), value)?;
     if args.json {
         #[derive(Serialize)]
         struct Updated {

@@ -85,9 +85,19 @@ impl Shell {
             screen: format!("{:?}", self.current()),
             layout: format!("{:?}", self.desk.layout),
             split_basis_points: self.divider.share,
-            tickets: format!("{:?}", self.screen),
+            tickets: format!("{:?}", self.finder()),
             ticket_selection: self.ticket_id().map(str::to_owned),
-            decisions: format!("{:?}", self.desk.decision),
+            decisions: if self.desk.layout.reading() {
+                if self.screen.document() {
+                    "Document"
+                } else {
+                    "Ticket"
+                }
+                .into()
+            } else {
+                format!("{:?}", self.desk.decision)
+            },
+            close_to: self.reader_return(),
             question: self
                 .desk
                 .engaged
@@ -95,7 +105,7 @@ impl Shell {
                 .or_else(|| self.desk.question.clone())
                 .or_else(|| match &self.desk.pinned.as_ref()?.content {
                     crate::desk::Snapshot::Question { id, .. } => Some(id.clone()),
-                    crate::desk::Snapshot::Pull(_) => None,
+                    crate::desk::Snapshot::Pull(_) | crate::desk::Snapshot::Ticket { .. } => None,
                 }),
             decision_repo: self
                 .desk
@@ -257,9 +267,7 @@ impl Shell {
         let from = self.screen;
         let result = navigation::step(from, event).map_err(|e| format!("{e:?}"));
         if let Ok(next) = result {
-            if event != Event::Switch {
-                self.layout(crate::desk::Event::Tickets);
-            }
+            self.route_reader(event, next.to);
             if from.graph() {
                 self.graph.dismiss_batch();
             }
@@ -312,7 +320,12 @@ impl Shell {
             }
             self.prepare();
             if self.screen.graph() {
-                self.graph.apply(event, target, &mut self.selected);
+                let graph_event = if next.effects.contains(&Effect::Return) {
+                    Event::Back
+                } else {
+                    event
+                };
+                self.graph.apply(graph_event, target, &mut self.selected);
             }
             if !next.effects.is_empty() && !next.effects.contains(&Effect::Respond) {
                 self.scroll.drawer = ScrollHandle::default();
@@ -369,7 +382,7 @@ impl Shell {
         }
         if self.screen.graph()
             && self.screen.drawer()
-            && self.ticket_width() < 860
+            && !self.finder_visible()
             && matches!(
                 event,
                 Event::Next
@@ -386,22 +399,19 @@ impl Shell {
             && let Some(id) = target
         {
             if self.screen.list() && event == Event::Pick {
-                if (!self.screen.drawer() || self.ticket_width() >= 860) && self.list_contains(id) {
+                if self.finder_visible() && self.list_contains(id) {
                     return Ok(());
                 }
                 return Err("not a list target".into());
             }
             if self.screen.timeline() && event == Event::Pick {
-                if (!self.screen.drawer() || self.ticket_width() >= 860)
-                    && self.timeline().is_some_and(|chart| chart.contains(id))
+                if self.finder_visible() && self.timeline().is_some_and(|chart| chart.contains(id))
                 {
                     return Ok(());
                 }
                 return Err("not a timeline target".into());
             }
-            let board = self.screen == State::Dashboard
-                || (matches!(self.screen, State::Reading | State::Document)
-                    && self.ticket_width() >= 860);
+            let board = self.finder_visible() && self.finder() == State::Dashboard;
             if !board
                 || !self.repo().is_some_and(|r| {
                     docket_core::graph::dashboard(r, self.live.as_ref())
@@ -534,7 +544,7 @@ impl Shell {
                 if self.screen.graph()
                     && self.ticket_id() == Some(&id)
                     && self.graph.available(Event::Toggle, Some(&id))
-                    && self.ticket_width() >= 860 =>
+                    && self.finder_visible() =>
             {
                 (Event::Close, None)
             }

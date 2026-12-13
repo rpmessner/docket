@@ -17,6 +17,7 @@ fn isolated(test: &str) -> bool {
     stub(
         bin.path(),
         r#"case "$1" in
+ls) echo '{"terminals":[]}' ;;
 get) echo '{"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
 send) echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
 esac"#,
@@ -286,6 +287,41 @@ fn graph_batch() {
     s.wait(8100);
     s.draw();
     assert!(!can_undo(&mut s));
+}
+
+#[test]
+fn stale_claim_go() {
+    if !isolated("stale_claim_go") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").expect("ticket").clone();
+        ticket.status = docket_core::Status::InProgress;
+        Ok(ticket)
+    })
+    .expect("claim");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.live = Some(docket_core::herdr::live_tickets().expect("listing"));
+    });
+    reload(&mut s, Some("t99"));
+    s.hit("test-1.1");
+    s.draw();
+    s.hit("Mark go");
+    reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
+    assert!(
+        docket_core::Repository::load(&root)
+            .expect("repo")
+            .go_source("test-1.1")
+            .is_some()
+    );
+    assert_eq!(
+        messages(),
+        "send --json --if working t99 [docket] ready: test-1.1\n"
+    );
 }
 
 #[test]

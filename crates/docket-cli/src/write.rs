@@ -19,21 +19,32 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         Repository::init(root, prefix)?;
         return output::initialized(prefix, args.json).map_err(CliError::Stdout);
     }
+    if args.cmd.path == "go" {
+        let role = options
+            .contains_key("--owner")
+            .then_some(docket_core::Role::Owner);
+        if options.contains_key("--migrate") {
+            let files = Repository::migrate_go(root, role)?;
+            if args.json {
+                return output::json(&files).map_err(CliError::Stdout);
+            }
+            for file in files {
+                output::path(Path::new(&file), false).map_err(CliError::Stdout)?;
+            }
+            return Ok(());
+        }
+        let [id] = args.words.as_slice() else {
+            return Err(usage("give one ticket id").into());
+        };
+        let mut repo = Repository::load(root)?;
+        repo.edit_go(id, !options.contains_key("--clear"), role)?;
+        return output::ticket(&existing(&repo, id)?, args.json).map_err(CliError::Stdout);
+    }
     let ticket = Repository::write(root, |repo| match (args.cmd.path, args.words.as_slice()) {
         ("close", [id]) => close::edit(existing(repo, id)?, &options),
         ("dep add", [id, blocker]) => dep::edit(existing(repo, id)?, "add", blocker),
         ("dep rm", [id, blocker]) => dep::edit(existing(repo, id)?, "rm", blocker),
         ("note", [id, text]) => note::edit(existing(repo, id)?, text, &options),
-        ("go", [id]) => {
-            let mut ticket = existing(repo, id)?;
-            ticket.set_go(
-                !options.contains_key("--clear"),
-                options
-                    .contains_key("--owner")
-                    .then_some(docket_core::Role::Owner),
-            )?;
-            Ok(ticket)
-        }
         ("reopen", [id]) => Ok(reopen::edit(existing(repo, id)?)),
         ("stage", [id, name]) => stage::edit(repo, id, Some(name)),
         ("stage", [id]) if options.contains_key("--clear") => stage::edit(repo, id, None),

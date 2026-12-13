@@ -22,9 +22,14 @@ def ticket(ident, **changes):
 
 class Commands(unittest.TestCase):
     def setUp(self):
+        from unittest.mock import patch
+        self.enterContext(patch.dict(os.environ, {k: v for k, v in os.environ.items()
+                                                  if not k.startswith('GIT_')}, clear=True))
         self.temp = tempfile.TemporaryDirectory(prefix="docket-commands-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        from unittest.mock import patch
+        self.enterContext(patch.dict(os.environ, PATH='/usr/bin'))
         subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
         (self.root / "tickets").mkdir()
 
@@ -80,19 +85,93 @@ class Commands(unittest.TestCase):
                 self.assertIn('--owner', help_text)
         self.assertNotIn(old, self.run_cli('--skill').stdout)
 
-    def test_legacy_mark_migrates_only_on_ticket_write(self):
+    def test_linked_store(self):
+        self.put('test-1')
+        def git(*args, cwd=self.root):
+            return subprocess.check_output(['git', '-c', 'user.name=Demo', '-c', 'user.email=t@example.org', *args], cwd=cwd)
+        git('add', '.')
+        git('commit', '-qm', 'base')
+        with tempfile.TemporaryDirectory() as linked:
+            git('worktree', 'add', '-q', '-b', 'other', linked)
+            mark = self.read('go', 'test-1', '--owner')
+            self.assertEqual(self.read('ready', '--go', cwd=linked), [mark])
+            self.read('build-limit', '--repo', '2', '--owner', cwd=linked)
+            self.assertEqual((self.root / '.git/docket/build-limit').read_text().strip(), '2')
+            for path in [linked, self.root]:
+                self.assertFalse(git('status', '--porcelain', cwd=path))
+            self.read('update', 'test-1', '--title', 'Merged', cwd=linked)
+            git('commit', '-qam', 'change', cwd=linked)
+            git('merge', '--ff-only', 'other')
+            self.assertEqual(self.read('show', 'test-1')['go'], mark['go'])
+            self.assertNotIn('go:', (self.root / 'tickets/test-1.md').read_text())
+            self.read('go', 'test-1', '--clear', '--owner', cwd=linked)
+            self.assertFalse(self.read('ready', '--go'))
+            # A competing writer either sees the first timestamp or refuses a stale edit.
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(2) as pool:
+                results = list(pool.map(lambda p: self.run_cli('go', 'test-1', '--owner', cwd=p),
+                                        [linked, self.root]))
+            winner = self.read('show', 'test-1')['go']
+            self.assertTrue(any(r.returncode == 0 for r in results))
+            for result in results:
+                if result.returncode:
+                    self.assertIn('Ticket changed', result.stderr)
+                else:
+                    self.assertEqual(json.loads(result.stdout)['go'], winner)
+            with tempfile.TemporaryDirectory() as clone:
+                git('clone', '-q', '.', clone)
+                self.assertFalse(self.read('ready', '--go', cwd=clone))
+                self.assertFalse((Path(clone) / '.git/docket').exists())
+
+    def test_store_check(self):
+        self.put('test-1')
+        mark = self.read('go', 'test-1', '--owner')['go']
+        path = self.root / '.git/docket/go/test-1'
+        limit = path.parents[1] / 'build-limit'
+        limit.write_text('-1')
+        self.assertEqual(self.run_cli('check').returncode, 2)
+        limit.unlink()
+        path.rename(path.with_name('test-2'))
+        self.assertEqual(self.run_cli('check').returncode, 2)
+        path.with_name('test-2').unlink()
+        for invalid in [{}, mark | {'by': 'agent'}, mark | {'at': 'today'}, mark | {'x': 1}]:
+            path.write_text(json.dumps(invalid))
+            self.assertEqual(self.run_cli('check').returncode, 2)
+        path.unlink()
+        path.with_name('.tmpAbc123').write_text(json.dumps(mark))
+        self.assertFalse(self.read('ready', '--go'))
+        self.assertTrue(self.read('check')['valid'])
+        self.read('close', 'test-1', '--reason', 'done')
+        path.write_text(json.dumps(mark))
+        self.assertNotIn('go', self.read('show', 'test-1'))
+        self.assertIn('test-1', str(self.read('check')['warnings']))
+        self.assertTrue(path.exists())
+        self.assertNotEqual(self.run_cli('check', '--clean-go').returncode, 0)
+        self.read('check', '--clean-go', '--owner')
+        self.assertFalse(path.exists())
+
+    def test_legacy_mark_migrates_only_on_owner_request(self):
         self.put('test-1', go=dict(by='ryan', at='2026-12-13T01:02:03Z'))
         path = self.root / 'tickets/test-1.md'
         original = path.read_bytes()
         self.assertEqual(self.run_cli('check').returncode, 0)
         self.assertEqual(path.read_bytes(), original)
+        self.assertNotEqual(self.run_cli('go', '--migrate').returncode, 0)
+        self.assertEqual(self.read('go', '--migrate', '--owner'), ['tickets/test-1.md'])
+        self.assertEqual(path.read_bytes(), original)
+        mark = json.loads((self.root / '.git/docket/go/test-1').read_text())
+        self.assertEqual(mark, dict(by='owner', at='2026-12-13T01:02:03Z'))
+        self.read('go', 'test-1', '--clear', '--owner')
+        self.read('go', '--migrate', '--owner')
+        self.assertFalse(self.read('ready', '--go'))
         self.read('update', 'test-1', '--title', 'Changed')
-        self.assertIn('go: {"by":"owner","at":"2026-12-13T01:02:03Z"}', path.read_text())
+        self.assertNotIn('go:', path.read_text())
 
     def test_capacity_counts_terminals_and_applies_both_limits(self):
         from unittest.mock import patch
         for ident in ['test-1', 'test-2', 'test-3']:
-            self.put(ident, priority=1 if ident == 'test-3' else 2)
+            self.put(ident, priority=1 if ident == 'test-3' else 2,
+                     status='in_progress' if ident == 'test-3' else 'open')
             self.read('go', ident, '--owner')
         hc = self.root / 'hc'
         hc.write_text('''#!/bin/sh
@@ -110,6 +189,7 @@ esac
             self.assertEqual(result['running'], 3)
             self.assertCountEqual(result['ids'], ['test-1', 'test-1', 'other-1'])
             self.assertEqual(result['next'], ['test-3', 'test-2'])
+            self.assertEqual([t['id'] for t in self.read('ready', '--go')], result['next'])
             config = self.root / 'docket/config.toml'
             config.parent.mkdir()
             original = ('# Keep this\nrepos = ["~/demo"]\ncoordinator = "t1"\n'
@@ -122,7 +202,7 @@ esac
             self.assertEqual((result['limit'], result['remaining'], result['next']), (4, 1, ['test-3']))
             self.read('build-limit', '1', '--repo', '--owner')
             expected = tomllib.loads(original)
-            expected['builds'] = {'global': 4, 'repos': {'test': 1}}
+            expected['builds'] = {'global': 4}
             self.assertEqual(tomllib.loads(config.read_text()), expected)
             result = self.read('capacity')
             self.assertEqual((result['repo_limit'], result['repo_running']), (1, 2))
@@ -140,6 +220,9 @@ esac
             os.environ['PATH'] = str(self.root)
             result = self.read('capacity')
             self.assertIsNone(result['running'])
+            fallback = self.run_cli('ready', '--go')
+            self.assertIn('liveness unknown', fallback.stderr)
+            self.assertEqual([t['id'] for t in json.loads(fallback.stdout)], ['test-1', 'test-2'])
             self.assertEqual(result['next'], [])
 
     def test_ages_follow_commits_not_working_copy_or_import_dates(self):

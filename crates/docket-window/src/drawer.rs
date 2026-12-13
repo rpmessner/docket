@@ -1,13 +1,13 @@
 use crate::{Shell, markdown};
 use docket_core::{Repository, Status, Ticket};
 
-use crate::State;
 use std::io::{self, Read};
 
 #[derive(Default)]
 pub(super) struct Sections {
     waiting: Vec<String>,
     unblocks: Vec<String>,
+    children: Vec<String>,
     pub documents: Vec<String>,
     question: bool,
     blocks: Option<Vec<markdown::Block>>,
@@ -27,8 +27,16 @@ pub(super) fn read_path(root: &std::path::Path, path: &str) -> io::Result<String
     Ok(text)
 }
 impl Sections {
+    fn groups(&self) -> impl Iterator<Item = (&'static str, &[String])> {
+        [
+            ("Waiting on", self.waiting.as_slice()),
+            ("Unblocks", self.unblocks.as_slice()),
+        ]
+        .into_iter()
+        .chain((!self.children.is_empty()).then_some(("Children", self.children.as_slice())))
+    }
     pub(super) fn links(&self, id: &str) -> bool {
-        self.waiting.iter().chain(&self.unblocks).any(|s| s == id)
+        self.groups().any(|(_, ids)| ids.iter().any(|s| s == id))
     }
     fn read(repo: &Repository, ticket: &Ticket, document: Option<&str>, question: bool) -> Self {
         let open_first = |mut tickets: Vec<&Ticket>| {
@@ -50,6 +58,7 @@ impl Sections {
             }
             Some(_) => None,
         };
+        let tickets = repo.list(None, None);
         Self {
             waiting: open_first(
                 ticket
@@ -59,9 +68,16 @@ impl Sections {
                     .collect(),
             ),
             unblocks: open_first(
-                repo.list(None, None)
-                    .into_iter()
+                tickets
+                    .iter()
+                    .copied()
                     .filter(|t| t.blocked_by.contains(&ticket.id))
+                    .collect(),
+            ),
+            children: open_first(
+                tickets
+                    .into_iter()
+                    .filter(|t| t.parent.as_ref() == Some(&ticket.id))
                     .collect(),
             ),
             documents,
@@ -145,42 +161,30 @@ impl Shell {
         )
     }
 
-    pub(super) fn drawer_view(
-        &self,
-        t: Theme,
-        repo: &Repository,
-        narrow: bool,
-        cx: &Context<Self>,
-    ) -> Div {
+    pub(super) fn ticket_reading(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
         let mut bar = div().flex().items_center().flex_none().gap_2();
         if let Some(id) = self.ticket_id() {
             if self.screen.document() {
                 bar = bar.child(
-                    t.button(
-                        "back",
-                        if self.screen == State::Evidence {
-                            "Back to question".into()
-                        } else {
-                            format!("Back to {id}")
-                        },
-                        false,
-                    )
-                    .bg(rgb(t.background))
-                    .text_color(rgb(t.accent))
-                    .min_w_0()
-                    .truncate()
-                    .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
+                    t.button("back", format!("Back to {id}"), false)
+                        .bg(rgb(t.background))
+                        .text_color(rgb(t.accent))
+                        .min_w_0()
+                        .truncate()
+                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
                 );
             } else {
                 bar = bar.child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .truncate()
                         .text_color(rgb(t.accent))
                         .child(id.to_owned()),
                 );
             }
         }
-        bar = bar.child(div().flex_1());
+        bar = bar.when(self.screen.document(), |b| b.child(div().flex_1()));
         if !self.screen.document()
             && let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id))
             && ticket.status != Status::Closed
@@ -194,8 +198,8 @@ impl Shell {
             };
             bar = bar.child(
                 t.button("go", label.to_owned(), marked)
-                    .min_w_0()
-                    .truncate()
+                    .flex_none()
+                    .when(!marked, |button| button.bg(rgb(t.background)))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.evidence.error = s.pointer_transition(event, Some(id.clone())).err();
                         cx.notify();
@@ -216,14 +220,13 @@ impl Shell {
             .overflow_y_scroll();
         content = match self.ticket_id() {
             _ if let Some(page) = self.evidence_view(t, cx) => content.child(page),
-            _ if self.screen == State::Evidence => content.child("Evidence no longer available."),
             None => content.child("Pick a ticket to read it here."),
             Some(id) => {
                 if let Some(ticket) = repo.get(id) {
                     content.child(self.details(t, repo, ticket, cx))
                 } else {
                     content.child(format!(
-                        "{id} was removed. Close this drawer and pick another ticket."
+                        "{id} was removed. Close this ticket and pick another."
                     ))
                 }
             }
@@ -231,14 +234,25 @@ impl Shell {
         div()
             .flex()
             .flex_col()
-            .flex_none()
-            .w(px(380.))
-            .when(narrow, Styled::w_full)
-            .h_full()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .bg(rgb(t.surface))
             .p_4()
             .gap_2()
             .child(bar)
+            .when(!self.screen.document(), |reader| {
+                reader.children(self.ticket_id().and_then(|id| repo.get(id)).map(|ticket| {
+                    div()
+                        .id("reader-title")
+                        .flex_none()
+                        .max_h(px(90.))
+                        .overflow_y_scroll()
+                        .text_size(px(18.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(ticket.title.clone())
+                }))
+            })
             .children(
                 self.evidence
                     .error
@@ -257,6 +271,7 @@ impl Shell {
         Some(
             div()
                 .id("question")
+                .map(crate::hit!("View open question"))
                 .cursor_pointer()
                 .text_color(rgb(t.accent))
                 .hover(Styled::underline)
@@ -283,6 +298,13 @@ impl Shell {
         })
     }
 
+    fn claim_status(&self, ticket: &Ticket) -> String {
+        if docket_core::graph::stale_claim(ticket, self.live.as_ref()) {
+            "claimed, nothing running".to_owned()
+        } else {
+            ticket.status.as_str().replace('_', " ")
+        }
+    }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_col().gap_1().pb_4();
         let title = div().text_size(px(18.)).font_weight(FontWeight::BOLD);
@@ -292,9 +314,9 @@ impl Shell {
                 return body.child(format!("Could not read builds/{}/{name}. Check that the file exists and is readable text.",ticket.id));
             }
         } else {
-            body = body.child(title.child(ticket.title.clone())).child(format!(
+            body = body.child(format!(
                 "{} · {} · P{}",
-                ticket.status.as_str().replace('_', " "),
+                self.claim_status(ticket),
                 ticket.ticket_type.as_str(),
                 ticket.priority
             ));
@@ -311,10 +333,7 @@ impl Shell {
             if self.drawer.question {
                 body = body.children(self.question_link(&ticket.id, t, cx));
             }
-            for (label, ids) in [
-                ("Waiting on", &self.drawer.waiting),
-                ("Unblocks", &self.drawer.unblocks),
-            ] {
+            for (label, ids) in self.drawer.groups() {
                 body = body.child(heading(label, t));
                 if ids.is_empty() {
                     body = body.child("None");
@@ -325,6 +344,7 @@ impl Shell {
                         body = body.child(
                             div()
                                 .id((label, index))
+                                .map(crate::hit!(format!("{label} {id}")))
                                 .cursor_pointer()
                                 .py_1()
                                 .text_color(rgb(t.accent))

@@ -26,8 +26,15 @@ The existing hook directory keeps its name; its pre-commit hook runs `docket che
 scroll independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
 to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
 **Decisions**. Questions and Pull requests each keep their place when you switch tabs.
-Changing repos pins a read-only copy of the open decision above the new repo’s list.
-You can use the list immediately or click **Dismiss** to remove the copy.
+
+Click a ticket to read it on the right without moving the Board, List, Graph or Timeline.
+Click another to replace it. **Close** or Escape returns from a document to its ticket,
+then from the ticket to the previous decision view. Clicking a Decisions tab goes straight
+there. If you started in **Focus tickets**, closing the ticket restores full width. In a
+narrow window the ticket fills the column until you close it.
+
+Changing repos pins the open ticket or decision above the new repo’s list. Click a pinned
+ticket to return to its repo, or **Dismiss** to remove the pin.
 
 Drag the divider, or press **F6** and use **Left** and **Right** to move it 10 pixels.
 **Escape** cancels a drag. Double-click the line to restore the 65% ticket share.
@@ -63,6 +70,22 @@ The window sends the coordinator a one-line notice when a ticket enters the appr
 when a listed pull request merges or closes. docket launches nothing itself, and `--owner` is an
 assertion, not authentication: agents are told never to pass it.
 
+### Where approvals live
+
+All worktrees of one clone share Go marks and the repo build limit. Git does not track them.
+A fresh clone or a second machine gets **no marks and no repo limit**. The global limit stays
+in your user config. To inspect the live files, run `git rev-parse --git-common-dir` and look
+under `docket/go/<ticket-id>` (owner and UTC timestamp) and `docket/build-limit` (a number).
+Closing a ticket clears its mark. `docket check` warns about leftover marks on closed tickets;
+the owner can remove them with `docket check --clean-go --owner`.
+
+**Upgrading:** Before removing any `go:` lines, have the owner run `docket go --migrate --owner`
+in each main checkout with the new binary. It copies the marks and lists files to clean in a PR,
+without editing them. Older branches still read legacy fields, but a cleared migrated mark stays
+cleared. If you used `[builds.repos]`, have the owner reapply each cap with
+`docket build-limit N --repo --owner` before resuming dispatch. Remove the old table; it no
+longer controls capacity. Verify with `docket ready --go` and `docket capacity --json`.
+
 ## Configure
 
 `~/.config/docket/config.toml`:
@@ -78,9 +101,6 @@ owner_name = "Alex"                # optional; used in window copy only
 
 [builds]
 global = 3
-
-[builds.repos]                     # by ticket prefix
-app = 1
 ```
 
 Notices go through Herdr's `hc`; without it docket still records everything
@@ -104,7 +124,9 @@ Use a whole percentage from 1 to 99 or `docket ui send split reset` for the defa
 
 `docket ui send pulls` and `docket ui send questions` target Decisions without changing Tickets.
 `docket ui state` reports both views in `tickets` and `decisions`, plus the active `screen` and
-`selection` (the pull request URL for an active pull request card).
+`selection` (the pull request URL for an active pull request card). Use `docket ui send select ID`
+to open a ticket and `docket ui send close` to go back one level. While reading, `decisions`
+shows `Ticket` or `Document`, `ticket_selection` gives the ID and `close_to` names the return view.
 
 `docket help ui send` lists the read-only actions. Each process listens on
 `$XDG_RUNTIME_DIR/docket/<pid>.sock` (0600). With multiple windows, set
