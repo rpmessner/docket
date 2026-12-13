@@ -15,7 +15,7 @@ impl Status {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Deferred => "Backlog",
-            _ => self.as_str(),
+            Self::Open | Self::InProgress | Self::Closed => self.as_str(),
         }
     }
 

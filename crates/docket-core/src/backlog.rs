@@ -8,9 +8,8 @@ pub struct Parked<'a> {
     pub reason: Option<&'a str>,
 }
 
-fn note(line: &str) -> Option<(&str, Option<&str>)> {
-    let (date, text) = line.strip_prefix("- ")?.split_once(" owner: ")?;
-    date.parse::<jiff::civil::Date>().ok()?;
+fn note<'a>((date, rest): (&'a str, &'a str)) -> Option<(&'a str, Option<&'a str>)> {
+    let text = rest.strip_prefix("owner: ")?;
     match text {
         "Backlog" | "deferred" => Some((date, None)),
         _ => Some((date, Some(text.strip_prefix("Backlog: ")?))),
@@ -24,11 +23,9 @@ impl Repository {
             .list(Some("deferred"), None)
             .into_iter()
             .map(|ticket| {
-                let (parked, reason) = ticket
-                    .body
-                    .lines()
-                    .rev()
-                    .find_map(note)
+                let (parked, reason) = crate::ages::notes(&ticket.body)
+                    .filter_map(note)
+                    .last()
                     .map_or((None, None), |(date, why)| (Some(date), why));
                 Parked {
                     ticket,

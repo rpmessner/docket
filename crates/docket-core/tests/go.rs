@@ -135,6 +135,43 @@ mod tests {
         dir
     }
     #[test]
+    fn backlog_orders_by_last_parking_note_and_ignores_other_sections() {
+        let dir = batch_fixture();
+        for (id, notes) in [
+            (
+                1,
+                "- 2026-01-01 owner: Backlog: old\n- 2026-02-01 owner: Backlog: again\n## Example\n- 2026-03-01 owner: Backlog: ignore",
+            ),
+            (2, "- 2026-01-15 owner: deferred"),
+            (4, "- 2026-01-10 Jo: Backlog: not an owner decision"),
+        ] {
+            let path = dir.path().join(format!("tickets/test-{id}.md"));
+            let text = fs::read_to_string(&path)
+                .expect("original")
+                .replace("status: open", "status: deferred");
+            writeln!(
+                fs::File::create(path).expect("file"),
+                "{text}\n## Notes\n{notes}"
+            )
+            .expect("notes");
+        }
+        let repo = Repository::load(dir.path()).expect("load");
+        let rows = repo
+            .backlog()
+            .into_iter()
+            .map(|r| (r.ticket.id.as_str(), r.parked, r.reason))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows,
+            [
+                ("test-2", Some("2026-01-15"), None),
+                ("test-1", Some("2026-02-01"), Some("again")),
+                ("test-4", None, None)
+            ]
+        );
+    }
+
+    #[test]
     fn parked_work_is_not_on_the_board() {
         let dir = batch_fixture();
         Repository::triage(
@@ -165,7 +202,11 @@ mod tests {
         Repository::triage(root, "test-1", Triage::Park, Owner).expect("park");
         let path = root.join("tickets/test-1.md");
         let before = fs::read(&path).expect("parked");
-        assert!(String::from_utf8_lossy(&before).contains("owner: Backlog"));
+        assert!(
+            std::str::from_utf8(&before)
+                .expect("ticket text")
+                .contains("owner: Backlog")
+        );
         let (_, receipt) =
             Repository::triage(root, "test-1", Triage::MarkGo, Owner).expect("approve");
         assert!(load().ready_go(None, None).iter().any(|t| t.id == "test-1"));

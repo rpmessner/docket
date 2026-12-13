@@ -167,7 +167,7 @@ pub(crate) fn tickets(
     let mut out = io::stdout().lock();
     if tickets.is_empty() {
         let filters = [
-            status.map(|s| format!("status={s}")),
+            status.map(|s| format!("status={}", if s == "deferred" { "Backlog" } else { s })),
             kind.map(|k| format!("type={k}")),
         ]
         .into_iter()
