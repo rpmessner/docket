@@ -47,8 +47,13 @@ impl Shell {
             }))
     }
     fn badges(&self, t: Theme, b: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
-        let b = t.counted_inline(b, self.waiting_count(self.repo), false);
-        t.counted_inline(b, self.pull_count(self.repo).unwrap_or_default(), true)
+        let b = t.counted_inline(b, self.waiting_count(self.repo), t.accent);
+        let b = t.counted_inline(
+            b,
+            self.pull_count(self.repo).unwrap_or_default(),
+            t.colors[0],
+        );
+        t.counted_inline(b, self.go_count(self.repo), t.colors[1])
     }
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = group(t);
@@ -94,25 +99,34 @@ impl Shell {
     }
     fn decision_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = group(t);
-        for (label, event, active, count) in [
+        for (label, event, active, count, color) in [
             (
                 "Questions",
                 Event::ShowQuestions,
-                !self.desk.decision.pulls(),
+                matches!(self.desk.decision, State::Questions | State::Evidence),
                 self.waiting_count(self.repo),
+                t.accent,
             ),
             (
                 "Pull requests",
                 Event::ShowPulls,
                 self.desk.decision.pulls(),
                 self.pull_count(self.repo).unwrap_or_default(),
+                t.colors[0],
+            ),
+            (
+                "Go",
+                Event::ShowGo,
+                self.desk.decision == State::Go,
+                self.go_count(self.repo),
+                t.colors[1],
             ),
         ] {
             tabs = tabs.child(
                 t.counted_inline(
                     tab(t, label, active && !self.desk.layout.reading()),
                     count,
-                    event == Event::ShowPulls,
+                    color,
                 )
                 .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );
@@ -126,6 +140,9 @@ impl Shell {
                 .children(self.outage_heading(t, cx))
                 .children(self.outage(t));
         };
+        if self.desk.decision == State::Go {
+            return self.go_panel(repo, t, cx);
+        }
         if self.desk.decision == State::PullReading {
             return body
                 .p_3()

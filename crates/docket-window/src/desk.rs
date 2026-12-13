@@ -86,6 +86,7 @@ pub(super) struct RepoView {
     scroll: crate::control::Scroll,
     desk: Desk,
     inbox: crate::questions::Inbox,
+    pub(super) go: crate::go::Panel,
 }
 
 #[derive(Clone)]
@@ -133,7 +134,16 @@ impl Shell {
     pub(super) fn route_reader(&mut self, event: navigation::Event, next: navigation::State) {
         use navigation::Event as Nav;
         let reading = self.desk.layout.reading();
-        let pane = if event == Nav::Switch {
+        let from_go = self.desk.decision == navigation::State::GoReading;
+        if from_go
+            && !next.drawer()
+            && let Ok(closed) = navigation::step(self.desk.decision, Nav::Close)
+        {
+            self.desk.decision = closed.to;
+        }
+        let pane = if from_go && event == Nav::Close && !next.drawer() {
+            Event::Decisions
+        } else if event == Nav::Switch {
             if !reading {
                 return;
             }
@@ -176,6 +186,9 @@ impl Shell {
         if self.screen.document() {
             return Some("Ticket".into());
         }
+        if self.desk.decision == navigation::State::GoReading {
+            return Some("Go".into());
+        }
         let destination = step(layout, Event::Return).map_or(layout, |next| next.to);
         Some(if destination.narrow() {
             format!("{:?}", self.finder())
@@ -217,6 +230,11 @@ impl Shell {
         }
         self.search = None;
         let mut desk = take(&mut self.desk);
+        if desk.decision == navigation::State::GoReading
+            && let Ok(next) = navigation::step(desk.decision, navigation::Event::Switch)
+        {
+            desk.decision = next.to;
+        }
         self.desk.layout = desk.layout;
         self.desk.decision = desk.decision;
         desk.covered_image = None;
@@ -235,6 +253,7 @@ impl Shell {
                 scroll,
                 desk,
                 inbox: take(&mut self.inbox),
+                go: take(&mut self.go),
             },
         );
     }
@@ -254,6 +273,7 @@ impl Shell {
             self.scroll = view.scroll;
             self.desk = view.desk;
             self.inbox = view.inbox;
+            self.go = view.go;
             self.refresh_evidence();
         } else {
             self.desk.decision = navigation::step(self.desk.decision, event)
@@ -275,7 +295,9 @@ impl Shell {
         let previous = self.desk.decision;
         let next = navigation::step(previous, event).map_err(|e| format!("{e:?}"))?;
         self.uncover()?;
-        if self.decision_image() && matches!(event, Nav::ShowQuestions | Nav::ShowPulls) {
+        if self.decision_image()
+            && matches!(event, Nav::ShowQuestions | Nav::ShowPulls | Nav::ShowGo)
+        {
             self.viewer = None;
             self.desk.image_question = None;
         }
@@ -294,13 +316,27 @@ impl Shell {
                     .map_err(|e| format!("{e:?}"))?
                     .to;
             }
-        } else if event == Nav::ShowQuestions && target.is_none() && previous.pulls() {
+        } else if next.to == navigation::State::GoReading {
+            let pick = if self.screen.graph() {
+                Nav::Toggle
+            } else {
+                Nav::Pick
+            };
+            self.apply_transition(pick, target.as_deref())?;
+        } else if event == Nav::ShowQuestions
+            && target.is_none()
+            && (previous.pulls()
+                || matches!(
+                    previous,
+                    navigation::State::Go | navigation::State::GoReading
+                ))
+        {
             if self.desk.preview.is_open() {
                 self.desk.decision = navigation::step(next.to, Nav::Inspect)
                     .map_err(|e| format!("{e:?}"))?
                     .to;
             }
-        } else {
+        } else if next.to != navigation::State::Go {
             if next.effects.contains(&Effect::Clear) || next.effects.contains(&Effect::Preview) {
                 self.desk.engaged = None;
                 self.desk.question.clone_from(&target);
@@ -341,7 +377,11 @@ impl Shell {
         !self.desk.layout.reading() && (self.desk.layout.split() || self.desk.layout.decisions())
     }
     pub(super) fn questions_visible(&self) -> bool {
-        self.decisions_visible() && !self.desk.decision.pulls()
+        self.decisions_visible()
+            && matches!(
+                self.desk.decision,
+                navigation::State::Questions | navigation::State::Evidence
+            )
     }
     pub(super) fn tickets_visible(&self) -> bool {
         self.desk.layout != State::NarrowDecisions

@@ -207,6 +207,7 @@ impl Model {
         let store = main.join(".git/docket");
         self.observe(&store);
         self.observe(&store.join("go"));
+        self.observe(&store.join("not-now"));
         self.observe(&store.join("migrated"));
         if main != root {
             self.observe(&Repository::git_dir(root)?);

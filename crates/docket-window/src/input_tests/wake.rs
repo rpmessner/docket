@@ -469,6 +469,42 @@ fn graph_batch() {
 }
 
 #[test]
+fn go_tab_reappears_after_edit_and_wakes_once() {
+    if !isolated("go_tab_reappears_after_edit_and_wakes_once") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let file = root.join("tickets/test-1.1.md");
+    let original = fs::read(&file).unwrap();
+    reload(&mut s, Some("t99"));
+    s.hit("Go");
+    s.hit("Not now");
+    reload(&mut s, Some("t99"));
+    assert_eq!(s.state().go_by_repo[&root], 0);
+    assert_eq!(fs::read(&file).unwrap(), original);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(file)
+        .unwrap()
+        .write_all(b"\n")
+        .unwrap();
+    reload(&mut s, Some("t99"));
+    assert_eq!(s.state().go_by_repo[&root], 1);
+    s.hit("Mark go");
+    reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
+    assert_eq!(s.state().go_by_repo[&root], 0);
+    assert_eq!(
+        messages(),
+        "send --json --if working t99 [docket] ready: test-1.1\n"
+    );
+    s.hit("Undo");
+    assert_eq!(s.state().go_by_repo[&root], 1);
+}
+
+#[test]
 fn stale_claim_go() {
     if !isolated("stale_claim_go") {
         return;

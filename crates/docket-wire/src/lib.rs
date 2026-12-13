@@ -109,6 +109,8 @@ pub struct WindowState {
     #[serde(default)]
     pub pulls_by_repo: std::collections::BTreeMap<PathBuf, usize>,
     #[serde(default)]
+    pub go_by_repo: std::collections::BTreeMap<PathBuf, usize>,
+    #[serde(default)]
     pub pulls: std::collections::BTreeMap<PathBuf, Vec<u64>>,
     pub epic: Option<String>,
     pub zoom: Option<i64>,
