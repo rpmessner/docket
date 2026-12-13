@@ -38,6 +38,9 @@ inspect status:
 
 ## Watch and drive the window
 
+The open window may be the user's. `docket ui send answer` records a real
+answer. Agents must not answer, reopen or resend on the user's behalf.
+
 Run `docket ui state` for JSON and `docket ui shot board.png` for a new PNG.
 `docket ui events --summary --follow` prints actions as they happen. Omit
 --summary for raw JSON lines. Use --since with Unix milliseconds.
