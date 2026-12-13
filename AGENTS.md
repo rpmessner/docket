@@ -1,10 +1,12 @@
+## Tickets and documents
 
-<!-- BEGIN FOREMAN -->
-## Tickets
+In this repo, use `docket` instead of the shared ticket commands. See README.md for setup.
+Use `docket ready`, `docket show <id>`, `docket new <title>`, `docket update <id> --status in_progress`,
+`docket note <id> <text>` and `docket close <id> --reason <reason>`. Run `docket check` after edits.
+Keep ticket files compatible with other readers: no `stage` key or `questions/` directory yet.
 
-Use the globally linked `foreman` skill (`~/.agents/skills/foreman/SKILL.md`).
-Documents: follow the `foreman` skill's Documents section before writing a document.
-<!-- END FOREMAN -->
+Before writing a build document, run `docket doc path <kind> <id> --next`; for a note, run
+`docket doc path note <kind> <slug>`. Use the returned path in the main checkout.
 
 ## State machines
 

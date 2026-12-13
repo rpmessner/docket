@@ -2,7 +2,7 @@
 id: docket-dnc.3
 title: "Write tickets: new, update, note, close, reopen, dep, stage"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.2"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #12: write verbs and docket-fsm; 12 paired comparisons with foreman pass; gate passes"
 ---
 
 ## What to build

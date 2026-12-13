@@ -2,7 +2,7 @@
 id: docket-dnc.6
 title: "Questions on the command line"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.3","docket-dnc.4"]
