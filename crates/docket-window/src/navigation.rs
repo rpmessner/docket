@@ -1,7 +1,7 @@
 docket_fsm::machine! {
     states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Evidence, Timeline, TimelineReading, TimelineDocument, Pulls }
-    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowTimeline, ShowPulls, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark }
-    effects { Clear, Select, ReadDocument, Return, Respond, Preview }
+    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowTimeline, ShowPulls, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark, Go, Ungo }
+    effects { Clear, Select, ReadDocument, Return, Respond, Preview, WriteGo }
     refusals { NoTicket, NoDocument, NotOnGraph, NotOnQuestions }
     transitions {
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls + ShowPulls => Pulls / [Clear];
@@ -10,6 +10,12 @@ docket_fsm::machine! {
         Pulls + ShowQuestions => Questions / [Clear];
         Pulls + ShowTimeline => Timeline / [Clear];
         Pulls + Switch => Pulls / [Clear];
+        Reading + Go => Reading / [WriteGo];
+        Reading + Ungo => Reading / [WriteGo];
+        GraphReading + Go => GraphReading / [WriteGo];
+        GraphReading + Ungo => GraphReading / [WriteGo];
+        TimelineReading + Go => TimelineReading / [WriteGo];
+        TimelineReading + Ungo => TimelineReading / [WriteGo];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + Home => Dashboard / [Clear];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + ShowGraph => Graph / [Clear];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + ShowQuestions => Questions / [Clear];
@@ -85,6 +91,8 @@ docket_fsm::machine! {
         Pulls + ZoomOut => NotOnGraph;
         Pulls + Reset => NotOnGraph;
         Pulls + Toggle => NotOnGraph;
+        Dashboard | Document | Graph | GraphDocument | Questions | Evidence | Timeline | TimelineDocument | Pulls + Go => NoTicket;
+        Dashboard | Document | Graph | GraphDocument | Questions | Evidence | Timeline | TimelineDocument | Pulls + Ungo => NoTicket;
         Timeline + Close => NoTicket;
         Timeline | TimelineDocument + OpenDocument => NoTicket;
         Timeline | TimelineReading + Back => NoDocument;
@@ -178,7 +186,7 @@ mod tests {
             for &from in row.from {
                 let result = step(from, row.event);
                 match row.event {
-                    Event::OpenDocument => {
+                    Event::Go | Event::Ungo | Event::OpenDocument => {
                         assert_eq!(result.is_ok(), from.drawer() && !from.document());
                     }
                     Event::Inspect => assert_eq!(

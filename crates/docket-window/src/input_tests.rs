@@ -420,6 +420,51 @@ fn approve_pull_reuses_open_confirm() {
     );
 }
 #[test]
+fn drawer_go_click_updates_queue_and_logs_both_directions() {
+    let mut session = Session::open();
+    let root = session.dir.path().join("alpha");
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .expect("git")
+            .success()
+    );
+    session.click(320., 155.);
+    session.draw();
+    let ready = || {
+        docket_core::Repository::load(&root)
+            .expect("load")
+            .ready_go(None, None)
+            .len()
+    };
+    session.click(860., 85.);
+    assert_eq!(ready(), 1);
+    session.draw();
+    session.click(860., 85.);
+    assert_eq!(ready(), 0);
+    for name in ["Go", "Ungo"] {
+        assert!(session.records().iter().any(|r| {
+            matches!(&r.detail, Detail::Navigation(t) if t.event == name
+                && t.target.as_deref() == Some("test-1.1") && t.refused.is_none())
+        }));
+    }
+    session.draw();
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").expect("ticket").clone();
+        ticket.title = "Changed scope".into();
+        Ok(ticket)
+    })
+    .expect("concurrent update");
+    session.click(860., 85.);
+    assert_eq!(ready(), 0);
+    assert!(session.records().iter().any(|r| {
+        matches!(&r.detail, Detail::Navigation(t) if t.event == "Go" && t.refused.is_some())
+    }));
+}
+
+#[test]
 fn timeline_row_opens_ticket_and_close_keeps_timeline() {
     let mut session = Session::open();
     session.click(310., 698.);

@@ -226,6 +226,36 @@ impl Repository {
     }
 
     #[must_use]
+    pub fn go_source(&self, id: &str) -> Option<&Ticket> {
+        let mut ticket = self.get(id)?;
+        if ticket.status == Status::Closed {
+            return None;
+        }
+        if ticket.go.is_some() {
+            return Some(ticket);
+        }
+        while let Some(parent) = ticket.parent.as_deref() {
+            ticket = self.get(parent)?;
+            if ticket.ticket_type == TicketType::Epic && ticket.go.is_some() {
+                return Some(ticket);
+            }
+        }
+        None
+    }
+
+    #[must_use]
+    pub fn ready_go(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
+        let mut tickets = self.ready(status, ticket_type);
+        tickets.retain(|t| self.go_source(&t.id).is_some());
+        tickets.sort_by(|a, b| {
+            a.priority
+                .cmp(&b.priority)
+                .then_with(|| natural_cmp(&a.id, &b.id))
+        });
+        tickets
+    }
+
+    #[must_use]
     pub fn tree(&self, id: &str) -> Option<Tree<'_>> {
         self.get(id).map(|ticket| Tree {
             ticket,

@@ -107,7 +107,11 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             &repository,
             status,
             ticket_type,
-            args.cmd.path == "ready",
+            match args.cmd.path {
+                "ready" if args.options.contains_key("--go") => output::List::Go,
+                "ready" => output::List::Ready,
+                _ => output::List::All,
+            },
             args.json,
         ),
         "graph" => return graph::run(&repository, id, args.json),
