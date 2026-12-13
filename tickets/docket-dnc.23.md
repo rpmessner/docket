@@ -2,7 +2,7 @@
 id: docket-dnc.23
 title: "Core tests: kill the surviving mutants"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #40: 477 of 498 viable mutants caught (95.8%), survivors listed with reasons"
 ---
 
 ## What to build

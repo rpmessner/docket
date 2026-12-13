@@ -5,7 +5,7 @@ Status: approved by Ryan 2026-12-12.
 Map: `tickets/dot-vi4.md` in the dotfiles repo. Research and decisions it cites:
 `builds/dot-vi4.1/report.md` (ticket format contract and quirks), `builds/dot-vi4.4/report.md` (Open
 Factory Spec), `builds/dot-vi4.11/report.md` (Rust guardrails, full lint config), all in dotfiles.
-Prototypes: the interim Herdr view in `mod/` and the native window probe on branch `probe/gpui-window`.
+Prototypes: the interim Herdr view (removed at cutover; kept on branch `feat/interim-herdr-view`) and the native window probe on branch `probe/gpui-window`.
 
 ## Goal
 
@@ -188,7 +188,9 @@ Rules, in Ryan's terms:
     keys); docket owns the record (tickets, dependencies, questions, documents) and views of it. Docket may
     read Herdr and works without it; Herdr stores no ticket state; anything that connects the two (launching
     a build for a ticket, notifying a terminal) is glue outside both. The window stays its own program, not
-    a Herdr panel. The interim tickets view inside Herdr is retired at cutover.
+    a Herdr panel. One narrow exception (user, 2026-12-13, question docket-q-1e1dac3b6f14f0ee): after
+    an answer is written, docket sends a best-effort notice to the asking terminal through Herdr; a failed
+    or missing Herdr never blocks or undoes the answer. The interim tickets view inside Herdr is retired at cutover.
 23. (user) Graph: layered left to right; right-angle edges with rounded corners; all edges into one ticket
     share a track and no two bundles share one; long edges pass through reserved empty slots, never across
     a card; solid lines with an arrowhead at the receiving ticket; grey when the blocker is closed, the

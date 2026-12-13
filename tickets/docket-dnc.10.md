@@ -2,7 +2,7 @@
 id: docket-dnc.10
 title: "Window: Questions screen and answering"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.6","docket-dnc.7"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #37; Ryan answered a question in the window on 2026-12-13"
 ---
 
 ## What to build
