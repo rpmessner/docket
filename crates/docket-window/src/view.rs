@@ -99,6 +99,8 @@ impl Shell {
         let mut body = div().flex().flex_1().min_h_0();
         if self.screen.list() {
             body = body.child(self.list_view(t, cx));
+        } else if self.screen.backlog() {
+            body = body.child(self.backlog_view(repo, t, cx));
         } else if self.screen.timeline() {
             body = body.child(self.timeline_view(t, cx));
         } else if self.screen.graph() {

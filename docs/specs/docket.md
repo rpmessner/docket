@@ -31,7 +31,7 @@ waiting agent carries on.
 - A factory runtime or an Open Factory Spec interpreter.
 - Launching, steering or closing build sessions. Herdr and the `dispatch` skill do that.
 - General ticket editing in the window (create, re-parent, change dependencies). Decision 34
-  permits only the three Timeline edits and their guarded Undo.
+  permits only owner triage edits and their guarded Undo.
 - Viewing state charts in the window, one coordinator per initiative, sync with Linear, GitHub Issues or
   beads, accounts, multi-user use.
 - Cutting over repos other than dotfiles, skills and docket. The rest stay on foreman's ticket verbs until
@@ -276,7 +276,7 @@ Screen states and their words:
     window config changes only the displayed name, never the flag or stored role.
 
 33. (owner, 2026-12-13, question docket-q-8c6ff43c6c158169) The record (tickets, questions,
-    notes) is files in Git. Live steering (Go marks, Not now and the repo build limit) is files in
+    notes) is files in Git. Live steering (Go marks and the repo build limit) is files in
     `<git common dir>/docket/`. Derived data (indexes, caches) may use other storage later,
     but must be rebuildable and is never the source of truth.
 
@@ -285,11 +285,6 @@ Screen states and their words:
     these files need no commit or sync, cannot block a fast-forward and survive ticket merges.
     They have no Git history and do not travel to another clone. Plain files keep this small
     store inspectable without a database dependency.
-
-    Not now stores the lowercase SHA-256 of the ticket file in `not-now/<ticket-id>`.
-    Only the owner can hide or bring back a ticket. It stays out of Decisions → Go and
-    `ready --unmarked` while the bytes match. The same missing-ticket warnings and
-    cleanup rules below apply to both Go marks and Not now files.
 
     Publish by atomic rename, clear by deletion. Stage the whole batch before publishing;
     roll back on failure. Undo checks timestamps. The open window watches the store and sends
@@ -303,12 +298,24 @@ Screen states and their words:
     remembers the consumed timestamp so a clear survives reading an old branch.
 
 34. (owner, question docket-q-a5a6dd151d31c9d0) On the Timeline, the owner may make three
-    ticket edits: Still wanted adds a dated owner note, Defer sets deferred status and adds a
+    ticket edits: Still wanted adds a dated owner note, Backlog parks the ticket and adds a
     dated owner note, and Close as stale closes with reason `stale` after confirmation. Open
     children or a live build prevent closure. These decisions belong in the ticket history,
     not live steering. Like answers, they stay uncommitted until the coordinator includes
     them in a pull request. While the window is open, Undo can restore the previous ticket
     bytes only if the saved content still matches. Undo does not grant Go.
+
+    (owner, question docket-q-b56ad8ff2b918ec6) Backlog uses the existing `deferred` value
+    in ticket files and JSON. From Go or Timeline, collect an optional single-line reason
+    inline. Enter or Park saves the dated owner note; Escape cancels. Parked tickets stay
+    out of Ready, Go and Board columns. The fifth ticket tab alone counts them. It lists
+    the selected repo’s parked tickets oldest first, with undated legacy entries last.
+    Open a title to read it and Close to return. Bring back reopens; Mark go also grants
+    approval under the same store lock. One Undo checks the ticket bytes and any new mark’s
+    timestamp before reversing both. Close as stale uses the same confirmation and guards
+    as Timeline. CLI: `triage ID park --owner [--reason TEXT]`, `triage ID bring-back --owner`,
+    `triage --backlog --json`. Window state exposes ordered IDs in `backlog` and counts in
+    `backlog_by_repo`, both keyed by checkout.
 
 ## Acceptance checks
 

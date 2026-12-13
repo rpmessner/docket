@@ -214,7 +214,7 @@ impl Row {
         let live = shell.live.as_ref();
         match ticket.status {
             Status::Closed => ("Closed", t.closed),
-            Status::Deferred => ("Deferred", t.muted),
+            Status::Deferred => ("Backlog", t.muted),
             _ if graph::stale_claim(ticket, live) => ("claimed, nothing running", building),
             _ if ticket.ticket_type == TicketType::Epic => ("Epic", t.accent),
             Status::Open | Status::InProgress => match graph::state(repo, ticket, live) {
@@ -294,7 +294,7 @@ impl Row {
             .map(crate::hit!(id.clone()))
             .when(compact, |s| s.flex_col().items_start())
             .group("timeline-row")
-            .when(matches!(label, "Deferred" | "Closed"), |s| {
+            .when(matches!(label, "Backlog" | "Closed"), |s| {
                 s.text_color(rgb(t.muted))
             })
             .rounded_md()

@@ -288,7 +288,17 @@ impl Shell {
                     .flex_none()
                     .w(px(72.))
                     .text_color(rgb(t.color(r.state)))
-                    .child(label(r.state)),
+                    .child(
+                        if self
+                            .repo()
+                            .and_then(|repo| repo.get(&id))
+                            .is_some_and(|t| t.status == docket_core::Status::Deferred)
+                        {
+                            "Backlog"
+                        } else {
+                            label(r.state)
+                        },
+                    ),
             )
             .child(format!("P{}", r.priority))
             .child(

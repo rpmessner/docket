@@ -176,7 +176,19 @@ fn options<'a>(
                         result.words.extend(tail);
                         break;
                     }
-                } else if result.options.insert(key, value).is_some() && cmd.job == Job::Write {
+                } else if result
+                    .options
+                    .insert(
+                        key,
+                        if key == "--status" && value.eq_ignore_ascii_case("backlog") {
+                            "deferred"
+                        } else {
+                            value
+                        },
+                    )
+                    .is_some()
+                    && cmd.job == Job::Write
+                {
                     return Err(help::error(current, &format!("duplicate option {key}")));
                 }
             }

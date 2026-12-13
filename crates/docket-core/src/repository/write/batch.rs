@@ -43,7 +43,7 @@ impl Repository {
 
     /// Approve only the previewed Decisions rows, including eligible empty epics.
     /// # Errors
-    /// Refuses non-owner, changed, hidden or no longer ready rows.
+    /// Refuses non-owner, changed or no longer ready rows.
     pub fn mark_waiting(
         &mut self,
         ids: &BTreeSet<String>,
@@ -88,7 +88,7 @@ impl Repository {
             let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(store))?;
             if waiting {
                 let eligible = repo
-                    .waiting_go(live, false)
+                    .waiting_go(live)
                     .into_iter()
                     .map(|t| t.id.clone())
                     .collect();
@@ -96,7 +96,7 @@ impl Repository {
                     || !ids.is_subset(&eligible)
                     || ids
                         .iter()
-                        .any(|id| self.deferred.hashes.get(id) != repo.deferred.hashes.get(id))
+                        .any(|id| self.hashes.get(id) != repo.hashes.get(id))
                 {
                     return Err(invalid(&root, "Ready work changed. Review the Go list"));
                 }

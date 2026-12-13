@@ -47,6 +47,12 @@ pub(super) fn run(repo: &Repository, args: &Args<'_>) -> Result<(), CliError> {
 
 pub(super) fn triage(root: &std::path::Path, args: &Args<'_>) -> Result<(), CliError> {
     use docket_core::Triage;
+    if args.options.contains_key("--backlog") {
+        if !args.words.is_empty() || args.options.len() != 1 {
+            return Err(usage("use triage --backlog alone").into());
+        }
+        return output::json(&Repository::load(root)?.backlog()).map_err(CliError::Stdout);
+    }
     if args.options.contains_key("--list") {
         if !args.words.is_empty() || args.options.len() != 1 {
             return Err(usage("use triage --list alone").into());
@@ -65,11 +71,18 @@ pub(super) fn triage(root: &std::path::Path, args: &Args<'_>) -> Result<(), CliE
     let [id, name] = args.words.as_slice() else {
         return Err(usage("triage requires a ticket and action").into());
     };
-    let action = [Triage::StillWanted, Triage::Defer, Triage::CloseStale]
-        .into_iter()
-        .find(|a| a.name() == *name)
-        .ok_or_else(|| usage("expected still-wanted, defer or close-stale"))?;
-    let (ticket, _) = Repository::triage(root, id, action, docket_core::Role::Owner)?;
+    let action = [
+        Triage::StillWanted,
+        Triage::Park,
+        Triage::BringBack,
+        Triage::CloseStale,
+    ]
+    .into_iter()
+    .find(|a| a.name() == *name)
+    .ok_or_else(|| usage("expected still-wanted, park, bring-back or close-stale"))?;
+    let reason = args.options.get("--reason").copied().unwrap_or_default();
+    let (ticket, _) =
+        Repository::record_triage(root, id, action, reason, None, docket_core::Role::Owner)?;
     output::json(&ticket).map_err(CliError::Stdout)
 }
 
@@ -105,7 +118,7 @@ fn table(rows: &[Age<'_>]) -> io::Result<()> {
             out,
             "{:<width$}  {:<11}  {idle:>4}  {:>4}  {:<11}  {effective:>9}  {basis:<7}  {}",
             row.ticket.id,
-            row.ticket.status.as_str(),
+            row.ticket.status.label(),
             row.age_days,
             row.last_commit.as_deref().unwrap_or("-"),
             row.ticket.title
