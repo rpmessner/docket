@@ -470,18 +470,26 @@ pub(crate) static COMMANDS: &[Command] = &[
         Window,
         "ui events",
         "Read the local window log.",
-        "[--since <time>] [--follow]",
+        "[--since <time>] [--follow] [--summary]",
         "Requires a running window. All windows share two 4 MiB log files in\n$XDG_STATE_HOME/docket (default ~/.local/state/docket). Select a server\nwith DOCKET_WINDOW_PID; filter by pid to isolate one window.",
         &[
             ("--since", "TIME", "Unix milliseconds, inclusive."),
+            (
+                "--summary",
+                "",
+                "Plain actions with time, PID, repo and source."
+            ),
             (
                 "--follow",
                 "",
                 "Keep printing new records until interrupted."
             )
         ],
-        ["ui events --since 1800000000000", "ui events --follow"],
-        "One JSON object per line, oldest first."
+        [
+            "ui events --since 1800000000000",
+            "ui events --summary --follow"
+        ],
+        "JSON lines, oldest first. --summary prints one line per action,\nwithout resize noise, duplicate clicks or intermediate gesture steps."
     ),
     command!(
         Window,
