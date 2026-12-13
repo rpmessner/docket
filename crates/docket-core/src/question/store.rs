@@ -20,6 +20,15 @@ pub struct Change {
     pub notification: Option<String>,
 }
 
+pub(super) fn valid_question_id(id: &str) -> bool {
+    id.split_once("-q-").is_some_and(|(prefix, suffix)| {
+        !prefix.contains('-')
+            && crate::valid_id(&format!("{prefix}-1"))
+            && suffix.len() == 16
+            && suffix.bytes().all(|c| c.is_ascii_hexdigit())
+    })
+}
+
 impl Questions {
     /// # Errors
     /// Requires the ticket repository's main checkout to have cut over to docket.
@@ -45,10 +54,7 @@ impl Questions {
         Ok(dir)
     }
     fn path(&self, id: &str) -> Result<PathBuf, RepositoryError> {
-        if !id
-            .strip_prefix(&format!("{}-q-", self.prefix))
-            .is_some_and(|s| s.len() == 16 && s.bytes().all(|c| c.is_ascii_hexdigit()))
-        {
+        if !valid_question_id(id) || !id.starts_with(&format!("{}-q-", self.prefix)) {
             return Err(invalid(&self.root, "invalid question id"));
         }
         Ok(self.directory()?.join(format!("{id}.md")))

@@ -119,7 +119,7 @@ mod tests {
             &hc,
             r#"#!/bin/sh
 case "$1" in
-  get) echo '{"address":"t99","name":"builder","status":{"state":"working"},"state":"live"}' ;;
+  get) printf '{"address":"t99","name":"builder","status":{"app":"claude-code","state":"%s"},"foreground":{"name":"claude"},"state":"live"}' "${TEST_STATE:-working}" ;;
   send) cp questions/*.md delivered; echo "$*" > message; exit 1 ;;
 esac
 "#,
@@ -163,6 +163,7 @@ esac
             let message = fs::read_to_string(repo.cwd.join("message")).expect("message");
             assert!(
                 message.contains("t99")
+                    && message.contains("--if working")
                     && message.contains(&id)
                     && message.contains(if changed.header.status == State::Answered {
                         "yes"
@@ -171,6 +172,23 @@ esac
                     })
             );
         }
+        let hostile = "private; `command` $(command)\nsecond line";
+        let out = repo
+            .cmd(&["answer", &id, "--ryan", hostile])
+            .env("PATH", &path)
+            .env("TEST_STATE", "done")
+            .output()
+            .expect("CLI");
+        assert_eq!(
+            success(&out).header.answer,
+            Some(Action::Write(hostile.into()))
+        );
+        assert_eq!(
+            fs::read_to_string(repo.cwd.join("message")).expect("done notice"),
+            format!(
+                "send --json t99 [docket question {id}] answered. Run: docket question show {id}\n"
+            )
+        );
     }
     #[test]
     fn validates_picks_and_preserves_markdown() {
