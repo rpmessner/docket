@@ -1212,8 +1212,9 @@ fn go_failure_explains_a_busy_checkout_and_can_retry() {
     s.ask(None);
     let lock = s.dir.path().join("alpha/.git/.foreman-write-lock");
     fs::create_dir(&lock).expect("busy");
-    s.click(320., 155.);
+    s.click(440., 205.);
     s.draw();
+    assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
     s.click(860., 85.);
     s.shell.update(&mut s.app, |shell, _| {
         assert_eq!(
