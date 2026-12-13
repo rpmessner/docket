@@ -143,6 +143,30 @@ mod tests {
     }
 
     #[test]
+    fn cli_only_build_excludes_window_and_gpui() {
+        let tree = Command::new(env!("CARGO"))
+            .args([
+                "tree",
+                "--locked",
+                "-p",
+                "docket-cli",
+                "--no-default-features",
+                "--edges=normal,build",
+                "--prefix=none",
+            ])
+            .output()
+            .expect("cargo tree");
+        assert!(tree.status.success(), "{tree:?}");
+        let deps = String::from_utf8(tree.stdout).expect("dependency list");
+        for line in deps.lines() {
+            assert!(
+                !line.starts_with("docket-window ") && !line.starts_with("gpui"),
+                "unexpected CLI dependency: {line}"
+            );
+        }
+    }
+
+    #[test]
     fn window_dispatch_rejects_explicit_json() {
         let out = run(&["ui", "--json"]);
         assert_eq!(out.status.code(), Some(2));

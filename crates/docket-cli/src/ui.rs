@@ -67,7 +67,7 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
         return Err(usage("ui does not support --json").into());
     }
     let mut request = match args.cmd.path {
-        "ui" => return Ok(docket_window::run()?),
+        "ui" => return launch(),
         "ui send" => Request::Send(action(&args.words)?),
         "ui events" => Request::Events {
             since: args.options.get("--since").map_or(Ok(0), |s| {
@@ -122,5 +122,16 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
             _ => return Err(io::Error::other("unexpected window reply").into()),
         }
         return Ok(());
+    }
+}
+
+fn launch() -> Result<(), CliError> {
+    #[cfg(feature = "window")]
+    {
+        Ok(docket_window::run()?)
+    }
+    #[cfg(not(feature = "window"))]
+    {
+        Err(usage("ui requires the window feature; rebuild with default features").into())
     }
 }

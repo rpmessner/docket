@@ -121,7 +121,7 @@ const GROUP: &str = "Choose a subcommand below. See its help for arguments and o
 const GROUP_OUT: &str = "Subcommand help is plain text on a terminal or when piped.";
 
 macro_rules! command {
-    ($job:ident, $path:literal, $purpose:literal, $syntax:literal, $details:expr, $flags:expr, [$($example:literal),+], $output:expr) => {
+    ($job:ident, $path:literal, $purpose:expr, $syntax:literal, $details:expr, $flags:expr, [$($example:literal),+], $output:expr) => {
         Command { job: Job::$job, path: $path, purpose: $purpose, syntax: $syntax,
             details: $details, flags: $flags, examples: &[$($example),+], output: $output }
     };
@@ -435,7 +435,11 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Window,
         "ui",
-        "Open the ticket dashboard.",
+        if cfg!(feature = "window") {
+            "Open the ticket dashboard."
+        } else {
+            "Unavailable. Rebuild with default features."
+        },
         "",
         "Reads the repos list from $XDG_CONFIG_HOME/docket/config.toml.\nIf XDG_CONFIG_HOME is unset, it uses ~/.config/docket/config.toml.",
         &[],

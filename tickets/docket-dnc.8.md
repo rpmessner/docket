@@ -2,7 +2,7 @@
 id: docket-dnc.8
 title: "Window: Graph screen"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.7"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #25: graph screen with layered layout, pan, zoom, selection and epic stepping; gate passes combined with the board; Ryan tried it in the window before merging"
 ---
 
 ## What to build

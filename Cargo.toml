@@ -11,6 +11,9 @@ repository = "https://github.com/rpmessner/docket"
 keywords = ["tickets", "cli"]
 categories = ["command-line-utilities"]
 
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 overflow-checks = true
 
