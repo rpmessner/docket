@@ -1,0 +1,29 @@
+# Docket's platform boundary
+
+`docket-platform` serves four callers: core finds the legacy registry, the CLI finds a window, wire frames its messages and the window serves them. Putting this in the window would make headless builds depend on it. Only the window enables the platform crate's `window` feature (GPUI, async I/O and rustix). Policy such as which evidence is safe to launch, which directories to watch, journal rotation and snapshot restoration stays with the caller. Future desktop notifications (docket-dnc.30.6) belong beside capture and open; the window decides when to notify.
+
+## Inventory before the move
+
+Locations are pinned to `0c97dcb` under `crates/docket-<crate>/src/` so they remain searchable with `git show` after moves. Unix means shared with macOS, not portable to every Rust target.
+
+| Interface | Original calls and Linux behaviour | macOS needs |
+|---|---|---|
+| Watch | window/watch.rs:4,10,26,35 Linux inotify via rustix, nonblocking fd, nearest existing ancestor, wake on edit or replacement | Replace with a directory watcher (e.g. kqueue); preserve arming before reads, missing directories and rename wakeups. |
+| Open beneath repo | window/drawer.rs:32–42, evidence.rs:50,96 Linux openat2, beneath root without symlinks, nonblocking | Implement equivalent race-safe descriptor-relative traversal; don't substitute a path check followed by open. |
+| Config and registry | window/lib.rs:283 absolute XDG_CONFIG_HOME or ~/.config; core/config.rs:58 FOREMAN_CONFIG_DIR or ~/.config/foreman independently. Portable home lookup for `~`: core/config.rs:51, window/model.rs:127. | Choose a user config location, retain overrides and legacy lookup. |
+| Journal | window/journal.rs:35 XDG_STATE_HOME or ~/.local/state; :26,108,118 Unix 0600, no-follow and inode cursor; :50 portable file lock | Choose persistent state directory; verify no-follow, locking and identity across rotation. |
+| Theme source | window/theme.rs:28, model.rs:101 Omarchy colors.toml under the same state base (Linux desktop convention) | Supply a watchable palette or use the existing dark fallback. |
+| Control endpoint | wire/lib.rs:173 absolute XDG_RUNTIME_DIR/docket; window/server.rs:14–45 Unix PID socket, stale cleanup, 0700 directory, 0600 socket and async accept; cli/ui.rs:11–46 discovery, PID selection and connect; wire/lib.rs:184–200 Unix stream with read/write deadlines | Pick a short private per-user runtime path shared by GUI and shell. Verify Unix socket permissions, timeouts and cleanup. |
+| Desktop open | window/evidence.rs:137–140 GPUI system path or URL dispatch (portable API) | Verify GPUI launches the default app and browser. |
+| Application and capture | window/Cargo.toml:22 Wayland feature, window/lib.rs:290 GPUI startup; window/shot.rs:27–55 GPUI offscreen renderer and PNG (Wayland lacks readback); cli/ui.rs:141 Unix exclusive 0600 output | Verify native GPUI features, headless renderer, fonts and Retina scale, retain private output. |
+| Local note date | cli/doc.rs:9 Unix `date +%F` | Verify BSD date, timezone and PATH. |
+
+Only `x86_64-unknown-linux-gnu` was installed. No Apple target was compiled. Two source-level blockers for the window are confirmed: rustix `src/fs/mod.rs:35–36,49–50,115–116` gates inotify and openat2 on `linux_raw_dep`. XDG and Omarchy are runtime assumptions, not compiler errors. No claim about further compiler or linker failures.
+
+## Tool integrations, not platform backends
+
+- window/pulls/gh.rs:64,88 owns `gh`; core/herdr.rs:74–79 owns `hc` (terminal address input in core/question/delivery.rs:63). Both need the tool on PATH and its normal session or credentials on either OS.
+- `hyprctl` is Linux/Hyprland-only. No Rust caller: AGENTS.md:58,65 owns the scratch-window procedure. Replace that procedure for macOS.
+- Portable Git subprocesses: core/repository.rs:86 (root), repository/write.rs:94 (index), config.rs:114 (discovery), check.rs:60,143 (staged paths and hook), ages.rs:102 (history). Keep Git available on PATH.
+
+The workspace source test checks production Rust, not CLI help prose or test fixtures. Unix fixture setup includes window/{control.rs:571,drawer.rs:432,evidence.rs:345,389,pulls/tests.rs:5}, and cli/tests/{questions.rs:115,279,help.rs:108,graph.rs:33,97,documents.rs:133}. Headless GPUI tests use window/{input_tests.rs:52,editor.rs:295,control.rs:527}. Test runners and mock commands are not runtime backends.
