@@ -13,5 +13,10 @@ categories.workspace = true
 name = "docket"
 path = "src/main.rs"
 
+[dependencies]
+docket-core = { version = "0.1.0", path = "../docket-core" }
+serde = "1.0.228"
+serde_json = "1.0.149"
+
 [lints]
 workspace = true
