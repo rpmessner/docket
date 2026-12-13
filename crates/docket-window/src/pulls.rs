@@ -382,7 +382,11 @@ impl Shell {
         let number = p.number;
         let Some(target) = target else { return };
         let title = p.title.clone();
-        let coordinator = self.model.as_ref().and_then(|m| m.coordinator.clone());
+        let coordinator = self
+            .model
+            .as_ref()
+            .and_then(|m| m.coordinator(&root))
+            .map(str::to_owned);
         self.pulls.receipts.insert(url.clone(), Receipt::Saving);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();

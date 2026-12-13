@@ -525,7 +525,7 @@ fn pull_branch_match_notifies_resting_coordinator_after_publication() {
             bin.path(),
             r#"case "$1" in
 get) echo '{"address":"t99","name":"lead","status":{"app":"claude-code","state":"done"},"foreground":{"name":"claude"},"state":"live"}' ;;
-send) grep -q '"answer": "accept"' "$TMPDIR"/.tmp*/alpha/questions/*.md || exit 1; echo "$*" > "$TMPDIR/message"; echo '{}' ;;
+send) grep -q '"answer": "accept"' "$TMPDIR"/.tmp*/alpha/questions/*.md || exit 1; echo "$*" >> "$TMPDIR/message"; echo '{}' ;;
 esac"#,
         );
         fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc stub");
@@ -547,6 +547,12 @@ esac"#,
         assert!(message.starts_with("send --json t99 [docket question test-q-"));
         assert!(message.contains("] answered. Run: docket question show test-q-"));
         assert!(!message.contains("Rebuild"));
+        assert_eq!(message.lines().count(), 2, "approval and answer");
+        assert!(
+            message
+                .lines()
+                .all(|line| line.starts_with("send --json t99 "))
+        );
         return;
     }
     let first = env::split_paths(&env::var_os("PATH").expect("path"))
@@ -555,10 +561,15 @@ esac"#,
     assert_eq!(first, env::temp_dir());
     assert!(first.join("hc").is_file());
     let mut s = Session::open();
-    let (store, _id) = s.ask(None);
+    let (store, id) = s.ask(None);
+    let config = s.dir.path().join("config.toml");
+    writeln!(fs::File::create_new(&config).expect("config"),
+        "repos = ['{0}/alpha', '{0}/beta']\ncoordinator = 't1'\nnotifications = false\n[coordinators]\n'{0}/alpha' = 't99'", s.dir.path().display()).expect("config");
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     s.shell.update(&mut s.app, |shell, _| {
-        shell.model.as_mut().expect("model").coordinator = Some("t99".into());
+        let model = Model::read(&config);
+        assert_eq!(model.notifications, Some(false));
+        shell.model = Some(model);
         shell.pulls.path = Some(s.dir.path().into());
     });
     s.click(415., 698.);
@@ -567,6 +578,16 @@ esac"#,
     assert!(store.list().expect("cards").iter().any(
         |q| q.header.ticket == "test-1.1" && q.approves("https://github.com/demo/alpha/pull/7")
     ));
+    s.shell.update(&mut s.app, |shell, cx| {
+        use docket_wire::{Action, Reply, Response};
+        shell.request(Request::Send(Action::Questions));
+        let reply = shell
+            .request(Request::Send(Action::Answer(id, Response::Accept)))
+            .0;
+        assert!(matches!(reply, Reply::State(_)));
+        shell.deliver(cx);
+    });
+    s.draw();
 }
 #[test]
 fn pull_description_approves_in_one_click() {

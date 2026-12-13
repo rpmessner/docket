@@ -47,6 +47,22 @@ inspect status:
 - needs_evidence: run `docket question evidence <id> <repo-path>` and wait again.
 - withdrawn: stop. To withdraw an obsolete request use `docket question withdraw <id>`.
 
+## Window notifications
+
+In $XDG_CONFIG_HOME/docket/config.toml (default ~/.config/docket/config.toml):
+
+    repos = ["~/dev/docket", "~/dev/form-engine"]
+    coordinator = "t1"
+    notifications = true
+
+    [coordinators]
+    "~/dev/form-engine" = "t66"
+
+For window approvals and answers, a checkout's coordinator overrides the
+global coordinator. Without either, answers go to the asker and
+approvals stay local. Use the path from repos. Set notifications = false
+above [coordinators] to silence desktop alerts, not terminal notices.
+
 ## Watch and drive the window
 
 Run `docket ui state` first, on its own. The current repo does not select a
