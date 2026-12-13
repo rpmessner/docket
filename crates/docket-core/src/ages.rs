@@ -1,0 +1,227 @@
+//! Calendar facts from the current checkout and a single ticket history walk.
+use crate::{ParseError, Repository, Status, Ticket, codec, parse};
+use jiff::civil::Date;
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+    process::Command,
+};
+
+#[derive(Debug, Serialize)]
+pub struct Age<'a> {
+    #[serde(flatten)]
+    pub ticket: &'a Ticket,
+    pub last_commit: Option<String>,
+    pub commits: Option<usize>,
+    pub last_note: Option<&'a str>,
+    pub status_since: Option<String>,
+    pub idle_days: Option<i32>,
+    pub age_days: i32,
+    pub ready: bool,
+    pub dirty: Option<bool>,
+}
+
+fn last_note(body: &str) -> Option<&str> {
+    let mut lines = body.lines();
+    lines.find(|line| line.trim_end() == "## Notes")?;
+    lines
+        .take_while(|line| !line.starts_with("## ") && !line.starts_with("# "))
+        .filter_map(|line| {
+            let (date, rest) = line.strip_prefix("- ")?.split_once(' ')?;
+            let (author, _) = rest.split_once(':')?;
+            (!author.trim().is_empty() && codec::date(date.into(), "note").is_ok()).then_some(date)
+        })
+        .last()
+}
+
+#[derive(Debug)]
+struct Revision<'a> {
+    date: &'a str,
+    status: Option<Status>,
+}
+
+#[derive(Debug, Default)]
+struct History<'a> {
+    head: String,
+    revisions: Vec<Revision<'a>>,
+}
+
+impl History<'_> {
+    fn status_since(&self, status: Status, created: &str) -> Option<String> {
+        // Newest first. A lone imported status is not evidence of its start date.
+        let mut since = None;
+        for revision in &self.revisions {
+            if revision.status? != status {
+                return since.map(str::to_owned);
+            }
+            since = Some(revision.date);
+        }
+        since.filter(|date| *date == created).map(str::to_owned)
+    }
+}
+
+fn log(root: &Path) -> Option<String> {
+    let main = if root.join(".git").is_file() {
+        let Ok(main) = Repository::main_checkout(root) else {
+            return None;
+        };
+        main
+    } else {
+        root.to_owned()
+    };
+    if main.join(".git/shallow").try_exists().unwrap_or(true) {
+        return None;
+    }
+    // Full-context hunks give us both HEAD bytes and historical frontmatter,
+    // without a git show or a dirty check per ticket.
+    let Ok(output) = Command::new("git")
+        .current_dir(root)
+        .args([
+            "-c",
+            "diff.suppressBlankEmpty=false",
+            "log",
+            "--format=%x00%cs",
+            "--no-color",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--no-show-signature",
+            "-U1000000",
+            "--",
+            "tickets/*.md",
+        ])
+        .output()
+    else {
+        return None;
+    };
+    if !output.status.success() {
+        return None;
+    }
+    let Ok(text) = String::from_utf8(output.stdout) else {
+        return None;
+    };
+    Some(text)
+}
+
+fn postimage(patch: &str) -> String {
+    let mut text = String::new();
+    let mut added = false;
+    for line in patch
+        .split_terminator('\n')
+        .skip_while(|line| !line.starts_with("@@ "))
+    {
+        if added && line.starts_with('\\') {
+            text.pop();
+        }
+        added = line.starts_with([' ', '+']);
+        if let Some(content) = line.strip_prefix([' ', '+']) {
+            text.push_str(content);
+            text.push('\n');
+        }
+    }
+    text
+}
+
+fn histories(log: &str) -> BTreeMap<&str, History<'_>> {
+    let mut files = BTreeMap::<_, History<'_>>::new();
+    for commit in log.split('\0').skip(1) {
+        let Some(date) = commit.lines().next() else {
+            continue;
+        };
+        for patch in commit.split("\ndiff --git a/tickets/").skip(1) {
+            let Some((id, _)) = patch.split_once(".md b/tickets/") else {
+                continue;
+            };
+            let history = files.entry(id).or_default();
+            let text = postimage(patch);
+            let status = parse(&text).map_or(None, |ticket| Some(ticket.status));
+            if history.revisions.is_empty() {
+                history.head = text;
+            }
+            history.revisions.push(Revision { date, status });
+        }
+    }
+    files
+}
+
+fn days(today: Date, date: &str) -> Result<i32, jiff::Error> {
+    Ok(today.since(date.parse::<Date>()?)?.get_days())
+}
+
+impl Repository {
+    /// Enrich a normal list without changing its order or consulting live sessions.
+    /// # Errors
+    /// Returns a date error for an invalid reference day.
+    pub fn ages(
+        &self,
+        today: &str,
+        status: Option<&str>,
+        kind: Option<&str>,
+    ) -> Result<Vec<Age<'_>>, ParseError> {
+        let today = codec::date(today.into(), "--today")?
+            .parse::<Date>()
+            .map_err(|error| ParseError::new("--today", &error.to_string()))?;
+        let log = log(&self.root);
+        let files = histories(log.as_deref().unwrap_or_default());
+        let ready: BTreeSet<_> = self
+            .ready(None, None)
+            .into_iter()
+            .map(|ticket| &ticket.id)
+            .collect();
+        self.list(status, kind)
+            .into_iter()
+            .map(|ticket| {
+                let history = files
+                    .get(ticket.id.as_str())
+                    .filter(|file| !file.head.is_empty());
+                let last = history.and_then(|file| file.revisions.first());
+                Ok(Age {
+                    ticket,
+                    last_commit: last.map(|rev| rev.date.into()),
+                    commits: history.map(|file| file.revisions.len()),
+                    last_note: last_note(&ticket.body),
+                    status_since: history
+                        .and_then(|file| file.status_since(ticket.status, &ticket.created)),
+                    idle_days: last.and_then(|rev| {
+                        let Ok(count) = days(today, rev.date) else {
+                            return None;
+                        };
+                        Some(count)
+                    }),
+                    age_days: days(today, &ticket.created)
+                        .map_err(|error| ParseError::new("created", &error.to_string()))?,
+                    ready: ready.contains(&ticket.id),
+                    dirty: history.and_then(|file| {
+                        let path = self.root.join("tickets").join(format!("{}.md", ticket.id));
+                        fs::read_to_string(path).map_or(None, |text| Some(text != file.head))
+                    }),
+                })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_use_file_order_and_stop_at_next_section() {
+        let body = "## Notes\n- 2026-04-02 Jo: first\n- 2026-03-31 A B: last\n- 2026-02-29 Jo: invalid\n## Other\n- 2026-04-03 Jo: ignored";
+        assert_eq!(last_note(body), Some("2026-03-31"));
+        assert_eq!(last_note("- 2026-03-31 Jo: outside"), None);
+    }
+
+    #[test]
+    fn full_context_keeps_only_new_bytes_and_respects_missing_newline() {
+        let log = "\x002026-03-01\n\ndiff --git a/tickets/a-1.md b/tickets/a-1.md\n--- a/tickets/a-1.md\n+++ b/tickets/a-1.md\n@@ -1,2 +1,2 @@\n first\n-old\n+new\n\\ No newline at end of file\n";
+        let files = histories(log);
+        let file = files.get("a-1").expect("ticket patch");
+        assert_eq!(file.head, "first\nnew");
+        assert_eq!(file.status_since(Status::Open, "2026-03-01"), None);
+    }
+}
