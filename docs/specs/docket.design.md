@@ -33,6 +33,7 @@ erDiagram
         date closed
         string close_reason
         string stage "+ optional, free text"
+        object go "+ optional, by = ryan and at = UTC timestamp"
     }
     QUESTION {
         string id "+ new record"
@@ -55,6 +56,7 @@ erDiagram
 | Change | What it does | Reversible | Existing files touched |
 | --- | --- | --- | --- |
 | `stage` key on tickets | Optional; absent on every existing ticket | Yes, delete the key | None |
+| `go` key on tickets | Direct approval; epic descendants inherit without copies | Yes, clear the mark | Only the marked ticket |
 | `questions/` folder | New record kind | Yes, delete the folder | None |
 | Hold status dropped | Was unused | Yes | 0 of 943 tickets use it |
 

@@ -234,6 +234,23 @@ Screen states and their words:
 30. (agent call) Delivery order: core and command-line parity with the differential test; documents and
     `check`; questions; the window; cutover. Each stage is usable on its own.
 
+31. (user, 2026-12-13) “what determines what you're working on moment-to-moment? I'd like to make sure docket can keep you fed with new work when you're idle”
+
+    `ready` means unblocked, not approved. `ready --go` keeps only ready tickets Ryan approved,
+    sorted by priority then natural ID. A marked epic approves all descendants, including future
+    children. A child cannot opt out. Clearing a direct mark leaves inherited approval in force.
+    `ls --json` and `show` report the direct mark only. The drawer names an inherited source;
+    board cards and Timeline rows show effective approval, not readiness.
+
+    The optional ticket field is `go: {"by":"ryan","at":"2026-12-13T01:02:03Z"}`. Both keys
+    are required. No other fields or actors are valid. Closing clears the mark; `check` rejects
+    marks on closed tickets. Older strict readers reject marked files. Upgrade readers first.
+
+    Ryan toggles the drawer control or runs `docket go ID [--clear] --ryan`. Like answering a
+    question, this is an assertion, not authentication. The window acts as Ryan, including
+    `ui send go ID` and `ui send ungo ID` with that ticket open. Agents may exercise those
+    actions only in scratch repos and must never grant or revoke real approval.
+
 ## Acceptance checks
 
 1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show
@@ -277,7 +294,7 @@ Screen states and their words:
 
 ## Ask-first boundaries
 
-- Any change to the ticket file format beyond the `stage` key.
+- Any change to the ticket file format beyond the `stage` and `go` keys.
 - Adding a dependency that brings a database, an async runtime in the core, or a network client.
 - Loosening any lint, or editing the lint configuration.
 - Cutting over a repo other than dotfiles, skills and docket, or removing foreman's ticket verbs anywhere.
