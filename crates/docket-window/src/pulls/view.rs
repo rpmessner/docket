@@ -8,8 +8,9 @@ fn approval_receipt(t: Theme, receipt: Option<&Receipt>) -> Div {
         Some(Receipt::Sent(target)) => format!("Approved ✓ · sent to {target}"),
         Some(Receipt::Failed(target)) => format!("Approved ✓ · notice not delivered to {target}"),
         Some(Receipt::Local) => "Approved ✓ · no coordinator to tell".into(),
-        Some(Receipt::Unsaved | Receipt::Saving | Receipt::Created(_) | Receipt::NotCreated)
-        | None => "Approved ✓".into(),
+        Some(Receipt::Unsaved(_) | Receipt::Saving | Receipt::Created(..)) | None => {
+            "Approved ✓".into()
+        }
     };
     t.recorded(message, matches!(receipt, Some(Receipt::Failed(_))))
 }
@@ -211,7 +212,7 @@ impl Shell {
                 q.header.ticket.clone(),
                 Target::Confirmation(Box::new(q.clone())),
             )),
-            (_, Some(Receipt::Created(id)), _) => Some((id.clone(), Target::Ticket(id.clone()))),
+            (_, Some(Receipt::Created(id, _)), _) => Some((id.clone(), Target::Ticket(id.clone()))),
             (_, _, [candidate]) if candidates.no_parent.is_empty() => Some((
                 candidate.label(),
                 Target::Ticket(candidate.ticket.id.clone()),
@@ -259,17 +260,9 @@ impl Shell {
             ));
         }
         block = block.child(row);
-        let failure = match receipt {
-            Some(Receipt::Unsaved) => {
-                Some("Not saved. Check the question and ticket, then refresh.".into())
-            }
-            Some(Receipt::NotCreated) => Some("Ticket not created. Approval not saved.".into()),
-            Some(Receipt::Created(id)) => Some(format!("Created {id}. Approval not saved.")),
-            _ => None,
-        };
         if !approved
             && !choosing
-            && let Some(message) = failure
+            && let Some(message) = self.pulls.failure(&p.url)
         {
             block = block.child(div().text_color(rgb(red)).child(message));
         }

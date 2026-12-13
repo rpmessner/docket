@@ -17,6 +17,7 @@ docket-fsm = { version = "0.1.0", path = "../docket-fsm" }
 toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
 serde = { version = "1.0", features = ["derive"] }
 gpui = "0.3"
+jiff = { version = "0.2.46", default-features = false, features = ["tz-system", "tzdb-zoneinfo"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 serde_json = "1"
 

@@ -154,27 +154,21 @@ enum Target {
 
 impl Target {
     fn save(self, root: &Path, title: String, url: String) -> Result<Question, Receipt> {
-        let store = Questions::open(root).map_err(|_error| {
-            if matches!(self, Self::New) {
-                Receipt::NotCreated
-            } else {
-                Receipt::Unsaved
-            }
-        })?;
+        let failure = |error| Receipt::Unsaved(crate::model::cause(&error));
+        let store = Questions::open(root).map_err(failure)?;
         match self {
-            Self::Confirmation(q) => store
-                .accept_pull(&q, &url)
-                .map_err(|_error| Receipt::Unsaved),
-            Self::Ticket(id) => store
-                .approve_pull(id, url)
-                .map_err(|_error| Receipt::Unsaved),
+            Self::Confirmation(q) => store.accept_pull(&q, &url).map_err(failure),
+            Self::Ticket(id) => store.approve_pull(id, url).map_err(failure),
             Self::New => {
-                let id = store
-                    .new_pull_ticket(title, &url)
-                    .map_err(|_error| Receipt::NotCreated)?;
+                let id = store.new_pull_ticket(title, &url).map_err(|error| {
+                    Receipt::Unsaved(format!(
+                        "Ticket not created. {}",
+                        crate::model::cause(&error)
+                    ))
+                })?;
                 store
                     .approve_pull(id.clone(), url)
-                    .map_err(|_error| Receipt::Created(id))
+                    .map_err(|error| Receipt::Created(id, crate::model::cause(&error)))
             }
         }
     }
@@ -183,9 +177,8 @@ impl Target {
 #[derive(Clone)]
 enum Receipt {
     Saving,
-    Unsaved,
-    NotCreated,
-    Created(String),
+    Unsaved(String),
+    Created(String, String),
     Local,
     Telling(String),
     Sent(String),
@@ -202,6 +195,20 @@ pub(super) struct Feed {
     pub(super) path: Option<OsString>,
 }
 impl Feed {
+    pub(super) fn failure(&self, url: &str) -> Option<String> {
+        match self.receipts.get(url)? {
+            Receipt::Unsaved(reason) => Some(format!("Approval not saved. {reason}. Try again.")),
+            Receipt::Created(id, reason) => Some(format!(
+                "Created {id}. Approval not saved. {reason}. Try again."
+            )),
+            Receipt::Saving
+            | Receipt::Local
+            | Receipt::Telling(_)
+            | Receipt::Sent(_)
+            | Receipt::Failed(_) => None,
+        }
+    }
+
     fn transition(&mut self, url: &str, event: approval::Event) -> bool {
         use approval::{Effect, State as Mode};
         let mode = if self.choosing.as_deref() == Some(url) {
@@ -233,7 +240,11 @@ impl Feed {
     pub(super) fn configure(&mut self, model: &Model) {
         // Keep the single-flight guard if a checkout disappears and returns mid-read.
         self.listings.retain(|root, cache| {
-            if model.repos.iter().any(|r| r.root == *root) {
+            if model
+                .repos
+                .iter()
+                .any(|r| r.root == *root && r.readable().is_some())
+            {
                 return true;
             }
             cache.rows = None;
@@ -288,7 +299,7 @@ impl Shell {
         self.pull(url).is_some()
     }
     pub(super) fn pull_count(&self, index: usize) -> Option<usize> {
-        let repo = self.model.as_ref()?.repos.get(index)?;
+        let repo = self.model.as_ref()?.repos.get(index)?.readable()?;
         let questions = self.repo_questions(index);
         Some(self.pulls.waiting(&repo.root, questions)?.count())
     }
@@ -327,7 +338,7 @@ impl Shell {
         let Some(model) = &self.model else { return };
         let now = cx.background_executor().now();
         for (index, repo) in model.repos.iter().enumerate() {
-            if trigger == Trigger::Switch && index != self.repo {
+            if repo.readable().is_none() || (trigger == Trigger::Switch && index != self.repo) {
                 continue;
             }
             let cache = self
@@ -371,11 +382,11 @@ impl Shell {
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
-                if !shell
-                    .model
-                    .as_ref()
-                    .is_some_and(|m| m.repos.iter().any(|r| r.root == root))
-                {
+                if !shell.model.as_ref().is_some_and(|m| {
+                    m.repos
+                        .iter()
+                        .any(|r| r.root == root && r.readable().is_some())
+                }) {
                     shell.pulls.listings.remove(&root);
                     return;
                 }
@@ -446,13 +457,11 @@ impl Shell {
                 .background_spawn(async move {
                     target
                         .save(&dir, title, evidence)
-                        .map_err(|error| match previous {
-                            Some(receipt @ Receipt::Created(_))
-                                if matches!(error, Receipt::Unsaved) =>
-                            {
-                                receipt
+                        .map_err(|error| match (previous, error) {
+                            (Some(Receipt::Created(id, _)), Receipt::Unsaved(reason)) => {
+                                Receipt::Created(id, reason)
                             }
-                            _ => error,
+                            (_, error) => error,
                         })
                 })
                 .await;

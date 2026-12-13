@@ -69,10 +69,82 @@ impl QuestionFeed {
     }
 }
 
+pub(super) enum Health {
+    Readable(docket_core::Repository),
+    Unreadable { reason: String, since: String },
+}
+
+pub(super) struct Checkout {
+    pub root: PathBuf,
+    pub health: Health,
+}
+
+impl Checkout {
+    pub(super) fn readable(&self) -> Option<&docket_core::Repository> {
+        match &self.health {
+            Health::Readable(repo) => Some(repo),
+            Health::Unreadable { .. } => None,
+        }
+    }
+
+    pub(super) fn message(&self) -> Option<String> {
+        let Health::Unreadable { reason, since } = &self.health else {
+            return None;
+        };
+        Some(format!(
+            "{} has been unreadable since {since}. {reason}. Run docket check in the repo for details.",
+            name(&self.root)
+        ))
+    }
+}
+
+impl From<docket_core::Repository> for Checkout {
+    fn from(repo: docket_core::Repository) -> Self {
+        Self {
+            root: repo.root.clone(),
+            health: Health::Readable(repo),
+        }
+    }
+}
+
+pub(super) fn cause(error: &docket_core::RepositoryError) -> String {
+    use docket_core::RepositoryError::{Invalid, Io, Parse};
+    match error {
+        Io { path, source }
+            if path.ends_with(".foreman-write-lock")
+                && source.kind() == std::io::ErrorKind::AlreadyExists =>
+        {
+            "Another write has locked this repo".into()
+        }
+        Io { path, source } => format!("{}: {}", name(path), io_reason(source)),
+        Parse { path, source } => format!("Could not read {}: {source}", name(path)),
+        Invalid { reason, .. } if reason.starts_with("missing tickets/") => {
+            "The tickets folder is missing".into()
+        }
+        Invalid { reason, .. } if reason.starts_with("not inside a git checkout") => {
+            reason.replacen("not inside a git checkout", "Not a usable Git checkout", 1)
+        }
+        Invalid { path, reason } => format!("{}: {reason}", name(path)),
+    }
+}
+
+pub(super) fn io_reason(error: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    if error.kind() == ErrorKind::PermissionDenied {
+        "permission denied".into()
+    } else if error.kind() == ErrorKind::NotFound {
+        "file or folder missing".into()
+    } else if error.kind() == ErrorKind::ReadOnlyFilesystem {
+        "the file system is read-only".into()
+    } else {
+        error.to_string()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Model {
     pub owner_name: Option<String>,
-    pub repos: Vec<docket_core::Repository>,
+    pub repos: Vec<Checkout>,
     pub config_path: PathBuf,
     pub limits: docket_core::capacity::Limits,
     pub coordinator: Option<String>,
@@ -113,7 +185,39 @@ impl Model {
                 .map(|ticket| ticket.id.clone())
                 .collect(),
         );
-        self.repos.push(repo);
+        self.repos.push(repo.into());
+    }
+
+    fn load_checkout(
+        &mut self,
+        root: &Path,
+    ) -> Result<docket_core::Repository, docket_core::RepositoryError> {
+        use docket_core::Repository;
+        self.observe(root);
+        if root.join(".git").is_dir() {
+            self.observe(&root.join(".git"));
+        }
+        Repository::discover(root)?;
+        let main = Repository::main_checkout(root)?;
+        if main != root {
+            self.observe(&main.join(".git"));
+            self.observe(&main.join("tickets"));
+        }
+        self.observe(&root.join("tickets"));
+        let repo = Repository::load(root)?;
+        if main.join("docket.toml").is_file() {
+            let store = Questions::open(root)?;
+            self.feed
+                .stores
+                .insert(root.to_owned(), (main.join("questions"), store));
+        }
+        for dir in [root.join("builds"), main.join("builds")] {
+            if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                self.observe(&dir);
+            }
+        }
+        self.roots.insert(root.to_owned(), main);
+        Ok(repo)
     }
     pub(super) fn read(config: &Path) -> Self {
         let mut model = Self::default();
@@ -160,37 +264,21 @@ impl Model {
                 model.notifications = data.notifications;
                 for path in data.repos {
                     let root = docket_platform::expand_home(path);
-                    model.observe(&root.join("tickets"));
-                    let main = if root.join(".git").is_file() {
-                        docket_core::Repository::main_checkout(&root)
-                            .unwrap_or_else(|_e| root.clone())
-                    } else {
-                        root.clone()
-                    };
-                    model.roots.insert(root.clone(), main.clone());
-                    if main.join("docket.toml").is_file() {
-                        match Questions::open(&root) {
-                            Ok(store) => {
-                                model
-                                    .feed
-                                    .stores
-                                    .insert(root.clone(), (main.join("questions"), store));
-                            }
-                            Err(e) => model
-                                .notices
-                                .push(format!("Could not read questions for {}: {e}", name(&root))),
-                        }
-                    }
-                    for dir in [root.join("builds"), main.join("builds")] {
-                        if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-                            model.observe(&dir);
-                        }
-                    }
-                    match docket_core::Repository::load(&root) {
+                    match model.load_checkout(&root) {
                         Ok(repo) => model.add_repo(repo),
-                        Err(e) => model
-                            .notices
-                            .push(format!("Could not read {}: {e}.", name(&root))),
+                        Err(error) => model.repos.push(Checkout {
+                            health: Health::Unreadable {
+                                reason: if matches!(root.try_exists(), Ok(false)) {
+                                    "The configured folder is missing".into()
+                                } else {
+                                    cause(&error)
+                                },
+                                since: jiff::Zoned::now()
+                                    .strftime("%Y-%m-%d %H:%M:%S %Z")
+                                    .to_string(),
+                            },
+                            root,
+                        }),
                     }
                 }
             }
@@ -243,6 +331,14 @@ mod tests {
         use std::io::Write;
         let tmp = tempfile::tempdir().expect("fixture");
         let path = tmp.path().join("config.toml");
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(tmp.path())
+                .status()
+                .expect("git")
+                .success()
+        );
         std::fs::create_dir(tmp.path().join("tickets")).expect("tickets");
         writeln!(
             std::fs::File::create(&path).expect("config"),
@@ -251,13 +347,21 @@ mod tests {
         )
         .expect("fixture");
         let model = Model::read(&path);
+        let message = model
+            .repos
+            .first()
+            .expect("missing repo")
+            .message()
+            .expect("unreadable");
         assert!(
-            model
-                .notices
-                .iter()
-                .any(|s| s.starts_with("Could not read missing: ") && s.ends_with('.'))
+            message.contains("missing has been unreadable since")
+                && message.contains("docket check")
         );
-        let repo = model.repos.first().expect("healthy repo lost");
+        let repo = model
+            .repos
+            .last()
+            .and_then(Checkout::readable)
+            .expect("healthy repo lost");
         let board = docket_core::graph::dashboard(repo, None);
         assert_eq!(board.empty, Some("No open work."));
         assert!(board.rows.is_empty());

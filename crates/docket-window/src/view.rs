@@ -137,6 +137,31 @@ impl Shell {
         }
         body
     }
+    fn repo_button(
+        &self,
+        t: Theme,
+        index: usize,
+        repo: &model::Checkout,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let label = model::name(&repo.root);
+        let active = index == self.repo;
+        let button = if repo.readable().is_some() {
+            t.button(("repo", index), label, active)
+                .map(|button| t.counted(button, self.waiting_count(index), false))
+                .map(|button| t.counted(button, self.pull_count(index).unwrap_or_default(), true))
+        } else {
+            t.button(("repo", index), format!("{label}  !"), active)
+                .bg(rgb(if active { t.colors[2] } else { t.surface }))
+                .text_color(rgb(if active { t.background } else { t.colors[2] }))
+        };
+        button.on_click(cx.listener(move |shell, _, _, cx| {
+            shell.flush_wheel();
+            shell.repo = index;
+            shell.navigate(Event::Switch, cx);
+        }))
+    }
+
     fn footer(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut footer = row()
             .flex_wrap()
@@ -214,7 +239,14 @@ impl Render for Shell {
             );
             if let Some(repo) = model.repos.get(self.repo) {
                 header = header.child(div().flex_1().truncate().child(model::name(&repo.root)));
-                body = self.body(t, repo, narrow, cx);
+                if let Some(snapshot) = repo.readable() {
+                    body = self.body(t, snapshot, narrow, cx);
+                } else {
+                    body = body
+                        .p_6()
+                        .text_color(rgb(t.colors[2]))
+                        .children(repo.message());
+                }
             }
             let mut switcher = row()
                 .id("repos")
@@ -226,18 +258,7 @@ impl Render for Shell {
                 .track_scroll(&self.scroll.repos)
                 .overflow_x_scroll();
             for (index, repo) in model.repos.iter().enumerate() {
-                switcher = switcher.child(
-                    t.button(("repo", index), model::name(&repo.root), index == self.repo)
-                        .map(|button| t.counted(button, self.waiting_count(index), false))
-                        .map(|button| {
-                            t.counted(button, self.pull_count(index).unwrap_or_default(), true)
-                        })
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.flush_wheel();
-                            shell.repo = index;
-                            shell.navigate(Event::Switch, cx);
-                        })),
-                );
+                switcher = switcher.child(self.repo_button(t, index, repo, cx));
             }
             header = header.child(switcher);
         } else {
@@ -279,7 +300,9 @@ impl Render for Shell {
             .children(self.limit_controls(t, cx))
             .child(self.footer(t, cx))
             .child(monitor)
-            .children(self.modal(t, window, cx))
+            .when(self.repo().is_some(), |page| {
+                page.children(self.modal(t, window, cx))
+            })
     }
 }
 
