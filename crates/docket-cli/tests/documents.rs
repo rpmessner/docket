@@ -91,6 +91,8 @@ mod tests {
                 "src/ab.md",
                 "src/sub/ac.html",
                 "file.rs",
+                "md",
+                "html",
             ],
         );
         let clean = result(&docket(root, &["check"]), 0);
@@ -151,6 +153,18 @@ mod tests {
             fs::read_to_string(root.join("foreman.toml")).expect("registry"),
             registry
         );
+    }
+    #[test]
+    fn configured_prefix_overrides_inferred_prefix() {
+        let dir = fixture();
+        let root = dir.path();
+        put(
+            root.join("tickets/test-1.md"),
+            include_str!("../../docket-core/tests/fixtures/canonical.ticket"),
+        )
+        .expect("ticket");
+        let repo = docket_core::Repository::load(root).expect("load");
+        assert_eq!(repo.prefix(), Some("ex"));
     }
     #[test]
     fn validates_tickets_and_warns_only_before_hook_cutover() {
@@ -251,6 +265,12 @@ mod tests {
             }
         }
         assert!(!root.join("notes").exists());
+        fs::remove_file(root.join("linked/docket.toml")).expect("simulate pre-cutover worktree");
+        result(&docket(&nested, &["doc", "path", "brief", "ex-a"]), 0);
+        fs::create_dir(root.join("linked/tickets")).expect("linked tickets");
+        stage(&root.join("linked"), &["stray.md"]);
+        result(&docket(&nested, &["check"]), 2);
+        result(&docket(root, &["check"]), 0);
         for args in [
             ["doc", "path", "report", "ex-../oops"],
             ["doc", "path", "report", "other-1"],

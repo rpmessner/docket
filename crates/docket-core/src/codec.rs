@@ -91,6 +91,10 @@ pub fn parse(text: &str) -> Result<Ticket, ParseError> {
         title: string(&fields, "title")?,
         ticket_type,
         status,
+        stage: fields
+            .contains_key("stage")
+            .then(|| string(&fields, "stage"))
+            .transpose()?,
         priority,
         parent: nullable_id(&fields, "parent")?,
         blocked_by: list(&fields, "blocked_by", true)?,
@@ -108,10 +112,6 @@ pub fn parse(text: &str) -> Result<Ticket, ParseError> {
             .transpose()?,
         close_reason: nullable(&fields, "close_reason")?,
         kind,
-        stage: fields
-            .contains_key("stage")
-            .then(|| string(&fields, "stage"))
-            .transpose()?,
         body: body.trim_start_matches('\n').into(),
     };
     Ok(ticket)
@@ -289,11 +289,11 @@ pub fn print(ticket: &Ticket) -> Result<String, serde_json::Error> {
     for (key, value) in pairs {
         append_field(&mut output, key, &value);
     }
-    if let Some(stage) = &ticket.stage {
-        append_field(&mut output, "stage", &serde_json::to_string(stage)?);
-    }
     if let Some(Some(kind)) = &ticket.kind {
         append_field(&mut output, "kind", kind);
+    }
+    if let Some(stage) = &ticket.stage {
+        append_field(&mut output, "stage", &serde_json::to_string(stage)?);
     }
     output.push_str("---\n");
     if !ticket.body.trim().is_empty() {

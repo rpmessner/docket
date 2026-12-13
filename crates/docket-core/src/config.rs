@@ -124,15 +124,22 @@ impl Config {
         }
         Ok(config)
     }
-    pub(crate) fn load(root: &Path) -> Result<Self, RepositoryError> {
-        if let Some(local) = Self::local(root)? {
-            return Ok(local);
+    fn checkout(root: &Path, main: &Path) -> Result<Option<Self>, RepositoryError> {
+        // A linked branch may predate the main checkout's cutover.
+        match Self::local(root)? {
+            None if root != main => Self::local(main),
+            local => Ok(local),
         }
+    }
+    pub(crate) fn load(root: &Path) -> Result<Self, RepositoryError> {
         let main = if root.join(".git").is_file() {
             Repository::main_checkout(root)?
         } else {
             root.to_owned()
         };
+        if let Some(local) = Self::checkout(root, &main)? {
+            return Ok(local);
+        }
         let registered = registry()?
             .into_iter()
             .find(|r| r.path.as_ref() == Some(&main));
@@ -151,7 +158,7 @@ pub(crate) fn document_root(cwd: &Path, prefix: Option<&str>) -> Result<PathBuf,
     };
     let main = root.as_deref().map(Repository::main_checkout).transpose()?;
     if let (Some(root), Some(main)) = (&root, &main)
-        && let Some(config) = Config::local(root)?
+        && let Some(config) = Config::checkout(root, main)?
     {
         if prefix.is_none() || config.prefix.as_deref() == prefix {
             return Ok(main.clone());

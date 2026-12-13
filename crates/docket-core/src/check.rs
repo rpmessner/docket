@@ -53,9 +53,12 @@ fn staged(root: &Path) -> Result<Vec<String>, String> {
         .stdout
         .split(|b| *b == 0)
         .filter(|s| {
-            s.rsplit(|b| *b == b'.').next().is_some_and(|ext| {
+            let mut parts = s.rsplitn(2, |b| *b == b'.');
+            parts.next().is_some_and(|ext| {
                 ext.eq_ignore_ascii_case(b"md") || ext.eq_ignore_ascii_case(b"html")
-            })
+            }) && parts
+                .next()
+                .is_some_and(|stem| !stem.is_empty() && !stem.ends_with(b"/"))
         })
         .map(|bytes| {
             String::from_utf8(bytes.to_vec())
