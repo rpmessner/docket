@@ -379,6 +379,51 @@ fn confirm_card_publishes_from_a_real_pointer_click() {
     );
 }
 #[test]
+fn inactive_repo_badge_tracks_asks_and_answers_without_switching() {
+    use docket_core::question::Action;
+    let mut session = Session::open();
+    session.click(970., 25.);
+    let alpha = session.dir.path().join("alpha");
+    let beta = session.dir.path().join("beta");
+    let counts = |session: &mut Session, expected| {
+        let state = session.state();
+        assert_eq!(state.repo.as_deref(), Some("beta"));
+        assert_eq!(state.waiting_by_repo.get(&alpha), Some(&expected));
+        assert_eq!(state.waiting_by_repo.get(&beta), Some(&0));
+    };
+    counts(&mut session, 0);
+    let (store, id) = session.ask(None);
+    counts(&mut session, 1);
+    let config = session.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&config).expect("config"),
+        "repos = [{alpha:?}, {beta:?}]"
+    )
+    .expect("fixture");
+    let mut model = Model::read(&config);
+    let feed = std::mem::take(&mut model.feed);
+    store.change(&id, Action::Accept, true).expect("answer");
+    // A question-only refresh must not need the inactive ticket files.
+    fs::rename(alpha.join("tickets"), alpha.join("unavailable")).expect("hide tickets");
+    let _watch = session.shell.update(&mut session.app, |s, cx| {
+        assert!(s.install(model, std::time::Instant::now(), cx));
+        Shell::watch_questions(feed, cx)
+    });
+    session.draw();
+    session.wait(50);
+    session.draw();
+    counts(&mut session, 0);
+    session.shell.update(&mut session.app, |s, _| {
+        let model = s.model.as_ref().expect("snapshot");
+        let record = model
+            .questions
+            .get(&alpha)
+            .and_then(|qs| qs.first())
+            .expect("refreshed question");
+        assert_eq!(record.header.status, docket_core::question::State::Answered);
+    });
+}
+#[test]
 fn watcher_refresh_does_not_reorder_or_duplicate_overlapping_receipts() {
     use docket_wire::{Action, Reply, Response};
     let mut session = Session::open();
@@ -414,6 +459,8 @@ fn watcher_refresh_does_not_reorder_or_duplicate_overlapping_receipts() {
             assert!(s.install(Model::read(&config), now, cx));
             let (cards, count) = s.waiting_cards();
             assert_eq!(count, expected_count);
+            assert_eq!(s.waiting_count(0), expected_count);
+            assert_eq!(s.state().waiting_by_repo.values().next(), Some(&count));
             assert_eq!(
                 cards.iter().map(|q| &q.header.id).collect::<Vec<_>>(),
                 [&first, &second]

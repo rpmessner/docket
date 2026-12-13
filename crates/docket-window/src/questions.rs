@@ -82,10 +82,29 @@ fn waiting(q: &Question) -> bool {
     matches!(q.header.status, Status::Open | Status::SetAside)
 }
 impl Shell {
+    pub(super) fn waiting_count(&self, index: usize) -> usize {
+        let questions = self.repo_questions(index);
+        let waiting_now = questions.iter().filter(|q| waiting(q));
+        if index != self.repo || self.inbox.exits.is_empty() {
+            return waiting_now.count();
+        }
+        // A receipt holds its place until Leaving, even after a disk refresh.
+        // A deferred or reopened question is already counted by the store.
+        waiting_now
+            .chain(self.inbox.exits.values().filter_map(|exit| {
+                (exit.phase == feedback::State::Receipt
+                    && !self.question(&exit.original.header.id).is_some_and(waiting))
+                .then_some(&exit.original)
+            }))
+            .count()
+    }
     fn questions(&self) -> &[Question] {
+        self.repo_questions(self.repo)
+    }
+    fn repo_questions(&self, index: usize) -> &[Question] {
         self.model
             .as_ref()
-            .and_then(|m| m.questions.get(&self.repo()?.root))
+            .and_then(|m| m.questions.get(&m.repos.get(index)?.root))
             .map_or(&[], Vec::as_slice)
     }
     pub(super) fn waiting_question(&self, id: &str) -> Option<&Question> {

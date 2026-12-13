@@ -68,11 +68,12 @@ impl Shell {
             loop {
                 let reload = Instant::now();
                 let config = path.clone();
-                let model = cx
+                let mut model = cx
                     .background_spawn(async move { Model::read(&config) })
                     .await;
                 // The drawer adds the selected build directory while this task waits.
                 let watch = model.watch.as_ref().map(std::sync::Arc::clone);
+                let feed = std::mem::take(&mut model.feed);
                 match this.update(cx, |shell, cx| {
                     let installed = shell.install(model, reload, cx);
                     shell.slow("reload", reload);
@@ -83,6 +84,11 @@ impl Shell {
                     Ok(true) => (),
                 }
                 let Some(watch) = watch else {
+                    break;
+                };
+                // Dropping this task cancels the old feed on a full reload.
+                let Ok(_questions) = this.update(cx, |_, cx| Self::watch_questions(feed, cx))
+                else {
                     break;
                 };
                 if let Err(error) = watch.changed().await {
@@ -177,6 +183,54 @@ impl Shell {
         self.refresh_evidence();
         cx.notify();
         true
+    }
+    fn watch_questions(mut feed: model::QuestionFeed, cx: &Context<Self>) -> gpui::Task<()> {
+        cx.spawn(async move |this, cx| {
+            while let Some(watch) = &feed.watch {
+                if let Err(error) = watch.changed().await {
+                    drop(this.update(cx, |shell, cx| {
+                        if let Some(model) = &mut shell.model {
+                            model
+                                .notices
+                                .push(format!("Question watching stopped: {error}."));
+                            cx.notify();
+                        }
+                    }));
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(40))
+                    .await;
+                loop {
+                    let started = Instant::now();
+                    let (next, snapshot) = cx
+                        .background_spawn(async move {
+                            let snapshot = feed.read();
+                            (feed, snapshot)
+                        })
+                        .await;
+                    feed = next;
+                    match this.update(cx, |shell, cx| {
+                        // Retry if a local publication raced the snapshot.
+                        if shell.inbox.last_write.is_some_and(|write| write > started) {
+                            return false;
+                        }
+                        if let Some(model) = &mut shell.model {
+                            model.set_questions(snapshot);
+                            shell.graph.invalidate();
+                            shell.refresh_drawer();
+                            shell.refresh_evidence();
+                            cx.notify();
+                        }
+                        true
+                    }) {
+                        Ok(false) => (),
+                        Ok(true) => break,
+                        Err(_) => return,
+                    }
+                }
+            }
+        })
     }
     fn poll(cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {

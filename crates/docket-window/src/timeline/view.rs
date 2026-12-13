@@ -45,15 +45,25 @@ impl Shell {
             ("● Last commit", t.accent),
             ("▪ Status since", ready),
             ("━ Idle", warm),
-            ("¹ One commit", t.muted),
         ] {
             legend = legend.child(div().text_color(rgb(color)).child(name));
         }
-        if width >= 760 && axis.total > 1 {
+        let single = div()
+            .text_xs()
+            .text_color(rgb(t.muted))
+            .child("¹ One commit: idle since last note or creation");
+        let show_zoom = width >= 760 && axis.total > 1;
+        let stacked = width < if show_zoom { 1040 } else { 780 };
+        if show_zoom {
             legend = legend
                 .child(div().flex_1())
                 .child("Wheel on dates to zoom · Drag to pan");
         }
+        legend = if stacked {
+            div().child(legend).child(single.px_4().pb_1())
+        } else {
+            legend.child(single)
+        };
         let header = strip()
             .h(px(32.))
             .pl(px(22.))
@@ -272,7 +282,7 @@ impl Row {
                     .bg(rgb(t.surface)),
             );
         }
-        if let Some(days) = self.idle.filter(|d| axis.visible(*d)) {
+        if let Some(days) = self.commit.filter(|d| axis.visible(*d)) {
             track = track.child(
                 div()
                     .absolute()
