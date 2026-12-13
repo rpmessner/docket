@@ -232,10 +232,34 @@ impl Shell {
             .asked_by
             .as_ref()
             .map_or("No terminal", |a| a.name.as_deref().unwrap_or(&a.address));
+        let mut meta = row().text_xs().text_color(rgb(t.muted));
+        if let Some(url) = &h.pull
+            && let Some((repo, number)) = docket_core::question::pull_identity(url)
+            && let Some(n) = q.evidence.iter().position(|item| item == url)
+        {
+            let key = id.clone();
+            let title = self
+                .pull_title(url)
+                .map_or_else(String::new, |title| format!(" · {title}"));
+            meta = meta.child(
+                div()
+                    .id("pull-subject")
+                    .text_color(rgb(t.accent))
+                    .child(format!("{repo} #{number}{title} ↗"))
+                    .when(exit.is_none(), |link| {
+                        link.cursor_pointer()
+                            .hover(Styled::underline)
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.click_question(&key, Command::Inspect(n), cx)
+                            }))
+                    }),
+            );
+        } else if let Some(ticket) = &h.ticket {
+            meta = meta.child(ticket.clone());
+        }
         card = card
-            .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
-                "{} · {asker} · {} · {id}",
-                h.ticket,
+            .child(meta.child(format!(
+                "· {asker} · {} · {id}",
                 if exit.is_some() {
                     "recorded"
                 } else {
