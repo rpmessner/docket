@@ -1,6 +1,6 @@
 use super::{Action, Effect, Event, Kind, State, TABLE, step};
 
-// Prefix-related pull fixtures shared with scripts/verify-merge.py.
+// Prefix-related pull fixtures shared with the verify-merge skill.
 const PR_42: &str = "https://github.com/example/project/pull/42";
 const PR_420: &str = "https://github.com/example/project/pull/420";
 
