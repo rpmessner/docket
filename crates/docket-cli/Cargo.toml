@@ -12,3 +12,6 @@ categories.workspace = true
 [[bin]]
 name = "docket"
 path = "src/main.rs"
+
+[lints]
+workspace = true

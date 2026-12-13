@@ -1,4 +1,5 @@
 target/
+.pi/
 mod/questions.json
 mod/questions.json.tmp
 __pycache__/

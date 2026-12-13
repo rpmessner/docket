@@ -11,6 +11,6 @@ mod tests {
 
         assert!(output.status.success());
         assert_eq!(output.stdout, b"docket 0.1.0\n");
-        assert!(output.stderr.is_empty());
+        assert_eq!(output.stderr, b"");
     }
 }

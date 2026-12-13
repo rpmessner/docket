@@ -1,0 +1,19 @@
+[advisories]
+yanked = "deny"
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+deny = [
+  { crate = "anyhow", reason = "typed errors only" },
+  { crate = "eyre", reason = "typed errors only" },
+  { crate = "serde_yaml", reason = "deprecated; the frontmatter parser is hand-written" },
+  { crate = "serde_yml", reason = "the frontmatter parser is hand-written" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

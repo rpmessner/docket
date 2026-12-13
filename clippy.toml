@@ -1,0 +1,20 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+disallowed-types = [
+  { path = "serde_json::Value", reason = "untyped JSON; serialize a struct or enum" },
+  { path = "serde_json::Map", reason = "untyped JSON; serialize a struct or enum" },
+  { path = "std::any::Any", reason = "no downcasting; use an enum" },
+  { path = "std::rc::Rc", reason = "no shared ownership in this tool; pass references or ids" },
+  { path = "std::cell::RefCell", reason = "no interior mutability; take &mut" },
+  { path = "std::cell::Cell", reason = "no interior mutability; take &mut" },
+]
+disallowed-methods = [
+  { path = "std::boxed::Box::leak", reason = "do not leak to get 'static" },
+  { path = "std::string::String::from_utf8_lossy", reason = "lossy; tickets must be valid UTF-8 or an error" },
+  { path = "std::result::Result::unwrap_or_default", reason = "hides the error; match on it" },
+  { path = "std::result::Result::ok", reason = "drops the error; match on it or use ?" },
+  { path = "std::fs::write", reason = "use the atomic writer module" },
+]
