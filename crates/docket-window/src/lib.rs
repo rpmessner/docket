@@ -87,13 +87,19 @@ impl Shell {
             loop {
                 let reload = Instant::now();
                 let config = path.clone();
-                let mut model = cx
-                    .background_spawn(async move { Model::read(&config) })
+                // Polling pauses in hidden windows. Check current labels for
+                // disk-triggered wakes even when the Board isn't visible.
+                let (mut model, builds) = cx
+                    .background_spawn(async move {
+                        let model = Model::read(&config);
+                        (model, docket_core::herdr::live_builds())
+                    })
                     .await;
                 // The drawer adds the selected build directory while this task waits.
                 let watch = model.watch.as_ref().map(std::sync::Arc::clone);
                 let feed = std::mem::take(&mut model.feed);
                 match this.update(cx, |shell, cx| {
+                    shell.set_builds(builds);
                     let installed = shell.install(model, reload, cx);
                     shell.slow("reload", reload);
                     installed
@@ -281,28 +287,32 @@ impl Shell {
             }
         })
     }
+    fn set_builds(&mut self, snapshot: io::Result<Vec<String>>) -> bool {
+        match snapshot {
+            Ok(ids) if self.builds.as_ref() != Some(&ids) => {
+                self.live = Some(ids.iter().cloned().collect());
+                self.builds = Some(ids);
+            }
+            Err(_) if self.live.is_some() => {
+                self.live = None;
+                self.builds = None;
+            }
+            Ok(_) | Err(_) => return false,
+        }
+        self.graph.invalidate();
+        true
+    }
     fn poll(cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                let snapshot = cx
+                let builds = cx
                     .background_spawn(async { docket_core::herdr::live_builds() })
                     .await;
                 if this
                     .update(cx, |shell, cx| {
-                        match snapshot {
-                            Ok(ids) if shell.builds.as_ref() != Some(&ids) => {
-                                shell.live = Some(ids.iter().cloned().collect());
-                                shell.builds = Some(ids);
-                            }
-                            // Only the board can fall back to on-disk status.
-                            Err(_) if shell.live.is_some() => {
-                                shell.live = None;
-                                shell.builds = None;
-                            }
-                            Ok(_) | Err(_) => return,
+                        if shell.set_builds(builds) {
+                            cx.notify();
                         }
-                        shell.graph.invalidate();
-                        cx.notify();
                     })
                     .is_err()
                 {

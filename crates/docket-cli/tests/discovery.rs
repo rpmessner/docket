@@ -53,6 +53,8 @@ mod tests {
             let out = Command::new("script")
                 .current_dir(self.0.path())
                 .env("DOCKET_BIN", BIN)
+                .env("PATH", "/usr/bin")
+                .env("SHELL", "/bin/sh")
                 .args(["-qec", &format!("\"$DOCKET_BIN\" {args}"), "/dev/null"])
                 .output()
                 .expect("util-linux script");
@@ -216,9 +218,15 @@ mod tests {
     #[test]
     fn empty_lists_explain_themselves_only_on_a_terminal() {
         let repo = Repo::new();
+        let warning =
+            "warning: Herdr unavailable; build liveness unknown, using in_progress status.\r\n";
         for verb in ["ls", "tree", "ready"] {
             assert_eq!(repo.json::<Vec<String>>(&[verb]), Vec::<String>::new());
-            assert_eq!(repo.terminal(&format!("{verb} --json")), "[]");
+            let prefix = if verb == "ready" { warning } else { "" };
+            assert_eq!(
+                repo.terminal(&format!("{verb} --json")),
+                format!("{prefix}[]")
+            );
         }
         assert_eq!(repo.terminal("tree"), "No root tickets.");
         assert_eq!(repo.terminal("ls"), "No tickets.");
@@ -227,13 +235,19 @@ mod tests {
         repo.ticket(&["new", "Container", "--type", "epic"]);
         assert_eq!(
             repo.terminal("ready"),
-            "Nothing ready: 1 blocked, 1 in progress."
+            format!("{warning}Nothing ready: 1 blocked, 1 in progress.")
         );
         assert_eq!(
             repo.terminal("ls --type bug --status closed"),
             "No tickets match status=closed, type=bug."
         );
-        assert_eq!(repo.json::<Vec<String>>(&["ready"]), Vec::<String>::new());
-        assert_eq!(repo.terminal("ready --json"), "[]");
+        let fallback = repo
+            .cmd(&["ready"])
+            .env("PATH", "/usr/bin")
+            .output()
+            .expect("ready");
+        assert!(fallback.status.success());
+        assert_eq!(fallback.stdout, b"[]\n");
+        assert_eq!(repo.terminal("ready --json"), format!("{warning}[]"));
     }
 }

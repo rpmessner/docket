@@ -185,24 +185,42 @@ impl Row {
         shell: &Shell,
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
+        use docket_core::graph::{self, State};
         let picked = shell.selected.as_deref() == Some(&self.id);
         let [building, ready, blocked] = t.colors;
-        let color = match self.label {
-            "Deferred" | "Closed" => t.muted,
-            "Building" => building,
-            "Ready" => ready,
-            "Blocked" => blocked,
-            _ => t.accent,
+        let (label, color) = match shell
+            .repo()
+            .and_then(|repo| Some((repo, repo.get(&self.id)?)))
+        {
+            None => ("Unavailable", t.muted),
+            Some((_, ticket)) if ticket.status == docket_core::Status::Closed => {
+                ("Closed", t.closed)
+            }
+            Some((_, ticket)) if ticket.status == docket_core::Status::Deferred => {
+                ("Deferred", t.muted)
+            }
+            Some((_, ticket)) if graph::stale_claim(ticket, shell.live.as_ref()) => {
+                ("claimed, nothing running", building)
+            }
+            Some((_, ticket)) if ticket.ticket_type == docket_core::TicketType::Epic => {
+                ("Epic", t.accent)
+            }
+            Some((repo, ticket)) => match graph::state(repo, ticket, shell.live.as_ref()) {
+                State::Building => ("Building", building),
+                State::Ready => ("Ready", ready),
+                State::Blocked => ("Blocked", blocked),
+                State::Closed => ("Closed", t.closed),
+            },
         };
         let id = self.id.clone();
         let marker = if self.single { "¹" } else { "" };
-        let meta = format!("{}{marker} · {}", self.id, self.label);
+        let meta = format!("{}{marker} · {label}", self.id);
         let idle = self.idle.map_or_else(|| "—".into(), |d| format!("{d}d"));
         strip()
             .id(SharedString::from(id.clone()))
             .relative()
             .group("timeline-row")
-            .when(matches!(self.label, "Deferred" | "Closed"), |s| {
+            .when(matches!(label, "Deferred" | "Closed"), |s| {
                 s.text_color(rgb(t.muted))
             })
             .rounded_md()

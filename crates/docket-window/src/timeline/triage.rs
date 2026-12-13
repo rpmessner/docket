@@ -211,9 +211,6 @@ impl Shell {
                             }
                             .into();
                             d.receipt = saved;
-                            if edit == Triage::CloseStale {
-                                d.row.label = "Closed";
-                            }
                         } else {
                             rows.remove(&id);
                         }

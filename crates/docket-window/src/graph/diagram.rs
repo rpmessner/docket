@@ -70,11 +70,7 @@ impl Diagram {
             .map(|n| Card {
                 id: n.ticket.id.clone(),
                 title: n.ticket.title.clone(),
-                state: if n.ticket.status == docket_core::Status::InProgress {
-                    Status::Building
-                } else {
-                    n.state
-                },
+                state: n.state,
                 go: repo.go_source(&n.ticket.id).is_some(),
                 sample: super::motion::Sample::default(),
                 unblocks: n.unblocks,
