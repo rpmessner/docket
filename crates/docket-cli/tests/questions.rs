@@ -145,8 +145,8 @@ esac
             Some("builder")
         );
         for args in [
-            vec!["answer", &id, "--ryan", "yes"],
-            vec!["reopen", &id, "--ryan"],
+            vec!["answer", &id, "--owner", "yes"],
+            vec!["reopen", &id, "--owner"],
         ] {
             let out = run(&args);
             assert!(
@@ -174,7 +174,7 @@ esac
         }
         let hostile = "private; `command` $(command)\nsecond line";
         let out = repo
-            .cmd(&["answer", &id, "--ryan", hostile])
+            .cmd(&["answer", &id, "--owner", hostile])
             .env("PATH", &path)
             .env("TEST_STATE", "done")
             .output()
@@ -216,9 +216,9 @@ esac
             ]);
             assert_eq!(q.ask, ask);
             let id = q.header.id;
-            repo.refused(&["answer", &id, "--ryan", "--accept"]);
-            repo.refused(&["answer", &id, "--ryan", "--pick", "C"]);
-            let mut args = vec!["answer", &id, "--ryan", "--pick", "A", "B"];
+            repo.refused(&["answer", &id, "--owner", "--accept"]);
+            repo.refused(&["answer", &id, "--owner", "--pick", "C"]);
+            let mut args = vec!["answer", &id, "--owner", "--pick", "A", "B"];
             if kind == "choice" {
                 repo.refused(&args);
                 args.pop();
@@ -239,7 +239,7 @@ esac
         let repo = Repo::new();
         let id = repo.ask();
         let writers = ["first", "second"].map(|value| {
-            repo.cmd(&["answer", &id, "--ryan", value])
+            repo.cmd(&["answer", &id, "--owner", value])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
@@ -258,7 +258,7 @@ esac
     fn inconsistent_approval_fails_closed() {
         let repo = Repo::new();
         let id = repo.ask();
-        repo.ok(&["answer", &id, "--ryan", "--accept"]);
+        repo.ok(&["answer", &id, "--owner", "--accept"]);
         let path = repo.cwd.join(format!("questions/{id}.md"));
         let mut file = fs::OpenOptions::new()
             .append(true)
@@ -271,7 +271,7 @@ esac
         .expect("partial edit");
         repo.refused(&["show", &id]);
         repo.refused(&["wait", &id, "--timeout", "0"]);
-        repo.refused(&["reopen", &id, "--ryan"]);
+        repo.refused(&["reopen", &id, "--owner"]);
     }
     #[cfg(unix)]
     #[test]
@@ -301,13 +301,13 @@ esac
         assert!(start.elapsed() < Duration::from_secs(2));
     }
     #[test]
-    fn only_ryan_answers() {
+    fn only_owner_answers() {
         let repo = Repo::new();
         let id = repo.ask();
         repo.refused(&["answer", &id, "--accept"]);
         assert_eq!(repo.ok(&["show", &id]).header.status, State::Open);
         assert_eq!(
-            repo.ok(&["answer", &id, "--ryan", "--accept"])
+            repo.ok(&["answer", &id, "--owner", "--accept"])
                 .header
                 .status,
             State::Answered
@@ -318,7 +318,7 @@ esac
         let repo = Repo::new();
         let id = repo.ask();
         repo.ok(&["withdraw", &id]);
-        repo.refused(&["answer", &id, "--ryan", "--accept"]);
+        repo.refused(&["answer", &id, "--owner", "--accept"]);
         assert_eq!(
             repo.ok(&["wait", &id, "--timeout", "0"]).header.status,
             State::Withdrawn
@@ -329,13 +329,13 @@ esac
         let repo = Repo::new();
         let id = repo.ask();
         let text = "one\n\n## History\n- two";
-        repo.ok(&["answer", &id, "--ryan", text]);
-        repo.refused(&["answer", &id, "--ryan", "replacement"]);
+        repo.ok(&["answer", &id, "--owner", text]);
+        repo.refused(&["answer", &id, "--owner", "replacement"]);
         repo.refused(&["reopen", &id]);
-        let opened = repo.ok(&["reopen", &id, "--ryan"]);
+        let opened = repo.ok(&["reopen", &id, "--owner"]);
         assert_eq!(opened.header.status, State::Open);
         assert_eq!(opened.header.answer, None);
-        repo.ok(&["answer", &id, "--ryan", "another"]);
+        repo.ok(&["answer", &id, "--owner", "another"]);
         let q = repo.ok(&["show", &id]);
         assert_eq!(
             q.history.into_iter().map(|e| e.action).collect::<Vec<_>>(),
@@ -351,19 +351,19 @@ esac
         let repo = Repo::new();
         let id = repo.ask();
         let pr = "https://github.com/example/repo/pull/1";
-        repo.ok(&["answer", &id, "--ryan", "--needs-evidence"]);
+        repo.ok(&["answer", &id, "--owner", "--needs-evidence"]);
         assert_eq!(
             repo.ok(&["wait", &id, "--timeout", "0"]).header.status,
             State::NeedsEvidence
         );
         assert_eq!(repo.ok(&["evidence", &id, pr]).header.status, State::Open);
-        assert!(!repo.ok(&["answer", &id, "--ryan", "accept"]).approves(pr));
-        repo.ok(&["reopen", &id, "--ryan"]);
-        repo.ok(&["answer", &id, "--ryan", "--accept"]);
+        assert!(!repo.ok(&["answer", &id, "--owner", "accept"]).approves(pr));
+        repo.ok(&["reopen", &id, "--owner"]);
+        repo.ok(&["answer", &id, "--owner", "--accept"]);
         let q = repo.ok(&["show", &id]);
         assert!(q.approves(pr));
         assert!(!q.approves("https://github.com/example/repo/pull/2"));
-        assert!(!repo.ok(&["reopen", &id, "--ryan"]).approves(pr));
+        assert!(!repo.ok(&["reopen", &id, "--owner"]).approves(pr));
     }
     #[test]
     fn waits_through_open_and_set_aside_then_prints_other_process_answer() {
@@ -371,7 +371,7 @@ esac
         let id = repo.ask();
         for state in [State::Open, State::SetAside] {
             if state == State::SetAside {
-                repo.ok(&["answer", &id, "--ryan", "--not-now"]);
+                repo.ok(&["answer", &id, "--owner", "--not-now"]);
             }
             assert_eq!(
                 repo.cmd(&["wait", &id, "--timeout", "0"])
@@ -388,7 +388,7 @@ esac
             .expect("wait");
         std::thread::sleep(Duration::from_millis(100));
         assert!(waiter.try_wait().expect("status").is_none());
-        repo.ok(&["answer", &id, "--ryan", "ship it"]);
+        repo.ok(&["answer", &id, "--owner", "ship it"]);
         let q = success(&waiter.wait_with_output().expect("return"));
         assert_eq!(q.header.answer, Some(Action::Write("ship it".into())));
     }

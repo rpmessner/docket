@@ -307,8 +307,8 @@ mod tests {
                         .range,
                     5..5
                 );
-                s.replace_text_in_range(Some(3..5), "Ryan\nsecond line", w, cx);
-                assert_eq!(s.text, "Hi Ryan\nsecond line");
+                s.replace_text_in_range(Some(3..5), "Alex\nsecond line", w, cx);
+                assert_eq!(s.text, "Hi Alex\nsecond line");
             });
             w.draw(cx).clear(cx);
             let layout = input.read(cx).layout.as_ref().expect("layout");

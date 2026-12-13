@@ -137,7 +137,8 @@ fn epic() {
             .success()
     );
     let mut repo = docket_core::Repository::load(&root).expect("repo");
-    repo.edit_go("test-1", true, true).expect("approve epic");
+    repo.edit_go("test-1", true, Some(docket_core::Role::Owner))
+        .expect("approve epic");
     s.shell.update(&mut s.app, |shell, _| shell.model = None);
     reload_override(&mut s);
     assert_eq!(messages(), "");

@@ -3,5 +3,5 @@ pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<(), 
     let [id, items @ ..] = args else {
         return Err(usage("expected evidence <id> <entries...>").into());
     };
-    change(store, id, Action::AddEvidence(items.to_vec()), false, json)
+    change(store, id, Action::AddEvidence(items.to_vec()), None, json)
 }

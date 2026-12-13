@@ -2,7 +2,7 @@
 id: docket-dnc.30.8
 title: "Pull request card: description and screenshots rendered in the window"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.30
 blocked_by: ["docket-dnc.30.5"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 55, approved from the window."
 ---
 
 ## What to build

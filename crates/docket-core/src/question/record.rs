@@ -66,11 +66,11 @@ pub struct Question {
 }
 
 impl Action {
-    fn event(&self, ryan: bool) -> Event {
+    fn event(&self, role: Option<crate::Role>) -> Event {
         match self {
             Self::AddEvidence(_) => Event::AddEvidence,
             Self::Withdraw => Event::Withdraw,
-            _ if !ryan => Event::AgentAnswer,
+            _ if role != Some(crate::Role::Owner) => Event::AgentAnswer,
             Self::Accept | Self::Write(_) | Self::Pick(_) => Event::Answer,
             Self::SetAside => Event::SetAside,
             Self::RequestEvidence => Event::RequestEvidence,
@@ -124,7 +124,7 @@ fn evidence(s: &str) -> bool {
 }
 fn transition(state: State, event: Event) -> io::Result<Step> {
     step(state, event).map_err(|reason| match reason {
-        super::Refused::RyanOnly => Error::other("only Ryan may answer or reopen a question"),
+        super::Refused::OwnerOnly => Error::other("only the owner may answer or reopen a question"),
         super::Refused::InvalidTransition => {
             Error::other(format!("{event:?} refused: question is {}", state.as_str()))
         }
@@ -166,8 +166,8 @@ impl Question {
             && matches!(self.header.status, State::Open | State::SetAside)
             && self.evidence.iter().any(|item| item == url)
     }
-    pub(super) fn apply(&mut self, action: Action, ryan: bool) -> io::Result<Step> {
-        let next = transition(self.header.status, action.event(ryan))?;
+    pub(super) fn apply(&mut self, action: Action, role: Option<crate::Role>) -> io::Result<Step> {
+        let next = transition(self.header.status, action.event(role))?;
         action.validate(&self.header)?;
         let at = jiff::Timestamp::now().to_string();
         for effect in next.effects {
@@ -211,7 +211,7 @@ impl Question {
             if let Action::AddEvidence(items) = &entry.action {
                 added.extend_from_slice(items);
             }
-            state = transition(state, entry.action.event(true))?.to;
+            state = transition(state, entry.action.event(Some(crate::Role::Owner)))?.to;
         }
         let answer = self.history.last().filter(|_| state == State::Answered);
         if state != h.status

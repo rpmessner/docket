@@ -2,7 +2,7 @@
 id: docket-dnc.31
 title: "Graph view: subtle 'humming factory' motion"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 56, approved from the window after the owner looked at the Graph."
 ---
 
 ## What to build

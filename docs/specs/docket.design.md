@@ -33,7 +33,7 @@ erDiagram
         date closed
         string close_reason
         string stage "+ optional, free text"
-        object go "+ optional, by = ryan and at = UTC timestamp"
+        object go "+ optional, by = owner and at = UTC timestamp"
     }
     QUESTION {
         string id "+ new record"
@@ -103,13 +103,13 @@ check are the six under that table.
 stateDiagram-v2
     classDef added fill:#1f5f2f,stroke:#7bc77b,color:#ffffff
     [*] --> Open: "asker creates it"
-    Open --> Answered: "Ryan answers"
-    Open --> SetAside: "Ryan picks not now"
-    SetAside --> Answered: "Ryan answers"
-    Open --> NeedsEvidence: "Ryan asks for more evidence"
-    SetAside --> NeedsEvidence: "Ryan asks for more evidence"
+    Open --> Answered: "The owner answers"
+    Open --> SetAside: "The owner picks not now"
+    SetAside --> Answered: "The owner answers"
+    Open --> NeedsEvidence: "The owner asks for more evidence"
+    SetAside --> NeedsEvidence: "The owner asks for more evidence"
     NeedsEvidence --> Open: "asker adds evidence"
-    Answered --> Open: "Ryan changes his answer"
+    Answered --> Open: "The owner changes the answer"
     Open --> Withdrawn: "asker withdraws it"
     SetAside --> Withdrawn: "asker withdraws it"
     NeedsEvidence --> Withdrawn: "asker withdraws it"
@@ -125,11 +125,11 @@ reopening exists.
 
 ## Flows
 
-### An agent asks, Ryan answers on the card
+### An agent asks, the owner answers on the card
 
 ```mermaid
 sequenceDiagram
-    actor Ryan
+    actor Owner as The owner
     participant A as Asking session (agent in Herdr)
     participant C as docket command line
     participant F as questions/ files
@@ -140,9 +140,9 @@ sequenceDiagram
     Note over C,F: Question: asker creates it (to Open)
     A->>C: docket question wait <id>
     F-->>W: file change seen, card appears
-    Ryan->>W: reads the evidence in the drawer, clicks an answer
+    Owner->>W: reads the evidence in the drawer, clicks an answer
     W->>F: write the answer and a history entry
-    Note over W,F: Question: Ryan answers (Open to Answered)
+    Note over W,F: Question: the owner answers (Open to Answered)
     W->>H: hc send <asker terminal> the answer
     H->>A: message arrives
     F-->>C: wait sees the status change
@@ -153,17 +153,17 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    actor Ryan
+    actor Owner as The owner
     participant W as docket window
     participant F as questions/ files
     participant H as Herdr (hc)
     participant A2 as A later session
-    Ryan->>W: clicks an answer
+    Owner->>W: clicks an answer
     W->>F: write the answer and a history entry
-    Note over W,F: Question: Ryan answers (Open to Answered)
+    Note over W,F: Question: the owner answers (Open to Answered)
     W->>H: hc send <asker terminal>
     H--xW: no such terminal
-    W-->>Ryan: "Answered · not delivered: no such terminal. The answer is saved."
+    W-->>Owner: "Answered · not delivered: no such terminal. The answer is saved."
     A2->>F: docket question show <id>, or wait
     F-->>A2: the recorded answer
 ```
@@ -189,9 +189,9 @@ sequenceDiagram
 Mockups are the two working prototypes; no separate mockup files were built.
 
 - Interim Herdr view, `mod/` on branch `feat/interim-herdr-view`: the Dashboard, Graph and Questions
-  screens and the drawer, on real tickets. Ryan accepted it ("the prototype looks good to me").
+  screens and the drawer, on real tickets. The owner accepted it ("the prototype looks good to me").
 - Native window probe, branch `probe/gpui-window`: the Graph screen in a standalone GPUI window with pan,
-  zoom and click highlight. Ryan accepted it ("window looks good, seems to match what we had in herdr").
+  zoom and click highlight. The owner accepted it ("window looks good, seems to match what we had in herdr").
 
 Screen states and their words are in the spec's table. Not done: a `ux-critique` pass on the rendered
 screens. Known gaps the build should close, from building the prototypes:

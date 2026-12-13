@@ -81,7 +81,7 @@ mod tests {
         ] {
             assert!(guide.contains(&format!("docket {command}")));
         }
-        assert!(guide.contains("Only Ryan"));
+        assert!(guide.contains("Only the owner"));
         repo.ticket(&["new", "Fix search"]);
         let [ticket]: [Ticket; 1] = repo.json(&["ready"]);
         let id = &ticket.id;
@@ -130,7 +130,7 @@ mod tests {
             .spawn()
             .expect("wait");
         // Simulated human in this isolated fixture only.
-        repo.json::<Question>(&["question", "answer", qid, "--ryan", "--accept"]);
+        repo.json::<Question>(&["question", "answer", qid, "--owner", "--accept"]);
         let answer = wait.wait_with_output().expect("response");
         assert!(answer.status.success());
         let result: Question = serde_json::from_slice(&answer.stdout).expect("JSON");
@@ -205,7 +205,7 @@ mod tests {
             "question",
             "answer",
             &q.header.id,
-            "--ryan",
+            "--owner",
             "--text",
             "--literal",
         ]);

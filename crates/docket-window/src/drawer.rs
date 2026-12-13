@@ -126,7 +126,8 @@ impl Shell {
             .as_mut()
             .and_then(|model| model.repos.get_mut(self.repo))
             .ok_or("Repository unavailable.")?;
-        repo.edit_go(id, enabled, true).map_err(|e| e.to_string())
+        repo.edit_go(id, enabled, Some(docket_core::Role::Owner))
+            .map_err(|e| e.to_string())
     }
 
     pub(super) fn go_marker(&self, id: &str, t: Theme) -> Option<Div> {
@@ -192,12 +193,15 @@ impl Shell {
             } else {
                 (Event::Go, "Mark go")
             };
-            bar = bar.child(t.button("go", label.into(), marked).flex_none().on_click(
-                cx.listener(move |s, _, _, cx| {
-                    s.evidence.error = s.pointer_transition(event, Some(id.clone())).err();
-                    cx.notify();
-                }),
-            ));
+            bar = bar.child(
+                t.button("go", label.to_owned(), marked)
+                    .min_w_0()
+                    .truncate()
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.evidence.error = s.pointer_transition(event, Some(id.clone())).err();
+                        cx.notify();
+                    })),
+            );
         }
         bar = bar.child(
             t.button("close", "Close".into(), false)

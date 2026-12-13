@@ -25,3 +25,6 @@ Ryan, 2026-12-13: "we seem to be overfitting on my personal name a lot in the do
 - [ ] History is not rewritten: existing tickets, questions and build records keep their words
 - [ ] A text guard or test fails the gate if the name reappears in crates or docs (the guard itself is protected: propose, do not edit)
 - [ ] The house skills and hooks that call the old flag are listed for the coordinator to update
+
+## Notes
+- 2026-12-13 user: Decision (question docket-q-933f289756e42b40, 2026-12-13): the term is owner. "owner is good; later if we make this something for collaborators we can distinguish different roles, but that's a good start". So: one role now, named so that more roles can be added later without another rename.

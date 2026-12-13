@@ -155,13 +155,13 @@ fn go_mark(value: &Yaml, status: Status) -> Result<crate::ticket::GoMark, ParseE
             "closed tickets cannot have a go mark",
         ));
     }
-    let invalid = || ParseError::new("go", "expected {by: ryan, at: UTC timestamp}");
+    let invalid = || ParseError::new("go", "expected {by: owner, at: UTC timestamp}");
     let map = value
         .as_hash()
         .filter(|m| m.len() == 2)
         .ok_or_else(invalid)?;
     let field = |key: &str| map.get(&Yaml::String(key.into())).and_then(Yaml::as_str);
-    if field("by") != Some("ryan") {
+    if !matches!(field("by"), Some("owner" | "ryan")) {
         return Err(invalid());
     }
     let at = field("at")
@@ -170,7 +170,7 @@ fn go_mark(value: &Yaml, status: Status) -> Result<crate::ticket::GoMark, ParseE
     at.parse::<jiff::Timestamp>()
         .map_err(|error| ParseError::new("go", &error.to_string()))?;
     Ok(crate::ticket::GoMark {
-        by: "ryan",
+        by: crate::Role::Owner,
         at: at.into(),
     })
 }

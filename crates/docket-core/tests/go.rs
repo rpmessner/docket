@@ -4,7 +4,7 @@ mod tests {
     use std::{fs, io::Write, path::Path};
 
     const BASE: &str = include_str!("fixtures/canonical.ticket");
-    const MARK: &str = r#"{"by":"ryan","at":"2026-12-13T01:02:03Z"}"#;
+    const MARK: &str = r#"{"by":"owner","at":"2026-12-13T01:02:03Z"}"#;
 
     fn marked(value: &str) -> String {
         BASE.replace(
@@ -24,10 +24,10 @@ mod tests {
             "null",
             "true",
             "{}",
-            "{by: ryan, at: today}",
+            "{by: owner, at: today}",
             "{at: 2026-12-13T01:02:03Z}",
             "{by: agent, at: 2026-12-13T01:02:03Z}",
-            "{by: ryan, at: 2026-12-13T01:02:03Z, extra: true}",
+            "{by: owner, at: 2026-12-13T01:02:03Z, extra: true}",
         ] {
             fs::File::create(tickets.join("test-1.md"))
                 .expect("fixture")

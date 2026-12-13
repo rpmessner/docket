@@ -141,23 +141,19 @@ mod tests {
         let (_dir, store) = fixture();
         let id = store.create(draft()).expect("ask").header.id;
         let request = store
-            .change(&id, Action::RequestEvidence, true)
+            .change(&id, Action::RequestEvidence, Some(docket_core::Role::Owner))
             .expect("request");
         assert_eq!(
             request.notification,
             Some(format!("[docket question {id}] needs evidence"))
         );
         for items in [vec![], vec!["docs/ok.md".into(), "../bad".into()]] {
-            assert!(
-                store
-                    .change(&id, Action::AddEvidence(items), false)
-                    .is_err()
-            );
+            assert!(store.change(&id, Action::AddEvidence(items), None).is_err());
             assert_eq!(store.show(&id).expect("read"), request.question);
         }
         let path = "builds/test-1/report.md";
         store
-            .change(&id, Action::AddEvidence(vec![path.into()]), false)
+            .change(&id, Action::AddEvidence(vec![path.into()]), None)
             .expect("supply");
         assert_eq!(
             store
@@ -174,7 +170,9 @@ mod tests {
     fn active_questions_precede_answers_and_duplicate_picks_are_refused() {
         let (_dir, store) = fixture();
         let first = store.create(draft()).expect("ask").header.id;
-        store.change(&first, Action::Accept, true).expect("answer");
+        store
+            .change(&first, Action::Accept, Some(docket_core::Role::Owner))
+            .expect("answer");
         let second = store
             .create(Draft {
                 kind: Kind::Multi,
@@ -186,11 +184,15 @@ mod tests {
             .id;
         assert!(
             store
-                .change(&second, Action::Pick(vec!["a".into(), "a".into()]), true)
+                .change(
+                    &second,
+                    Action::Pick(vec!["a".into(), "a".into()]),
+                    Some(docket_core::Role::Owner)
+                )
                 .is_err()
         );
         store
-            .change(&second, Action::SetAside, true)
+            .change(&second, Action::SetAside, Some(docket_core::Role::Owner))
             .expect("set aside");
         let ids: Vec<_> = store
             .list()
@@ -212,13 +214,13 @@ mod tests {
         }
         let id = store.create(draft()).expect("ask").header.id;
         store
-            .change(&id, Action::RequestEvidence, true)
+            .change(&id, Action::RequestEvidence, Some(docket_core::Role::Owner))
             .expect("request");
         store
-            .change(&id, Action::AddEvidence(vec!["proof.md".into()]), false)
+            .change(&id, Action::AddEvidence(vec!["proof.md".into()]), None)
             .expect("supply");
         let q = store
-            .change(&id, Action::Accept, true)
+            .change(&id, Action::Accept, Some(docket_core::Role::Owner))
             .expect("accept")
             .question;
         let file = dir.path().join(format!("questions/{id}.md"));
