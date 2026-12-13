@@ -19,18 +19,35 @@ fn count_label(count: usize) -> Option<String> {
 }
 
 impl Theme {
+    fn dot(self, label: String, pulls: bool) -> Div {
+        let [gold, ..] = self.colors;
+        div()
+            .flex_none()
+            .size(px(20.))
+            .rounded_full()
+            .border_2()
+            .border_color(rgb(self.background))
+            .bg(rgb(if pulls { gold } else { self.accent }))
+            .text_color(rgb(self.background))
+            .text_size(px(10.))
+            .line_height(px(12.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(label)
+    }
+    /// A count on a button's corner: questions above, pull requests below.
     fn counted(
         self,
         button: gpui::Stateful<Div>,
         count: usize,
         pulls: bool,
     ) -> gpui::Stateful<Div> {
-        let [gold, ..] = self.colors;
         button
             .relative()
             .when_some(count_label(count), |button, label| {
                 button.child(
-                    div()
+                    self.dot(label, pulls)
                         .absolute()
                         .map(|dot| {
                             if pulls {
@@ -39,21 +56,20 @@ impl Theme {
                                 dot.top(px(-7.))
                             }
                         })
-                        .right(px(-6.))
-                        .size(px(20.))
-                        .rounded_full()
-                        .border_2()
-                        .border_color(rgb(self.background))
-                        .bg(rgb(if pulls { gold } else { self.accent }))
-                        .text_color(rgb(self.background))
-                        .text_size(px(10.))
-                        .line_height(px(12.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(label),
+                        .right(px(-6.)),
                 )
             })
+    }
+    /// A count beside a tab's label, clear of the selection underline.
+    fn counted_inline(
+        self,
+        tab: gpui::Stateful<Div>,
+        count: usize,
+        pulls: bool,
+    ) -> gpui::Stateful<Div> {
+        tab.when_some(count_label(count), |tab, label| {
+            tab.child(self.dot(label, pulls))
+        })
     }
     pub(super) fn button(
         self,

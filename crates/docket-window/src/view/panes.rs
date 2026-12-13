@@ -7,6 +7,9 @@ fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful<Div> {
         .id(label)
         .map(crate::hit!(label))
         .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap_1()
         .whitespace_nowrap()
         .px_1()
         .py_1()
@@ -43,8 +46,8 @@ impl Shell {
             }))
     }
     fn badges(&self, t: Theme, b: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
-        let b = t.counted(b, self.waiting_count(self.repo), false);
-        t.counted(b, self.pull_count(self.repo).unwrap_or_default(), true)
+        let b = t.counted_inline(b, self.waiting_count(self.repo), false);
+        t.counted_inline(b, self.pull_count(self.repo).unwrap_or_default(), true)
     }
     fn tabs(&self, t: Theme, title: &'static str) -> Div {
         group(t).when(!self.desk.layout.narrow(), |bar| {
@@ -115,7 +118,7 @@ impl Shell {
             ),
         ] {
             tabs = tabs.child(
-                t.counted(tab(t, label, active), count, event == Event::ShowPulls)
+                t.counted_inline(tab(t, label, active), count, event == Event::ShowPulls)
                     .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );
         }
