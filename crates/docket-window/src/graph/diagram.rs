@@ -1,0 +1,120 @@
+use super::{Pos, Status, graph, point, sum};
+use std::collections::BTreeMap;
+
+pub(super) const WIDTH: i64 = 210;
+pub(super) const HEIGHT: i64 = 46;
+const TRACK: i64 = 9;
+pub(super) const HEAD: i64 = 7;
+
+pub(super) struct Card {
+    pub id: String,
+    pub title: String,
+    pub state: Status,
+    pub unblocks: usize,
+    pub origin: Pos,
+}
+pub(super) struct Line {
+    pub from: String,
+    pub to: String,
+    pub closed: bool,
+    pub points: Vec<Pos>,
+}
+impl Line {
+    pub(super) fn touches(&self, id: &str) -> bool {
+        self.from == id || self.to == id
+    }
+}
+pub(super) struct Diagram {
+    pub id: String,
+    pub title: String,
+    pub cards: Vec<Card>,
+    pub lines: Vec<Line>,
+    pub extent: Pos,
+}
+fn index(i: usize) -> i64 {
+    i64::try_from(i).unwrap_or(i64::MAX)
+}
+impl Diagram {
+    pub(super) fn new(epic: &graph::Epic<'_>) -> Self {
+        let tracks = epic
+            .edges
+            .iter()
+            .flat_map(|e| &e.tracks)
+            .flatten()
+            .max()
+            .map_or(0, |i| index(*i).saturating_add(1));
+        let gap = TRACK.saturating_mul(tracks).saturating_add(37).max(64);
+        let x = |layer| {
+            index(layer)
+                .saturating_mul(WIDTH.saturating_add(gap))
+                .saturating_add(24)
+        };
+        let y = |row| {
+            index(row)
+                .saturating_mul(HEIGHT.saturating_add(22))
+                .saturating_add(24)
+        };
+        let center = |row| y(row).saturating_add(HEIGHT / 2);
+        let nodes: BTreeMap<_, _> = epic
+            .nodes
+            .iter()
+            .map(|n| (n.ticket.id.as_str(), n))
+            .collect();
+        let cards = epic
+            .nodes
+            .iter()
+            .map(|n| Card {
+                id: n.ticket.id.clone(),
+                title: n.ticket.title.clone(),
+                state: n.state,
+                unblocks: n.unblocks,
+                origin: point(x(n.layer), y(n.row)),
+            })
+            .collect();
+        let mut lines = Vec::new();
+        for edge in &epic.edges {
+            let (Some(a), Some(b)) = (nodes.get(edge.from), nodes.get(edge.to)) else {
+                continue;
+            };
+            let mut row = a.row;
+            let mut points = vec![sum(point(x(a.layer), center(row)), point(WIDTH, 0))];
+            let stops = edge.waypoints.iter().copied().chain([b.row]);
+            for (i, (next, track)) in stops.zip(&edge.tracks).enumerate() {
+                if let Some(lane) = track
+                    && next != row
+                {
+                    let bend = x(a.layer.saturating_add(i))
+                        .saturating_add(WIDTH + 14)
+                        .saturating_add(TRACK.saturating_mul(index(*lane)));
+                    points.extend([point(bend, center(row)), point(bend, center(next))]);
+                }
+                row = next;
+            }
+            points.push(point(x(b.layer).saturating_sub(HEAD), center(b.row)));
+            lines.push(Line {
+                from: edge.from.to_owned(),
+                to: edge.to.to_owned(),
+                closed: matches!(a.state, Status::Closed),
+                points,
+            });
+        }
+        let last = epic.nodes.iter().map(|n| n.layer).max().unwrap_or_default();
+        let bottom = epic
+            .nodes
+            .iter()
+            .map(|n| n.row)
+            .chain(epic.edges.iter().flat_map(|e| e.waypoints.iter().copied()))
+            .max()
+            .unwrap_or_default();
+        Self {
+            id: epic.id.to_owned(),
+            title: epic.title.to_owned(),
+            cards,
+            lines,
+            extent: point(
+                x(last).saturating_add(WIDTH + 24),
+                y(bottom).saturating_add(HEIGHT + 24),
+            ),
+        }
+    }
+}
