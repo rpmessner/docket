@@ -1,3 +1,4 @@
+mod ages;
 mod args;
 mod catalog;
 mod check;
@@ -100,6 +101,8 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
                 .ok_or_else(|| usage("ticket not found"))?;
             output::ticket(ticket, args.json)
         }
+        "ages" => return ages::run(&repository, args),
+        "ls" if args.options.contains_key("--ages") => return ages::run(&repository, args),
         "ls" | "ready" => output::tickets(
             &repository,
             status,

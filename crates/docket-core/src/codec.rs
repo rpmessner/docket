@@ -11,7 +11,7 @@ pub struct ParseError {
 }
 
 impl ParseError {
-    fn new(field: &str, reason: &str) -> Self {
+    pub(crate) fn new(field: &str, reason: &str) -> Self {
         Self {
             field: field.into(),
             reason: reason.into(),
