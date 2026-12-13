@@ -27,7 +27,7 @@ waiting agent carries on.
 
 - A database, an always-on daemon, or a web interface. The window is the only long-running process, and
   only while it is open.
-- Migrating ticket files. The current format is the contract.
+- General ticket format migration. Decision 33 retires the legacy `go` field.
 - A factory runtime or an Open Factory Spec interpreter.
 - Launching, steering or closing build sessions. Herdr and the `dispatch` skill do that.
 - Editing tickets in the window (create, close, re-parent, change dependencies). Version 1 writes only
@@ -256,9 +256,8 @@ Screen states and their words:
     `ls --json` and `show` report the direct mark only. The drawer names an inherited source;
     board cards and Timeline rows show effective approval, not readiness.
 
-    The optional ticket field is `go: {"by":"owner","at":"2026-12-13T01:02:03Z"}`. Both keys
-    are required. No other fields or actors are valid. Closing clears the mark; `check` rejects
-    marks on closed tickets. Older strict readers reject marked files. Upgrade readers first.
+    The optional JSON field is `"go":{"by":"owner","at":"2026-12-13T01:02:03Z"}`. Both keys
+    are required. Closing clears the direct mark. Decision 33 supersedes ticket-file storage.
 
     The owner toggles the drawer control or runs `docket go ID [--clear] --owner`. Like answering a
     question, this is an assertion, not authentication. The window acts as the owner, including
@@ -268,8 +267,27 @@ Screen states and their words:
 32. (user, 2026-12-13, question docket-q-933f289756e42b40) The role is `owner`. Question
     answers and reopens, go marks and build limits use `--owner`. The former flag still works
     with a warning. The former `by` value denotes the same role and becomes `owner` on the
-    ticket's next write. Reads never migrate files. Optional top-level `owner_name` in the
+    owner's migration. Reads never migrate files. Optional top-level `owner_name` in the
     window config changes only the displayed name, never the flag or stored role.
+
+33. (owner, 2026-12-13, question docket-q-8c6ff43c6c158169) The record (tickets, questions,
+    notes) is files in Git. Live steering (Go marks and the repo build limit) is files in
+    `<git common dir>/docket/`. Derived data (indexes, caches) may use other storage later,
+    but must be rebuildable and is never the source of truth.
+
+    Worktrees share `go/<ticket-id>` (the JSON object above) and `build-limit` (a nonnegative
+    integer). The global limit stays in user config. Unlike tracked files or a records branch,
+    these files need no commit or sync, cannot block a fast-forward and survive ticket merges.
+    They have no Git history and do not travel to another clone. Plain files keep this small
+    store inspectable without a database dependency.
+
+    Publish by atomic rename, clear by deletion. Stage the whole batch before publishing;
+    roll back on failure. Undo checks timestamps. The open window watches the store and sends
+    one wake for newly ready approved IDs per batch. `capacity` applies both limits.
+    `check` reports malformed files and unknown IDs, and warns on stale closed-ticket marks.
+    The owner can clean those with `check --clean-go --owner`. Legacy fields remain readable;
+    `go --migrate --owner` copies them and lists files for PR cleanup. `migrated/<ticket-id>`
+    remembers the consumed timestamp so a clear survives reading an old branch.
 
 ## Acceptance checks
 
@@ -314,7 +332,7 @@ Screen states and their words:
 
 ## Ask-first boundaries
 
-- Any change to the ticket file format beyond the `stage` and `go` keys.
+- Any change to the ticket file format beyond `stage` and retiring legacy `go`.
 - Adding a dependency that brings a database, an async runtime in the core, or a network client.
 - Loosening any lint, or editing the lint configuration.
 - Cutting over a repo other than dotfiles, skills and docket, or removing foreman's ticket verbs anywhere.
