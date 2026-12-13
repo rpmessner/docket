@@ -1,6 +1,6 @@
 mod view;
 use docket_core::{
-    Repository, Status, TicketType,
+    Repository, Status,
     ages::{Age, days_ago},
 };
 
@@ -20,7 +20,6 @@ struct Row {
     since: Option<i32>,
     single: bool,
     title: String,
-    label: &'static str,
 }
 impl Timeline {
     pub(super) fn read(repo: &Repository) -> Result<Self, docket_core::ParseError> {
@@ -66,15 +65,6 @@ impl Timeline {
                 note: a.last_note.and_then(|d| days_ago(today, d)),
                 since: a.status_since.as_deref().and_then(|d| days_ago(today, d)),
                 single: a.commits == Some(1),
-                label: if a.ticket.ticket_type == TicketType::Epic {
-                    "Epic"
-                } else if a.ticket.status == Status::InProgress {
-                    "Building"
-                } else if a.ready {
-                    "Ready"
-                } else {
-                    "Blocked"
-                },
             })
             .collect();
         Self { days, rows, dates }
