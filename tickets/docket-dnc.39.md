@@ -2,7 +2,7 @@
 id: docket-dnc.39
 title: "A go mark on a stale in_progress ticket reaches nobody"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "A go-marked ticket with a stale in_progress claim is ready and wakes the coordinator when Herdr reports no terminal for it; checked in a scratch repo against store marks; gate passes."
 ---
 
 ## Problem
