@@ -1,6 +1,7 @@
 //! Shared ticket and question domain. No terminal or window dependencies.
 mod codec;
 mod repository;
+pub mod status;
 mod ticket;
 
 pub use codec::{ParseError, parse, print};

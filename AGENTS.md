@@ -6,6 +6,12 @@ Use the globally linked `foreman` skill (`~/.agents/skills/foreman/SKILL.md`).
 Documents: follow the `foreman` skill's Documents section before writing a document.
 <!-- END FOREMAN -->
 
+## State machines
+
+Use `docket_fsm::machine!` once per module (see `docket-core/src/status.rs`).
+Declare every state/event pair exactly once, including refusals. Apply `step`'s
+returned effects outside the machine. Use `TABLE` for tests and `mermaid()` for diagrams.
+
 ## Rust gate
 
 Run `scripts/gate.sh` from a checkout with mise Rust stable, Python 3.11+ and
