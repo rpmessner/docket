@@ -91,6 +91,10 @@ pub fn parse(text: &str) -> Result<Ticket, ParseError> {
         title: string(&fields, "title")?,
         ticket_type,
         status,
+        stage: fields
+            .contains_key("stage")
+            .then(|| string(&fields, "stage"))
+            .transpose()?,
         priority,
         parent: nullable_id(&fields, "parent")?,
         blocked_by: list(&fields, "blocked_by", true)?,
@@ -129,6 +133,7 @@ const KEYS: &[&str] = &[
     "closed",
     "close_reason",
     "kind",
+    "stage",
 ];
 
 fn frontmatter(text: &str) -> Result<(&str, &str), ParseError> {
@@ -286,6 +291,9 @@ pub fn print(ticket: &Ticket) -> Result<String, serde_json::Error> {
     }
     if let Some(Some(kind)) = &ticket.kind {
         append_field(&mut output, "kind", kind);
+    }
+    if let Some(stage) = &ticket.stage {
+        append_field(&mut output, "stage", &serde_json::to_string(stage)?);
     }
     output.push_str("---\n");
     if !ticket.body.trim().is_empty() {

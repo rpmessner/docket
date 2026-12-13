@@ -1,4 +1,5 @@
 mod output;
+mod write;
 
 use std::{
     env, fmt,
@@ -39,6 +40,7 @@ struct Arguments {
     status: Option<String>,
     ticket_type: Option<String>,
     json: bool,
+    write_args: Option<Vec<String>>,
 }
 
 fn arguments() -> Result<Arguments, io::Error> {
@@ -62,6 +64,7 @@ fn arguments() -> Result<Arguments, io::Error> {
         status: None,
         ticket_type: None,
         json: !io::stdout().is_terminal(),
+        write_args: None,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -73,6 +76,14 @@ fn arguments() -> Result<Arguments, io::Error> {
                 } else {
                     result.ticket_type = Some(value);
                 }
+            }
+            _ if result.verb.is_empty() && write::VERBS.contains(&arg.as_str()) => {
+                if result.status.is_some() || result.ticket_type.is_some() {
+                    return Err(usage("write options follow the verb"));
+                }
+                result.verb = arg;
+                result.write_args = Some(args.collect());
+                return Ok(result);
             }
             _ if result.verb.is_empty() => result.verb = arg,
             _ if !arg.starts_with('-') && result.id.is_none() => result.id = Some(arg),
@@ -106,6 +117,9 @@ fn run() -> Result<(), CliError> {
         return Ok(output::version()?);
     }
     let root = Repository::discover(&env::current_dir()?)?;
+    if let Some(tail) = args.write_args {
+        return write::run(&root, &args.verb, tail, args.json);
+    }
     let repository = Repository::load(&root)?;
     match args.verb.as_str() {
         "show" => {
