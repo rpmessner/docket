@@ -94,6 +94,8 @@ read, or whose view disagrees with its command line.
 10. (user) Commands keep foreman's verb names: `new`, `show`, `ls`, `ready`, `update`, `note`, `close`,
     `reopen`, `dep`, `tree`, `check`, `doc path`. Added: `graph`, `stage`, `question`, `ui`. Output is
     JSON when piped and readable text on a terminal; `--json` forces JSON.
+    (Builder decision) In a new Git checkout, `docket init [--prefix P]` creates `tickets/` and
+    `docket.toml` (default prefix `app`), reports both paths and refuses to overwrite either.
 11. (user) `docket graph --json [<epic>]` gives, per epic: nodes with state, layer, row, unlock count and
     documents; edges with their waypoints. Node states are `closed`, `building`, `ready`, `blocked`.
 12. (agent call) `building` means a live Herdr terminal carries the label `ticket=<id>`, which the

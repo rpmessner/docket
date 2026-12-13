@@ -94,12 +94,18 @@ pub(super) fn root() -> io::Result<()> {
     }
     writeln!(
         out,
-        "\nStart with docket ready, then docket show <id>.\nRun docket help <command> or docket <command> --help for examples.\nPipes get JSON except doc path (bare path). --json forces JSON.\nUse docket --version for the version. Agents: run docket --skill."
+        "\nNew Git repo? Run docket init --prefix app, then docket new 'First task'.\nFor existing tickets, run docket ready, then docket show <id>.\nRun docket help <command> or docket <command> --help for examples.\nPipes get JSON except doc path (bare path). --json forces JSON.\nUse docket --version for the version. Agents: run docket --skill."
     )
 }
 
 pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
     writeln!(out, "{}\n\n{}\n\n{}", c.purpose, usage(Some(c)), c.details)?;
+    if c.job == Job::Window {
+        writeln!(
+            out,
+            "\nAn open window may be the user's. The current repo does not select it.\nRun docket ui state first. Verify the PID and repo before capturing or\ndriving a window, and get permission if it isn't yours."
+        )?;
+    }
     for child in children(c.path) {
         entry(out, child)?;
     }

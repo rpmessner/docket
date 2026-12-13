@@ -17,6 +17,23 @@ pub(crate) fn path(path: &std::path::Path, use_json: bool) -> io::Result<()> {
     }
     writeln!(io::stdout().lock(), "{}", path.display())
 }
+pub(crate) fn initialized(prefix: &str, use_json: bool) -> io::Result<()> {
+    #[derive(Serialize)]
+    struct Setup<'a> {
+        created: [&'static str; 2],
+        prefix: &'a str,
+    }
+    if use_json {
+        return json(&Setup {
+            created: ["tickets/", "docket.toml"],
+            prefix,
+        });
+    }
+    writeln!(
+        io::stdout().lock(),
+        "Created tickets/ and docket.toml (prefix = \"{prefix}\")."
+    )
+}
 pub(crate) fn check(
     report: &docket_core::check::Report,
     use_json: bool,
