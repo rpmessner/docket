@@ -148,6 +148,7 @@ impl Render for Shell {
                 switcher = switcher.child(
                     t.button(("repo", index), model::name(&repo.root), index == self.repo)
                         .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.flush_wheel();
                             shell.repo = index;
                             shell.navigate(Event::Switch, cx);
                         })),
@@ -164,11 +165,7 @@ impl Render for Shell {
                 this.read(cx).slow("frame", start);
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
-                        let d = e.delta.pixel_delta(px(20.));
-                        this.read(cx).record(docket_wire::Detail::Scroll {
-                            delta: [d.x.into(), d.y.into()],
-                            position: [e.position.x.into(), e.position.y.into()],
-                        });
+                        this.update(cx, |shell, cx| shell.scroll_tick(e, cx));
                     }
                 });
             },
@@ -176,12 +173,13 @@ impl Render for Shell {
         .absolute();
         stack()
             .capture_any_mouse_up(cx.listener(|s, _, _, cx| {
-                s.hit = None;
+                s.flush_wheel();
+                s.handled_release = false;
                 let this = cx.entity();
                 cx.defer(move |cx| {
                     let shell = this.read(cx);
-                    if shell.hit.as_deref() != Some("drag") {
-                        shell.click(shell.hit.as_deref());
+                    if !shell.handled_release {
+                        shell.click(None);
                     }
                 });
             }))

@@ -2,6 +2,8 @@
 mod board;
 mod control;
 mod graph;
+#[cfg(test)]
+mod input_tests;
 mod journal;
 mod model;
 mod navigation;
@@ -10,6 +12,7 @@ mod shot;
 mod theme;
 mod view;
 mod watch;
+mod wheel;
 
 use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 use model::Model;
@@ -29,7 +32,8 @@ struct Shell {
     scroll: control::Scroll,
     size: gpui::Size<gpui::Pixels>,
     scale: f32,
-    hit: Option<String>,
+    handled_release: bool,
+    wheel: Option<wheel::Burst>,
     source: &'static str,
     started: Instant,
     repo: usize,
@@ -42,6 +46,7 @@ struct Shell {
 impl Shell {
     fn new(path: PathBuf, window: &mut gpui::Window, cx: &mut Context<Self>) -> Self {
         let started = Instant::now();
+        cx.on_release(|shell, _| shell.flush_wheel()).detach();
         cx.spawn(async move |this, cx| {
             loop {
                 let reload = Instant::now();
@@ -117,7 +122,8 @@ impl Shell {
             scroll: control::Scroll::default(),
             size: gpui::Size::default(),
             scale: 1.,
-            hit: None,
+            handled_release: false,
+            wheel: None,
             source: "window",
             started: Instant::now(),
             repo: 0,
@@ -129,6 +135,7 @@ impl Shell {
         }
     }
     fn install(&mut self, model: Model, cx: &mut Context<Self>) {
+        self.flush_wheel();
         let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
         let current = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root));
         self.model = Some(model);

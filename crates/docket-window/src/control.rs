@@ -31,6 +31,20 @@ impl Scroll {
 fn xy(p: Point<Pixels>) -> [f32; 2] {
     [p.x.into(), p.y.into()]
 }
+fn control(event: Event) -> Option<&'static str> {
+    Some(match event {
+        Event::Home => "Board",
+        Event::Close => "Close",
+        Event::ShowGraph => "Graph",
+        Event::ShowQuestions => "Questions",
+        Event::Next => "Next epic",
+        Event::Previous => "Previous epic",
+        Event::ZoomIn => "Zoom in",
+        Event::ZoomOut => "Zoom out",
+        Event::Reset => "Reset view",
+        Event::Pick | Event::Switch | Event::Toggle => return None,
+    })
+}
 impl Shell {
     fn repo(&self) -> Option<&docket_core::Repository> {
         self.model.as_ref()?.repos.get(self.repo)
@@ -99,12 +113,21 @@ impl Shell {
         target: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.hit = Some(format!("{event:?}"));
-        self.source = "click";
-        if self.transition(event, target).is_ok() {
+        if self.pointer_transition(event, target).is_ok() {
             cx.notify();
         }
+    }
+    pub(super) fn pointer_transition(
+        &mut self,
+        event: Event,
+        target: Option<String>,
+    ) -> Result<(), String> {
+        self.flush_wheel();
+        self.handled_release = true;
+        self.source = "click";
+        let result = self.transition(event, target);
         self.source = "window";
+        result
     }
     pub(super) fn prepare(&mut self) {
         if self.screen == State::Graph
@@ -120,6 +143,30 @@ impl Shell {
         &mut self,
         event: Event,
         target: Option<String>,
+    ) -> Result<(), String> {
+        let from = self.screen;
+        let target = if event == Event::Switch {
+            self.repo().map(|r| model::name(&r.root))
+        } else {
+            target
+        };
+        let hit = target.as_deref().or_else(|| control(event));
+        if self.source == "click" {
+            self.click(hit);
+        }
+        let result = self.apply_transition(event, target.as_deref());
+        self.log_transition(
+            from,
+            event,
+            target.or_else(|| control(event).map(str::to_owned)),
+            result.as_ref().err(),
+        );
+        result
+    }
+    pub(super) fn apply_transition(
+        &mut self,
+        event: Event,
+        target: Option<&str>,
     ) -> Result<(), String> {
         let from = self.screen;
         let result = navigation::step(from, event).map_err(|e| format!("{e:?}"));
@@ -139,15 +186,13 @@ impl Shell {
                 }
             }
             if matches!(event, Event::Pick | Event::ShowGraph) {
-                self.selected.clone_from(&target);
+                self.selected = target.map(str::to_owned);
             }
             self.prepare();
             if self.screen == State::Graph {
-                self.graph
-                    .apply(event, target.as_deref(), &mut self.selected);
+                self.graph.apply(event, target, &mut self.selected);
             }
         }
-        self.log_transition(from, event, target, result.as_ref().err());
         result.map(|_| ())
     }
     fn log_transition(
@@ -167,7 +212,12 @@ impl Shell {
         }));
         if error.is_none() && matches!(event, Event::ZoomIn | Event::ZoomOut) {
             let (_, percent, pan) = self.graph.state();
-            self.record(Detail::Zoom { percent, pan });
+            self.record(Detail::Zoom {
+                percent,
+                pan,
+                delta: None,
+                position: None,
+            });
         }
     }
     fn validate(&self, event: Event, target: Option<&str>) -> Result<(), String> {
@@ -253,6 +303,7 @@ impl Shell {
         let result = match request {
             Request::State => Ok((Reply::State(self.state()), Vec::new())),
             Request::Send(action) => {
+                self.flush_wheel();
                 self.source = "send";
                 let result = self.send(action);
                 self.source = "window";
@@ -358,7 +409,7 @@ mod tests {
                 }
             })
             .collect();
-        assert_eq!(clicks, [None, Some("Home".into())]);
+        assert_eq!(clicks, [None, Some("Board".into())]);
     }
     #[test]
     fn scripted_wire_session_can_only_select_rendered_tickets() {

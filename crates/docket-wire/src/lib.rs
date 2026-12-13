@@ -85,13 +85,35 @@ pub struct Record {
 pub enum Detail {
     Navigation(Transition),
     Gesture(Transition),
-    Click { hit: Option<String> },
-    Scroll { delta: [f32; 2], position: [f32; 2] },
-    Zoom { percent: i64, pan: [i64; 2] },
-    DragEnd { pan: [i64; 2] },
-    Resize { size: [f32; 2] },
-    Frame { ms: u64 },
-    Reload { ms: u64 },
+    Click {
+        hit: Option<String>,
+    },
+    Scroll {
+        delta: [f32; 2],
+        position: [f32; 2],
+    },
+    Zoom {
+        percent: i64,
+        pan: [i64; 2],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        delta: Option<[f32; 2]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        position: Option<[f32; 2]>,
+    },
+    DragEnd {
+        pan: [i64; 2],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        delta: Option<[i64; 2]>,
+    },
+    Resize {
+        size: [f32; 2],
+    },
+    Frame {
+        ms: u64,
+    },
+    Reload {
+        ms: u64,
+    },
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Transition {

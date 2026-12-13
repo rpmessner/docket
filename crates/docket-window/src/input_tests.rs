@@ -1,0 +1,284 @@
+//! Exercise the rendered hitboxes, not the logger or navigation helper.
+use crate::{Model, Shell, journal::Journal};
+use docket_wire::{Detail, Record, Request};
+use gpui::{
+    AppContext, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, WindowHandle, point, px, size,
+};
+use std::{fs, io::Write, time::Duration};
+
+struct Session {
+    app: HeadlessAppContext,
+    handle: WindowHandle<Shell>,
+    shell: Entity<Shell>,
+    _dir: tempfile::TempDir,
+}
+impl Session {
+    fn open() -> Self {
+        let dir = tempfile::tempdir().expect("state");
+        let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
+        let mut model = Model::default();
+        for name in ["alpha", "beta"] {
+            let repo = dir.path().join(name);
+            let tickets = repo.join("tickets");
+            fs::create_dir_all(&tickets).expect("tickets");
+            let template = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+            for (id, text) in [
+                ("test-1", template.replace("type: task", "type: epic")),
+                (
+                    "test-1.1",
+                    template
+                        .replace("test-1", "test-1.1")
+                        .replace("parent: null", "parent: test-1"),
+                ),
+            ] {
+                fs::File::create_new(tickets.join(format!("{id}.md")))
+                    .expect("fixture")
+                    .write_all(text.as_bytes())
+                    .expect("write");
+            }
+            model
+                .repos
+                .push(docket_core::Repository::load(&repo).expect("load"));
+        }
+        shell.model = Some(model);
+        let mut app = HeadlessAppContext::new(gpui_platform::current_platform(true).text_system());
+        let shell = app.new(|_| shell);
+        let handle = app
+            .open_window(size(px(1000.), px(720.)), |_, _| shell.clone())
+            .expect("window");
+        let mut test = Self {
+            app,
+            handle,
+            shell,
+            _dir: dir,
+        };
+        test.draw();
+        test
+    }
+    fn draw(&mut self) {
+        self.app
+            .update_window(self.handle.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+            })
+            .expect("draw");
+        self.app.run_until_parked();
+    }
+    fn dispatch(&mut self, event: PlatformInput) {
+        self.app
+            .update_window(self.handle.into(), |_, window, cx| {
+                window.dispatch_event(event, cx);
+            })
+            .expect("event");
+        self.app.run_until_parked();
+    }
+    fn press(&mut self, x: f32, y: f32) {
+        let position = point(px(x), px(y));
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            click_count: 1,
+            ..Default::default()
+        }));
+    }
+    fn release(&mut self, x: f32, y: f32) {
+        self.dispatch(PlatformInput::MouseUp(MouseUpEvent {
+            position: point(px(x), px(y)),
+            click_count: 1,
+            ..Default::default()
+        }));
+        self.draw();
+    }
+    fn click(&mut self, x: f32, y: f32) {
+        self.press(x, y);
+        self.release(x, y);
+    }
+    fn graph(&mut self) {
+        self.click(120., 698.);
+        self.draw();
+        assert_eq!(self.state().screen, "Graph");
+    }
+    fn state(&mut self) -> docket_wire::WindowState {
+        self.shell.update(&mut self.app, |s, _| s.state())
+    }
+    fn wheel(&mut self, x: f32) {
+        let position = point(px(x), px(350.));
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        self.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(12.))),
+            ..Default::default()
+        }));
+    }
+    fn wait(&mut self, ms: u64) {
+        self.app.advance_clock(Duration::from_millis(ms));
+        self.app.run_until_parked();
+    }
+    fn records(&mut self) -> Vec<Record> {
+        let (_, body) = self.shell.update(&mut self.app, |s, _| {
+            s.request(Request::Events {
+                since: 0,
+                cursor: None,
+            })
+        });
+        std::str::from_utf8(&body)
+            .expect("text")
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("event"))
+            .collect()
+    }
+}
+
+#[test]
+fn clicks_name_the_board_ticket_repo_and_controls() {
+    let mut test = Session::open();
+    test.click(320., 155.);
+    assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
+    test.click(800., 85.);
+    assert_eq!(test.state().screen, "Dashboard");
+    test.click(970., 25.);
+    test.graph();
+    test.click(500., 375.);
+    test.click(225., 698.);
+    test.click(40., 698.);
+    let records = test.records();
+    let mut clicks = records.iter().filter(|r| r.source == "click");
+    let mut state = "Dashboard";
+    for (event, next, hit) in [
+        ("Pick", "Reading", "test-1.1"),
+        ("Close", "Dashboard", "Close"),
+        ("Switch", "Dashboard", "beta"),
+        ("ShowGraph", "Graph", "Graph"),
+        ("Toggle", "Graph", "test-1.1"),
+        ("ShowQuestions", "Questions", "Questions"),
+        ("Home", "Dashboard", "Board"),
+    ] {
+        assert!(
+            matches!(&clicks.next().expect("click").detail,Detail::Click{hit:Some(h)} if h==hit),
+            "{records:?}"
+        );
+        let Detail::Navigation(t) = &clicks.next().expect("navigation").detail else {
+            panic!("missing navigation for {hit}: {records:?}")
+        };
+        assert_eq!(
+            (
+                t.state.as_str(),
+                t.event.as_str(),
+                t.next.as_str(),
+                t.target.as_deref()
+            ),
+            (state, event, next, Some(hit))
+        );
+        state = next;
+    }
+    assert!(clicks.next().is_none());
+}
+#[test]
+fn pan_is_one_press_and_one_end_with_the_final_pan() {
+    let mut test = Session::open();
+    test.graph();
+    test.press(200., 300.);
+    for x in [210., 220., 230.] {
+        test.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(x), px(315.)),
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        }));
+    }
+    test.release(230., 315.);
+    let records = test.records();
+    let pan = test.state().pan;
+    assert!(
+        records
+            .iter()
+            .any(|r| matches!(r.detail,Detail::DragEnd{pan:p,delta:Some([30,15])} if Some(p)==pan)),
+        "{records:?}"
+    );
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| matches!(r.detail, Detail::Gesture(_)))
+            .count(),
+        1,
+        "{records:?}"
+    );
+    assert!(
+        records
+            .iter()
+            .any(|r| matches!(&r.detail,Detail::Gesture(t) if t.event=="Press"))
+    );
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| matches!(r.detail, Detail::DragEnd { .. }))
+            .count(),
+        1
+    );
+}
+#[test]
+fn scroll_burst_sums_deltas_and_keeps_last_position() {
+    let mut test = Session::open();
+    test.wheel(210.);
+    test.wait(100);
+    test.wheel(230.);
+    test.wait(151);
+    let events = test.records();
+    let scrolls: Vec<_> = events
+        .iter()
+        .filter_map(|r| {
+            if let Detail::Scroll { delta, position } = r.detail {
+                Some((delta, position))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(scrolls, vec![([0., 24.], [230., 350.])]);
+}
+#[test]
+fn graph_wheel_logs_one_zoom_per_burst_and_no_tick_navigation() {
+    let mut test = Session::open();
+    test.graph();
+    for x in [200., 210., 220.] {
+        test.wheel(x);
+        test.wait(75);
+    }
+    test.wait(151);
+    let first = test.state();
+    test.wheel(240.);
+    test.wait(151);
+    let last = test.state();
+    assert_eq!((first.zoom, last.zoom), (Some(130), Some(140)));
+    let records = test.records();
+    let zooms: Vec<_> = records
+        .iter()
+        .filter_map(|r| {
+            if let Detail::Zoom { percent, pan, .. } = r.detail {
+                Some((Some(percent), Some(pan)))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        zooms,
+        [(first.zoom, first.pan), (last.zoom, last.pan)],
+        "{records:?}"
+    );
+    assert!(
+        !records
+            .iter()
+            .any(|r| matches!(&r.detail,Detail::Navigation(t) if t.event.starts_with("Zoom")))
+    );
+    assert!(
+        !records
+            .iter()
+            .any(|r| matches!(r.detail, Detail::Scroll { .. }))
+    );
+}
