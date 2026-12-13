@@ -121,12 +121,7 @@ impl Questions {
     /// Refuses a stale card, ambiguous pull request or failed publication.
     pub fn accept_pull(&self, card: &Question, url: &str) -> Result<Question, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
-            if !card.open_confirmation(url)
-                || card
-                    .evidence
-                    .iter()
-                    .any(|item| item != url && item.contains("/pull/"))
-            {
+            if !card.can_accept_pull(url) {
                 return Err(invalid(
                     &self.root,
                     "expected an open confirmation for one pull request",

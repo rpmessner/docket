@@ -217,9 +217,7 @@ impl Shell {
         } else if matches!(receipt, Some(Receipt::Saving)) {
             row = row.child(t.recorded("Saving approval…".into(), true));
         } else if let Some(q) = card
-            && q.evidence
-                .iter()
-                .any(|item| item != &p.url && item.contains("/pull/"))
+            && !q.can_accept_pull(&p.url)
         {
             let label = "Review in Questions";
             let id = q.header.id.clone();

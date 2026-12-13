@@ -87,6 +87,23 @@ mod tests {
     }
 
     #[test]
+    fn a_repo_named_pull_is_valid_but_one_confirmation_cannot_approve_two_urls() {
+        let (_dir, store) = fixture();
+        let url = "https://github.com/demo/pull/pull/7";
+        let ask = |other: &str| {
+            store.create(Draft {
+                ticket: None,
+                pull: Some(url.into()),
+                evidence: vec![other.into()],
+                ..draft()
+            })
+        };
+        assert!(ask("https://github.com/demo/pull/pull/8").is_err());
+        let q = ask(url).expect("valid pull");
+        assert_eq!(q.evidence, [url]);
+    }
+
+    #[test]
     fn invalid_drafts_leave_no_question() {
         let (_dir, store) = fixture();
         for bad in [

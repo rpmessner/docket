@@ -120,7 +120,7 @@ read, or whose view disagrees with its command line.
 
 16. (user) A question is a first-class record, one Markdown file per question in `questions/`, kept
     forever. Answered questions are history, not deleted. (agent call) Question files live in the main
-    checkout of the repo that holds the ticket, never in a build's worktree: every `question` command
+    checkout of the repo, never in a build's worktree: every `question` command
     resolves that path the way `doc path` does. They are tracked in git and committed by the coordinator
     with its ticket commits, like other text documents; the window only writes the file.
 17. (agent call) A question file holds: id, exactly one of `ticket` or `pull`, title, kind, options, the asker's
@@ -132,7 +132,8 @@ read, or whose view disagrees with its command line.
     one), `multi` (pick any), `text` (write an answer). Every kind also allows a written answer, "ask for
     more evidence" and "not now". A merge request is a `confirm` question whose evidence is the pull
     request. Only `confirm` may concern a `pull`, a canonical `https://github.com/OWNER/REPO/pull/NUMBER`
-    URL. Creation adds it to evidence. Files omit the unused field; JSON returns it as null.
+    URL. Creation adds it to evidence. A second pull request URL would authorize another merge
+    and is refused. Files omit the unused field; JSON returns it as null.
 19. (agent call) Commands: `docket question new` (requires `--ticket` or `--pull`, kind, title and ask; evidence and
     recommendation strongly expected and warned about when missing), `ls`, `show`, `answer`, `withdraw`,
     `evidence` (the asker adds evidence, returning a `needs evidence` question to `open`), `reopen`

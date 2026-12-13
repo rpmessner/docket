@@ -941,6 +941,51 @@ fn pull_card_opens_empty_description_approves_and_closes() {
     assert_eq!(s.state().screen, "Pulls");
 }
 #[test]
+fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    use docket_core::question::{Draft, Kind};
+    let mut s = Session::open();
+    let (store, _) = s.ask(None);
+    let url = "https://github.com/demo/alpha/pull/7";
+    let card = store
+        .create(Draft {
+            ticket: None,
+            pull: Some(url.into()),
+            kind: Kind::Confirm,
+            title: "Merge?".into(),
+            ask: "Merge this pull request?".into(),
+            recommendation: Some("yes".into()),
+            options: Vec::new(),
+            evidence: vec![format!("{url}/files")],
+            asked_by: None,
+        })
+        .expect("pull");
+    let id = card.header.id.clone();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.pulls.path = Some(s.dir.path().into());
+        shell
+            .model
+            .as_mut()
+            .expect("model")
+            .questions
+            .entry(s.dir.path().join("alpha"))
+            .or_default()
+            .push(card);
+        shell.request(Request::Send(docket_wire::Action::Questions));
+        shell.request(Request::Send(docket_wire::Action::Question(id.clone())));
+        cx.notify();
+    });
+    s.draw();
+    s.click(160., 138.);
+    assert_eq!(s.state().recorded_open.as_deref(), Some(url));
+    s.click(415., 698.);
+    s.draw();
+    s.click(930., 150.);
+    assert!(store.show(&id).expect("question").approves(url));
+    assert_eq!(store.list().expect("cards").len(), 2);
+}
+#[test]
 fn approve_pull_reuses_open_confirm() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();

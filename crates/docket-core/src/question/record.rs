@@ -139,7 +139,7 @@ fn transition(state: State, event: Event) -> io::Result<Step> {
 pub fn pull_identity(url: &str) -> Option<(&str, u64)> {
     let (repo, number) = url
         .strip_prefix("https://github.com/")?
-        .split_once("/pull/")?;
+        .rsplit_once("/pull/")?;
     let (owner, name) = repo.split_once('/')?;
     let segment = |s: &str, dots: bool| {
         !s.is_empty()
@@ -195,6 +195,19 @@ impl Question {
         self.header.kind == Kind::Confirm
             && matches!(self.header.status, State::Open | State::SetAside)
             && self.evidence.iter().any(|item| item == url)
+    }
+    /// Pull subjects are validated on read. Legacy ticket questions may name
+    /// multiple pulls, so keep their conservative review guard.
+    #[must_use]
+    pub fn can_accept_pull(&self, url: &str) -> bool {
+        self.open_confirmation(url)
+            && match &self.header.pull {
+                Some(subject) => subject == url,
+                None => !self
+                    .evidence
+                    .iter()
+                    .any(|item| item != url && item.contains("/pull/")),
+            }
     }
     pub(super) fn apply(&mut self, action: Action, role: Option<crate::Role>) -> io::Result<Step> {
         let next = transition(self.header.status, action.event(role))?;
