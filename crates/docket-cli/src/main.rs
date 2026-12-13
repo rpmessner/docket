@@ -2,6 +2,7 @@ mod check;
 mod doc;
 mod graph;
 mod output;
+mod write;
 
 use std::{
     env, fmt,
@@ -42,6 +43,7 @@ struct Arguments {
     status: Option<String>,
     ticket_type: Option<String>,
     json: bool,
+    write_args: Option<Vec<String>>,
     doc: Vec<String>,
 }
 
@@ -53,13 +55,7 @@ fn arguments() -> Result<Arguments, io::Error> {
                 .map_err(|_argument| usage("arguments must be valid UTF-8"))
         })
         .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .flat_map(|arg| match arg.split_once('=') {
-            Some((flag, value)) if ["--status", "--type"].contains(&flag) => {
-                vec![flag.to_owned(), value.to_owned()]
-            }
-            _ => vec![arg],
-        });
+        .into_iter();
     let mut result = Arguments {
         verb: String::new(),
         doc: Vec::new(),
@@ -67,11 +63,18 @@ fn arguments() -> Result<Arguments, io::Error> {
         status: None,
         ticket_type: None,
         json: false,
+        write_args: None,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" => result.json = true,
             _ if result.verb == "doc" => result.doc.push(arg),
+            value if value.starts_with("--status=") => {
+                result.status = value.strip_prefix("--status=").map(str::to_owned);
+            }
+            value if value.starts_with("--type=") => {
+                result.ticket_type = value.strip_prefix("--type=").map(str::to_owned);
+            }
             "--status" | "--type" => {
                 let value = args.next().ok_or_else(|| usage("filter needs a value"))?;
                 if arg == "--status" {
@@ -79,6 +82,15 @@ fn arguments() -> Result<Arguments, io::Error> {
                 } else {
                     result.ticket_type = Some(value);
                 }
+            }
+            _ if result.verb.is_empty() && write::VERBS.contains(&arg.as_str()) => {
+                if result.status.is_some() || result.ticket_type.is_some() {
+                    return Err(usage("write options follow the verb"));
+                }
+                result.verb = arg;
+                result.json = result.json || !io::stdout().is_terminal();
+                result.write_args = Some(args.collect());
+                return Ok(result);
             }
             _ if result.verb.is_empty() => result.verb = arg,
             _ if !arg.starts_with('-') && result.id.is_none() => result.id = Some(arg),
@@ -91,7 +103,7 @@ fn arguments() -> Result<Arguments, io::Error> {
         "check" | "ls" | "ready" | "--version" if result.id.is_none() => {}
         _ => {
             return Err(usage(
-                "expected show <id>, ls, ready, tree [id], graph [epic], check, doc path, or --version",
+                "expected show <id>, ls, ready, tree [id], graph [epic], check, doc path, new, update, note, close, reopen, dep, stage or --version",
             ));
         }
     }
@@ -126,6 +138,9 @@ fn dispatch(args: Arguments) -> Result<(), CliError> {
         return doc::run(&args.doc, args.json);
     }
     let root = Repository::discover(&env::current_dir()?)?;
+    if let Some(tail) = args.write_args {
+        return write::run(&root, &args.verb, &tail, args.json);
+    }
     let repository = Repository::load(&root)?;
     match args.verb.as_str() {
         "show" => {

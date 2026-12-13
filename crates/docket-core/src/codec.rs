@@ -60,15 +60,7 @@ pub fn parse(text: &str) -> Result<Ticket, ParseError> {
             ));
         }
     };
-    let ticket_type = match string(&fields, "type")?.as_str() {
-        "epic" => TicketType::Epic,
-        "feature" => TicketType::Feature,
-        "task" => TicketType::Task,
-        "bug" => TicketType::Bug,
-        "decision" => TicketType::Decision,
-        "chore" => TicketType::Chore,
-        _ => return Err(ParseError::new("type", "invalid ticket type")),
-    };
+    let ticket_type = string(&fields, "type")?.parse()?;
     let priority = required(&fields, "priority")?
         .as_i64()
         .filter(|value| (0..=4).contains(value))
@@ -115,6 +107,21 @@ pub fn parse(text: &str) -> Result<Ticket, ParseError> {
         body: body.trim_start_matches('\n').into(),
     };
     Ok(ticket)
+}
+
+impl std::str::FromStr for TicketType {
+    type Err = ParseError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "epic" => Ok(Self::Epic),
+            "feature" => Ok(Self::Feature),
+            "task" => Ok(Self::Task),
+            "bug" => Ok(Self::Bug),
+            "decision" => Ok(Self::Decision),
+            "chore" => Ok(Self::Chore),
+            _ => Err(ParseError::new("type", "invalid ticket type")),
+        }
+    }
 }
 
 const KEYS: &[&str] = &[

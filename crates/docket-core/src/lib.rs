@@ -6,6 +6,7 @@ pub mod doc;
 pub mod graph;
 mod layout;
 mod repository;
+pub mod status;
 mod ticket;
 
 pub use codec::{ParseError, parse, print};

@@ -1,3 +1,5 @@
+mod write;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
@@ -99,6 +101,13 @@ impl Repository {
     /// # Errors
     /// Reports non-regular files, invalid UTF-8/frontmatter, missing edges and cycles.
     pub fn load(root: &Path) -> Result<Self, RepositoryError> {
+        Self::load_snapshot(root, None)
+    }
+
+    fn load_snapshot(
+        root: &Path,
+        mut sources: Option<&mut BTreeMap<PathBuf, String>>,
+    ) -> Result<Self, RepositoryError> {
         let directory = root.join("tickets");
         let metadata = fs::symlink_metadata(&directory).map_err(|error| io(&directory, error))?;
         if !metadata.is_dir() {
@@ -134,6 +143,9 @@ impl Repository {
             })?;
             if path.file_stem().and_then(|name| name.to_str()) != Some(ticket.id.as_str()) {
                 return Err(invalid(&path, "id must match filename"));
+            }
+            if let Some(files) = &mut sources {
+                files.insert(path, text);
             }
             tickets.insert(ticket.id.clone(), ticket);
         }

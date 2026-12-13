@@ -2,14 +2,12 @@ use std::cmp::Ordering;
 
 use serde::Serialize;
 
-/// Persisted ticket states. The unused hold/parked state is not supported.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Status {
-    Open,
-    InProgress,
-    Closed,
-    Deferred,
+pub use crate::status::State as Status;
+
+impl Serialize for Status {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
 }
 
 impl Status {

@@ -63,6 +63,9 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
         ticket.ticket_type.as_str(),
         ticket.created
     )?;
+    if let Some(stage) = &ticket.stage {
+        writeln!(out, "Stage: {stage}")?;
+    }
     if let Some(parent) = &ticket.parent {
         writeln!(out, "Parent: {parent}")?;
     }
