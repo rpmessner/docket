@@ -8,17 +8,6 @@ use std::{
     sync::Arc,
 };
 
-/// # Errors
-/// Fails when no config directory is available.
-pub fn window_config() -> io::Result<PathBuf> {
-    Ok(env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| env::home_dir().map(|h| h.join(".config")))
-        .ok_or_else(|| io::Error::other("no user config directory"))?
-        .join("docket/config.toml"))
-}
-
 fn state_home() -> Option<PathBuf> {
     env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)

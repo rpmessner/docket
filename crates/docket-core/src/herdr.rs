@@ -40,11 +40,18 @@ struct Labels {
 /// Returns an error on missing, failed, malformed or slow `hc` replies.
 /// Pass `None` to `build` in that case to fall back to ticket status.
 pub fn live_tickets() -> io::Result<BTreeSet<String>> {
+    live_builds().map(|ids| ids.into_iter().collect())
+}
+
+/// One ticket label per live terminal, including repeated IDs.
+/// # Errors
+/// Returns an error rather than a partial count if any query fails.
+pub fn live_builds() -> io::Result<Vec<String>> {
     let deadline = Instant::now()
         .checked_add(Duration::from_millis(250))
         .ok_or_else(|| io::Error::other("invalid deadline"))?;
     let listing: Listing = query(&["ls", "--json"], deadline)?;
-    let mut ids = BTreeSet::new();
+    let mut ids = Vec::new();
     // `ls` omits labels. Query per live terminal, not per ticket; recheck
     // state because a build may have finished since listing.
     for entry in listing.terminals {
@@ -53,7 +60,7 @@ pub fn live_tickets() -> io::Result<BTreeSet<String>> {
             if matches!(terminal.state, State::Live)
                 && let Some(id) = terminal.labels.ticket
             {
-                ids.insert(id);
+                ids.push(id);
             }
         }
     }

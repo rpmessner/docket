@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 BINARY = sys.argv.pop(1)
@@ -37,6 +38,59 @@ class Commands(unittest.TestCase):
         result = self.run_cli(*args, cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def test_capacity_counts_terminals_and_applies_both_limits(self):
+        from unittest.mock import patch
+        for ident in ['test-1', 'test-2', 'test-3']:
+            self.put(ident, priority=1 if ident == 'test-3' else 2)
+            self.read('go', ident, '--ryan')
+        hc = self.root / 'hc'
+        hc.write_text('''#!/bin/sh
+case "$1:$2" in
+ls:*) echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"},{"address":"t3","state":"live"}]}' ;;
+get:t1|get:t2) echo '{"state":"live","labels":{"ticket":"test-1"}}' ;;
+get:t3) echo '{"state":"live","labels":{"ticket":"other-1"}}' ;;
+esac
+''')
+        hc.chmod(0o700)
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), PATH=f'{self.root}:/usr/bin'):
+            result = self.read('capacity')
+            self.assertIsNone(result['limit'])
+            self.assertIsNone(result['remaining'])
+            self.assertEqual(result['running'], 3)
+            self.assertCountEqual(result['ids'], ['test-1', 'test-1', 'other-1'])
+            self.assertEqual(result['next'], ['test-3', 'test-2'])
+            config = self.root / 'docket/config.toml'
+            config.parent.mkdir()
+            original = ('# Keep this\nrepos = ["~/demo"]\ncoordinator = "t1"\n'
+                        'notifications = false\n[coordinators]\n"~/demo" = "t66"\n')
+            config.write_text(original)
+            self.assertIn('Ryan', self.run_cli('build-limit', '4').stderr)
+            self.assertEqual(config.read_text(), original)
+            self.read('build-limit', '4', '--ryan')
+            result = self.read('capacity')
+            self.assertEqual((result['limit'], result['remaining'], result['next']), (4, 1, ['test-3']))
+            self.read('build-limit', '1', '--repo', '--ryan')
+            expected = tomllib.loads(original)
+            expected['builds'] = {'global': 4, 'repos': {'test': 1}}
+            self.assertEqual(tomllib.loads(config.read_text()), expected)
+            result = self.read('capacity')
+            self.assertEqual((result['repo_limit'], result['repo_running']), (1, 2))
+            self.assertEqual((result['remaining'], result['next']), (0, []))
+            self.read('build-limit', '--clear', '--repo', '--ryan')
+            self.read('build-limit', '0', '--ryan')
+            self.assertEqual(self.read('capacity')['remaining'], 0)
+            self.assertIn(original, config.read_text())
+            self.read('build-limit', '--clear', '--ryan')
+            cleared = tomllib.loads(config.read_text())
+            cleared.pop('builds', None)
+            self.assertEqual(cleared, tomllib.loads(original))
+            hc.unlink()
+            (self.root / 'git').symlink_to('/usr/bin/git')
+            os.environ['PATH'] = str(self.root)
+            result = self.read('capacity')
+            self.assertIsNone(result['running'])
+            self.assertEqual(result['next'], [])
 
     def test_ages_follow_commits_not_working_copy_or_import_dates(self):
         def commit(day):

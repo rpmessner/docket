@@ -10,6 +10,8 @@ use std::{
 struct Config {
     #[serde(default)]
     repos: Vec<PathBuf>,
+    #[serde(default)]
+    builds: docket_core::capacity::Limits,
     coordinator: Option<String>,
     #[serde(default)]
     coordinators: BTreeMap<PathBuf, String>,
@@ -69,6 +71,8 @@ impl QuestionFeed {
 #[derive(Default)]
 pub(super) struct Model {
     pub repos: Vec<docket_core::Repository>,
+    pub config_path: PathBuf,
+    pub limits: docket_core::capacity::Limits,
     pub coordinator: Option<String>,
     pub coordinators: BTreeMap<PathBuf, String>,
     pub notifications: Option<bool>,
@@ -143,6 +147,8 @@ impl Model {
             )),
             Ok(data) => {
                 model.coordinator = data.coordinator;
+                config.clone_into(&mut model.config_path);
+                model.limits = data.builds;
                 model.coordinators = data
                     .coordinators
                     .into_iter()

@@ -21,6 +21,12 @@ requests for merge or closure when they disappear. Startup sets a baseline,
 not a replay. Notices contain IDs only and can fail. With the window closed,
 CLI edits send nothing. Read `docket ready --go --json` at every wake.
 
+Before each go dispatch, coordinators run `docket capacity --json`. Start only
+an ID in `next`, label its terminal `ticket=<id>`, then recheck. This is a
+snapshot, not a reservation. Both global and repo limits apply. `remaining`
+null with known `running` means no limit configured. If `running` is null,
+Herdr is unavailable: wait and retry. Never change build limits as an agent.
+
     docket ready
     docket show app-1
     docket update app-1 --status in_progress
