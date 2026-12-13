@@ -256,7 +256,12 @@ impl Shell {
         let receipt = cards::receipt(&action);
         let change = Questions::open(&root)
             .and_then(|store| store.respond(q, action))
-            .map_err(|e| format!("Could not save response: {e}"))?;
+            .map_err(|e| {
+                format!(
+                    "Could not save response: {}. Try again.",
+                    crate::model::cause(&e)
+                )
+            })?;
         self.inbox.last_write = Some(Instant::now());
         self.inbox.notices.remove(id);
         let asker = change.question.header.asked_by.as_ref();

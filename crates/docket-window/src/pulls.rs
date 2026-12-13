@@ -47,7 +47,7 @@ struct Sources {
 #[derive(Clone)]
 enum Receipt {
     Saving,
-    Unsaved,
+    Unsaved(String),
     Local,
     Telling(String),
     Sent(String),
@@ -63,6 +63,12 @@ pub(super) struct Feed {
     pub(super) path: Option<OsString>,
 }
 impl Feed {
+    pub(super) fn failure(&self, url: &str) -> Option<String> {
+        let Receipt::Unsaved(reason) = self.receipts.get(url)? else {
+            return None;
+        };
+        Some(format!("Approval not saved. {reason}. Try again."))
+    }
     pub(super) fn snapshot(&self) -> Self {
         Self {
             requested: None,
@@ -72,7 +78,11 @@ impl Feed {
     pub(super) fn configure(&mut self, model: &Model) {
         // Keep the single-flight guard if a checkout disappears and returns mid-read.
         self.listings.retain(|root, cache| {
-            if model.repos.iter().any(|r| r.root == *root) {
+            if model
+                .repos
+                .iter()
+                .any(|r| r.root == *root && r.readable().is_some())
+            {
                 return true;
             }
             cache.rows = None;
@@ -130,7 +140,7 @@ impl Shell {
         self.pull(url).is_some()
     }
     pub(super) fn pull_count(&self, index: usize) -> Option<usize> {
-        let repo = self.model.as_ref()?.repos.get(index)?;
+        let repo = self.model.as_ref()?.repos.get(index)?.readable()?;
         let questions = self.repo_questions(index);
         Some(self.pulls.waiting(&repo.root, questions)?.count())
     }
@@ -169,7 +179,7 @@ impl Shell {
         let Some(model) = &self.model else { return };
         let now = cx.background_executor().now();
         for (index, repo) in model.repos.iter().enumerate() {
-            if trigger == Trigger::Switch && index != self.repo {
+            if repo.readable().is_none() || (trigger == Trigger::Switch && index != self.repo) {
                 continue;
             }
             let cache = self
@@ -218,11 +228,11 @@ impl Shell {
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
-                if !shell
-                    .model
-                    .as_ref()
-                    .is_some_and(|m| m.repos.iter().any(|r| r.root == root))
-                {
+                if !shell.model.as_ref().is_some_and(|m| {
+                    m.repos
+                        .iter()
+                        .any(|r| r.root == root && r.readable().is_some())
+                }) {
                     shell.pulls.listings.remove(&root);
                     return;
                 }
@@ -299,8 +309,11 @@ impl Shell {
                 cx.notify();
                 match saved {
                     Ok(question) => shell.published(&root, url, number, question, coordinator, cx),
-                    Err(_error) => {
-                        shell.pulls.receipts.insert(url, Receipt::Unsaved);
+                    Err(error) => {
+                        shell
+                            .pulls
+                            .receipts
+                            .insert(url, Receipt::Unsaved(crate::model::cause(&error)));
                     }
                 }
             }));

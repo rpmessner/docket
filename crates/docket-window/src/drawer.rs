@@ -86,7 +86,7 @@ impl Shell {
         if !self.screen.drawer() {
             return;
         }
-        let Some(repo) = self.model.as_ref().and_then(|m| m.repos.get(self.repo)) else {
+        let Some(repo) = self.repo() else {
             return;
         };
         let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id)) else {
@@ -121,13 +121,17 @@ impl Shell {
         let id = target
             .filter(|id| Some(*id) == self.ticket_id())
             .ok_or("Open that ticket first.")?;
-        let repo = self
+        let checkout = self
             .model
             .as_mut()
             .and_then(|model| model.repos.get_mut(self.repo))
             .ok_or("Repository unavailable.")?;
-        repo.edit_go(id, enabled, Some(docket_core::Role::Owner))
-            .map_err(|e| e.to_string())
+        let crate::model::Health::Readable(repo) = &mut checkout.health else {
+            return Err("Repository unavailable.".into());
+        };
+        Repository::discover(&repo.root)
+            .and_then(|_| repo.edit_go(id, enabled, Some(docket_core::Role::Owner)))
+            .map_err(|e| format!("Go not saved. {}. Try again.", crate::model::cause(&e)))
     }
 
     pub(super) fn go_marker(&self, id: &str, t: Theme) -> Option<Div> {

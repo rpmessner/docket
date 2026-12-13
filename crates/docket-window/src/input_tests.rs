@@ -403,6 +403,108 @@ fn desktop_alerts_ignore_pull_made_waiting_by_local_reopen() {
 }
 
 #[test]
+fn unreadable_pulls_only_link_a_resolved_remote() {
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    let config = s.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&config).expect("config"),
+        "repos = [{root:?}]"
+    )
+    .expect("write");
+    fs::rename(root.join("tickets"), root.join("away")).expect("missing tickets");
+    for known in [true, false] {
+        if !known {
+            fs::rename(root.join(".git/config"), root.join(".git/away")).expect("remove remote");
+        }
+        s.shell.update(&mut s.app, |shell, cx| {
+            let model = Model::read(&config);
+            let checkout = model.repos.first().expect("checkout");
+            assert!(
+                checkout
+                    .message()
+                    .expect("unreadable")
+                    .contains("tickets folder is missing")
+            );
+            let theme = model.theme;
+            shell.model = Some(model);
+            shell.screen = crate::State::Pulls;
+            assert_eq!(shell.outage_heading(theme, cx).is_some(), known);
+            shell.screen = crate::State::Questions;
+            assert!(shell.outage_heading(theme, cx).is_none());
+        });
+    }
+}
+
+#[test]
+fn unreadable_repo_alerts_once_and_recovers_on_reload() {
+    let mut s = Session::open();
+    s.ask(None);
+    let root = s.dir.path().join("alpha");
+    let config = s.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&config).expect("config"),
+        "repos = [{root:?}]"
+    )
+    .expect("write");
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::pulls::tests::stub(s.dir.path(), "echo '[]'");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.alerts = crate::alerts::Alerts::new(move |notice| {
+            tx.send(notice.clone()).expect("record");
+            Ok(())
+        });
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    let reload = |s: &mut Session, healthy| {
+        s.shell.update(&mut s.app, |shell, cx| {
+            assert!(shell.install(Model::read(&config), std::time::Instant::now(), cx));
+            assert_eq!(shell.state().repo.as_deref(), Some("alpha"));
+            assert_eq!(shell.repo().is_some(), healthy);
+        });
+        s.draw();
+    };
+    reload(&mut s, true);
+    assert_eq!(rx.try_recv().expect("startup summary").key, "startup");
+    let moved = s.dir.path().join("away");
+    fs::rename(&root, &moved).expect("move");
+    reload(&mut s, false);
+    s.shell.update(&mut s.app, |shell, _| {
+        let checkout = shell
+            .model
+            .as_mut()
+            .expect("loaded")
+            .repos
+            .first_mut()
+            .expect("alpha");
+        if let crate::model::Health::Unreadable { since, .. } = &mut checkout.health {
+            *since = "yesterday".into();
+        }
+    });
+    reload(&mut s, false);
+    s.shell.update(&mut s.app, |shell, _| {
+        let checkout = shell
+            .model
+            .as_ref()
+            .expect("loaded")
+            .repos
+            .first()
+            .expect("alpha");
+        assert!(
+            checkout
+                .message()
+                .expect("outage")
+                .contains("since yesterday")
+        );
+    });
+    let notice = rx.try_recv().expect("outage");
+    assert!(notice.body.contains("configured folder is missing"));
+    fs::rename(&moved, &root).expect("restore");
+    reload(&mut s, true);
+    assert_eq!(rx.try_iter().count(), 0);
+}
+
+#[test]
 fn desktop_alerts_suppress_only_while_viewing_that_repo_or_disabled() {
     use crate::pulls::tests::stub;
     let mut s = Session::open();
@@ -549,6 +651,48 @@ fn pulls_switch_refreshes_only_destination_and_refresh_keeps_last_good() {
     stub(s.dir.path(), "exit 1");
     s.click(950., 85.);
     assert_eq!(s.state().pulls[&beta], [7]);
+}
+
+#[test]
+fn approval_failure_names_the_checkout_problem_and_can_retry() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::sized(1158., 689.);
+    let (store, _) = s.ask(None);
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(390., 667.);
+    s.draw();
+    let config = s.dir.path().join("alpha/.git/config");
+    let original = fs::read_to_string(&config).expect("git config");
+    writeln!(
+        fs::File::create(&config).expect("config"),
+        "{original}\n[core]\n bare = true"
+    )
+    .expect("bare fixture");
+    s.click(1090., 149.);
+    s.draw();
+    let failure = s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.failure("https://github.com/demo/alpha/pull/7")
+    });
+    assert_eq!(
+        failure.as_deref(),
+        Some("Approval not saved. Not a usable Git checkout: Git reports it as bare. Try again.")
+    );
+    assert_eq!(store.list().expect("no approval").len(), 1);
+    fs::File::create(&config)
+        .expect("config")
+        .write_all(original.as_bytes())
+        .expect("restore");
+    s.click(1090., 149.);
+    assert!(
+        store
+            .list()
+            .expect("retry")
+            .iter()
+            .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
+    );
 }
 
 #[test]
@@ -879,7 +1023,7 @@ fn pull_reuses_confirmation_even_on_closed_ticket() {
             .expect("model")
             .repos
             .first_mut()
-            .expect("repo") = docket_core::Repository::load(&root).expect("reload");
+            .expect("repo") = docket_core::Repository::load(&root).expect("reload").into();
         shell.pulls.path = Some(s.dir.path().into());
     });
     s.click(415., 698.);
@@ -1061,6 +1205,30 @@ fn approve_pull_reuses_open_confirm() {
             .any(|r| matches!(r.detail, Detail::Approved { number: 7 }))
     );
 }
+#[test]
+fn go_failure_explains_a_busy_checkout_and_can_retry() {
+    let mut s = Session::open();
+    s.ask(None);
+    let lock = s.dir.path().join("alpha/.git/.foreman-write-lock");
+    fs::create_dir(&lock).expect("busy");
+    s.click(320., 155.);
+    s.draw();
+    s.click(860., 85.);
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(
+            shell.evidence.error.as_deref(),
+            Some("Go not saved. Another write has locked this repo. Try again.")
+        );
+    });
+    fs::remove_dir(lock).expect("unlock");
+    s.draw();
+    s.click(860., 85.);
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(shell.evidence.error.is_none());
+        assert_eq!(shell.repo().expect("alpha").ready_go(None, None).len(), 1);
+    });
+}
+
 #[test]
 fn drawer_go_click_updates_queue_and_logs_both_directions() {
     let mut session = Session::open();
@@ -1313,7 +1481,12 @@ fn a_stale_card_cannot_replace_a_newer_decision() {
     session.click(64., 305.);
     assert!(session.state().question_exits.is_empty());
     session.shell.update(&mut session.app, |s, _| {
-        assert!(s.inbox.card_error(&id).is_some());
+        assert!(
+            s.inbox
+                .card_error(&id)
+                .expect("reason")
+                .contains("question changed; read it again")
+        );
     });
     assert_eq!(store.show(&id).expect("newer").history.len(), 2);
 }
@@ -1517,7 +1690,18 @@ fn builds_button_opens_limit_controls() {
     assert!(session.records().iter().any(
         |record| matches!(&record.detail, Detail::Click { hit: Some(label) } if label == "Builds")
     ));
+    fs::create_dir(&path).expect("invalid config");
     session.click(795., 650.);
+    session.shell.update(&mut session.app, |shell, _| {
+        let (prefix, reason) = shell.limit_error.as_ref().expect("failed limit");
+        assert_eq!(prefix.as_deref(), Some("test"));
+        assert!(reason.contains("config path is a folder"));
+    });
+    fs::remove_dir(&path).expect("restore");
+    session.click(795., 650.);
+    session.shell.update(&mut session.app, |shell, _| {
+        assert!(shell.limit_error.is_none());
+    });
     let limits = docket_core::capacity::Limits::read(&path).expect("config");
     assert_eq!(limits.repos.get("test"), Some(&1));
     assert_eq!(limits.global, None);

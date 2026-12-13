@@ -1302,6 +1302,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "jiff",
  "pulldown-cmark",
  "serde",
  "serde_json",

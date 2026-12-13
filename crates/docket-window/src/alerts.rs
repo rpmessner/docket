@@ -13,10 +13,13 @@ use std::{
 
 docket_fsm::machine! {
     states { First, Loading, Live }
-    events { Question, Pull, Pending, Settled, Suppressed }
+    events { Question, Pull, Pending, Settled, Suppressed, Unreadable }
     effects { Count, Send, Summarize }
     refusals {}
     transitions {
+        First + Unreadable => First;
+        Loading + Unreadable => Loading / [Send];
+        Live + Unreadable => Live / [Send];
         First + Question => First / [Count];
         Loading + Question => Loading / [Send];
         Live + Question => Live / [Send];
@@ -143,12 +146,46 @@ impl Alerts {
 }
 
 impl Shell {
+    pub(super) fn update_health(&mut self, model: &mut crate::Model, cx: &Context<Self>) {
+        use crate::model::Health;
+        for (index, repo) in model.repos.iter_mut().enumerate() {
+            let key = format!("unreadable:{}", repo.root.display());
+            let Health::Unreadable { since, reason } = &mut repo.health else {
+                self.alerts.seen.remove(&key);
+                continue;
+            };
+            let previous = self
+                .model
+                .as_ref()
+                .and_then(|old| old.repos.iter().find(|r| r.root == repo.root));
+            match previous.map(|r| &r.health) {
+                Some(Health::Unreadable { since: start, .. }) => since.clone_from(start),
+                Some(Health::Readable(_))
+                    if model.notifications != Some(false)
+                        && !(self.active && index == self.repo) =>
+                {
+                    self.alerts.observe(
+                        Event::Unreadable,
+                        key,
+                        &repo.root,
+                        || format!("Repo unreadable. {reason}. Run docket check for details."),
+                        cx,
+                    );
+                }
+                _ => (),
+            }
+        }
+    }
+
     pub(super) fn check_alerts(&mut self, cx: &Context<Self>) {
         let Some(model) = &self.model else { return };
         let mut settled = true;
         let mut questions = BTreeSet::new();
         let mut pulls = BTreeSet::new();
         for (index, repo) in model.repos.iter().enumerate() {
+            if repo.readable().is_none() {
+                continue;
+            }
             let event = |screen, item| {
                 if model.notifications == Some(false)
                     || (self.active && index == self.repo && self.screen == screen)

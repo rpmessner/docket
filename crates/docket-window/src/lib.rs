@@ -63,6 +63,7 @@ struct Shell {
     live: Option<BTreeSet<String>>,
     builds: Option<Vec<String>>,
     limits: builds::State,
+    limit_error: Option<(Option<String>, String)>,
     poll: Option<gpui::Task<()>>,
 }
 impl Shell {
@@ -188,10 +189,11 @@ impl Shell {
             live: None,
             builds: None,
             limits: builds::State::Closed,
+            limit_error: None,
             poll: None,
         }
     }
-    fn install(&mut self, model: Model, started: Instant, cx: &mut Context<Self>) -> bool {
+    fn install(&mut self, mut model: Model, started: Instant, cx: &mut Context<Self>) -> bool {
         // A read already in flight at publication can still contain the open
         // question. Retry before installing, even if the receipt has expired.
         if self.inbox.last_write.is_some_and(|write| write > started) {
@@ -200,6 +202,7 @@ impl Shell {
         self.flush_wheel();
         let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
         let current = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root));
+        self.update_health(&mut model, cx);
         self.wake_ready(&model, cx);
         self.pulls.configure(&model);
         self.model = Some(model);
