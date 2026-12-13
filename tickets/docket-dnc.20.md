@@ -2,7 +2,7 @@
 id: docket-dnc.20
 title: "Interaction log: agents can see and drive the window"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.8"]
