@@ -197,5 +197,6 @@ impl Render for Shell {
             .child(body)
             .child(self.footer(t, cx))
             .child(monitor)
+            .children(self.modal(t, window, cx))
     }
 }

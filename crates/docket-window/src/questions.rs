@@ -3,7 +3,9 @@ use docket_core::question::{Action, Asker, Kind, Question, Questions, State as S
 use docket_wire::Response;
 use gpui::{AppContext, Context, Entity};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 mod cards;
+mod feedback;
 
 #[derive(Clone)]
 struct Notice {
@@ -19,15 +21,34 @@ pub(super) struct Inbox {
     marked: BTreeMap<String, BTreeSet<usize>>,
     notices: BTreeMap<String, Notice>,
     pending: Option<String>,
-    error: Option<String>,
-    pub(super) preview: Option<(usize, String, String)>,
+    pub(super) error: Option<(String, String)>,
+    heights: BTreeMap<String, gpui::Pixels>,
+    exits: BTreeMap<String, feedback::Exit>,
+    start: Option<(String, Duration)>,
+    highlight: Option<Instant>,
+    pub(super) last_write: Option<Instant>,
+    snapshot: bool,
 }
 impl Inbox {
-    pub(super) fn snapshot(&self) -> Self {
+    pub(super) fn exiting(&self, id: &str) -> bool {
+        self.exits.contains_key(id)
+    }
+    pub(super) fn card_error(&self, id: &str) -> Option<&str> {
+        self.error
+            .as_ref()
+            .filter(|(key, _)| key == id)
+            .map(|(_, error)| error.as_str())
+    }
+    pub(super) fn restore_exits(&mut self, snapshot: &mut Self) {
+        self.exits = std::mem::take(&mut snapshot.exits);
+    }
+    pub(super) fn snapshot(&mut self) -> Self {
         Self {
+            exits: std::mem::take(&mut self.exits),
+            highlight: self.highlight,
+            snapshot: true,
             marked: self.marked.clone(),
             notices: self.notices.clone(),
-            preview: self.preview.clone(),
             error: self.error.clone(),
             ..Self::default()
         }
@@ -86,46 +107,25 @@ impl Shell {
             .map(|q| q.header.id.clone())
             .collect();
         self.inbox.editors.retain(|id, _| ids.contains(id));
+        self.inbox.heights.retain(|id, _| ids.contains(id));
         for id in ids {
+            self.inbox.heights.entry(id.clone()).or_default();
             self.inbox
                 .editors
                 .entry(id)
                 .or_insert_with(|| cx.new(|cx| Editor::new(t, cx)));
         }
     }
-    pub(super) fn refresh_evidence(&mut self) {
-        if self.screen == State::Evidence
-            && let Some((n, _, _)) = self.inbox.preview
-            && let Some(id) = self.selected.clone()
-        {
-            self.inbox.preview = self.preview(&id, n);
-        }
-    }
-    fn preview(&self, id: &str, n: usize) -> Option<(usize, String, String)> {
-        let item = self.question(id)?.evidence.get(n)?;
-        let repo = self.repo()?;
-        let root = self.model.as_ref()?.roots.get(&repo.root)?;
-        let text = if let Some(ticket) = repo.get(item) {
-            format!(
-                "# {}\n\n{} · P{}\n\n{}",
-                ticket.title,
-                ticket.status.as_str(),
-                ticket.priority,
-                ticket.body
-            )
-        } else if item.starts_with("http://") || item.starts_with("https://") {
-            format!("External link · [Open in your browser]({item})")
-        } else {
-            crate::drawer::read_path(root, item).unwrap_or_else(|_e| {
-                format!("Could not read {item}. Check that the file exists and is readable text.")
-            })
-        };
-        Some((n, item.clone(), text))
+    fn inspect(&mut self, id: &str, n: usize) -> Result<(), String> {
+        let q = self.question(id).ok_or("unknown question")?;
+        let target = q.evidence.get(n).ok_or("unknown evidence entry")?.clone();
+        let siblings = crate::prose::question_links(q, self.evidence_root());
+        self.open_target(&target, Some(id), &siblings)
     }
     pub(super) fn question_action(&mut self, id: &str, cmd: Command) -> Result<(), String> {
         let event = cmd.event();
         let from = self.screen;
-        let result = (|| {
+        let result: Result<(), String> = (|| {
             let step = navigation::step(from, event).map_err(|e| format!("{e:?}"))?;
             if from == State::Evidence
                 && self.size.width < gpui::px(860.)
@@ -139,7 +139,7 @@ impl Shell {
             match cmd {
                 Command::Focus => (),
                 Command::Inspect(n) if step.effects.contains(&Effect::Preview) => {
-                    self.inbox.preview = Some(self.preview(id, n).ok_or("unknown evidence entry")?);
+                    self.inspect(id, n)?;
                 }
                 Command::Reply(response) if step.effects.contains(&Effect::Respond) => {
                     self.respond(id, response)?;
@@ -151,6 +151,9 @@ impl Shell {
             Ok(())
         })();
         if let Err(reason) = result {
+            if !self.inbox.exits.contains_key(id) {
+                self.inbox.error = Some((id.to_owned(), reason.clone()));
+            }
             self.log_transition(
                 from,
                 event,
@@ -160,6 +163,9 @@ impl Shell {
             return Err(reason);
         }
         self.inbox.error = None;
+        if event == Event::Inspect {
+            return Ok(());
+        }
         self.transition(event, Some(id.to_owned()))
     }
     fn respond(&mut self, id: &str, r: Response) -> Result<(), String> {
@@ -210,9 +216,16 @@ impl Shell {
             Response::Reopen => Action::Reopen,
         };
         let root = self.repo().ok_or("no repo")?.root.clone();
+        // A receipt belongs to one recorded action, not to the question forever.
+        // Let the store validate a different action against the latest revision.
+        if self.inbox.exiting(id) && q.history.last().is_some_and(|entry| entry.action == action) {
+            return Err("Response already recorded. Wait for the card to move.".into());
+        }
+        let receipt = cards::receipt(&action);
         let change = Questions::open(&root)
             .and_then(|store| store.respond(q, action))
             .map_err(|e| format!("Could not save response: {e}"))?;
+        self.inbox.last_write = Some(Instant::now());
         self.inbox.notices.remove(id);
         if let (Some(asker), Some(message)) =
             (change.question.header.asked_by.clone(), change.notification)
@@ -235,7 +248,8 @@ impl Shell {
             .and_then(|m| m.questions.get_mut(&root))
             .and_then(|qs| qs.iter_mut().find(|q| q.header.id == id))
         {
-            *card = change.question;
+            let original = std::mem::replace(card, change.question);
+            self.inbox.recorded(original, receipt);
         }
         self.inbox.editors.remove(id);
         self.inbox.marked.remove(id);
@@ -249,6 +263,7 @@ impl Shell {
         cx: &mut Context<Self>,
         send: impl FnOnce(&Asker, &str, Status, &str) -> Result<(), String> + Send + 'static,
     ) {
+        self.schedule_feedback(cx);
         let Some(id) = self.inbox.pending.take() else {
             return;
         };
@@ -295,10 +310,9 @@ impl Shell {
         self.flush_wheel();
         self.handled_release = true;
         self.source = "click";
-        if let Err(reason) = self.question_action(id, cmd) {
-            self.inbox.error = Some(reason);
-        }
+        drop(self.question_action(id, cmd));
         self.source = "window";
+        self.evidence.launch(cx);
         self.deliver(cx);
         cx.notify();
     }

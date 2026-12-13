@@ -18,6 +18,9 @@ pub enum Action {
     Timeline,
     Question(String),
     Evidence(String, usize),
+    ViewerNext,
+    ViewerPrevious,
+    ViewerClose,
     Answer(String, Response),
     Repo(String),
     Select(String),
@@ -62,7 +65,7 @@ pub enum Request {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
-    State(WindowState),
+    State(Box<WindowState>),
     Shot(u64),
     Events(Cursor),
     Error(String),
@@ -72,8 +75,14 @@ pub enum Reply {
 pub struct WindowState {
     pub pid: u32,
     pub screen: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub viewer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded_open: Option<String>,
     pub repo: Option<String>,
     pub selection: Option<String>,
+    #[serde(default)]
+    pub question_exits: std::collections::BTreeMap<String, String>,
     pub epic: Option<String>,
     pub zoom: Option<i64>,
     pub pan: Option<[i64; 2]>,

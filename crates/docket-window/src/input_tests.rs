@@ -128,6 +128,13 @@ impl Session {
         &mut self,
         asker: Option<docket_core::question::Asker>,
     ) -> (docket_core::question::Questions, String) {
+        self.ask_with_evidence(asker, "test-1.1")
+    }
+    fn ask_with_evidence(
+        &mut self,
+        asker: Option<docket_core::question::Asker>,
+        evidence: &str,
+    ) -> (docket_core::question::Questions, String) {
         use docket_core::question::{Draft, Kind, Questions};
         let repo = self.dir.path().join("alpha");
         assert!(
@@ -138,7 +145,7 @@ impl Session {
                 .expect("git")
                 .success()
         );
-        fs::File::create_new(repo.join("docket.toml"))
+        fs::File::create(repo.join("docket.toml"))
             .expect("config")
             .write_all(b"prefix='test'\n")
             .expect("write");
@@ -151,7 +158,7 @@ impl Session {
                 ask: "Publish?".into(),
                 recommendation: Some("Yes".into()),
                 options: Vec::new(),
-                evidence: vec!["test-1.1".into()],
+                evidence: vec![evidence.into()],
                 asked_by: asker,
             })
             .expect("create");
@@ -159,7 +166,7 @@ impl Session {
         self.shell.update(&mut self.app, |shell, cx| {
             let model = shell.model.as_mut().expect("model");
             model.roots.insert(repo.clone(), repo.clone());
-            model.questions.insert(repo, vec![question]);
+            model.questions.entry(repo).or_default().push(question);
             cx.notify();
         });
         self.draw();
@@ -178,6 +185,131 @@ impl Session {
             .map(|l| serde_json::from_str(l).expect("event"))
             .collect()
     }
+}
+
+#[test]
+fn evidence_opens_in_place_without_replacing_the_question() {
+    use docket_wire::Action;
+    let mut session = Session::open();
+    let (_, id) = session.ask(None);
+    let root = session.dir.path().join("alpha");
+    fs::File::create_new(root.join("index.html")).expect("html");
+    session.shell.update(&mut session.app, |s, _| {
+        let q = s
+            .model
+            .as_mut()
+            .expect("model")
+            .questions
+            .get_mut(&root)
+            .expect("questions")
+            .first_mut()
+            .expect("question");
+        q.evidence = vec!["index.html".into(), "a.png".into(), "b.png".into()];
+        s.request(Request::Send(Action::Questions));
+        s.request(Request::Send(Action::Evidence(id.clone(), 0)));
+    });
+    assert_eq!(session.state().screen, "Questions");
+    assert_eq!(
+        session.state().recorded_open.as_deref(),
+        root.join("index.html").to_str()
+    );
+    for file in ["a.png", "b.png"] {
+        image::RgbaImage::new(16, 12)
+            .save(root.join(file))
+            .expect("image");
+    }
+    let send = |session: &mut Session, action| {
+        session.shell.update(&mut session.app, |s, cx| {
+            let reply = s.request(Request::Send(action)).0;
+            cx.notify();
+            reply
+        })
+    };
+    send(&mut session, Action::Evidence(id.clone(), 1));
+    session.draw();
+    assert_eq!(session.state().viewer.as_deref(), Some("a.png"));
+    session.click(120., 20.);
+    assert_eq!(session.state().viewer.as_deref(), Some("b.png"));
+    send(&mut session, Action::ViewerPrevious);
+    assert_eq!(session.state().viewer.as_deref(), Some("a.png"));
+    send(&mut session, Action::ViewerNext);
+    assert_eq!(session.state().viewer.as_deref(), Some("b.png"));
+    session.draw();
+    session.click(850., 20.);
+    assert_eq!(
+        session.state().recorded_open.as_deref(),
+        root.join("b.png").to_str()
+    );
+    session.wheel(500.);
+    session.draw();
+    session.click(40., 350.);
+    assert!(session.state().viewer.is_some(), "zoom fills the letterbox");
+    session.dispatch(PlatformInput::KeyDown(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            key: "escape".into(),
+            key_char: None,
+            modifiers: gpui::Modifiers::default(),
+        },
+        is_held: false,
+        prefer_character_input: false,
+    }));
+    assert!(session.state().viewer.is_none());
+    send(&mut session, Action::Evidence(id.clone(), 2));
+    session.draw();
+    session.click(40., 350.);
+    assert!(session.state().viewer.is_none(), "outside the fitted image");
+    send(&mut session, Action::Evidence(id, 2));
+    send(&mut session, Action::ViewerClose);
+    assert!(session.state().viewer.is_none());
+}
+
+#[test]
+fn ask_path_and_relative_markdown_link_open_html() {
+    use docket_wire::Action;
+    let mut session = Session::open();
+    let (_, id) = session.ask(None);
+    let root = session.dir.path().join("alpha");
+    let docs = root.join("builds/test-1.1");
+    let html = docs.join("index.html");
+    fs::File::create_new(&html).expect("html");
+    fs::File::create_new(docs.join("links.md"))
+        .expect("doc")
+        .write_all(b"[Browser](index.html)")
+        .expect("write");
+    session.shell.update(&mut session.app, |s, cx| {
+        let q = s
+            .model
+            .as_mut()
+            .expect("model")
+            .questions
+            .get_mut(&root)
+            .expect("questions")
+            .first_mut()
+            .expect("question");
+        q.ask = "See builds/test-1.1/index.html (open it).".into();
+        q.evidence = vec!["builds/test-1.1/links.md".into()];
+        s.request(Request::Send(Action::Questions));
+        cx.notify();
+    });
+    session.draw();
+    session.click(100., 198.);
+    assert_eq!(
+        session.state().recorded_open.as_deref(),
+        html.to_str(),
+        "ask"
+    );
+    session.shell.update(&mut session.app, |s, cx| {
+        s.evidence.recorded = None;
+        s.request(Request::Send(Action::Evidence(id, 0)));
+        cx.notify();
+    });
+    session.draw();
+    session.click(662., 151.);
+    assert_eq!(
+        session.state().recorded_open.as_deref(),
+        html.to_str(),
+        "drawer"
+    );
 }
 
 #[test]
@@ -226,6 +358,100 @@ fn confirm_card_publishes_from_a_real_pointer_click() {
         session.records()
     );
     assert_eq!(card.history.len(), 1);
+    assert_eq!(session.state().question_exits.get(&id).unwrap(), "Receipt");
+    session.wait(1200);
+    assert_eq!(session.state().question_exits.get(&id).unwrap(), "Leaving");
+    session.draw();
+    session.wait(100);
+    session.draw();
+    session.shell.update(&mut session.app, |s, _| {
+        assert!((0.4..0.6).contains(&s.inbox.remaining(&id).expect("mid-collapse")));
+    });
+    session.wait(100);
+    assert!(session.state().question_exits.is_empty());
+    assert_eq!(
+        session
+            .records()
+            .iter()
+            .filter(|r| matches!(&r.detail, Detail::Navigation(t) if t.event == "Accept"))
+            .count(),
+        1
+    );
+}
+#[test]
+fn watcher_refresh_does_not_reorder_or_duplicate_overlapping_receipts() {
+    use docket_wire::{Action, Reply, Response};
+    let mut session = Session::open();
+    let (_, first) = session.ask(None);
+    let config = session.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&config).expect("config"),
+        "repos = ['{}/alpha']",
+        session.dir.path().display()
+    )
+    .expect("fixture");
+    let (_, second) = session.ask(None);
+    let started = std::time::Instant::now();
+    let stale = Model::read(&config);
+    session.click(225., 698.);
+    let send = |session: &mut Session, id: &str, response| {
+        session.shell.update(&mut session.app, |s, cx| {
+            let (reply, _) = s.request(Request::Send(Action::Answer(id.to_owned(), response)));
+            assert!(matches!(reply, Reply::State(_)));
+            s.deliver(cx);
+        });
+        session.app.run_until_parked();
+    };
+    send(&mut session, &first, Response::RequestEvidence);
+    session.wait(100);
+    send(&mut session, &second, Response::SetAside);
+    session.shell.update(&mut session.app, |s, cx| {
+        assert!(!s.install(stale, started, cx));
+    });
+    let refresh = |session: &mut Session, expected_count| {
+        session.shell.update(&mut session.app, |s, cx| {
+            let now = std::time::Instant::now();
+            assert!(s.install(Model::read(&config), now, cx));
+            let (cards, count) = s.waiting_cards();
+            assert_eq!(count, expected_count);
+            assert_eq!(
+                cards.iter().map(|q| &q.header.id).collect::<Vec<_>>(),
+                [&first, &second]
+            );
+        });
+        session.draw();
+    };
+    refresh(&mut session, 2);
+    session.wait(1100);
+    refresh(&mut session, 1);
+    let phases = session.state().question_exits;
+    assert_eq!(phases.get(&first).expect("first"), "Leaving");
+    assert_eq!(phases.get(&second).expect("second"), "Receipt");
+    session.wait(100);
+    refresh(&mut session, 1);
+    session.wait(100);
+    assert!(!session.state().question_exits.contains_key(&first));
+    session.wait(100);
+    assert!(session.state().question_exits.is_empty());
+    session.shell.update(&mut session.app, |s, _| {
+        let (cards, count) = s.waiting_cards();
+        assert_eq!(count, 1);
+        assert_eq!(cards.first().expect("deferred").header.id, second);
+    });
+}
+#[test]
+fn reduced_motion_keeps_the_receipt_but_skips_leaving() {
+    let mut session = Session::open();
+    let (_, id) = session.ask(None);
+    session
+        .shell
+        .update(&mut session.app, |_, cx| cx.set_reduce_motion(true));
+    session.click(225., 698.);
+    session.click(64., 305.);
+    session.wait(1199);
+    assert_eq!(session.state().question_exits.get(&id).unwrap(), "Receipt");
+    session.wait(1);
+    assert!(session.state().question_exits.is_empty());
 }
 #[test]
 fn a_stale_card_cannot_replace_a_newer_decision() {
@@ -236,6 +462,12 @@ fn a_stale_card_cannot_replace_a_newer_decision() {
     store.change(&id, Action::Accept, true).expect("accept");
     store.change(&id, Action::Reopen, true).expect("reopen");
     assert!(store.respond(&card, Action::Accept).is_err());
+    session.click(225., 698.);
+    session.click(64., 305.);
+    assert!(session.state().question_exits.is_empty());
+    session.shell.update(&mut session.app, |s, _| {
+        assert!(s.inbox.card_error(&id).is_some());
+    });
     assert_eq!(store.show(&id).expect("newer").history.len(), 2);
 }
 #[test]
@@ -282,6 +514,101 @@ fn answers_are_published_before_delivery_and_never_logged() {
     assert!(!format!("{records:?}").contains(secret));
     assert!(records.iter().any(|r| matches!(&r.detail, Detail::NoticeFailed { question, reason } if question == &id && reason == "hc timed out")));
     assert!(records.iter().any(|r|matches!(&r.detail,Detail::Navigation(t) if t.event=="Write" && t.target.as_ref()==Some(&id))));
+}
+#[test]
+fn hidden_document_command_cannot_open_an_external_file() {
+    use docket_wire::{Action, Reply};
+    let mut session = Session::open();
+    fs::File::create_new(session.dir.path().join("alpha/builds/test-1.1/index.html"))
+        .expect("mock");
+    session.click(320., 155.);
+    session.shell.update(&mut session.app, |s, _| {
+        let doc = |name: &str| Request::Send(Action::Document(name.into()));
+        assert!(matches!(s.request(doc("brief.md")).0, Reply::State(_)));
+        assert!(matches!(s.request(doc("index.html")).0, Reply::Error(_)));
+        assert!(s.state().recorded_open.is_none());
+    });
+}
+#[test]
+fn reopen_during_receipt_restarts_the_timer_and_allows_the_same_answer_again() {
+    use docket_wire::{Action, Reply, Response};
+    let mut session = Session::open();
+    let (store, id) = session.ask(None);
+    session.click(225., 698.);
+    let send = |session: &mut Session, response| {
+        session.shell.update(&mut session.app, |s, cx| {
+            let reply = s
+                .request(Request::Send(Action::Answer(id.clone(), response)))
+                .0;
+            s.deliver(cx);
+            reply
+        })
+    };
+    for response in [Response::Accept, Response::Reopen, Response::Accept] {
+        assert!(matches!(
+            send(&mut session, response.clone()),
+            Reply::State(_)
+        ));
+        assert!(matches!(send(&mut session, response), Reply::Error(_)));
+        session.app.run_until_parked();
+        session.wait(750);
+        assert_eq!(
+            session.state().question_exits.get(&id).map(String::as_str),
+            Some("Receipt")
+        );
+    }
+    session.wait(450);
+    assert_eq!(
+        session.state().question_exits.get(&id).map(String::as_str),
+        Some("Leaving")
+    );
+    assert!(matches!(
+        send(&mut session, Response::Accept),
+        Reply::Error(_)
+    ));
+    assert!(matches!(
+        send(&mut session, Response::Reopen),
+        Reply::State(_)
+    ));
+    session.app.run_until_parked();
+    session.wait(200);
+    assert_eq!(
+        session.state().question_exits.get(&id).map(String::as_str),
+        Some("Receipt")
+    );
+    assert_eq!(store.show(&id).expect("saved").history.len(), 4);
+}
+#[test]
+fn receipt_ignores_image_clicks_and_refuses_evidence_send() {
+    use docket_wire::{Action, Reply, Response};
+    let mut session = Session::open();
+    let (_, id) = session.ask_with_evidence(None, "chart.png");
+    image::RgbaImage::new(16, 12)
+        .save(session.dir.path().join("alpha/chart.png"))
+        .expect("image");
+    session.click(225., 698.);
+    session.draw();
+    let click_image = |s: &mut Session| s.click(72., 276.);
+    click_image(&mut session);
+    assert_eq!(session.state().viewer.as_deref(), Some("chart.png"));
+    session.shell.update(&mut session.app, |s, cx| {
+        s.request(Request::Send(Action::ViewerClose));
+        s.request(Request::Send(Action::Answer(id.clone(), Response::Accept)));
+        s.deliver(cx);
+    });
+    session.draw();
+    assert_eq!(
+        session.state().question_exits.get(&id).map(String::as_str),
+        Some("Receipt")
+    );
+    click_image(&mut session);
+    assert!(session.state().viewer.is_none());
+    session.shell.update(&mut session.app, |s, _| {
+        assert!(matches!(
+            s.request(Request::Send(Action::Evidence(id, 0))).0,
+            Reply::Error(_)
+        ));
+    });
 }
 #[test]
 fn pending_reopen_notice_does_not_block_a_new_answer() {

@@ -55,6 +55,7 @@ pub(super) fn listen(window: &Window, cx: &Context<Shell>) -> io::Result<()> {
                     let result = this.update(app, |shell, cx| {
                         let reply = shell.request(request);
                         if send {
+                            shell.evidence.launch(cx);
                             shell.deliver(cx);
                             cx.notify();
                         }
@@ -63,7 +64,8 @@ pub(super) fn listen(window: &Window, cx: &Context<Shell>) -> io::Result<()> {
                     if send && matches!(result.0, Reply::State(_)) {
                         window.draw(app).clear(app);
                         window.refresh();
-                        return this.update(app, |s, _| (Reply::State(s.state()), Vec::new()));
+                        return this
+                            .update(app, |s, _| (Reply::State(Box::new(s.state())), Vec::new()));
                     }
                     Ok(result)
                 }) else {

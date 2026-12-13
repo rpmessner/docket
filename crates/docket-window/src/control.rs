@@ -71,12 +71,19 @@ impl Shell {
         WindowState {
             pid: std::process::id(),
             screen: format!("{:?}", self.screen),
+            viewer: self
+                .viewer
+                .as_ref()
+                .and_then(|v| v.path())
+                .map(str::to_owned),
+            recorded_open: self.evidence.recorded.clone(),
             repo: self.repo().map(|r| model::name(&r.root)),
             selection: if graph {
                 selection.map(str::to_owned)
             } else {
                 self.selected.clone()
             },
+            question_exits: self.inbox.phases(),
             epic: self.epic(),
             zoom: graph.then_some(zoom),
             pan: graph.then_some(pan),
@@ -218,7 +225,6 @@ impl Shell {
                     Effect::ReadDocument => self.document = target.map(str::to_owned),
                     Effect::Return => {
                         self.document = None;
-                        self.inbox.preview = None;
                     }
                     Effect::Preview => self.selected = target.map(str::to_owned),
                     Effect::Respond => (),
@@ -230,8 +236,11 @@ impl Shell {
             if event == Event::Switch {
                 self.inbox = crate::questions::Inbox::default();
             }
-            if next.effects.contains(&Effect::Clear) {
-                self.inbox.preview = None;
+            if !next.effects.is_empty() && !next.effects.contains(&Effect::Respond) {
+                self.evidence.clear();
+            }
+            if event == Event::Switch {
+                self.viewer = None;
             }
             self.prepare();
             if self.screen.graph() {
@@ -344,8 +353,13 @@ impl Shell {
         Ok(())
     }
     fn send(&mut self, action: Action) -> Result<(), String> {
+        use crate::viewer::Event as Image;
         self.prepare();
         let (event, target) = match action {
+            Action::ViewerNext => return self.viewer_event(Image::Next, None),
+            Action::ViewerPrevious => return self.viewer_event(Image::Previous, None),
+            Action::ViewerClose => return self.viewer_event(Image::Close, None),
+            _ if self.viewer.is_some() => return Err("Close the image viewer first.".into()),
             Action::Board => (Event::Home, None),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
@@ -401,17 +415,25 @@ impl Shell {
             self.log_transition(self.screen, event, None, Some(&reason));
             return Err(reason);
         }
+        if event == Event::OpenDocument
+            && navigation::step(self.screen, event).is_ok()
+            && let Some(name) = target.as_deref()
+        {
+            let result = self.open_listed(name);
+            self.evidence.error = result.as_ref().err().cloned();
+            return result;
+        }
         self.transition(event, target)
     }
     pub(super) fn request(&mut self, request: Request) -> (Reply, Vec<u8>) {
         let result = match request {
-            Request::State => Ok((Reply::State(self.state()), Vec::new())),
+            Request::State => Ok((Reply::State(Box::new(self.state())), Vec::new())),
             Request::Send(action) => {
                 self.flush_wheel();
                 self.source = "send";
                 let result = self.send(action);
                 self.source = "window";
-                result.map(|()| (Reply::State(self.state()), Vec::new()))
+                result.map(|()| (Reply::State(Box::new(self.state())), Vec::new()))
             }
             Request::Events { since, cursor } => self
                 .journal

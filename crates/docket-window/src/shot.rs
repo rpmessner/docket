@@ -16,6 +16,8 @@ impl Shell {
             document: self.document.clone(),
             drawer: std::mem::take(&mut self.drawer),
             inbox: self.inbox.snapshot(),
+            viewer: self.viewer.clone(),
+            evidence: self.evidence.clone(),
             screen: self.screen,
             live: self.live.clone(),
             scroll: self.scroll.copy(),
@@ -40,6 +42,7 @@ impl Shell {
             app.capture_screenshot(handle).map_err(|e| e.to_string())
         })();
         root.update(&mut app, |snapshot, _| {
+            self.inbox.restore_exits(&mut snapshot.inbox);
             self.model = snapshot.model.take();
             self.drawer = std::mem::take(&mut snapshot.drawer);
             self.graph = std::mem::take(&mut snapshot.graph);
