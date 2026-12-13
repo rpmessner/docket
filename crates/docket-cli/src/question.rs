@@ -60,6 +60,9 @@ fn summary(out: &mut impl Write, q: &Question) -> io::Result<()> {
         h.status.as_str(),
         h.title,
         h.ticket
+            .as_ref()
+            .or(h.pull.as_ref())
+            .ok_or_else(|| usage("missing question subject"))?
     )
 }
 fn response(action: &Action) -> String {
@@ -77,9 +80,18 @@ fn response(action: &Action) -> String {
 fn display(q: &Question, json: bool) -> Result<(), CliError> {
     render(q, json).map_err(CliError::Stdout)
 }
+// Files omit the unused subject. CLI readers always get both keys.
+fn json_question(q: &Question) -> io::Result<serde_json::Value> {
+    let mut value = serde_json::to_value(q)?;
+    if let Some(fields) = value.as_object_mut() {
+        fields.entry("ticket").or_insert(serde_json::Value::Null);
+        fields.entry("pull").or_insert(serde_json::Value::Null);
+    }
+    Ok(value)
+}
 fn render(q: &Question, json: bool) -> io::Result<()> {
     if json {
-        return output::json(q);
+        return output::json(&json_question(q)?);
     }
     let mut out = io::stdout().lock();
     summary(&mut out, q)?;

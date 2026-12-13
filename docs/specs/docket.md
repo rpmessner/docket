@@ -123,7 +123,7 @@ read, or whose view disagrees with its command line.
     checkout of the repo that holds the ticket, never in a build's worktree: every `question` command
     resolves that path the way `doc path` does. They are tracked in git and committed by the coordinator
     with its ticket commits, like other text documents; the window only writes the file.
-17. (agent call) A question file holds: id, the ticket it is about, title, kind, options, the asker's
+17. (agent call) A question file holds: id, exactly one of `ticket` or `pull`, title, kind, options, the asker's
     recommendation, who asked (the Herdr terminal's name and address as `hc` reports them), status, created and
     answered times, the answer, and in its body the ask in full, an evidence list, and an appended history
     of every answer and reopening. Evidence entries are a document path in the repo, a ticket id, or a URL.
@@ -131,8 +131,9 @@ read, or whose view disagrees with its command line.
 18. (user) Card kinds, each a shape in the window: `confirm` (accept the recommendation), `choice` (pick
     one), `multi` (pick any), `text` (write an answer). Every kind also allows a written answer, "ask for
     more evidence" and "not now". A merge request is a `confirm` question whose evidence is the pull
-    request.
-19. (agent call) Commands: `docket question new` (requires ticket, kind, title and ask; evidence and
+    request. Only `confirm` may concern a `pull`, a canonical `https://github.com/OWNER/REPO/pull/NUMBER`
+    URL. Creation adds it to evidence. Files omit the unused field; JSON returns it as null.
+19. (agent call) Commands: `docket question new` (requires `--ticket` or `--pull`, kind, title and ask; evidence and
     recommendation strongly expected and warned about when missing), `ls`, `show`, `answer`, `withdraw`,
     `evidence` (the asker adds evidence, returning a `needs evidence` question to `open`), `reopen`
     (Ryan's "change answer"), and `wait <id> [--timeout]`. `wait` returns when the question is
@@ -142,8 +143,8 @@ read, or whose view disagrees with its command line.
     session's terminal through Herdr. The file is the record; the message only wakes the asker. If the
     send fails, the answer is still recorded, the card says it was not delivered, and `wait` still returns.
 21. (agent call) A recorded approval of a merge question is what allows a merge. The global hook blocks
-    `gh pr merge` unless `docket question show` reports an accepted `confirm` question naming that pull
-    request. This lands with the cutover, not before.
+    `gh pr merge` unless `docket question ls --json` reports an accepted `confirm` question with that
+    exact pull request URL in evidence.
 
 Question states:
 
@@ -193,7 +194,8 @@ Rules, in Ryan's terms:
     or missing Herdr never blocks or undoes the answer. The interim tickets view inside Herdr is retired at cutover.
 22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
     checkout. GitHub stays the source of truth. Approve records only an accepted confirm question
-    with the pull request URL as evidence. It never reviews or merges on GitHub.
+    about the pull request in one click, reusing an open or accepted confirmation for its URL.
+    An inferred ticket is a hint, never required or created. Approve never reviews or merges on GitHub.
     For approval and answer notices the window looks up the checkout path in `[coordinators]`
     (for example `"~/dev/form-engine" = "t66"`), then falls back to `coordinator = "t1"` at
     the top level. Both paths and `repos` expand `~`. Without a coordinator, answers go to the

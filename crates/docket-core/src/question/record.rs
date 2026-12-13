@@ -11,7 +11,8 @@ pub struct Asker {
 
 #[derive(Debug)]
 pub struct Draft {
-    pub ticket: String,
+    pub ticket: Option<String>,
+    pub pull: Option<String>,
     pub title: String,
     pub kind: Kind,
     pub options: Vec<String>,
@@ -43,7 +44,10 @@ enum Status {
 #[serde(deny_unknown_fields)]
 pub struct Header {
     pub id: String,
-    pub ticket: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull: Option<String>,
     pub title: String,
     pub kind: Kind,
     pub options: Vec<String>,
@@ -130,13 +134,37 @@ fn transition(state: State, event: Event) -> io::Result<Step> {
         }
     })
 }
+/// Return the repository and number only for canonical GitHub pull URLs.
+#[must_use]
+pub fn pull_identity(url: &str) -> Option<(&str, u64)> {
+    let (repo, number) = url
+        .strip_prefix("https://github.com/")?
+        .split_once("/pull/")?;
+    let (owner, name) = repo.split_once('/')?;
+    let segment = |s: &str, dots: bool| {
+        !s.is_empty()
+            && !matches!(s, "." | "..")
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || (dots && c == '.'))
+    };
+    let n = number.parse::<u64>().ok()?;
+    (segment(owner, false) && segment(name, true) && n > 0 && number == n.to_string())
+        .then_some((repo, n))
+}
+
 impl Question {
-    pub(super) fn create(id: String, d: Draft) -> io::Result<Self> {
+    pub(super) fn create(id: String, mut d: Draft) -> io::Result<Self> {
+        if let Some(url) = &d.pull
+            && !d.evidence.contains(url)
+        {
+            d.evidence.push(url.clone());
+        }
         let initial = transition(State::Absent, Event::Create)?;
         Ok(Self {
             header: Header {
                 id,
                 ticket: d.ticket,
+                pull: d.pull,
                 title: d.title,
                 kind: d.kind,
                 options: d.options,
@@ -193,8 +221,26 @@ impl Question {
     // Replay on read: never expose stale approval metadata after a reopening.
     fn validate(&self) -> io::Result<()> {
         let h = &self.header;
-        if !crate::valid_id(&h.ticket)
-            || h.title.trim().is_empty()
+        match (&h.ticket, &h.pull) {
+            (Some(id), None) if crate::valid_id(id) => (),
+            (None, Some(url))
+                if h.kind == Kind::Confirm
+                    && pull_identity(url).is_some()
+                    && self.evidence.contains(url)
+                    && !self
+                        .evidence
+                        .iter()
+                        .any(|s| s != url && pull_identity(s).is_some()) =>
+            {
+                ()
+            }
+            _ => {
+                return Err(Error::other(
+                    "expected a ticket or a confirm question for one GitHub pull request",
+                ));
+            }
+        }
+        if h.title.trim().is_empty()
             || self.ask.trim().is_empty()
             || h.created.parse::<jiff::Timestamp>().is_err()
             || h.options.iter().any(|s| s.trim().is_empty())

@@ -5,7 +5,11 @@ pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<(), 
     }
     let questions = store.list()?;
     if json {
-        return output::json(&questions).map_err(CliError::Stdout);
+        let rows = questions
+            .iter()
+            .map(super::json_question)
+            .collect::<io::Result<Vec<_>>>()?;
+        return output::json(&rows).map_err(CliError::Stdout);
     }
     let mut out = io::stdout().lock();
     for q in &questions {
