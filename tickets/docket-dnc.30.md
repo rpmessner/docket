@@ -2,7 +2,7 @@
 id: docket-dnc.30
 title: "Keep the coordinator fed: go marks, wake-ups and a pull request view"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "All nine tickets closed: go marks, Pull requests screen with assent and a description card, wake-ups, build limit, desktop notifications, platform seam. Used end to end on 2026-12-13 (approve in the window, coordinator merges, wake-up arrives). README updated for readers: screens, approval queue, config."
 ---
 
 ## Why
