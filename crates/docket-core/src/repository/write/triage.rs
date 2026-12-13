@@ -80,7 +80,8 @@ impl TriageReceipt {
 impl Repository {
     /// The calling owner interface asserts authority, as for Go.
     /// # Errors
-    /// Refuses closed tickets, unsafe closures and failed writes.
+    /// Refuses closed tickets, closing a parent with open children or a ticket
+    /// with a live build, and failed writes.
     pub fn triage(
         root: &Path,
         id: &str,

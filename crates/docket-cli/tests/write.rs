@@ -79,6 +79,28 @@ mod tests {
     }
 
     #[test]
+    fn triage_list_keeps_deferred_last_even_after_an_owner_note() {
+        #[derive(serde::Deserialize)]
+        struct Entry {
+            id: String,
+        }
+        let repo = Repo::new();
+        fs::File::create_new(repo.0.path().join("tickets/test-2.md"))
+            .expect("second ticket")
+            .write_all(ORIGINAL.replace("test-1", "test-2").as_bytes())
+            .expect("seed");
+        repo.ok(&["triage", "test-1", "still-wanted", "--owner"]);
+        let first = || {
+            let json = repo.ok(&["triage", "--list"]);
+            let rows: Vec<Entry> = serde_json::from_str(&json).expect("array");
+            rows.into_iter().next().expect("first entry").id
+        };
+        assert_eq!(first(), "test-1");
+        repo.ok(&["triage", "test-1", "defer", "--owner"]);
+        assert_eq!(first(), "test-2");
+    }
+
+    #[test]
     fn triage_is_owner_only_and_updates_the_idle_list() {
         let repo = Repo::new();
         for action in ["still-wanted", "defer", "close-stale"] {

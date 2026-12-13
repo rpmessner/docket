@@ -33,11 +33,15 @@ pub enum IdleBasis {
     Created,
 }
 
-/// Shared Timeline and owner queue. Include uncommitted notes immediately.
+/// Shared Timeline and owner queue. An owner reaffirmation resets idleness
+/// even before the commit, without guessing idle days for other untracked files.
 pub fn triage_order(today: &str, ages: &mut Vec<Age<'_>>) {
     ages.retain(|a| a.ticket.status != Status::Closed);
     for age in &mut *ages {
-        if let Some(days) = age.last_note.and_then(|date| days_ago(today, date))
+        if let Some(days) = notes(&age.ticket.body)
+            .filter(|(_, text)| *text == "owner: still wanted")
+            .last()
+            .and_then(|(date, _)| days_ago(today, date))
             && age.effective_idle_days.is_none_or(|idle| days < idle)
         {
             age.effective_idle_days = Some(days);
@@ -67,16 +71,20 @@ fn effective_idle(
 }
 
 fn last_note(body: &str) -> Option<&str> {
-    let mut lines = body.lines();
-    lines.find(|line| line.trim_end() == "## Notes")?;
-    lines
+    notes(body).last().map(|(date, _)| date)
+}
+
+fn notes(body: &str) -> impl Iterator<Item = (&str, &str)> {
+    body.lines()
+        .skip_while(|line| line.trim_end() != "## Notes")
+        .skip(1)
         .take_while(|line| !line.starts_with("## ") && !line.starts_with("# "))
         .filter_map(|line| {
             let (date, rest) = line.strip_prefix("- ")?.split_once(' ')?;
             let (author, _) = rest.split_once(':')?;
-            (!author.trim().is_empty() && codec::date(date.into(), "note").is_ok()).then_some(date)
+            (!author.trim().is_empty() && codec::date(date.into(), "note").is_ok())
+                .then_some((date, rest))
         })
-        .last()
 }
 
 #[derive(Debug)]
