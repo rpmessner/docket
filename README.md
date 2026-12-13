@@ -33,8 +33,9 @@ then from the ticket to the previous decision view. Clicking a Decisions tab goe
 there. If you started in **Focus tickets**, closing the ticket restores full width. In a
 narrow window the ticket fills the column until you close it.
 
-Changing repos pins the open ticket or decision above the new repo’s list. Click a pinned
-ticket to return to its repo, or **Dismiss** to remove the pin.
+Changing repos closes the ticket or document. When you return, each repo remembers its
+ticket view, decision tab, open decision and scroll position. Unsent answers stay with
+their questions until you close the window.
 
 - **Board** and **Graph**: tickets by status and by dependency. On the Graph a ticket being worked
   has a slow ring, with a dot travelling along each edge to what it unblocks. Nothing moves when

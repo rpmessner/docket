@@ -93,8 +93,6 @@ pub struct WindowState {
     pub close_to: Option<String>,
     #[serde(default)]
     pub question: Option<String>,
-    #[serde(default)]
-    pub decision_repo: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

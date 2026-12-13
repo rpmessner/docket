@@ -30,7 +30,7 @@ struct Notice {
 }
 #[derive(Default)]
 pub(super) struct Inbox {
-    editors: BTreeMap<String, Entity<Editor>>,
+    pub(super) editors: BTreeMap<String, Entity<Editor>>,
     marked: BTreeMap<String, BTreeSet<usize>>,
     notices: BTreeMap<String, Notice>,
     pending: Option<String>,
@@ -39,7 +39,6 @@ pub(super) struct Inbox {
     exits: BTreeMap<String, feedback::Exit>,
     start: Option<(String, Duration)>,
     highlight: Option<Instant>,
-    pub(super) last_write: Option<Instant>,
     snapshot: bool,
 }
 impl Inbox {
@@ -265,7 +264,7 @@ impl Shell {
                     crate::model::cause(&e)
                 )
             })?;
-        self.inbox.last_write = Some(Instant::now());
+        self.last_write = Some(Instant::now());
         self.inbox.notices.remove(id);
         let asker = change.question.header.asked_by.as_ref();
         let recipient = match self.model.as_ref().and_then(|m| m.coordinator(&root)) {
@@ -317,7 +316,10 @@ impl Shell {
             return;
         };
         let revision = job.revision;
-        let repo = self.repo().map(|r| crate::model::name(&r.root));
+        let Some(root) = self.checkout_root().map(std::path::Path::to_owned) else {
+            return;
+        };
+        let repo = Some(crate::model::name(&root));
         cx.spawn(async move |this, cx| {
             let (id, delivered) = cx
                 .background_spawn(async move {
@@ -344,11 +346,11 @@ impl Shell {
                         },
                     );
                 }
-                if let Some(notice) = shell
-                    .inbox
-                    .notices
-                    .get_mut(&id)
-                    .filter(|n| n.revision == revision)
+                if let Some((inbox, _)) = shell.question_view(&root)
+                    && let Some(notice) = inbox
+                        .notices
+                        .get_mut(&id)
+                        .filter(|n| n.revision == revision)
                 {
                     notice.result = Some(delivered);
                     cx.notify();

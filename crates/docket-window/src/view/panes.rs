@@ -1,4 +1,4 @@
-use super::{Event, Shell, State, Theme, model, row, stack};
+use super::{Event, Shell, State, Theme, row, stack};
 use crate::desk::{Event as Pane, State as Layout};
 use gpui::{Div, Window, div, prelude::*, rgb};
 
@@ -128,106 +128,6 @@ impl Shell {
             );
         }
         tabs
-    }
-    pub(crate) fn reading_label(&self, origin: &str) -> String {
-        let name = self
-            .model
-            .as_ref()
-            .and_then(|m| m.repos.get(self.repo))
-            .map_or_else(String::new, |r| model::name(&r.root));
-        format!("Reading {origin} · List now shows {name}")
-    }
-    fn pin(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        use crate::desk::Snapshot;
-        let reading = self.desk.pinned.as_ref()?;
-        let title = div().text_color(rgb(t.accent)).child(reading.title.clone());
-        let mut content = div().id("pinned").max_h(gpui::px(88.)).overflow_y_scroll();
-        match &reading.content {
-            Snapshot::Ticket { root, id } => {
-                let root = root.clone();
-                let id = id.clone();
-                content = content.child(
-                    title
-                        .id("pinned-ticket")
-                        .map(crate::hit!("pinned ticket"))
-                        .cursor_pointer()
-                        .hover(Styled::underline)
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if let Some(index) = s.model.as_ref().and_then(|model| {
-                                model
-                                    .repos
-                                    .iter()
-                                    .position(|r| r.root == root && r.readable().is_some())
-                            }) {
-                                s.change_repo(index);
-                                s.dismiss_decision();
-                                s.navigate(Event::Switch, cx);
-                                let pick = if s.screen.graph() {
-                                    Event::Toggle
-                                } else {
-                                    Event::Pick
-                                };
-                                s.activate(pick, Some(id.clone()), cx);
-                            }
-                        })),
-                );
-            }
-            Snapshot::Pull(url) => {
-                let url = url.clone();
-                content = content.child(
-                    title
-                        .id("pinned-link")
-                        .cursor_pointer()
-                        .hover(Styled::underline)
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.evidence.external(url.clone().into());
-                            s.evidence.launch(cx);
-                        })),
-                );
-            }
-            Snapshot::Question {
-                blocks, preview, ..
-            } => {
-                let prose = crate::prose::Prose::new(t, self, cx).snapshot();
-                content = content.child(title).children(
-                    blocks
-                        .iter()
-                        .chain(preview.iter())
-                        .enumerate()
-                        .map(|(i, b)| prose.block(i, b)),
-                );
-            }
-        }
-        Some(
-            stack()
-                .flex_none()
-                .mx_3()
-                .mt_3()
-                .p_2()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(t.border))
-                .bg(rgb(t.surface))
-                .child(
-                    row()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_sm()
-                                .child(self.reading_label(&reading.repo)),
-                        )
-                        .child(
-                            t.button("dismiss-decision", "Dismiss".into(), false)
-                                .bg(rgb(t.background))
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    s.dismiss_decision();
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(content),
-        )
     }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         let body = stack().flex_1().min_h_0();
@@ -370,9 +270,7 @@ impl Shell {
                     {
                         right.child(self.ticket_reading(t, repo, cx))
                     } else {
-                        right
-                            .children(self.pin(t, cx))
-                            .child(self.decision_body(t, cx))
+                        right.child(self.decision_body(t, cx))
                     }
                 })
                 .children(modal);
