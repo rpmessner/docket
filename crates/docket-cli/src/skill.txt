@@ -52,6 +52,8 @@ records a real answer. Agents must not answer, reopen or resend on the user's be
 `docket ui shot board.png` saves a new PNG. For actions from now on, run
 `docket ui events --since $(date +%s)000 --summary --follow` (Unix milliseconds).
 Omit --summary for raw JSON lines.
+Use `docket ui send pulls` for open GitHub pull requests. Only Ryan clicks
+Approve. It records a local answer, not a GitHub review or merge.
 Use `docket ui send timeline` for non-closed tickets, longest idle first.
 Try `docket ui send graph`, `docket ui send select app-1.2`, then
 `docket ui send board`. See `docket help ui send` for all actions. With

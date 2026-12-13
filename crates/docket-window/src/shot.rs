@@ -11,6 +11,7 @@ impl Shell {
             started: self.started,
             repo: self.repo,
             time_view: self.time_view,
+            pulls: self.pulls.snapshot(),
             graph: std::mem::take(&mut self.graph),
             selected: self.selected.clone(),
             document: self.document.clone(),

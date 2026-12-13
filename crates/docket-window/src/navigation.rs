@@ -1,9 +1,15 @@
 docket_fsm::machine! {
-    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Evidence, Timeline, TimelineReading, TimelineDocument }
-    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowTimeline, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark }
+    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Evidence, Timeline, TimelineReading, TimelineDocument, Pulls }
+    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowTimeline, ShowPulls, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark }
     effects { Clear, Select, ReadDocument, Return, Respond, Preview }
     refusals { NoTicket, NoDocument, NotOnGraph, NotOnQuestions }
     transitions {
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls + ShowPulls => Pulls / [Clear];
+        Pulls + Home => Dashboard / [Clear];
+        Pulls + ShowGraph => Graph / [Clear];
+        Pulls + ShowQuestions => Questions / [Clear];
+        Pulls + ShowTimeline => Timeline / [Clear];
+        Pulls + Switch => Pulls / [Clear];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + Home => Dashboard / [Clear];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + ShowGraph => Graph / [Clear];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + ShowQuestions => Questions / [Clear];
@@ -60,6 +66,25 @@ docket_fsm::machine! {
         GraphDocument + ZoomOut => GraphDocument;
     }
     refuse {
+        Pulls + Pick => NoTicket;
+        Pulls + Close => NoTicket;
+        Pulls + OpenDocument => NoTicket;
+        Pulls + Back => NoDocument;
+        Pulls + Inspect => NotOnQuestions;
+        Pulls + Accept => NotOnQuestions;
+        Pulls + Choose => NotOnQuestions;
+        Pulls + Write => NotOnQuestions;
+        Pulls + AskEvidence => NotOnQuestions;
+        Pulls + Defer => NotOnQuestions;
+        Pulls + Reopen => NotOnQuestions;
+        Pulls + Resend => NotOnQuestions;
+        Pulls + Mark => NotOnQuestions;
+        Pulls + Next => NotOnGraph;
+        Pulls + Previous => NotOnGraph;
+        Pulls + ZoomIn => NotOnGraph;
+        Pulls + ZoomOut => NotOnGraph;
+        Pulls + Reset => NotOnGraph;
+        Pulls + Toggle => NotOnGraph;
         Timeline + Close => NoTicket;
         Timeline | TimelineDocument + OpenDocument => NoTicket;
         Timeline | TimelineReading + Back => NoDocument;
@@ -195,6 +220,7 @@ mod tests {
                     Event::Home
                     | Event::ShowQuestions
                     | Event::ShowTimeline
+                    | Event::ShowPulls
                     | Event::ShowGraph
                     | Event::Switch => {
                         assert_eq!(result.expect("transition").effects, &[Effect::Clear]);

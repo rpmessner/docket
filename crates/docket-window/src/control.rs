@@ -40,6 +40,7 @@ fn control(event: Event) -> Option<&'static str> {
         Event::ShowGraph => "Graph",
         Event::ShowQuestions => "Questions",
         Event::ShowTimeline => "Timeline",
+        Event::ShowPulls => "Pull requests",
         Event::Next => "Next epic",
         Event::Previous => "Previous epic",
         Event::ZoomIn => "Zoom in",
@@ -84,6 +85,13 @@ impl Shell {
                 self.selected.clone()
             },
             question_exits: self.inbox.phases(),
+            pulls: self.pulls.numbers(),
+            pulls_by_repo: self
+                .model
+                .iter()
+                .flat_map(|m| m.repos.iter().enumerate())
+                .filter_map(|(i, r)| self.pull_count(i).map(|n| (r.root.clone(), n)))
+                .collect(),
             waiting_by_repo: self
                 .model
                 .iter()
@@ -212,6 +220,10 @@ impl Shell {
                 self.scroll.timeline = ScrollHandle::default();
             }
             self.screen = next.to;
+            self.pulls.cancel();
+            if event == Event::ShowPulls {
+                self.pulls.requested = true;
+            }
             for effect in next.effects {
                 match effect {
                     Effect::Clear => {
@@ -371,6 +383,7 @@ impl Shell {
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
             Action::Timeline => (Event::ShowTimeline, None),
+            Action::Pulls => (Event::ShowPulls, None),
             Action::Question(id) => {
                 return self.question_action(&id, crate::questions::Command::Focus);
             }

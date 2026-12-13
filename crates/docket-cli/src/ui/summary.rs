@@ -14,6 +14,7 @@ fn navigation(t: &Transition, epic: Option<&str>, repo: &str) -> Option<String> 
         "ShowGraph" => format!("show Graph {}", epic.unwrap_or("")),
         "ShowQuestions" => "show Questions".into(),
         "ShowTimeline" => "show Timeline".into(),
+        "ShowPulls" => "show Pull requests".into(),
         "Switch" => format!("switch to {repo}"),
         "Pick" => format!("open {}", target.unwrap_or("ticket")),
         "Toggle" => format!("toggle {}", target?),
@@ -29,6 +30,7 @@ fn navigation(t: &Transition, epic: Option<&str>, repo: &str) -> Option<String> 
 fn action(record: &Record, repo: &str) -> Option<String> {
     Some(match &record.detail {
         Detail::Navigation(t) => return navigation(t, record.epic.as_deref(), repo),
+        Detail::Approved { number } => format!("approved #{number}"),
         Detail::NoticeFailed { question, reason } => {
             format!("{question}: notice not delivered: {reason}")
         }

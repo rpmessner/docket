@@ -211,6 +211,7 @@ impl Viewport {
             | Nav::ShowGraph
             | Nav::ShowQuestions
             | Nav::ShowTimeline
+            | Nav::ShowPulls
             | Nav::Switch
             | Nav::Pick
             | Nav::OpenDocument
@@ -258,6 +259,7 @@ impl Viewport {
             | Nav::ShowGraph
             | Nav::ShowQuestions
             | Nav::ShowTimeline
+            | Nav::ShowPulls
             | Nav::Switch
             | Nav::OpenDocument
             | Nav::Inspect

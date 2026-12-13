@@ -191,6 +191,10 @@ Rules, in Ryan's terms:
     a Herdr panel. One narrow exception (user, 2026-12-13, question docket-q-1e1dac3b6f14f0ee): after
     an answer is written, docket sends a best-effort notice to the asking terminal through Herdr; a failed
     or missing Herdr never blocks or undoes the answer. The interim tickets view inside Herdr is retired at cutover.
+22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
+    checkout. GitHub stays the source of truth. Approve records only an accepted confirm question
+    with the pull request URL as evidence. It never reviews or merges on GitHub. For this answer
+    the optional `coordinator = "t1"` in the window config selects the terminal for the notice.
 23. (user) Graph: layered left to right; right-angle edges with rounded corners; all edges into one ticket
     share a track and no two bundles share one; long edges pass through reserved empty slots, never across
     a card; solid lines with an arrowhead at the receiving ticket; grey when the blocker is closed, the

@@ -21,7 +21,7 @@ pub struct Draft {
     pub evidence: Vec<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
     pub at: String,
@@ -39,7 +39,7 @@ enum Status {
     Withdrawn,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Header {
     pub id: String,
@@ -56,7 +56,7 @@ pub struct Header {
     pub answer: Option<Action>,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Question {
     #[serde(flatten)]
     pub header: Header,
