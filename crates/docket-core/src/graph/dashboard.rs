@@ -7,14 +7,6 @@ use std::{
 };
 
 const RECENT: usize = 3;
-pub const COLUMN_GAP: f32 = 12.;
-pub const CARD_GAP: f32 = 8.;
-pub const LINE_HEIGHT: f32 = 19.;
-pub const STRIPE_WIDTH: f32 = 3.;
-pub const DOT_SIZE: f32 = 8.;
-pub const BAR_MAX_FRACTION: f32 = 0.3;
-pub const BAR_WIDTH: f32 = 160.;
-pub const BAR_HEIGHT: f32 = 6.;
 
 #[derive(Debug)]
 pub struct Card<'a> {

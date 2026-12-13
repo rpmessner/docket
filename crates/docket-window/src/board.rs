@@ -2,12 +2,18 @@
 use crate::{Event, Shell, theme::Theme};
 use docket_core::graph::{
     State,
-    dashboard::{
-        BAR_HEIGHT, BAR_MAX_FRACTION, BAR_WIDTH, CARD_GAP, COLUMN_GAP, Card, DOT_SIZE, Dashboard,
-        LINE_HEIGHT, Row, STRIPE_WIDTH,
-    },
+    dashboard::{Card, Dashboard, Row},
 };
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
+
+const COLUMN_GAP: f32 = 12.;
+const CARD_GAP: f32 = 8.;
+const LINE_HEIGHT: f32 = 19.;
+const STRIPE_WIDTH: f32 = 3.;
+const DOT_SIZE: f32 = 8.;
+const BAR_MAX_FRACTION: f32 = 0.3;
+const BAR_WIDTH: f32 = 160.;
+const BAR_HEIGHT: f32 = 6.;
 
 fn columns() -> Div {
     div().flex().gap(px(COLUMN_GAP))
