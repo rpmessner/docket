@@ -2,7 +2,7 @@
 id: docket-dnc.2
 title: "Read tickets: show, ls, ready, tree"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.1"]

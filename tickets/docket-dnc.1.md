@@ -2,7 +2,7 @@
 id: docket-dnc.1
 title: "Workspace and guardrails"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Workspace, lint table, gate and guards merged as docket PR #5; gate passes; unwrap probe failed the gate. The acceptance line for the global commit hook moved to skills ticket sk-9rl, approved by Ryan 2026-12-12; until it lands the lint configuration is protected by the in-repo gate and review only."
 ---
 
 ## What to build
