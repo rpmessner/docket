@@ -89,7 +89,7 @@ per-repo address, then the global one. It never saves a discovered address.
 
 Keep the window open. When a new coordinator appears, it gets one line listing
 ready Go marks. If notices are waiting, look for `!` on the repo button and the
-reason under Builds. `docket check` and `docket ui state` also report delivery warnings.
+reason beside Builds on the bottom status line. `docket check` and `docket ui state` also report delivery warnings.
 
 The CLI and window send answers to the original asking agent first. If that
 terminal is gone or renamed, the coordinator gets a pointer, not the answer text.

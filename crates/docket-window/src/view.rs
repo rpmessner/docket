@@ -132,13 +132,18 @@ impl Shell {
         let label = model::name(&repo.root);
         let active = index == self.repo;
         let button = if repo.readable().is_some() {
-            let label = if self.coordinator_warning(&repo.root).is_some() {
-                format!("{label}  !")
-            } else {
-                label
-            };
             t.button(("repo", index), label, active)
                 .relative()
+                .when(self.coordinator_warning(&repo.root).is_some(), |button| {
+                    button.flex().items_center().gap_2().pr_5().child(
+                        div()
+                            .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
+                            .flex_none()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(if active { t.background } else { t.colors[0] }))
+                            .child("!"),
+                    )
+                })
                 .when_some(count_label(self.waiting_count(index)), |button, count| {
                     button.child(t.dot(count, false).absolute().top(px(-7.)).right(px(-6.)))
                 })
@@ -217,22 +222,20 @@ impl Shell {
     }
     fn footer(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut footer = row()
-            .flex_wrap()
+            .flex_none()
             .px_4()
             .py_2()
             .border_t_1()
             .border_color(rgb(t.border));
         if let Some(indicator) = self.build_indicator(t, cx) {
-            footer = footer.child(div().flex_1()).child(indicator);
-            if let Some(warning) = self.repo().and_then(|r| self.coordinator_warning(&r.root)) {
-                footer = footer.child(
-                    div()
-                        .w_full()
-                        .text_right()
+            let warning = self.repo().and_then(|r| self.coordinator_warning(&r.root));
+            footer = footer
+                .child(div().flex_1().min_w_0().when_some(warning, |line, text| {
+                    line.map(crate::hit!("coordinator warning"))
                         .text_color(rgb(t.colors[2]))
-                        .child(warning),
-                );
-            }
+                        .child(text)
+                }))
+                .child(indicator.map(crate::hit!("build indicator")));
         }
         footer
     }

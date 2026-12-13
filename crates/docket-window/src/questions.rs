@@ -86,15 +86,21 @@ impl Shell {
     pub(super) fn waiting_count(&self, index: usize) -> usize {
         let questions = self.repo_questions(index);
         let waiting_now = questions.iter().filter(|q| waiting(q));
-        if index != self.repo || self.inbox.exits.is_empty() {
+        let Some(inbox) = self
+            .model
+            .as_ref()
+            .and_then(|m| self.question_view(&m.repos.get(index)?.root))
+        else {
             return waiting_now.count();
-        }
+        };
         // A receipt holds its place until Leaving, even after a disk refresh.
         // A deferred or reopened question is already counted by the store.
         waiting_now
-            .chain(self.inbox.exits.values().filter_map(|exit| {
+            .chain(inbox.exits.values().filter_map(|exit| {
                 (exit.phase == feedback::State::Receipt
-                    && !self.question(&exit.original.header.id).is_some_and(waiting))
+                    && !questions
+                        .iter()
+                        .any(|q| q.header.id == exit.original.header.id && waiting(q)))
                 .then_some(&exit.original)
             }))
             .count()
@@ -192,13 +198,16 @@ impl Shell {
         self.decision_transition(event, Some(id.to_owned()))
     }
     pub(super) fn failed_answers(&self, root: &std::path::Path) -> usize {
+        let Some(inbox) = self.question_view(root) else {
+            return 0;
+        };
         self.model
             .as_ref()
             .and_then(|m| m.questions.get(root))
             .into_iter()
             .flatten()
             .filter(|q| {
-                self.inbox.notices.get(&q.header.id).is_some_and(|n| {
+                inbox.notices.get(&q.header.id).is_some_and(|n| {
                     n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
                 })
             })
@@ -355,7 +364,7 @@ impl Shell {
                         },
                     );
                 }
-                if let Some((inbox, _)) = shell.question_view(&root)
+                if let Some((inbox, _)) = shell.question_view_mut(&root)
                     && let Some(notice) = inbox
                         .notices
                         .get_mut(&id)

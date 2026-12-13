@@ -94,7 +94,7 @@ impl Shell {
             loop {
                 cx.background_executor().timer(delay).await;
                 let Ok(Some(next)) = this.update(cx, |shell, cx| {
-                    let (inbox, desk) = shell.question_view(&root)?;
+                    let (inbox, desk) = shell.question_view_mut(&root)?;
                     let exit = inbox.exits.get(&id)?;
                     if token != exit.recorded {
                         return None;
@@ -130,7 +130,7 @@ impl Shell {
                 .timer(Duration::from_millis(300))
                 .await;
             drop(this.update(cx, |shell, cx| {
-                if let Some((inbox, _)) = shell.question_view(&root)
+                if let Some((inbox, _)) = shell.question_view_mut(&root)
                     && inbox.highlight == Some(token)
                 {
                     inbox.highlight = None;

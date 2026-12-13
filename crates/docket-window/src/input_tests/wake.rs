@@ -498,9 +498,8 @@ fn catch_up_once() {
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     reload(&mut s, None);
-    s.click(440., 205.);
-    s.draw();
-    s.click(860., 85.);
+    s.hit("test-1.1");
+    s.hit("Mark go");
     reload(&mut s, None);
     assert_eq!(
         s.state()
@@ -537,6 +536,67 @@ fn catch_up_once() {
     reload_override(&mut s);
     assert!(s.state().coordinator_warnings.is_empty());
     assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
+}
+
+#[test]
+fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
+    use docket_core::coordinator::Route;
+    use docket_wire::{Action, Reply, Request, Response};
+    let mut s = Session::sized(658., 689.);
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    let (_, id) = s.ask(None);
+    s.hit("Decisions");
+    s.shell.update(&mut s.app, |shell, cx| {
+        let reply = shell
+            .request(Request::Send(Action::Answer(id, Response::Accept)))
+            .0;
+        assert!(matches!(reply, Reply::State(_)), "{reply:?}");
+        let model = shell.model.as_mut().expect("model");
+        // Checkouts can share a question ID and revision, but never a delivery result.
+        model
+            .questions
+            .insert(beta.clone(), model.questions[&alpha].clone());
+        for root in [&alpha, &beta] {
+            model.routes.insert(
+                root.clone(),
+                Route::Unreachable {
+                    reason: "No coordinator is running",
+                },
+            );
+        }
+        shell.deliver_using(cx, |_, _, _, _, _| {
+            ("coordinator".into(), Err("offline".into()))
+        });
+        shell.request(Request::Send(Action::Repo("beta".into())));
+    });
+    s.app.run_until_parked();
+    s.draw();
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    for repo in ["alpha", "beta"] {
+        let state = s.state();
+        assert_eq!(state.undelivered_answers.len(), 1);
+        assert_eq!(state.undelivered_answers.get(&alpha), Some(&1));
+        assert_eq!(state.coordinator_warnings.len(), 1);
+        assert!(state.coordinator_warnings[&alpha].contains("1 answer is waiting"));
+        let mark = s.bounds("warning alpha");
+        assert!(s.bounds("alpha").contains(&mark.center()));
+        s.hit(repo);
+        if repo == "alpha" {
+            let warning = s.bounds("coordinator warning");
+            let builds = s.bounds("build indicator");
+            assert!(warning.right() < builds.origin.x);
+            assert!(builds.right() <= gpui::px(658.));
+        } else {
+            s.app.update(|cx| {
+                assert!(
+                    !cx.global::<super::Targets>()
+                        .0
+                        .contains_key("coordinator warning")
+                );
+            });
+        }
+    }
 }
 
 #[test]
@@ -591,9 +651,8 @@ fn replaced_coordinator() {
     let root = s.dir.path().join("alpha");
     coordinator_at(&root);
     reload_override(&mut s);
-    s.click(440., 205.);
-    s.draw();
-    s.click(860., 85.);
+    s.hit("test-1.1");
+    s.hit("Mark go");
     reload_override(&mut s);
     reload_override(&mut s);
     assert!(

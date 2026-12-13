@@ -13,6 +13,7 @@ impl Shell {
             model: self.model.take(),
             started: self.started,
             repo: self.repo,
+            views: std::mem::take(&mut self.views),
             filters: self.filters.clone(),
             time_view: self.time_view,
             triage: self.triage.snapshot(),
@@ -38,6 +39,7 @@ impl Shell {
         docket_platform::capture(snapshot, self.size, self.scale, |snapshot| {
             self.inbox.restore_exits(&mut snapshot.inbox);
             self.model = snapshot.model.take();
+            self.views = std::mem::take(&mut snapshot.views);
             self.drawer = std::mem::take(&mut snapshot.drawer);
             self.graph = std::mem::take(&mut snapshot.graph);
         })
