@@ -1,0 +1,34 @@
+---
+id: docket-dnc.37
+title: "Navigation and views: structure the window around what the owner is doing"
+type: epic
+status: open
+priority: 2
+parent: docket-dnc
+blocked_by: []
+related: []
+supersedes: []
+discovered_from: null
+labels: []
+created: 2026-12-13
+closed: null
+close_reason: null
+---
+
+## Why
+Owner, 2026-12-13: "as we start accreting more pages, and when pages can have subpages, our navigation is going to start to buckle under the stress, can we do some design passes on this? -- like I might want to be able to have a list view for tickets other than the timeline; and things with tickets should be grouped, and things with questions should be grouped - the flat hierarchy we have now is kind of limiting in how it reinforces your mental model of the tool; the project selector can probably do with a design pass too, since that could fill up the horizontal space quickly once we get 10-20 projects; plus we have things like +25 more in the done column which have no way to really introspect on; having some kind of way to filter the board too would be nice, like a way to only show the done column on request or if a filter panel button is clicked; I'm not super wedded to any particular implementation detail, I'm more concerned about giving the user more surface area to see what they want at a particular moment; maybe we can start to analyze the workflows and try to support them with our design".
+
+## Problems named
+- Flat bottom bar: Board, Graph, Questions, Timeline, Pull requests as equals; no grouping (ticket views together, decision views together), no room for sub-pages
+- No plain list view of tickets
+- Repo selector is a row of buttons: will not hold 10 to 20 projects
+- Board: '+25 more' in Done cannot be opened; no filtering; Done always takes a column
+- The structure should teach the model of the tool
+
+## Shape of the work
+1. Design pass: workflows from real use, then navigation concepts as mock-ups the owner can open (this epic's first ticket)
+2. The owner picks a direction; spec (tight-spec, owner-invoked) and tickets follow
+3. Build in slices that each land something usable
+
+## Not decided
+Everything about the solution.
