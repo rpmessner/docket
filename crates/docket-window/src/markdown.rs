@@ -80,11 +80,11 @@ impl Reader {
                     "•".into()
                 });
             }
-            Tag::Strong | Tag::Emphasis | Tag::Link { .. } => {
+            Tag::Strong | Tag::Emphasis | Tag::Link { .. } | Tag::Image { .. } => {
                 self.parents.push(self.style.clone());
                 self.style.bold |= matches!(tag, Tag::Strong);
                 self.style.italic |= matches!(tag, Tag::Emphasis);
-                if let Tag::Link { dest_url, .. } = tag {
+                if let Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } = tag {
                     self.style.link = Some(dest_url.to_string());
                 }
             }
@@ -97,7 +97,6 @@ impl Reader {
             Tag::TableCell
             | Tag::Paragraph
             | Tag::HtmlBlock
-            | Tag::Image { .. }
             | Tag::FootnoteDefinition(_)
             | Tag::DefinitionList
             | Tag::DefinitionListTitle
@@ -110,7 +109,20 @@ impl Reader {
     }
     fn end(&mut self, tag: TagEnd) {
         match tag {
-            TagEnd::Strong | TagEnd::Emphasis | TagEnd::Link => {
+            TagEnd::Strong | TagEnd::Emphasis | TagEnd::Link | TagEnd::Image => {
+                if tag == TagEnd::Image
+                    && let Some(text) = self.style.link.clone()
+                    && self
+                        .current
+                        .spans
+                        .last()
+                        .is_none_or(|s| s.style.link != self.style.link)
+                {
+                    self.current.spans.push(Span {
+                        text,
+                        style: self.style.clone(),
+                    });
+                }
                 self.style = self.parents.pop().unwrap_or_default();
             }
             TagEnd::List(_) => {
@@ -136,7 +148,6 @@ impl Reader {
             | TagEnd::HtmlBlock => self.flush(),
             TagEnd::TableHead
             | TagEnd::TableRow
-            | TagEnd::Image
             | TagEnd::FootnoteDefinition
             | TagEnd::DefinitionList
             | TagEnd::DefinitionListTitle

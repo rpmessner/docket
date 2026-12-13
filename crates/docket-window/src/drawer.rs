@@ -21,6 +21,15 @@ fn read_file(repo: &Repository, id: &str, name: &str) -> io::Result<String> {
     read_path(&repo.root, &format!("builds/{id}/{name}"))
 }
 pub(super) fn read_path(root: &std::path::Path, path: &str) -> io::Result<String> {
+    let mut file = open_beneath(root, std::path::Path::new(path))?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a document"));
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
+}
+pub(super) fn open_beneath(root: &std::path::Path, path: &std::path::Path) -> io::Result<File> {
     use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
     let root = File::open(root)?;
     let fd = openat2(
@@ -30,13 +39,7 @@ pub(super) fn read_path(root: &std::path::Path, path: &str) -> io::Result<String
         Mode::empty(),
         ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
     )?;
-    let mut file = File::from(fd);
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("not a document"));
-    }
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
-    Ok(text)
+    Ok(File::from(fd))
 }
 impl Sections {
     pub(super) fn links(&self, id: &str) -> bool {
@@ -175,7 +178,8 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll();
         content = match self.ticket_id() {
-            _ if self.screen == State::Evidence => content.child(self.evidence_view(t, cx)),
+            _ if let Some(page) = self.evidence_view(t, cx) => content.child(page),
+            _ if self.screen == State::Evidence => content.child("Evidence no longer available."),
             None => content.child("Pick a ticket to read it here."),
             Some(id) => {
                 if let Some(ticket) = repo.get(id) {
@@ -198,6 +202,12 @@ impl Shell {
             .p_4()
             .gap_2()
             .child(bar)
+            .children(
+                self.evidence
+                    .error
+                    .as_ref()
+                    .map(|e| div().text_color(rgb(t.colors[2])).child(e.clone())),
+            )
             .child(content)
     }
     fn question_link(
@@ -218,6 +228,14 @@ impl Shell {
                     s.activate(Event::ShowQuestions, Some(id.clone()), cx);
                 })),
         )
+    }
+    fn click_document(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.handled_release = true;
+        self.source = "click";
+        self.evidence.error = self.open_listed(name).err();
+        self.source = "window";
+        self.evidence.launch(cx);
+        cx.notify();
     }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_col().gap_1().pb_4();
@@ -294,7 +312,7 @@ impl Shell {
                         .hover(Styled::underline)
                         .child(name.clone())
                         .on_click(cx.listener(move |s, _, _, cx| {
-                            s.activate(Event::OpenDocument, Some(target.clone()), cx);
+                            s.click_document(&target, cx);
                         })),
                 );
             }
@@ -308,7 +326,11 @@ impl Shell {
                     "This ticket has no text."
                 });
             }
-            let prose = crate::prose::Prose::new(t, self, cx);
+            let source = self.document.as_ref().map_or_else(
+                || format!("tickets/{}.md", ticket.id),
+                |name| format!("builds/{}/{name}", ticket.id),
+            );
+            let prose = crate::prose::Prose::new(t, self, cx).document(&source, blocks);
             body = body.children(blocks.iter().enumerate().map(|(i, b)| prose.block(i, b)));
         }
         body

@@ -15,6 +15,8 @@ impl Shell {
             document: self.document.clone(),
             drawer: std::mem::take(&mut self.drawer),
             inbox: self.inbox.snapshot(),
+            viewer: self.viewer.clone(),
+            evidence: self.evidence.clone(),
             screen: self.screen,
             live: self.live.clone(),
             scroll: self.scroll.copy(),

@@ -3,6 +3,7 @@ mod board;
 mod control;
 mod drawer;
 mod editor;
+mod evidence;
 mod graph;
 #[cfg(test)]
 mod input_tests;
@@ -16,6 +17,7 @@ mod server;
 mod shot;
 mod theme;
 mod view;
+mod viewer;
 mod watch;
 mod wheel;
 
@@ -47,6 +49,8 @@ struct Shell {
     document: Option<String>,
     drawer: drawer::Sections,
     inbox: questions::Inbox,
+    evidence: evidence::Evidence,
+    viewer: Option<viewer::Viewer>,
     screen: State,
     live: Option<BTreeSet<String>>,
     poll: Option<gpui::Task<()>>,
@@ -141,6 +145,8 @@ impl Shell {
             document: None,
             drawer: drawer::Sections::default(),
             inbox: questions::Inbox::default(),
+            evidence: evidence::Evidence::default(),
+            viewer: None,
             screen: State::Dashboard,
             live: None,
             poll: None,

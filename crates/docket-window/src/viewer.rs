@@ -1,0 +1,355 @@
+docket_fsm::machine! {
+ states { Closed, Fit, Zoomed }
+ events { Open, Next, Previous, Enlarge, Reduce, Reset, Pan, Close }
+ effects { Load, Forward, Backward, Grow, Shrink, Center, Move, Dismiss }
+ refusals { Unavailable }
+ transitions {
+ Closed + Open => Fit / [Load];
+ Fit | Zoomed + Next => Fit / [Forward];
+ Fit | Zoomed + Previous => Fit / [Backward];
+ Fit | Zoomed + Enlarge => Zoomed / [Grow];
+ Zoomed + Reduce => Zoomed / [Shrink];
+ Fit | Zoomed + Reset => Fit / [Center];
+ Zoomed + Pan => Zoomed / [Move];
+ Fit | Zoomed + Close => Closed / [Dismiss];
+ }
+ refuse {
+ Fit | Zoomed + Open => Unavailable;
+ Closed + Next => Unavailable;
+ Closed + Previous => Unavailable;
+ Closed + Enlarge => Unavailable;
+ Closed + Reduce => Unavailable;
+ Closed + Reset => Unavailable;
+ Closed | Fit + Pan => Unavailable;
+ Closed + Close => Unavailable;
+ Fit + Reduce => Unavailable;
+ }
+}
+use crate::{Shell, theme::Theme};
+use gpui::{Div, MouseButton, Pixels, Point, Window, div, img, point, prelude::*, px, rgb};
+use std::{path::PathBuf, sync::Arc};
+
+#[derive(Clone)]
+pub(super) struct Viewer {
+    root: PathBuf,
+    paths: Vec<String>,
+    index: usize,
+    image: Arc<gpui::Image>,
+    zoom: u8,
+    pan: Point<Pixels>,
+    drag: Option<Point<Pixels>>,
+    error: Option<String>,
+}
+fn motion(current: Pixels, previous: Pixels) -> Pixels {
+    let coordinate = |p: Pixels| i32::try_from(u32::from(p)).unwrap_or(i32::MAX);
+    Pixels::from(f64::from(
+        coordinate(current).saturating_sub(coordinate(previous)),
+    ))
+}
+impl Viewer {
+    pub(super) fn open(root: PathBuf, paths: Vec<String>, index: usize) -> Result<Self, String> {
+        let next = step(State::Closed, Event::Open).map_err(|e| format!("{e:?}"))?;
+        if !next.effects.contains(&Effect::Load) {
+            return Err("Cannot open viewer.".into());
+        }
+        let image = crate::evidence::image(&root, paths.get(index).ok_or("Missing image.")?)?;
+        Ok(Self {
+            root,
+            paths,
+            index,
+            image,
+            zoom: 1,
+            pan: Point::default(),
+            drag: None,
+            error: None,
+        })
+    }
+    pub(super) fn path(&self) -> Option<&str> {
+        self.paths.get(self.index).map(String::as_str)
+    }
+    fn reset(&mut self) {
+        self.zoom = 1;
+        self.drag = None;
+        self.pan = Point::default();
+    }
+    fn change(&mut self, index: usize) -> Result<(), String> {
+        let name = self.paths.get(index).ok_or("Missing image.")?;
+        self.image = crate::evidence::image(&self.root, name)?;
+        self.index = index;
+        self.reset();
+        Ok(())
+    }
+}
+impl Shell {
+    pub(super) fn viewer_event(
+        &mut self,
+        event: Event,
+        position: Option<Point<Pixels>>,
+    ) -> Result<(), String> {
+        let Some(v) = &mut self.viewer else {
+            return Err("No image is open.".into());
+        };
+        let state = if v.zoom == 1 {
+            State::Fit
+        } else {
+            State::Zoomed
+        };
+        let event = if event == Event::Reduce && v.zoom <= 2 {
+            Event::Reset
+        } else {
+            event
+        };
+        let next = step(state, event).map_err(|e| format!("{e:?}"))?;
+        v.error = None;
+        for effect in next.effects {
+            match effect {
+                Effect::Forward | Effect::Backward => {
+                    let index = if *effect == Effect::Forward {
+                        v.index
+                            .saturating_add(1)
+                            .checked_rem(v.paths.len())
+                            .unwrap_or_default()
+                    } else {
+                        v.index
+                            .checked_sub(1)
+                            .unwrap_or_else(|| v.paths.len().saturating_sub(1))
+                    };
+                    if let Err(e) = v.change(index) {
+                        v.error = Some(e.clone());
+                        return Err(e);
+                    }
+                }
+                Effect::Dismiss => {
+                    self.viewer = None;
+                    return Ok(());
+                }
+                Effect::Grow => v.zoom = v.zoom.saturating_add(1).min(8),
+                Effect::Shrink => {
+                    v.zoom = v.zoom.saturating_sub(1);
+                    v.pan = Point::default();
+                }
+                Effect::Center => v.reset(),
+                Effect::Move => {
+                    if let Some(p) = position
+                        && let Some(last) = v.drag.replace(p)
+                    {
+                        v.pan = point(
+                            [v.pan.x, motion(p.x, last.x)].into_iter().sum(),
+                            [v.pan.y, motion(p.y, last.y)].into_iter().sum(),
+                        );
+                    }
+                }
+                Effect::Load => return Err("Already open.".into()),
+            }
+        }
+        Ok(())
+    }
+    fn viewer_input(&mut self, event: Event, cx: &mut Context<Self>) {
+        drop(self.viewer_event(event, None));
+        cx.stop_propagation();
+        cx.notify();
+    }
+    fn viewer_toolbar(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        let v = self.viewer.as_ref()?;
+        let button = |id: &'static str, label: &str, event| {
+            t.button(id, label.into(), false)
+                .on_click(cx.listener(move |s, _, _, cx| s.viewer_input(event, cx)))
+        };
+        let caption = format!(
+            "{} of {}   ·   {}",
+            v.index.saturating_add(1),
+            v.paths.len(),
+            v.path()?
+        );
+        let narrow = self.size.width < px(860.);
+        let bar = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap_2()
+            .p_2()
+            .bg(rgb(t.surface))
+            .when(narrow, |bar| {
+                bar.gap_1()
+                    .child(div().w_full().px_2().py_1().child(caption.clone()))
+            })
+            .child(button(
+                "prev-image",
+                if narrow { "←" } else { "Previous" },
+                Event::Previous,
+            ))
+            .child(button(
+                "next-image",
+                if narrow { "→" } else { "Next" },
+                Event::Next,
+            ))
+            .when(!narrow, |bar| {
+                bar.child(div().flex_1().min_w_0().truncate().child(caption))
+            })
+            .child(button("smaller", "−", Event::Reduce))
+            .child(button("fit", "Fit", Event::Reset))
+            .child(button("larger", "+", Event::Enlarge))
+            .child(
+                t.button("external", "Open in image viewer".into(), false)
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if let Some(viewer) = &s.viewer
+                            && let Some(path) = viewer.path()
+                        {
+                            match crate::evidence::desktop_image(&viewer.root, path) {
+                                Ok(path) => s.evidence.external(path),
+                                Err(e) => {
+                                    if let Some(v) = &mut s.viewer {
+                                        v.error = Some(e);
+                                    }
+                                }
+                            }
+                        }
+                        s.evidence.launch(cx);
+                        cx.notify();
+                    })),
+            )
+            .child(button("dismiss", "Close", Event::Close));
+        Some(bar)
+    }
+    fn image_area(v: &Viewer, w: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let bounds = gpui::ScrollHandle::default();
+        let dimensions = Arc::clone(&v.image)
+            .use_render_image(w, cx)
+            .map(|image| image.size(0));
+        let scale = gpui::relative(f32::from(v.zoom));
+        let picture = img(Arc::clone(&v.image))
+            .flex_none()
+            .w(scale)
+            .h(scale)
+            .relative()
+            .left(v.pan.x)
+            .top(v.pan.y)
+            .with_fallback(|| div().child("Cannot display this image.").into_any_element());
+        div()
+            .id("viewer-image")
+            .track_scroll(&bounds)
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .on_scroll(cx.listener(|s, e: &gpui::ScrollEvent, _, cx| {
+                let dy = e.delta.pixel_delta(px(20.)).y;
+                if dy != px(0.) {
+                    s.viewer_input(
+                        if dy > px(0.) {
+                            Event::Enlarge
+                        } else {
+                            Event::Reduce
+                        },
+                        cx,
+                    );
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, e: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(size) = dimensions
+                        && let Some(area) = bounds.bounds_for_item(0)
+                        && !gpui::ObjectFit::Contain
+                            .get_bounds(area, size)
+                            .contains(&e.position)
+                    {
+                        s.viewer_input(Event::Close, cx);
+                        return;
+                    }
+                    if let Some(v) = &mut s.viewer
+                        && v.zoom > 1
+                    {
+                        v.drag = Some(e.position);
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(|s, e: &gpui::MouseMoveEvent, _, cx| {
+                if e.pressed_button == Some(MouseButton::Left)
+                    && s.viewer.as_ref().is_some_and(|v| v.drag.is_some())
+                {
+                    drop(s.viewer_event(Event::Pan, Some(e.position)));
+                    cx.notify();
+                }
+            }))
+            .child(picture)
+    }
+    pub(super) fn modal(&self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let v = self.viewer.as_ref()?;
+        let focus = w.use_state(cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        if !focus.is_focused(w) {
+            focus.focus(w, cx);
+        }
+        let bar = self.viewer_toolbar(t, cx)?;
+        let canvas = Self::image_area(v, w, cx);
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .bg(gpui::rgba(0x090b_10ef))
+                .track_focus(&focus)
+                .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
+                    let event = match e.keystroke.key.as_str() {
+                        "escape" => Event::Close,
+                        "left" => Event::Previous,
+                        "right" => Event::Next,
+                        "+" | "=" => Event::Enlarge,
+                        "-" => Event::Reduce,
+                        _ => return,
+                    };
+                    s.viewer_input(event, cx);
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|s, _, _, _| {
+                        if let Some(v) = &mut s.viewer {
+                            v.drag = None;
+                        }
+                    }),
+                )
+                .child(bar)
+                .children(v.error.clone())
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .p_6()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|s, _, _, cx| s.viewer_input(Event::Close, cx)),
+                        )
+                        .child(canvas),
+                ),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn changing_images_resets_zoom_and_close_disables_controls() {
+        for row in TABLE {
+            for &from in row.from {
+                let result = step(from, row.event);
+                if from == State::Closed {
+                    assert_eq!(result.is_ok(), row.event == Event::Open);
+                } else if matches!(row.event, Event::Next | Event::Previous) {
+                    assert_eq!(result.expect("image").to, State::Fit);
+                } else if row.event == Event::Close {
+                    assert_eq!(result.expect("close").to, State::Closed);
+                } else if row.event == Event::Pan {
+                    assert_eq!(result.is_ok(), from == State::Zoomed);
+                }
+            }
+        }
+    }
+}

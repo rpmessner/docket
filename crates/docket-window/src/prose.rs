@@ -6,7 +6,69 @@ use gpui::{
     Div, FontStyle, FontWeight, StyledText, TextStyle, UnderlineStyle, div, prelude::*, px, rgb,
 };
 
-use crate::{Event, Shell};
+use crate::Shell;
+use docket_core::question::Question;
+use std::{path::Path, sync::Arc};
+
+fn destination(root: Option<&Path>, source: &str, url: &str) -> String {
+    let Some(root) = root else { return url.into() };
+    if source.is_empty() || url.contains("://") {
+        return url.into();
+    }
+    let path = url
+        .split(['#', '?'])
+        .next()
+        .unwrap_or(url)
+        .replace("%20", " ");
+    if path.is_empty() {
+        return url.into();
+    }
+    if let Some(dir) = Path::new(source).parent() {
+        let local = dir.join(&path);
+        if root.join(&local).exists() {
+            return local.display().to_string();
+        }
+        if dir == Path::new("tickets")
+            && let Some(id) = Path::new(source).file_stem().and_then(|s| s.to_str())
+        {
+            let build = format!("builds/{id}/{path}");
+            if root.join(&build).exists() {
+                return build;
+            }
+        }
+    }
+    path
+}
+fn plain(root: Option<&Path>, source: &str, text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut result = Vec::new();
+    let mut offset = 0usize;
+    for token in text.split_inclusive(char::is_whitespace) {
+        let name = token
+            .trim()
+            .trim_end_matches('.')
+            .trim_matches(['`', '"', '\'', '(', ')', '[', ']', ',', ';', ':', '<', '>']);
+        if (name.contains('/') || name.contains('.')) && !name.is_empty() {
+            let dest = destination(root, source, name);
+            if (name.starts_with("http://")
+                || name.starts_with("https://")
+                || root.is_some_and(|r| r.join(&dest).exists()))
+                && let Some(i) = token.find(name)
+            {
+                let start = offset.saturating_add(i);
+                result.push((start..start.saturating_add(name.len()), dest));
+            }
+        }
+        offset = offset.saturating_add(token.len());
+    }
+    result
+}
+pub(super) fn question_links(q: &Question, root: Option<&Path>) -> Vec<String> {
+    q.evidence
+        .iter()
+        .cloned()
+        .chain(plain(root, "", &q.ask).into_iter().map(|(_, s)| s))
+        .collect()
+}
 use gpui::{AnyElement, InteractiveText};
 
 pub(super) struct Prose<'a> {
@@ -15,6 +77,9 @@ pub(super) struct Prose<'a> {
     cx: &'a Context<'a, Shell>,
     mono: &'static str,
     body: &'static str,
+    source: String,
+    question: Option<String>,
+    siblings: Arc<[String]>,
 }
 impl<'a> Prose<'a> {
     pub(super) fn new(theme: Theme, shell: &'a Shell, cx: &'a Context<'a, Shell>) -> Self {
@@ -44,6 +109,43 @@ impl<'a> Prose<'a> {
             cx,
             mono,
             body,
+            source: String::new(),
+            question: None,
+            siblings: Arc::default(),
+        }
+    }
+    pub(super) fn document(mut self, source: &str, blocks: &[Block]) -> Self {
+        self.source = source.into();
+        let mut links = Vec::new();
+        for block in blocks {
+            let mut collect =
+                |span: &Span| links.extend(self.targets(span).into_iter().map(|(_, s)| s));
+            block.spans.iter().for_each(&mut collect);
+            if let Kind::Table(rows) = &block.kind {
+                rows.iter().flatten().flatten().for_each(collect);
+            }
+        }
+        self.siblings = links.into();
+        self
+    }
+    pub(super) fn ask(mut self, q: &Question) -> AnyElement {
+        self.question = Some(q.header.id.clone());
+        self.siblings = question_links(q, self.shell.evidence_root()).into();
+        self.prose(
+            "ask".into(),
+            &[Span {
+                text: q.ask.clone(),
+                style: crate::markdown::Style::default(),
+            }],
+            false,
+        )
+    }
+    fn targets(&self, span: &Span) -> Vec<(std::ops::Range<usize>, String)> {
+        let root = self.shell.evidence_root();
+        if let Some(url) = &span.style.link {
+            vec![(0..span.text.len(), destination(root, &self.source, url))]
+        } else {
+            plain(root, &self.source, &span.text)
         }
     }
     fn prose(&self, id: String, spans: &[Span], bold: bool) -> AnyElement {
@@ -54,32 +156,10 @@ impl<'a> Prose<'a> {
         for span in spans {
             let start = text.len();
             text.push_str(&span.text);
-            if !self.shell.screen.document()
-                && let Some(url) = &span.style.link
-                && let Some(ticket) = self.shell.ticket_id()
-            {
-                let prefix = format!("builds/{ticket}/");
-                let path = url.strip_prefix("../").unwrap_or(url);
-                let name = path.strip_prefix(&prefix).unwrap_or(url);
-                if self.shell.drawer.documents.iter().any(|d| d == name) {
-                    ranges.push(start..text.len());
-                    links.push(name.to_owned());
-                }
-            }
+            let targets = self.targets(span);
             let mut run = TextStyle::default().to_run(span.text.len());
             run.font.family = self.body.into();
-            run.color = rgb(if span.style.link.is_some() {
-                self.theme.accent
-            } else {
-                self.theme.foreground
-            })
-            .into();
-            if span.style.link.is_some() {
-                run.underline = Some(UnderlineStyle {
-                    thickness: px(1.),
-                    ..Default::default()
-                });
-            }
+            run.color = rgb(self.theme.foreground).into();
             if bold || span.style.bold {
                 run.font.weight = FontWeight::BOLD;
             }
@@ -90,20 +170,51 @@ impl<'a> Prose<'a> {
                 run.font.family = self.mono.into();
                 run.background_color = Some(rgb(self.theme.background).into());
             }
-            runs.push(run);
+            let mut pos = 0;
+            for (range, name) in targets {
+                if range.start > pos {
+                    let mut part = run.clone();
+                    part.len = range.start.saturating_sub(pos);
+                    runs.push(part);
+                }
+                let mut link = run.clone();
+                link.len = range.len();
+                link.color = rgb(self.theme.accent).into();
+                link.underline = Some(UnderlineStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                });
+                runs.push(link);
+                ranges.push(start.saturating_add(range.start)..start.saturating_add(range.end));
+                links.push(name);
+                pos = range.end;
+            }
+            if pos < span.text.len() {
+                run.len = span.text.len().saturating_sub(pos);
+                runs.push(run);
+            }
         }
         let styled = StyledText::new(text).with_runs(runs);
         if links.is_empty() {
             return styled.into_any_element();
         }
         let shell = self.cx.weak_entity();
+        let siblings = Arc::clone(&self.siblings);
+        let question = self.question.clone();
         InteractiveText::new(gpui::SharedString::from(id), styled)
             .on_click(ranges, move |i, _, cx| {
                 if let Some(name) = links.get(i)
                     && let Some(s) = shell.upgrade()
                 {
                     s.update(cx, |s, cx| {
-                        s.activate(Event::OpenDocument, Some(name.clone()), cx);
+                        let result = s.open_target(name, question.as_deref(), &siblings);
+                        if let Some(id) = &question {
+                            s.inbox.file_error = result.err().map(|e| (id.clone(), e));
+                        } else {
+                            s.evidence.error = result.err();
+                        }
+                        s.evidence.launch(cx);
+                        cx.notify();
                     });
                 }
             })

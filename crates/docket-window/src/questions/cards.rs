@@ -49,28 +49,6 @@ impl Shell {
                 })),
         )
     }
-    pub(crate) fn evidence_view(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let Some((_, name, text)) = &self.inbox.preview else {
-            return div().child("Evidence no longer available. Go back to the question.");
-        };
-        let prose = crate::prose::Prose::new(t, self, cx);
-        let mut view = stack().child(div().text_size(px(16.)).child(name.clone()));
-        if name.starts_with("http://") || name.starts_with("https://") {
-            let url = name.clone();
-            view = view.child(
-                t.button("open-link", "Open in browser".into(), true)
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-            );
-        } else {
-            view = view.children(
-                crate::markdown::parse(text)
-                    .iter()
-                    .enumerate()
-                    .map(|(i, b)| prose.block(i, b)),
-            );
-        }
-        view
-    }
     pub(crate) fn question_cards(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut list = stack().p_4().gap_3();
         if let Some(error) = &self.inbox.error {
@@ -150,7 +128,12 @@ impl Shell {
                     .font_weight(FontWeight::BOLD)
                     .child(h.title.clone()),
             )
-            .child(q.ask.clone());
+            .child(crate::prose::Prose::new(t, self, cx).ask(q));
+        if let Some((key, error)) = &self.inbox.file_error
+            && key == id
+        {
+            card = card.child(div().text_color(rgb(t.colors[2])).child(error.clone()));
+        }
         if let Some(rec) = &h.recommendation {
             card = card.child(
                 div()

@@ -183,6 +183,131 @@ impl Session {
 }
 
 #[test]
+fn evidence_opens_in_place_without_replacing_the_question() {
+    use docket_wire::Action;
+    let mut session = Session::open();
+    let (_, id) = session.ask(None);
+    let root = session.dir.path().join("alpha");
+    fs::File::create_new(root.join("index.html")).expect("html");
+    session.shell.update(&mut session.app, |s, _| {
+        let q = s
+            .model
+            .as_mut()
+            .expect("model")
+            .questions
+            .get_mut(&root)
+            .expect("questions")
+            .first_mut()
+            .expect("question");
+        q.evidence = vec!["index.html".into(), "a.png".into(), "b.png".into()];
+        s.request(Request::Send(Action::Questions));
+        s.request(Request::Send(Action::Evidence(id.clone(), 0)));
+    });
+    assert_eq!(session.state().screen, "Questions");
+    assert_eq!(
+        session.state().recorded_open.as_deref(),
+        root.join("index.html").to_str()
+    );
+    for file in ["a.png", "b.png"] {
+        image::RgbaImage::new(16, 12)
+            .save(root.join(file))
+            .expect("image");
+    }
+    let send = |session: &mut Session, action| {
+        session.shell.update(&mut session.app, |s, cx| {
+            let reply = s.request(Request::Send(action)).0;
+            cx.notify();
+            reply
+        })
+    };
+    send(&mut session, Action::Evidence(id.clone(), 1));
+    session.draw();
+    assert_eq!(session.state().viewer.as_deref(), Some("a.png"));
+    session.click(120., 20.);
+    assert_eq!(session.state().viewer.as_deref(), Some("b.png"));
+    send(&mut session, Action::ViewerPrevious);
+    assert_eq!(session.state().viewer.as_deref(), Some("a.png"));
+    send(&mut session, Action::ViewerNext);
+    assert_eq!(session.state().viewer.as_deref(), Some("b.png"));
+    session.draw();
+    session.click(850., 20.);
+    assert_eq!(
+        session.state().recorded_open.as_deref(),
+        root.join("b.png").to_str()
+    );
+    session.wheel(500.);
+    session.draw();
+    session.click(40., 350.);
+    assert!(session.state().viewer.is_some(), "zoom fills the letterbox");
+    session.dispatch(PlatformInput::KeyDown(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            key: "escape".into(),
+            key_char: None,
+            modifiers: gpui::Modifiers::default(),
+        },
+        is_held: false,
+        prefer_character_input: false,
+    }));
+    assert!(session.state().viewer.is_none());
+    send(&mut session, Action::Evidence(id.clone(), 2));
+    session.draw();
+    session.click(40., 350.);
+    assert!(session.state().viewer.is_none(), "outside the fitted image");
+    send(&mut session, Action::Evidence(id, 2));
+    send(&mut session, Action::ViewerClose);
+    assert!(session.state().viewer.is_none());
+}
+
+#[test]
+fn ask_path_and_relative_markdown_link_open_html() {
+    use docket_wire::Action;
+    let mut session = Session::open();
+    let (_, id) = session.ask(None);
+    let root = session.dir.path().join("alpha");
+    let docs = root.join("builds/test-1.1");
+    let html = docs.join("index.html");
+    fs::File::create_new(&html).expect("html");
+    fs::File::create_new(docs.join("links.md"))
+        .expect("doc")
+        .write_all(b"[Browser](index.html)")
+        .expect("write");
+    session.shell.update(&mut session.app, |s, cx| {
+        let q = s
+            .model
+            .as_mut()
+            .expect("model")
+            .questions
+            .get_mut(&root)
+            .expect("questions")
+            .first_mut()
+            .expect("question");
+        q.ask = "See builds/test-1.1/index.html (open it).".into();
+        q.evidence = vec!["builds/test-1.1/links.md".into()];
+        s.request(Request::Send(Action::Questions));
+        cx.notify();
+    });
+    session.draw();
+    session.click(100., 198.);
+    assert_eq!(
+        session.state().recorded_open.as_deref(),
+        html.to_str(),
+        "ask"
+    );
+    session.shell.update(&mut session.app, |s, cx| {
+        s.evidence.recorded = None;
+        s.request(Request::Send(Action::Evidence(id, 0)));
+        cx.notify();
+    });
+    session.draw();
+    session.click(662., 151.);
+    assert_eq!(
+        session.state().recorded_open.as_deref(),
+        html.to_str(),
+        "drawer"
+    );
+}
+
+#[test]
 fn badges_focus_the_question_instead_of_the_ticket() {
     for graph in [false, true] {
         let mut session = Session::open();

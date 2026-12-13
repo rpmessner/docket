@@ -19,14 +19,14 @@ pub(super) struct Inbox {
     notices: BTreeMap<String, Notice>,
     pending: Option<String>,
     error: Option<String>,
-    pub(super) preview: Option<(usize, String, String)>,
+    pub(super) file_error: Option<(String, String)>,
 }
 impl Inbox {
     pub(super) fn snapshot(&self) -> Self {
         Self {
             marked: self.marked.clone(),
             notices: self.notices.clone(),
-            preview: self.preview.clone(),
+            file_error: self.file_error.clone(),
             error: self.error.clone(),
             ..Self::default()
         }
@@ -92,36 +92,16 @@ impl Shell {
                 .or_insert_with(|| cx.new(|cx| Editor::new(t, cx)));
         }
     }
-    pub(super) fn refresh_evidence(&mut self) {
-        if self.screen == State::Evidence
-            && let Some((n, _, _)) = self.inbox.preview
-            && let Some(id) = self.selected.clone()
-        {
-            self.inbox.preview = self.preview(&id, n);
-        }
-    }
-    fn preview(&self, id: &str, n: usize) -> Option<(usize, String, String)> {
-        let item = self.question(id)?.evidence.get(n)?;
-        let repo = self.repo()?;
-        let root = self.model.as_ref()?.roots.get(&repo.root)?;
-        let text = if let Some(ticket) = repo.get(item) {
-            format!(
-                "# {}\n\n{} · P{}\n\n{}",
-                ticket.title,
-                ticket.status.as_str(),
-                ticket.priority,
-                ticket.body
-            )
-        } else if item.starts_with("http://") || item.starts_with("https://") {
-            format!("External link · [Open in your browser]({item})")
-        } else {
-            crate::drawer::read_path(root, item).unwrap_or_else(|_e| {
-                format!("Could not read {item}. Check that the file exists and is readable text.")
-            })
-        };
-        Some((n, item.clone(), text))
+    fn inspect(&mut self, id: &str, n: usize) -> Result<(), String> {
+        let q = self.question(id).ok_or("unknown question")?;
+        let target = q.evidence.get(n).ok_or("unknown evidence entry")?.clone();
+        let siblings = crate::prose::question_links(q, self.evidence_root());
+        let result = self.open_target(&target, Some(id), &siblings);
+        self.inbox.file_error = result.as_ref().err().map(|e| (id.into(), e.clone()));
+        result
     }
     pub(super) fn question_action(&mut self, id: &str, cmd: Command) -> Result<(), String> {
+        self.inbox.file_error = None;
         let event = cmd.event();
         let from = self.screen;
         let result = (|| {
@@ -138,7 +118,7 @@ impl Shell {
             match cmd {
                 Command::Focus => (),
                 Command::Inspect(n) if step.effects.contains(&Effect::Preview) => {
-                    self.inbox.preview = Some(self.preview(id, n).ok_or("unknown evidence entry")?);
+                    self.inspect(id, n)?;
                 }
                 Command::Reply(response) if step.effects.contains(&Effect::Respond) => {
                     self.respond(id, response)?;
@@ -159,6 +139,9 @@ impl Shell {
             return Err(reason);
         }
         self.inbox.error = None;
+        if event == Event::Inspect {
+            return Ok(());
+        }
         self.transition(event, Some(id.to_owned()))
     }
     fn respond(&mut self, id: &str, r: Response) -> Result<(), String> {
@@ -284,10 +267,13 @@ impl Shell {
         self.flush_wheel();
         self.handled_release = true;
         self.source = "click";
-        if let Err(reason) = self.question_action(id, cmd) {
+        if let Err(reason) = self.question_action(id, cmd)
+            && self.inbox.file_error.is_none()
+        {
             self.inbox.error = Some(reason);
         }
         self.source = "window";
+        self.evidence.launch(cx);
         self.deliver(cx);
         cx.notify();
     }
