@@ -4,12 +4,13 @@ mod paint;
 #[cfg(test)]
 mod tests;
 
-use crate::{Shell, theme::Theme};
+use crate::{Event as Nav, Shell, theme::Theme};
 use diagram::{Diagram, HEIGHT, WIDTH};
 use docket_core::{
     Repository,
     graph::{self, State as Status},
 };
+use docket_wire::{Detail, Transition};
 use gpui::{
     Bounds, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     ScrollEvent, canvas, div, point, prelude::*, px, rgb,
@@ -114,6 +115,7 @@ docket_fsm::machine! {
 
 pub(super) struct Viewport {
     diagrams: Option<std::io::Result<Vec<Diagram>>>,
+    anchor: Option<Pos>,
     current: usize,
     origin: Pos,
     frame: Pos,
@@ -126,6 +128,7 @@ impl Default for Viewport {
     fn default() -> Self {
         Self {
             diagrams: None,
+            anchor: None,
             current: 0,
             origin: Pos::default(),
             frame: Pos::default(),
@@ -147,10 +150,11 @@ impl Viewport {
         repo: &Repository,
         live: Option<&BTreeSet<String>>,
         requested: &mut Option<String>,
-    ) {
+    ) -> Option<Gesture> {
         if self.diagrams.is_some() {
-            return;
+            return None;
         }
+        let mut cancelled = None;
         self.diagrams = Some(graph::build(repo, None, live).map(|mut graph| {
             graph
                 .epics
@@ -160,12 +164,16 @@ impl Viewport {
                 .iter()
                 .position(|e| Some(e.id) == requested.as_deref());
             if prior.is_none() {
+                if self.gesture != State::Idle {
+                    cancelled = self.pointer(Event::Cancel, Point::default());
+                }
                 self.reset();
             }
             self.current = prior.unwrap_or_default();
             *requested = graph.epics.get(self.current).map(|e| e.id.to_owned());
             graph.epics.iter().map(Diagram::new).collect()
         }));
+        cancelled
     }
     fn diagrams(&self) -> &[Diagram] {
         match &self.diagrams {
@@ -182,22 +190,88 @@ impl Viewport {
                 .map_or_else(Camera::default, |d| Camera::fit(self.frame, d.extent))
         })
     }
+    pub(super) fn state(&self) -> (Option<&str>, i64, [i64; 2]) {
+        let camera = self.camera();
+        (
+            self.selected.as_deref(),
+            camera.percent,
+            [camera.offset.x, camera.offset.y],
+        )
+    }
+    pub(super) fn available(&self, event: Nav, target: Option<&str>) -> bool {
+        match event {
+            Nav::Toggle => self
+                .diagram()
+                .is_some_and(|d| d.cards.iter().any(|c| Some(c.id.as_str()) == target)),
+            Nav::Next | Nav::Previous => self.diagrams().len() > 1,
+            Nav::ZoomIn | Nav::ZoomOut | Nav::Reset => self.diagram().is_some(),
+            Nav::Home
+            | Nav::ShowGraph
+            | Nav::ShowQuestions
+            | Nav::Switch
+            | Nav::Pick
+            | Nav::Close => true,
+        }
+    }
+    pub(super) fn apply(&mut self, event: Nav, target: Option<&str>, epic: &mut Option<String>) {
+        match event {
+            Nav::Next | Nav::Previous => {
+                let last = self.diagrams().len().saturating_sub(1);
+                self.current = if event == Nav::Previous {
+                    self.current.checked_sub(1).unwrap_or(last)
+                } else if self.current == last {
+                    0
+                } else {
+                    self.current.saturating_add(1)
+                };
+                *epic = self.diagram().map(|d| d.id.clone());
+                self.reset();
+            }
+            Nav::Toggle => {
+                self.selected = target
+                    .filter(|id| Some(*id) != self.selected.as_deref())
+                    .map(str::to_owned);
+            }
+            Nav::Reset => self.reset(),
+            Nav::ZoomIn | Nav::ZoomOut => {
+                let mut camera = self.camera();
+                camera.zoom(
+                    self.anchor
+                        .take()
+                        .unwrap_or_else(|| self.frame.map(|v| v.div_euclid(2))),
+                    event == Nav::ZoomIn,
+                );
+                self.manual = Some(camera);
+            }
+            Nav::Home
+            | Nav::ShowGraph
+            | Nav::ShowQuestions
+            | Nav::Switch
+            | Nav::Pick
+            | Nav::Close => (),
+        }
+    }
     fn reset(&mut self) {
         self.manual = None;
         self.selected = None;
-        self.pointer(Event::Cancel, Point::default());
     }
-    fn pointer(&mut self, event: Event, p: Point<Pixels>) {
+    fn pointer(&mut self, event: Event, p: Point<Pixels>) -> Option<Gesture> {
         let at = difference(position(p), self.origin);
         let delta = difference(at, self.last);
         if event == Event::Drag
             && self.gesture == State::Pressed
             && delta.x.abs().max(delta.y.abs()) < 3
         {
-            return;
+            return None;
         }
+        let mut action = Gesture {
+            from: self.gesture,
+            hit: None,
+            refused: false,
+        };
         let Ok(next) = step(self.gesture, event) else {
-            return;
+            action.refused = true;
+            return Some(action);
         };
         self.gesture = next.to;
         let mut camera = self.camera();
@@ -215,12 +289,11 @@ impl Viewport {
                             (min.x..max.x).contains(&at.x) && (min.y..max.y).contains(&at.y)
                         })
                     });
-                    self.selected = hit
-                        .filter(|c| Some(&c.id) != self.selected.as_ref())
-                        .map(|c| c.id.clone());
+                    action.hit = hit.map(|c| c.id.clone());
                 }
             }
         }
+        Some(action)
     }
     pub(super) fn render(&self, t: Theme, cx: &Context<Shell>) -> Div {
         if let Some(Err(error)) = &self.diagrams {
@@ -242,22 +315,10 @@ impl Viewport {
             .px_4()
             .py_2();
         if count > 1 {
-            let last = count.saturating_sub(1);
-            let next = if self.current == last {
-                0
-            } else {
-                self.current.saturating_add(1)
-            };
-            for (label, index) in [
-                ("←", self.current.checked_sub(1).unwrap_or(last)),
-                ("→", next),
-            ] {
+            for (label, event) in [("←", Nav::Previous), ("→", Nav::Next)] {
                 bar = bar.child(t.button(label, label.into(), false).on_click(cx.listener(
                     move |s, _, _, cx| {
-                        s.graph.current = index;
-                        s.selected = s.graph.diagram().map(|d| d.id.clone());
-                        s.graph.reset();
-                        cx.notify();
+                        s.navigate(event, cx);
                     },
                 )));
             }
@@ -289,8 +350,7 @@ impl Viewport {
             .child(
                 t.button("reset-graph", "Reset view".into(), false)
                     .on_click(cx.listener(|s, _, _, cx| {
-                        s.graph.reset();
-                        cx.notify();
+                        s.navigate(Nav::Reset, cx);
                     })),
             );
         div()
@@ -334,35 +394,38 @@ impl Viewport {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, _, _| {
-                    s.graph.pointer(Event::Press, e.position);
+                    s.gesture(Event::Press, e.position);
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseUpEvent, _, cx| {
-                    s.graph.pointer(Event::Release, e.position);
+                    s.gesture(Event::Release, e.position);
                     cx.notify();
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|s, e: &MouseUpEvent, _, _| s.graph.pointer(Event::Cancel, e.position)),
+                cx.listener(|s, e: &MouseUpEvent, _, _| s.gesture(Event::Cancel, e.position)),
             )
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                 if e.dragging() && s.graph.gesture != State::Idle {
-                    s.graph.pointer(Event::Drag, e.position);
+                    s.gesture(Event::Drag, e.position);
                     cx.notify();
                 }
             }))
             .on_scroll(cx.listener(|s, e: &ScrollEvent, _, cx| {
                 let dy = e.delta.pixel_delta(px(20.)).y;
                 if dy != px(0.) {
-                    let mut camera = s.graph.camera();
-                    camera.zoom(
-                        difference(position(e.position), s.graph.origin),
-                        dy > px(0.),
-                    );
-                    s.graph.manual = Some(camera);
+                    s.graph.anchor = Some(difference(position(e.position), s.graph.origin));
+                    drop(s.transition(
+                        if dy > px(0.) {
+                            Nav::ZoomIn
+                        } else {
+                            Nav::ZoomOut
+                        },
+                        None,
+                    ));
                     cx.notify();
                 }
             }))
@@ -378,6 +441,46 @@ impl Viewport {
             area = area.child(camera.card(t, card, selected == Some(&card.id), faded));
         }
         area
+    }
+}
+pub(super) struct Gesture {
+    from: State,
+    hit: Option<String>,
+    refused: bool,
+}
+impl Shell {
+    pub(super) fn cancel_gesture(&mut self) {
+        self.gesture(Event::Cancel, Point::default());
+    }
+    pub(super) fn cancelled(&mut self, action: Gesture) {
+        self.observe_gesture(Event::Cancel, action);
+    }
+    fn gesture(&mut self, event: Event, p: Point<Pixels>) {
+        if event == Event::Cancel && self.graph.gesture == State::Idle {
+            return;
+        }
+        let Some(action) = self.graph.pointer(event, p) else {
+            return;
+        };
+        self.observe_gesture(event, action);
+    }
+    fn observe_gesture(&mut self, event: Event, action: Gesture) {
+        self.record(Detail::Gesture(Transition {
+            state: format!("{:?}", action.from),
+            event: format!("{event:?}"),
+            next: format!("{:?}", self.graph.gesture),
+            refused: action.refused.then(|| "NoPress".into()),
+            target: action.hit.clone(),
+        }));
+        if action.from == State::Pressed && event == Event::Release {
+            self.hit.clone_from(&action.hit);
+            drop(self.transition(Nav::Toggle, action.hit));
+        } else if action.from == State::Panning && matches!(event, Event::Release | Event::Cancel) {
+            self.hit = Some("drag".into());
+            self.record(Detail::DragEnd {
+                pan: self.graph.state().2,
+            });
+        }
     }
 }
 fn legend(t: Theme) -> Div {

@@ -50,6 +50,10 @@ mod tests {
             "question wait",
             "question reopen",
             "ui",
+            "ui state",
+            "ui events",
+            "ui send",
+            "ui shot",
         ] {
             let words: Vec<_> = path.split_whitespace().collect();
             let page = help(&[&["help"][..], &words].concat());
@@ -64,6 +68,30 @@ mod tests {
                     .count()
                     >= 2,
                 "{page}"
+            );
+        }
+    }
+    #[test]
+    fn window_commands_need_a_live_window() {
+        let tmp = tempfile::tempdir().expect("runtime");
+        for args in [
+            &["state"][..],
+            &["events"],
+            &["send", "board"],
+            &["shot", "board.png"],
+        ] {
+            let result = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .env("XDG_RUNTIME_DIR", tmp.path())
+                .arg("ui")
+                .args(args)
+                .output()
+                .expect("run");
+            assert!(!result.status.success());
+            assert!(
+                std::str::from_utf8(&result.stderr)
+                    .expect("stderr")
+                    .contains("no running docket window"),
+                "{result:?}"
             );
         }
     }

@@ -1,0 +1,454 @@
+use crate::{Effect, Event, Shell, State, graph, model, navigation};
+use docket_wire::{Action, Reply, Request};
+use docket_wire::{Detail, Transition, WindowState};
+use gpui::{Context, Pixels, Point, ScrollHandle};
+use std::{io, time::Instant};
+
+#[derive(Default)]
+pub(super) struct Scroll {
+    pub board: ScrollHandle,
+    pub drawer: ScrollHandle,
+    pub repos: ScrollHandle,
+    pub notices: ScrollHandle,
+    pub finished: ScrollHandle,
+}
+impl Scroll {
+    pub(super) fn copy(&self) -> Self {
+        fn copy(handle: &ScrollHandle) -> ScrollHandle {
+            let new = ScrollHandle::new();
+            new.set_offset(handle.offset());
+            new
+        }
+        Self {
+            board: copy(&self.board),
+            drawer: copy(&self.drawer),
+            repos: copy(&self.repos),
+            notices: copy(&self.notices),
+            finished: copy(&self.finished),
+        }
+    }
+}
+fn xy(p: Point<Pixels>) -> [f32; 2] {
+    [p.x.into(), p.y.into()]
+}
+impl Shell {
+    fn repo(&self) -> Option<&docket_core::Repository> {
+        self.model.as_ref()?.repos.get(self.repo)
+    }
+    pub(super) fn state(&self) -> WindowState {
+        let graph = self.screen == State::Graph;
+        let (selection, zoom, pan) = self.graph.state();
+        WindowState {
+            pid: std::process::id(),
+            screen: format!("{:?}", self.screen),
+            repo: self.repo().map(|r| model::name(&r.root)),
+            selection: if graph {
+                selection.map(str::to_owned)
+            } else {
+                self.selected.clone()
+            },
+            epic: self.epic(),
+            zoom: graph.then_some(zoom),
+            pan: graph.then_some(pan),
+            scroll: docket_wire::Scroll {
+                board: xy(self.scroll.board.offset()),
+                drawer: xy(self.scroll.drawer.offset()),
+                repos: xy(self.scroll.repos.offset()),
+                notices: xy(self.scroll.notices.offset()),
+                finished: xy(self.scroll.finished.offset()),
+            },
+            size: [self.size.width.into(), self.size.height.into()],
+        }
+    }
+    fn epic(&self) -> Option<String> {
+        if self.screen == State::Graph {
+            self.selected.clone()
+        } else {
+            self.repo()?.get(self.selected.as_deref()?)?.parent.clone()
+        }
+    }
+    pub(super) fn record(&self, detail: Detail) {
+        if let Some(log) = &self.journal {
+            log.record(
+                self.source,
+                self.repo().map(|r| model::name(&r.root)),
+                self.epic(),
+                detail,
+            );
+        }
+    }
+    pub(super) fn slow(&self, kind: &str, start: Instant) {
+        let ms = start.elapsed().as_millis();
+        if ms > 50 {
+            let ms = ms.try_into().unwrap_or(u64::MAX);
+            self.record(if kind == "reload" {
+                Detail::Reload { ms }
+            } else {
+                Detail::Frame { ms }
+            });
+        }
+    }
+    pub(super) fn click(&self, hit: Option<&str>) {
+        self.record(Detail::Click {
+            hit: hit.map(str::to_owned),
+        });
+    }
+    pub(super) fn activate(
+        &mut self,
+        event: Event,
+        target: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.hit = Some(format!("{event:?}"));
+        self.source = "click";
+        if self.transition(event, target).is_ok() {
+            cx.notify();
+        }
+        self.source = "window";
+    }
+    pub(super) fn prepare(&mut self) {
+        if self.screen == State::Graph
+            && let Some(repo) = self.model.as_ref().and_then(|m| m.repos.get(self.repo))
+            && let Some(cancelled) =
+                self.graph
+                    .prepare(repo, self.live.as_ref(), &mut self.selected)
+        {
+            self.cancelled(cancelled);
+        }
+    }
+    pub(super) fn transition(
+        &mut self,
+        event: Event,
+        target: Option<String>,
+    ) -> Result<(), String> {
+        let from = self.screen;
+        let result = navigation::step(from, event).map_err(|e| format!("{e:?}"));
+        if let Ok(next) = result {
+            if from == State::Graph
+                && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut)
+            {
+                self.cancel_gesture();
+            }
+            if matches!(event, Event::Switch | Event::ShowGraph) {
+                self.graph = graph::Viewport::default();
+            }
+            self.screen = next.to;
+            for effect in next.effects {
+                match effect {
+                    Effect::Clear => self.selected = None,
+                }
+            }
+            if matches!(event, Event::Pick | Event::ShowGraph) {
+                self.selected.clone_from(&target);
+            }
+            self.prepare();
+            if self.screen == State::Graph {
+                self.graph
+                    .apply(event, target.as_deref(), &mut self.selected);
+            }
+        }
+        self.log_transition(from, event, target, result.as_ref().err());
+        result.map(|_| ())
+    }
+    fn log_transition(
+        &self,
+        from: State,
+        event: Event,
+        target: Option<String>,
+        error: Option<&String>,
+    ) {
+        self.record(Detail::Navigation(Transition {
+            state: format!("{from:?}"),
+            event: format!("{event:?}"),
+            next: format!("{:?}", self.screen),
+            refused: error.cloned(),
+            // Never echo arbitrary command arguments into the persistent log.
+            target: target.filter(|_| error.is_none()),
+        }));
+        if error.is_none() && matches!(event, Event::ZoomIn | Event::ZoomOut) {
+            let (_, percent, pan) = self.graph.state();
+            self.record(Detail::Zoom { percent, pan });
+        }
+    }
+    fn validate(&self, event: Event, target: Option<&str>) -> Result<(), String> {
+        // Let transition record the machine's own refusal before any target guard.
+        if navigation::step(self.screen, event).is_err() {
+            return Ok(());
+        }
+        if event == Event::Close && self.screen != State::Reading {
+            return Err("drawer is closed".into());
+        }
+        if matches!(event, Event::Pick | Event::ShowGraph)
+            && let Some(id) = target
+        {
+            let board = self.screen == State::Dashboard
+                || (self.screen == State::Reading && self.size.width >= gpui::px(860.));
+            if !board
+                || !self.repo().is_some_and(|r| {
+                    docket_core::graph::dashboard(r, self.live.as_ref())
+                        .rows
+                        .iter()
+                        .any(|row| {
+                            if event == Event::ShowGraph {
+                                row.epic_id == Some(id)
+                            } else {
+                                row.cells
+                                    .iter()
+                                    .any(|cell| cell.cards.iter().any(|c| c.ticket.id == id))
+                            }
+                        })
+                })
+            {
+                return Err("not a board target".into());
+            }
+        }
+        if !self.graph.available(event, target) {
+            return Err("not a graph target".into());
+        }
+        Ok(())
+    }
+    fn send(&mut self, action: Action) -> Result<(), String> {
+        self.prepare();
+        let (event, target) = match action {
+            Action::Board => (Event::Home, None),
+            Action::Graph(id) => (Event::ShowGraph, id),
+            Action::Questions => (Event::ShowQuestions, None),
+            Action::Close => (Event::Close, None),
+            Action::Next => (Event::Next, None),
+            Action::Previous => (Event::Previous, None),
+            Action::ZoomIn => (Event::ZoomIn, None),
+            Action::ZoomOut => (Event::ZoomOut, None),
+            Action::Reset => (Event::Reset, None),
+            Action::Select(id) => (
+                if self.screen == State::Graph {
+                    Event::Toggle
+                } else {
+                    Event::Pick
+                },
+                Some(id),
+            ),
+            Action::Repo(name) => {
+                let mut hits = self
+                    .model
+                    .iter()
+                    .flat_map(|m| m.repos.iter())
+                    .enumerate()
+                    .filter(|(_, r)| model::name(&r.root) == name);
+                let Some((index, _)) = hits.next().filter(|_| hits.next().is_none()) else {
+                    let reason = String::from("unknown or ambiguous repo");
+                    self.log_transition(self.screen, Event::Switch, None, Some(&reason));
+                    return Err(reason);
+                };
+                self.repo = index;
+                (Event::Switch, Some(name))
+            }
+        };
+        if let Err(reason) = self.validate(event, target.as_deref()) {
+            self.log_transition(self.screen, event, None, Some(&reason));
+            return Err(reason);
+        }
+        self.transition(event, target)
+    }
+    pub(super) fn request(&mut self, request: Request) -> (Reply, Vec<u8>) {
+        let result = match request {
+            Request::State => Ok((Reply::State(self.state()), Vec::new())),
+            Request::Send(action) => {
+                self.source = "send";
+                let result = self.send(action);
+                self.source = "window";
+                result.map(|()| (Reply::State(self.state()), Vec::new()))
+            }
+            Request::Events { since, cursor } => self
+                .journal
+                .as_ref()
+                .ok_or_else(|| io::Error::other("window log unavailable"))
+                .and_then(|j| j.events(since, cursor))
+                .map(|(next, bytes)| (Reply::Events(next), bytes))
+                .map_err(|e| e.to_string()),
+            Request::Shot => self.shot().map(|bytes| {
+                (
+                    Reply::Shot(bytes.len().try_into().unwrap_or(u64::MAX)),
+                    bytes,
+                )
+            }),
+        };
+        result.unwrap_or_else(|e| (Reply::Error(e), Vec::new()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{journal::Journal, navigation::TABLE};
+    #[test]
+    fn every_navigation_pair_records_the_real_outcome() {
+        let tmp = tempfile::tempdir().expect("log");
+        for row in TABLE {
+            for &from in row.from {
+                let mut shell = Shell::empty(Some(Journal(tmp.path().to_owned())));
+                shell.screen = from;
+                let result = shell.transition(row.event, None);
+                assert_eq!(result.is_ok(), row.result.is_ok());
+                let records = shell.records().expect("log");
+                let entry = records
+                    .iter()
+                    .rev()
+                    .find_map(|r| {
+                        if let Detail::Navigation(t) = &r.detail {
+                            Some(t)
+                        } else {
+                            None
+                        }
+                    })
+                    .expect("transition");
+                assert_eq!(entry.state, format!("{from:?}"));
+                assert_eq!(entry.event, format!("{:?}", row.event));
+                assert_eq!(
+                    entry.next,
+                    format!("{:?}", row.result.map_or(from, |r| r.to))
+                );
+                assert_eq!(entry.refused.is_some(), result.is_err());
+            }
+        }
+    }
+    #[test]
+    fn gpui_distinguishes_empty_space_from_a_footer_click() {
+        use gpui::{
+            AppContext, HeadlessAppContext, MouseDownEvent, MouseUpEvent, PlatformInput, point, px,
+            size,
+        };
+        let tmp = tempfile::tempdir().expect("state");
+        let mut app = HeadlessAppContext::new(gpui_platform::current_platform(true).text_system());
+        let shell = app.new(|_| Shell::empty(Some(Journal(tmp.path().to_owned()))));
+        let handle = app
+            .open_window(size(px(800.), px(600.)), |_, _| shell.clone())
+            .expect("headless");
+        for position in [point(px(400.), px(300.)), point(px(40.), px(580.))] {
+            app.update_window(handle.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_mouse_move(position, cx);
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            })
+            .expect("click");
+            app.run_until_parked();
+        }
+        let records = shell.update(&mut app, |s, _| s.records()).expect("log");
+        let clicks: Vec<_> = records
+            .into_iter()
+            .filter_map(|r| {
+                if let Detail::Click { hit } = r.detail {
+                    Some(hit)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(clicks, [None, Some("Home".into())]);
+    }
+    #[test]
+    fn scripted_wire_session_can_only_select_rendered_tickets() {
+        use std::{fs, io::Write, os::unix::net::UnixStream};
+        let tmp = tempfile::tempdir().expect("state");
+        let dir = tmp.path().join("tickets");
+        fs::create_dir(&dir).expect("tickets");
+        let template = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        for (id, text) in [
+            ("test-1", template.replace("type: task", "type: epic")),
+            (
+                "test-1.1",
+                template
+                    .replace("test-1", "test-1.1")
+                    .replace("parent: null", "parent: test-1"),
+            ),
+        ] {
+            fs::File::create_new(dir.join(format!("{id}.md")))
+                .expect("fixture")
+                .write_all(text.as_bytes())
+                .expect("write");
+        }
+        let mut shell = Shell::empty(Some(Journal(tmp.path().to_owned())));
+        shell.model = Some(crate::Model {
+            repos: vec![docket_core::Repository::load(tmp.path()).expect("repo")],
+            ..Default::default()
+        });
+        let mut roundtrip = |req: Request| {
+            let (a, b) = UnixStream::pair().expect("socket");
+            docket_wire::write(&a, &req, &[]).expect("request");
+            let (input, _reader) = docket_wire::read(&b).expect("input");
+            let (reply, body) = shell.request(input);
+            docket_wire::write(&b, &reply, &body).expect("reply");
+            docket_wire::read::<Reply>(&a).expect("response").0
+        };
+        for action in [
+            Action::Select("test-1.1".into()),
+            Action::Close,
+            Action::Graph(Some("test-1".into())),
+            Action::Select("test-1.1".into()),
+            Action::ZoomIn,
+        ] {
+            assert!(matches!(roundtrip(Request::Send(action)), Reply::State(_)));
+        }
+        assert!(matches!(
+            roundtrip(Request::Send(Action::Select("not-a-card".into()))),
+            Reply::Error(_)
+        ));
+        assert!(
+            matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="Graph" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(35))
+        );
+        let records = shell.records().expect("records");
+        assert!(records.iter().any(|r|matches!(&r.detail,Detail::Navigation(t) if t.event=="Toggle" && t.target.as_deref()==Some("test-1.1"))));
+        assert!(records.iter().any(|r|matches!(&r.detail,Detail::Navigation(t) if t.refused.is_some() && t.target.is_none())));
+    }
+    #[test]
+    fn session_without_display() {
+        let tmp = tempfile::tempdir().expect("log");
+        let mut shell = Shell::empty(Some(Journal(tmp.path().to_owned())));
+        for action in [Action::Board, Action::Questions] {
+            assert!(matches!(
+                shell.request(Request::Send(action)).0,
+                Reply::State(_)
+            ));
+        }
+        assert!(matches!(
+            shell.request(Request::Send(Action::Close)).0,
+            Reply::Error(_)
+        ));
+        assert!(matches!(shell.request(Request::State).0,Reply::State(s) if s.screen=="Questions"));
+        shell.click(None);
+        let records = shell.records().expect("log");
+        assert!(records.iter().any(|v| matches!(&v.detail,Detail::Navigation(t) if t.refused.as_deref()==Some("NotOnDashboard"))));
+        assert!(
+            records
+                .iter()
+                .any(|v| matches!(v.detail, Detail::Click { hit: None }))
+        );
+    }
+    impl Shell {
+        fn records(&mut self) -> io::Result<Vec<docket_wire::Record>> {
+            let (_, body) = self.request(Request::Events {
+                since: 0,
+                cursor: None,
+            });
+            std::str::from_utf8(&body)
+                .map_err(io::Error::other)?
+                .lines()
+                .map(|s| Ok(serde_json::from_str(s)?))
+                .collect()
+        }
+    }
+}

@@ -446,4 +446,51 @@ pub(crate) static COMMANDS: &[Command] = &[
         ["ui", "ui --help"],
         "No ticket output on a terminal or when piped. No --json support."
     ),
+    command!(
+        Window,
+        "ui state",
+        "Read the running window.",
+        "",
+        "With multiple windows, set DOCKET_WINDOW_PID to one of the listed PIDs.\nScroll is the signed content offset in logical pixels. Zoom is a percent.",
+        &[],
+        ["ui state", "ui state | jq .screen"],
+        "JSON: pid, screen, repo, selection, epic, scroll, zoom and size."
+    ),
+    command!(
+        Window,
+        "ui shot",
+        "Save a PNG of the running window.",
+        "<path>",
+        "Render the view even if covered. Use a new file, relative to this shell\nor absolute. Set DOCKET_WINDOW_PID to choose among running windows.",
+        &[],
+        ["ui shot board.png", "ui shot /tmp/graph.png"],
+        "PNG at the given path. No stdout."
+    ),
+    command!(
+        Window,
+        "ui events",
+        "Read the local window log.",
+        "[--since <time>] [--follow]",
+        "Requires a running window. All windows share two 4 MiB log files in\n$XDG_STATE_HOME/docket (default ~/.local/state/docket). Select a server\nwith DOCKET_WINDOW_PID; filter by pid to isolate one window.",
+        &[
+            ("--since", "TIME", "Unix milliseconds, inclusive."),
+            (
+                "--follow",
+                "",
+                "Keep printing new records until interrupted."
+            )
+        ],
+        ["ui events --since 1800000000000", "ui events --follow"],
+        "One JSON object per line, oldest first."
+    ),
+    command!(
+        Window,
+        "ui send",
+        "Navigate the running window.",
+        "<event> [arg]",
+        "board | graph [board epic ID] | questions | repo NAME | select ID | close\nGraph only: next | previous | zoom in | zoom out | reset. Select toggles\na graph card or opens a board card. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
+        &[],
+        ["ui send graph", "ui send select app-1.2", "ui send zoom in"],
+        "Window state as JSON. Refused actions exit non-zero."
+    ),
 ];

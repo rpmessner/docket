@@ -34,7 +34,12 @@ impl Theme {
         }
     }
 
-    pub(super) fn board(self, board: &Dashboard<'_>, cx: &Context<Shell>) -> Div {
+    pub(super) fn board(
+        self,
+        board: &Dashboard<'_>,
+        scroll: &crate::control::Scroll,
+        cx: &Context<Shell>,
+    ) -> Div {
         let colors = board.headers.each_ref().map(|h| self.color(h.state));
         let mut headings = columns()
             .flex_none()
@@ -62,6 +67,7 @@ impl Theme {
         }
         let mut rows = div()
             .id("projects")
+            .track_scroll(&scroll.board)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -94,6 +100,7 @@ impl Theme {
             rows = rows.child(
                 div()
                     .id("finished")
+                    .track_scroll(&scroll.finished)
                     .overflow_x_scroll()
                     .whitespace_nowrap()
                     .text_xs()
@@ -138,8 +145,7 @@ impl Theme {
                     .cursor_pointer()
                     .hover(|s| s.text_color(rgb(self.accent)))
                     .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.navigate(Event::ShowGraph, cx);
-                        shell.selected = Some(id.clone());
+                        shell.activate(Event::ShowGraph, Some(id.clone()), cx);
                     })),
             );
         } else {
@@ -168,8 +174,7 @@ impl Theme {
             .cursor_pointer()
             .hover(|s| s.bg(rgb(self.border)))
             .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.navigate(Event::Pick, cx);
-                shell.selected = Some(id.clone());
+                shell.activate(Event::Pick, Some(id.clone()), cx);
             }))
             .child(
                 div()
