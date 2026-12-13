@@ -1,5 +1,6 @@
 //! Native Dashboard and shell.
 mod columns;
+mod graph;
 mod model;
 mod navigation;
 mod theme;
@@ -22,6 +23,7 @@ struct Shell {
     started: Instant,
     repo: usize,
     columns: columns::Viewport,
+    graph: graph::Viewport,
     selected: Option<String>,
     screen: State,
     live: Option<BTreeSet<String>>,
@@ -83,6 +85,7 @@ impl Shell {
             started,
             repo: 0,
             columns: columns::Viewport::default(),
+            graph: graph::Viewport::default(),
             selected: None,
             screen: State::Dashboard,
             live: None,
@@ -98,6 +101,7 @@ impl Shell {
             self.repo = 0;
             self.navigate(Event::Switch, cx);
         }
+        self.graph.invalidate();
         self.model = Some(model);
         cx.notify();
     }
@@ -115,6 +119,7 @@ impl Shell {
                             Err(_) if shell.live.is_some() => shell.live = None,
                             Ok(_) | Err(_) => return,
                         }
+                        shell.graph.invalidate();
                         cx.notify();
                     })
                     .is_err()
@@ -131,6 +136,9 @@ impl Shell {
         if let Ok(next) = navigation::step(self.screen, event) {
             if event == Event::Switch {
                 self.columns = columns::Viewport::default();
+            }
+            if event == Event::Switch || event == Event::ShowGraph {
+                self.graph = graph::Viewport::default();
             }
             self.screen = next.to;
             for effect in next.effects {

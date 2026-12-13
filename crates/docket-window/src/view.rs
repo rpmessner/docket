@@ -13,7 +13,7 @@ fn stack() -> Div {
 }
 
 impl Theme {
-    fn button(
+    pub(super) fn button(
         self,
         id: impl Into<gpui::ElementId>,
         label: String,
@@ -135,15 +135,7 @@ impl Shell {
         if !drawer || !narrow {
             let content = match self.screen {
                 State::Dashboard | State::Reading => t.dashboard(&board, self, cx),
-                State::Graph => stack()
-                    .p_4()
-                    .children(
-                        self.selected
-                            .as_deref()
-                            .and_then(|id| repo.get(id))
-                            .map(|ticket| format!("Graph · {}", ticket.title)),
-                    )
-                    .child(div().text_xs().child("Graph is not built yet.")),
+                State::Graph => return body.child(self.graph.render(t, cx)),
                 State::Questions => div().p_4().text_xs().child("Questions is not built yet."),
             };
             body = body.child(
@@ -231,6 +223,10 @@ impl Render for Shell {
             );
             if let Some(repo) = model.repos.get(self.repo) {
                 header = header.child(div().flex_1().truncate().child(model::name(&repo.root)));
+                if self.screen == State::Graph {
+                    self.graph
+                        .prepare(repo, self.live.as_ref(), &mut self.selected);
+                }
                 body = self.body(t, repo, window.viewport_size().width < px(860.), cx);
             }
             let mut switcher = row().id("repos").overflow_x_scroll();

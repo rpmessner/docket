@@ -1,0 +1,123 @@
+use super::*;
+use std::io::Write;
+
+#[test]
+fn pan_is_in_screen_pixels_and_zoom_keeps_the_cursor_fixed() {
+    let mut view = Camera::default();
+    let card = point(300, 180);
+    let cursor = point(224, 247);
+    view.pan(card, cursor);
+    assert_eq!(view.project(card), cursor);
+    for _ in 0..40 {
+        view.zoom(cursor, true);
+        assert_eq!(view.project(card), cursor);
+    }
+    assert_eq!(view.percent, 300);
+    let moved = point(254, 177);
+    view.pan(cursor, moved);
+    assert_eq!(view.project(card), moved);
+    for _ in 0..40 {
+        view.zoom(moved, false);
+        assert_eq!(view.project(card), moved);
+    }
+    assert_eq!(view.percent, 25);
+}
+
+#[test]
+fn fit_obeys_both_axes_and_zoom_limits() {
+    let frame = point(800, 360);
+    for (extent, percent) in [
+        (point(300, 200), 100),
+        (point(1600, 300), 50),
+        (point(800, 900), 40),
+        (point(4000, 2000), 25),
+    ] {
+        assert_eq!(Camera::fit(frame, extent).percent, percent);
+    }
+}
+
+#[test]
+fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
+    // dot-ttt's dependency shape, including isolated tickets and long fan-out.
+    let dir = tempfile::tempdir()?;
+    let tickets = dir.path().join("tickets");
+    std::fs::create_dir(&tickets)?;
+    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+    std::fs::File::create_new(tickets.join("test-1.md"))?
+        .write_all(template.replace("type: task", "type: epic").as_bytes())?;
+    for i in 1..=31 {
+        let blockers = match i {
+            1 => "8",
+            5 => "11",
+            6 => "1 10 12 2 3 5",
+            7 => "6",
+            13 => "9",
+            15 => "1 13 4",
+            20 => "21",
+            22 => "20",
+            23 => "22",
+            24 => "23",
+            25 => "24",
+            26 => "16 25",
+            27 => "18",
+            29 => "26 28",
+            30 => "28",
+            _ => "",
+        }
+        .split_whitespace()
+        .map(|id| format!("test-1.{id}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+        let id = format!("test-1.{i}");
+        std::fs::File::create_new(tickets.join(format!("{id}.md")))?.write_all(
+            template
+                .replace("test-1", &id)
+                .replace("parent: null", "parent: test-1")
+                .replace("blocked_by: []", &format!("blocked_by: [{blockers}]"))
+                .as_bytes(),
+        )?;
+    }
+    let repo = Repository::load(dir.path()).map_err(std::io::Error::other)?;
+    let graph = graph::build(&repo, None, None)?;
+    let epic = graph
+        .epics
+        .first()
+        .ok_or_else(|| std::io::Error::other("missing epic"))?;
+    check_clearance(&Diagram::new(epic));
+    Ok(())
+}
+fn check_clearance(diagram: &Diagram) {
+    assert_eq!(diagram.cards.len(), 31);
+    assert_eq!(diagram.lines.len(), 24);
+    for line in &diagram.lines {
+        for pair in line.points.windows(2) {
+            if let [a, b] = pair {
+                assert!(a.x == b.x || a.y == b.y);
+                for card in &diagram.cards {
+                    let p = card.origin;
+                    assert!(
+                        a.x.max(b.x) <= p.x
+                            || a.x.min(b.x) >= p.x.saturating_add(WIDTH)
+                            || a.y.max(b.y) <= p.y
+                            || a.y.min(b.y) >= p.y.saturating_add(HEIGHT),
+                        "{a:?} to {b:?} crosses {}",
+                        card.id
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn only_a_click_selects() {
+    for row in TABLE {
+        for &from in row.from {
+            let result = step(from, row.event);
+            assert_eq!(
+                result.is_ok_and(|s| s.effects.contains(&Effect::Pick)),
+                from == State::Pressed && row.event == Event::Release
+            );
+        }
+    }
+}
