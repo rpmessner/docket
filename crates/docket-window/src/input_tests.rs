@@ -118,6 +118,16 @@ impl Session {
         self.press(x, y);
         self.release(x, y);
     }
+    fn click_graph(&mut self, label: &str) {
+        let point = self.shell.update(&mut self.app, |shell, _| {
+            *shell
+                .graph
+                .graph_targets
+                .get(label)
+                .expect("rendered graph target")
+        });
+        self.click(point.x.into(), point.y.into());
+    }
     fn graph(&mut self) {
         self.click(180., 698.);
         self.draw();
@@ -1294,7 +1304,7 @@ fn badges_focus_the_question_instead_of_the_ticket() {
         let (_store, id) = session.ask(None);
         if graph {
             session.graph();
-            session.click(596., 354.);
+            session.click_graph("badge-test-1.1");
         } else {
             session.click(640., 210.);
         }

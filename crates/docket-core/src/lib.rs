@@ -15,5 +15,5 @@ pub mod status;
 mod ticket;
 
 pub use codec::{ParseError, parse, print};
-pub use repository::{Repository, RepositoryError, Tree};
+pub use repository::{GoReceipt, Repository, RepositoryError, Tree};
 pub use ticket::{Role, Status, Ticket, TicketType, natural_cmp, valid_id};

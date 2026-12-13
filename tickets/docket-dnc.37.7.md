@@ -2,7 +2,7 @@
 id: docket-dnc.37.7
 title: "Graph: mark every ready ticket of an epic, or of the whole view, go in one action"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Graph marks all ready work go per epic or across epics, with preview, receipt and exact Undo, one wake-up per batch; gate passes after merging main."
 ---
 
 ## What to build

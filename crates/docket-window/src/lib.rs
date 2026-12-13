@@ -52,6 +52,7 @@ struct Shell {
     started: Instant,
     repo: usize,
     graph: graph::Viewport,
+    last_batch: Option<Instant>,
     filters: std::collections::BTreeMap<PathBuf, list::Filters>,
     search: Option<list::Search>,
     list_scroll: gpui::UniformListScrollHandle,
@@ -181,6 +182,7 @@ impl Shell {
             active: false,
             repo: 0,
             graph: graph::Viewport::default(),
+            last_batch: None,
             filters: std::collections::BTreeMap::default(),
             search: None,
             list_scroll: gpui::UniformListScrollHandle::default(),
@@ -203,7 +205,9 @@ impl Shell {
     fn install(&mut self, mut model: Model, started: Instant, cx: &mut Context<Self>) -> bool {
         // A read already in flight at publication can still contain the open
         // question. Retry before installing, even if the receipt has expired.
-        if self.inbox.last_write.is_some_and(|write| write > started) {
+        if self.inbox.last_write.is_some_and(|write| write > started)
+            || self.last_batch.is_some_and(|write| write > started)
+        {
             return false;
         }
         self.flush_wheel();
