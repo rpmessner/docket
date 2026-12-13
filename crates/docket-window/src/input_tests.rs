@@ -7,6 +7,8 @@ use gpui::{
 };
 use std::{fs, io::Write, time::Duration};
 
+mod wake;
+
 struct Session {
     app: HeadlessAppContext,
     handle: WindowHandle<Shell>,

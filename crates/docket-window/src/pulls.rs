@@ -307,17 +307,38 @@ impl Shell {
                 .entry(repo.root.clone())
                 .or_insert_with(|| Cache::new(now));
             if cache.request(trigger, now) {
-                Self::read_pulls(repo.root.clone(), self.pulls.path.clone(), cx);
+                Self::read_pulls(repo.root.clone(), cache, self.pulls.path.clone(), cx);
                 cx.notify();
             }
         }
     }
-    fn read_pulls(root: PathBuf, path: Option<OsString>, cx: &Context<Self>) {
+    fn read_pulls(root: PathBuf, cache: &Cache, path: Option<OsString>, cx: &Context<Self>) {
+        let previous: Vec<_> = cache
+            .rows
+            .iter()
+            .flatten()
+            .map(|p| (p.url.clone(), p.number))
+            .collect();
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
-            let result = cx
+            let (result, outcomes) = cx
                 .background_spawn(async move {
-                    gh::fetch(&dir, path.as_deref(), Duration::from_secs(12))
+                    let result = gh::fetch(&dir, path.as_deref(), Duration::from_secs(12));
+                    let mut outcomes = Vec::new();
+                    if let Ok(rows) = &result {
+                        let open: std::collections::BTreeSet<_> =
+                            rows.iter().map(|p| &p.url).collect();
+                        for (url, n) in previous {
+                            if crate::wake::left_listing(open.contains(&url)) {
+                                let state = gh::outcome(&dir, path.as_deref(), &url);
+                                // gh::identity validated owner/repo/pull/number on the original read.
+                                if let Some(repo) = url.rsplit('/').nth(2) {
+                                    outcomes.push((repo.to_owned(), n, state));
+                                }
+                            }
+                        }
+                    }
+                    (result, outcomes)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
@@ -329,9 +350,22 @@ impl Shell {
                     shell.pulls.listings.remove(&root);
                     return;
                 }
+                for (repo, n, state) in outcomes {
+                    let notice = match state {
+                        Ok(gh::Outcome::Open) => continue,
+                        Ok(gh::Outcome::Merged) => delivery::Wake::Merged(repo, n),
+                        Ok(gh::Outcome::Closed) => delivery::Wake::Closed(repo, n),
+                        Err(reason) => {
+                            shell.wake_failed(&root, format!("#{n}"), reason.into());
+                            continue;
+                        }
+                    };
+                    let address = shell.model.as_ref().and_then(|m| m.wake_address(&root));
+                    Self::wake(&root, address, notice, cx);
+                }
                 if let Some(cache) = shell.pulls.listings.get_mut(&root) {
                     if cache.finish(result, cx.background_executor().now()) {
-                        Self::read_pulls(root, shell.pulls.path.clone(), cx);
+                        Self::read_pulls(root, cache, shell.pulls.path.clone(), cx);
                     }
                     cx.notify();
                 }
@@ -423,7 +457,7 @@ impl Shell {
         if let Some(cache) = self.pulls.listings.get_mut(root)
             && cache.request(Trigger::Approved, cx.background_executor().now())
         {
-            Self::read_pulls(root.to_owned(), self.pulls.path.clone(), cx);
+            Self::read_pulls(root.to_owned(), cache, self.pulls.path.clone(), cx);
         }
         let id = question.header.id.clone();
         if let Some(model) = &mut self.model {

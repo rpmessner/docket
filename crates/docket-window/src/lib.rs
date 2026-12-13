@@ -20,6 +20,7 @@ mod theme;
 mod timeline;
 mod view;
 mod viewer;
+mod wake;
 mod wheel;
 
 use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
@@ -182,6 +183,7 @@ impl Shell {
         self.flush_wheel();
         let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
         let current = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root));
+        self.wake_ready(&model, cx);
         self.pulls.configure(&model);
         self.model = Some(model);
         self.start_pulls(cx);

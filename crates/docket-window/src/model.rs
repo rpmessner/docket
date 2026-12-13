@@ -67,6 +67,8 @@ impl QuestionFeed {
 pub(super) struct Model {
     pub repos: Vec<docket_core::Repository>,
     pub coordinator: Option<String>,
+    // Keep the last disk snapshot independent of optimistic drawer edits.
+    pub queue: BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
@@ -87,6 +89,13 @@ impl Model {
                 name(&repo.root)
             )),
         }
+        self.queue.insert(
+            repo.root.clone(),
+            repo.ready_go(None, None)
+                .into_iter()
+                .map(|ticket| ticket.id.clone())
+                .collect(),
+        );
         self.repos.push(repo);
     }
     pub(super) fn read(config: &Path) -> Self {

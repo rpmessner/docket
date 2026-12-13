@@ -15,6 +15,12 @@ for work Ryan approved directly or via an epic. Agents must never change
 marks on real repos. Never pass `--ryan`. `docket ui send go ID` and
 `docket ui send ungo ID` act as Ryan: scratch tests only, with that ticket open.
 
+Only an open window sends coordinator wakes. It notices new `ready --go`
+entries on reload (including CLI edits) and checks previously listed pull
+requests for merge or closure when they disappear. Startup sets a baseline,
+not a replay. Notices contain IDs only and can fail. With the window closed,
+CLI edits send nothing. Read `docket ready --go --json` at every wake.
+
     docket ready
     docket show app-1
     docket update app-1 --status in_progress

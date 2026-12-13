@@ -1,0 +1,216 @@
+use super::{Model, Session, fs};
+use crate::pulls::tests::{SAMPLE, stub};
+use std::io::Write;
+use std::{env, path::Path, process::Command, time::Instant};
+
+// Run against a recording hc without touching the parent test runner's PATH.
+fn isolated(test: &str) -> bool {
+    if env::var_os("DOCKET_WAKE_TEST").is_some() {
+        let first = env::split_paths(&env::var_os("PATH").expect("path"))
+            .next()
+            .expect("bin");
+        assert_eq!(first, env::temp_dir());
+        assert!(first.join("hc").is_file());
+        return true;
+    }
+    let bin = tempfile::tempdir().expect("bin");
+    stub(
+        bin.path(),
+        r#"case "$1" in
+get) echo '{"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
+send) echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
+esac"#,
+    );
+    fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc");
+    let output = Command::new(env::current_exe().expect("runner"))
+        .args(["--exact", &format!("input_tests::wake::{test}")])
+        .env("DOCKET_WAKE_TEST", "1")
+        .env("STATUS", if test == "pulls" { "done" } else { "working" })
+        .env("TMPDIR", bin.path())
+        .env(
+            "PATH",
+            env::join_paths([bin.path(), Path::new("/usr/bin")]).expect("path"),
+        )
+        .output()
+        .expect("run");
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        std::str::from_utf8(&output.stdout)
+            .expect("test output")
+            .contains("1 passed")
+    );
+    false
+}
+fn messages() -> String {
+    let path = env::temp_dir().join("messages");
+    if path.exists() {
+        fs::read_to_string(path).expect("messages")
+    } else {
+        String::new()
+    }
+}
+fn reload(s: &mut Session, coordinator: Option<&str>) {
+    let mut model = Model {
+        coordinator: coordinator.map(str::to_owned),
+        ..Model::default()
+    };
+    model.add_repo(docket_core::Repository::load(&s.dir.path().join("alpha")).expect("repo"));
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.pulls.path = Some(s.dir.path().into());
+        assert!(shell.install(model, Instant::now(), cx));
+    });
+    s.draw();
+}
+#[test]
+fn pulls() {
+    if !isolated("pulls") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    reload(&mut s, Some("t99"));
+    let refresh = |s: &mut Session, body: &str| {
+        stub(s.dir.path(), body);
+        s.wait(120_000);
+        s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+        s.draw();
+    };
+    refresh(&mut s, "exit 1");
+    assert_eq!(messages(), "");
+    let gone = r#"case "$2" in
+list) echo '[]' ;;
+view) echo "$*" >> "$TMPDIR/checks"; echo '{"state":"MERGED"}' ;;
+esac"#;
+    refresh(&mut s, gone);
+    refresh(&mut s, gone);
+    assert_eq!(messages(), "send --json t99 [docket] alpha #7 merged\n");
+    refresh(
+        &mut s,
+        &format!(
+            "echo '{}'",
+            SAMPLE
+                .replace("/7\"", "/8\"")
+                .replace("number\":7", "number\":8")
+        ),
+    );
+    refresh(&mut s, &gone.replace("MERGED", "CLOSED"));
+    assert_eq!(
+        messages(),
+        "send --json t99 [docket] alpha #7 merged\nsend --json t99 [docket] alpha #8 closed without merge\n"
+    );
+    assert_eq!(
+        fs::read_to_string(env::temp_dir().join("checks"))
+            .expect("checks")
+            .lines()
+            .count(),
+        2
+    );
+}
+#[test]
+fn epic() {
+    if !isolated("epic") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .expect("git")
+            .success()
+    );
+    let mut repo = docket_core::Repository::load(&root).expect("repo");
+    repo.edit_go("test-1", true, true).expect("approve epic");
+    s.shell.update(&mut s.app, |shell, _| shell.model = None);
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages(), "");
+    for id in ["test-1.2", "test-1.3"] {
+        docket_core::Repository::write(&root, |repo| {
+            let mut ticket = repo.get("test-1.1").expect("child").clone();
+            ticket.id = id.into();
+            Ok(ticket)
+        })
+        .expect("add child");
+    }
+    reload(&mut s, Some("t99"));
+    assert_eq!(
+        messages(),
+        "send --json --if working t99 [docket] ready: test-1.2 test-1.3\n"
+    );
+}
+
+#[test]
+fn queue() {
+    if !isolated("queue") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .expect("git")
+            .success()
+    );
+    reload(&mut s, Some("t99"));
+    s.click(320., 155.);
+    s.draw();
+    s.click(860., 85.);
+    reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
+    let line = "send --json --if working t99 [docket] ready: test-1.1\n";
+    assert_eq!(messages(), line);
+    fs::File::create_new(root.join("tickets/test-2.md"))
+        .expect("fixture")
+        .write_all(
+            include_str!("../../../docket-core/tests/fixtures/canonical.ticket")
+                .replace("test-1", "test-2")
+                .as_bytes(),
+        )
+        .expect("blocker");
+    let block = |blocked: bool| {
+        docket_core::Repository::write(&root, |repo| {
+            let mut ticket = repo.get("test-1.1").expect("ticket").clone();
+            ticket.blocked_by = if blocked {
+                vec!["test-2".into()]
+            } else {
+                vec![]
+            };
+            Ok(ticket)
+        })
+        .expect("dependency");
+    };
+    for target in [Some("t99"), None, Some("t99")] {
+        block(true);
+        reload(&mut s, target);
+        block(false);
+        reload(&mut s, target);
+        reload(&mut s, target);
+        if target.is_none() {
+            fs::File::create_new(env::temp_dir().join("fail")).expect("fail");
+        }
+    }
+    assert_eq!(messages(), line.repeat(3));
+    let failures: Vec<_> = s
+        .records()
+        .into_iter()
+        .filter_map(|r| {
+            if let docket_wire::Detail::WakeFailed { reason, .. } = r.detail {
+                Some(reason)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(failures.len(), 2);
+    assert_eq!(
+        failures.first().expect("no address"),
+        "no coordinator configured"
+    );
+}
