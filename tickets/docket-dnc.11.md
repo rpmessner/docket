@@ -27,3 +27,6 @@ Ask first: cutting over any other repo, or removing foreman's ticket verbs anywh
 - [ ] Skills changes pass that repo's check and go through their own PR
 
 Spec: docs/specs/docket.md (approved 2026-12-12). Design pack: docs/specs/docket.design.md.
+
+## Notes
+- 2026-12-13 user: 2026-12-13: Ryan accepted question docket-q-a803719ba89b740d. Interim view removed (mod/ deleted, Herdr link removed); its 15 questions were all settled or moot, none migrated; private copy kept in builds/docket-dnc.11/evidence/.

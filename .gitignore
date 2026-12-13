@@ -1,10 +1,4 @@
 target/
 .pi/
-mod/questions.json
-mod/questions.json.tmp
 __pycache__/
-mod/gpui-kit.d.ts
-mod/herdr.d.ts
-mod/gpui-base.d.ts
-mod/jsconfig.json
 builds/*/evidence/

@@ -24,3 +24,6 @@ Design first: mock-ups for Ryan to react to (builds/<this ticket>/evidence/). Th
 - [ ] Ryan picks a direction from the mock-ups
 - [ ] The age facts are available from the command line as JSON before the window uses them
 - [ ] A triage action from the view (close as stale, defer, still wanted) is decided: the window makes one write today (answers); this would be a second
+
+## Notes
+- 2026-12-13 user: 2026-12-13: Ryan picked design A, the timeline of created, last note and last change (question docket-q-64c48439978f6059), over the recommended C.
