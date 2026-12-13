@@ -9,5 +9,18 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[dependencies]
+async-io = "2.6"
+rustix = { version = "1.1", features = ["fs"] }
+docket-core = { version = "0.1.0", path = "../docket-core" }
+docket-fsm = { version = "0.1.0", path = "../docket-fsm" }
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
+serde = { version = "1.0", features = ["derive"] }
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["wayland"] }
+
+[dev-dependencies]
+tempfile = "3.27"
+
 [lints]
 workspace = true
