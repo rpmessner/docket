@@ -138,13 +138,7 @@ fn main() -> ExitCode {
         Err(error) => {
             match output::error(&error) {
                 Ok(()) => {}
-                Err(write_error) => {
-                    return ExitCode::from(if write_error.kind() == io::ErrorKind::BrokenPipe {
-                        0
-                    } else {
-                        2
-                    });
-                }
+                Err(_write_error) => return ExitCode::from(2),
             }
             ExitCode::from(2)
         }

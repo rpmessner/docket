@@ -102,6 +102,20 @@ class Commands(unittest.TestCase):
         self.assertIsNone(result["parent"])
         self.assertEqual(result["body"], 'Hello.\n\n---\nBody delimiter stays.\n')
 
+    def test_yaml_aliases_resolve_to_typed_lists(self):
+        text = ticket("test-1").replace('related: []', 'related: &ids [test-1]').replace('supersedes: []', 'supersedes: *ids')
+        (self.root / "tickets/test-1.md").write_text(text)
+        result = self.read("show", "test-1")
+        self.assertEqual(result["related"], ["test-1"])
+        self.assertEqual(result["supersedes"], ["test-1"])
+
+    def test_crlf_and_optional_null_kind_are_preserved_in_json(self):
+        text = ticket("test-1", kind=None).replace('\n', '\r\n')
+        (self.root / "tickets/test-1.md").write_bytes(text.encode())
+        result = self.read("show", "test-1")
+        self.assertIsNone(result["kind"])
+        self.assertEqual(result["body"], '\r\nHello.\r\n')
+
     def test_one_bad_file_stops_every_read_and_reports_the_file(self):
         self.put("test-good")
         for broken in [ticket("test-bad", priority="2"), ticket("test-bad", created="2025-02-29"),
@@ -141,6 +155,16 @@ class Commands(unittest.TestCase):
     def test_invalid_arguments_and_missing_ticket_fail(self):
         for args in [("show",), ("show", "test-absent"), ("tree", "test-absent"), ("ls", "--status"), ("ls", "--wat"), ("ready", "extra")]:
             self.assertEqual(self.run_cli(*args).returncode, 2, args)
+
+    @unittest.skipUnless(os.name == "posix", "closed pipe requires POSIX")
+    def test_invalid_command_stays_failed_when_stderr_is_closed(self):
+        reader, writer = os.pipe()
+        os.close(reader)
+        try:
+            result = subprocess.run([BINARY, "unknown"], cwd=self.root, stderr=writer, stdout=subprocess.PIPE)
+            self.assertEqual(result.returncode, 2)
+        finally:
+            os.close(writer)
 
     @unittest.skipUnless(os.name == "posix", "non-UTF-8 argv requires POSIX")
     def test_non_utf8_argument_is_a_usage_error_not_a_panic(self):
