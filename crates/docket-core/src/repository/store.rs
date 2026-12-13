@@ -142,12 +142,19 @@ impl Repository {
     }
 
     /// # Errors
-    /// Refuses non-owner cleanup or an unreadable store.
+    /// Refuses non-owner cleanup, an unreadable store, or cleaning unknown marks
+    /// from a linked worktree that may simply predate the tickets.
     pub fn clean_go(root: &Path, role: Option<Role>) -> Result<(), RepositoryError> {
         owner(root, role)?;
         Self::with_store(root, |dir| {
             let repo = Self::load_snapshot(root, None, Some(dir))?;
-            for id in repo.stale {
+            if !repo.unknown.is_empty() && !Self::is_main_checkout(root)? {
+                return Err(invalid(
+                    root,
+                    "Run docket check --clean-go --owner in the main checkout to clean marks for missing tickets.",
+                ));
+            }
+            for id in repo.stale.into_iter().chain(repo.unknown) {
                 remove(&dir.join("go").join(id))?;
             }
             Ok(())

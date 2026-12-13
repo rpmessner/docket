@@ -180,12 +180,14 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
     let mut warnings = Vec::new();
     let repo = match Repository::load(root) {
         Ok(repo) => {
-            for id in repo.unknown_go() {
-                errors.push(Finding {
-                    file: format!(".git/docket/go/{id}"),
-                    reason: "unknown go ticket in this checkout".into(),
-                    command: None,
-                });
+            if !repo.unknown_go().is_empty() {
+                match Repository::is_main_checkout(root) {
+                    Ok(true) => warnings.extend(repo.unknown_go().iter().map(|id| {
+                        format!("go mark for missing ticket {id}; owner can run docket check --clean-go --owner")
+                    })),
+                    Ok(false) => (),
+                    Err(e) => errors.push(ticket_error(root, e)),
+                }
             }
             for id in repo.stale_go() {
                 warnings.push(format!("stale go mark on closed ticket {id}; owner can run docket check --clean-go --owner"));
