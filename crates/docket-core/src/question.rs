@@ -1,5 +1,9 @@
 //! Question lifecycle. Only a successful publication can yield a notification.
 use serde::{Deserialize, Serialize};
+mod record;
+mod store;
+pub use record::{Asker, Draft, Entry, Header, Question};
+pub use store::{Change, Questions};
 
 #[cfg(test)]
 mod tests;
@@ -53,6 +57,17 @@ pub enum Action {
 }
 
 impl State {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Absent => "absent",
+            Self::Open => "open",
+            Self::SetAside => "set aside",
+            Self::NeedsEvidence => "needs evidence",
+            Self::Answered => "answered",
+            Self::Withdrawn => "withdrawn",
+        }
+    }
     #[must_use]
     pub fn accepted(self, kind: Kind, answer: Option<&Action>) -> bool {
         self == Self::Answered && kind == Kind::Confirm && matches!(answer, Some(Action::Accept))
