@@ -49,7 +49,13 @@ fn arguments() -> Result<Arguments, io::Error> {
                 .map_err(|_argument| usage("arguments must be valid UTF-8"))
         })
         .collect::<Result<Vec<_>, _>>()?
-        .into_iter();
+        .into_iter()
+        .flat_map(|arg| match arg.split_once('=') {
+            Some((flag, value)) if ["--status", "--type"].contains(&flag) => {
+                vec![flag.to_owned(), value.to_owned()]
+            }
+            _ => vec![arg],
+        });
     let mut result = Arguments {
         verb: String::new(),
         id: None,

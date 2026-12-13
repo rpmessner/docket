@@ -75,6 +75,12 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.read("ls", "--status", "not-a-status"), [])
         self.assertEqual([t["id"] for t in self.read("ls", "--status", "closed")], ["test-done"])
 
+    def test_filters_accept_equals_syntax(self):
+        self.put("test-closed", status="closed")
+        self.put("test-bug", type="bug")
+        self.assertEqual([t["id"] for t in self.read("ls", "--status=closed")], ["test-closed"])
+        self.assertEqual([t["id"] for t in self.read("ready", "--type=bug")], ["test-bug"])
+
     def test_tree_uses_parent_not_id_and_subdirectories_work(self):
         self.put("test-root", type="feature")
         self.put("other-9", parent="test-root")
