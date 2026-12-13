@@ -36,6 +36,25 @@ fn checkout_heading_survives_every_read_state() {
 }
 
 #[test]
+fn changing_remote_drops_rows_but_keeps_one_reader() {
+    use super::refresh::{Cache, Trigger};
+    let now = super::Instant::now();
+    let mut cache = Cache::new(now);
+    cache.retarget(&super::Remote::parse("git@github.com:demo/alpha.git"));
+    assert!(cache.request(Trigger::Startup, now));
+    assert!(!cache.finish(parse(SAMPLE.as_bytes()), now));
+    assert!(cache.request(Trigger::Manual, now));
+    assert!(!cache.request(Trigger::Approved, now));
+    cache.retarget(&super::Remote::parse("git@github.com:demo/beta.git"));
+    assert!(cache.rows.is_none());
+    assert!(!cache.request(Trigger::Startup, now));
+    assert!(cache.discard(now));
+    cache.retarget(&super::Remote::Missing);
+    assert!(!cache.discard(now));
+    assert!(!cache.busy());
+}
+
+#[test]
 fn tracked_remote_then_origin_or_missing() {
     use std::process::Command;
     let dir = tempfile::tempdir().expect("checkout");
@@ -83,10 +102,10 @@ fn refresh_only_starts_from_idle_or_after_a_queued_approval() {
                 step(from, row.event).is_ok_and(|next| next.effects.contains(&Effect::Fetch));
             assert_eq!(
                 starts,
-                if row.event == Event::Finished {
-                    from == State::FollowUp
-                } else {
-                    from == State::Idle
+                match row.event {
+                    Event::Finished => from == State::FollowUp,
+                    Event::Superseded => false,
+                    Event::Request | Event::Published => from == State::Idle,
                 }
             );
         }

@@ -3,7 +3,7 @@ use super::{Duration, Instant, Pull, Remote, forge};
 
 docket_fsm::machine! {
     states { Idle, Reading, FollowUp }
-    events { Request, Published, Finished }
+    events { Request, Published, Finished, Superseded }
     effects { Fetch }
     refusals { NotReading }
     transitions {
@@ -15,8 +15,12 @@ docket_fsm::machine! {
         FollowUp + Published => FollowUp;
         Reading + Finished => Idle / [];
         FollowUp + Finished => Reading / [Fetch];
+        Reading | FollowUp + Superseded => Idle / [];
     }
-    refuse { Idle + Finished => NotReading; }
+    refuse {
+        Idle + Finished => NotReading;
+        Idle + Superseded => NotReading;
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,6 +56,21 @@ impl Cache {
             error: None,
             rows: None,
         }
+    }
+    // A checkout can change upstream while its old reader is still running.
+    // Replace the displayed data immediately, not the single-flight guard.
+    pub(super) fn retarget(&mut self, remote: &Remote) {
+        if &self.remote != remote {
+            *self = Self {
+                remote: remote.clone(),
+                state: self.state,
+                ..Self::new(self.started)
+            };
+        }
+    }
+    pub(super) fn discard(&mut self, now: Instant) -> bool {
+        self.advance(Event::Superseded, now);
+        self.remote.repo().is_some() && self.request(Trigger::Startup, now)
     }
     pub(super) fn heading(&self) -> (String, Option<String>) {
         forge::heading(&self.remote)

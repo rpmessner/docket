@@ -178,10 +178,7 @@ impl Shell {
                 .entry(repo.root.clone())
                 .or_insert_with(|| Cache::new(now));
             let remote = model.remotes.get(&repo.root).unwrap_or(&Remote::Missing);
-            if &cache.remote != remote {
-                *cache = Cache::new(now);
-                cache.remote = remote.clone();
-            }
+            cache.retarget(remote);
             if cache.remote.repo().is_some() && cache.request(trigger, now) {
                 Self::read_pulls(repo.root.clone(), cache, self.pulls.path.clone(), cx);
                 cx.notify();
@@ -229,13 +226,14 @@ impl Shell {
                     shell.pulls.listings.remove(&root);
                     return;
                 }
-                if shell
-                    .pulls
-                    .listings
-                    .get(&root)
-                    .and_then(|c| c.remote.repo())
-                    != Some(&repo)
-                {
+                let Some(cache) = shell.pulls.listings.get_mut(&root) else {
+                    return;
+                };
+                if cache.remote.repo() != Some(&repo) {
+                    if cache.discard(cx.background_executor().now()) {
+                        Self::read_pulls(root, cache, shell.pulls.path.clone(), cx);
+                    }
+                    cx.notify();
                     return;
                 }
                 for (repo, n, state) in outcomes {
