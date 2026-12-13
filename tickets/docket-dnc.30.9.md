@@ -2,7 +2,7 @@
 id: docket-dnc.30.9
 title: "Approve finds the pull request's ticket; one new-ticket fallback replaces the epic list"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.30
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 52; Ryan approved that pull request from the window in one click, recorded on docket-dnc.30.9 (question docket-q-57150b2ce7a5ed4d)."
 ---
 
 ## What happened

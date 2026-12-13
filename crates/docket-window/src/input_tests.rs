@@ -7,6 +7,8 @@ use gpui::{
 };
 use std::{fs, io::Write, time::Duration};
 
+mod wake;
+
 struct Session {
     app: HeadlessAppContext,
     handle: WindowHandle<Shell>,
@@ -1313,6 +1315,24 @@ fn drawer_document_and_back_from_both_screens() {
         assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
     }
 }
+#[test]
+fn builds_button_opens_limit_controls() {
+    let mut session = Session::open();
+    let path = session.dir.path().join("config.toml");
+    session.shell.update(&mut session.app, |shell, _| {
+        shell.model.as_mut().expect("loaded").config_path = path.clone();
+    });
+    session.click(910., 698.);
+    session.draw();
+    assert!(session.records().iter().any(
+        |record| matches!(&record.detail, Detail::Click { hit: Some(label) } if label == "Builds")
+    ));
+    session.click(795., 650.);
+    let limits = docket_core::capacity::Limits::read(&path).expect("config");
+    assert_eq!(limits.repos.get("test"), Some(&1));
+    assert_eq!(limits.global, None);
+}
+
 #[test]
 fn clicks_name_the_board_ticket_repo_and_controls() {
     let mut test = Session::open();

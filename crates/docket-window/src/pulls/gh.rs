@@ -120,6 +120,58 @@ fn drain(
 }
 
 pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Listing {
+    let bytes = run(
+        root,
+        path,
+        timeout,
+        &[
+            "pr",
+            "list",
+            "--state",
+            "open",
+            "--limit",
+            &MAX_ROWS.to_string(),
+            "--json",
+            "number,title,url,headRefName,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
+        ],
+    )?;
+    parse(&bytes)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub(super) enum Outcome {
+    Open,
+    Merged,
+    Closed,
+}
+
+pub(super) fn outcome(
+    root: &Path,
+    path: Option<&OsStr>,
+    url: &str,
+) -> Result<Outcome, &'static str> {
+    #[derive(serde::Deserialize)]
+    struct View {
+        state: Outcome,
+    }
+    let bytes = run(
+        root,
+        path,
+        Duration::from_secs(12),
+        &["pr", "view", url, "--json", "state"],
+    )?;
+    serde_json::from_slice::<View>(&bytes)
+        .map(|v| v.state)
+        .map_err(|_e| INVALID)
+}
+
+fn run(
+    root: &Path,
+    path: Option<&OsStr>,
+    timeout: Duration,
+    args: &[&str],
+) -> Result<Vec<u8>, &'static str> {
     let started = Instant::now();
     let mut cmd = Command::new("gh");
     if let Some(path) = path {
@@ -132,16 +184,7 @@ pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Lis
         .env_remove("GIT_WORK_TREE")
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .args([
-            "pr",
-            "list",
-            "--state",
-            "open",
-            "--limit",
-            &MAX_ROWS.to_string(),
-            "--json",
-            "number,title,url,headRefName,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
-        ])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -178,7 +221,7 @@ pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Lis
         };
         let reason = std::str::from_utf8(&errors).map_err(|_error| FAILED)?;
         match status.code() {
-            Some(0) => parse(&bytes),
+            Some(0) => Ok(bytes),
             Some(4) => Err("Sign in with gh auth login"),
             _ if reason.contains("no git remotes")
                 || reason.contains("none of the git remotes")

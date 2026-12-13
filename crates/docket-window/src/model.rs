@@ -10,6 +10,8 @@ use std::{
 struct Config {
     #[serde(default)]
     repos: Vec<PathBuf>,
+    #[serde(default)]
+    builds: docket_core::capacity::Limits,
     coordinator: Option<String>,
     #[serde(default)]
     coordinators: BTreeMap<PathBuf, String>,
@@ -69,9 +71,13 @@ impl QuestionFeed {
 #[derive(Default)]
 pub(super) struct Model {
     pub repos: Vec<docket_core::Repository>,
+    pub config_path: PathBuf,
+    pub limits: docket_core::capacity::Limits,
     pub coordinator: Option<String>,
     pub coordinators: BTreeMap<PathBuf, String>,
     pub notifications: Option<bool>,
+    // Keep the last disk snapshot independent of optimistic drawer edits.
+    pub queue: BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
@@ -98,6 +104,13 @@ impl Model {
                 name(&repo.root)
             )),
         }
+        self.queue.insert(
+            repo.root.clone(),
+            repo.ready_go(None, None)
+                .into_iter()
+                .map(|ticket| ticket.id.clone())
+                .collect(),
+        );
         self.repos.push(repo);
     }
     pub(super) fn read(config: &Path) -> Self {
@@ -134,6 +147,8 @@ impl Model {
             )),
             Ok(data) => {
                 model.coordinator = data.coordinator;
+                config.clone_into(&mut model.config_path);
+                model.limits = data.builds;
                 model.coordinators = data
                     .coordinators
                     .into_iter()

@@ -1,6 +1,7 @@
 //! Native board and shell.
 mod alerts;
 mod board;
+mod builds;
 mod control;
 mod drawer;
 mod editor;
@@ -21,6 +22,7 @@ mod theme;
 mod timeline;
 mod view;
 mod viewer;
+mod wake;
 mod wheel;
 
 use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
@@ -59,6 +61,8 @@ struct Shell {
     viewer: Option<viewer::Viewer>,
     screen: State,
     live: Option<BTreeSet<String>>,
+    builds: Option<Vec<String>>,
+    limits: builds::State,
     poll: Option<gpui::Task<()>>,
 }
 impl Shell {
@@ -178,6 +182,8 @@ impl Shell {
             viewer: None,
             screen: State::Dashboard,
             live: None,
+            builds: None,
+            limits: builds::State::Closed,
             poll: None,
         }
     }
@@ -190,6 +196,7 @@ impl Shell {
         self.flush_wheel();
         let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
         let current = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root));
+        self.wake_ready(&model, cx);
         self.pulls.configure(&model);
         self.model = Some(model);
         self.start_pulls(cx);
@@ -257,14 +264,20 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             loop {
                 let snapshot = cx
-                    .background_spawn(async { docket_core::graph::live_tickets() })
+                    .background_spawn(async { docket_core::herdr::live_builds() })
                     .await;
                 if this
                     .update(cx, |shell, cx| {
                         match snapshot {
-                            Ok(ids) if shell.live.as_ref() != Some(&ids) => shell.live = Some(ids),
-                            // Unavailable Herdr means use the on-disk ticket status.
-                            Err(_) if shell.live.is_some() => shell.live = None,
+                            Ok(ids) if shell.builds.as_ref() != Some(&ids) => {
+                                shell.live = Some(ids.iter().cloned().collect());
+                                shell.builds = Some(ids);
+                            }
+                            // Only the board can fall back to on-disk status.
+                            Err(_) if shell.live.is_some() => {
+                                shell.live = None;
+                                shell.builds = None;
+                            }
                             Ok(_) | Err(_) => return,
                         }
                         shell.graph.invalidate();
