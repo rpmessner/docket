@@ -18,20 +18,32 @@ fn count_label(count: usize) -> Option<String> {
 }
 
 impl Theme {
-    fn counted(self, button: gpui::Stateful<Div>, count: usize) -> gpui::Stateful<Div> {
+    fn counted(
+        self,
+        button: gpui::Stateful<Div>,
+        count: usize,
+        pulls: bool,
+    ) -> gpui::Stateful<Div> {
+        let [gold, ..] = self.colors;
         button
             .relative()
             .when_some(count_label(count), |button, label| {
                 button.child(
                     div()
                         .absolute()
-                        .top(px(-7.))
+                        .map(|dot| {
+                            if pulls {
+                                dot.bottom(px(-7.))
+                            } else {
+                                dot.top(px(-7.))
+                            }
+                        })
                         .right(px(-6.))
                         .size(px(20.))
                         .rounded_full()
                         .border_2()
                         .border_color(rgb(self.background))
-                        .bg(rgb(self.accent))
+                        .bg(rgb(if pulls { gold } else { self.accent }))
                         .text_color(rgb(self.background))
                         .text_size(px(10.))
                         .line_height(px(12.))
@@ -84,6 +96,8 @@ impl Shell {
         } else if !drawer || !narrow {
             let content = if matches!(self.screen, State::Questions | State::Evidence) {
                 self.question_cards(t, cx)
+            } else if self.screen == State::Pulls {
+                self.pull_cards(repo, t, cx)
             } else {
                 t.board(&graph::dashboard(repo, self.live.as_ref()), self, cx)
             };
@@ -103,7 +117,12 @@ impl Shell {
         body
     }
     fn footer(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let mut footer = row().px_4().py_2().border_t_1().border_color(rgb(t.border));
+        let mut footer = row()
+            .flex_wrap()
+            .px_4()
+            .py_2()
+            .border_t_1()
+            .border_color(rgb(t.border));
         for (label, event, active) in [
             (
                 "Board",
@@ -120,11 +139,19 @@ impl Shell {
                 matches!(self.screen, State::Questions | State::Evidence),
             ),
             ("Timeline", Event::ShowTimeline, self.screen.timeline()),
+            (
+                "Pull requests",
+                Event::ShowPulls,
+                self.screen == State::Pulls,
+            ),
         ] {
             footer = footer.child(
                 t.button(label, label.into(), active)
                     .when(matches!(event, Event::ShowQuestions), |button| {
-                        t.counted(button, self.waiting_count(self.repo))
+                        t.counted(button, self.waiting_count(self.repo), false)
+                    })
+                    .when(event == Event::ShowPulls, |button| {
+                        t.counted(button, self.pull_count(self.repo).unwrap_or_default(), true)
                     })
                     .on_click(cx.listener(move |shell, _, _, cx| shell.navigate(event, cx))),
             );
@@ -132,7 +159,7 @@ impl Shell {
         if matches!(
             self.screen,
             State::Dashboard | State::Graph | State::Timeline
-        ) && self.size.width >= px(660.)
+        ) && self.size.width >= px(820.)
             && self
                 .model
                 .as_ref()
@@ -161,6 +188,7 @@ impl Render for Shell {
         self.prepare();
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
         self.prepare_editors(t, cx);
+        self.refresh_pulls(cx);
         let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
         let mut body = div().flex_1();
         let mut notices = div()
@@ -192,7 +220,10 @@ impl Render for Shell {
             for (index, repo) in model.repos.iter().enumerate() {
                 switcher = switcher.child(
                     t.button(("repo", index), model::name(&repo.root), index == self.repo)
-                        .map(|button| t.counted(button, self.waiting_count(index)))
+                        .map(|button| t.counted(button, self.waiting_count(index), false))
+                        .map(|button| {
+                            t.counted(button, self.pull_count(index).unwrap_or_default(), true)
+                        })
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             shell.flush_wheel();
                             shell.repo = index;

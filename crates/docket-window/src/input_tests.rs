@@ -313,6 +313,160 @@ fn ask_path_and_relative_markdown_link_open_html() {
 }
 
 #[test]
+fn pull_branch_match_notifies_resting_coordinator_after_publication() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    use std::{env, process::Command};
+    // Isolate PATH in a subprocess, never in the shared test runner.
+    if env::var_os("DOCKET_TEST_PULL_NOTICE").is_none() {
+        let bin = tempfile::tempdir().expect("bin");
+        stub(
+            bin.path(),
+            r#"case "$1" in
+get) echo '{"address":"t99","name":"lead","status":{"app":"claude-code","state":"done"},"foreground":{"name":"claude"},"state":"live"}' ;;
+send) grep -q '"answer": "accept"' "$TMPDIR"/.tmp*/alpha/questions/*.md || exit 1; echo "$*" > "$TMPDIR/message"; echo '{}' ;;
+esac"#,
+        );
+        fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc stub");
+        let output = Command::new(env::current_exe().expect("runner"))
+            .args([
+                "--exact",
+                "input_tests::pull_branch_match_notifies_resting_coordinator_after_publication",
+            ])
+            .env("DOCKET_TEST_PULL_NOTICE", "1")
+            .env("TMPDIR", bin.path())
+            .env(
+                "PATH",
+                env::join_paths([bin.path(), std::path::Path::new("/usr/bin")]).expect("path"),
+            )
+            .output()
+            .expect("run");
+        assert!(output.status.success(), "{output:?}");
+        let message = fs::read_to_string(bin.path().join("message")).expect("notice");
+        assert!(message.starts_with("send --json t99 [docket question test-q-"));
+        assert!(message.contains("] answered. Run: docket question show test-q-"));
+        assert!(!message.contains("Rebuild"));
+        return;
+    }
+    let first = env::split_paths(&env::var_os("PATH").expect("path"))
+        .next()
+        .expect("bin");
+    assert_eq!(first, env::temp_dir());
+    assert!(first.join("hc").is_file());
+    let mut s = Session::open();
+    let (store, _id) = s.ask(None);
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_mut().expect("model").coordinator = Some("t99".into());
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    s.click(930., 150.);
+    assert!(store.list().expect("cards").iter().any(
+        |q| q.header.ticket == "test-1.1" && q.approves("https://github.com/demo/alpha/pull/7")
+    ));
+}
+#[test]
+fn pull_without_ticket_waits_for_epic_choice() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let (store, _id) = s.ask(None);
+    let url = "https://github.com/demo/alpha/pull/7";
+    let sample = SAMPLE.replace("feat/test-1.1-index", "feature/index");
+    stub(s.dir.path(), &format!("echo '{sample}'"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    s.click(100., 130.);
+    assert_eq!(s.state().recorded_open.as_deref(), Some(url));
+    s.click(930., 150.);
+    assert_eq!(store.list().expect("before choice").len(), 1);
+    s.click(150., 225.);
+    let cards = store.list().expect("after choice");
+    let q = cards.iter().find(|q| q.approves(url)).expect("accepted");
+    assert_eq!(q.header.ticket, "test-1");
+    assert!(!q.header.title.contains("Rebuild"));
+}
+#[test]
+fn approve_pull_reuses_open_confirm() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let url = "https://github.com/demo/alpha/pull/7";
+    let (store, id) = s.ask_with_evidence(None, url);
+    // Secondary approval remains clickable before the draft is ready.
+    let draft = SAMPLE.replace("false", "true");
+    stub(s.dir.path(), &format!("echo '{draft}'"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    assert_eq!(s.state().screen, "Pulls");
+    assert_eq!(
+        s.state().pulls_by_repo.get(&s.dir.path().join("alpha")),
+        Some(&1)
+    );
+    s.click(930., 150.);
+    assert!(store.show(&id).expect("question").approves(url));
+    assert_eq!(store.list().expect("list").len(), 1);
+    assert_eq!(
+        s.state().pulls_by_repo.get(&s.dir.path().join("alpha")),
+        Some(&0)
+    );
+    assert!(
+        s.records()
+            .iter()
+            .any(|r| matches!(r.detail, Detail::Approved { number: 7 }))
+    );
+}
+#[test]
+fn drawer_go_click_updates_queue_and_logs_both_directions() {
+    let mut session = Session::open();
+    let root = session.dir.path().join("alpha");
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .expect("git")
+            .success()
+    );
+    session.click(320., 155.);
+    session.draw();
+    let ready = || {
+        docket_core::Repository::load(&root)
+            .expect("load")
+            .ready_go(None, None)
+            .len()
+    };
+    session.click(860., 85.);
+    assert_eq!(ready(), 1);
+    session.draw();
+    session.click(860., 85.);
+    assert_eq!(ready(), 0);
+    for name in ["Go", "Ungo"] {
+        assert!(session.records().iter().any(|r| {
+            matches!(&r.detail, Detail::Navigation(t) if t.event == name
+                && t.target.as_deref() == Some("test-1.1") && t.refused.is_none())
+        }));
+    }
+    session.draw();
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").expect("ticket").clone();
+        ticket.title = "Changed scope".into();
+        Ok(ticket)
+    })
+    .expect("concurrent update");
+    session.click(860., 85.);
+    assert_eq!(ready(), 0);
+    assert!(session.records().iter().any(|r| {
+        matches!(&r.detail, Detail::Navigation(t) if t.event == "Go" && t.refused.is_some())
+    }));
+}
+
+#[test]
 fn timeline_row_opens_ticket_and_close_keeps_timeline() {
     let mut session = Session::open();
     session.click(310., 698.);

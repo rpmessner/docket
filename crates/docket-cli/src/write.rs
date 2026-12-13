@@ -24,6 +24,14 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         ("dep add", [id, blocker]) => dep::edit(existing(repo, id)?, "add", blocker),
         ("dep rm", [id, blocker]) => dep::edit(existing(repo, id)?, "rm", blocker),
         ("note", [id, text]) => note::edit(existing(repo, id)?, text, &options),
+        ("go", [id]) => {
+            let mut ticket = existing(repo, id)?;
+            ticket.set_go(
+                !options.contains_key("--clear"),
+                options.contains_key("--ryan"),
+            )?;
+            Ok(ticket)
+        }
         ("reopen", [id]) => Ok(reopen::edit(existing(repo, id)?)),
         ("stage", [id, name]) => stage::edit(repo, id, Some(name)),
         ("stage", [id]) if options.contains_key("--clear") => stage::edit(repo, id, None),

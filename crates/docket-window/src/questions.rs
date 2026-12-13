@@ -101,7 +101,7 @@ impl Shell {
     fn questions(&self) -> &[Question] {
         self.repo_questions(self.repo)
     }
-    fn repo_questions(&self, index: usize) -> &[Question] {
+    pub(super) fn repo_questions(&self, index: usize) -> &[Question] {
         self.model
             .as_ref()
             .and_then(|m| m.questions.get(&m.repos.get(index)?.root))

@@ -12,6 +12,7 @@ mod markdown;
 mod model;
 mod navigation;
 mod prose;
+mod pulls;
 mod questions;
 mod server;
 mod shot;
@@ -47,6 +48,7 @@ struct Shell {
     repo: usize,
     graph: graph::Viewport,
     time_view: timeline::Viewport,
+    pulls: pulls::Feed,
     selected: Option<String>,
     document: Option<String>,
     drawer: drawer::Sections,
@@ -108,6 +110,7 @@ impl Shell {
             }
         })
         .detach();
+        Self::poll_pulls(cx);
         cx.observe_window_visibility(window, |shell, visibility, _, cx| {
             shell.poll = visibility.is_visible().then(|| Self::poll(cx));
         })
@@ -153,6 +156,7 @@ impl Shell {
             repo: 0,
             graph: graph::Viewport::default(),
             time_view: timeline::Viewport::default(),
+            pulls: pulls::Feed::default(),
             selected: None,
             document: None,
             drawer: drawer::Sections::default(),
@@ -173,6 +177,7 @@ impl Shell {
         self.flush_wheel();
         let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
         let current = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root));
+        self.pulls.configure(&model);
         self.model = Some(model);
         self.repo = current.unwrap_or_default();
         if current.is_none() {

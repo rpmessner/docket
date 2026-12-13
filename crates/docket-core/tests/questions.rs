@@ -48,6 +48,21 @@ mod tests {
     }
 
     #[test]
+    fn pull_approval_is_published_once_and_reopening_revokes_it() {
+        let (_dir, store) = fixture();
+        let url = "https://github.com/demo/alpha/pull/7";
+        let approve = || store.approve_pull("test-1".into(), url.into());
+        let q = approve().expect("publish");
+        assert!(store.show(&q.header.id).expect("read").approves(url));
+        assert!(approve().is_err());
+        store.respond(&q, Action::Reopen).expect("reopen");
+        assert!(approve().is_err());
+        let cards = store.list().expect("cards");
+        assert_eq!(cards.len(), 1);
+        assert!(cards.first().expect("existing").open_confirmation(url));
+    }
+
+    #[test]
     fn invalid_drafts_leave_no_question() {
         let (_dir, store) = fixture();
         for bad in [
