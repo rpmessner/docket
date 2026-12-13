@@ -1,3 +1,4 @@
+mod store;
 mod write;
 pub use write::GoReceipt;
 
@@ -11,7 +12,7 @@ use std::{
 
 use serde::Serialize;
 
-use crate::{ParseError, Status, Ticket, TicketType, natural_cmp, parse};
+use crate::{ParseError, Status, Ticket, TicketType, natural_cmp, parse, ticket};
 
 #[derive(Debug)]
 pub enum RepositoryError {
@@ -51,12 +52,16 @@ pub(crate) fn io(path: &Path, source: std::io::Error) -> RepositoryError {
     }
 }
 
-/// One validated checkout snapshot. No files are written or locked by reads.
+/// One validated checkout snapshot, including live steering at read time.
 #[derive(Debug)]
 pub struct Repository {
     pub root: PathBuf,
     pub(crate) config: crate::config::Config,
     tickets: BTreeMap<String, Ticket>,
+    legacy: BTreeMap<String, ticket::GoMark>,
+    stale: Vec<String>,
+    unknown: Vec<String>,
+    pub repo_limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -114,12 +119,20 @@ impl Repository {
     /// # Errors
     /// Reports non-regular files, invalid UTF-8/frontmatter, missing edges and cycles.
     pub fn load(root: &Path) -> Result<Self, RepositoryError> {
-        Self::load_snapshot(root, None)
+        if root.join(".git").try_exists().map_err(|e| io(root, e))? {
+            let common = Self::common_dir(root)?;
+            let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
+            lock.lock_shared().map_err(|e| io(&common, e))?;
+            Self::load_snapshot(root, None, Some(&common.join("docket")))
+        } else {
+            Self::load_snapshot(root, None, None)
+        }
     }
 
     fn load_snapshot(
         root: &Path,
         mut sources: Option<&mut BTreeMap<PathBuf, String>>,
+        store: Option<&Path>,
     ) -> Result<Self, RepositoryError> {
         let directory = root.join("tickets");
         let metadata = fs::symlink_metadata(&directory).map_err(|error| {
@@ -168,12 +181,19 @@ impl Repository {
             }
             tickets.insert(ticket.id.clone(), ticket);
         }
-        let repository = Self {
+        let mut repository = Self {
             root: root.into(),
+            legacy: BTreeMap::new(),
+            stale: Vec::new(),
+            unknown: Vec::new(),
+            repo_limit: None,
             config: crate::config::Config::load(root)?,
             tickets,
         };
         repository.validate()?;
+        if let Some(dir) = store {
+            repository.join_store(dir)?;
+        }
         Ok(repository)
     }
 

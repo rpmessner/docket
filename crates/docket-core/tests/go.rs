@@ -16,7 +16,7 @@ mod tests {
     #[test]
     fn strict_mark() {
         let text = marked(MARK);
-        assert_eq!(print(&parse(&text).expect("mark")).expect("print"), text);
+        assert_eq!(print(&parse(&text).expect("mark")).expect("print"), BASE);
         let dir = tempfile::tempdir().expect("temp");
         let tickets = dir.path().join("tickets");
         fs::create_dir(&tickets).expect("mkdir");
@@ -90,9 +90,14 @@ mod tests {
     fn batch_go() {
         use docket_core::Role;
         let dir = tempfile::tempdir().expect("temp");
+        let mut git = std::process::Command::new("git");
+        for (key, _) in std::env::vars_os() {
+            if key.as_encoded_bytes().starts_with(b"GIT_") {
+                git.env_remove(key);
+            }
+        }
         assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q"])
+            git.args(["init", "-q"])
                 .current_dir(dir.path())
                 .status()
                 .expect("git")
@@ -134,7 +139,8 @@ mod tests {
             stale.insert(format!("test-{id}"));
             assert!(repo.mark_ready(&stale, Some(&live), owner).is_err());
         }
-        let last = tickets.join("test-2.md");
+        let last = dir.path().join(".git/docket/go");
+        fs::create_dir_all(&last).expect("store");
         let mode = fs::metadata(&last).expect("file").permissions();
         let mut locked = mode.clone();
         locked.set_readonly(true);
@@ -144,6 +150,11 @@ mod tests {
         fs::set_permissions(last, mode).expect("unlock");
         let receipt = repo.mark_ready(&ids, Some(&live), owner).expect("mark");
         assert_eq!(load().ready_go(None, None).len(), 4);
+        assert_eq!(
+            fs::read_to_string(tickets.join("test-1.md")).expect("ticket"),
+            BASE
+        );
+        assert!(dir.path().join(".git/docket/go/test-1").is_file());
         assert!(repo.undo_go(&receipt, None).is_err());
         repo.undo_go(&receipt, owner).expect("undo");
         assert_eq!(load().unmarked_ready(Some(&live)), ids);

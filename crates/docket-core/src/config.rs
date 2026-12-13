@@ -96,20 +96,46 @@ impl Repository {
         })
     }
 
-    /// Main checkout for shared documents, even when invoked in a linked worktree.
-    /// # Errors
-    /// Fails if Git cannot identify a main checkout.
-    pub fn main_checkout(root: &Path) -> Result<PathBuf, RepositoryError> {
-        let out = Command::new("git")
-            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    fn git_path(root: &Path, flag: &str) -> Result<PathBuf, RepositoryError> {
+        // A hook's inherited Git environment must not redirect another checkout's locks or marks.
+        let mut git = Command::new("git");
+        for (key, _) in std::env::vars_os() {
+            if key.as_encoded_bytes().starts_with(b"GIT_") {
+                git.env_remove(key);
+            }
+        }
+        let out = git
+            .args(["rev-parse", "--path-format=absolute", flag])
             .current_dir(root)
             .output()
             .map_err(|e| io(root, e))?;
         if !out.status.success() {
-            return Err(invalid(root, "cannot resolve git common directory"));
+            return Err(invalid(
+                root,
+                format!("cannot resolve git directory ({flag})"),
+            ));
         }
         let common = String::from_utf8(out.stdout).map_err(|e| invalid(root, e.to_string()))?;
-        let common = Path::new(common.trim_end_matches('\n'));
+        Ok(PathBuf::from(common.trim_end_matches('\n')))
+    }
+
+    pub(crate) fn common_dir(root: &Path) -> Result<PathBuf, RepositoryError> {
+        Self::git_path(root, "--git-common-dir")
+    }
+
+    /// Resolve the per-checkout Git directory for locks and watches.
+    /// # Errors
+    /// Fails if Git cannot identify the checkout.
+    pub fn git_dir(root: &Path) -> Result<PathBuf, RepositoryError> {
+        Self::git_path(root, "--absolute-git-dir")
+    }
+
+    /// Main checkout for shared documents.
+    /// # Errors
+    /// Fails if Git cannot identify a main checkout.
+    pub fn main_checkout(root: &Path) -> Result<PathBuf, RepositoryError> {
+        let dir = Self::common_dir(root)?;
+        let common = dir.as_path();
         if !common.ends_with(".git") {
             return Err(invalid(
                 common,

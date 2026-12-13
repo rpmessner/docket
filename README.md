@@ -51,6 +51,22 @@ The window sends the coordinator a one-line notice when a ticket enters the appr
 when a listed pull request merges or closes. docket launches nothing itself, and `--owner` is an
 assertion, not authentication: agents are told never to pass it.
 
+### Where approvals live
+
+All worktrees of one clone share Go marks and the repo build limit. Git does not track them.
+A fresh clone or a second machine gets **no marks and no repo limit**. The global limit stays
+in your user config. To inspect the live files, run `git rev-parse --git-common-dir` and look
+under `docket/go/<ticket-id>` (owner and UTC timestamp) and `docket/build-limit` (a number).
+Closing a ticket clears its mark. `docket check` warns about leftover marks on closed tickets;
+the owner can remove them with `docket check --clean-go --owner`.
+
+**Upgrading:** Before removing any `go:` lines, have the owner run `docket go --migrate --owner`
+in each main checkout with the new binary. It copies the marks and lists files to clean in a PR,
+without editing them. Older branches still read legacy fields, but a cleared migrated mark stays
+cleared. If you used `[builds.repos]`, have the owner reapply each cap with
+`docket build-limit N --repo --owner` before resuming dispatch. Remove the old table; it no
+longer controls capacity. Verify with `docket ready --go` and `docket capacity --json`.
+
 ## Configure
 
 `~/.config/docket/config.toml`:
@@ -66,9 +82,6 @@ owner_name = "Alex"                # optional; used in window copy only
 
 [builds]
 global = 3
-
-[builds.repos]                     # by ticket prefix
-app = 1
 ```
 
 Notices go through Herdr's `hc`; without it docket still records everything
