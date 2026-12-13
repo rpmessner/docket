@@ -26,7 +26,7 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         ("update", [id]) => update::apply(existing(repo, id)?, options),
         _ => Err(usage("invalid write arguments")),
     })?;
-    Ok(output::ticket(&ticket, args.json)?)
+    output::ticket(&ticket, args.json).map_err(CliError::Stdout)
 }
 
 fn existing(repo: &Repository, id: &str) -> io::Result<Ticket> {

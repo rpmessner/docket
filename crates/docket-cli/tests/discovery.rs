@@ -139,6 +139,37 @@ mod tests {
     }
 
     #[test]
+    fn closed_stdout_does_not_turn_a_saved_edit_into_a_failure() {
+        let repo = Repo::new();
+        let ticket = repo.ticket(&["new", "First"]);
+        let id = &ticket.id;
+        for args in [
+            &["note", id, "Saved once"][..],
+            &["show", id],
+            &["ls"],
+            &["ready"],
+            &["tree"],
+            &["graph"],
+            &["check"],
+            &["doc", "path", "report", id],
+            &["question", "ls"],
+        ] {
+            let (reader, writer) = std::io::pipe().expect("pipe");
+            drop(reader);
+            let out = repo.cmd(args).stdout(writer).output().expect("docket");
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+            assert_eq!(out.stderr, b"");
+        }
+        assert_eq!(
+            repo.ticket(&["show", id])
+                .body
+                .matches("Saved once")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn existing_option_positions_and_literal_values_survive_help_parsing() {
         let repo = Repo::new();
         let ticket = repo.ticket(&["new", "--", "--help"]);

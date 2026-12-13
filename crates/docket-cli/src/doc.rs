@@ -27,5 +27,5 @@ pub(super) fn run(words: &[&str], next: bool, json: bool) -> Result<(), CliError
             .into());
         }
     };
-    Ok(output::path(&path, json)?)
+    output::path(&path, json).map_err(CliError::Stdout)
 }

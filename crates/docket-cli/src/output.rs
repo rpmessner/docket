@@ -17,9 +17,12 @@ pub(crate) fn path(path: &std::path::Path, use_json: bool) -> io::Result<()> {
     }
     writeln!(io::stdout().lock(), "{}", path.display())
 }
-pub(crate) fn check(report: &docket_core::check::Report, use_json: bool) -> io::Result<()> {
+pub(crate) fn check(
+    report: &docket_core::check::Report,
+    use_json: bool,
+) -> Result<(), crate::CliError> {
     if use_json {
-        return json(report);
+        return json(report).map_err(crate::CliError::Stdout);
     }
     let mut err = io::stderr().lock();
     for warning in &report.warnings {
@@ -32,7 +35,7 @@ pub(crate) fn check(report: &docket_core::check::Report, use_json: bool) -> io::
         }
     }
     if report.valid {
-        writeln!(io::stdout().lock(), "tickets valid")?;
+        writeln!(io::stdout().lock(), "tickets valid").map_err(crate::CliError::Stdout)?;
     }
     Ok(())
 }

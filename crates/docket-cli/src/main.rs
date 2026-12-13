@@ -21,12 +21,13 @@ use std::{
 #[derive(Debug)]
 enum CliError {
     Io(io::Error),
+    Stdout(io::Error),
     Repository(RepositoryError),
 }
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(error) => error.fmt(f),
+            Self::Io(error) | Self::Stdout(error) => error.fmt(f),
             Self::Repository(error) => error.fmt(f),
         }
     }
@@ -54,15 +55,19 @@ fn run() -> Result<ExitCode, CliError> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     match args::parse(&input)? {
-        Request::Help(None) => help::root()?,
-        Request::Help(Some(cmd)) => help::page(cmd, &mut io::stdout().lock())?,
-        Request::Skill => io::stdout().lock().write_all(include_bytes!("skill.txt"))?,
-        Request::Version => output::version()?,
+        Request::Help(None) => help::root(),
+        Request::Help(Some(cmd)) => help::page(cmd, &mut io::stdout().lock()),
+        Request::Skill => io::stdout().lock().write_all(include_bytes!("skill.txt")),
+        Request::Version => output::version(),
         Request::Run(args) => {
             let cmd = args.cmd;
-            return dispatch(args).map_err(|e| help::error(Some(cmd), &e).into());
+            return dispatch(args).map_err(|e| match e {
+                CliError::Stdout(_) => e,
+                CliError::Io(_) | CliError::Repository(_) => help::error(Some(cmd), &e).into(),
+            });
         }
     }
+    .map_err(CliError::Stdout)?;
     Ok(ExitCode::SUCCESS)
 }
 fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
@@ -91,7 +96,7 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             let ticket = id
                 .and_then(|id| repository.get(id))
                 .ok_or_else(|| usage("ticket not found"))?;
-            output::ticket(ticket, args.json)?;
+            output::ticket(ticket, args.json)
         }
         "ls" | "ready" => output::tickets(
             &repository,
@@ -99,25 +104,28 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             ticket_type,
             args.cmd.path == "ready",
             args.json,
-        )?,
-        "graph" => graph::run(&repository, id, args.json)?,
+        ),
+        "graph" => return graph::run(&repository, id, args.json),
         "tree" => {
             if let Some(id) = id {
                 let tree = repository
                     .tree(id)
                     .ok_or_else(|| usage("ticket not found"))?;
-                output::tree(&tree, args.json)?;
+                output::tree(&tree, args.json)
             } else {
-                output::trees(&repository.roots(), args.json)?;
+                output::trees(&repository.roots(), args.json)
             }
         }
         _ => return Err(usage("unknown command").into()),
     }
-    Ok(())
+    .map_err(CliError::Stdout)
 }
 fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
+        Err(CliError::Stdout(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             match output::error(&error) {
                 Ok(()) => {}

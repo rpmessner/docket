@@ -74,7 +74,10 @@ fn response(action: &Action) -> String {
         Action::Withdraw => "withdrawn".into(),
     }
 }
-fn display(q: &Question, json: bool) -> io::Result<()> {
+fn display(q: &Question, json: bool) -> Result<(), CliError> {
+    render(q, json).map_err(CliError::Stdout)
+}
+fn render(q: &Question, json: bool) -> io::Result<()> {
     if json {
         return output::json(q);
     }

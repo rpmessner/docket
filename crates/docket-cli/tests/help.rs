@@ -68,6 +68,53 @@ mod tests {
         }
     }
     #[test]
+    fn help_is_quiet_when_the_reader_stops_after_one_line() {
+        use std::io::BufRead;
+        use std::process::Stdio;
+        for args in [&["help"][..], &["ui", "--help"]] {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .args(args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("docket");
+            let mut line = String::new();
+            std::io::BufReader::new(child.stdout.take().expect("reader"))
+                .read_line(&mut line)
+                .expect("line");
+            assert!(line.ends_with('\n'));
+            let out = child.wait_with_output().expect("wait");
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            assert_eq!(out.stderr, b"");
+        }
+    }
+
+    #[test]
+    fn closed_stdout_is_success_for_text_but_not_invalid_arguments() {
+        // A short page can fit in the pipe before the first reader closes.
+        // Close before spawn as well to guarantee a failed write.
+        for (args, code) in [
+            (&["help"][..], 0),
+            (&["ui", "--help"], 0),
+            (&["--skill"], 0),
+            (&["--version"], 0),
+            (&["show"], 2),
+        ] {
+            let (reader, writer) = std::io::pipe().expect("pipe");
+            drop(reader);
+            let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .args(args)
+                .stdout(writer)
+                .output()
+                .expect("docket");
+            assert_eq!(out.status.code(), Some(code), "{args:?}: {out:?}");
+            if code == 0 {
+                assert_eq!(out.stderr, b"");
+            }
+        }
+    }
+
+    #[test]
     fn window_dispatch_rejects_explicit_json() {
         let out = run(&["ui", "--json"]);
         assert_eq!(out.status.code(), Some(2));

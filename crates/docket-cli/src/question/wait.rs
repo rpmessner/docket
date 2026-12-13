@@ -29,12 +29,12 @@ pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<Exit
             State::Answered | State::NeedsEvidence | State::Withdrawn
         ) {
             if json {
-                output::json(&q)?;
+                output::json(&q).map_err(CliError::Stdout)?;
             } else {
                 let mut out = io::stdout().lock();
-                writeln!(out, "{}", q.header.status.as_str())?;
+                writeln!(out, "{}", q.header.status.as_str()).map_err(CliError::Stdout)?;
                 if let Some(answer) = q.header.answer {
-                    writeln!(out, "{}", response(&answer))?;
+                    writeln!(out, "{}", response(&answer)).map_err(CliError::Stdout)?;
                 }
             }
             return Ok(ExitCode::SUCCESS);
