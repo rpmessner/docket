@@ -2,7 +2,7 @@
 id: docket-dnc.21
 title: "Graph: a click that moves a few pixels is treated as a pan"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #32: a press that moves up to 4 px is a click; tested through GPUI dispatch"
 ---
 
 ## What happens

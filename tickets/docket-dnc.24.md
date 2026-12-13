@@ -2,7 +2,7 @@
 id: docket-dnc.24
 title: "Triage view: see tickets by age and staleness"
 type: feature
-status: open
+status: in_progress
 priority: 2
 parent: docket-dnc
 blocked_by: []
