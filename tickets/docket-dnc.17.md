@@ -2,7 +2,7 @@
 id: docket-dnc.17
 title: "Help a person or an agent can discover the whole command line from"
 type: task
-status: in_progress
+status: closed
 priority: 1
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #23: help, per-command help, --skill and helpful errors, verified by the coordinator; Ryan's read and a fresh-agent run are follow-up checks"
 ---
 
 ## What to build
