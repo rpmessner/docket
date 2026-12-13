@@ -8,8 +8,8 @@ mod view;
 
 use crate::{Model, Shell, State};
 use docket_core::{
-    Repository,
-    question::{Action, Question, Questions, delivery},
+    Repository, Ticket,
+    question::{Question, Questions, delivery},
 };
 use gpui::prelude::*;
 use serde::Deserialize;
@@ -27,6 +27,8 @@ struct Pull {
     title: String,
     url: String,
     head_ref_name: String,
+    #[serde(skip)]
+    sources: std::sync::Arc<Sources>,
     created_at: String,
     is_draft: bool,
     mergeable: String,
@@ -77,18 +79,101 @@ impl Pull {
             ("Mergeable", None)
         }
     }
-    fn ticket(&self, repo: &Repository) -> Option<String> {
-        [&self.head_ref_name, &self.title]
-            .into_iter()
-            .flat_map(|s| {
-                s.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
-            })
-            .find_map(|word| {
-                let (prefix, tail) = word.split_once('-')?;
-                let code = tail.split('-').next()?.trim_end_matches('.');
-                let id = format!("{prefix}-{code}");
-                repo.get(&id).map(|_| id)
-            })
+    fn candidates<'a>(&'a self, repo: &'a Repository) -> Candidates<'a> {
+        let mut result = Candidates::default();
+        for source in &self.sources.ordered {
+            let mut seen = std::collections::BTreeSet::new();
+            for id in source.iter().filter(|id| seen.insert(*id)) {
+                if let Some(ticket) = repo.open_ticket(id) {
+                    result.open.push(Candidate { id, ticket });
+                } else if let Some(ticket) = repo.get(id) {
+                    if ticket.status == docket_core::Status::Closed {
+                        result.closed.get_or_insert(ticket);
+                    }
+                } else if self.sources.added.contains(id)
+                    && id.split_once('-').map(|(prefix, _)| prefix) == repo.prefix()
+                {
+                    // An unmerged ticket cannot own a local confirmation yet.
+                    let ancestor = id
+                        .rmatch_indices('.')
+                        .find_map(|(index, _)| repo.open_ticket(id.get(..index)?));
+                    if let Some(ticket) = ancestor {
+                        result.open.push(Candidate { id, ticket });
+                    } else {
+                        result.no_parent.push(id);
+                    }
+                }
+            }
+            if !result.open.is_empty() || !result.no_parent.is_empty() {
+                break;
+            }
+        }
+        result
+    }
+}
+
+#[derive(Default)]
+struct Sources {
+    ordered: [Vec<String>; 4],
+    added: std::collections::BTreeSet<String>,
+}
+
+struct Candidate<'a> {
+    id: &'a str,
+    ticket: &'a Ticket,
+}
+impl Candidate<'_> {
+    fn label(&self) -> String {
+        if self.id == self.ticket.id {
+            self.id.to_owned()
+        } else {
+            format!(
+                "{} (new in this pull request; recorded on {})",
+                self.id, self.ticket.id
+            )
+        }
+    }
+}
+
+#[derive(Default)]
+struct Candidates<'a> {
+    open: Vec<Candidate<'a>>,
+    no_parent: Vec<&'a str>,
+    closed: Option<&'a Ticket>,
+}
+
+#[derive(Clone)]
+enum Target {
+    Confirmation(Box<Question>),
+    Ticket(String),
+    New,
+}
+
+impl Target {
+    fn save(self, root: &Path, title: String, url: String) -> Result<Question, Receipt> {
+        let store = Questions::open(root).map_err(|_error| {
+            if matches!(self, Self::New) {
+                Receipt::NotCreated
+            } else {
+                Receipt::Unsaved
+            }
+        })?;
+        match self {
+            Self::Confirmation(q) => store
+                .accept_pull(&q, &url)
+                .map_err(|_error| Receipt::Unsaved),
+            Self::Ticket(id) => store
+                .approve_pull(id, url)
+                .map_err(|_error| Receipt::Unsaved),
+            Self::New => {
+                let id = store
+                    .new_pull_ticket(title, &url)
+                    .map_err(|_error| Receipt::NotCreated)?;
+                store
+                    .approve_pull(id.clone(), url)
+                    .map_err(|_error| Receipt::Created(id))
+            }
+        }
     }
 }
 
@@ -96,6 +181,8 @@ impl Pull {
 enum Receipt {
     Saving,
     Unsaved,
+    NotCreated,
+    Created(String),
     Local,
     Telling(String),
     Sent(String),
@@ -256,8 +343,8 @@ impl Shell {
         &mut self,
         root: &Path,
         p: &Pull,
-        card: Option<&Question>,
-        epic: Option<&str>,
+        target: Option<Target>,
+        event: approval::Event,
         cx: &mut Context<Self>,
     ) {
         if self.screen != State::Pulls
@@ -272,17 +359,7 @@ impl Shell {
         {
             return;
         }
-        let Some(repo) = self.repo() else {
-            return;
-        };
-        let ticket = epic.map(str::to_owned).or_else(|| p.ticket(repo));
-        let event = if epic.is_some() {
-            approval::Event::PickEpic
-        } else if card.is_some() || ticket.is_some() {
-            approval::Event::Matched
-        } else {
-            approval::Event::Unmatched
-        };
+        let previous = self.pulls.receipts.get(&p.url).cloned();
         cx.notify();
         if !self.pulls.transition(&p.url, event) {
             return;
@@ -290,7 +367,8 @@ impl Shell {
         let root = root.to_owned();
         let url = p.url.clone();
         let number = p.number;
-        let card = card.cloned();
+        let Some(target) = target else { return };
+        let title = p.title.clone();
         let coordinator = self.model.as_ref().and_then(|m| m.coordinator.clone());
         self.pulls.receipts.insert(url.clone(), Receipt::Saving);
         cx.spawn(async move |this, cx| {
@@ -298,15 +376,16 @@ impl Shell {
             let evidence = url.clone();
             let saved = cx
                 .background_spawn(async move {
-                    let store = Questions::open(&dir).map_err(|_error| Receipt::Unsaved)?;
-                    if let Some(q) = card {
-                        store
-                            .respond(&q, Action::Accept)
-                            .map(|change| change.question)
-                    } else {
-                        store.approve_pull(ticket.ok_or(Receipt::Unsaved)?, evidence)
-                    }
-                    .map_err(|_error| Receipt::Unsaved)
+                    target
+                        .save(&dir, title, evidence)
+                        .map_err(|error| match previous {
+                            Some(receipt @ Receipt::Created(_))
+                                if matches!(error, Receipt::Unsaved) =>
+                            {
+                                receipt
+                            }
+                            _ => error,
+                        })
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
