@@ -17,7 +17,8 @@ fn isolated(test: &str) -> bool {
     stub(
         bin.path(),
         r#"case "$1" in
-get) echo '{"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
+ls) if test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; else exit 1; fi ;;
+get) if test "$2" = t55; then echo '{"state":"live","labels":{"ticket":"test-1.1"}}'; exit 0; fi; echo '{"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
 send) echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
 esac"#,
     );
@@ -75,6 +76,126 @@ fn install(s: &mut Session, model: Model) {
     });
     s.draw();
 }
+fn timeline_click(s: &mut Session, x: f32, y: f32) {
+    s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: gpui::point(gpui::px(x), gpui::px(y)),
+        ..Default::default()
+    }));
+    s.draw();
+    s.click(x, y);
+    assert_eq!(s.state().screen, "Timeline");
+}
+
+#[test]
+fn triage() {
+    if !isolated("triage") {
+        return;
+    }
+    let mut s = Session::open();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(s.dir.path().join("alpha/tickets/test-1.md"))
+        .expect("parent")
+        .write_all(b"\n## Notes\n- 2026-12-12 owner: still wanted\n")
+        .expect("note");
+    reload_override(&mut s);
+    s.click(250., 698.);
+    let path = s.dir.path().join("alpha/tickets/test-1.1.md");
+    let ticket = || fs::read_to_string(&path).expect("ticket");
+    let original = ticket();
+    timeline_click(&mut s, 810., 140.);
+    timeline_click(&mut s, 810., 140.);
+    timeline_click(&mut s, 840., 140.);
+    assert_eq!(messages(), "");
+    assert!(
+        fs::read_to_string(s.dir.path().join("alpha/tickets/test-1.md"))
+            .expect("parent")
+            .contains("status: open")
+    );
+    for (x, action, expected) in [
+        (640., "still-wanted", "owner: still wanted"),
+        (725., "defer", "status: deferred"),
+        (810., "close-stale", "close_reason: \"stale\""),
+    ] {
+        timeline_click(&mut s, x, 194.);
+        if action == "close-stale" {
+            assert_eq!(ticket(), original);
+            timeline_click(&mut s, x, 194.);
+        }
+        assert!(ticket().contains(expected), "{action}: {}", ticket());
+        reload_override(&mut s);
+        assert_eq!(
+            messages()
+                .lines()
+                .filter(|l| *l
+                    == format!("send --json --if working t99 [docket] triage: test-1.1 {action}"))
+                .count(),
+            1
+        );
+        timeline_click(&mut s, 840., 194.);
+        assert_eq!(ticket(), original);
+        reload_override(&mut s);
+    }
+    assert_eq!(messages().lines().count(), 6);
+    assert_eq!(
+        messages()
+            .lines()
+            .filter(|l| l.ends_with("test-1.1 undo"))
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn triage_build_refusal() {
+    if !isolated("triage_build_refusal") {
+        return;
+    }
+    for live in [false, true] {
+        let mut s = Session::open();
+        let root = s.dir.path().join("alpha");
+        if live {
+            fs::File::create_new(env::temp_dir().join("build")).expect("live build");
+        } else {
+            docket_core::Repository::write(&root, |repo| {
+                let mut ticket = repo.get("test-1.1").expect("child").clone();
+                ticket.status = docket_core::Status::InProgress;
+                Ok(ticket)
+            })
+            .expect("start");
+        }
+        reload_override(&mut s);
+        let path = root.join("tickets/test-1.1.md");
+        let before = fs::read(&path).expect("before");
+        s.click(250., 698.);
+        timeline_click(&mut s, 810., 194.);
+        timeline_click(&mut s, 810., 194.);
+        assert_eq!(fs::read(&path).expect("after"), before);
+        assert_eq!(messages(), "");
+    }
+}
+
+#[test]
+fn narrow_triage() {
+    let mut s = Session::sized(520., 620.);
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.navigate(crate::Event::ShowTimeline, cx);
+    });
+    s.draw();
+    s.list_key("tab");
+    s.draw();
+    s.list_key("enter");
+    s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").expect("key"),
+    }));
+    s.draw();
+    assert!(
+        fs::read_to_string(s.dir.path().join("alpha/tickets/test-1.md"))
+            .expect("parent")
+            .contains("owner: still wanted")
+    );
+}
+
 #[test]
 fn pulls() {
     if !isolated("pulls") {

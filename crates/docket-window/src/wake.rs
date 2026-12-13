@@ -54,6 +54,7 @@ impl Shell {
     pub(super) fn wake(root: &Path, address: Option<&str>, notice: Wake, cx: &Context<Self>) {
         let address = address.map(str::to_owned);
         let ids = match &notice {
+            Wake::Triage(id, _) => id.clone(),
             Wake::Ready(ids) => ids.join(" "),
             Wake::Merged(_, n) | Wake::Closed(_, n) => format!("#{n}"),
         };

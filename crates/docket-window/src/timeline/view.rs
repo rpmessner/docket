@@ -20,7 +20,8 @@ impl Shell {
         let Some(chart) = self.timeline() else {
             return div().p_4().child("Timeline unavailable.");
         };
-        if chart.rows.is_empty() {
+        let rows = self.displayed_rows(chart);
+        if rows.is_empty() {
             return div().p_4().child("No open tickets.");
         }
         let width = i32::try_from(u32::from(self.size.width))
@@ -84,7 +85,7 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .px(px(12.));
-        for row in &chart.rows {
+        for row in rows {
             list = list.child(row.view(axis, title, t, self, cx));
         }
         div()
@@ -93,6 +94,8 @@ impl Shell {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
+            .when_some(self.triage.focus.as_ref(), InteractiveElement::track_focus)
+            .on_key_down(cx.listener(super::triage::tab))
             .child(legend)
             .child(header)
             .child(list)
@@ -185,6 +188,7 @@ impl Row {
         let picked = shell.selected.as_deref() == Some(&self.id);
         let [building, ready, blocked] = t.colors;
         let color = match self.label {
+            "Deferred" | "Closed" => t.muted,
             "Building" => building,
             "Ready" => ready,
             "Blocked" => blocked,
@@ -196,6 +200,11 @@ impl Row {
         let idle = self.idle.map_or_else(|| "—".into(), |d| format!("{d}d"));
         strip()
             .id(SharedString::from(id.clone()))
+            .relative()
+            .group("timeline-row")
+            .when(matches!(self.label, "Deferred" | "Closed"), |s| {
+                s.text_color(rgb(t.muted))
+            })
             .rounded_md()
             .h(px(50.))
             .mb(px(4.))
@@ -235,6 +244,7 @@ impl Row {
                     .whitespace_nowrap()
                     .child(format!("{idle} / {}d", self.age)),
             )
+            .child(self.controls(shell, t, picked, cx))
     }
     fn track(&self, axis: Axis, t: Theme) -> Div {
         let [warm, ready, _] = t.colors;

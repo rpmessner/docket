@@ -1,8 +1,10 @@
+mod triage;
 mod view;
 use docket_core::{
     Repository, Status, TicketType,
     ages::{Age, days_ago},
 };
+pub(super) use triage::Decisions;
 
 #[derive(Default)]
 pub(super) struct Timeline {
@@ -11,6 +13,7 @@ pub(super) struct Timeline {
     // Reuse the history read for List, including tickets omitted from Timeline.
     pub(super) dates: std::collections::BTreeMap<String, (i32, i32)>,
 }
+#[derive(Clone)]
 struct Row {
     id: String,
     age: i32,
@@ -47,8 +50,7 @@ impl Timeline {
                 (a.ticket.id.clone(), (a.age_days, latest))
             })
             .collect();
-        ages.retain(|a| a.ticket.status != Status::Closed);
-        ages.sort_by_key(|a| (std::cmp::Reverse(a.effective_idle_days), a.ticket.priority));
+        docket_core::ages::triage_order(today, &mut ages);
         let days = ages
             .iter()
             .map(|a| a.age_days)
@@ -66,7 +68,9 @@ impl Timeline {
                 note: a.last_note.and_then(|d| days_ago(today, d)),
                 since: a.status_since.as_deref().and_then(|d| days_ago(today, d)),
                 single: a.commits == Some(1),
-                label: if a.ticket.ticket_type == TicketType::Epic {
+                label: if a.ticket.status == Status::Deferred {
+                    "Deferred"
+                } else if a.ticket.ticket_type == TicketType::Epic {
                     "Epic"
                 } else if a.ticket.status == Status::InProgress {
                     "Building"
