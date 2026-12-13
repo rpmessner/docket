@@ -313,6 +313,28 @@ mod tests {
     }
 
     #[test]
+    fn bare_references_cannot_silently_turn_into_yaml_nulls() {
+        let repo = Repo::new();
+        let root = repo.0.path();
+        for parent in [true, false] {
+            let result = docket_core::Repository::write(root, |snapshot| {
+                let mut ticket = snapshot.get("test-1").expect("seed").clone();
+                if parent {
+                    ticket.parent = Some("null".into());
+                } else {
+                    ticket.discovered_from = Some("null".into());
+                }
+                Ok(ticket)
+            });
+            assert!(result.is_err());
+            assert_eq!(
+                fs::read_to_string(root.join("tickets/test-1.md")).expect("unchanged"),
+                ORIGINAL
+            );
+        }
+    }
+
+    #[test]
     fn changed_snapshot_prevents_publish_and_cleans_temp_file() {
         let repo = Repo::new();
         let root = repo.0.path();

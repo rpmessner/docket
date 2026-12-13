@@ -36,6 +36,42 @@ mod tests {
     }
 
     #[test]
+    fn decision_and_chore_keep_their_distinct_types() {
+        use docket_core::TicketType;
+        for (name, kind) in [
+            ("decision", TicketType::Decision),
+            ("chore", TicketType::Chore),
+        ] {
+            let text = FIXTURE.replace("type: task", &format!("type: {name}"));
+            assert_eq!(parse(&text).expect("ticket").ticket_type, kind);
+        }
+    }
+
+    #[test]
+    fn created_requires_a_whole_zero_padded_calendar_date() {
+        let dated = |date: &str| parse(&FIXTURE.replace("2026-12-12", date));
+        for date in ["2025-02-28", "2024-02-29", "2026-04-30"] {
+            assert_eq!(dated(date).expect("month end").created, date);
+        }
+        for date in [
+            "026-12-12",
+            "2026-1-12",
+            "2026-12-1",
+            "2026-12-12-01",
+            "2025-02-29",
+            "2026-04-31",
+        ] {
+            assert!(dated(date).is_err(), "{date}");
+        }
+    }
+
+    #[test]
+    fn natural_order_compares_digits_with_letters_as_characters() {
+        assert!(natural_cmp("test-9", "test-a").is_lt());
+        assert!(natural_cmp("test-a", "test-9").is_gt());
+    }
+
+    #[test]
     fn ids_accept_legacy_codes_but_not_invalid_children() {
         for id in ["wow-194", "a_b-1", "fm-a.1.23", "dot-abcd"] {
             assert!(valid_id(id), "{id}");
