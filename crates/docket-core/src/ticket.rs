@@ -66,6 +66,8 @@ pub struct Ticket {
     pub parent: Option<String>,
     pub priority: u8,
     pub related: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
     pub status: Status,
     pub supersedes: Vec<String>,
     pub title: String,

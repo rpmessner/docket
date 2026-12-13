@@ -108,6 +108,10 @@ pub fn parse(text: &str) -> Result<Ticket, ParseError> {
             .transpose()?,
         close_reason: nullable(&fields, "close_reason")?,
         kind,
+        stage: fields
+            .contains_key("stage")
+            .then(|| string(&fields, "stage"))
+            .transpose()?,
         body: body.trim_start_matches('\n').into(),
     };
     Ok(ticket)
@@ -129,6 +133,7 @@ const KEYS: &[&str] = &[
     "closed",
     "close_reason",
     "kind",
+    "stage",
 ];
 
 fn frontmatter(text: &str) -> Result<(&str, &str), ParseError> {
@@ -214,7 +219,7 @@ fn list(fields: &Fields<'_>, key: &str, ids: bool) -> Result<Vec<String>, ParseE
     result.sort();
     Ok(result)
 }
-fn date(value: String, key: &str) -> Result<String, ParseError> {
+pub(crate) fn date(value: String, key: &str) -> Result<String, ParseError> {
     let valid = || {
         let mut parts = value.split('-');
         let year = parts.next()?;
@@ -283,6 +288,9 @@ pub fn print(ticket: &Ticket) -> Result<String, serde_json::Error> {
     ];
     for (key, value) in pairs {
         append_field(&mut output, key, &value);
+    }
+    if let Some(stage) = &ticket.stage {
+        append_field(&mut output, "stage", &serde_json::to_string(stage)?);
     }
     if let Some(Some(kind)) = &ticket.kind {
         append_field(&mut output, "kind", kind);

@@ -1,3 +1,5 @@
+mod check;
+mod doc;
 mod output;
 
 use std::{
@@ -39,6 +41,7 @@ struct Arguments {
     status: Option<String>,
     ticket_type: Option<String>,
     json: bool,
+    doc: Vec<String>,
 }
 
 fn arguments() -> Result<Arguments, io::Error> {
@@ -58,6 +61,7 @@ fn arguments() -> Result<Arguments, io::Error> {
         });
     let mut result = Arguments {
         verb: String::new(),
+        doc: Vec::new(),
         id: None,
         status: None,
         ticket_type: None,
@@ -66,6 +70,7 @@ fn arguments() -> Result<Arguments, io::Error> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" => result.json = true,
+            _ if result.verb == "doc" => result.doc.push(arg),
             "--status" | "--type" => {
                 let value = args.next().ok_or_else(|| usage("filter needs a value"))?;
                 if arg == "--status" {
@@ -81,11 +86,11 @@ fn arguments() -> Result<Arguments, io::Error> {
     }
     match result.verb.as_str() {
         "show" if result.id.is_some() => {}
-        "tree" => {}
-        "ls" | "ready" | "--version" if result.id.is_none() => {}
+        "tree" | "doc" => {}
+        "check" | "ls" | "ready" | "--version" if result.id.is_none() => {}
         _ => {
             return Err(usage(
-                "expected show <id>, ls, ready, tree [id], or --version",
+                "expected show <id>, ls, ready, tree [id], check, doc path, or --version",
             ));
         }
     }
@@ -100,10 +105,20 @@ fn usage(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
-fn run() -> Result<(), CliError> {
+fn run() -> Result<ExitCode, CliError> {
     let args = arguments()?;
+    if args.verb == "check" {
+        return check::run(args.json);
+    }
+    dispatch(args)?;
+    Ok(ExitCode::SUCCESS)
+}
+fn dispatch(args: Arguments) -> Result<(), CliError> {
     if args.verb == "--version" {
         return Ok(output::version()?);
+    }
+    if args.verb == "doc" {
+        return doc::run(&args.doc, args.json);
     }
     let root = Repository::discover(&env::current_dir()?)?;
     let repository = Repository::load(&root)?;
@@ -140,7 +155,7 @@ fn run() -> Result<(), CliError> {
 }
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             match output::error(&error) {
                 Ok(()) => {}

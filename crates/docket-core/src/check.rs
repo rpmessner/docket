@@ -1,0 +1,171 @@
+//! Check the checkout's tickets and only the documents added to its index.
+use crate::{Repository, RepositoryError, config::Config, layout};
+use serde::Serialize;
+use std::{fs, path::Path, process::Command};
+
+#[derive(Debug, Serialize)]
+pub struct Finding {
+    pub file: String,
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub valid: bool,
+    pub errors: Vec<Finding>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+fn ticket_error(root: &Path, error: RepositoryError) -> Finding {
+    let (path, reason) = match error {
+        RepositoryError::Io { path, source } => (path, source.to_string()),
+        RepositoryError::Parse { path, source } => (path, source.to_string()),
+        RepositoryError::Invalid { path, reason } => (path, reason),
+    };
+    Finding {
+        file: path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .display()
+            .to_string(),
+        reason,
+        command: None,
+    }
+}
+fn staged(root: &Path) -> Result<Vec<String>, String> {
+    let out = Command::new("git")
+        .current_dir(root)
+        .args([
+            "diff",
+            "--cached",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--diff-filter=A",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(format!("git diff exited {}", out.status));
+    }
+    Ok(out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|s| {
+            s.rsplit(|b| *b == b'.').next().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case(b"md") || ext.eq_ignore_ascii_case(b"html")
+            })
+        })
+        .map(|bytes| {
+            String::from_utf8(bytes.to_vec())
+                .unwrap_or_else(|e| format!("invalid UTF-8 document path: {:?}", e.as_bytes()))
+        })
+        .collect())
+}
+fn documents(paths: Vec<String>, config: &Config, prefix: Option<&str>, errors: &mut Vec<Finding>) {
+    let allow = match layout::allowances(&config.docs.allow) {
+        Ok(set) => set,
+        Err(e) => {
+            errors.push(Finding {
+                file: "docs.allow".into(),
+                reason: e.to_string(),
+                command: None,
+            });
+            return;
+        }
+    };
+    for file in paths {
+        let parts = file.split('/').collect::<Vec<_>>();
+        if layout::allowed(&parts) || allow.is_match(&file) {
+            continue;
+        }
+        let reason = if let Some(dir) = config
+            .docs
+            .legacy
+            .iter()
+            .find(|dir| Path::new(&file).starts_with(dir))
+        {
+            format!("{dir} is a legacy folder: existing files can be edited, new files are refused")
+        } else {
+            "not a document layout path".into()
+        };
+        errors.push(Finding {
+            command: Some(layout::suggest(&parts, prefix)),
+            file,
+            reason,
+        });
+    }
+}
+fn calls_foreman(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| {
+        text.lines().any(|line| {
+            let command = line.split('#').next().unwrap_or_default();
+            let mut words = command.split_whitespace();
+            words.any(|w| {
+                Path::new(w)
+                    .file_name()
+                    .is_some_and(|name| name == "foreman")
+            }) && words.next() == Some("check")
+        })
+    })
+}
+fn foreman_hook(root: &Path) -> bool {
+    let hook = Command::new("git")
+        .current_dir(root)
+        .args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "hooks/pre-commit",
+        ])
+        .output();
+    hook.is_ok_and(|out| {
+        out.status.success()
+            && String::from_utf8(out.stdout)
+                .is_ok_and(|path| calls_foreman(Path::new(path.trim_end_matches('\n'))))
+    }) || ["lefthook.yml", "lefthook.yaml", ".lefthook.yml"]
+        .iter()
+        .any(|file| calls_foreman(&root.join(file)))
+}
+/// Validate the current checkout without changing the working tree or index.
+#[must_use]
+pub fn check(root: &Path) -> Report {
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    let repo = match Repository::load(root) {
+        Ok(repo) => Some(repo),
+        Err(e) => {
+            errors.push(ticket_error(root, e));
+            None
+        }
+    };
+    let stage = repo
+        .as_ref()
+        .is_some_and(|repo| repo.list(None, None).iter().any(|t| t.stage.is_some()));
+    let questions = root.join("questions").is_dir();
+    if (stage || questions) && foreman_hook(root) {
+        if stage {
+            warnings
+                .push("foreman check rejects the stage key; switch hooks to docket check".into());
+        }
+        if questions {
+            warnings.push("foreman check rejects questions/; switch hooks to docket check".into());
+        }
+    }
+    match staged(root) {
+        Ok(paths) => {
+            if let Some(repo) = repo {
+                documents(paths, &repo.config, repo.prefix(), &mut errors);
+            } else if let Ok(config) = Config::load(root) {
+                documents(paths, &config, config.prefix.as_deref(), &mut errors);
+            }
+        }
+        Err(reason) => warnings.push(format!("document layout check skipped: {reason}")),
+    }
+    Report {
+        valid: errors.is_empty(),
+        errors,
+        warnings,
+    }
+}
