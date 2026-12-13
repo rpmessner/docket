@@ -35,3 +35,4 @@ Everything about the solution.
 
 ## Notes
 - 2026-12-13 user: Decision (question docket-q-800823d9c03c891b, 2026-12-13): the owner chose concept C, Project inbox: questions and pull requests in one scroll grouped by project, ticket views behind a Tickets menu. The design build had recommended A. Mock-ups and analysis: builds/docket-dnc.37.1/. Next: spec (tight-spec, owner-invoked), then tickets.
+- 2026-12-13 user: Correction, same question, 2026-12-13: the owner reopened it 12 seconds after picking C and then chose B, Split desk: ticket views on the left, decisions (Questions, Pull requests) always visible on the right, accepting a narrower board. B is the direction; the note above is superseded.
