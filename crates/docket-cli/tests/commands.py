@@ -123,6 +123,37 @@ class Commands(unittest.TestCase):
                 self.assertFalse(self.read('ready', '--go', cwd=clone))
                 self.assertFalse((Path(clone) / '.git/docket').exists())
 
+    def test_linked_checkout_predates_go_ticket(self):
+        def git(*args, cwd=self.root):
+            return subprocess.check_output(['git', '-c', 'user.name=Demo', '-c', 'user.email=t@example.org', *args], cwd=cwd)
+        self.put('test-1')
+        git('add', '.')
+        git('commit', '-qm', 'base')
+        with tempfile.TemporaryDirectory() as linked:
+            git('worktree', 'add', '-q', '-b', 'older', linked)
+            self.put('test-2')
+            mark = self.read('go', 'test-2', '--owner')
+            check = self.run_cli('check', cwd=linked)
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            result = json.loads(check.stdout)
+            self.assertTrue(result['valid'])
+            self.assertFalse(result.get('warnings'))
+            self.assertFalse(self.read('ready', '--go', cwd=linked))
+            cleaned = self.run_cli('check', '--clean-go', '--owner', cwd=linked)
+            self.assertNotEqual(cleaned.returncode, 0)
+            self.assertIn('main checkout', cleaned.stderr)
+            self.assertEqual(self.read('ready', '--go'), [mark])
+            self.read('update', 'test-1', '--title', 'Change', cwd=linked)
+            hook = self.root / '.git/hooks/pre-commit'
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text('#!/bin/sh\nexec "$DOCKET_BIN" check > /dev/null\n')
+            hook.chmod(0o700)
+            from unittest.mock import patch
+            with patch.dict(os.environ, DOCKET_BIN=BINARY):
+                git('-c', f'core.hooksPath={hook.parent}', 'commit', '-qam', 'change', cwd=linked)
+            (self.root / '.git/docket/go/test-2').write_text('{}')
+            self.assertEqual(self.run_cli('check', cwd=linked).returncode, 2)
+
     def test_store_check(self):
         self.put('test-1')
         mark = self.read('go', 'test-1', '--owner')['go']
@@ -132,8 +163,12 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.run_cli('check').returncode, 2)
         limit.unlink()
         path.rename(path.with_name('test-2'))
-        self.assertEqual(self.run_cli('check').returncode, 2)
-        path.with_name('test-2').unlink()
+        report = self.read('check')
+        self.assertTrue(report['valid'])
+        self.assertEqual(len(report['warnings']), 1)
+        self.assertIn('test-2', report['warnings'][0])
+        self.read('check', '--clean-go', '--owner')
+        self.assertFalse(path.with_name('test-2').exists())
         for invalid in [{}, mark | {'by': 'agent'}, mark | {'at': 'today'}, mark | {'x': 1}]:
             path.write_text(json.dumps(invalid))
             self.assertEqual(self.run_cli('check').returncode, 2)
@@ -173,6 +208,8 @@ class Commands(unittest.TestCase):
             self.put(ident, priority=1 if ident == 'test-3' else 2,
                      status='in_progress' if ident == 'test-3' else 'open')
             self.read('go', ident, '--owner')
+        marks = self.root / '.git/docket/go'
+        (marks / 'test-4').write_bytes((marks / 'test-1').read_bytes())
         hc = self.root / 'hc'
         hc.write_text('''#!/bin/sh
 case "$1:$2" in
