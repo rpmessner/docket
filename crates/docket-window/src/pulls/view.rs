@@ -8,7 +8,7 @@ fn approval_receipt(t: Theme, receipt: Option<&Receipt>) -> Div {
         Some(Receipt::Sent(target)) => format!("Approved ✓ · sent to {target}"),
         Some(Receipt::Failed(target)) => format!("Approved ✓ · notice not delivered to {target}"),
         Some(Receipt::Local) => "Approved ✓ · no coordinator to tell".into(),
-        Some(Receipt::Unsaved | Receipt::Saving) | None => "Approved ✓".into(),
+        Some(Receipt::Unsaved(_) | Receipt::Saving) | None => "Approved ✓".into(),
     };
     t.recorded(message, matches!(receipt, Some(Receipt::Failed(_))))
 }
@@ -21,16 +21,27 @@ impl Shell {
         self.click(Some(hit));
         self.source = "window";
     }
-    pub(crate) fn pull_cards(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
-        let cache = self.pulls.listings.get(&repo.root);
-        let busy = cache.is_some_and(super::Cache::busy);
+    pub(crate) fn outage_heading(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        if !self.screen.pulls() {
+            return None;
+        }
+        let model = self.model.as_ref()?;
+        let remote = model.remotes.get(&model.repos.get(self.repo)?.root)?;
+        remote.repo()?;
+        Some(Self::pull_heading(Some(forge::heading(remote)), t, cx))
+    }
+
+    fn pull_heading(
+        heading: Option<(String, Option<String>)>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let mut header = div()
             .flex()
             .items_center()
             .gap_3()
             .child(div().text_lg().child("Pull requests"));
-        if let Some(cache) = cache {
-            let (label, url) = cache.heading();
+        if let Some((label, url)) = heading {
             let link = div().text_sm().truncate().child(label);
             if let Some(url) = url {
                 header = header.child(
@@ -48,6 +59,13 @@ impl Shell {
                 header = header.child(link.text_color(rgb(t.muted)));
             }
         }
+        header
+    }
+
+    pub(crate) fn pull_cards(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
+        let cache = self.pulls.listings.get(&repo.root);
+        let busy = cache.is_some_and(super::Cache::busy);
+        let mut header = Self::pull_heading(cache.map(super::Cache::heading), t, cx);
         if let Some(count) = self.pull_count(self.repo) {
             header = header.child(
                 div()
@@ -267,12 +285,8 @@ impl Shell {
             );
         }
         block = block.child(row);
-        if !approved && matches!(receipt, Some(Receipt::Unsaved)) {
-            block = block.child(
-                div()
-                    .text_color(rgb(red))
-                    .child("Approval not saved. Check the question, then refresh."),
-            );
+        if !approved && let Some(message) = self.pulls.failure(&p.url) {
+            block = block.child(div().text_color(rgb(red)).child(message));
         }
         block
     }

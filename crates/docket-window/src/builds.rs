@@ -43,7 +43,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         let model = self.model.as_ref()?;
-        let repo = model.repos.get(self.repo)?;
+        let repo = self.repo()?;
         let capacity = model.limits.capacity(repo.prefix(), self.builds.as_deref());
         let text = label(&capacity);
         Some(
@@ -67,6 +67,7 @@ impl Shell {
             return;
         };
         self.limits = next.to;
+        self.limit_error = None;
         self.click(Some(if event == Event::Toggle {
             "Builds"
         } else {
@@ -76,9 +77,17 @@ impl Shell {
             if let Some(model) = &mut self.model {
                 match Limits::set(&model.config_path, prefix, value) {
                     Ok(limits) => model.limits = limits,
-                    Err(e) => model
-                        .notices
-                        .push(format!("Could not save build limit: {e}")),
+                    Err(e) => {
+                        let reason = if e.kind() == std::io::ErrorKind::IsADirectory {
+                            "the config path is a folder".into()
+                        } else {
+                            crate::model::io_reason(&e)
+                        };
+                        self.limit_error = Some((
+                            prefix.map(str::to_owned),
+                            format!("Build limit not saved: {reason}. Try again."),
+                        ));
+                    }
                 }
             }
         }
@@ -90,7 +99,7 @@ impl Shell {
             return None;
         }
         let model = self.model.as_ref()?;
-        let prefix = model.repos.get(self.repo)?.prefix();
+        let prefix = self.repo()?.prefix();
         let mut row = div()
             .flex()
             .flex_wrap()
@@ -99,6 +108,7 @@ impl Shell {
             .gap_3()
             .px_4()
             .py_2();
+        let mut feedback = None;
         for key in std::iter::once(None).chain(prefix.map(Some)) {
             let limit = match key {
                 Some(p) => model.limits.repos.get(p).copied(),
@@ -129,15 +139,25 @@ impl Shell {
                 });
             }
             row = row.child(group);
+            if let Some((failed, message)) = &self.limit_error
+                && failed.as_deref() == key
+            {
+                feedback = Some(
+                    div()
+                        .px_4()
+                        .text_right()
+                        .text_color(rgb(t.colors[2]))
+                        .child(format!("{scope}: {message}")),
+                );
+            }
         }
-        Some(
-            row.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .child("0 pauses builds"),
-            ),
-        )
+        let controls = row.child(
+            div()
+                .text_xs()
+                .text_color(rgb(t.muted))
+                .child("0 pauses builds"),
+        );
+        Some(div().flex_none().children(feedback).child(controls))
     }
 }
 

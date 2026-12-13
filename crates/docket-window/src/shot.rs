@@ -27,6 +27,7 @@ impl Shell {
             live: self.live.clone(),
             builds: self.builds.clone(),
             limits: self.limits,
+            limit_error: self.limit_error.clone(),
             scroll: self.scroll.copy(),
             ..Self::empty(None)
         };

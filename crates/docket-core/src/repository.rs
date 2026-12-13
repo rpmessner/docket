@@ -89,7 +89,19 @@ impl Repository {
             .output()
             .map_err(|error| io(directory, error))?;
         if !output.status.success() {
-            return Err(invalid(directory, "not inside a git checkout"));
+            let bare = Command::new("git")
+                .args(["rev-parse", "--is-bare-repository"])
+                .current_dir(directory)
+                .output()
+                .is_ok_and(|result| result.status.success() && result.stdout == b"true\n");
+            return Err(invalid(
+                directory,
+                if bare {
+                    "not inside a git checkout: Git reports it as bare"
+                } else {
+                    "not inside a git checkout"
+                },
+            ));
         }
         let root = String::from_utf8(output.stdout)
             .map_err(|error| invalid(directory, error.to_string()))?;

@@ -2,7 +2,7 @@
 id: docket-dnc.34
 title: "A repo docket cannot read is shown as unreadable, and a failed approval says why"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Unreadable checkouts are marked on the repo button and explained on every screen; failed Approve, answer, Go and build limit writes say why; recovers without a restart. Gate passes after merging main."
 ---
 
 ## What happened

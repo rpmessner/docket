@@ -67,7 +67,7 @@ fn control(event: Event) -> Option<&'static str> {
 }
 impl Shell {
     pub(super) fn repo(&self) -> Option<&docket_core::Repository> {
-        self.model.as_ref()?.repos.get(self.repo)
+        self.model.as_ref()?.repos.get(self.repo)?.readable()
     }
     pub(super) fn state(&self) -> WindowState {
         let graph = self.screen.graph();
@@ -81,7 +81,11 @@ impl Shell {
                 .and_then(|v| v.path())
                 .map(str::to_owned),
             recorded_open: self.evidence.recorded.clone(),
-            repo: self.repo().map(|r| model::name(&r.root)),
+            repo: self
+                .model
+                .as_ref()
+                .and_then(|m| m.repos.get(self.repo))
+                .map(|r| model::name(&r.root)),
             selection: if graph {
                 selection.map(str::to_owned)
             } else {
@@ -172,7 +176,10 @@ impl Shell {
     }
     pub(super) fn prepare(&mut self) {
         if self.screen.graph()
-            && let Some(repo) = self.model.as_ref().and_then(|m| m.repos.get(self.repo))
+            && let Some(repo) = self
+                .model
+                .as_ref()
+                .and_then(|m| m.repos.get(self.repo)?.readable())
             && let Some(cancelled) =
                 self.graph
                     .prepare(repo, self.live.as_ref(), &mut self.selected)
@@ -608,7 +615,11 @@ mod tests {
         }
         let mut shell = Shell::empty(Some(Journal(tmp.path().to_owned())));
         shell.model = Some(crate::Model {
-            repos: vec![docket_core::Repository::load(tmp.path()).expect("repo")],
+            repos: vec![
+                docket_core::Repository::load(tmp.path())
+                    .expect("repo")
+                    .into(),
+            ],
             ..Default::default()
         });
         shell.size.width = gpui::px(1200.);
