@@ -2,7 +2,7 @@
 id: docket-dnc.30.3
 title: "Wake the coordinator when a go ticket becomes ready or a pull request merges"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.30
 blocked_by: ["docket-dnc.30.1"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 54."
 ---
 
 ## What to build
