@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use docket_core::{Repository, check, parse, print};
-    use std::{fs, path::Path};
+    use std::{fs, io::Write, path::Path};
 
     const BASE: &str = include_str!("fixtures/canonical.ticket");
     const MARK: &str = r#"{"by":"ryan","at":"2026-12-13T01:02:03Z"}"#;
@@ -29,8 +29,17 @@ mod tests {
             "{by: agent, at: 2026-12-13T01:02:03Z}",
             "{by: ryan, at: 2026-12-13T01:02:03Z, extra: true}",
         ] {
-            fs::write(tickets.join("test-1.md"), marked(value)).expect("write");
-            assert!(!check::check(dir.path()).errors.is_empty(), "{value}");
+            fs::File::create(tickets.join("test-1.md"))
+                .expect("fixture")
+                .write_all(marked(value).as_bytes())
+                .expect("write");
+            assert!(
+                check::check(dir.path())
+                    .errors
+                    .iter()
+                    .any(|error| error.reason.contains("go")),
+                "{value}"
+            );
         }
         assert!(parse(&text.replace("status: open", "status: closed")).is_err());
     }
@@ -59,11 +68,13 @@ mod tests {
                 marked(MARK).replace("blocked_by: []", "blocked_by: [test-3]"),
             ),
         ] {
-            fs::write(
-                tickets.join(format!("test-{id}.md")),
-                text.replacen("id: test-1", &format!("id: test-{id}"), 1),
-            )
-            .expect("write");
+            fs::File::create_new(tickets.join(format!("test-{id}.md")))
+                .expect("fixture")
+                .write_all(
+                    text.replacen("id: test-1", &format!("id: test-{id}"), 1)
+                        .as_bytes(),
+                )
+                .expect("write");
         }
         let repo = Repository::load(dir.path()).expect("load");
         assert_eq!(

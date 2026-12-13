@@ -97,6 +97,7 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
     }
     writeln!(out, "\n{}", ticket.body)
 }
+#[derive(Clone, Copy)]
 pub(crate) enum List {
     All,
     Ready,

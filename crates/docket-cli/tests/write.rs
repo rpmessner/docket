@@ -60,7 +60,11 @@ mod tests {
         for action in [vec!["go", "test-1"], vec!["go", "test-1", "--clear"]] {
             let denied = repo.run(env!("CARGO_BIN_EXE_docket"), &action);
             assert!(!denied.status.success());
-            assert!(String::from_utf8_lossy(&denied.stderr).contains("Ryan"));
+            assert!(
+                String::from_utf8(denied.stderr)
+                    .expect("message")
+                    .contains("Ryan")
+            );
             let mark = repo.ok(&["go", "test-1", "--ryan"]);
             assert!(mark.contains(r#""by":"ryan""#));
             assert_eq!(repo.ok(&["show", "test-1"]), mark);

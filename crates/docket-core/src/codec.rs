@@ -167,7 +167,8 @@ fn go_mark(value: &Yaml, status: Status) -> Result<crate::ticket::GoMark, ParseE
     let at = field("at")
         .filter(|s| s.ends_with('Z'))
         .ok_or_else(invalid)?;
-    at.parse::<jiff::Timestamp>().map_err(|_| invalid())?;
+    at.parse::<jiff::Timestamp>()
+        .map_err(|error| ParseError::new("go", &error.to_string()))?;
     Ok(crate::ticket::GoMark {
         by: "ryan",
         at: at.into(),
