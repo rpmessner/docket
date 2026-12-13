@@ -485,8 +485,23 @@ mod tests {
             ),
         )
         .expect("local");
-        let build = || docket(root, &["doc", "path", "report", "ex-a", "--json"]);
-        let note = || docket(root, &["doc", "path", "note", "audit", "abc", "--json"]);
+        // TMPDIR can itself be inside a checkout. Only discover the fixture's Git root.
+        let resolve = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_docket"))
+                .current_dir(root)
+                .env("FOREMAN_CONFIG_DIR", root)
+                .env(
+                    "GIT_CEILING_DIRECTORIES",
+                    root.parent().expect("temp parent"),
+                )
+                .args(["doc", "path"])
+                .args(args)
+                .arg("--json")
+                .output()
+                .expect("doc path")
+        };
+        let build = || resolve(&["report", "ex-a"]);
+        let note = || resolve(&["note", "audit", "abc"]);
         assert_eq!(
             result(&build(), 0).path.as_deref(),
             docs.join("builds/ex-a/report.md").to_str()
