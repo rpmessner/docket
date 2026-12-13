@@ -22,6 +22,7 @@ impl Session {
     fn sized(width: f32, height: f32) -> Self {
         let dir = tempfile::tempdir().expect("state");
         let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
+        shell.pulls.path = Some(dir.path().into());
         let mut model = Model::default();
         for name in ["alpha", "beta"] {
             let repo = dir.path().join(name);
@@ -48,6 +49,17 @@ impl Session {
                 .expect("brief")
                 .write_all(b"# Brief")
                 .expect("write");
+            let url = format!("git@github.com:demo/{name}.git");
+            for args in [vec!["init", "-q"], vec!["remote", "add", "origin", &url]] {
+                assert!(
+                    std::process::Command::new("git")
+                        .args(args)
+                        .current_dir(&repo)
+                        .status()
+                        .expect("git")
+                        .success()
+                );
+            }
             model.add_repo(docket_core::Repository::load(&repo).expect("load"));
         }
         shell.model = Some(model);
@@ -480,6 +492,38 @@ fn pulls_badges_refresh_on_dashboard_at_start_focus_and_one_minute() {
     s.wait(1_000);
     assert_eq!(badges(&mut s), [1, 1]);
     assert_eq!(s.state().screen, "Dashboard");
+}
+
+#[test]
+fn host_link_opens_the_selected_checkout_even_without_rows() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    for (x, y, body) in [
+        (415., 698., "exit 1".into()),
+        (950., 85., "echo '[]'".into()),
+        (950., 85., format!("echo '{SAMPLE}'")),
+    ] {
+        stub(s.dir.path(), &body);
+        s.click(x, y);
+        s.draw();
+        s.click(210., 85.);
+        assert_eq!(
+            s.state().recorded_open.as_deref(),
+            Some("https://github.com/demo/alpha/pulls")
+        );
+        s.shell
+            .update(&mut s.app, |shell, _| shell.evidence.recorded = None);
+    }
+    s.click(970., 25.);
+    s.draw();
+    s.click(210., 85.);
+    assert_eq!(
+        s.state().recorded_open.as_deref(),
+        Some("https://github.com/demo/beta/pulls")
+    );
 }
 
 #[test]

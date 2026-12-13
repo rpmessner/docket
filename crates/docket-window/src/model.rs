@@ -73,6 +73,7 @@ impl QuestionFeed {
 pub(super) struct Model {
     pub owner_name: Option<String>,
     pub repos: Vec<docket_core::Repository>,
+    pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
     pub config_path: PathBuf,
     pub limits: docket_core::capacity::Limits,
     pub coordinator: Option<String>,
@@ -113,6 +114,8 @@ impl Model {
                 .map(|ticket| ticket.id.clone())
                 .collect(),
         );
+        self.remotes
+            .insert(repo.root.clone(), crate::pulls::checkout(&repo.root));
         self.repos.push(repo);
     }
     pub(super) fn read(config: &Path) -> Self {

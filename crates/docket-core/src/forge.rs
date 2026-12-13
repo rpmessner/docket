@@ -1,5 +1,11 @@
 //! Pure checkout identity and links shared by questions and the desktop reader.
 const WEB: &str = "https://github.com/";
+const PULL: &str = "/pull/";
+
+/// Legacy confirmations must also flag noncanonical pull references.
+pub(crate) fn mentions_pull(text: &str) -> bool {
+    text.contains(PULL)
+}
 pub const PULL_REQUIREMENT: &str =
     "--pull requires --kind confirm and https://github.com/OWNER/REPO/pull/NUMBER";
 
@@ -79,7 +85,7 @@ impl Repo {
     }
     #[must_use]
     pub fn pull(&self, number: u64) -> String {
-        format!("{}/pull/{number}", self.home())
+        format!("{}{PULL}{number}", self.home())
     }
 }
 
@@ -99,8 +105,10 @@ fn valid_slug(repo: &str) -> bool {
 /// Accept only the canonical spelling stored in approval evidence.
 #[must_use]
 pub fn pull_identity(url: &str) -> Option<(&str, u64)> {
-    let (repo, number) = url.strip_prefix(WEB)?.rsplit_once("/pull/")?;
-    let n = number.parse::<u64>().ok()?;
+    let (repo, number) = url.strip_prefix(WEB)?.rsplit_once(PULL)?;
+    let Ok(n) = number.parse::<u64>() else {
+        return None;
+    };
     (valid_slug(repo) && n > 0 && number == n.to_string()).then_some((repo, n))
 }
 
