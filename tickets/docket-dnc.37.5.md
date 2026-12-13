@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-13
 closed: null
 close_reason: null
+go: {"by":"owner","at":"2026-12-13T21:00:00.343050252Z"}
 ---
 
 ## What to build
