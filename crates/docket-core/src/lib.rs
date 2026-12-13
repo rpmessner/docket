@@ -1,6 +1,10 @@
 //! Shared ticket and question domain. No terminal or window dependencies.
+pub mod check;
 mod codec;
+mod config;
+pub mod doc;
 pub mod graph;
+mod layout;
 mod repository;
 pub mod status;
 mod ticket;

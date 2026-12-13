@@ -226,7 +226,7 @@ fn list(fields: &Fields<'_>, key: &str, ids: bool) -> Result<Vec<String>, ParseE
     result.sort();
     Ok(result)
 }
-fn date(value: String, key: &str) -> Result<String, ParseError> {
+pub(crate) fn date(value: String, key: &str) -> Result<String, ParseError> {
     let valid = || {
         let mut parts = value.split('-');
         let year = parts.next()?;

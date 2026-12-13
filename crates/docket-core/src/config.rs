@@ -1,0 +1,194 @@
+use crate::{
+    Repository, RepositoryError,
+    repository::{invalid, io},
+    valid_id,
+};
+use serde::{Deserialize, de::DeserializeOwned};
+use std::{
+    env, fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Docs {
+    pub allow: Vec<String>,
+    pub legacy: Vec<String>,
+}
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct Config {
+    pub prefix: Option<String>,
+    #[serde(default)]
+    pub docs: Docs,
+}
+#[derive(Deserialize)]
+struct Registration {
+    key: String,
+    path: Option<PathBuf>,
+    code_path: Option<PathBuf>,
+    prefix: Option<String>,
+    docs: Option<Docs>,
+}
+#[derive(Default, Deserialize)]
+struct Registry {
+    #[serde(default)]
+    repos: Vec<Registration>,
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, RepositoryError> {
+    match fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text)
+            .map(Some)
+            .map_err(|e| invalid(path, e.to_string())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io(path, e)),
+    }
+}
+fn expand(path: PathBuf) -> PathBuf {
+    if let Ok(relative) = path.strip_prefix("~")
+        && let Some(home) = env::home_dir()
+    {
+        return home.join(relative);
+    }
+    path
+}
+fn registry() -> Result<Vec<Registration>, RepositoryError> {
+    let Some(dir) = env::var_os("FOREMAN_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|home| home.join(".config/foreman")))
+    else {
+        return Ok(Vec::new());
+    };
+    let mut repos = read::<Registry>(&dir.join("foreman.toml"))?
+        .unwrap_or_default()
+        .repos;
+    for local in read::<Registry>(&dir.join("foreman.local.toml"))?
+        .unwrap_or_default()
+        .repos
+    {
+        if let Some(base) = repos.iter_mut().find(|r| r.key == local.key) {
+            base.path = local.path.or(base.path.take());
+            base.code_path = local.code_path.or(base.code_path.take());
+            base.prefix = local.prefix.or(base.prefix.take());
+            base.docs = local.docs.or(base.docs.take());
+        } else {
+            repos.push(local);
+        }
+    }
+    for repo in &mut repos {
+        repo.path = repo.path.take().map(expand);
+        repo.code_path = repo.code_path.take().map(expand);
+    }
+    Ok(repos)
+}
+impl Repository {
+    /// Main checkout for shared documents, even when invoked in a linked worktree.
+    /// # Errors
+    /// Fails if Git cannot identify a main checkout.
+    pub fn main_checkout(root: &Path) -> Result<PathBuf, RepositoryError> {
+        let out = Command::new("git")
+            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .current_dir(root)
+            .output()
+            .map_err(|e| io(root, e))?;
+        if !out.status.success() {
+            return Err(invalid(root, "cannot resolve git common directory"));
+        }
+        let common = String::from_utf8(out.stdout).map_err(|e| invalid(root, e.to_string()))?;
+        let common = Path::new(common.trim_end_matches('\n'));
+        if !common.ends_with(".git") {
+            return Err(invalid(
+                common,
+                "expected a main checkout with .git directory",
+            ));
+        }
+        common
+            .parent()
+            .map(Path::to_owned)
+            .ok_or_else(|| invalid(common, "missing main checkout"))
+    }
+}
+impl Config {
+    fn local(root: &Path) -> Result<Option<Self>, RepositoryError> {
+        let path = root.join("docket.toml");
+        let config = read::<Self>(&path)?;
+        if let Some(c) = &config
+            && !c
+                .prefix
+                .as_ref()
+                .is_some_and(|p| valid_id(&format!("{p}-1")))
+        {
+            return Err(invalid(&path, "expected a valid ticket prefix"));
+        }
+        Ok(config)
+    }
+    fn checkout(root: &Path, main: &Path) -> Result<Option<Self>, RepositoryError> {
+        // A linked branch may predate the main checkout's cutover.
+        match Self::local(root)? {
+            None if root != main => Self::local(main),
+            local => Ok(local),
+        }
+    }
+    pub(crate) fn load(root: &Path) -> Result<Self, RepositoryError> {
+        let main = if root.join(".git").is_file() {
+            Repository::main_checkout(root)?
+        } else {
+            root.to_owned()
+        };
+        if let Some(local) = Self::checkout(root, &main)? {
+            return Ok(local);
+        }
+        let registered = registry()?
+            .into_iter()
+            .find(|r| r.path.as_ref() == Some(&main));
+        Ok(registered.map_or_else(Self::default, |r| Self {
+            prefix: r.prefix,
+            docs: r.docs.unwrap_or_default(),
+        }))
+    }
+}
+
+pub(crate) fn document_root(cwd: &Path, prefix: Option<&str>) -> Result<PathBuf, RepositoryError> {
+    let root = match Repository::discover(cwd) {
+        Ok(root) => Some(root),
+        Err(RepositoryError::Invalid { .. }) if prefix.is_some() => None,
+        Err(e) => return Err(e),
+    };
+    let main = root.as_deref().map(Repository::main_checkout).transpose()?;
+    if let (Some(root), Some(main)) = (&root, &main)
+        && let Some(config) = Config::checkout(root, main)?
+    {
+        if prefix.is_none() || config.prefix.as_deref() == prefix {
+            return Ok(main.clone());
+        }
+        return Err(invalid(root, "unknown ticket prefix"));
+    }
+    let repos = registry()?;
+    if let Some(prefix) = prefix {
+        let mut matches = repos.iter().filter(|r| r.prefix.as_deref() == Some(prefix));
+        if let Some(repo) = matches.next() {
+            if matches.next().is_some() {
+                return Err(invalid(cwd, "ambiguous ticket prefix"));
+            }
+            return repo
+                .path
+                .clone()
+                .ok_or_else(|| invalid(cwd, "missing registered path"));
+        }
+        if let (Some(root), Some(main)) = (&root, &main)
+            && root.join("tickets").is_dir()
+            && Repository::load(root)?.prefix() == Some(prefix)
+        {
+            return Ok(main.clone());
+        }
+        return Err(invalid(cwd, "unknown ticket prefix"));
+    }
+    let main = main.ok_or_else(|| invalid(cwd, "no main checkout"))?;
+    Ok(repos
+        .into_iter()
+        .find(|r| r.code_path.as_ref() == Some(&main))
+        .and_then(|r| r.path)
+        .unwrap_or(main))
+}

@@ -1,0 +1,305 @@
+#[cfg(test)]
+mod tests {
+    use std::io::{self, Write};
+    #[derive(serde::Deserialize)]
+    struct Issue {
+        file: String,
+        reason: String,
+        command: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        path: Option<String>,
+        valid: Option<bool>,
+        #[serde(default)]
+        errors: Vec<Issue>,
+        #[serde(default)]
+        warnings: Vec<String>,
+    }
+    fn put(path: impl AsRef<Path>, text: impl AsRef<[u8]>) -> io::Result<()> {
+        fs::File::create(path)?.write_all(text.as_ref())
+    }
+    use std::{
+        fs,
+        path::Path,
+        process::{Command, Output},
+    };
+    use tempfile::TempDir;
+
+    fn git(root: &Path, args: &[&str]) {
+        let result = Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(result.status.success(), "{result:?}");
+    }
+    fn fixture() -> TempDir {
+        let dir = tempfile::tempdir().expect("fixture");
+        git(dir.path(), &["init", "-q"]);
+        fs::create_dir(dir.path().join("tickets")).expect("tickets");
+        put(dir.path().join("docket.toml"), "prefix='ex'\n").expect("config");
+        dir
+    }
+    fn docket(root: &Path, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(root)
+            .env("FOREMAN_CONFIG_DIR", root)
+            .args(args)
+            .output()
+            .expect("docket")
+    }
+    fn result(out: &Output, status: i32) -> Reply {
+        assert_eq!(out.status.code(), Some(status), "{out:?}");
+        serde_json::from_slice(&out.stdout).expect("JSON")
+    }
+    fn stage(root: &Path, paths: &[&str]) {
+        for path in paths {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().expect("dir")).expect("directories");
+            put(file, "").expect("document");
+            git(root, &["add", "--", path]);
+        }
+    }
+    #[test]
+    fn checks_only_added_documents() {
+        let repo = fixture();
+        let root = repo.path();
+        put(
+            root.join("docket.toml"),
+            "prefix='ex'\n[docs]\nallow=['.agents/skills/**','src/**/a?.*']\nlegacy=['old']",
+        )
+        .expect("rules");
+        put(root.join("untracked.md"), "").expect("untracked");
+        stage(
+            root,
+            &[
+                "docs/file.md",
+                "docs/specs/good.design.md",
+                "docs/specs/a-2/files/view.html",
+                "docs/adr/0001-test.md",
+                "docs/machines/box.md",
+                "handoffs/coordinator.md",
+                "notes/2024-02-29-audit-repo.md",
+                "builds/ex-a/evidence/a/index.html",
+                "builds/ex-a/report-r2.md",
+                "nested/README.md",
+                "nested/CHANGELOG.md",
+                "AGENTS.md",
+                "CLAUDE.md",
+                ".agents/skills/sub/name.md",
+                "src/ab.md",
+                "src/sub/ac.html",
+                "file.rs",
+                "md",
+                "html",
+            ],
+        );
+        let clean = result(&docket(root, &["check"]), 0);
+        assert_eq!(clean.valid, Some(true));
+        assert!(clean.errors.is_empty());
+        let bad = [
+            "ex-a.2-report.md",
+            "old/new.html",
+            "docs/adr/001-test.md",
+            "docs/specs/Bad.md",
+            "notes/2023-02-29-audit-repo.md",
+            "builds/ex-a/message.md",
+            "builds/ex-a/report-r1.md",
+            "src/abc.md",
+            "space name.HTML",
+        ];
+        stage(root, &bad);
+        let value = result(&docket(root, &["check"]), 2);
+        let errors = value.errors;
+        assert_eq!(errors.len(), bad.len());
+        for path in bad {
+            assert!(errors.iter().any(|e| {
+                e.file == path
+                    && e.command
+                        .as_deref()
+                        .is_some_and(|cmd| cmd.starts_with("docket doc path "))
+            }));
+        }
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.command.as_deref() == Some("docket doc path report ex-a.2 --next"))
+        );
+        assert!(errors.iter().any(|e| e.reason.contains("legacy")));
+    }
+    #[test]
+    fn foreman_fallback_is_read_only_and_local_config_wins() {
+        let repo = fixture();
+        let root = repo.path();
+        fs::remove_file(root.join("docket.toml")).expect("remove local");
+        let registry = format!(
+            "[[repos]]\nkey='fixture'\npath='{}'\nprefix='old'\ndocs={{allow=['custom/**']}}",
+            root.display()
+        );
+        put(root.join("foreman.toml"), &registry).expect("registry");
+        stage(root, &["custom/test.md"]);
+        result(&docket(root, &["check"]), 0);
+        result(
+            &docket(root, &["doc", "path", "review", "old-a", "--json"]),
+            0,
+        );
+        put(root.join("docket.toml"), "prefix='new'").expect("cutover");
+        result(&docket(root, &["check"]), 2);
+        assert_eq!(
+            docket(root, &["doc", "path", "review", "old-a"])
+                .status
+                .code(),
+            Some(2)
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("foreman.toml")).expect("registry"),
+            registry
+        );
+    }
+    #[test]
+    fn configured_prefix_overrides_inferred_prefix() {
+        let dir = fixture();
+        let root = dir.path();
+        put(
+            root.join("tickets/test-1.md"),
+            include_str!("../../docket-core/tests/fixtures/canonical.ticket"),
+        )
+        .expect("ticket");
+        let repo = docket_core::Repository::load(root).expect("load");
+        assert_eq!(repo.prefix(), Some("ex"));
+    }
+    #[test]
+    fn validates_tickets_and_warns_only_before_hook_cutover() {
+        let repo = fixture();
+        let root = repo.path();
+        let file = root.join("tickets/test-1.md");
+        let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        put(
+            &file,
+            ticket.replace("blocked_by: []", "blocked_by: [test-9]"),
+        )
+        .expect("broken");
+        assert!(
+            result(&docket(root, &["check"]), 2)
+                .errors
+                .iter()
+                .any(|e| e.reason.contains("missing blocker"))
+        );
+        put(
+            &file,
+            ticket.replace("status: open", "status: open\nstage: review"),
+        )
+        .expect("stage");
+        stage(root, &["questions/ex-q1.md"]);
+        git(root, &["config", "core.hooksPath", "hooks"]);
+        fs::create_dir(root.join("hooks")).expect("hooks");
+        let hook = root.join("hooks/pre-commit");
+        put(&hook, "#!/bin/sh\nforeman check || exit $?\n").expect("hook");
+        let warnings = result(&docket(root, &["check"]), 0).warnings.join(" ");
+        assert!(
+            warnings.contains("stage")
+                && warnings.contains("questions/")
+                && warnings.contains("foreman")
+        );
+        put(&hook, "#!/bin/sh\n# foreman check\ndocket check\n").expect("cutover");
+        assert_eq!(
+            result(&docket(root, &["check"]), 0).warnings,
+            Vec::<String>::new()
+        );
+    }
+    #[test]
+    fn piped_doc_path_is_a_bare_path_for_command_substitution() {
+        let repo = fixture();
+        let root = repo.path();
+        let out = docket(root, &["doc", "path", "report", "ex-a", "--next"]);
+        assert!(out.status.success(), "{out:?}");
+        let expected = root.join("builds/ex-a/report.md");
+        assert_eq!(out.stdout, format!("{}\n", expected.display()).as_bytes());
+        let json = docket(root, &["--json", "doc", "path", "report", "ex-a", "--next"]);
+        assert_eq!(result(&json, 0).path.as_deref(), expected.to_str());
+    }
+    #[test]
+    fn paths_use_main_even_from_a_nested_worktree_directory() {
+        let repo = fixture();
+        let root = repo.path();
+        git(root, &["add", "docket.toml"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "fixture",
+            ],
+        );
+        git(root, &["worktree", "add", "--detach", "linked"]);
+        let nested = root.join("linked/sub");
+        fs::create_dir(&nested).expect("subdir");
+        let build = root.join("builds/ex-a.1");
+        fs::create_dir_all(&build).expect("build");
+        put(build.join("report-r4.md"), "").expect("round");
+        for cwd in [root, nested.as_path()] {
+            for (kind, name) in [
+                ("brief", "brief.md"),
+                ("report", "report-r5.md"),
+                ("message", "message-r1.md"),
+                ("review", "review.md"),
+                ("pr", "pr.md"),
+                ("plan", "plan.md"),
+                ("loop", "loop.md"),
+                ("evidence", "evidence"),
+            ] {
+                assert_eq!(
+                    result(
+                        &docket(cwd, &["doc", "path", kind, "ex-a.1", "--next", "--json"]),
+                        0
+                    )
+                    .path
+                    .as_deref(),
+                    build.join(name).to_str()
+                );
+            }
+            for kind in [
+                "research",
+                "diagnostic",
+                "audit",
+                "update",
+                "message",
+                "check",
+                "decision",
+                "retro",
+            ] {
+                let value = result(
+                    &docket(cwd, &["doc", "path", "note", kind, "my-slug", "--json"]),
+                    0,
+                );
+                let path = value.path.as_deref().expect("path");
+                assert!(
+                    Path::new(path).starts_with(root.join("notes"))
+                        && path.ends_with(&format!("-{kind}-my-slug.md"))
+                );
+            }
+        }
+        assert!(!root.join("notes").exists());
+        fs::remove_file(root.join("linked/docket.toml")).expect("simulate pre-cutover worktree");
+        result(
+            &docket(&nested, &["doc", "path", "brief", "ex-a", "--json"]),
+            0,
+        );
+        fs::create_dir(root.join("linked/tickets")).expect("linked tickets");
+        stage(&root.join("linked"), &["stray.md"]);
+        result(&docket(&nested, &["check"]), 2);
+        result(&docket(root, &["check"]), 0);
+        for args in [
+            ["doc", "path", "report", "ex-../oops"],
+            ["doc", "path", "report", "other-1"],
+            ["doc", "path", "unknown", "ex-a"],
+        ] {
+            assert_eq!(docket(root, &args).status.code(), Some(2));
+        }
+    }
+}

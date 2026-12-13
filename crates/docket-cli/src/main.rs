@@ -1,3 +1,5 @@
+mod check;
+mod doc;
 mod graph;
 mod output;
 mod write;
@@ -42,6 +44,7 @@ struct Arguments {
     ticket_type: Option<String>,
     json: bool,
     write_args: Option<Vec<String>>,
+    doc: Vec<String>,
 }
 
 fn arguments() -> Result<Arguments, io::Error> {
@@ -55,15 +58,17 @@ fn arguments() -> Result<Arguments, io::Error> {
         .into_iter();
     let mut result = Arguments {
         verb: String::new(),
+        doc: Vec::new(),
         id: None,
         status: None,
         ticket_type: None,
-        json: !io::stdout().is_terminal(),
+        json: false,
         write_args: None,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" => result.json = true,
+            _ if result.verb == "doc" => result.doc.push(arg),
             value if value.starts_with("--status=") => {
                 result.status = value.strip_prefix("--status=").map(str::to_owned);
             }
@@ -83,6 +88,7 @@ fn arguments() -> Result<Arguments, io::Error> {
                     return Err(usage("write options follow the verb"));
                 }
                 result.verb = arg;
+                result.json = result.json || !io::stdout().is_terminal();
                 result.write_args = Some(args.collect());
                 return Ok(result);
             }
@@ -93,11 +99,11 @@ fn arguments() -> Result<Arguments, io::Error> {
     }
     match result.verb.as_str() {
         "show" if result.id.is_some() => {}
-        "tree" | "graph" => {}
-        "ls" | "ready" | "--version" if result.id.is_none() => {}
+        "tree" | "doc" | "graph" => {}
+        "check" | "ls" | "ready" | "--version" if result.id.is_none() => {}
         _ => {
             return Err(usage(
-                "expected show <id>, ls, ready, tree [id], graph [epic], new, update, note, close, reopen, dep, stage or --version",
+                "expected show <id>, ls, ready, tree [id], graph [epic], check, doc path, new, update, note, close, reopen, dep, stage or --version",
             ));
         }
     }
@@ -106,16 +112,30 @@ fn arguments() -> Result<Arguments, io::Error> {
     {
         return Err(usage("filters are supported by ls and ready only"));
     }
+    // `doc path` is used in $(...) like Foreman's: only explicit --json wraps the path.
+    if result.verb != "doc" && !io::stdout().is_terminal() {
+        result.json = true;
+    }
     Ok(result)
 }
 fn usage(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
-fn run() -> Result<(), CliError> {
+fn run() -> Result<ExitCode, CliError> {
     let args = arguments()?;
+    if args.verb == "check" {
+        return check::run(args.json);
+    }
+    dispatch(args)?;
+    Ok(ExitCode::SUCCESS)
+}
+fn dispatch(args: Arguments) -> Result<(), CliError> {
     if args.verb == "--version" {
         return Ok(output::version()?);
+    }
+    if args.verb == "doc" {
+        return doc::run(&args.doc, args.json);
     }
     let root = Repository::discover(&env::current_dir()?)?;
     if let Some(tail) = args.write_args {
@@ -156,7 +176,7 @@ fn run() -> Result<(), CliError> {
 }
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             match output::error(&error) {
                 Ok(()) => {}
