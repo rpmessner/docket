@@ -2,7 +2,7 @@
 id: docket-dnc.13
 title: "Formal check of the merge approval rule"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.12"]
@@ -11,9 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
-go: {"by":"owner","at":"2026-12-13T20:56:55.450743244Z"}
+closed: 2026-12-13
+close_reason: "Property stated and checked against the built machine (exhaustive over a finite projection) and across core, hook and pi guard (437 file sets, zero differences). Two command-dispatch counterexamples filed against the hooks in their own repo; a fix build is running there. Re-run with the verify-merge skill."
 ---
 
 ## What to build
