@@ -51,6 +51,28 @@ The window sends the coordinator a one-line notice when a ticket enters the appr
 when a listed pull request merges or closes. docket launches nothing itself, and `--owner` is an
 assertion, not authentication: agents are told never to pass it.
 
+### Start a coordinator
+
+Open one top-level Herdr agent session in the repo’s **main checkout**, not a linked
+worktree. Start with `docket capacity --json` to see which approved tickets fit.
+No config edit or label is needed. Run `docket coordinator --json` to see which
+terminal the window will notify and why.
+
+The window looks first for `role=coordinator` in that folder, then for a single
+foreground agent with no parent terminal or `ticket` label. If two agents qualify,
+it sends nothing. Pick one with `hc label t7 role=coordinator` (replace `t7` with
+its address). If neither rule finds a session, the window tries the optional
+per-repo address, then the global one. It never saves a discovered address.
+
+Keep the window open. When a new coordinator appears, it gets one line listing
+ready Go marks. If notices are waiting, look for `!` on the repo button and the
+reason under Builds. `docket check` and `docket ui state` also report delivery warnings.
+
+The CLI and window send answers to the original asking agent first. If that
+terminal is gone or renamed, the coordinator gets a pointer, not the answer text.
+If delivery fails, the answer stays saved. Choose **Resend** in Questions for a
+window answer. The CLI warns on stderr and reports `"delivered": false` in JSON.
+
 ### Where approvals live
 
 All worktrees of one clone share Go marks and the repo build limit. Git does not track them.
@@ -73,11 +95,11 @@ longer controls capacity. Verify with `docket ready --go` and `docket capacity -
 
 ```toml
 repos = ["~/code/app", "~/code/site"]
-coordinator = "t1"                 # terminal that receives notices
+coordinator = "t1"                 # optional global fallback
 notifications = true               # desktop notifications; false turns them off
 owner_name = "Alex"                # optional; used in window copy only
 
-[coordinators]                     # per repo, overrides coordinator
+[coordinators]                     # optional per-repo fallbacks
 "~/code/site" = "t7"
 
 [builds]
