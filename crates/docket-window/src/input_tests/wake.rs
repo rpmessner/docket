@@ -822,11 +822,10 @@ fn go_tab_retries_single_and_batch_while_another_checkout_is_open() {
         let root = s.dir.path().join("alpha");
         if batch {
             let child = fs::read_to_string(root.join("tickets/test-1.1.md")).expect("child");
-            fs::write(
-                root.join("tickets/test-1.2.md"),
-                child.replace("test-1.1", "test-1.2"),
-            )
-            .expect("second child");
+            fs::File::create_new(root.join("tickets/test-1.2.md"))
+                .expect("second child")
+                .write_all(child.replace("test-1.1", "test-1.2").as_bytes())
+                .expect("write child");
         }
         let busy = env::temp_dir().join("busy");
         fs::File::create_new(&busy).expect("busy");
