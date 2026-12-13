@@ -1,5 +1,5 @@
 //! Keep the column headings outside the single scrolling stack of project rows.
-use crate::{Event, Shell, theme::Theme};
+use crate::{Event, Shell, list::mode, theme::Theme};
 use docket_core::graph::{
     State,
     dashboard::{Card, Dashboard, Row},
@@ -24,7 +24,7 @@ fn column() -> Div {
 }
 
 impl Theme {
-    fn color(self, state: State) -> u32 {
+    pub(super) fn color(self, state: State) -> u32 {
         let [building, ready, blocked] = self.colors;
         match state {
             State::Closed => self.closed,
@@ -34,7 +34,98 @@ impl Theme {
         }
     }
 
+    pub(super) fn filter(self, label: &'static str, active: bool) -> gpui::Stateful<Div> {
+        div()
+            .id(label)
+            .text_xs()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(if active { self.accent } else { self.border }))
+            .text_color(rgb(if active { self.accent } else { self.foreground }))
+            .when(active, |d| d.bg(rgb(self.surface)))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(|d| d.underline().border_color(rgb(self.accent)))
+            .child(label)
+    }
+    fn board_heading(self, mode: mode::State, done: usize, cx: &Context<Shell>) -> Div {
+        let blocked = !mode.visible(State::Ready);
+        let shown = mode.visible(State::Closed);
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pt_3()
+            .flex_wrap()
+            .child("Board")
+            .child(div().flex_1())
+            .when(!shown, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(self.muted))
+                        .child(format!("Done {done}")),
+                )
+            });
+        for (label, active, event) in [
+            (
+                if blocked { "All work" } else { "Blocked only" },
+                blocked,
+                mode::Event::Blocked,
+            ),
+            (
+                if shown { "Hide Done" } else { "Show Done" },
+                shown,
+                mode::Event::Done,
+            ),
+        ] {
+            bar = bar.child(
+                self.filter(label, active)
+                    .on_click(cx.listener(move |s, _, _, cx| s.board_filter(event, cx))),
+            );
+        }
+        bar
+    }
+    fn cell(
+        self,
+        cell: &docket_core::graph::dashboard::Cell<'_>,
+        epic: Option<&str>,
+        state: State,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let cards = column().flex_col().gap(px(CARD_GAP)).children(
+            cell.cards
+                .iter()
+                .map(|card| self.card(card, self.color(state), shell, cx)),
+        );
+        let hidden = cell.count.saturating_sub(cell.cards.len());
+        if hidden == 0 {
+            return cards.children(
+                cell.note
+                    .clone()
+                    .map(|text| div().text_xs().text_color(rgb(self.muted)).child(text)),
+            );
+        }
+        let epic = epic.map(str::to_owned);
+        cards.child(
+            div()
+                .id(SharedString::from(format!("more-{state:?}-{epic:?}")))
+                .text_xs()
+                .py_1()
+                .cursor_pointer()
+                .underline()
+                .text_color(rgb(self.accent))
+                .hover(|d| d.text_color(rgb(self.foreground)))
+                .child(format!("+{hidden} more · View all {}", cell.count))
+                .on_click(cx.listener(move |s, _, _, cx| s.view_all(epic.as_deref(), state, cx))),
+        )
+    }
     pub(super) fn board(self, board: &Dashboard<'_>, shell: &Shell, cx: &Context<Shell>) -> Div {
+        let mode = shell.filters().board;
+        let [blocked, _, _, done] = &board.headers;
         let scroll = &shell.scroll;
         let colors = board.headers.each_ref().map(|h| self.color(h.state));
         let mut headings = columns()
@@ -43,6 +134,9 @@ impl Theme {
             .text_xs()
             .text_color(rgb(self.muted));
         for (header, color) in board.headers.iter().zip(colors) {
+            if !mode.visible(header.state) {
+                continue;
+            }
             headings = headings.child(
                 column()
                     .items_center()
@@ -67,25 +161,31 @@ impl Theme {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .pb_4()
-            .children(board.empty.map(|text| div().py_3().child(text)));
+            .pb_4();
+        if !mode.visible(State::Ready) && blocked.count == 0 {
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .py_3()
+                    .child("Nothing is blocked.")
+                    .child(self.filter("Clear filters", false).on_click(
+                        cx.listener(|s, _, _, cx| s.board_filter(mode::Event::Clear, cx)),
+                    )),
+            );
+        } else if let Some(text) = board.empty {
+            rows = rows.child(div().py_3().child(text));
+        }
         for row in &board.rows {
             let mut cards = columns();
-            for (cell, color) in row.cells.iter().zip(colors) {
-                cards =
-                    cards.child(
-                        column()
-                            .flex_col()
-                            .gap(px(CARD_GAP))
-                            .children(
-                                cell.cards
-                                    .iter()
-                                    .map(|card| self.card(card, color, shell, cx)),
-                            )
-                            .children(cell.note.clone().map(|text| {
-                                div().text_xs().text_color(rgb(self.muted)).child(text)
-                            })),
-                    );
+            if !mode.visible(State::Ready) && row.cells.first().is_none_or(|c| c.count == 0) {
+                continue;
+            }
+            for (cell, header) in row.cells.iter().zip(&board.headers) {
+                if mode.visible(header.state) {
+                    cards = cards.child(self.cell(cell, row.epic_id, header.state, shell, cx));
+                }
             }
             rows = rows.child(
                 div()
@@ -96,7 +196,9 @@ impl Theme {
                     .child(cards),
             );
         }
-        if let Some(text) = &board.finished {
+        if mode.visible(State::Ready)
+            && let Some(text) = &board.finished
+        {
             rows = rows.child(
                 div()
                     .id("finished")
@@ -114,6 +216,7 @@ impl Theme {
             .flex_col()
             .size_full()
             .px_4()
+            .child(self.board_heading(mode, done.count, cx))
             .child(headings)
             .child(rows)
     }

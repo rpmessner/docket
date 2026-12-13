@@ -2,10 +2,18 @@ use crate::Shell;
 
 impl Shell {
     pub(super) fn shot(&mut self) -> Result<Vec<u8>, String> {
+        let list_scroll = gpui::UniformListScrollHandle::default();
+        list_scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(self.list_scroll.0.borrow().base_handle.offset());
         let snapshot = Self {
+            list_scroll,
             model: self.model.take(),
             started: self.started,
             repo: self.repo,
+            filters: self.filters.clone(),
             time_view: self.time_view,
             pulls: self.pulls.snapshot(),
             graph: std::mem::take(&mut self.graph),

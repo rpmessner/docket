@@ -44,7 +44,7 @@ pub struct Edge<'a> {
     /// Zero-based track per gutter, starting at the source layer. None for a straight, unbundled hop.
     pub tracks: Vec<Option<usize>>,
 }
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize, Eq, PartialEq, Ord, PartialOrd)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
     Closed,
@@ -53,7 +53,9 @@ pub enum State {
     Blocked,
 }
 
-fn state(repo: &Repository, ticket: &Ticket, live: Option<&BTreeSet<String>>) -> State {
+/// The same work state used for graph nodes, Board cells and List filters.
+#[must_use]
+pub fn state(repo: &Repository, ticket: &Ticket, live: Option<&BTreeSet<String>>) -> State {
     if ticket.status == Status::Closed {
         State::Closed
     } else if live.map_or(ticket.status == Status::InProgress, |ids| {

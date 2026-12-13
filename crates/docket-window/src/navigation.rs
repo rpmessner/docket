@@ -1,9 +1,22 @@
 docket_fsm::machine! {
-    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Evidence, Timeline, TimelineReading, TimelineDocument, Pulls, PullReading }
-    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowTimeline, ShowPulls, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark, Go, Ungo }
+    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Evidence, Timeline, TimelineReading, TimelineDocument, Pulls, PullReading, List, ListReading, ListDocument }
+    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowTimeline, ShowPulls, ShowList, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark, Go, Ungo }
     effects { Clear, Select, ReadDocument, Return, Respond, Preview, WriteGo }
     refusals { NoTicket, NoDocument, NotOnGraph, NotOnQuestions }
     transitions {
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls | PullReading | List | ListReading | ListDocument + ShowList => List / [Clear];
+        List | ListReading | ListDocument + Home => Dashboard / [Clear];
+        List | ListReading | ListDocument + ShowGraph => Graph / [Clear];
+        List | ListReading | ListDocument + ShowTimeline => Timeline / [Clear];
+        List | ListReading | ListDocument + ShowQuestions => Questions / [Clear];
+        List | ListReading | ListDocument + ShowPulls => Pulls / [Clear];
+        List | ListReading | ListDocument + Switch => List / [Clear];
+        List | ListReading | ListDocument + Pick => ListReading / [Select];
+        ListReading | ListDocument + Close => List / [Clear];
+        ListReading + OpenDocument => ListDocument / [ReadDocument];
+        ListDocument + Back => ListReading / [Return];
+        ListReading + Go => ListReading / [WriteGo];
+        ListReading + Ungo => ListReading / [WriteGo];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls | PullReading + ShowPulls => Pulls / [Clear];
         Pulls | PullReading + Home => Dashboard / [Clear];
         Pulls | PullReading + ShowGraph => Graph / [Clear];
@@ -74,6 +87,26 @@ docket_fsm::machine! {
         GraphDocument + ZoomOut => GraphDocument;
     }
     refuse {
+        List | ListDocument + Go => NoTicket;
+        List | ListDocument + Ungo => NoTicket;
+        List + Close => NoTicket;
+        List | ListDocument + OpenDocument => NoTicket;
+        List | ListReading + Back => NoDocument;
+        List | ListReading | ListDocument + Inspect => NotOnQuestions;
+        List | ListReading | ListDocument + Accept => NotOnQuestions;
+        List | ListReading | ListDocument + Choose => NotOnQuestions;
+        List | ListReading | ListDocument + Write => NotOnQuestions;
+        List | ListReading | ListDocument + AskEvidence => NotOnQuestions;
+        List | ListReading | ListDocument + Defer => NotOnQuestions;
+        List | ListReading | ListDocument + Reopen => NotOnQuestions;
+        List | ListReading | ListDocument + Resend => NotOnQuestions;
+        List | ListReading | ListDocument + Mark => NotOnQuestions;
+        List | ListReading | ListDocument + Next => NotOnGraph;
+        List | ListReading | ListDocument + Previous => NotOnGraph;
+        List | ListReading | ListDocument + ZoomIn => NotOnGraph;
+        List | ListReading | ListDocument + ZoomOut => NotOnGraph;
+        List | ListReading | ListDocument + Reset => NotOnGraph;
+        List | ListReading | ListDocument + Toggle => NotOnGraph;
         Pulls + Close => NoTicket;
         Pulls | PullReading + OpenDocument => NoTicket;
         Pulls | PullReading + Back => NoDocument;
@@ -137,6 +170,9 @@ impl State {
     pub(super) fn graph(self) -> bool {
         matches!(self, Self::Graph | Self::GraphReading | Self::GraphDocument)
     }
+    pub(super) fn list(self) -> bool {
+        matches!(self, Self::List | Self::ListReading | Self::ListDocument)
+    }
     pub(super) fn timeline(self) -> bool {
         matches!(
             self,
@@ -153,6 +189,8 @@ impl State {
                 | Self::Document
                 | Self::GraphReading
                 | Self::GraphDocument
+                | Self::ListReading
+                | Self::ListDocument
                 | Self::TimelineReading
                 | Self::TimelineDocument
                 | Self::PullReading
@@ -162,7 +200,11 @@ impl State {
     pub(super) fn document(self) -> bool {
         matches!(
             self,
-            Self::Document | Self::GraphDocument | Self::TimelineDocument | Self::Evidence
+            Self::Document
+                | Self::GraphDocument
+                | Self::TimelineDocument
+                | Self::ListDocument
+                | Self::Evidence
         )
     }
 }
@@ -228,6 +270,9 @@ mod tests {
                                 | State::Reading
                                 | State::Document
                                 | State::GraphReading
+                                | State::List
+                                | State::ListReading
+                                | State::ListDocument
                                 | State::Timeline
                                 | State::TimelineReading
                                 | State::TimelineDocument
@@ -237,6 +282,7 @@ mod tests {
                     ),
                     Event::Home
                     | Event::ShowQuestions
+                    | Event::ShowList
                     | Event::ShowTimeline
                     | Event::ShowPulls
                     | Event::ShowGraph

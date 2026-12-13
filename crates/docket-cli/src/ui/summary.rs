@@ -37,6 +37,7 @@ fn action(record: &Record, repo: &str) -> Option<String> {
         Detail::NoticeFailed { question, reason } => {
             format!("{question}: notice not delivered: {reason}")
         }
+        Detail::Search { results } => format!("searched tickets: {results} results"),
         Detail::Click { hit: None } => "click empty space".into(),
         Detail::Gesture(t) if t.refused.is_some() => {
             return navigation(t, record.epic.as_deref(), repo);

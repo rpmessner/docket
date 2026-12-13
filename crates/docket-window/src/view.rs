@@ -103,7 +103,9 @@ impl Shell {
         let mut body = div().flex().flex_1().min_h_0();
         let drawer = self.screen.drawer();
         let narrow = narrow || (self.screen.pulls() && self.size.width < px(1360.));
-        if (!drawer || !narrow) && self.screen.timeline() {
+        if (!drawer || !narrow) && self.screen.list() {
+            body = body.child(self.list_view(t, cx));
+        } else if (!drawer || !narrow) && self.screen.timeline() {
             body = body.child(self.timeline_view(t, cx));
         } else if (!drawer || !narrow) && self.screen.graph() {
             body = body.child(
@@ -178,13 +180,14 @@ impl Shell {
                     State::Dashboard | State::Reading | State::Document
                 ),
             ),
+            ("List", Event::ShowList, self.screen.list()),
             ("Graph", Event::ShowGraph, self.screen.graph()),
+            ("Timeline", Event::ShowTimeline, self.screen.timeline()),
             (
                 "Questions",
                 Event::ShowQuestions,
                 matches!(self.screen, State::Questions | State::Evidence),
             ),
-            ("Timeline", Event::ShowTimeline, self.screen.timeline()),
             ("Pull requests", Event::ShowPulls, self.screen.pulls()),
         ] {
             footer = footer.child(
@@ -221,6 +224,7 @@ impl Render for Shell {
         self.graph.animate(graph_visible, self.started, start, cx);
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
         self.prepare_editors(t, cx);
+        self.prepare_search(t, window, cx);
         self.refresh_pulls(cx);
         let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
         let mut body = div().flex_1();

@@ -10,6 +10,7 @@ mod graph;
 #[cfg(test)]
 mod input_tests;
 mod journal;
+mod list;
 mod markdown;
 mod model;
 mod navigation;
@@ -51,6 +52,9 @@ struct Shell {
     started: Instant,
     repo: usize,
     graph: graph::Viewport,
+    filters: std::collections::BTreeMap<PathBuf, list::Filters>,
+    search: Option<list::Search>,
+    list_scroll: gpui::UniformListScrollHandle,
     time_view: timeline::Viewport,
     pulls: pulls::Feed,
     selected: Option<String>,
@@ -177,6 +181,9 @@ impl Shell {
             active: false,
             repo: 0,
             graph: graph::Viewport::default(),
+            filters: std::collections::BTreeMap::default(),
+            search: None,
+            list_scroll: gpui::UniformListScrollHandle::default(),
             time_view: timeline::Viewport::default(),
             pulls: pulls::Feed::default(),
             selected: None,
