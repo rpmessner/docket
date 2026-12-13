@@ -18,9 +18,32 @@ pub struct Age<'a> {
     pub last_note: Option<&'a str>,
     pub status_since: Option<String>,
     pub idle_days: Option<i32>,
+    pub effective_idle_days: Option<i32>,
+    pub idle_basis: Option<IdleBasis>,
     pub age_days: i32,
     pub ready: bool,
     pub dirty: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IdleBasis {
+    Commit,
+    Note,
+    Created,
+}
+
+fn effective_idle(
+    commits: Option<usize>,
+    idle: Option<i32>,
+    note: Option<i32>,
+    age: i32,
+) -> (Option<i32>, Option<IdleBasis>) {
+    match (commits, note) {
+        (Some(1), Some(days)) => (Some(days), Some(IdleBasis::Note)),
+        (Some(1), None) => (Some(age), Some(IdleBasis::Created)),
+        _ => (idle, idle.map(|_| IdleBasis::Commit)),
+    }
 }
 
 fn last_note(body: &str) -> Option<&str> {
@@ -174,6 +197,12 @@ impl Repository {
         let today = codec::date(today.into(), "--today")?
             .parse::<Date>()
             .map_err(|error| ParseError::new("--today", &error.to_string()))?;
+        let offset = |date: &str| {
+            let Ok(count) = days(today, date) else {
+                return None;
+            };
+            Some(count)
+        };
         let log = log(&self.root);
         let files = histories(log.as_deref().unwrap_or_default());
         let ready: BTreeSet<_> = self
@@ -188,21 +217,25 @@ impl Repository {
                     .get(ticket.id.as_str())
                     .filter(|file| !file.head.is_empty());
                 let last = history.and_then(|file| file.revisions.first());
+                let commits = history.map(|file| file.revisions.len());
+                let last_note = last_note(&ticket.body);
+                let age_days = days(today, &ticket.created)
+                    .map_err(|error| ParseError::new("created", &error.to_string()))?;
+                let idle_days = last.and_then(|rev| offset(rev.date));
+                let note_days = last_note.and_then(offset);
+                let (effective_idle_days, idle_basis) =
+                    effective_idle(commits, idle_days, note_days, age_days);
                 Ok(Age {
                     ticket,
                     last_commit: last.map(|rev| rev.date.into()),
-                    commits: history.map(|file| file.revisions.len()),
-                    last_note: last_note(&ticket.body),
+                    commits,
+                    last_note,
                     status_since: history
                         .and_then(|file| file.status_since(ticket.status, &ticket.created)),
-                    idle_days: last.and_then(|rev| {
-                        let Ok(count) = days(today, rev.date) else {
-                            return None;
-                        };
-                        Some(count)
-                    }),
-                    age_days: days(today, &ticket.created)
-                        .map_err(|error| ParseError::new("created", &error.to_string()))?,
+                    idle_days,
+                    effective_idle_days,
+                    idle_basis,
+                    age_days,
                     ready: ready.contains(&ticket.id),
                     dirty: history.and_then(|file| {
                         let path = self.root.join("tickets").join(format!("{}.md", ticket.id));
@@ -217,6 +250,28 @@ impl Repository {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_single_commit_defers_to_note_or_creation() {
+        use IdleBasis::{Commit, Created, Note};
+        assert_eq!(
+            effective_idle(Some(1), Some(2), Some(14), 21),
+            (Some(14), Some(Note))
+        );
+        assert_eq!(
+            effective_idle(Some(1), Some(2), Some(1), 21),
+            (Some(1), Some(Note))
+        );
+        assert_eq!(
+            effective_idle(Some(1), Some(2), None, 21),
+            (Some(21), Some(Created))
+        );
+        assert_eq!(
+            effective_idle(Some(2), Some(2), Some(14), 21),
+            (Some(2), Some(Commit))
+        );
+        assert_eq!(effective_idle(None, None, Some(14), 21), (None, None));
+    }
 
     #[test]
     fn notes_use_file_order_and_stop_at_next_section() {

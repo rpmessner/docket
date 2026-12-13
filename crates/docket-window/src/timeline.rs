@@ -13,6 +13,7 @@ struct Row {
     id: String,
     age: i32,
     idle: Option<i32>,
+    commit: Option<i32>,
     note: Option<i32>,
     since: Option<i32>,
     single: bool,
@@ -27,7 +28,7 @@ impl Timeline {
     }
     fn layout(today: &str, mut ages: Vec<Age<'_>>) -> Self {
         ages.retain(|a| a.ticket.status != Status::Closed);
-        ages.sort_by_key(|a| (std::cmp::Reverse(a.idle_days), a.ticket.priority));
+        ages.sort_by_key(|a| (std::cmp::Reverse(a.effective_idle_days), a.ticket.priority));
         let days = ages
             .iter()
             .map(|a| a.age_days)
@@ -40,7 +41,8 @@ impl Timeline {
                 id: a.ticket.id.clone(),
                 title: a.ticket.title.clone(),
                 age: a.age_days,
-                idle: a.idle_days,
+                idle: a.effective_idle_days,
+                commit: a.idle_days,
                 note: a.last_note.and_then(|d| days_ago(today, d)),
                 since: a.status_since.as_deref().and_then(|d| days_ago(today, d)),
                 single: a.commits == Some(1),
@@ -176,22 +178,32 @@ mod tests {
     }
     #[test]
     fn one_day_range_orders_idle_before_recent_before_unknown() {
+        use docket_core::ages::IdleBasis::{Commit, Note};
         let ticket = docket_core::parse(include_str!(
             "../../docket-core/tests/fixtures/canonical.ticket"
         ))
         .expect("ticket");
-        let age = |idle: Option<i32>| Age {
+        let age = |commits, idle, effective, basis, age_days| Age {
             ticket: &ticket,
-            commits: idle.map(|_| 1),
+            commits,
             idle_days: idle,
-            age_days: 1,
+            effective_idle_days: effective,
+            idle_basis: basis,
+            age_days,
             last_commit: None,
             last_note: Some("2026-12-12"),
             status_since: None,
             ready: true,
             dirty: None,
         };
-        let chart = Timeline::layout("2026-12-13", vec![age(None), age(Some(0)), age(Some(1))]);
+        let chart = Timeline::layout(
+            "2026-12-13",
+            vec![
+                age(None, None, None, None, 1),
+                age(Some(2), Some(0), Some(0), Some(Commit), 1),
+                age(Some(1), Some(0), Some(1), Some(Note), 1),
+            ],
+        );
         let [first, second, last]: &[Row; 3] =
             chart.rows.as_slice().try_into().expect("three tickets");
         assert_eq!(
@@ -199,6 +211,7 @@ mod tests {
             (Some(1), Some(0), None)
         );
         assert!(first.single && !last.single);
+        assert_eq!(first.commit, Some(0));
         assert_eq!((first.note, last.since), (Some(1), None));
         assert_eq!(
             (
