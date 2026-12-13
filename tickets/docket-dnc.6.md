@@ -29,3 +29,6 @@ Produces: the question model and the answer operation (write the file, then retu
 - [ ] Missing evidence or recommendation on `new` warns
 
 Spec: docs/specs/docket.md (approved 2026-12-12). Design pack: docs/specs/docket.design.md.
+
+## Notes
+- 2026-12-13 user: 2026-12-12 Ryan: the question lifecycle is declared with docket-fsm. State machines use the in-house docket-fsm crate (spec decision 5a; research: notes/2026-12-12-research-rust-state-machine-library.md).

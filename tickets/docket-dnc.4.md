@@ -2,7 +2,7 @@
 id: docket-dnc.4
 title: "Documents and check: doc path, check, docket.toml"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.2"]
