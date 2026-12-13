@@ -1,6 +1,7 @@
 use super::{Diagram, Repository, Shell, Theme, Viewport};
 use crate::model::{Health, cause};
-use docket_core::{GoReceipt, Role};
+use docket_core::{GoReceipt, RepositoryError, Role};
+use docket_wire::{BatchScope, Detail};
 use gpui::{Div, FocusHandle, KeyDownEvent, Window, div, prelude::*, rgb};
 use std::{
     collections::BTreeSet,
@@ -30,6 +31,21 @@ enum Action {
     Undo,
 }
 impl Action {
+    fn detail(self, ids: Vec<String>, reason: Option<String>) -> Detail {
+        let count = ids.len();
+        let scope = match self {
+            Self::Undo => return Detail::BatchUndo { count, ids, reason },
+            Self::Epic => BatchScope::Epic,
+            Self::All => BatchScope::All,
+        };
+        Detail::BatchGo {
+            scope,
+            count,
+            ids,
+            reason,
+        }
+    }
+
     fn id(self) -> &'static str {
         match self {
             Self::Epic => "go-epic",
@@ -46,7 +62,7 @@ pub(super) struct Batch {
     focus: Option<Action>,
     pub(super) root: Option<FocusHandle>,
     handles: Vec<(Action, FocusHandle)>,
-    receipt: Option<(usize, GoReceipt, gpui::Task<()>)>,
+    receipt: Option<(GoReceipt, gpui::Task<()>)>,
     error: Option<String>,
 }
 impl Batch {
@@ -129,7 +145,8 @@ impl Viewport {
                 Action::All if !ids.is_empty() && self.diagrams().len() > 1 => {
                     format!("All epics · Mark {} go", ids.len())
                 }
-                Action::Undo if let Some((count, _, _)) = &self.batch.receipt => {
+                Action::Undo if let Some((receipt, _)) = &self.batch.receipt => {
+                    let count = receipt.ids().len();
                     row = row.child(
                         div()
                             .text_color(rgb(t.accent))
@@ -195,6 +212,48 @@ impl Viewport {
     }
 }
 
+struct BatchError {
+    message: String,
+    reason: String,
+}
+
+impl From<&'static str> for BatchError {
+    fn from(message: &'static str) -> Self {
+        Self {
+            message: message.into(),
+            reason: message.into(),
+        }
+    }
+}
+
+impl From<RepositoryError> for BatchError {
+    fn from(error: RepositoryError) -> Self {
+        // Keep paths and arbitrary parser diagnostics out of the journal.
+        let reason = match &error {
+            RepositoryError::Io { path, source }
+                if path.ends_with(".foreman-write-lock")
+                    && source.kind() == std::io::ErrorKind::AlreadyExists =>
+            {
+                cause(&error)
+            }
+            RepositoryError::Io { source, .. } => source.kind().to_string(),
+            RepositoryError::Parse { .. } => "Could not parse ticket".into(),
+            RepositoryError::Invalid { reason, .. } => match reason.as_str() {
+                "Ready work changed. Review the graph"
+                | "Ticket removed"
+                | "Go mark changed. Review the ticket"
+                | "Ticket changed. Review it before changing go"
+                | "tickets changed since read" => reason.clone(),
+                _ => "Invalid repository data".into(),
+            },
+        };
+        Self {
+            message: cause(&error),
+            reason,
+        }
+    }
+}
+
 impl Shell {
     fn run_batch(&mut self, action: Action, ids: &BTreeSet<String>, cx: &mut Context<Self>) {
         match self.write_batch(action, ids) {
@@ -211,11 +270,13 @@ impl Shell {
                             cx.notify();
                         }));
                     });
-                    self.graph.batch.receipt = Some((ids.len(), receipt, timer));
+                    self.graph.batch.receipt = Some((receipt, timer));
                 }
             }
             Err(error) => {
-                self.graph.batch.error = Some(format!("Go not saved. {error}. Try again."));
+                self.record(action.detail(Vec::new(), Some(error.reason)));
+                self.graph.batch.error =
+                    Some(format!("Go not saved. {}. Try again.", error.message));
             }
         }
         cx.notify();
@@ -224,7 +285,7 @@ impl Shell {
         &mut self,
         action: Action,
         ids: &BTreeSet<String>,
-    ) -> Result<Option<GoReceipt>, String> {
+    ) -> Result<Option<GoReceipt>, BatchError> {
         let event = if action == Action::Undo {
             Event::Undo
         } else {
@@ -235,7 +296,16 @@ impl Shell {
         for effect in next.effects {
             match effect {
                 Effect::Forget => self.graph.batch.receipt = None,
-                Effect::Write | Effect::Clear => saved = self.persist_batch(*effect, ids)?,
+                Effect::Write | Effect::Clear => {
+                    saved = self.persist_batch(*effect, ids)?;
+                    // A write creates a receipt; a clear uses the old one before Forget.
+                    let receipt = saved
+                        .as_ref()
+                        .or_else(|| self.graph.batch.receipt.as_ref().map(|(r, _)| r));
+                    if let Some(receipt) = receipt {
+                        self.record(action.detail(receipt.ids().cloned().collect(), None));
+                    }
+                }
             }
         }
         Ok(saved)
@@ -244,7 +314,7 @@ impl Shell {
         &mut self,
         effect: Effect,
         ids: &BTreeSet<String>,
-    ) -> Result<Option<GoReceipt>, String> {
+    ) -> Result<Option<GoReceipt>, BatchError> {
         let checkout = self
             .model
             .as_mut()
@@ -253,16 +323,14 @@ impl Shell {
         let Health::Readable(repo) = &mut checkout.health else {
             return Err("Repository unavailable".into());
         };
-        Repository::discover(&repo.root).map_err(|e| cause(&e))?;
+        Repository::discover(&repo.root)?;
         let owner = Some(Role::Owner);
         if effect == Effect::Clear {
-            let (_, receipt, _) = self.graph.batch.receipt.as_ref().ok_or("Undo expired")?;
-            repo.undo_go(receipt, owner).map_err(|e| cause(&e))?;
+            let (receipt, _) = self.graph.batch.receipt.as_ref().ok_or("Undo expired")?;
+            repo.undo_go(receipt, owner)?;
             Ok(None)
         } else {
-            repo.mark_ready(ids, self.live.as_ref(), owner)
-                .map(Some)
-                .map_err(|e| cause(&e))
+            Ok(Some(repo.mark_ready(ids, self.live.as_ref(), owner)?))
         }
     }
 }
@@ -270,6 +338,16 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn journal_reason_excludes_arbitrary_repository_text() {
+        let error = BatchError::from(RepositoryError::Invalid {
+            path: "private.md".into(),
+            reason: "unrecognized: private text".into(),
+        });
+        assert!(error.message.contains("private text"));
+        assert_eq!(error.reason, "Invalid repository data");
+    }
 
     #[test]
     fn only_an_offered_receipt_allows_clearing() {

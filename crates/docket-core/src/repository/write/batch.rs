@@ -13,6 +13,12 @@ pub struct GoReceipt {
     marks: BTreeMap<String, GoMark>,
 }
 
+impl GoReceipt {
+    pub fn ids(&self) -> impl ExactSizeIterator<Item = &String> {
+        self.marks.keys()
+    }
+}
+
 impl Repository {
     #[must_use]
     pub fn unmarked_ready(&self, live: Option<&BTreeSet<String>>) -> BTreeSet<String> {

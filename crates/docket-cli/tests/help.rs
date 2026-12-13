@@ -121,6 +121,11 @@ mod tests {
 {"time":101,"pid":42,"source":"window","repo":"demo","kind":"drag_end","pan":[200,300]}
 {"time":102,"pid":42,"source":"window","repo":"demo","kind":"zoom","percent":130,"pan":[200,300]}
 {"time":103,"pid":42,"source":"window","repo":"demo","kind":"click","hit":null}
+{"time":104,"pid":42,"source":"window","repo":"demo","kind":"navigation","state":"Reading","event":"Go","next":"Reading","target":"test-1.1"}
+{"time":105,"pid":42,"source":"window","repo":"demo","kind":"click","hit":"go-all"}
+{"time":106,"pid":42,"source":"window","repo":"demo","epic":"test-1","kind":"batch_go","scope":"all","count":2,"ids":["test-1.2","test-2.1"]}
+{"time":107,"pid":42,"source":"window","repo":"demo","kind":"batch_undo","count":2,"ids":["test-1.2","test-2.1"]}
+{"time":108,"pid":42,"source":"window","repo":"demo","epic":"test-1","kind":"batch_go","scope":"epic","count":0,"ids":[],"reason":"Repository unavailable"}
 "#;
             docket_wire::write(
                 &socket,
@@ -141,11 +146,18 @@ mod tests {
         assert!(result.status.success(), "{result:?}");
         server.join().expect("server");
         let text = String::from_utf8(result.stdout).expect("plain");
-        assert_eq!(text.lines().count(), 4, "{text}");
-        for (line, expected) in text
-            .lines()
-            .zip(["open test-1", "pan", "zoom 130%", "empty space"])
-        {
+        let actions = [
+            "open test-1",
+            "pan",
+            "zoom 130%",
+            "empty space",
+            "Go test-1.1",
+            "Go (all epics): marked 2",
+            "Undo Go: cleared 2",
+            "Go (test-1): marked 0; Repository unavailable",
+        ];
+        assert_eq!(text.lines().count(), actions.len(), "{text}");
+        for (line, expected) in text.lines().zip(actions) {
             assert!(line.contains(expected), "{text}");
         }
     }

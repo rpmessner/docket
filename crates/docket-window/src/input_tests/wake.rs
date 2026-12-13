@@ -157,6 +157,40 @@ fn epic() {
     );
 }
 
+fn batch_records(s: &mut Session) -> Vec<String> {
+    s.records()
+        .into_iter()
+        .filter_map(|r| {
+            use docket_wire::{BatchScope, Detail};
+            if let Detail::BatchGo {
+                scope: BatchScope::Epic,
+                ..
+            } = &r.detail
+            {
+                assert_eq!(r.epic.as_deref(), Some("test-1"));
+            }
+            matches!(r.detail, Detail::BatchGo { .. } | Detail::BatchUndo { .. })
+                .then(|| serde_json::to_string(&r.detail).expect("detail"))
+        })
+        .collect()
+}
+
+fn preview_all(s: &mut Session) {
+    let position = s.shell.update(&mut s.app, |shell, _| {
+        *shell
+            .graph
+            .graph_targets
+            .get("All epics · Mark 2 go")
+            .expect("batch button")
+    });
+    s.dispatch(super::PlatformInput::MouseMove(super::MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.draw();
+    assert_eq!(batch_records(s), Vec::<String>::new());
+}
+
 #[test]
 fn graph_batch() {
     if !isolated("graph_batch") {
@@ -176,6 +210,7 @@ fn graph_batch() {
     }
     reload_override(&mut s);
     s.graph();
+    preview_all(&mut s);
     let lock = root.join(".git/.foreman-write-lock");
     fs::create_dir(&lock).expect("lock");
     s.list_key("tab");
@@ -202,6 +237,10 @@ fn graph_batch() {
         messages(),
         "send --json --if working t99 [docket] ready: test-1.1 test-2.1\n"
     );
+    let lock = root.join(".git/.foreman-write-lock");
+    fs::create_dir(&lock).expect("lock");
+    s.click_graph("Undo");
+    fs::remove_dir(lock).expect("unlock");
     s.click_graph("Undo");
     reload_override(&mut s);
     assert_eq!(
@@ -212,6 +251,16 @@ fn graph_batch() {
         0
     );
     s.click_graph("This epic · Mark 1 go");
+    assert_eq!(
+        batch_records(&mut s),
+        [
+            r#"{"kind":"batch_go","scope":"epic","count":0,"ids":[],"reason":"Another write has locked this repo"}"#,
+            r#"{"kind":"batch_go","scope":"all","count":2,"ids":["test-1.1","test-2.1"]}"#,
+            r#"{"kind":"batch_undo","count":0,"ids":[],"reason":"Another write has locked this repo"}"#,
+            r#"{"kind":"batch_undo","count":2,"ids":["test-1.1","test-2.1"]}"#,
+            r#"{"kind":"batch_go","scope":"epic","count":1,"ids":["test-1.1"]}"#,
+        ]
+    );
     let can_undo = |s: &mut Session| {
         s.shell.update(&mut s.app, |shell, _| {
             shell.graph.graph_targets.contains_key("Undo")
