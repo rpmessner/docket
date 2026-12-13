@@ -15,6 +15,7 @@ mod questions;
 mod server;
 mod shot;
 mod theme;
+mod timeline;
 mod view;
 mod watch;
 mod wheel;

@@ -37,6 +37,7 @@ fn control(event: Event) -> Option<&'static str> {
         Event::Close => "Close",
         Event::ShowGraph => "Graph",
         Event::ShowQuestions => "Questions",
+        Event::ShowTimeline => "Timeline",
         Event::Next => "Next epic",
         Event::Previous => "Previous epic",
         Event::ZoomIn => "Zoom in",
@@ -301,6 +302,14 @@ impl Shell {
         if matches!(event, Event::Pick | Event::ShowGraph)
             && let Some(id) = target
         {
+            if self.screen.timeline() && event == Event::Pick {
+                if (!self.screen.drawer() || self.size.width >= gpui::px(860.))
+                    && self.timeline().is_some_and(|chart| chart.contains(id))
+                {
+                    return Ok(());
+                }
+                return Err("not a timeline target".into());
+            }
             let board = self.screen == State::Dashboard
                 || (matches!(self.screen, State::Reading | State::Document)
                     && self.size.width >= gpui::px(860.));
@@ -334,6 +343,7 @@ impl Shell {
             Action::Board => (Event::Home, None),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
+            Action::Timeline => (Event::ShowTimeline, None),
             Action::Question(id) => {
                 return self.question_action(&id, crate::questions::Command::Focus);
             }

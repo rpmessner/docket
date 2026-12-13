@@ -13,6 +13,7 @@ fn navigation(t: &Transition, epic: Option<&str>, repo: &str) -> Option<String> 
         "Home" => "show Board".into(),
         "ShowGraph" => format!("show Graph {}", epic.unwrap_or("")),
         "ShowQuestions" => "show Questions".into(),
+        "ShowTimeline" => "show Timeline".into(),
         "Switch" => format!("switch to {repo}"),
         "Pick" => format!("open {}", target.unwrap_or("ticket")),
         "Toggle" => format!("toggle {}", target?),
