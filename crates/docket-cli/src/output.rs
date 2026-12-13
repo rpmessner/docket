@@ -97,11 +97,31 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
     }
     writeln!(out, "\n{}", ticket.body)
 }
+pub(crate) fn live_labels() -> io::Result<Option<std::collections::BTreeSet<String>>> {
+    match docket_core::herdr::live_tickets() {
+        Ok(ids) => Ok(Some(ids)),
+        Err(_unavailable) => {
+            writeln!(
+                io::stderr().lock(),
+                "warning: Herdr unavailable; build liveness unknown, using in_progress status."
+            )?;
+            Ok(None)
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum List {
     All,
     Ready,
     Go,
+}
+#[derive(Serialize)]
+struct Ready<'a> {
+    #[serde(flatten)]
+    ticket: &'a Ticket,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    stale_claim: bool,
 }
 pub(crate) fn tickets(
     repo: &Repository,
@@ -110,13 +130,30 @@ pub(crate) fn tickets(
     list: List,
     use_json: bool,
 ) -> io::Result<()> {
+    let snapshot = if matches!(list, List::All) {
+        None
+    } else {
+        live_labels()?
+    };
+    let live = snapshot.as_ref();
     let tickets = match list {
-        List::Go => repo.ready_go(status, kind),
-        List::Ready => repo.ready(status, kind),
+        List::Go => repo.ready_go_with_live(status, kind, live),
+        List::Ready => repo.ready_with_live(status, kind, live),
         List::All => repo.list(status, kind),
     };
     if use_json {
-        return json(&tickets);
+        if matches!(list, List::All) {
+            return json(&tickets);
+        }
+        return json(
+            &tickets
+                .iter()
+                .map(|ticket| Ready {
+                    ticket,
+                    stale_claim: docket_core::graph::stale_claim(ticket, live),
+                })
+                .collect::<Vec<_>>(),
+        );
     }
     let mut out = io::stdout().lock();
     if tickets.is_empty() {
@@ -134,13 +171,21 @@ pub(crate) fn tickets(
         if matches!(list, List::Ready) {
             // Count by type, independent of the status filter. An open epic is
             // a container, not blocked work. Reuse the core eligibility rule.
-            let open = repo
-                .list(Some("open"), kind)
-                .into_iter()
-                .filter(|t| t.ticket_type != TicketType::Epic)
-                .count();
-            let blocked = open.saturating_sub(repo.ready(None, kind).len());
-            let active = repo.list(Some("in_progress"), kind).len();
+            let mut blocked = 0_usize;
+            let mut active = 0_usize;
+            for ticket in repo.list(None, kind) {
+                use docket_core::graph::{State, state};
+                match state(repo, ticket, live) {
+                    State::Building => active = active.saturating_add(1),
+                    State::Blocked
+                        if ticket.ticket_type != TicketType::Epic
+                            && ticket.status != docket_core::Status::Deferred =>
+                    {
+                        blocked = blocked.saturating_add(1);
+                    }
+                    State::Closed | State::Ready | State::Blocked => (),
+                }
+            }
             let scope = if filters.is_empty() {
                 String::new()
             } else {
@@ -158,6 +203,9 @@ pub(crate) fn tickets(
     }
     for ticket in tickets {
         summary(&mut out, ticket, "")?;
+        if docket_core::graph::stale_claim(ticket, live) {
+            writeln!(out, "  claimed, nothing running")?;
+        }
     }
     Ok(())
 }

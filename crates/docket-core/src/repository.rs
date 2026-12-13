@@ -242,18 +242,23 @@ impl Repository {
 
     #[must_use]
     pub fn ready(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
+        self.ready_with_live(status, ticket_type, None)
+    }
+
+    #[must_use]
+    pub fn ready_with_live(
+        &self,
+        status: Option<&str>,
+        ticket_type: Option<&str>,
+        live: Option<&BTreeSet<String>>,
+    ) -> Vec<&Ticket> {
         let mut tickets = self.list(status, ticket_type);
         tickets.retain(|ticket| {
-            ticket.status == Status::Open
-                && ticket.ticket_type != TicketType::Epic
-                && ticket.parent.as_deref().is_none_or(|id| {
-                    self.get(id)
-                        .is_some_and(|parent| parent.status != Status::Closed)
-                })
-                && ticket
-                    .blocked_by
-                    .iter()
-                    .all(|id| self.get(id).is_some_and(|t| t.status == Status::Closed))
+            ticket.ticket_type != TicketType::Epic
+                && matches!(
+                    crate::graph::state(self, ticket, live),
+                    crate::graph::State::Ready
+                )
         });
         tickets.sort_by(|a, b| {
             a.priority
@@ -284,7 +289,17 @@ impl Repository {
 
     #[must_use]
     pub fn ready_go(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
-        let mut tickets = self.ready(status, ticket_type);
+        self.ready_go_with_live(status, ticket_type, None)
+    }
+
+    #[must_use]
+    pub fn ready_go_with_live(
+        &self,
+        status: Option<&str>,
+        ticket_type: Option<&str>,
+        live: Option<&BTreeSet<String>>,
+    ) -> Vec<&Ticket> {
+        let mut tickets = self.ready_with_live(status, ticket_type, live);
         tickets.retain(|t| self.go_source(&t.id).is_some());
         tickets.sort_by(|a, b| {
             a.priority

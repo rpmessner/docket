@@ -53,19 +53,35 @@ pub enum State {
     Blocked,
 }
 
+#[must_use]
+pub fn building(ticket: &Ticket, live: Option<&BTreeSet<String>>) -> bool {
+    ticket.status != Status::Closed
+        && live.map_or(ticket.status == Status::InProgress, |ids| {
+            ids.contains(&ticket.id)
+        })
+}
+
+#[must_use]
+pub fn stale_claim(ticket: &Ticket, live: Option<&BTreeSet<String>>) -> bool {
+    ticket.status == Status::InProgress && !building(ticket, live)
+}
+
 /// The same work state used for graph nodes, Board cells and List filters.
 #[must_use]
 pub fn state(repo: &Repository, ticket: &Ticket, live: Option<&BTreeSet<String>>) -> State {
     if ticket.status == Status::Closed {
         State::Closed
-    } else if live.map_or(ticket.status == Status::InProgress, |ids| {
-        ids.contains(&ticket.id)
-    }) {
+    } else if building(ticket, live) {
         State::Building
-    } else if ticket
-        .blocked_by
-        .iter()
-        .all(|id| repo.get(id).is_some_and(|t| t.status == Status::Closed))
+    } else if matches!(ticket.status, Status::Open | Status::InProgress)
+        && ticket.parent.as_deref().is_none_or(|id| {
+            repo.get(id)
+                .is_some_and(|parent| parent.status != Status::Closed)
+        })
+        && ticket
+            .blocked_by
+            .iter()
+            .all(|id| repo.get(id).is_some_and(|t| t.status == Status::Closed))
     {
         State::Ready
     } else {

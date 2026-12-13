@@ -151,7 +151,8 @@ pub(super) struct Model {
     pub coordinator: Option<String>,
     pub coordinators: BTreeMap<PathBuf, String>,
     pub notifications: Option<bool>,
-    // Keep the last disk snapshot independent of optimistic drawer edits.
+    // Compare disk candidates before checking liveness. A poll failure or an
+    // optimistic drawer edit must not manufacture a second Go edge.
     pub queue: BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
@@ -181,7 +182,7 @@ impl Model {
         }
         self.queue.insert(
             repo.root.clone(),
-            repo.ready_go(None, None)
+            repo.ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
                 .into_iter()
                 .map(|ticket| ticket.id.clone())
                 .collect(),

@@ -289,6 +289,13 @@ impl Shell {
         })
     }
 
+    fn claim_status(&self, ticket: &Ticket) -> String {
+        if docket_core::graph::stale_claim(ticket, self.live.as_ref()) {
+            "claimed, nothing running".to_owned()
+        } else {
+            ticket.status.as_str().replace('_', " ")
+        }
+    }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_col().gap_1().pb_4();
         let title = div().text_size(px(18.)).font_weight(FontWeight::BOLD);
@@ -300,7 +307,7 @@ impl Shell {
         } else {
             body = body.child(title.child(ticket.title.clone())).child(format!(
                 "{} · {} · P{}",
-                ticket.status.as_str().replace('_', " "),
+                self.claim_status(ticket),
                 ticket.ticket_type.as_str(),
                 ticket.priority
             ));

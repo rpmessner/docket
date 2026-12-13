@@ -12,11 +12,7 @@ pub(super) fn run(args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
                 .then_some(docket_core::Role::Owner),
         )?;
     }
-    let report = if args.options.contains_key("--all") {
-        check::check_all(&root)
-    } else {
-        check::check(&root)
-    };
+    let report = check::check_claims(&root, args.options.contains_key("--all"));
     output::check(&report, args.json)?;
     Ok(if report.valid {
         ExitCode::SUCCESS
