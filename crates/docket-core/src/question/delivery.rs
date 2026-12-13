@@ -87,6 +87,59 @@ pub fn send(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), 
     if !valid_question_id(id) {
         return Err("invalid question id".into());
     }
+    let verb = if state == State::Open {
+        "reopened"
+    } else {
+        state.as_str()
+    };
+    let pointer = format!("[docket question {id}] {verb}. Run: docket question show {id}");
+    guarded(asker, message, &pointer)
+}
+
+/// The only non-question lines allowed on the unguarded resting-agent path.
+#[derive(Debug)]
+pub enum Wake {
+    Ready(Vec<String>),
+    Merged(String, u64),
+    Closed(String, u64),
+}
+
+impl Wake {
+    /// # Errors
+    /// Reject invalid identifiers and oversized pastes before contacting the coordinator.
+    pub fn send(&self, address: String) -> Result<(), String> {
+        let line = match self {
+            Self::Ready(ids) if !ids.is_empty() && ids.iter().all(|id| crate::valid_id(id)) => {
+                format!("[docket] ready: {}", ids.join(" "))
+            }
+            Self::Merged(repo, number) | Self::Closed(repo, number)
+                if *number > 0
+                    && !matches!(repo.as_str(), "" | "." | "..")
+                    && repo
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_')) =>
+            {
+                let verb = if matches!(self, Self::Merged(..)) {
+                    "merged"
+                } else {
+                    "closed without merge"
+                };
+                format!("[docket] {repo} #{number} {verb}")
+            }
+            Self::Ready(_) | Self::Merged(..) | Self::Closed(..) => {
+                return Err("invalid wake identifier".into());
+            }
+        };
+        // Never truncate an ID into a different valid ticket. The full queue remains on disk.
+        if line.len() > 4096 {
+            return Err("wake exceeds 4096 bytes".into());
+        }
+        let name = get(&address)?.name;
+        guarded(&Asker { name, address }, &line, &line)
+    }
+}
+
+fn guarded(asker: &Asker, message: &str, pointer: &str) -> Result<(), String> {
     let terminal = get(&asker.address)?;
     if terminal.name != asker.name {
         return Err("asking terminal changed name".into());
@@ -97,7 +150,6 @@ pub fn send(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), 
         .filter(|a| !a.is_empty())
         .ok_or("no agent in terminal")?;
     let mut args = vec!["send", "--json"];
-    let pointer;
     match status.state.as_str() {
         "idle" | "working" => args.extend(["--if", &status.state, &asker.address, message]),
         "blocked" => return Err("agent blocked".into()),
@@ -108,13 +160,7 @@ pub fn send(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), 
             if program.name != app && !(app == "claude-code" && program.name == "claude") {
                 return Err("agent no longer in foreground".into());
             }
-            let verb = if state == State::Open {
-                "reopened"
-            } else {
-                state.as_str()
-            };
-            pointer = format!("[docket question {id}] {verb}. Run: docket question show {id}");
-            args.extend([asker.address.as_str(), pointer.as_str()]);
+            args.extend([asker.address.as_str(), pointer]);
         }
         _ => return Err("unknown agent status".into()),
     }
@@ -128,6 +174,23 @@ pub fn send(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wake_rejects_text_and_oversized_lines_before_contacting_herdr() {
+        for notice in [
+            Wake::Ready(vec!["test-1\nnext".into()]),
+            Wake::Closed("alpha; next".into(), 1),
+        ] {
+            assert_eq!(
+                notice.send(String::new()),
+                Err("invalid wake identifier".into())
+            );
+        }
+        assert_eq!(
+            Wake::Ready(vec!["test-1".into(); 600]).send(String::new()),
+            Err("wake exceeds 4096 bytes".into())
+        );
+    }
 
     #[test]
     fn invalid_id_refused_before_contacting_herdr() {
