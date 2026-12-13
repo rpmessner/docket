@@ -5,6 +5,7 @@ pub mod check;
 mod codec;
 mod config;
 pub mod doc;
+pub mod forge;
 pub mod graph;
 pub mod herdr;
 mod layout;

@@ -134,25 +134,7 @@ fn transition(state: State, event: Event) -> io::Result<Step> {
         }
     })
 }
-/// Return the repository and number only for canonical GitHub pull URLs.
-#[must_use]
-pub fn pull_identity(url: &str) -> Option<(&str, u64)> {
-    let (repo, number) = url
-        .strip_prefix("https://github.com/")?
-        .rsplit_once("/pull/")?;
-    let (owner, name) = repo.split_once('/')?;
-    let segment = |s: &str, dots: bool| {
-        !s.is_empty()
-            && !matches!(s, "." | "..")
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || (dots && c == '.'))
-    };
-    let Ok(n) = number.parse::<u64>() else {
-        return None;
-    };
-    (segment(owner, false) && segment(name, true) && n > 0 && number == n.to_string())
-        .then_some((repo, n))
-}
+pub use crate::forge::pull_identity;
 
 impl Question {
     pub(super) fn create(id: String, mut d: Draft) -> io::Result<Self> {
@@ -206,7 +188,7 @@ impl Question {
                 None => !self
                     .evidence
                     .iter()
-                    .any(|item| item != url && item.contains("/pull/")),
+                    .any(|item| item != url && crate::forge::mentions_pull(item)),
             }
     }
     pub(super) fn apply(&mut self, action: Action, role: Option<crate::Role>) -> io::Result<Step> {

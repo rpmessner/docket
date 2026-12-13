@@ -1,4 +1,4 @@
-use super::{Pull, Receipt, Repository, Shell};
+use super::{Pull, Receipt, Repository, Shell, forge};
 use crate::theme::Theme;
 use gpui::{Div, div, prelude::*, rgb};
 
@@ -29,6 +29,25 @@ impl Shell {
             .items_center()
             .gap_3()
             .child(div().text_lg().child("Pull requests"));
+        if let Some(cache) = cache {
+            let (label, url) = cache.heading();
+            let link = div().text_sm().truncate().child(label);
+            if let Some(url) = url {
+                header = header.child(
+                    link.id("host-pulls")
+                        .text_color(rgb(t.accent))
+                        .cursor_pointer()
+                        .hover(Styled::underline)
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.pull_click("Open pull requests");
+                            shell.evidence.external(url.clone().into());
+                            shell.evidence.launch(cx);
+                        })),
+                );
+            } else {
+                header = header.child(link.text_color(rgb(t.muted)));
+            }
+        }
         if let Some(count) = self.pull_count(self.repo) {
             header = header.child(
                 div()
@@ -50,7 +69,9 @@ impl Shell {
             );
         }
         header = header.child(div().flex_1());
-        header = if busy {
+        header = if cache.is_some_and(|c| c.remote.repo().is_none()) {
+            header
+        } else if busy {
             header.child("Refreshing…")
         } else {
             header.child(
@@ -73,7 +94,7 @@ impl Shell {
             None => list,
             Some(rows) if rows.is_empty() => list.child("No open pull requests."),
             Some(rows) => {
-                if rows.len() == super::gh::MAX_ROWS {
+                if rows.len() == forge::MAX_ROWS {
                     list = list.child("Showing the newest 1,000 pull requests only. Counts exclude older requests.");
                 }
                 for p in rows {
@@ -89,7 +110,7 @@ impl Shell {
                     );
                 }
                 list.child(div().text_sm().text_color(rgb(t.muted)).child(
-                    "Approve records your assent in docket. It does not merge or submit a GitHub review.",
+                    "Approve records your assent in docket. It does not merge or submit a review.",
                 ))
             }
         }
@@ -99,7 +120,7 @@ impl Shell {
             return div();
         };
         div().child(
-            t.button("github", "Open on GitHub ↗".into(), false)
+            t.button("host-pull", format!("Open on {} ↗", forge::HOST), false)
                 .text_color(rgb(t.accent))
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.pull_click("Open pull request");
