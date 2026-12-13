@@ -68,13 +68,11 @@ impl Camera {
         sum(p.map(|v| v.saturating_mul(self.percent)), self.offset)
             .map(|v| v.saturating_add(50).div_euclid(100))
     }
-    fn length(self, n: i64) -> Pixels {
-        pixels(
-            n.saturating_mul(self.percent)
-                .saturating_add(50)
-                .div_euclid(100)
-                .max(1),
-        )
+    fn length(self, n: i64) -> i64 {
+        n.saturating_mul(self.percent)
+            .saturating_add(50)
+            .div_euclid(100)
+            .max(1)
     }
     fn pan(&mut self, from: Pos, to: Pos) {
         self.offset = sum(
@@ -213,8 +211,7 @@ impl Viewport {
                 Effect::Pick => {
                     let hit = self.diagram().and_then(|d| {
                         d.cards.iter().find(|card| {
-                            let min = camera.project(card.origin);
-                            let max = camera.project(sum(card.origin, point(WIDTH, HEIGHT)));
+                            let (min, max) = camera.card_bounds(card.origin);
                             (min.x..max.x).contains(&at.x) && (min.y..max.y).contains(&at.y)
                         })
                     });
@@ -419,6 +416,20 @@ fn legend(t: Theme) -> Div {
         .child("Drag to pan · Scroll to zoom")
 }
 impl Camera {
+    // Borrow at most three pixels per side from the row gap. Keep the card
+    // centered on its tracks and use the same rectangle for picking.
+    fn card_bounds(self, origin: Pos) -> (Pos, Pos) {
+        let center = self.project(sum(origin, point(0, HEIGHT / 2)));
+        let natural = self.length(HEIGHT);
+        let height = if natural >= 21 {
+            natural.max(27)
+        } else {
+            natural
+        };
+        let top = difference(center, point(0, height.div_euclid(2)));
+        let right = self.project(sum(origin, point(WIDTH, 0))).x;
+        (top, point(right, top.y.saturating_add(height)))
+    }
     fn card(self, t: Theme, card: &diagram::Card, chosen: bool, faded: bool) -> Div {
         let [building, ready, blocked] = t.colors;
         let color = match card.state {
@@ -428,10 +439,11 @@ impl Camera {
             Status::Closed => t.closed,
         };
         let closed = matches!(card.state, Status::Closed);
-        let p = self.project(card.origin).map(pixels);
-        let unit = |n| self.length(n);
-        // A 9px label and 10px title need at least 19px inside the border.
-        let compact = unit(HEIGHT) < px(21.);
+        let (min, max) = self.card_bounds(card.origin);
+        let p = min.map(pixels);
+        let dimensions = difference(max, min).map(pixels);
+        let unit = |n| pixels(self.length(n));
+        let compact = dimensions.y < px(27.);
         let meta = div()
             .flex()
             .items_center()
@@ -453,11 +465,12 @@ impl Camera {
             .absolute()
             .left(p.x)
             .top(p.y)
-            .w(unit(WIDTH))
-            .h(unit(HEIGHT))
+            .w(dimensions.x)
+            .h(dimensions.y)
             .overflow_hidden()
             .rounded(unit(6))
-            .px(unit(8))
+            .px(unit(8).max(px(6.)))
+            .when(!compact && dimensions.y < px(36.), |s| s.gap(px(2.)))
             .flex()
             .flex_col()
             .justify_center()

@@ -89,17 +89,29 @@ fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
 fn check_clearance(diagram: &Diagram) {
     assert_eq!(diagram.cards.len(), 31);
     assert_eq!(diagram.lines.len(), 24);
+    for percent in [25, 28, 33, 45, 46, 54, 55, 60, 100, 300] {
+        check_scale(
+            diagram,
+            Camera {
+                percent,
+                ..Camera::default()
+            },
+        );
+    }
+}
+fn check_scale(diagram: &Diagram, camera: Camera) {
     for line in &diagram.lines {
         for pair in line.points.windows(2) {
             if let [a, b] = pair {
+                let (a, b) = (camera.project(*a), camera.project(*b));
                 assert!(a.x == b.x || a.y == b.y);
                 for card in &diagram.cards {
-                    let p = card.origin;
+                    let (p, end) = camera.card_bounds(card.origin);
                     assert!(
                         a.x.max(b.x) <= p.x
-                            || a.x.min(b.x) >= p.x.saturating_add(WIDTH)
+                            || a.x.min(b.x) >= end.x
                             || a.y.max(b.y) <= p.y
-                            || a.y.min(b.y) >= p.y.saturating_add(HEIGHT),
+                            || a.y.min(b.y) >= end.y,
                         "{a:?} to {b:?} crosses {}",
                         card.id
                     );
