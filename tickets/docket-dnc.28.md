@@ -2,7 +2,7 @@
 id: docket-dnc.28
 title: "Timeline: one-commit tickets measure idleness from their last note or created date"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,9 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-13
+close_reason: "merged in PR #46; Ryan: 'look good' on the dotfiles Timeline order"
 ---
 
 ## What to build

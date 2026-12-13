@@ -2,7 +2,7 @@
 id: docket-dnc.11
 title: "Cutover: dotfiles, skills and docket"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.10","docket-dnc.14","docket-dnc.17","docket-dnc.4","docket-dnc.6"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "cutover complete: dotfiles, skills and docket run docket check in their hooks, skills name docket, interim Herdr view removed (PR #41), mutation run reported (PR #40)"
 ---
 
 ## What to build

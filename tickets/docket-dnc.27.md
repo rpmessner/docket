@@ -2,7 +2,7 @@
 id: docket-dnc.27
 title: "Answer notices reach the asking terminal only some of the time"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #42; answers since then reached the coordinator terminal as notices, resting and mid-turn"
 ---
 
 ## What happened

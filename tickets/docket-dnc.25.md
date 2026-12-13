@@ -2,7 +2,7 @@
 id: docket-dnc.25
 title: "Questions: show that an answer landed and the list moved"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #45/#46; Ryan answered real questions with it: 'the animations are nice'"
 ---
 
 ## What to build
