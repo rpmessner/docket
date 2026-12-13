@@ -435,9 +435,9 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Window,
         "ui",
-        "Open the dashboard in window builds.",
+        "Open the ticket dashboard.",
         "",
-        "Requires a build with window support.",
+        "Reads the repos list from $XDG_CONFIG_HOME/docket/config.toml.\nIf XDG_CONFIG_HOME is unset, it uses ~/.config/docket/config.toml.",
         &[],
         ["ui", "ui --help"],
         "No ticket output on a terminal or when piped. No --json support."

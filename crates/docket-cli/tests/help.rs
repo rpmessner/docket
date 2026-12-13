@@ -68,6 +68,15 @@ mod tests {
         }
     }
     #[test]
+    fn window_dispatch_rejects_explicit_json() {
+        let out = run(&["ui", "--json"]);
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(out.stdout, b"");
+        let err = String::from_utf8(out.stderr).expect("stderr");
+        assert!(err.contains("ui does not support --json"), "{err}");
+    }
+
+    #[test]
     fn errors_point_to_the_relevant_page() {
         for (args, hint) in [
             (&["raedy"][..], "ready"),

@@ -6,6 +6,7 @@ mod graph;
 mod help;
 mod output;
 mod question;
+mod ui;
 mod write;
 
 use args::{Args, Request};
@@ -72,7 +73,7 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
             return question::run(args.cmd.path, &words, json);
         }
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
-        Job::Window => return Err(usage("window support is not in this build").into()),
+        Job::Window => ui::run(json)?,
         Job::Write => write::run(&Repository::discover(&env::current_dir()?)?, args)?,
         Job::Read if args.cmd.path == "check" => return check::run(json),
         Job::Read => read(&args)?,

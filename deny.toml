@@ -2,13 +2,19 @@
 yanked = "deny"
 
 [licenses]
-allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0"]
 
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
+skip-tree = [{ crate = "gpui_platform@0.3.0" }]
 deny = [
-  { crate = "anyhow", reason = "typed errors only" },
+  { crate = "anyhow", reason = "typed errors only", wrappers = [
+    "gpui", "gpui_http_client", "gpui_platform", "gpui_platform_apple",
+    "gpui_platform_ios", "gpui_platform_linux", "gpui_platform_macos",
+    "gpui_platform_web", "gpui_platform_windows", "gpui_renderer_d3d11",
+    "gpui_renderer_wgpu", "gpui_util",
+  ] },
   { crate = "eyre", reason = "typed errors only" },
   { crate = "serde_yaml", reason = "deprecated; the frontmatter parser is hand-written" },
   { crate = "serde_yml", reason = "the frontmatter parser is hand-written" },

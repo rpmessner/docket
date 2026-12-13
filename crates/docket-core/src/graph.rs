@@ -1,4 +1,6 @@
 //! Repository graph shared by the command line and the window.
+mod dashboard;
+pub use dashboard::{Card, Dashboard, Progress, dashboard};
 mod layout;
 pub use crate::herdr::live_tickets;
 
@@ -97,6 +99,17 @@ fn documents(root: &Path, id: &str) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
+fn unblock_counts<'a>(tickets: &[&'a Ticket]) -> BTreeMap<&'a str, usize> {
+    let mut counts = BTreeMap::<&str, usize>::new();
+    for t in tickets.iter().filter(|t| t.status != Status::Closed) {
+        for id in t.blocked_by.iter().collect::<BTreeSet<_>>() {
+            let count = counts.entry(id).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+    counts
+}
+
 /// Build the selected nonempty epic graphs. `None` for live labels means Herdr is unavailable.
 ///
 /// # Errors
@@ -117,17 +130,11 @@ pub fn build<'a>(
         ));
     }
     let tickets = repo.list(None, None);
-    let mut counts = BTreeMap::<&str, usize>::new();
+    let counts = unblock_counts(&tickets);
     let mut children = BTreeMap::<&str, Vec<&Ticket>>::new();
     for t in &tickets {
         if let Some(parent) = t.parent.as_deref() {
             children.entry(parent).or_default().push(t);
-        }
-        if t.status != Status::Closed {
-            for id in t.blocked_by.iter().collect::<BTreeSet<_>>() {
-                let count = counts.entry(id).or_default();
-                *count = count.saturating_add(1);
-            }
         }
     }
     let mut epics = Vec::new();

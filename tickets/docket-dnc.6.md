@@ -2,7 +2,7 @@
 id: docket-dnc.6
 title: "Questions on the command line"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.3","docket-dnc.4"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #17: question commands and lifecycle; round trip and refusals verified in a scratch repo; gate passes"
 ---
 
 ## What to build
