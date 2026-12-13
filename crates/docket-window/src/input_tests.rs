@@ -180,6 +180,30 @@ fn clicks_name_the_board_ticket_repo_and_controls() {
     assert!(clicks.next().is_none());
 }
 #[test]
+fn small_pointer_motion_still_selects_a_graph_card() {
+    let mut test = Session::open();
+    test.graph();
+    test.press(500., 375.);
+    test.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: point(px(503.), px(375.)),
+        pressed_button: Some(MouseButton::Left),
+        ..Default::default()
+    }));
+    test.release(503., 375.);
+    assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
+    let records = test.records();
+    assert!(
+        records
+            .iter()
+            .any(|r| matches!(&r.detail,Detail::Click{hit:Some(id)} if id=="test-1.1"))
+    );
+    assert!(
+        !records
+            .iter()
+            .any(|r| matches!(r.detail, Detail::DragEnd { .. }))
+    );
+}
+#[test]
 fn pan_is_one_press_and_one_end_with_the_final_pan() {
     let mut test = Session::open();
     test.graph();

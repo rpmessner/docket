@@ -262,7 +262,9 @@ impl Viewport {
         let delta = difference(at, self.last);
         if event == Event::Drag
             && self.gesture == State::Pressed
-            && delta.x.abs().max(delta.y.abs()) < 3
+            // Stay at the press point until the first real drag, so Pan
+            // includes the entire displacement, not just the last move.
+            && delta.x.abs().max(delta.y.abs()) <= 4
         {
             return None;
         }
