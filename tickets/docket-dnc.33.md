@@ -2,7 +2,7 @@
 id: docket-dnc.33
 title: "Approval of a pull request should not need a placeholder ticket"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 59; the owner approved that pull request with one click, recorded as a pull question with no ticket."
 ---
 
 ## What happened
