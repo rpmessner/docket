@@ -43,11 +43,23 @@ fn control(event: Event) -> Option<&'static str> {
         Event::ZoomOut => "Zoom out",
         Event::Reset => "Reset view",
         Event::Back => "Back",
-        Event::OpenDocument | Event::Pick | Event::Switch | Event::Toggle => return None,
+        Event::Inspect
+        | Event::Accept
+        | Event::Choose
+        | Event::Write
+        | Event::AskEvidence
+        | Event::Defer
+        | Event::Reopen
+        | Event::Resend
+        | Event::Mark
+        | Event::OpenDocument
+        | Event::Pick
+        | Event::Switch
+        | Event::Toggle => return None,
     })
 }
 impl Shell {
-    fn repo(&self) -> Option<&docket_core::Repository> {
+    pub(super) fn repo(&self) -> Option<&docket_core::Repository> {
         self.model.as_ref()?.repos.get(self.repo)
     }
     pub(super) fn state(&self) -> WindowState {
@@ -197,24 +209,35 @@ impl Shell {
                         self.document = None;
                     }
                     Effect::ReadDocument => self.document = target.map(str::to_owned),
-                    Effect::Return => self.document = None,
+                    Effect::Return => {
+                        self.document = None;
+                        self.inbox.preview = None;
+                    }
+                    Effect::Preview => self.selected = target.map(str::to_owned),
+                    Effect::Respond => (),
                 }
             }
-            if event == Event::ShowGraph {
+            if matches!(event, Event::ShowGraph | Event::ShowQuestions) {
                 self.selected = target.map(str::to_owned);
+            }
+            if event == Event::Switch {
+                self.inbox = crate::questions::Inbox::default();
+            }
+            if next.effects.contains(&Effect::Clear) {
+                self.inbox.preview = None;
             }
             self.prepare();
             if self.screen.graph() {
                 self.graph.apply(event, target, &mut self.selected);
             }
-            if !next.effects.is_empty() {
+            if !next.effects.is_empty() && !next.effects.contains(&Effect::Respond) {
                 self.scroll.drawer = ScrollHandle::default();
                 self.refresh_drawer();
             }
         }
         result.map(|_| ())
     }
-    fn log_transition(
+    pub(super) fn log_transition(
         &self,
         from: State,
         event: Event,
@@ -311,6 +334,15 @@ impl Shell {
             Action::Board => (Event::Home, None),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
+            Action::Question(id) => {
+                return self.question_action(&id, crate::questions::Command::Focus);
+            }
+            Action::Evidence(id, n) => {
+                return self.question_action(&id, crate::questions::Command::Inspect(n));
+            }
+            Action::Answer(id, response) => {
+                return self.question_action(&id, crate::questions::Command::Reply(response));
+            }
             Action::Close => (Event::Close, None),
             Action::Document(name) => (Event::OpenDocument, Some(name)),
             Action::Back => (Event::Back, None),

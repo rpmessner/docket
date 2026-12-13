@@ -18,6 +18,8 @@ pub(super) fn loading(elapsed: Duration) -> Option<&'static str> {
 pub(super) struct Model {
     pub repos: Vec<docket_core::Repository>,
     pub notices: Vec<String>,
+    pub questions: std::collections::BTreeMap<PathBuf, Vec<docket_core::question::Question>>,
+    pub roots: std::collections::BTreeMap<PathBuf, PathBuf>,
     pub watch: Option<std::sync::Arc<Watch>>,
     pub theme: crate::theme::Theme,
 }
@@ -61,7 +63,27 @@ impl Model {
                         _ => path,
                     };
                     model.observe(&root.join("tickets"));
-                    for dir in [root.join("questions"), root.join("builds")] {
+                    let main = if root.join(".git").is_file() {
+                        docket_core::Repository::main_checkout(&root)
+                            .unwrap_or_else(|_e| root.clone())
+                    } else {
+                        root.clone()
+                    };
+                    model.roots.insert(root.clone(), main.clone());
+                    if main.join("docket.toml").is_file() {
+                        model.observe(&main.join("questions"));
+                        match docket_core::question::Questions::open(&root)
+                            .and_then(|store| store.list())
+                        {
+                            Ok(qs) => {
+                                model.questions.insert(root.clone(), qs);
+                            }
+                            Err(e) => model
+                                .notices
+                                .push(format!("Could not read questions for {}: {e}", name(&root))),
+                        }
+                    }
+                    for dir in [root.join("builds"), main.join("builds")] {
                         if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
                             model.observe(&dir);
                         }

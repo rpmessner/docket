@@ -1,7 +1,7 @@
 use crate::{Shell, markdown};
 use docket_core::{Repository, Status, Ticket};
 
-use docket_core::question::{Questions, State as QuestionStatus};
+use crate::State;
 use std::{
     fs::File,
     io::{self, Read},
@@ -18,11 +18,14 @@ pub(super) struct Sections {
 }
 
 fn read_file(repo: &Repository, id: &str, name: &str) -> io::Result<String> {
+    read_path(&repo.root, &format!("builds/{id}/{name}"))
+}
+pub(super) fn read_path(root: &std::path::Path, path: &str) -> io::Result<String> {
     use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
-    let root = File::open(&repo.root)?;
+    let root = File::open(root)?;
     let fd = openat2(
         &root,
-        format!("builds/{id}/{name}"),
+        path,
         OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
         Mode::empty(),
         ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
@@ -107,18 +110,7 @@ impl Shell {
                 }
             }
         }
-        let question = repo.root.join("questions").is_dir()
-            && Questions::open(&repo.root)
-                .and_then(|q| q.list())
-                .is_ok_and(|qs| {
-                    qs.iter().any(|q| {
-                        q.header.ticket == ticket.id
-                            && matches!(
-                                q.header.status,
-                                QuestionStatus::Open | QuestionStatus::SetAside
-                            )
-                    })
-                });
+        let question = self.waiting_question(&ticket.id).is_some();
         self.drawer = Sections::read(repo, ticket, self.document.as_deref(), question);
     }
 }
@@ -146,12 +138,20 @@ impl Shell {
         if let Some(id) = self.ticket_id() {
             if self.screen.document() {
                 bar = bar.child(
-                    t.button("back", format!("Back to {id}"), false)
-                        .bg(rgb(t.background))
-                        .text_color(rgb(t.accent))
-                        .min_w_0()
-                        .truncate()
-                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
+                    t.button(
+                        "back",
+                        if self.screen == State::Evidence {
+                            "Back to question".into()
+                        } else {
+                            format!("Back to {id}")
+                        },
+                        false,
+                    )
+                    .bg(rgb(t.background))
+                    .text_color(rgb(t.accent))
+                    .min_w_0()
+                    .truncate()
+                    .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
                 );
             } else {
                 bar = bar.child(
@@ -175,6 +175,7 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll();
         content = match self.ticket_id() {
+            _ if self.screen == State::Evidence => content.child(self.evidence_view(t, cx)),
             None => content.child("Pick a ticket to read it here."),
             Some(id) => {
                 if let Some(ticket) = repo.get(id) {
@@ -198,6 +199,25 @@ impl Shell {
             .gap_2()
             .child(bar)
             .child(content)
+    }
+    fn question_link(
+        &self,
+        ticket: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        let id = self.waiting_question(ticket)?.header.id.clone();
+        Some(
+            div()
+                .id("question")
+                .cursor_pointer()
+                .text_color(rgb(t.accent))
+                .hover(Styled::underline)
+                .child("View open question →")
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.activate(Event::ShowQuestions, Some(id.clone()), cx);
+                })),
+        )
     }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_col().gap_1().pb_4();
@@ -224,15 +244,7 @@ impl Shell {
             }
             body = body.child(div().text_xs().text_color(rgb(t.muted)).child(dates));
             if self.drawer.question {
-                body = body.child(
-                    div()
-                        .id("question")
-                        .cursor_pointer()
-                        .text_color(rgb(t.accent))
-                        .hover(Styled::underline)
-                        .child("View open question →")
-                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::ShowQuestions, cx))),
-                );
+                body = body.children(self.question_link(&ticket.id, t, cx));
             }
             for (label, ids) in [
                 ("Waiting on", &self.drawer.waiting),

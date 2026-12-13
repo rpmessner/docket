@@ -214,6 +214,15 @@ impl Viewport {
             | Nav::Pick
             | Nav::OpenDocument
             | Nav::Back
+            | Nav::Inspect
+            | Nav::Accept
+            | Nav::Choose
+            | Nav::Write
+            | Nav::AskEvidence
+            | Nav::Defer
+            | Nav::Reopen
+            | Nav::Resend
+            | Nav::Mark
             | Nav::Close => true,
         }
     }
@@ -249,6 +258,15 @@ impl Viewport {
             | Nav::ShowQuestions
             | Nav::Switch
             | Nav::OpenDocument
+            | Nav::Inspect
+            | Nav::Accept
+            | Nav::Choose
+            | Nav::Write
+            | Nav::AskEvidence
+            | Nav::Defer
+            | Nav::Reopen
+            | Nav::Resend
+            | Nav::Mark
             | Nav::Back => (),
         }
     }
@@ -301,7 +319,7 @@ impl Viewport {
         }
         Some(action)
     }
-    pub(super) fn render(&self, t: Theme, cx: &Context<Shell>) -> Div {
+    pub(super) fn render(&self, t: Theme, shell: &Shell, cx: &Context<Shell>) -> Div {
         if let Some(Err(error)) = &self.diagrams {
             return div().p_4().child(format!(
                 "Could not draw the graph: {error}. Check the tickets and reopen Graph."
@@ -364,10 +382,10 @@ impl Viewport {
             .flex_col()
             .size_full()
             .child(bar)
-            .child(self.surface(t, diagram, cx))
+            .child(self.surface(t, diagram, shell, cx))
             .child(legend(t))
     }
-    fn surface(&self, t: Theme, diagram: &Diagram, cx: &Context<Shell>) -> Div {
+    fn surface(&self, t: Theme, diagram: &Diagram, view: &Shell, cx: &Context<Shell>) -> Div {
         let camera = self.camera();
         let selected = self
             .selected
@@ -441,7 +459,11 @@ impl Viewport {
                         .iter()
                         .any(|l| l.touches(id) && l.touches(&card.id))
             });
-            area = area.child(camera.card(t, card, selected == Some(&card.id), faded));
+            let mut node = camera.card(t, card, selected == Some(&card.id), faded);
+            if let Some(badge) = view.badge(&card.id, t, cx) {
+                node = node.child(badge.absolute().right_0().top_0());
+            }
+            area = area.child(node);
         }
         area
     }

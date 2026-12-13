@@ -45,17 +45,13 @@ impl Shell {
                     .min_w_0()
                     .h_full()
                     .overflow_hidden()
-                    .child(self.graph.render(t, cx)),
+                    .child(self.graph.render(t, self, cx)),
             );
         } else if !drawer || !narrow {
-            let content = if self.screen == State::Questions {
-                div().p_4().text_xs().child("Questions is not built yet.")
+            let content = if matches!(self.screen, State::Questions | State::Evidence) {
+                self.question_cards(t, cx)
             } else {
-                t.board(
-                    &graph::dashboard(repo, self.live.as_ref()),
-                    &self.scroll,
-                    cx,
-                )
+                t.board(&graph::dashboard(repo, self.live.as_ref()), self, cx)
             };
             body = body.child(
                 div()
@@ -87,7 +83,7 @@ impl Shell {
             (
                 "Questions",
                 Event::ShowQuestions,
-                self.screen == State::Questions,
+                matches!(self.screen, State::Questions | State::Evidence),
             ),
         ] {
             footer = footer.child(
@@ -124,6 +120,7 @@ impl Render for Shell {
         self.scale = window.scale_factor();
         self.prepare();
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
+        self.prepare_editors(t, cx);
         let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
         let mut body = div().flex_1();
         let mut notices = div()

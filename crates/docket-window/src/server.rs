@@ -55,6 +55,7 @@ pub(super) fn listen(window: &Window, cx: &Context<Shell>) -> io::Result<()> {
                     let result = this.update(app, |shell, cx| {
                         let reply = shell.request(request);
                         if send {
+                            shell.deliver(cx);
                             cx.notify();
                         }
                         reply
