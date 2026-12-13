@@ -469,6 +469,56 @@ fn graph_batch() {
 }
 
 #[test]
+fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
+    if !isolated("go_tab_batch_only_marks_the_reviewed_waiting_set") {
+        return;
+    }
+    let mut s = Session::sized(1198., 840.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let first = root.join("tickets/test-1.1.md");
+    let template = fs::read_to_string(&first).unwrap();
+    for id in ["test-1.2", "test-1.3"] {
+        fs::File::create_new(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(template.replace("test-1.1", id).as_bytes())
+            .unwrap();
+    }
+    reload(&mut s, None);
+    s.hit("Go");
+    s.hit("not now test-1.2");
+    assert_eq!(s.state().go_by_repo[&root], 2);
+    s.hit("Mark all go");
+    s.hit("Cancel");
+    let marked = || {
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .ready_go(None, None)
+            .iter()
+            .map(|t| t.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(marked(), Vec::<String>::new());
+    s.hit("Mark all go");
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&first)
+        .unwrap()
+        .write_all(b"New information.\n")
+        .unwrap();
+    s.hit("Confirm");
+    assert_eq!(marked(), Vec::<String>::new());
+    reload(&mut s, None);
+    s.hit("Mark all go");
+    s.hit("Confirm");
+    assert_eq!(marked(), ["test-1.1", "test-1.3"]);
+    reload(&mut s, None);
+    s.hit("Undo");
+    assert_eq!(marked(), Vec::<String>::new());
+    assert_eq!(s.state().go_by_repo[&root], 2);
+}
+
+#[test]
 fn go_tab_reappears_after_edit_and_wakes_once() {
     if !isolated("go_tab_reappears_after_edit_and_wakes_once") {
         return;

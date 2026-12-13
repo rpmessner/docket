@@ -131,10 +131,13 @@ impl Shell {
         let owner = Some(Role::Owner);
         let failed = |e| format!("Not saved. {}. Review the list and try again.", cause(&e));
         if let Action::Hide(id) | Action::Restore(id) = action {
-            return repo
-                .not_now(id, matches!(action, Action::Hide(_)), owner)
-                .map(|()| None)
-                .map_err(failed);
+            let hide = matches!(action, Action::Hide(_));
+            repo.not_now(id, hide, owner).map_err(failed)?;
+            if hide {
+                self.go.show_hidden = false;
+            }
+            // Hiding another ticket must not consume the latest approval's Undo.
+            return Ok(self.go.receipt.take());
         }
         let state = if self.go.receipt.is_some() {
             batch::State::Offered
@@ -166,7 +169,10 @@ impl Shell {
                         .map(Some)
                         .map_err(failed);
                 }
-                batch::Effect::Forget => self.go.receipt = None,
+                batch::Effect::Forget => {
+                    self.go.receipt = None;
+                    self.go.inline = None;
+                }
             }
         }
         Ok(None)
