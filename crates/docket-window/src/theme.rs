@@ -20,7 +20,7 @@ impl Default for Theme {
             surface: 0x0031_3244,
             border: 0x0045_475a,
             muted: 0x00ba_c2de,
-            closed: 0x006c_7086,
+            closed: 0x0089_b4fa,
             colors: [0x00f9_e2af, 0x00a6_e3a1, 0x00f3_8ba8],
         }
     }
@@ -57,7 +57,7 @@ impl Theme {
             surface: color("lighter_background", fallback.surface),
             border: color("selection", fallback.border),
             muted: color("light_foreground", fallback.muted),
-            closed: color("dark_foreground", fallback.closed),
+            closed: color("blue", fallback.closed),
             colors: [
                 color("yellow", building),
                 color("green", ready),

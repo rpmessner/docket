@@ -10,6 +10,7 @@ pub struct Card<'a> {
     pub ticket: &'a Ticket,
     pub parent: Option<&'a str>,
     pub unblocks: usize,
+    pub blockers: Vec<&'a str>,
 }
 #[derive(Debug)]
 pub struct Progress<'a> {
@@ -47,6 +48,12 @@ pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> D
         column.push(Card {
             ticket,
             parent: parent.and_then(|id| repo.get(id)).map(|t| t.title.as_str()),
+            blockers: ticket
+                .blocked_by
+                .iter()
+                .filter(|id| repo.get(id).is_none_or(|t| t.status != Status::Closed))
+                .map(String::as_str)
+                .collect(),
             unblocks: counts.get(ticket.id.as_str()).copied().unwrap_or_default(),
         });
     }
@@ -99,6 +106,7 @@ mod tests {
             Some(("test-2", 1))
         );
         assert_eq!(board.blocked.len(), 1);
+        assert_eq!(board.blocked[0].blockers, ["test-2"]);
         let live = BTreeSet::from([String::from("test-2")]);
         assert_eq!(dashboard(&repo, Some(&live)).building.len(), 1);
     }

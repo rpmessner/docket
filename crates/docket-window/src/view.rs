@@ -69,8 +69,11 @@ impl Theme {
         (bar, closed)
     }
 
-    fn dashboard(self, board: &graph::Dashboard<'_>, cx: &Context<Shell>) -> Div {
-        let mut epics = stack();
+    fn dashboard(self, board: &graph::Dashboard<'_>, shell: &Shell, cx: &Context<Shell>) -> Div {
+        let mut epics = stack()
+            .id("epics")
+            .max_h(gpui::relative(0.38))
+            .overflow_y_scroll();
         for p in &board.epics {
             let (bar, done) = self.progress(&p.states);
             let id = p.epic.id.clone();
@@ -94,56 +97,24 @@ impl Theme {
                     ),
             );
         }
-        let mut columns = div().flex().gap_4();
-        for (column, color) in model::columns(board).into_iter().zip(self.colors) {
-            let mut list = stack()
-                .flex_1()
-                .min_w_0()
-                .text_xs()
-                .child(div().text_color(rgb(self.muted)).child(format!(
-                    "{} ({})",
-                    column.title,
-                    column.cards.len()
-                )))
-                .children(column.empty());
-            for card in column.cards.iter().take(12) {
-                let id = card.ticket.id.clone();
-                let mut detail = id.clone();
-                if let Some(parent) = card.parent {
-                    detail.push_str(" · ");
-                    detail.push_str(parent);
-                }
-                if card.unblocks > 0 {
-                    detail = format!("{detail} · unblocks {}", card.unblocks);
-                }
-                list = list.child(
-                    stack()
-                        .gap_1()
-                        .id(SharedString::from(id.clone()))
-                        .p_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(color))
-                        .bg(rgb(self.surface))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(self.border)))
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.selected = Some(id.clone());
-                            shell.navigate(Event::Pick, cx);
-                        }))
-                        .child(div().truncate().child(card.ticket.title.clone()))
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(rgb(self.muted))
-                                .truncate()
-                                .child(detail),
-                        ),
-                );
-            }
-            columns = columns.child(list);
+        let mut legend = row().gap_4().text_size(px(11.)).text_color(rgb(self.muted));
+        for (label, color) in ["Done", "Building", "Ready", "Blocked"]
+            .into_iter()
+            .zip(std::iter::once(self.closed).chain(self.colors))
+        {
+            legend = legend.child(
+                row()
+                    .gap_1()
+                    .child(div().size(px(8.)).rounded_sm().bg(rgb(color)))
+                    .child(label),
+            );
         }
-        stack().gap_4().p_4().child(epics).child(columns)
+        stack()
+            .size_full()
+            .gap_3()
+            .p_4()
+            .when(!board.epics.is_empty(), |s| s.child(epics).child(legend))
+            .child(shell.columns.render(self, board, cx))
     }
 }
 
@@ -151,11 +122,10 @@ impl Shell {
     fn body(&self, t: Theme, repo: &Repository, narrow: bool, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_1().min_h_0();
         let drawer = self.screen == State::Reading;
+        let board = graph::dashboard(repo, self.live.as_ref());
         if !drawer || !narrow {
             let content = match self.screen {
-                State::Dashboard | State::Reading => {
-                    t.dashboard(&graph::dashboard(repo, self.live.as_ref()), cx)
-                }
+                State::Dashboard | State::Reading => t.dashboard(&board, self, cx),
                 State::Graph => div().p_4().child(
                     self.selected
                         .as_deref()
@@ -172,6 +142,7 @@ impl Shell {
                     .id(("body", self.repo))
                     .flex_1()
                     .min_w_0()
+                    .h_full()
                     .overflow_y_scroll()
                     .child(content),
             );
@@ -187,6 +158,13 @@ impl Shell {
                         .on_click(cx.listener(|shell, _, _, cx| shell.navigate(Event::Close, cx))),
                 );
             if let Some(ticket) = self.selected.as_deref().and_then(|id| repo.get(id)) {
+                let blockers = board
+                    .blocked
+                    .iter()
+                    .chain(&board.building)
+                    .find(|card| card.ticket.id == ticket.id)
+                    .filter(|card| !card.blockers.is_empty())
+                    .map(|card| format!("Blocked by {}", card.blockers.join(", ")));
                 pane = pane
                     .child(ticket.id.clone())
                     .child(ticket.title.clone())
@@ -196,6 +174,7 @@ impl Shell {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
+                            .children(blockers.map(|text| div().pb_3().child(text)))
                             .child(ticket.body.clone()),
                     );
             } else {
@@ -242,12 +221,7 @@ impl Render for Shell {
                     .map(|n| div().px_4().py_2().child(n.clone())),
             );
             if let Some(repo) = model.repos.get(self.repo) {
-                header = header.child(
-                    div()
-                        .flex_1()
-                        .truncate()
-                        .child(format!("docket · {}", model::name(&repo.root))),
-                );
+                header = header.child(div().flex_1().truncate().child(model::name(&repo.root)));
                 body = self.body(t, repo, window.viewport_size().width < px(860.), cx);
             }
             let mut switcher = row().id("repos").overflow_x_scroll();

@@ -122,6 +122,15 @@ pub(super) fn columns<'a>(b: &'a docket_core::graph::Dashboard<'a>) -> [Column<'
     ]
 }
 
+pub(super) fn detail(id: &str, blockers: &[&str], unblocks: usize) -> String {
+    match blockers {
+        [] if unblocks > 0 => format!("{id} · unblocks {unblocks}"),
+        [] => id.to_owned(),
+        [one] => format!("{id} · blocked by {one}"),
+        many => format!("{id} · blocked by {}", many.len()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +175,13 @@ mod tests {
                 Some("Nothing is blocked.")
             ]
         );
+    }
+    #[test]
+    fn card_detail_prioritizes_open_blockers() {
+        assert_eq!(detail("t-1", &["t-2"], 3), "t-1 · blocked by t-2");
+        assert_eq!(detail("t-1", &["t-2", "t-3"], 0), "t-1 · blocked by 2");
+        assert_eq!(detail("t-1", &[], 3), "t-1 · unblocks 3");
+        assert_eq!(detail("t-1", &[], 0), "t-1");
     }
     #[test]
     fn slow_read_only() {
