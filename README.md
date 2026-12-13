@@ -23,12 +23,12 @@ The existing hook directory keeps its name; its pre-commit hook runs `docket che
 ## What the window shows
 
 `docket ui` opens one window over every repo in its config. On the left, switch between
-**Board**, **List**, **Graph** and **Timeline**. On the right, choose **Questions**, **Pull requests**
+**Board**, **List**, **Graph**, **Timeline** and **Backlog**. On the right, choose **Questions**, **Pull requests**
 or **Go**. The panes scroll independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
 to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
 **Decisions**. Questions and Pull requests each keep their place when you switch tabs.
 
-Click a ticket to read it on the right without moving the Board, List, Graph or Timeline.
+Click a ticket to read it on the right without losing your place in the ticket tab.
 Click another to replace it. **Close** or Escape returns from a document to its ticket,
 then from the ticket to the previous decision view. Clicking a Decisions tab goes straight
 there. If you started in **Focus tickets**, closing the ticket restores full width. In a
@@ -48,8 +48,11 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   nothing is in progress.
 - **List**: search and filter tickets, including closed work.
 - **Timeline**: click a row to read a ticket, or hover over it to choose **Still wanted**,
-  **Defer** or **Close as stale** without opening it. Confirm a close in the row. Use **Undo**
+  **Backlog** or **Close as stale** without opening it. Confirm a close in the row. Use **Undo**
   there to reverse a saved change.
+- **Backlog**: parked tickets, oldest first. Click a title to reconsider the ticket, then
+  **Close** to return. **Bring back** reopens it. **Mark go** reopens and approves it;
+  one **Undo** reverses both changes. Confirm **Close as stale** to close it instead.
 - **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
 - **Pull requests**: open pull requests read from GitHub with `gh`. Click a row in Decisions for its description
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
@@ -57,9 +60,19 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
 
 - **Go**: ready tickets without a direct or inherited Go mark, newest first. Includes stale
   claims and epics without open children. Click a title to read it, or **Mark go** to approve.
-  **Not now** hides a ticket until its file changes. Use **Show hidden** and **Bring back** to
-  restore it sooner. Hover **Mark all go** to preview the waiting tickets, then click and
-  confirm. Hidden tickets are for review only. Both approvals offer **Undo**.
+  Hover **Mark all go** to preview the waiting tickets, then click and confirm. Both approvals
+  offer **Undo**.
+
+To park a ticket, choose **Backlog** in Go or Timeline. Type an optional reason and press
+Enter or click **Park**. Escape cancels. The ticket leaves Ready, Go and the Board columns.
+Only the Backlog tab shows the parked count. Like other triage edits, the date and reason
+stay in the selected checkout’s ticket file for the coordinator to commit.
+
+```sh
+docket triage app-1 park --owner --reason 'Waiting for the new design'
+docket triage --backlog --json
+docket triage app-1 bring-back --owner
+```
 
 Repo buttons show nonzero counts for questions, pull requests and Go in that order.
 Click a count to open that tab, even when Decisions is hidden. New questions and pull
@@ -103,15 +116,25 @@ terminal is gone or renamed, the coordinator gets a pointer, not the answer text
 If delivery fails, the answer stays saved. Choose **Resend** in Questions for a
 window answer. The CLI warns on stderr and reports `"delivered": false` in JSON.
 
+### Troubleshooting a missing Go notice
+
+Check the coordinator terminal for an unsent draft. Herdr can hold a notice for
+up to 60 seconds by default while you type. Submit or clear the draft. A busy
+agent alone doesn’t prevent delivery.
+
+Docket waits up to 75 seconds for Herdr to acknowledge a send. If a check fails
+before the paste or Herdr explicitly refuses it, the window retries a ready Go
+notice after 1, 2 and 4 seconds. If the paste might have happened, Docket won’t
+repeat it. Ask the coordinator to run `docket capacity --json` to see the queue.
+
 ### Where approvals live
 
-All worktrees of one clone share Go marks, Not now and the repo build limit. Git does not track them.
+All worktrees of one clone share Go marks and the repo build limit. Git does not track them.
 A fresh clone or a second machine gets **no marks and no repo limit**. The global limit stays
 in your user config. To inspect the live files, run `git rev-parse --git-common-dir` and look
 under `docket/go/<ticket-id>` (owner and UTC timestamp) and `docket/build-limit` (a number).
-Each `docket/not-now/<ticket-id>` holds the SHA-256 hash of the ticket file when the owner hid it.
-Closing a ticket clears its Go mark. `docket check` warns about leftover Go marks and Not now
-entries for closed tickets. Only the main checkout warns about entries for missing tickets:
+Closing a ticket clears its Go mark. `docket check` warns about leftover Go marks
+for closed tickets. Only the main checkout warns about entries for missing tickets:
 a linked worktree may predate them. Run `docket check --clean-go --owner` in the main
 checkout to remove both kinds.
 

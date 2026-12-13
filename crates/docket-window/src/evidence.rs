@@ -211,7 +211,7 @@ impl Shell {
             markdown::parse(&format!(
                 "# {}\n\n{} · P{}\n\n{}",
                 ticket.title,
-                ticket.status.as_str(),
+                ticket.status.label(),
                 ticket.priority,
                 ticket.body
             ))

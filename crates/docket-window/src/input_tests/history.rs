@@ -2,7 +2,7 @@ use super::*;
 use gpui::NavigationDirection::{self, Back, Forward};
 
 impl Session {
-    fn side(&mut self, direction: NavigationDirection) {
+    pub(super) fn side(&mut self, direction: NavigationDirection) {
         let position = self.bounds("Board").center();
         let button = MouseButton::Navigate(direction);
         self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
@@ -19,6 +19,21 @@ impl Session {
         }));
         self.draw();
     }
+}
+
+#[test]
+fn back_and_forward_across_backlog() {
+    let mut s = Session::open();
+    s.hit("Backlog tab");
+    s.hit("Timeline");
+    s.side(Back);
+    assert_eq!(s.state().tickets, "Backlog");
+    s.side(Back);
+    assert_eq!(s.state().tickets, "Dashboard");
+    s.side(Forward);
+    assert_eq!(s.state().tickets, "Backlog");
+    s.side(Forward);
+    assert_eq!(s.state().tickets, "Timeline");
 }
 
 #[test]

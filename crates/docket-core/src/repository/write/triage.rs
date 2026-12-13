@@ -1,4 +1,5 @@
-use super::{Repository, RepositoryError, invalid};
+use super::{Repository, RepositoryError, invalid, io as failure};
+use crate::repository::store;
 use crate::{
     Status, Ticket,
     status::{Event, today},
@@ -12,7 +13,9 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Triage {
     StillWanted,
-    Defer,
+    Park,
+    BringBack,
+    MarkGo,
     CloseStale,
 }
 
@@ -21,7 +24,9 @@ impl Triage {
     pub fn name(self) -> &'static str {
         match self {
             Self::StillWanted => "still-wanted",
-            Self::Defer => "defer",
+            Self::Park => "park",
+            Self::BringBack => "bring-back",
+            Self::MarkGo => "mark-go",
             Self::CloseStale => "close-stale",
         }
     }
@@ -32,6 +37,7 @@ pub struct TriageReceipt {
     path: PathBuf,
     before: String,
     after: String,
+    granted: Option<crate::ticket::GoMark>,
 }
 impl TriageReceipt {
     pub(super) fn new(path: PathBuf, before: String, after: String) -> Self {
@@ -39,6 +45,7 @@ impl TriageReceipt {
             path,
             before,
             after,
+            granted: None,
         }
     }
 
@@ -63,6 +70,12 @@ impl TriageReceipt {
                 path: self.path.clone(),
                 source,
             })?;
+            let mark = store.join("go").join(&original.id);
+            if self.granted.is_some()
+                && repo.get(&original.id).and_then(|t| t.go.as_ref()) != self.granted.as_ref()
+            {
+                return Err(invalid(&mark, "Go mark changed. Review the ticket."));
+            }
             repo.tickets.insert(original.id.clone(), original);
             repo.validate()?;
             Repository::publish(&self.path, &self.before, true, "read-only ticket", || {
@@ -72,7 +85,24 @@ impl TriageReceipt {
                     return Err(invalid(root, "tickets changed since read"));
                 }
                 Ok(())
-            })
+            })?;
+            if self.granted.is_some()
+                && let Err(error) = store::remove(&mark)
+            {
+                self.rollback(&self.before, &self.after)?;
+                return Err(error);
+            }
+            Ok(())
+        })
+    }
+
+    fn rollback(&self, expected: &str, restore: &str) -> Result<(), RepositoryError> {
+        Repository::publish(&self.path, restore, true, "read-only ticket", || {
+            if std::fs::read_to_string(&self.path).map_err(|e| failure(&self.path, e))? != expected
+            {
+                return Err(invalid(&self.path, "Ticket changed during rollback."));
+            }
+            Ok(())
         })
     }
 }
@@ -88,16 +118,56 @@ impl Repository {
         action: Triage,
         crate::Role::Owner: crate::Role,
     ) -> Result<(Ticket, TriageReceipt), RepositoryError> {
-        let (ticket, receipt) = Self::with_store(root, |store| {
-            Self::write_locked(root, store, |repo| repo.triage_edit(id, action))
-        })?;
-        Ok((
-            ticket,
-            receipt.ok_or_else(|| invalid(root, "ticket was not changed"))?,
-        ))
+        Self::record_triage(root, id, action, "", None, crate::Role::Owner)
     }
 
-    fn triage_edit(&self, id: &str, action: Triage) -> io::Result<Ticket> {
+    /// # Errors
+    /// As for triage. Only parking accepts a single-line reason. A window passes
+    /// the ticket it displayed so unseen edits cannot be approved.
+    pub fn record_triage(
+        root: &Path,
+        id: &str,
+        action: Triage,
+        reason: &str,
+        reviewed: Option<&Ticket>,
+        owner: crate::Role,
+    ) -> Result<(Ticket, TriageReceipt), RepositoryError> {
+        if reason.contains(['\n', '\r']) || (action != Triage::Park && !reason.is_empty()) {
+            return Err(invalid(root, "Only parking accepts a one-line reason."));
+        }
+        Self::with_store(root, |store| {
+            let (mut ticket, receipt) = Self::write_locked(root, store, |repo| {
+                if reviewed.is_some() && repo.get(id) != reviewed {
+                    return Err(io::Error::other(
+                        "Ticket changed. Review it before trying again.",
+                    ));
+                }
+                repo.triage_edit(id, action, reason.trim())
+            })?;
+            let mut receipt = receipt.ok_or_else(|| invalid(root, "ticket was not changed"))?;
+            if action == Triage::MarkGo && ticket.go.is_none() {
+                let path = store.join("go").join(id);
+                let mut grant = || -> Result<(), RepositoryError> {
+                    ticket
+                        .set_go(true, Some(owner))
+                        .map_err(|e| failure(root, e))?;
+                    let mark = ticket
+                        .go
+                        .as_ref()
+                        .ok_or_else(|| invalid(root, "Missing Go mark"))?;
+                    store::save(&path, &store::encode(&path, mark)?)
+                };
+                if let Err(error) = grant() {
+                    receipt.rollback(&receipt.after, &receipt.before)?;
+                    return Err(error);
+                }
+                receipt.granted.clone_from(&ticket.go);
+            }
+            Ok((ticket, receipt))
+        })
+    }
+
+    fn triage_edit(&self, id: &str, action: Triage, reason: &str) -> io::Result<Ticket> {
         let mut ticket = self
             .get(id)
             .ok_or_else(|| io::Error::other("Ticket not found."))?
@@ -107,9 +177,22 @@ impl Repository {
         }
         match action {
             Triage::StillWanted => ticket.add_note("owner", "still wanted"),
-            Triage::Defer => {
+            Triage::Park => {
+                if ticket.status == Status::Deferred {
+                    return Err(io::Error::other("Already in Backlog."));
+                }
                 ticket.transition(Event::Defer, &today());
-                ticket.add_note("owner", "deferred");
+                if reason.is_empty() {
+                    ticket.add_note("owner", "Backlog");
+                } else {
+                    ticket.add_note("owner", &format!("Backlog: {reason}"));
+                }
+            }
+            Triage::BringBack | Triage::MarkGo => {
+                if ticket.status != Status::Deferred {
+                    return Err(io::Error::other("Ticket is not in Backlog."));
+                }
+                ticket.transition(Event::Reopen, &today());
             }
             Triage::CloseStale => {
                 if self

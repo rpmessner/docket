@@ -68,7 +68,7 @@ mod tests {
             .expect("seed");
         let before = repo.file("test-1");
         let (_, receipt) =
-            Repository::triage(root, "test-1", Triage::Defer, Role::Owner).expect("triage");
+            Repository::triage(root, "test-1", Triage::Park, Role::Owner).expect("triage");
         receipt.undo(root, Role::Owner).expect("restore");
         assert_eq!(repo.file("test-1"), before);
         let (_, receipt) =
@@ -96,14 +96,25 @@ mod tests {
             rows.into_iter().next().expect("first entry").id
         };
         assert_eq!(first(), "test-1");
-        repo.ok(&["triage", "test-1", "defer", "--owner"]);
+        repo.ok(&[
+            "triage",
+            "test-1",
+            "park",
+            "--reason",
+            "Wait for feedback",
+            "--owner",
+        ]);
+        let backlog = || repo.ok(&["triage", "--backlog", "--json"]);
+        assert!(backlog().contains(r#""reason":"Wait for feedback""#));
         assert_eq!(first(), "test-2");
+        repo.ok(&["triage", "test-1", "bring-back", "--owner"]);
+        assert_eq!(backlog().trim(), "[]");
     }
 
     #[test]
     fn triage_is_owner_only_and_updates_the_idle_list() {
         let repo = Repo::new();
-        for action in ["still-wanted", "defer", "close-stale"] {
+        for action in ["still-wanted", "park", "bring-back", "close-stale"] {
             let denied = repo.run(env!("CARGO_BIN_EXE_docket"), &["triage", "test-1", action]);
             assert!(!denied.status.success());
             assert!(
@@ -119,8 +130,8 @@ mod tests {
             repo.ok(&["triage", "--list"])
                 .contains(r#""effective_idle_days":0"#)
         );
-        assert!(act("defer").contains(r#""status":"deferred""#));
-        assert!(repo.file("test-1").contains("owner: deferred"));
+        assert!(act("park").contains(r#""status":"deferred""#));
+        assert!(repo.file("test-1").contains("owner: Backlog"));
         assert!(act("close-stale").contains(r#""close_reason":"stale""#));
         assert_eq!(repo.ok(&["triage", "--list"]).trim(), "[]");
     }

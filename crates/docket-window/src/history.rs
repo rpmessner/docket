@@ -171,6 +171,13 @@ impl Shell {
         }
         if let Some(id) = &p.ticket {
             let ticket = repo.get(id)?;
+            // A Go reader can cover any finder, including an empty Backlog.
+            if p.finder.backlog()
+                && p.decision != Screen::GoReading
+                && ticket.status != docket_core::Status::Deferred
+            {
+                return None;
+            }
             if ticket.status == docket_core::Status::Closed && p.decision != Screen::GoReading {
                 let filters = self.filters.get(&p.root).cloned().unwrap_or_default();
                 if (p.finder.list() && !filters.includes_closed())
@@ -218,11 +225,14 @@ impl Shell {
             self.apply_transition(Nav::Switch, None)?;
         }
         let finder = match p.finder {
+            Screen::Backlog => Nav::ShowBacklog,
             Screen::Graph => Nav::ShowGraph,
             Screen::List => Nav::ShowList,
             Screen::Timeline => Nav::ShowTimeline,
             Screen::Dashboard => Nav::Home,
-            Screen::Reading
+            Screen::BacklogReading
+            | Screen::BacklogDocument
+            | Screen::Reading
             | Screen::Document
             | Screen::GraphReading
             | Screen::GraphDocument

@@ -1,4 +1,5 @@
 use super::{Action, Preview};
+use crate::backlog::Place::Go;
 use crate::{Event, Shell, theme::Theme};
 use docket_core::{
     Repository, Ticket, TicketType, ages::days_ago, graph::stale_claim, status::today,
@@ -30,7 +31,7 @@ fn why(body: &str) -> String {
     }
     sentence
 }
-fn epic<'a>(repo: &'a Repository, ticket: &'a Ticket) -> Option<&'a str> {
+pub(crate) fn epic<'a>(repo: &'a Repository, ticket: &'a Ticket) -> Option<&'a str> {
     let mut parent = ticket.parent.as_deref();
     while let Some(t) = parent.and_then(|id| repo.get(id)) {
         if t.ticket_type == TicketType::Epic {
@@ -49,16 +50,8 @@ fn column() -> Div {
 
 impl Shell {
     pub(crate) fn go_panel(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
-        let mut rows = repo.waiting_go(self.live.as_ref(), true);
-        let ids: BTreeSet<_> = rows
-            .iter()
-            .filter(|r| !repo.is_hidden(&r.id))
-            .map(|r| r.id.clone())
-            .collect();
-        let hidden = rows.len().saturating_sub(ids.len());
-        if !self.go.show_hidden {
-            rows.retain(|r| !repo.is_hidden(&r.id));
-        }
+        let mut rows = repo.waiting_go(self.live.as_ref());
+        let ids = rows.iter().map(|r| r.id.clone()).collect();
         if let Some((index, id)) = &self.go.inline
             && let Some(ticket) = repo.get(id)
             && ticket.go.is_some()
@@ -69,7 +62,8 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .text_sm()
-            .child(self.go_bar(t, ids, hidden, cx));
+            .child(self.go_bar(t, ids, cx))
+            .children(self.park_message(Go, t, cx));
         if rows.is_empty() {
             let marked = repo
                 .list(None, None)
@@ -108,7 +102,7 @@ impl Shell {
         )
     }
 
-    fn go_bar(&self, t: Theme, ids: BTreeSet<String>, hidden: usize, cx: &Context<Self>) -> Div {
+    fn go_bar(&self, t: Theme, ids: BTreeSet<String>, cx: &Context<Self>) -> Div {
         let mut actions = line();
         if let Preview::Confirm(preview) = &self.go.preview
             && preview == &ids
@@ -143,20 +137,6 @@ impl Shell {
                     })),
             );
         }
-        if hidden > 0 {
-            let label = if self.go.show_hidden {
-                "Hide again".to_owned()
-            } else {
-                format!("Show hidden ({hidden})")
-            };
-            actions = actions.child(t.button("hidden", label, false).on_click(cx.listener(
-                |s, _, _, cx| {
-                    s.go.show_hidden = !s.go.show_hidden;
-                    s.go.preview = Preview::Off;
-                    cx.notify();
-                },
-            )));
-        }
         let mut bar = column().flex_none().px_3().pt_2().child(actions);
         if !matches!(self.go.preview, Preview::Off) && !ids.is_empty() {
             bar = bar.child(
@@ -190,6 +170,7 @@ impl Shell {
     }
     fn go_undo(t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
         t.button("undo-waiting", "Undo".into(), false)
+            .map(crate::hit!("Undo Go"))
             .on_click(cx.listener(|s, _, _, cx| s.go_action(&Action::Undo, cx)))
     }
     fn go_row(
@@ -202,24 +183,12 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let id = &ticket.id;
-        let hidden = repo.is_hidden(id);
         let done = ticket.go.is_some();
         let mut actions = line().flex_none();
         if done {
             actions = actions.child("Marked go").child(Self::go_undo(t, cx));
-        } else if hidden {
-            let restore = Action::Restore(id.clone());
-            actions = actions.child(
-                t.button(
-                    SharedString::from(format!("restore-{id}")),
-                    "Bring back".into(),
-                    false,
-                )
-                .on_click(cx.listener(move |s, _, _, cx| s.go_action(&restore, cx))),
-            );
         } else {
             let mark = Action::Mark(index, id.clone());
-            let hide = Action::Hide(id.clone());
             actions = actions
                 .child(
                     t.button(
@@ -230,15 +199,7 @@ impl Shell {
                     .map(crate::hit!(format!("mark go {id}")))
                     .on_click(cx.listener(move |s, _, _, cx| s.go_action(&mark, cx))),
                 )
-                .child(
-                    t.button(
-                        SharedString::from(format!("hide-{id}")),
-                        "Not now".into(),
-                        false,
-                    )
-                    .map(crate::hit!(format!("not now {id}")))
-                    .on_click(cx.listener(move |s, _, _, cx| s.go_action(&hide, cx))),
-                );
+                .child(Self::park_button(id, Go, t, cx));
         }
         let target = id.clone();
         let title = div()
@@ -283,20 +244,24 @@ impl Shell {
             );
         let width = u32::from(self.size.width);
         let narrow = self.desk.layout.split() && width.saturating_sub(self.ticket_width()) < 400;
-        div()
+        let row = div()
             .flex()
             .gap_2()
             .p_3()
-            .border_b_1()
-            .border_color(rgb(t.border))
-            .when(
-                !hidden && !done && !matches!(self.go.preview, Preview::Off),
-                |r| r.border_l_2().border_color(rgb(t.colors[1])),
-            )
+            .when(!done && !matches!(self.go.preview, Preview::Off), |r| {
+                r.border_l_2().border_color(rgb(t.colors[1]))
+            })
             .when(narrow, Styled::flex_col)
             .when(!narrow, Styled::items_center)
             .child(detail)
-            .child(actions)
+            .child(actions);
+        column()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .child(row)
+            .when_some(self.park_field(id, Go, t, cx), |d, f| {
+                d.child(f.px_3().pb_2())
+            })
     }
 }
 

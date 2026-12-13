@@ -69,9 +69,17 @@ impl Shell {
             ("List", Event::ShowList, self.screen.list()),
             ("Graph", Event::ShowGraph, self.screen.graph()),
             ("Timeline", Event::ShowTimeline, self.screen.timeline()),
+            ("Backlog", Event::ShowBacklog, self.screen.backlog()),
         ] {
             tabs = tabs.child(
                 tab(t, label, active)
+                    .when(event == Event::ShowBacklog, |b| {
+                        t.counted_inline(
+                            b.map(crate::hit!("Backlog tab")),
+                            self.repo().map_or(0, |r| r.backlog().len()),
+                            t.muted,
+                        )
+                    })
                     .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );
         }

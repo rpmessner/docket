@@ -61,16 +61,8 @@ pub struct Repository {
     legacy: BTreeMap<String, ticket::GoMark>,
     stale: Vec<String>,
     unknown: Vec<String>,
-    pub(crate) deferred: Box<Deferred>,
-    pub repo_limit: Option<u32>,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct Deferred {
     hashes: BTreeMap<String, String>,
-    hidden: BTreeSet<String>,
-    pub(crate) closed: Vec<String>,
-    pub(crate) missing: Vec<String>,
+    pub repo_limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -208,10 +200,7 @@ impl Repository {
             legacy: BTreeMap::new(),
             stale: Vec::new(),
             unknown: Vec::new(),
-            deferred: Box::new(Deferred {
-                hashes,
-                ..Deferred::default()
-            }),
+            hashes,
             repo_limit: None,
             config: crate::config::Config::load(root)?,
             tickets,
@@ -296,11 +285,7 @@ impl Repository {
     }
 
     #[must_use]
-    pub fn waiting_go(
-        &self,
-        live: Option<&BTreeSet<String>>,
-        include_hidden: bool,
-    ) -> Vec<&Ticket> {
+    pub fn waiting_go(&self, live: Option<&BTreeSet<String>>) -> Vec<&Ticket> {
         let parents: BTreeSet<_> = self
             .tickets
             .values()
@@ -311,8 +296,7 @@ impl Repository {
             .tickets
             .values()
             .filter(|t| {
-                (include_hidden || !self.is_hidden(&t.id))
-                    && (t.ticket_type != TicketType::Epic || !parents.contains(&t.id))
+                (t.ticket_type != TicketType::Epic || !parents.contains(&t.id))
                     && crate::graph::state(self, t, live) == crate::graph::State::Ready
                     && self.go_source(&t.id).is_none()
             })
@@ -323,11 +307,6 @@ impl Repository {
                 .then_with(|| natural_cmp(&a.id, &b.id))
         });
         rows
-    }
-
-    #[must_use]
-    pub fn is_hidden(&self, id: &str) -> bool {
-        self.deferred.hidden.contains(id)
     }
 
     #[must_use]

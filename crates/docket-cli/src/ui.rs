@@ -51,6 +51,7 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["graph", id] => Action::Graph(Some((*id).into())),
         ["questions"] => Action::Questions,
         ["timeline"] => Action::Timeline,
+        ["backlog"] => Action::Backlog,
         ["pulls"] => Action::Pulls,
         ["repo", name] => Action::Repo((*name).into()),
         ["select", id] => Action::Select((*id).into()),

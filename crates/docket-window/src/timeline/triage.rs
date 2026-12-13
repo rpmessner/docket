@@ -6,12 +6,11 @@ use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
 docket_fsm::machine! {
     states { Idle, Confirming, Writing, Done, Failed }
-    events { Keep, Defer, Close, Cancel, Undo, Saved, Restored, Error }
-    effects { Note, Postpone, Finish, Restore }
+    events { Keep, Close, Cancel, Undo, Saved, Restored, Error }
+    effects { Note, Finish, Restore }
     refusals { Busy, NoReceipt, NotWriting, NotChoosing }
     transitions {
         Idle + Keep => Writing / [Note];
-        Idle + Defer => Writing / [Postpone];
         Idle + Close => Confirming;
         Confirming + Close => Writing / [Finish];
         Confirming | Failed + Cancel => Idle;
@@ -22,7 +21,6 @@ docket_fsm::machine! {
     }
     refuse {
         Writing + Keep => Busy;
-        Writing + Defer => Busy;
         Writing + Close => Busy;
         Writing + Cancel => Busy;
         Writing + Undo => Busy;
@@ -31,7 +29,6 @@ docket_fsm::machine! {
         Idle | Confirming | Done | Failed + Restored => NotWriting;
         Idle | Confirming | Done | Failed + Error => NotWriting;
         Confirming | Done | Failed + Keep => NotChoosing;
-        Confirming | Done | Failed + Defer => NotChoosing;
         Done | Failed + Close => NotChoosing;
         Idle | Done + Cancel => NotChoosing;
     }
@@ -168,7 +165,6 @@ impl Shell {
         };
         let action = match effect {
             Effect::Note => Some(Triage::StillWanted),
-            Effect::Postpone => Some(Triage::Defer),
             Effect::Finish => Some(Triage::CloseStale),
             Effect::Restore => None,
         };
@@ -218,7 +214,9 @@ impl Shell {
                         if let Some(edit) = action {
                             d.message = match edit {
                                 Triage::StillWanted => "Still wanted · Note saved",
-                                Triage::Defer => "Deferred",
+                                Triage::Park => "Parked in Backlog",
+                                Triage::BringBack => "Brought back",
+                                Triage::MarkGo => "Marked go",
                                 Triage::CloseStale => "Closed as stale",
                             }
                             .into();
@@ -290,6 +288,12 @@ impl super::Row {
                 shell.triage.groups.get(&self.id),
                 InteractiveElement::track_focus,
             );
+        if let Some(field) = shell.timeline_park(&self.id, t, cx) {
+            return bar
+                .w_full()
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(field);
+        }
         let [warm, ready, _] = t.colors;
         match state {
             State::Idle => bar
@@ -298,7 +302,17 @@ impl super::Row {
                     |s| s.opacity(0.).group_hover("timeline-row", |s| s.opacity(1.)),
                 )
                 .child(button("Still wanted", Event::Keep, 94., t.foreground))
-                .child(button("Defer", Event::Defer, 60., t.foreground))
+                .when(
+                    shell.repo().and_then(|r| r.open_ticket(&self.id)).is_some(),
+                    |b| {
+                        b.child(Shell::park_button(
+                            &self.id,
+                            crate::backlog::Place::Timeline,
+                            t,
+                            cx,
+                        ))
+                    },
+                )
                 .child(button("Close as stale", Event::Close, 110., warm)),
             State::Confirming => bar
                 .child(button("Cancel", Event::Cancel, 74., t.foreground))

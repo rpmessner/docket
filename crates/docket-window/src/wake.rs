@@ -1,20 +1,43 @@
 //! Keep a window-local receipt per ready ID and destination. Never persist a route.
 use crate::{Shell, model};
-use docket_core::question::delivery::Wake;
+use docket_core::question::delivery::{DeliveryError, Wake};
 use gpui::{AppContext, Context};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 pub(super) type Ledger = BTreeMap<PathBuf, Receipts>;
 #[derive(Clone, Default)]
 pub(super) struct Receipts {
     address: Option<String>,
-    ids: BTreeMap<String, Receipt>,
+    ids: BTreeMap<String, Entry>,
 }
 mod receipt;
-use receipt::State as Receipt;
+use receipt::{Effect as Action, Event as Response, State as Receipt};
+
+#[derive(Clone)]
+struct Entry {
+    state: Receipt,
+    // Identity, not a counter: a late reply or timer must not affect a re-approved ID.
+    batch: Arc<()>,
+    initial_status: docket_core::Status,
+    reason: Option<String>,
+}
+
+impl Entry {
+    fn apply(&mut self, event: Response) -> Option<Action> {
+        let Ok(next) = receipt::step(self.state, event) else {
+            return None;
+        };
+        self.state = next.to;
+        next.effects.first().copied()
+    }
+}
+
+const BACKOFF: &[u64] = &[1, 2, 4];
 
 docket_fsm::machine! {
     states { Absent, Seen }
@@ -52,14 +75,21 @@ impl Shell {
         let answers = self.failed_answers(root);
         let name = model::name(root);
         if route.address().is_some() {
-            if self
-                .wakes
-                .get(root)
-                .is_some_and(|r| r.ids.values().any(|s| *s == Receipt::Failed))
-            {
-                return Some(format!(
-                    "Could not send Go marks for {name}. Check the coordinator."
-                ));
+            if let Some(entry) = self.wakes.get(root).and_then(|r| {
+                r.ids
+                    .values()
+                    .find(|e| matches!(e.state, Receipt::Failed | Receipt::Uncertain))
+            }) {
+                let reason = entry.reason.as_deref().unwrap_or("no reply");
+                return Some(if entry.state == Receipt::Uncertain {
+                    format!(
+                        "Go marks for {name} may not have reached the coordinator ({reason}). Check for an unsent draft, then run docket capacity."
+                    )
+                } else {
+                    format!(
+                        "Could not send Go marks for {name}: {reason}. Run docket capacity in the coordinator terminal."
+                    )
+                });
             }
             return (answers > 0).then(|| {
                 format!("Answers waiting for {name}: {answers}. Choose Resend in Questions.")
@@ -68,7 +98,10 @@ impl Shell {
         let marks = self.wakes.get(root).map_or(0, |r| {
             r.ids
                 .iter()
-                .filter(|(id, _)| !self.live.as_ref().is_some_and(|live| live.contains(*id)))
+                .filter(|(id, entry)| {
+                    entry.state != Receipt::Retired
+                        && !self.live.as_ref().is_some_and(|live| live.contains(*id))
+                })
                 .count()
         });
         if marks == 0 && answers == 0 {
@@ -78,6 +111,15 @@ impl Shell {
     }
 
     pub(super) fn wake_ready(&mut self, startup: bool, cx: &Context<Self>) {
+        self.collect_ready(startup, None, cx);
+    }
+
+    fn collect_ready(
+        &mut self,
+        startup: bool,
+        due: Option<(&Arc<()>, &'static [u64])>,
+        cx: &Context<Self>,
+    ) {
         let Some(model) = &self.model else { return };
         self.wakes
             .retain(|root, _| model.repos.iter().any(|r| &r.root == root));
@@ -97,43 +139,77 @@ impl Shell {
             else {
                 continue;
             };
-            let ids: Vec<_> = queue
-                .iter()
-                .filter(|id| {
-                    repo.get(id).is_some_and(|ticket| {
-                        !docket_core::graph::building(ticket, self.live.as_ref())
-                    })
-                })
-                .filter(|id| {
-                    if address.is_none() {
-                        if let std::collections::btree_map::Entry::Vacant(entry) =
-                            receipts.ids.entry((*id).clone())
-                        {
-                            entry.insert(Receipt::Waiting);
-                            return !startup;
-                        }
-                        return false;
+            let batch = Arc::new(());
+            let mut ids = Vec::new();
+            let mut retries = Vec::new();
+            for id in queue {
+                let Some(ticket) = repo.get(id) else { continue };
+                if docket_core::graph::building(ticket, self.live.as_ref()) {
+                    if let Some(entry) = receipts.ids.get_mut(id) {
+                        entry.apply(Response::Retire);
                     }
-                    let state = receipts.ids.entry((*id).clone()).or_insert(if startup {
+                    continue;
+                }
+                let fresh = !receipts.ids.contains_key(id);
+                let entry = receipts.ids.entry(id.clone()).or_insert_with(|| Entry {
+                    state: if startup && address.is_some() {
                         Receipt::Baseline
                     } else {
                         Receipt::Waiting
-                    });
-                    let Ok(next) = receipt::step(*state, receipt::Event::Reachable) else {
-                        return false;
-                    };
-                    *state = next.to;
-                    next.effects.contains(&receipt::Effect::Send)
-                })
-                .cloned()
-                .collect();
+                    },
+                    batch: Arc::clone(&batch),
+                    initial_status: ticket.status,
+                    reason: None,
+                });
+                // A pre-existing stale claim can be approved. A new claim consumes the wake.
+                if ticket.status == docket_core::Status::InProgress
+                    && entry.initial_status != ticket.status
+                {
+                    entry.apply(Response::Retire);
+                } else if address.is_none() {
+                    if fresh && !startup {
+                        ids.push(id.clone());
+                    }
+                    entry.apply(Response::Offline);
+                } else if entry.apply(Response::Reachable) == Some(Action::Send) {
+                    entry.batch = Arc::clone(&batch);
+                    ids.push(id.clone());
+                } else if due.is_some_and(|(token, _)| Arc::ptr_eq(token, &entry.batch))
+                    && entry.apply(Response::Due) == Some(Action::Send)
+                {
+                    retries.push(id.clone());
+                }
+            }
             if !ids.is_empty() {
-                Self::wake(root, address, Wake::Ready(ids), cx);
+                Self::dispatch(root, address, Wake::Ready(ids), batch, BACKOFF, cx);
+            }
+            if let Some((token, delays)) = due
+                && !retries.is_empty()
+            {
+                Self::dispatch(
+                    root,
+                    address,
+                    Wake::Ready(retries),
+                    Arc::clone(token),
+                    delays,
+                    cx,
+                );
             }
         }
     }
 
     pub(super) fn wake(root: &Path, address: Option<&str>, notice: Wake, cx: &Context<Self>) {
+        Self::dispatch(root, address, notice, Arc::new(()), &[], cx);
+    }
+
+    fn dispatch(
+        root: &Path,
+        address: Option<&str>,
+        notice: Wake,
+        token: Arc<()>,
+        delays: &'static [u64],
+        cx: &Context<Self>,
+    ) {
         let address = address.map(str::to_owned);
         let ids = match &notice {
             Wake::Triage(id, _) => id.clone(),
@@ -146,34 +222,88 @@ impl Shell {
                 .background_spawn(async move {
                     let result = address
                         .clone()
-                        .ok_or_else(|| "no reachable coordinator".to_owned())
-                        .and_then(|a| notice.send(a));
+                        .ok_or_else(|| DeliveryError::Invalid("no reachable coordinator".into()))
+                        .and_then(|a| notice.attempt(a));
                     (notice, address, result)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
+                let event = match &result {
+                    Ok(()) => Response::Success,
+                    Err(DeliveryError::Refused(_)) if !delays.is_empty() => Response::Refused,
+                    Err(DeliveryError::Uncertain(_)) => Response::Ambiguous,
+                    Err(_) => Response::Failure,
+                };
+                let reason = result.err().map(DeliveryError::reason);
                 if let Wake::Ready(batch) = notice
                     && address.is_some()
-                    && let Some(receipts) =
-                        shell.wakes.get_mut(&root).filter(|r| r.address == address)
                 {
+                    let Some(receipts) =
+                        shell.wakes.get_mut(&root).filter(|r| r.address == address)
+                    else {
+                        return;
+                    };
+                    let mut action = None;
                     for id in batch {
-                        let event = if result.is_ok() {
-                            receipt::Event::Success
-                        } else {
-                            receipt::Event::Failure
-                        };
-                        if let Some(item) = receipts.ids.get_mut(&id)
-                            && let Ok(next) = receipt::step(*item, event)
+                        if let Some(item) = receipts
+                            .ids
+                            .get_mut(&id)
+                            .filter(|e| Arc::ptr_eq(&token, &e.batch))
                         {
-                            *item = next.to;
+                            action = item.apply(event).or(action);
+                            item.reason.clone_from(&reason);
                         }
                     }
                     cx.notify();
+                    if action == Some(Action::Clear) {
+                        for entry in receipts
+                            .ids
+                            .values_mut()
+                            .filter(|e| matches!(e.state, Receipt::Failed | Receipt::Uncertain))
+                        {
+                            entry.apply(Response::Retire);
+                        }
+                    } else if action == Some(Action::Schedule)
+                        && let Some((&delay, remaining)) = delays.split_first()
+                    {
+                        Self::retry(token, delay, remaining, cx);
+                        return;
+                    }
                 }
-                if let Err(reason) = result {
+                if let Some(reason) = reason {
                     shell.wake_failed(&root, ids, reason);
                 }
+            }));
+        })
+        .detach();
+    }
+
+    fn retry(token: Arc<()>, delay: u64, remaining: &'static [u64], cx: &Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(delay))
+                .await;
+            let started = Instant::now();
+            let Ok(Some(config)) =
+                this.update(cx, |s, _| s.model.as_ref().map(|m| m.routing.clone()))
+            else {
+                return;
+            };
+            let (routes, builds) = cx
+                .background_spawn(async move {
+                    let snapshot = docket_core::herdr::snapshot();
+                    (config.routes(&snapshot), snapshot.map(|s| s.builds))
+                })
+                .await;
+            drop(this.update(cx, |shell, cx| {
+                if shell.installed.is_none_or(|t| t <= started) {
+                    if let Some(model) = &mut shell.model {
+                        model.routes = routes;
+                    }
+                    shell.set_builds(builds);
+                }
+                shell.collect_ready(false, Some((&token, remaining)), cx);
+                cx.notify();
             }));
         })
         .detach();

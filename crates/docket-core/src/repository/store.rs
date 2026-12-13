@@ -33,7 +33,7 @@ pub(super) fn owner(path: &Path, role: Option<Role>) -> Result<(), RepositoryErr
     Ok(())
 }
 
-fn save(path: &Path, text: &str) -> Result<(), RepositoryError> {
+pub(super) fn save(path: &Path, text: &str) -> Result<(), RepositoryError> {
     let parent = path
         .parent()
         .ok_or_else(|| invalid(path, "missing parent"))?;
@@ -103,7 +103,6 @@ impl Repository {
                     .map_err(|e: std::num::ParseIntError| invalid(&limit, e.to_string()))?,
             );
         }
-        self.read_hidden(&dir.join("not-now"))?;
         let go = dir.join("go");
         if !directory(&go)? {
             return Ok(());
@@ -135,81 +134,8 @@ impl Repository {
         Ok(())
     }
 
-    fn read_hidden(&mut self, dir: &Path) -> Result<(), RepositoryError> {
-        if !directory(dir)? {
-            return Ok(());
-        }
-        for entry in fs::read_dir(dir).map_err(|e| io(dir, e))? {
-            let path = entry.map_err(|e| io(dir, e))?.path();
-            let id = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .ok_or_else(|| invalid(&path, "invalid not-now filename"))?;
-            if id.starts_with(".tmp") {
-                continue;
-            }
-            if !valid_id(id) {
-                return Err(invalid(&path, "invalid not-now ticket id"));
-            }
-            let digest = read(&path)?;
-            if digest.len() != 64
-                || !digest
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            {
-                return Err(invalid(&path, "expected a lowercase SHA-256 ticket hash"));
-            }
-            match self.get(id) {
-                None => self.deferred.missing.push(id.to_owned()),
-                Some(t) if t.status == Status::Closed => self.deferred.closed.push(id.to_owned()),
-                Some(_) if self.deferred.hashes.get(id) == Some(&digest) => {
-                    self.deferred.hidden.insert(id.to_owned());
-                }
-                Some(_) => (),
-            }
-        }
-        Ok(())
-    }
-
-    /// # Errors
-    /// Refuses non-owner writes, changed or closed tickets and store errors.
-    pub fn not_now(
-        &mut self,
-        id: &str,
-        hide: bool,
-        role: Option<Role>,
-    ) -> Result<(), RepositoryError> {
-        owner(&self.root, role)?;
-        let root = self.root.clone();
-        Self::with_store(&root, |dir| {
-            let mut repo = Self::load_snapshot(&root, None, Some(dir))?;
-            let hash = repo
-                .deferred
-                .hashes
-                .get(id)
-                .ok_or_else(|| invalid(&root, "Ticket removed"))?;
-            if repo.open_ticket(id).is_none()
-                || self.deferred.hashes.get(id) != Some(hash)
-                || self.get(id) != repo.get(id)
-                || self.is_hidden(id) != repo.is_hidden(id)
-            {
-                return Err(invalid(&root, "Ticket changed. Review it first."));
-            }
-            let path = dir.join("not-now").join(id);
-            if hide {
-                save(&path, hash)?;
-                repo.deferred.hidden.insert(id.to_owned());
-            } else {
-                remove(&path)?;
-                repo.deferred.hidden.remove(id);
-            }
-            *self = repo;
-            Ok(())
-        })
-    }
-
     pub(crate) fn has_missing_steering(&self) -> bool {
-        !self.unknown.is_empty() || !self.deferred.missing.is_empty()
+        !self.unknown.is_empty()
     }
 
     pub(crate) fn unknown_go(&self) -> &[String] {
@@ -229,16 +155,8 @@ impl Repository {
             if repo.has_missing_steering() && !Self::is_main_checkout(root)? {
                 return Err(invalid(
                     root,
-                    "Run docket check --clean-go --owner in the main checkout to clean Go marks and Not now entries for missing tickets.",
+                    "Run docket check --clean-go --owner in the main checkout to clean Go marks for missing tickets.",
                 ));
-            }
-            for id in repo
-                .deferred
-                .closed
-                .into_iter()
-                .chain(repo.deferred.missing)
-            {
-                remove(&dir.join("not-now").join(id))?;
             }
             for id in repo.stale.into_iter().chain(repo.unknown) {
                 remove(&dir.join("go").join(id))?;

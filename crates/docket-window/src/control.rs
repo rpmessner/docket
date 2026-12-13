@@ -7,6 +7,7 @@ use std::{io, time::Instant};
 #[derive(Default)]
 pub(super) struct Scroll {
     pub board: ScrollHandle,
+    pub backlog: ScrollHandle,
     pub questions: ScrollHandle,
     pub pulls: ScrollHandle,
     pub pull_card: ScrollHandle,
@@ -26,6 +27,7 @@ impl Scroll {
         }
         Self {
             board: copy(&self.board),
+            backlog: copy(&self.backlog),
             questions: copy(&self.questions),
             pulls: copy(&self.pulls),
             pull_card: copy(&self.pull_card),
@@ -48,6 +50,7 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         Event::ShowGraph => "Graph",
         Event::ShowQuestions => "Questions",
         Event::ShowTimeline => "Timeline",
+        Event::ShowBacklog => "Backlog",
         Event::ShowList => "List",
         Event::ShowPulls => "Pull requests",
         Event::ShowGo => "Go",
@@ -82,7 +85,10 @@ impl Shell {
         let graph = self.screen.graph();
         let (selection, zoom, pan) = self.graph.state();
         let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
+        let backlog = self.backlog_ids();
         WindowState {
+            backlog_by_repo: backlog.iter().map(|(r, v)| (r.clone(), v.len())).collect(),
+            backlog,
             pid: std::process::id(),
             history_length: self.history.len(),
             history_position: self.history.position,
@@ -269,6 +275,7 @@ impl Shell {
         if matches!(
             event,
             Event::Home
+                | Event::ShowBacklog
                 | Event::ShowGraph
                 | Event::ShowList
                 | Event::ShowTimeline
@@ -436,6 +443,17 @@ impl Shell {
                 }
                 return Err("not a list target".into());
             }
+            if self.screen.backlog() && event == Event::Pick {
+                if self.finder_visible()
+                    && self
+                        .repo()
+                        .and_then(|r| r.get(id))
+                        .is_some_and(|t| t.status == docket_core::Status::Deferred)
+                {
+                    return Ok(());
+                }
+                return Err("not a Backlog target".into());
+            }
             if self.screen.timeline() && event == Event::Pick {
                 if self.finder_visible() && self.timeline().is_some_and(|chart| chart.contains(id))
                 {
@@ -494,7 +512,11 @@ impl Shell {
             {
                 self.desk.layout.decisions()
             }
-            Action::Board | Action::Graph(_) | Action::List | Action::Timeline => false,
+            Action::Board
+            | Action::Graph(_)
+            | Action::List
+            | Action::Timeline
+            | Action::Backlog => false,
             Action::Select(_)
             | Action::Go(_)
             | Action::Ungo(_)
@@ -545,6 +567,7 @@ impl Shell {
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
             Action::Timeline => (Event::ShowTimeline, None),
+            Action::Backlog => (Event::ShowBacklog, None),
             Action::Pulls => (Event::ShowPulls, None),
             Action::Question(id) => {
                 return self.question_action(&id, crate::questions::Command::Focus);

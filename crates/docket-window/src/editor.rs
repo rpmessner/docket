@@ -9,6 +9,7 @@ use std::ops::Range;
 pub(super) struct Editor {
     pub(super) focus: FocusHandle,
     search: bool,
+    reason: bool,
     pub text: String,
     selection: Range<usize>,
     marked: Option<Range<usize>>,
@@ -30,6 +31,7 @@ impl Editor {
         Self {
             focus: cx.focus_handle(),
             search: false,
+            reason: false,
             text: String::new(),
             selection: 0..0,
             marked: None,
@@ -43,6 +45,12 @@ impl Editor {
             selection: text.len()..text.len(),
             text,
             ..Self::new(theme, cx)
+        }
+    }
+    pub(super) fn reason(theme: Theme, cx: &mut Context<Self>) -> Self {
+        Self {
+            reason: true,
+            ..Self::search(theme, String::new(), cx)
         }
     }
     fn bytes(&self, r: Range<usize>) -> Range<usize> {
@@ -65,7 +73,12 @@ impl Editor {
             .unwrap_or_else(|| self.selection.clone());
         let start = range.start;
         if self.text.get(range.clone()).is_some() {
-            self.text.replace_range(range, text);
+            if self.reason && text.contains(['\r', '\n']) {
+                self.text
+                    .replace_range(range, &text.replace(['\r', '\n'], " "));
+            } else {
+                self.text.replace_range(range, text);
+            }
             let end = start.saturating_add(text.len());
             self.selection = end..end;
             self.marked = None;

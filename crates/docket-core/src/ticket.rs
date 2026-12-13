@@ -12,6 +12,14 @@ impl Serialize for Status {
 
 impl Status {
     #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Deferred => "Backlog",
+            Self::Open | Self::InProgress | Self::Closed => self.as_str(),
+        }
+    }
+
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Open => "open",

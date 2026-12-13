@@ -25,7 +25,7 @@ get) if test -f "$TMPDIR/root"; then
   exit 0
 fi
 if test "$2" = t55; then echo '{"state":"live","labels":{"ticket":"test-1.1"}}'; exit 0; fi; echo '{"labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
-send) echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
+send) if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
 esac"#,
     );
     fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc");
@@ -133,10 +133,14 @@ fn triage() {
     );
     for (label, action, expected) in [
         ("Still wanted", "still-wanted", "owner: still wanted"),
-        ("Defer", "defer", "status: deferred"),
+        ("Backlog", "park", "status: deferred"),
         ("Close as stale", "close-stale", "close_reason: \"stale\""),
     ] {
         timeline_click(&mut s, "test-1.1", label);
+        if action == "park" {
+            assert_eq!(ticket(), original);
+            timeline_click(&mut s, "test-1.1", "Park");
+        }
         if action == "close-stale" {
             assert_eq!(ticket(), original);
             timeline_click(&mut s, "test-1.1", "Confirm close");
@@ -684,7 +688,9 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
     }
     reload(&mut s, None);
     s.hit("Go");
-    s.hit("not now test-1.2");
+    s.hit("park go test-1.2");
+    s.hit("Park");
+    reload(&mut s, None);
     assert_eq!(s.state().go_by_repo[&root], 2);
     s.hit("Mark all go");
     s.hit("Cancel");
@@ -711,34 +717,206 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
     s.hit("Confirm");
     assert_eq!(marked(), ["test-1.1", "test-1.3"]);
     reload(&mut s, None);
-    s.hit("Undo");
+    s.hit("Undo Go");
     assert_eq!(marked(), Vec::<String>::new());
     assert_eq!(s.state().go_by_repo[&root], 2);
 }
 
 #[test]
-fn go_tab_reappears_after_edit_and_wakes_once() {
-    if !isolated("go_tab_reappears_after_edit_and_wakes_once") {
+fn backlog_approval_refuses_an_unseen_edit() {
+    if !isolated("backlog_approval_refuses_an_unseen_edit") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::triage(
+        &root,
+        "test-1.1",
+        docket_core::Triage::Park,
+        docket_core::Role::Owner,
+    )
+    .unwrap();
+    reload(&mut s, None);
+    s.hit("Backlog tab");
+    fs::OpenOptions::new()
+        .append(true)
+        .open(root.join("tickets/test-1.1.md"))
+        .unwrap()
+        .write_all(b"Changed scope.\n")
+        .unwrap();
+    s.hit("backlog Mark go test-1.1");
+    let repo = docket_core::Repository::load(&root).unwrap();
+    assert_eq!(repo.backlog().len(), 1);
+    assert!(repo.get("test-1.1").unwrap().go.is_none());
+}
+
+#[test]
+fn backlog_history_never_parks_or_brings_back() {
+    use gpui::{
+        EntityInputHandler,
+        NavigationDirection::{Back, Forward},
+    };
+    if !isolated("backlog_history_never_parks_or_brings_back") {
+        return;
+    }
+    let mut s = Session::sized(1198., 800.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let ticket = root.join("tickets/test-1.1.md");
+    let refresh = |s: &mut Session| {
+        let mut model = Model::default();
+        model.add_repo(docket_core::Repository::load(&root).expect("alpha"));
+        install(s, model);
+    };
+    s.hit("waiting go alpha");
+    s.hit("park go test-1.1");
+    let editor = s.shell.update(&mut s.app, |shell, _| {
+        shell.backlog.editor.clone().expect("reason")
+    });
+    let type_reason = |s: &mut Session, text: &str| {
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| {
+                editor.update(cx, |input, cx| {
+                    assert!(input.focus.is_focused(w));
+                    input.replace_text_in_range(None, text, w, cx);
+                });
+            })
+            .expect("type reason");
+        s.draw();
+    };
+    type_reason(&mut s, "Wat");
+    s.list_key("alt-left");
+    assert_eq!(s.state().screen, "Go");
+    type_reason(&mut s, "i");
+    s.list_key("enter");
+    refresh(&mut s);
+    assert_eq!(
+        docket_core::Repository::load(&root)
+            .expect("repo")
+            .backlog()
+            .first()
+            .expect("parked")
+            .reason,
+        Some("Wait")
+    );
+    let parked = fs::read(&ticket).expect("parked");
+    let sent = messages();
+    s.side(Back);
+    assert_eq!(s.state().history_position, 0);
+    assert_eq!(fs::read(&ticket).expect("still parked"), parked);
+    s.side(Forward);
+    s.hit("Backlog tab");
+    s.hit("read backlog test-1.1");
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+    s.side(Back);
+    assert_eq!(s.state().tickets, "Backlog");
+    assert_eq!(s.state().ticket_selection, None);
+    s.side(Forward);
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+    s.hit("Close");
+    assert_eq!(fs::read(&ticket).expect("unchanged"), parked);
+    assert_eq!(messages(), sent);
+    s.hit("Bring back");
+    refresh(&mut s);
+    let active = fs::read(&ticket).expect("active");
+    assert_ne!(active, parked);
+    let sent = messages();
+    s.side(Back);
+    assert_eq!(s.state().tickets, "Backlog");
+    assert_eq!(s.state().ticket_selection, None);
+    s.side(Forward);
+    assert_eq!(s.state().ticket_selection, None);
+    assert_eq!(fs::read(&ticket).expect("still active"), active);
+    assert_eq!(messages(), sent);
+}
+
+#[test]
+fn backlog_round_trip() {
+    use gpui::EntityInputHandler;
+    if !isolated("backlog_round_trip") {
+        return;
+    }
+    for width in [658., 1198., 1800.] {
+        let mut s = Session::sized(width, 800.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        let beta = s.dir.path().join("beta");
+        let refresh = |s: &mut Session| {
+            let mut model = Model::default();
+            for repo in [&root, &beta] {
+                model.add_repo(docket_core::Repository::load(repo).unwrap());
+            }
+            install(s, model);
+        };
+        s.hit("waiting go alpha");
+        s.hit("park go test-1.1");
+        s.list_key("escape");
+        assert_eq!(s.state().go_by_repo[&root], 1);
+        s.hit("park go test-1.1");
+        let editor = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.backlog.editor.clone().unwrap());
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| {
+                editor.update(cx, |input, cx| {
+                    assert!(input.focus.is_focused(w));
+                    input.replace_text_in_range(None, "Wait for\nfeedback", w, cx);
+                });
+            })
+            .unwrap();
+        s.draw();
+        s.list_key("enter");
+        refresh(&mut s);
+        let state = s.state();
+        assert_eq!(state.go_by_repo[&root], 0);
+        assert_eq!(state.backlog[&root], ["test-1.1"]);
+        assert_eq!(state.backlog_by_repo[&beta], 0);
+        let read = || docket_core::Repository::load(&root).unwrap();
+        assert_eq!(
+            read().backlog().first().unwrap().reason,
+            Some("Wait for feedback")
+        );
+        assert_eq!(read().ready(None, None).len(), 0);
+        assert!(docket_core::graph::dashboard(&read(), None).rows.is_empty());
+        if width < 800. {
+            s.hit("Tickets");
+        }
+        s.hit("Backlog tab");
+        s.hit("read backlog test-1.1");
+        assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+        s.hit("Close");
+        assert_eq!(s.state().tickets, "Backlog");
+        s.hit("backlog Mark go test-1.1");
+        refresh(&mut s);
+        assert_eq!(read().ready_go(None, None).len(), 1);
+        s.hit("backlog Undo test-1.1");
+        refresh(&mut s);
+        assert!(read().get("test-1.1").unwrap().go.is_none());
+        s.hit("Bring back");
+        refresh(&mut s);
+        assert_eq!(s.state().go_by_repo[&root], 1);
+        s.hit("backlog Undo test-1.1");
+        refresh(&mut s);
+        s.hit("Close as stale");
+        s.hit("Confirm close");
+        refresh(&mut s);
+        assert_eq!(
+            read().get("test-1.1").unwrap().close_reason.as_deref(),
+            Some("stale")
+        );
+    }
+}
+
+#[test]
+fn go_tab_wakes_once() {
+    if !isolated("go_tab_wakes_once") {
         return;
     }
     let mut s = Session::open();
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
-    let file = root.join("tickets/test-1.1.md");
-    let original = fs::read(&file).unwrap();
     reload(&mut s, Some("t99"));
     s.hit("Go");
-    s.hit("Not now");
-    reload(&mut s, Some("t99"));
-    assert_eq!(s.state().go_by_repo[&root], 0);
-    assert_eq!(fs::read(&file).unwrap(), original);
-    fs::OpenOptions::new()
-        .append(true)
-        .open(file)
-        .unwrap()
-        .write_all(b"\n")
-        .unwrap();
-    reload(&mut s, Some("t99"));
     assert_eq!(s.state().go_by_repo[&root], 1);
     s.hit("Mark go");
     reload(&mut s, Some("t99"));
@@ -785,6 +963,208 @@ fn stale_claim_go() {
         messages(),
         "send --json --if working t99 [docket] ready: test-1.1\n"
     );
+}
+
+fn busy_queue() -> Session {
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    fs::File::create_new(env::temp_dir().join("busy")).expect("busy");
+    reload(&mut s, Some("t99"));
+    s.hit("test-1.1");
+    s.hit("Mark go");
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages(), "refused\n");
+    assert!(s.state().coordinator_warnings.is_empty());
+    s
+}
+
+fn reload_both(s: &mut Session) {
+    let mut model = Model::default();
+    model.routing.coordinator = Some("t99".into());
+    for name in ["alpha", "beta"] {
+        let root = s.dir.path().join(name);
+        model.add_repo(docket_core::Repository::load(&root).expect("repo"));
+        model.routing.repos.push(root);
+    }
+    install(s, model);
+}
+
+#[test]
+fn go_tab_retries_single_and_batch_while_another_checkout_is_open() {
+    if !isolated("go_tab_retries_single_and_batch_while_another_checkout_is_open") {
+        return;
+    }
+    for batch in [false, true] {
+        let mut s = Session::sized(1198., 689.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        if batch {
+            let child = fs::read_to_string(root.join("tickets/test-1.1.md")).expect("child");
+            fs::File::create_new(root.join("tickets/test-1.2.md"))
+                .expect("second child")
+                .write_all(child.replace("test-1.1", "test-1.2").as_bytes())
+                .expect("write child");
+        }
+        let busy = env::temp_dir().join("busy");
+        fs::File::create_new(&busy).expect("busy");
+        reload_both(&mut s);
+        s.hit("Go");
+        if batch {
+            s.hit("Mark all go");
+            s.hit("Confirm");
+        } else {
+            s.hit("Mark go");
+        }
+        s.hit("beta");
+        reload_both(&mut s);
+        assert_eq!(messages(), "refused\n");
+        assert!(s.state().coordinator_warnings.is_empty());
+        fs::remove_file(busy).expect("free");
+        s.wait(1100);
+        assert_eq!(s.state().repo.as_deref(), Some("beta"));
+        let ids = if batch {
+            "test-1.1 test-1.2"
+        } else {
+            "test-1.1"
+        };
+        let expected = format!("refused\nsend --json --if working t99 [docket] ready: {ids}\n");
+        assert_eq!(messages(), expected);
+        s.hit("alpha");
+        reload_both(&mut s);
+        s.wait(8000);
+        assert_eq!(messages(), expected);
+        assert!(s.state().coordinator_warnings.is_empty());
+        fs::remove_file(env::temp_dir().join("messages")).expect("clear log");
+    }
+}
+
+#[test]
+fn busy_then_free() {
+    if !isolated("busy_then_free") {
+        return;
+    }
+    let mut s = busy_queue();
+    s.wait(900);
+    assert_eq!(messages(), "refused\n");
+    fs::remove_file(env::temp_dir().join("busy")).expect("free");
+    s.wait(200);
+    reload(&mut s, Some("t99"));
+    s.wait(8000);
+    assert_eq!(
+        messages(),
+        "refused\nsend --json --if working t99 [docket] ready: test-1.1\n"
+    );
+    assert!(s.state().coordinator_warnings.is_empty());
+}
+
+#[test]
+fn replaced_during_retry() {
+    if !isolated("replaced_during_retry") {
+        return;
+    }
+    let mut s = busy_queue();
+    fs::remove_file(env::temp_dir().join("busy")).expect("free");
+    coordinator_at(&s.dir.path().join("alpha"));
+    s.wait(1100);
+    reload_override(&mut s);
+    assert_eq!(
+        messages(),
+        "refused\nsend --json t42 [docket] ready: test-1.1\n"
+    );
+}
+
+#[test]
+fn building_during_retry() {
+    if !isolated("building_during_retry") {
+        return;
+    }
+    let mut s = busy_queue();
+    fs::File::create_new(env::temp_dir().join("build")).expect("build");
+    s.wait(1100);
+    assert_eq!(messages(), "refused\n");
+    assert!(s.state().coordinator_warnings.is_empty());
+}
+
+#[test]
+fn withdrawn_during_retry() {
+    if !isolated("withdrawn_during_retry") {
+        return;
+    }
+    let mut s = busy_queue();
+    docket_core::Repository::load(&s.dir.path().join("alpha"))
+        .expect("repo")
+        .edit_go("test-1.1", false, Some(docket_core::Role::Owner))
+        .expect("withdraw");
+    reload(&mut s, Some("t99"));
+    s.wait(1100);
+    assert_eq!(messages(), "refused\n");
+    assert!(s.state().coordinator_warnings.is_empty());
+}
+
+#[test]
+fn ambiguous_until_claimed() {
+    if !isolated("ambiguous_until_claimed") {
+        return;
+    }
+    let mut s = busy_queue();
+    fs::remove_file(env::temp_dir().join("busy")).expect("free");
+    fs::File::create_new(env::temp_dir().join("fail")).expect("ambiguous");
+    reload_both(&mut s);
+    s.hit("beta");
+    s.wait(1100);
+    reload_both(&mut s);
+    s.wait(8000);
+    s.draw();
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    s.bounds("warning alpha");
+    assert_eq!(s.state().coordinator_warnings.len(), 1);
+    assert!(
+        s.state()
+            .coordinator_warnings
+            .values()
+            .any(|warning| warning.contains("may not have reached") && warning.contains("draft"))
+    );
+    docket_core::Repository::write(&s.dir.path().join("alpha"), |repo| {
+        let mut ticket = repo.get("test-1.1").expect("ticket").clone();
+        ticket.status = docket_core::Status::InProgress;
+        Ok(ticket)
+    })
+    .expect("claim");
+    reload_both(&mut s);
+    assert!(s.state().coordinator_warnings.is_empty());
+    s.hit("alpha");
+    assert!(s.state().coordinator_warnings.is_empty());
+    assert_eq!(messages().lines().count(), 2);
+}
+
+#[test]
+fn exhausted_then_success() {
+    if !isolated("exhausted_then_success") {
+        return;
+    }
+    let mut s = busy_queue();
+    for delay in [1000, 2000, 4000] {
+        assert!(s.state().coordinator_warnings.is_empty());
+        s.wait(delay);
+    }
+    assert_eq!(messages(), "refused\n".repeat(4));
+    assert_eq!(s.state().coordinator_warnings.len(), 1);
+    fs::remove_file(env::temp_dir().join("busy")).expect("free");
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").expect("child").clone();
+        ticket.id = "test-1.2".into();
+        Ok(ticket)
+    })
+    .expect("new child");
+    docket_core::Repository::load(&root)
+        .expect("repo")
+        .edit_go("test-1.2", true, Some(docket_core::Role::Owner))
+        .expect("approve child");
+    reload(&mut s, Some("t99"));
+    assert!(s.state().coordinator_warnings.is_empty());
+    assert_eq!(messages().lines().count(), 5);
+    assert!(messages().ends_with("ready: test-1.2\n"));
 }
 
 #[test]

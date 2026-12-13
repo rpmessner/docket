@@ -74,7 +74,7 @@ fn last_note(body: &str) -> Option<&str> {
     notes(body).last().map(|(date, _)| date)
 }
 
-fn notes(body: &str) -> impl Iterator<Item = (&str, &str)> {
+pub(crate) fn notes(body: &str) -> impl Iterator<Item = (&str, &str)> {
     body.lines()
         .skip_while(|line| line.trim_end() != "## Notes")
         .skip(1)

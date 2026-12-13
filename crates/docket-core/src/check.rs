@@ -180,15 +180,10 @@ fn warn_missing_steering(
     warnings: &mut Vec<String>,
 ) -> Result<(), RepositoryError> {
     if repo.has_missing_steering() && Repository::is_main_checkout(&repo.root)? {
-        for (kind, ids) in [
-            ("go mark", repo.unknown_go()),
-            ("Not now entry", repo.deferred.missing.as_slice()),
-        ] {
-            for id in ids {
-                warnings.push(format!(
-                    "{kind} for missing ticket {id}; owner can run docket check --clean-go --owner"
-                ));
-            }
+        for id in repo.unknown_go() {
+            warnings.push(format!(
+                "go mark for missing ticket {id}; owner can run docket check --clean-go --owner"
+            ));
         }
     }
     Ok(())
@@ -201,11 +196,6 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
         Ok(repo) => {
             if let Err(e) = warn_missing_steering(&repo, &mut warnings) {
                 errors.push(ticket_error(root, e));
-            }
-            for id in &repo.deferred.closed {
-                warnings.push(format!(
-                    "Not now on closed ticket {id}; owner can run docket check --clean-go --owner"
-                ));
             }
             for id in repo.stale_go() {
                 warnings.push(format!("stale go mark on closed ticket {id}; owner can run docket check --clean-go --owner"));

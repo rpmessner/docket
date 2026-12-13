@@ -20,6 +20,7 @@ pub enum Action {
     Graph(Option<String>),
     Questions,
     Timeline,
+    Backlog,
     Pulls,
     Question(String),
     Evidence(String, usize),
@@ -121,6 +122,10 @@ pub struct WindowState {
     pub pulls_by_repo: std::collections::BTreeMap<PathBuf, usize>,
     #[serde(default)]
     pub go_by_repo: std::collections::BTreeMap<PathBuf, usize>,
+    #[serde(default)]
+    pub backlog_by_repo: std::collections::BTreeMap<PathBuf, usize>,
+    #[serde(default)]
+    pub backlog: std::collections::BTreeMap<PathBuf, Vec<String>>,
     #[serde(default)]
     pub pulls: std::collections::BTreeMap<PathBuf, Vec<u64>>,
     pub epic: Option<String>,

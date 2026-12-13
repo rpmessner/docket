@@ -253,6 +253,7 @@ impl Viewport {
             | Nav::ShowList
             | Nav::Switch
             | Nav::ShowGo
+            | Nav::ShowBacklog
             | Nav::Pick
             | Nav::OpenDocument
             | Nav::Back
@@ -306,6 +307,7 @@ impl Viewport {
             | Nav::ShowList
             | Nav::Switch
             | Nav::ShowGo
+            | Nav::ShowBacklog
             | Nav::Go
             | Nav::Ungo
             | Nav::OpenDocument
