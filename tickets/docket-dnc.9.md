@@ -2,7 +2,7 @@
 id: docket-dnc.9
 title: "Window: drawer for tickets and documents"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.7"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #32: drawer with rendered Markdown, documents and Back; coordinator opened a ticket and a brief on the real window"
 ---
 
 ## What to build

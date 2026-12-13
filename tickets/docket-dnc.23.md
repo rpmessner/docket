@@ -2,7 +2,7 @@
 id: docket-dnc.23
 title: "Core tests: kill the surviving mutants"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-dnc
 blocked_by: []
