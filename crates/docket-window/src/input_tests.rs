@@ -363,12 +363,14 @@ fn answers_are_published_before_delivery_and_never_logged() {
         ));
         assert!(matches!(send(s, reply()), Reply::State(_)));
         let qid = id.clone();
-        s.deliver_using(cx, move |asker, text| {
+        s.deliver_using(cx, move |asker, question, status, text| {
+            assert_eq!(question, qid);
+            assert_eq!(status, Status::Answered);
             assert_eq!(asker.address, "stub");
             assert!(text.contains(secret));
             let q = store.show(&qid).expect("saved before send");
             tx.send((q.header.status, q.history.len())).expect("result");
-            false
+            Err("hc timed out".into())
         });
     });
     session.app.run_until_parked();
@@ -378,7 +380,34 @@ fn answers_are_published_before_delivery_and_never_logged() {
     );
     let records = session.records();
     assert!(!format!("{records:?}").contains(secret));
+    assert!(records.iter().any(|r| matches!(&r.detail, Detail::NoticeFailed { question, reason } if question == &id && reason == "hc timed out")));
     assert!(records.iter().any(|r|matches!(&r.detail,Detail::Navigation(t) if t.event=="Write" && t.target.as_ref()==Some(&id))));
+}
+#[test]
+fn pending_reopen_notice_does_not_block_a_new_answer() {
+    use docket_core::question::{Asker, State as Status};
+    use docket_wire::{Action, Reply, Response};
+    let mut session = Session::open();
+    let (store, id) = session.ask(Some(Asker {
+        address: "stub".into(),
+        name: None,
+    }));
+    session.shell.update(&mut session.app, |s, cx| {
+        s.request(Request::Send(Action::Question(id.clone())));
+        for response in [
+            Response::Write("first".into()),
+            Response::Reopen,
+            Response::Write("second".into()),
+        ] {
+            let request = Request::Send(Action::Answer(id.clone(), response));
+            assert!(matches!(s.request(request).0, Reply::State(_)));
+            s.deliver_using(cx, |_, _, _, _| Ok(()));
+        }
+    });
+    session.app.run_until_parked();
+    let question = store.show(&id).expect("published");
+    assert_eq!(question.header.status, Status::Answered);
+    assert_eq!(question.history.len(), 3);
 }
 #[test]
 fn drawer_document_and_back_from_both_screens() {

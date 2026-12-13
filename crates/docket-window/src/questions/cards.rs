@@ -327,16 +327,16 @@ impl Shell {
             .name
             .as_deref()
             .unwrap_or(&notice.asker.address);
-        let message = match notice.result {
-            Some(true) => format!("{verb} · sent to {target}"),
+        let message = match &notice.result {
+            Some(Ok(())) => format!("{verb} · sent to {target}"),
             None => format!("{verb} · sending to {target}…"),
-            Some(false) => format!(
-                "{verb} · not delivered to {target}. Saved on disk. Choose Resend to try again."
+            Some(Err(reason)) => format!(
+                "{verb} · notice not delivered to {target}: {reason}. Saved on disk. Choose Resend to try again."
             ),
         };
         Some(
             div()
-                .text_color(rgb(if notice.result == Some(false) {
+                .text_color(rgb(if matches!(notice.result, Some(Err(_))) {
                     t.colors[0]
                 } else {
                     t.colors[1]
@@ -403,7 +403,7 @@ impl Shell {
             .inbox
             .notices
             .get(id)
-            .is_some_and(|n| n.revision == q.history.len() && n.result == Some(false))
+            .is_some_and(|n| n.revision == q.history.len() && matches!(n.result, Some(Err(_))))
         {
             actions = actions.child(button("retry", "Resend", false, Response::Resend));
         }

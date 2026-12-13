@@ -105,6 +105,10 @@ pub struct Record {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Detail {
     Navigation(Transition),
+    NoticeFailed {
+        question: String,
+        reason: String,
+    },
     Gesture(Transition),
     Click {
         hit: Option<String>,

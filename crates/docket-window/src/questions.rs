@@ -12,7 +12,8 @@ struct Notice {
     asker: Asker,
     message: String,
     revision: usize,
-    result: Option<bool>,
+    status: Status,
+    result: Option<Result<(), String>>,
 }
 #[derive(Default)]
 pub(super) struct Inbox {
@@ -192,14 +193,6 @@ impl Shell {
         }
         let q = self.question(id).ok_or("question removed")?;
         let revision = q.history.len();
-        if self
-            .inbox
-            .notices
-            .get(id)
-            .is_some_and(|notice| notice.revision == revision && notice.result.is_none())
-        {
-            return Err("Still notifying the asker. Try again after delivery finishes.".into());
-        }
         let action = match r {
             Response::Mark(index) => {
                 if !waiting(q)
@@ -228,7 +221,7 @@ impl Shell {
                     .inbox
                     .notices
                     .get_mut(id)
-                    .filter(|n| n.revision == revision && n.result == Some(false))
+                    .filter(|n| n.revision == revision && matches!(n.result, Some(Err(_))))
                     .ok_or("no failed notification to resend")?;
                 notice.result = None;
                 self.inbox.pending = Some(id.to_owned());
@@ -260,6 +253,7 @@ impl Shell {
                     asker,
                     message,
                     revision: change.question.history.len(),
+                    status: change.question.header.status,
                     result: None,
                 },
             );
@@ -286,7 +280,7 @@ impl Shell {
     pub(super) fn deliver_using(
         &mut self,
         cx: &mut Context<Self>,
-        send: impl FnOnce(&Asker, &str) -> bool + Send + 'static,
+        send: impl FnOnce(&Asker, &str, Status, &str) -> Result<(), String> + Send + 'static,
     ) {
         self.schedule_feedback(cx);
         let Some(id) = self.inbox.pending.take() else {
@@ -296,11 +290,28 @@ impl Shell {
             return;
         };
         let revision = job.revision;
+        let repo = self.repo().map(|r| crate::model::name(&r.root));
         cx.spawn(async move |this, cx| {
-            let delivered = cx
-                .background_spawn(async move { send(&job.asker, &job.message) })
+            let (id, delivered) = cx
+                .background_spawn(async move {
+                    let result = send(&job.asker, &id, job.status, &job.message);
+                    (id, result)
+                })
                 .await;
             drop(this.update(cx, |shell, cx| {
+                if let Err(reason) = &delivered
+                    && let Some(log) = &shell.journal
+                {
+                    log.record(
+                        "window",
+                        repo,
+                        None,
+                        docket_wire::Detail::NoticeFailed {
+                            question: id.clone(),
+                            reason: reason.clone(),
+                        },
+                    );
+                }
                 if let Some(notice) = shell
                     .inbox
                     .notices
