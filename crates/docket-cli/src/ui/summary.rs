@@ -1,7 +1,7 @@
 //! A hit and a transition describe the same action. Use the transition for
 //! successful hits and the pointer record only for misses, regardless of order.
 use crate::CliError;
-use docket_wire::{Detail, Record, Transition};
+use docket_wire::{BatchScope, Detail, Record, Transition};
 use std::io::{self, BufRead, Write};
 
 fn navigation(t: &Transition, epic: Option<&str>, repo: &str) -> Option<String> {
@@ -27,9 +27,32 @@ fn navigation(t: &Transition, epic: Option<&str>, repo: &str) -> Option<String> 
     })
 }
 
+fn batch_result(mut action: String, reason: Option<&str>) -> String {
+    if let Some(reason) = reason {
+        action.push_str("; ");
+        action.push_str(reason);
+    }
+    action
+}
+
 fn action(record: &Record, repo: &str) -> Option<String> {
     Some(match &record.detail {
         Detail::Navigation(t) => return navigation(t, record.epic.as_deref(), repo),
+        Detail::BatchGo {
+            scope,
+            count,
+            reason,
+            ..
+        } => {
+            let target = match scope {
+                BatchScope::Epic => record.epic.as_deref().unwrap_or("this epic"),
+                BatchScope::All => "all epics",
+            };
+            batch_result(format!("Go ({target}): marked {count}"), reason.as_deref())
+        }
+        Detail::BatchUndo { count, reason, .. } => {
+            batch_result(format!("Undo Go: cleared {count}"), reason.as_deref())
+        }
         Detail::Approved { number } => format!("approved #{number}"),
         Detail::WakeFailed { ids, reason } => {
             format!("could not wake coordinator for {ids}: {reason}")
