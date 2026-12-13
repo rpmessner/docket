@@ -29,9 +29,11 @@ impl Repository {
                 .find(|id| self.get(id).is_none())
                 .ok_or_else(|| Error::other("child ids exhausted"));
         }
-        let prefix = self
-            .prefix()
-            .ok_or_else(|| Error::other("cannot infer a unique ticket prefix"))?;
+        let prefix = self.prefix().ok_or_else(|| {
+            Error::other(
+                "cannot infer a unique ticket prefix; set it in docket.toml, e.g. prefix = \"app\"",
+            )
+        })?;
         let occupied = self
             .tickets
             .keys()

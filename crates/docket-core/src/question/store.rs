@@ -28,7 +28,7 @@ impl Questions {
         if !root.join("docket.toml").is_file() {
             return Err(invalid(
                 &root,
-                "questions require docket.toml in the main checkout",
+                "questions require docket.toml in the main checkout with the ticket prefix, e.g. prefix = \"app\"",
             ));
         }
         let prefix = Repository::load(&root)?
