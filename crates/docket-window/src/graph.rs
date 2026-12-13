@@ -1,0 +1,495 @@
+//! The core owns the route. This view converts slots to pixels and handles gestures.
+mod diagram;
+mod paint;
+#[cfg(test)]
+mod tests;
+
+use crate::{Shell, theme::Theme};
+use diagram::{Diagram, HEIGHT, WIDTH};
+use docket_core::{
+    Repository,
+    graph::{self, State as Status},
+};
+use gpui::{
+    Bounds, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollEvent, canvas, div, point, prelude::*, px, rgb,
+};
+use std::collections::BTreeSet;
+
+type Pos = Point<i64>;
+fn difference(a: Pos, b: Pos) -> Pos {
+    point(a.x.saturating_sub(b.x), a.y.saturating_sub(b.y))
+}
+fn sum(a: Pos, b: Pos) -> Pos {
+    point(a.x.saturating_add(b.x), a.y.saturating_add(b.y))
+}
+fn pixels(v: i64) -> Pixels {
+    Pixels::from(f64::from(i32::try_from(v).unwrap_or(if v < 0 {
+        i32::MIN
+    } else {
+        i32::MAX
+    })))
+}
+fn position(p: Point<Pixels>) -> Pos {
+    p.map(|v| i64::from(u32::from(v)))
+}
+
+// Translation stays in hundredths of a pixel until rasterization.
+#[derive(Clone, Copy)]
+struct Camera {
+    offset: Pos,
+    percent: i64,
+}
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            offset: Pos::default(),
+            percent: 100,
+        }
+    }
+}
+impl Camera {
+    fn fit(frame: Pos, extent: Pos) -> Self {
+        let ratio =
+            |space: i64, length: i64| space.saturating_mul(100).checked_div(length).unwrap_or(100);
+        let percent = ratio(frame.x, extent.x)
+            .min(ratio(frame.y, extent.y))
+            .clamp(25, 100);
+        let slack = difference(
+            frame.map(|v| v.saturating_mul(100)),
+            extent.map(|v| v.saturating_mul(percent)),
+        );
+        Self {
+            offset: slack.map(|v| v.max(0).div_euclid(2)),
+            percent,
+        }
+    }
+    fn project(self, p: Pos) -> Pos {
+        sum(p.map(|v| v.saturating_mul(self.percent)), self.offset)
+            .map(|v| v.saturating_add(50).div_euclid(100))
+    }
+    fn length(self, n: i64) -> i64 {
+        n.saturating_mul(self.percent)
+            .saturating_add(50)
+            .div_euclid(100)
+            .max(1)
+    }
+    fn pan(&mut self, from: Pos, to: Pos) {
+        self.offset = sum(
+            self.offset,
+            difference(to, from).map(|v| v.saturating_mul(100)),
+        );
+    }
+    fn zoom(&mut self, anchor: Pos, inward: bool) {
+        let old = self.percent;
+        self.percent = if inward {
+            old.saturating_add(10).min(300)
+        } else {
+            old.saturating_sub(10).max(25)
+        };
+        let center = anchor.map(|v| v.saturating_mul(100));
+        let relative = difference(center, self.offset).map(|v| {
+            v.saturating_mul(self.percent)
+                .checked_div(old)
+                .unwrap_or_default()
+        });
+        self.offset = difference(center, relative);
+    }
+}
+
+docket_fsm::machine! {
+    states { Idle, Pressed, Panning }
+    events { Press, Drag, Release, Cancel }
+    effects { Remember, Pan, Pick }
+    refusals { NoPress }
+    transitions {
+        Idle | Pressed | Panning + Press => Pressed / [Remember];
+        Pressed | Panning + Drag => Panning / [Pan, Remember];
+        Pressed + Release => Idle / [Pick];
+        Panning + Release => Idle;
+        Idle | Pressed | Panning + Cancel => Idle;
+    }
+    refuse { Idle + Drag => NoPress; Idle + Release => NoPress; }
+}
+
+pub(super) struct Viewport {
+    diagrams: Option<std::io::Result<Vec<Diagram>>>,
+    current: usize,
+    origin: Pos,
+    frame: Pos,
+    manual: Option<Camera>,
+    gesture: State,
+    last: Pos,
+    selected: Option<String>,
+}
+impl Default for Viewport {
+    fn default() -> Self {
+        Self {
+            diagrams: None,
+            current: 0,
+            origin: Pos::default(),
+            frame: Pos::default(),
+            manual: None,
+            gesture: State::Idle,
+            last: Pos::default(),
+            selected: None,
+        }
+    }
+}
+impl Viewport {
+    pub(super) fn invalidate(&mut self) {
+        self.diagrams = None;
+    }
+    // Never re-read documents or run layout on mouse movement. The shell
+    // invalidates the projection on repo, file and live-status changes.
+    pub(super) fn prepare(
+        &mut self,
+        repo: &Repository,
+        live: Option<&BTreeSet<String>>,
+        requested: &mut Option<String>,
+    ) {
+        if self.diagrams.is_some() {
+            return;
+        }
+        self.diagrams = Some(graph::build(repo, None, live).map(|mut graph| {
+            graph
+                .epics
+                .sort_by_key(|e| e.nodes.iter().all(|n| matches!(n.state, Status::Closed)));
+            let prior = graph
+                .epics
+                .iter()
+                .position(|e| Some(e.id) == requested.as_deref());
+            if prior.is_none() {
+                self.reset();
+            }
+            self.current = prior.unwrap_or_default();
+            *requested = graph.epics.get(self.current).map(|e| e.id.to_owned());
+            graph.epics.iter().map(Diagram::new).collect()
+        }));
+    }
+    fn diagrams(&self) -> &[Diagram] {
+        match &self.diagrams {
+            Some(Ok(diagrams)) => diagrams,
+            None | Some(Err(_)) => &[],
+        }
+    }
+    fn diagram(&self) -> Option<&Diagram> {
+        self.diagrams().get(self.current)
+    }
+    fn camera(&self) -> Camera {
+        self.manual.unwrap_or_else(|| {
+            self.diagram()
+                .map_or_else(Camera::default, |d| Camera::fit(self.frame, d.extent))
+        })
+    }
+    fn reset(&mut self) {
+        self.manual = None;
+        self.selected = None;
+        self.pointer(Event::Cancel, Point::default());
+    }
+    fn pointer(&mut self, event: Event, p: Point<Pixels>) {
+        let at = difference(position(p), self.origin);
+        let delta = difference(at, self.last);
+        if event == Event::Drag
+            && self.gesture == State::Pressed
+            && delta.x.abs().max(delta.y.abs()) < 3
+        {
+            return;
+        }
+        let Ok(next) = step(self.gesture, event) else {
+            return;
+        };
+        self.gesture = next.to;
+        let mut camera = self.camera();
+        for effect in next.effects {
+            match effect {
+                Effect::Remember => self.last = at,
+                Effect::Pan => {
+                    camera.pan(self.last, at);
+                    self.manual = Some(camera);
+                }
+                Effect::Pick => {
+                    let hit = self.diagram().and_then(|d| {
+                        d.cards.iter().find(|card| {
+                            let (min, max) = camera.card_bounds(card.origin);
+                            (min.x..max.x).contains(&at.x) && (min.y..max.y).contains(&at.y)
+                        })
+                    });
+                    self.selected = hit
+                        .filter(|c| Some(&c.id) != self.selected.as_ref())
+                        .map(|c| c.id.clone());
+                }
+            }
+        }
+    }
+    pub(super) fn render(&self, t: Theme, cx: &Context<Shell>) -> Div {
+        if let Some(Err(error)) = &self.diagrams {
+            return div().p_4().child(format!(
+                "Could not draw the graph: {error}. Check the tickets and reopen Graph."
+            ));
+        }
+        let Some(diagram) = self.diagram() else {
+            return div()
+                .p_4()
+                .child("This repo has no epics. Tickets without a parent are on the Board.");
+        };
+        let count = self.diagrams().len();
+        let mut bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_2();
+        if count > 1 {
+            let last = count.saturating_sub(1);
+            let next = if self.current == last {
+                0
+            } else {
+                self.current.saturating_add(1)
+            };
+            for (label, index) in [
+                ("←", self.current.checked_sub(1).unwrap_or(last)),
+                ("→", next),
+            ] {
+                bar = bar.child(t.button(label, label.into(), false).on_click(cx.listener(
+                    move |s, _, _, cx| {
+                        s.graph.current = index;
+                        s.selected = s.graph.diagram().map(|d| d.id.clone());
+                        s.graph.reset();
+                        cx.notify();
+                    },
+                )));
+            }
+            bar = bar.child(
+                div()
+                    .text_color(rgb(t.muted))
+                    .child(format!("Epic {}/{count}", self.current.saturating_add(1))),
+            );
+        }
+        bar = bar
+            .child(
+                div().flex_1().min_w_0().truncate().child(
+                    diagram
+                        .cards
+                        .iter()
+                        .find(|c| Some(&c.id) == self.selected.as_ref())
+                        .map_or_else(
+                            || diagram.title.clone(),
+                            |c| format!("{} · {}", c.id, c.title),
+                        ),
+                ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(format!("{}%", self.camera().percent)),
+            )
+            .child(
+                t.button("reset-graph", "Reset view".into(), false)
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.graph.reset();
+                        cx.notify();
+                    })),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(bar)
+            .child(self.surface(t, diagram, cx))
+            .child(legend(t))
+    }
+    fn surface(&self, t: Theme, diagram: &Diagram, cx: &Context<Shell>) -> Div {
+        let camera = self.camera();
+        let selected = self
+            .selected
+            .as_ref()
+            .filter(|id| diagram.cards.iter().any(|c| &c.id == *id));
+        let measured = cx.processor(|s, bounds: Bounds<Pixels>, _, cx| {
+            s.graph.origin = position(bounds.origin);
+            let frame = position(point(bounds.size.width, bounds.size.height));
+            if frame != s.graph.frame {
+                s.graph.frame = frame;
+                let entity = cx.entity_id();
+                cx.defer(move |app| app.notify(entity));
+            }
+        });
+        let shell = cx.entity();
+        let focus = selected.cloned();
+        let edges = canvas(measured, move |bounds, (), window, app| {
+            if let Some(d) = shell.read(app).graph.diagram() {
+                d.paint(camera, focus.as_deref(), t, bounds.origin, window);
+            }
+        })
+        .absolute()
+        .size_full();
+        let mut area = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .cursor(gpui::CursorStyle::OpenHand)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseDownEvent, _, _| {
+                    s.graph.pointer(Event::Press, e.position);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseUpEvent, _, cx| {
+                    s.graph.pointer(Event::Release, e.position);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseUpEvent, _, _| s.graph.pointer(Event::Cancel, e.position)),
+            )
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                if e.dragging() && s.graph.gesture != State::Idle {
+                    s.graph.pointer(Event::Drag, e.position);
+                    cx.notify();
+                }
+            }))
+            .on_scroll(cx.listener(|s, e: &ScrollEvent, _, cx| {
+                let dy = e.delta.pixel_delta(px(20.)).y;
+                if dy != px(0.) {
+                    let mut camera = s.graph.camera();
+                    camera.zoom(
+                        difference(position(e.position), s.graph.origin),
+                        dy > px(0.),
+                    );
+                    s.graph.manual = Some(camera);
+                    cx.notify();
+                }
+            }))
+            .child(edges);
+        for card in &diagram.cards {
+            let faded = selected.is_some_and(|id| {
+                id != &card.id
+                    && !diagram
+                        .lines
+                        .iter()
+                        .any(|l| l.touches(id) && l.touches(&card.id))
+            });
+            area = area.child(camera.card(t, card, selected == Some(&card.id), faded));
+        }
+        area
+    }
+}
+fn legend(t: Theme) -> Div {
+    let [building, ready, blocked] = t.colors;
+    let mut row = div()
+        .flex()
+        .flex_wrap()
+        .gap_4()
+        .px_4()
+        .py_2()
+        .text_xs()
+        .text_color(rgb(t.muted));
+    for (label, color, line) in [
+        ("Done", t.closed, false),
+        ("Building", building, false),
+        ("Ready", ready, false),
+        ("Blocked", blocked, false),
+        ("Open blocker", blocked, true),
+        ("Closed blocker", t.muted, true),
+    ] {
+        let mark = if line {
+            div().w(px(20.)).h(px(2.))
+        } else {
+            div().size(px(8.)).rounded_full()
+        };
+        row = row.child(
+            div()
+                .flex()
+                .gap_1()
+                .items_center()
+                .child(mark.bg(rgb(color)))
+                .child(label),
+        );
+    }
+    row.child(div().flex_1())
+        .child("Drag to pan · Scroll to zoom")
+}
+impl Camera {
+    // Borrow at most three pixels per side from the row gap. Keep the card
+    // centered on its tracks and use the same rectangle for picking.
+    fn card_bounds(self, origin: Pos) -> (Pos, Pos) {
+        let center = self.project(sum(origin, point(0, HEIGHT / 2)));
+        let natural = self.length(HEIGHT);
+        let height = if natural >= 21 {
+            natural.max(27)
+        } else {
+            natural
+        };
+        let top = difference(center, point(0, height.div_euclid(2)));
+        let right = self.project(sum(origin, point(WIDTH, 0))).x;
+        (top, point(right, top.y.saturating_add(height)))
+    }
+    fn card(self, t: Theme, card: &diagram::Card, chosen: bool, faded: bool) -> Div {
+        let [building, ready, blocked] = t.colors;
+        let color = match card.state {
+            Status::Building => building,
+            Status::Ready => ready,
+            Status::Blocked => blocked,
+            Status::Closed => t.closed,
+        };
+        let closed = matches!(card.state, Status::Closed);
+        let (min, max) = self.card_bounds(card.origin);
+        let p = min.map(pixels);
+        let dimensions = difference(max, min).map(pixels);
+        let unit = |n| pixels(self.length(n));
+        let compact = dimensions.y < px(27.);
+        let meta = div()
+            .flex()
+            .items_center()
+            .gap(unit(6))
+            .text_color(rgb(t.muted))
+            .text_size(unit(11).max(if unit(WIDTH) < px(75.) {
+                px(8.)
+            } else {
+                px(9.)
+            }))
+            .line_height(unit(16).max(px(9.)))
+            .child(div().size(unit(8)).rounded_full().bg(rgb(color)))
+            .child(div().flex_1().min_w_0().truncate().child(card.id.clone()))
+            .when(
+                unit(WIDTH) >= px(155.) && !closed && card.unblocks > 0,
+                |s| s.child(format!("unblocks {}", card.unblocks)),
+            );
+        div()
+            .absolute()
+            .left(p.x)
+            .top(p.y)
+            .w(dimensions.x)
+            .h(dimensions.y)
+            .overflow_hidden()
+            .rounded(unit(6))
+            .px(unit(8).max(px(6.)))
+            .when(!compact && dimensions.y < px(36.), |s| s.gap(px(2.)))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .cursor_pointer()
+            .border_1()
+            .border_color(rgb(if chosen { t.accent } else { color }))
+            .bg(rgb(if chosen { t.border } else { t.surface }))
+            .hover(|s| s.bg(rgb(t.border)))
+            .when(faded, |s| s.opacity(0.35))
+            .child(meta)
+            .when(!compact, |s| {
+                s.child(
+                    div()
+                        .text_size(unit(12).max(px(10.)))
+                        .line_height(unit(18).max(px(10.)))
+                        .text_color(rgb(if closed { t.muted } else { t.foreground }))
+                        .truncate()
+                        .child(card.title.clone()),
+                )
+            })
+    }
+}

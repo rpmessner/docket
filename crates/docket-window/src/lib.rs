@@ -1,5 +1,6 @@
 //! Native board and shell.
 mod board;
+mod graph;
 mod model;
 mod navigation;
 mod theme;
@@ -21,6 +22,7 @@ struct Shell {
     model: Option<Model>,
     started: Instant,
     repo: usize,
+    graph: graph::Viewport,
     selected: Option<String>,
     screen: State,
     live: Option<BTreeSet<String>>,
@@ -81,6 +83,7 @@ impl Shell {
             model: None,
             started,
             repo: 0,
+            graph: graph::Viewport::default(),
             selected: None,
             screen: State::Dashboard,
             live: None,
@@ -96,6 +99,7 @@ impl Shell {
             self.repo = 0;
             self.navigate(Event::Switch, cx);
         }
+        self.graph.invalidate();
         self.model = Some(model);
         cx.notify();
     }
@@ -113,6 +117,7 @@ impl Shell {
                             Err(_) if shell.live.is_some() => shell.live = None,
                             Ok(_) | Err(_) => return,
                         }
+                        shell.graph.invalidate();
                         cx.notify();
                     })
                     .is_err()
@@ -127,6 +132,9 @@ impl Shell {
     }
     fn navigate(&mut self, event: Event, cx: &mut Context<Self>) {
         if let Ok(next) = navigation::step(self.screen, event) {
+            if event == Event::Switch || event == Event::ShowGraph {
+                self.graph = graph::Viewport::default();
+            }
             self.screen = next.to;
             for effect in next.effects {
                 match effect {
