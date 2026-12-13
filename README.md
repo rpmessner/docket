@@ -73,6 +73,17 @@ terminal is gone or renamed, the coordinator gets a pointer, not the answer text
 If delivery fails, the answer stays saved. Choose **Resend** in Questions for a
 window answer. The CLI warns on stderr and reports `"delivered": false` in JSON.
 
+### Troubleshooting a missing Go notice
+
+Check the coordinator terminal for an unsent draft. Herdr can hold a notice for
+up to 60 seconds by default while you type. Submit or clear the draft. A busy
+agent alone doesn’t prevent delivery.
+
+Docket waits up to 75 seconds for Herdr to acknowledge a send. If a check fails
+before the paste or Herdr explicitly refuses it, the window retries a ready Go
+notice after 1, 2 and 4 seconds. If the paste might have happened, Docket won’t
+repeat it. Ask the coordinator to run `docket capacity --json` to see the queue.
+
 ### Where approvals live
 
 All worktrees of one clone share Go marks and the repo build limit. Git does not track them.
