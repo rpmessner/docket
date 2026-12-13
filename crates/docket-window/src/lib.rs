@@ -1,5 +1,5 @@
-//! Native Dashboard and shell.
-mod columns;
+//! Native board and shell.
+mod board;
 mod graph;
 mod model;
 mod navigation;
@@ -22,7 +22,6 @@ struct Shell {
     model: Option<Model>,
     started: Instant,
     repo: usize,
-    columns: columns::Viewport,
     graph: graph::Viewport,
     selected: Option<String>,
     screen: State,
@@ -84,7 +83,6 @@ impl Shell {
             model: None,
             started,
             repo: 0,
-            columns: columns::Viewport::default(),
             graph: graph::Viewport::default(),
             selected: None,
             screen: State::Dashboard,
@@ -134,9 +132,6 @@ impl Shell {
     }
     fn navigate(&mut self, event: Event, cx: &mut Context<Self>) {
         if let Ok(next) = navigation::step(self.screen, event) {
-            if event == Event::Switch {
-                self.columns = columns::Viewport::default();
-            }
             if event == Event::Switch || event == Event::ShowGraph {
                 self.graph = graph::Viewport::default();
             }

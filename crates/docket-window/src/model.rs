@@ -92,45 +92,6 @@ pub(super) fn name(root: &Path) -> String {
         .into_owned()
 }
 
-pub(super) struct Column<'a> {
-    pub title: &'static str,
-    pub cards: &'a [docket_core::graph::Card<'a>],
-    empty: &'static str,
-}
-impl Column<'_> {
-    pub(super) fn empty(&self) -> Option<&'static str> {
-        self.cards.is_empty().then_some(self.empty)
-    }
-}
-pub(super) fn columns<'a>(b: &'a docket_core::graph::Dashboard<'a>) -> [Column<'a>; 3] {
-    [
-        Column {
-            title: "Building now",
-            cards: &b.building,
-            empty: "Nothing is building.",
-        },
-        Column {
-            title: "Ready next",
-            cards: &b.ready,
-            empty: "Nothing is ready.",
-        },
-        Column {
-            title: "Blocked",
-            cards: &b.blocked,
-            empty: "Nothing is blocked.",
-        },
-    ]
-}
-
-pub(super) fn detail(id: &str, blockers: &[&str], unblocks: usize) -> String {
-    match blockers {
-        [] if unblocks > 0 => format!("{id} · unblocks {unblocks}"),
-        [] => id.to_owned(),
-        [one] => format!("{id} · blocked by {one}"),
-        many => format!("{id} · blocked by {}", many.len()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,21 +128,8 @@ mod tests {
         );
         let repo = model.repos.first().expect("healthy repo lost");
         let board = docket_core::graph::dashboard(repo, None);
-        assert_eq!(
-            columns(&board).map(|c| c.empty()),
-            [
-                Some("Nothing is building."),
-                Some("Nothing is ready."),
-                Some("Nothing is blocked.")
-            ]
-        );
-    }
-    #[test]
-    fn card_detail_prioritizes_open_blockers() {
-        assert_eq!(detail("t-1", &["t-2"], 3), "t-1 · blocked by t-2");
-        assert_eq!(detail("t-1", &["t-2", "t-3"], 0), "t-1 · blocked by 2");
-        assert_eq!(detail("t-1", &[], 3), "t-1 · unblocks 3");
-        assert_eq!(detail("t-1", &[], 0), "t-1");
+        assert_eq!(board.empty, Some("No open work."));
+        assert!(board.rows.is_empty());
     }
     #[test]
     fn slow_read_only() {
