@@ -24,3 +24,6 @@ close_reason: null
 - [ ] While the window is open, badges for every repo are at most about a minute stale without hammering gh (coalesced, backs off on errors and when offline)
 - [ ] The screen shows when the list was last read, and Refresh shows that it is working
 - [ ] Ryan opens a new pull request's row within a minute of it being created, without leaving the screen
+
+## Notes
+- 2026-12-13 user: 2026-12-13, same session: Ryan clicked Approve on docket 48 and 'clicking approve doesn't seem to register anything'. The log shows three clicks on the Pulls screen recorded as 'click empty space' (at +5 s, +7 s, +11 s after the list loaded) before one registered as 'approved #48' 26 s later. Also nothing on the row confirms an approval the way a question card's receipt does.
