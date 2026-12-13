@@ -1,4 +1,8 @@
+mod close;
+mod dep;
 mod new;
+mod note;
+mod reopen;
 mod stage;
 mod update;
 
@@ -6,7 +10,7 @@ use crate::{CliError, output, usage};
 use docket_core::{Repository, Ticket};
 use std::{collections::BTreeMap, io, path::Path};
 
-pub(super) const VERBS: &[&str] = &["new", "stage", "update"];
+pub(super) const VERBS: &[&str] = &["close", "dep", "new", "note", "reopen", "stage", "update"];
 
 type Options<'a> = BTreeMap<&'a str, &'a str>;
 
@@ -45,6 +49,12 @@ pub(super) fn run(
         }
     }
     let ticket = Repository::write(root, |repo| match (verb, positional.as_slice()) {
+        ("close", [id]) => close::edit(existing(repo, id)?, &options),
+        ("dep", [operation, id, blocker]) if options.is_empty() => {
+            dep::edit(existing(repo, id)?, operation, blocker)
+        }
+        ("note", [id, text]) => note::edit(existing(repo, id)?, text, &options),
+        ("reopen", [id]) if options.is_empty() => Ok(reopen::edit(existing(repo, id)?)),
         ("stage", [id, name]) if options.is_empty() => stage::edit(repo, id, name),
         ("new", args) if args.len() <= 1 => new::create(repo, args, options),
         ("update", [id]) => update::apply(existing(repo, id)?, options),
