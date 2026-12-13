@@ -55,6 +55,20 @@ fn reload(s: &mut Session, coordinator: Option<&str>) {
         ..Model::default()
     };
     model.add_repo(docket_core::Repository::load(&s.dir.path().join("alpha")).expect("repo"));
+    install(s, model);
+}
+fn reload_override(s: &mut Session) {
+    let root = s.dir.path().join("alpha");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "repos = ['{0}']\ncoordinator = 't11'\n[coordinators]\n'{0}' = 't99'",
+        root.display()
+    )
+    .expect("write config");
+    install(s, Model::read(config.path()));
+}
+fn install(s: &mut Session, model: Model) {
     s.shell.update(&mut s.app, |shell, cx| {
         shell.pulls.path = Some(s.dir.path().into());
         assert!(shell.install(model, Instant::now(), cx));
@@ -68,7 +82,7 @@ fn pulls() {
     }
     let mut s = Session::open();
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
-    reload(&mut s, Some("t99"));
+    reload_override(&mut s);
     let refresh = |s: &mut Session, body: &str| {
         stub(s.dir.path(), body);
         s.wait(120_000);
@@ -125,7 +139,7 @@ fn epic() {
     let mut repo = docket_core::Repository::load(&root).expect("repo");
     repo.edit_go("test-1", true, true).expect("approve epic");
     s.shell.update(&mut s.app, |shell, _| shell.model = None);
-    reload(&mut s, Some("t99"));
+    reload_override(&mut s);
     assert_eq!(messages(), "");
     for id in ["test-1.2", "test-1.3"] {
         docket_core::Repository::write(&root, |repo| {
@@ -135,7 +149,7 @@ fn epic() {
         })
         .expect("add child");
     }
-    reload(&mut s, Some("t99"));
+    reload_override(&mut s);
     assert_eq!(
         messages(),
         "send --json --if working t99 [docket] ready: test-1.2 test-1.3\n"

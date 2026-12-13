@@ -33,12 +33,6 @@ pub(super) fn left_listing(still_listed: bool) -> bool {
     change(true, still_listed) == Some(Effect::Leave)
 }
 
-impl Model {
-    pub(super) fn wake_address(&self, _root: &Path) -> Option<String> {
-        self.coordinator.clone()
-    }
-}
-
 impl Shell {
     pub(super) fn wake_ready(&self, model: &Model, cx: &Context<Self>) {
         let Some(old) = &self.model else { return };
@@ -52,12 +46,13 @@ impl Shell {
                 .cloned()
                 .collect();
             if !ids.is_empty() {
-                Self::wake(root, model.wake_address(root), Wake::Ready(ids), cx);
+                Self::wake(root, model.coordinator(root), Wake::Ready(ids), cx);
             }
         }
     }
 
-    pub(super) fn wake(root: &Path, address: Option<String>, notice: Wake, cx: &Context<Self>) {
+    pub(super) fn wake(root: &Path, address: Option<&str>, notice: Wake, cx: &Context<Self>) {
+        let address = address.map(str::to_owned);
         let ids = match &notice {
             Wake::Ready(ids) => ids.join(" "),
             Wake::Merged(_, n) | Wake::Closed(_, n) => format!("#{n}"),
