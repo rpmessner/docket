@@ -397,6 +397,20 @@ fn answers_are_published_before_delivery_and_never_logged() {
     assert!(records.iter().any(|r|matches!(&r.detail,Detail::Navigation(t) if t.event=="Write" && t.target.as_ref()==Some(&id))));
 }
 #[test]
+fn hidden_document_command_cannot_open_an_external_file() {
+    use docket_wire::{Action, Reply};
+    let mut session = Session::open();
+    fs::File::create_new(session.dir.path().join("alpha/builds/test-1.1/index.html"))
+        .expect("mock");
+    session.click(320., 155.);
+    session.shell.update(&mut session.app, |s, _| {
+        let doc = |name: &str| Request::Send(Action::Document(name.into()));
+        assert!(matches!(s.request(doc("brief.md")).0, Reply::State(_)));
+        assert!(matches!(s.request(doc("index.html")).0, Reply::Error(_)));
+        assert!(s.state().recorded_open.is_none());
+    });
+}
+#[test]
 fn drawer_document_and_back_from_both_screens() {
     for graph in [false, true] {
         let mut test = Session::open();

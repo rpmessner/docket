@@ -399,6 +399,7 @@ impl Shell {
             return Err(reason);
         }
         if event == Event::OpenDocument
+            && navigation::step(self.screen, event).is_ok()
             && let Some(name) = target.as_deref()
         {
             let result = self.open_listed(name);
