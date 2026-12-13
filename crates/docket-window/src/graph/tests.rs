@@ -110,6 +110,49 @@ fn check_clearance(diagram: &Diagram) {
 }
 
 #[test]
+fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let dir = root.path().join("tickets");
+    std::fs::create_dir(&dir).expect("tickets");
+    let mut view = Viewport::default();
+    let mut requested = None;
+    let empty = Repository::load(root.path()).expect("empty repo");
+    view.prepare(&empty, None, &mut requested);
+    assert!(matches!(&view.diagrams, Some(Ok(d)) if d.is_empty()));
+    for id in ["test-1", "test-2"] {
+        let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+        let epic = template
+            .replace("test-1", id)
+            .replace("type: task", "type: epic");
+        let mut child = template
+            .replace("test-1", &format!("{id}.1"))
+            .replace("parent: null", &format!("parent: {id}"));
+        if id == "test-1" {
+            child = child
+                .replace("status: open", "status: closed")
+                .replace("closed: null", "closed: 2026-12-12")
+                .replace("close_reason: null", "close_reason: done");
+        }
+        for (name, text) in [(id.to_owned(), epic), (format!("{id}.1"), child)] {
+            std::fs::File::create_new(dir.join(format!("{name}.md")))
+                .expect("ticket")
+                .write_all(text.as_bytes())
+                .expect("fixture");
+        }
+    }
+    let repo = Repository::load(root.path()).expect("repo");
+    view.invalidate();
+    view.prepare(&repo, None, &mut requested);
+    assert_eq!(requested.as_deref(), Some("test-2"));
+    view.manual = Some(Camera::default());
+    view.pointer(Event::Press, Point::default());
+    view.invalidate();
+    view.prepare(&empty, None, &mut requested);
+    assert!(view.manual.is_none());
+    assert_eq!(view.gesture, State::Idle);
+}
+
+#[test]
 fn only_a_click_selects() {
     for row in TABLE {
         for &from in row.from {

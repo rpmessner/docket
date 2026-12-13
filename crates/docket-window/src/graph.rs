@@ -157,11 +157,14 @@ impl Viewport {
             graph
                 .epics
                 .sort_by_key(|e| e.nodes.iter().all(|n| matches!(n.state, Status::Closed)));
-            self.current = graph
+            let prior = graph
                 .epics
                 .iter()
-                .position(|e| Some(e.id) == requested.as_deref())
-                .unwrap_or_default();
+                .position(|e| Some(e.id) == requested.as_deref());
+            if prior.is_none() {
+                self.reset();
+            }
+            self.current = prior.unwrap_or_default();
             *requested = graph.epics.get(self.current).map(|e| e.id.to_owned());
             graph.epics.iter().map(Diagram::new).collect()
         }));
@@ -184,7 +187,7 @@ impl Viewport {
     fn reset(&mut self) {
         self.manual = None;
         self.selected = None;
-        self.gesture = State::Idle;
+        self.pointer(Event::Cancel, Point::default());
     }
     fn pointer(&mut self, event: Event, p: Point<Pixels>) {
         let at = difference(position(p), self.origin);
@@ -427,19 +430,25 @@ impl Camera {
         let closed = matches!(card.state, Status::Closed);
         let p = self.project(card.origin).map(pixels);
         let unit = |n| self.length(n);
-        let compact = self.percent < 60;
+        // A 9px label and 10px title need at least 19px inside the border.
+        let compact = unit(HEIGHT) < px(21.);
         let meta = div()
             .flex()
             .items_center()
             .gap(unit(6))
             .text_color(rgb(t.muted))
-            .text_size(unit(11).max(if self.percent < 35 { px(8.) } else { px(10.) }))
-            .line_height(unit(16).max(px(10.)))
+            .text_size(unit(11).max(if unit(WIDTH) < px(75.) {
+                px(8.)
+            } else {
+                px(9.)
+            }))
+            .line_height(unit(16).max(px(9.)))
             .child(div().size(unit(8)).rounded_full().bg(rgb(color)))
             .child(div().flex_1().min_w_0().truncate().child(card.id.clone()))
-            .when(!compact && !closed && card.unblocks > 0, |s| {
-                s.child(format!("unblocks {}", card.unblocks))
-            });
+            .when(
+                unit(WIDTH) >= px(155.) && !closed && card.unblocks > 0,
+                |s| s.child(format!("unblocks {}", card.unblocks)),
+            );
         div()
             .absolute()
             .left(p.x)
@@ -462,8 +471,8 @@ impl Camera {
             .when(!compact, |s| {
                 s.child(
                     div()
-                        .text_size(unit(12))
-                        .line_height(unit(18))
+                        .text_size(unit(12).max(px(10.)))
+                        .line_height(unit(18).max(px(10.)))
                         .text_color(rgb(if closed { t.muted } else { t.foreground }))
                         .truncate()
                         .child(card.title.clone()),
