@@ -20,6 +20,61 @@ docket check
 The hook setting applies to all worktrees of this clone.
 The existing hook directory keeps its name; its pre-commit hook runs `docket check`.
 
+## What the window shows
+
+`docket ui` opens one window over every repo in its config. Screens, from the bottom bar:
+
+- **Board** and **Graph**: tickets by status and by dependency. On the Graph a ticket being worked
+  has a slow ring, with a dot travelling along each edge to what it unblocks. Nothing moves when
+  nothing is in progress.
+- **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
+- **Timeline**: tickets by age and idleness.
+- **Pull requests**: open pull requests read from GitHub with `gh`. Click a row for its description
+  and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
+  a GitHub review. GitHub stays the source of truth.
+
+Badges on the repo buttons count open questions and waiting pull requests. While the window is
+open, each new one also raises a desktop notification.
+
+## Keeping work moving
+
+The owner approves work ahead of time; a coordinating agent picks it up.
+
+```sh
+docket go app-1 --owner          # approve a ticket, or an epic and everything under it
+docket ready --go                # approved, unblocked, not yet started
+docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
+docket capacity --json           # limit, running builds, and the approved tickets that fit
+```
+
+The window sends the coordinator a one-line notice when a ticket enters the approved queue and
+when a listed pull request merges or closes. docket launches nothing itself, and `--owner` is an
+assertion, not authentication: agents are told never to pass it.
+
+## Configure
+
+`~/.config/docket/config.toml`:
+
+```toml
+repos = ["~/code/app", "~/code/site"]
+coordinator = "t1"                 # terminal that receives notices
+notifications = true               # desktop notifications; false turns them off
+owner_name = "Alex"                # optional; used in window copy only
+
+[coordinators]                     # per repo, overrides coordinator
+"~/code/site" = "t7"
+
+[builds]
+global = 3
+
+[builds.repos]                     # by ticket prefix
+app = 1
+```
+
+Notices go through Herdr's `hc`; without it docket still records everything
+and sends nothing. Host integrations sit behind one crate: `docs/platform.md` lists them and what
+a macOS port needs.
+
 ## Watch a window
 
 Run `docket ui`, then in another shell:
