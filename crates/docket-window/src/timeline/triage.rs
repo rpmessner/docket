@@ -265,15 +265,6 @@ impl super::Row {
         };
         let bar = div()
             .id(SharedString::from(format!("triage-{}", self.id)))
-            .absolute()
-            .right(px(
-                if shell.size.width >= px(if shell.screen.drawer() { 1000. } else { 620. }) {
-                    115.
-                } else {
-                    6.
-                },
-            ))
-            .top(px(6.))
             .rounded_md()
             .p(px(4.))
             .flex()

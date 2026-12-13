@@ -103,9 +103,9 @@ fn triage() {
     let path = s.dir.path().join("alpha/tickets/test-1.1.md");
     let ticket = || fs::read_to_string(&path).expect("ticket");
     let original = ticket();
-    timeline_click(&mut s, 810., 140.);
-    timeline_click(&mut s, 810., 140.);
-    timeline_click(&mut s, 840., 140.);
+    timeline_click(&mut s, 920., 140.);
+    timeline_click(&mut s, 920., 140.);
+    timeline_click(&mut s, 950., 140.);
     assert_eq!(messages(), "");
     assert!(
         fs::read_to_string(s.dir.path().join("alpha/tickets/test-1.md"))
@@ -113,9 +113,9 @@ fn triage() {
             .contains("status: open")
     );
     for (x, action, expected) in [
-        (640., "still-wanted", "owner: still wanted"),
-        (725., "defer", "status: deferred"),
-        (810., "close-stale", "close_reason: \"stale\""),
+        (750., "still-wanted", "owner: still wanted"),
+        (830., "defer", "status: deferred"),
+        (920., "close-stale", "close_reason: \"stale\""),
     ] {
         timeline_click(&mut s, x, 194.);
         if action == "close-stale" {
@@ -132,7 +132,7 @@ fn triage() {
                 .count(),
             1
         );
-        timeline_click(&mut s, 840., 194.);
+        timeline_click(&mut s, 950., 194.);
         assert_eq!(ticket(), original);
         reload_override(&mut s);
     }
@@ -169,8 +169,8 @@ fn triage_build_refusal() {
         let path = root.join("tickets/test-1.1.md");
         let before = fs::read(&path).expect("before");
         s.click(250., 698.);
-        timeline_click(&mut s, 810., 194.);
-        timeline_click(&mut s, 810., 194.);
+        timeline_click(&mut s, 920., 194.);
+        timeline_click(&mut s, 920., 194.);
         assert_eq!(fs::read(&path).expect("after"), before);
         assert_eq!(messages(), "");
     }
@@ -191,11 +191,11 @@ fn triage_stale_claim() {
     .expect("claim");
     reload_override(&mut s);
     s.shell.update(&mut s.app, |shell, _| {
-        shell.live = Some(std::collections::BTreeSet::new())
+        shell.live = Some(std::collections::BTreeSet::new());
     });
     s.click(250., 698.);
-    timeline_click(&mut s, 810., 194.);
-    timeline_click(&mut s, 810., 194.);
+    timeline_click(&mut s, 920., 194.);
+    timeline_click(&mut s, 920., 194.);
     assert!(
         fs::read_to_string(root.join("tickets/test-1.1.md"))
             .expect("ticket")

@@ -12,6 +12,15 @@ fn strip() -> Div {
     div().flex().items_center().flex_none()
 }
 
+const ACTIONS: i32 = 300;
+
+#[derive(Clone, Copy)]
+struct Columns {
+    title: i32,
+    axis: Axis,
+    compact: bool,
+}
+
 impl Shell {
     pub(crate) fn timeline(&self) -> Option<&Timeline> {
         self.model.as_ref()?.timelines.get(&self.repo()?.root)
@@ -27,11 +36,23 @@ impl Shell {
         let width = i32::try_from(u32::from(self.size.width))
             .unwrap_or(i32::MAX)
             .saturating_sub(if self.screen.drawer() { 380 } else { 0 });
-        let title = width.saturating_mul(2).div_euclid(5);
-        let axis = chart.axis(
-            width.saturating_sub(title).saturating_sub(142).max(1),
-            self.time_view,
-        );
+        // Keep date markers aligned across rows, even as the pointer moves.
+        let compact = width < 880;
+        let available = if compact {
+            width
+        } else {
+            width.saturating_sub(ACTIONS)
+        };
+        let title = available.saturating_mul(2).div_euclid(5).max(226);
+        let track = available
+            .saturating_sub(title)
+            .saturating_sub(if compact { 64 } else { 142 });
+        let axis = chart.axis(track.max(1), self.time_view);
+        let columns = Columns {
+            title,
+            axis,
+            compact,
+        };
         let [warm, ready, _] = t.colors;
         let mut legend = strip()
             .h(px(34.))
@@ -77,7 +98,10 @@ impl Shell {
                     .child("Ticket · longest idle first"),
             )
             .child(axis.header(cx))
-            .child(div().flex_1().pr_5().text_right().child("Idle / Age"));
+            .when(!compact, |s| {
+                s.child(div().flex_1().pr_5().text_right().child("Idle / Age"))
+                    .child(div().w(pixels(ACTIONS)).child("Triage"))
+            });
         let mut list = div()
             .id(("timeline", self.repo))
             .track_scroll(&self.scroll.timeline)
@@ -86,7 +110,7 @@ impl Shell {
             .overflow_y_scroll()
             .px(px(12.));
         for row in rows {
-            list = list.child(row.view(axis, title, t, self, cx));
+            list = list.child(row.view(columns, t, self, cx));
         }
         div()
             .flex()
@@ -177,63 +201,52 @@ impl Axis {
     }
 }
 impl Row {
-    fn view(
-        &self,
-        axis: Axis,
-        title: i32,
-        t: Theme,
-        shell: &Shell,
-        cx: &Context<Shell>,
-    ) -> impl IntoElement + use<> {
-        use docket_core::graph::{self, State};
-        let picked = shell.selected.as_deref() == Some(&self.id);
+    fn status(&self, shell: &Shell, t: Theme) -> (&'static str, u32) {
+        use docket_core::{
+            Status, TicketType,
+            graph::{self, State},
+        };
         let [building, ready, blocked] = t.colors;
-        let (label, color) = match shell
+        let Some((repo, ticket)) = shell
             .repo()
             .and_then(|repo| Some((repo, repo.get(&self.id)?)))
-        {
-            None => ("Unavailable", t.muted),
-            Some((_, ticket)) if ticket.status == docket_core::Status::Closed => {
-                ("Closed", t.closed)
-            }
-            Some((_, ticket)) if ticket.status == docket_core::Status::Deferred => {
-                ("Deferred", t.muted)
-            }
-            Some((_, ticket)) if graph::stale_claim(ticket, shell.live.as_ref()) => {
-                ("claimed, nothing running", building)
-            }
-            Some((_, ticket)) if ticket.ticket_type == docket_core::TicketType::Epic => {
-                ("Epic", t.accent)
-            }
-            Some((repo, ticket)) => match graph::state(repo, ticket, shell.live.as_ref()) {
+        else {
+            return ("Unavailable", t.muted);
+        };
+        let live = shell.live.as_ref();
+        match ticket.status {
+            Status::Closed => ("Closed", t.closed),
+            Status::Deferred => ("Deferred", t.muted),
+            _ if graph::stale_claim(ticket, live) => ("claimed, nothing running", building),
+            _ if ticket.ticket_type == TicketType::Epic => ("Epic", t.accent),
+            Status::Open | Status::InProgress => match graph::state(repo, ticket, live) {
                 State::Building => ("Building", building),
                 State::Ready => ("Ready", ready),
                 State::Blocked => ("Blocked", blocked),
                 State::Closed => ("Closed", t.closed),
             },
-        };
+        }
+    }
+    fn view(
+        &self,
+        columns: Columns,
+        t: Theme,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> impl IntoElement + use<> {
+        let (label, color) = self.status(shell, t);
+        let Columns {
+            axis,
+            title,
+            compact,
+        } = columns;
+        let picked = shell.selected.as_deref() == Some(&self.id);
         let id = self.id.clone();
         let marker = if self.single { "¹" } else { "" };
-        let meta = format!("{}{marker} · {label}", self.id);
+        let meta = format!("{}{marker}", self.id);
         let idle = self.idle.map_or_else(|| "—".into(), |d| format!("{d}d"));
-        strip()
-            .id(SharedString::from(id.clone()))
-            .relative()
-            .group("timeline-row")
-            .when(matches!(label, "Deferred" | "Closed"), |s| {
-                s.text_color(rgb(t.muted))
-            })
-            .rounded_md()
-            .h(px(50.))
-            .mb(px(4.))
-            .pl(px(7.))
-            .pr(px(10.))
-            .border_l(px(3.))
-            .border_color(rgb(color))
-            .bg(rgb(if picked { t.border } else { t.surface }))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(t.border)))
-            .on_click(cx.listener(move |s, _, _, cx| s.activate(Event::Pick, Some(id.clone()), cx)))
+        let facts = strip()
+            .h(px(if compact { 44. } else { 50. }))
             .child(
                 div()
                     .w(pixels(title))
@@ -246,23 +259,58 @@ impl Row {
                             .child(div().min_w_0().truncate().child(self.title.clone())),
                     )
                     .child(
-                        div()
-                            .truncate()
+                        strip()
                             .text_xs()
                             .text_color(rgb(t.muted))
-                            .child(meta),
+                            .child(div().min_w_0().truncate().child(meta))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .whitespace_nowrap()
+                                    .child(format!(" · {label}")),
+                            ),
                     ),
             )
-            .child(self.track(axis, t))
+            .child(self.track(axis, t));
+        let prefix = if compact { "Idle / Age  " } else { "" };
+        let actions = strip()
+            .when(compact, Styled::w_full)
+            .when(!compact, Styled::flex_1)
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
-                    .text_right()
-                    .whitespace_nowrap()
-                    .child(format!("{idle} / {}d", self.age)),
+                    .when(!compact, Styled::text_right)
+                    .child(format!("{prefix}{idle} / {}d", self.age)),
             )
-            .child(self.controls(shell, t, picked, cx))
+            .child(
+                strip()
+                    .w(pixels(ACTIONS))
+                    .justify_end()
+                    .child(self.controls(shell, t, picked, cx)),
+            );
+        strip()
+            .id(SharedString::from(id.clone()))
+            .when(compact, |s| s.flex_col().items_start())
+            .group("timeline-row")
+            .when(matches!(label, "Deferred" | "Closed"), |s| {
+                s.text_color(rgb(t.muted))
+            })
+            .rounded_md()
+            .h(px(if compact { 86. } else { 50. }))
+            .mb(px(4.))
+            .pl(px(7.))
+            .pr(px(10.))
+            .border_l(px(3.))
+            .border_color(rgb(color))
+            .bg(rgb(if picked { t.border } else { t.surface }))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(t.border)))
+            .on_click(cx.listener(move |s, _, _, cx| s.activate(Event::Pick, Some(id.clone()), cx)))
+            .child(facts)
+            .child(actions)
     }
     fn track(&self, axis: Axis, t: Theme) -> Div {
         let [warm, ready, _] = t.colors;
