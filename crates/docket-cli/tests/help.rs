@@ -1,0 +1,89 @@
+#[cfg(test)]
+mod tests {
+    use std::process::{Command, Output};
+
+    fn run(args: &[&str]) -> Output {
+        let dir = tempfile::tempdir().expect("outside a repository");
+        Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .expect("docket")
+    }
+    fn help(args: &[&str]) -> String {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        assert_eq!(out.stderr, b"");
+        String::from_utf8(out.stdout).expect("help text")
+    }
+    #[test]
+    fn every_command_has_both_help_routes() {
+        let root = help(&["help"]);
+        assert_eq!(root, help(&[]));
+        assert_eq!(root, help(&["--help"]));
+        assert!(root.lines().all(|line| line.len() <= 80));
+        for path in [
+            "show",
+            "ls",
+            "ready",
+            "tree",
+            "graph",
+            "check",
+            "new",
+            "update",
+            "note",
+            "close",
+            "reopen",
+            "stage",
+            "dep",
+            "dep add",
+            "dep rm",
+            "doc",
+            "doc path",
+            "question",
+            "question new",
+            "question ls",
+            "question show",
+            "question answer",
+            "question evidence",
+            "question withdraw",
+            "question wait",
+            "question reopen",
+            "ui",
+        ] {
+            let words: Vec<_> = path.split_whitespace().collect();
+            let page = help(&[&["help"][..], &words].concat());
+            assert_eq!(page, help(&[&words[..], &["--help"]].concat()));
+            assert!(page.contains(&format!("Usage: docket {path}")), "{page}");
+            for heading in ["Examples", "Output", "Exit"] {
+                assert!(page.contains(heading), "{page}");
+            }
+            assert!(
+                page.lines()
+                    .filter(|line| line.starts_with("  docket "))
+                    .count()
+                    >= 2,
+                "{page}"
+            );
+        }
+    }
+    #[test]
+    fn errors_point_to_the_relevant_page() {
+        for (args, hint) in [
+            (&["raedy"][..], "ready"),
+            (&["question", "answr"], "answer"),
+            (&["ls", "--type"], "docket ls --help"),
+            (&["new", "--wat"], "docket new --help"),
+            (
+                &["question", "wait", "q", "--timeout"],
+                "docket question wait --help",
+            ),
+        ] {
+            let out = run(args);
+            assert_eq!(out.status.code(), Some(2));
+            assert_eq!(out.stdout, b"");
+            let err = String::from_utf8(out.stderr).expect("stderr");
+            assert!(err.contains(hint) && err.contains("Usage: docket"), "{err}");
+        }
+    }
+}

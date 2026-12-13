@@ -1,0 +1,165 @@
+#[cfg(test)]
+mod tests {
+    use docket_core::question::{Action, Question, State};
+    use serde::Deserialize;
+    use std::io::Write;
+    #[derive(Deserialize)]
+    struct Ticket {
+        id: String,
+        title: String,
+        status: String,
+        body: String,
+    }
+    use std::{fs, process::Command};
+    use tempfile::TempDir;
+
+    const BIN: &str = env!("CARGO_BIN_EXE_docket");
+    struct Repo(TempDir);
+    impl Repo {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("scratch");
+            assert!(
+                Command::new("git")
+                    .current_dir(dir.path())
+                    .args(["init", "-q"])
+                    .status()
+                    .expect("git")
+                    .success()
+            );
+            fs::create_dir(dir.path().join("tickets")).expect("tickets");
+            fs::File::create_new(dir.path().join("docket.toml"))
+                .expect("config")
+                .write_all(b"prefix = 'app'\n")
+                .expect("prefix");
+            Self(dir)
+        }
+        fn cmd(&self, args: &[&str]) -> Command {
+            let mut cmd = Command::new(BIN);
+            cmd.current_dir(self.0.path())
+                .env_remove("HC_TERMINAL_ID")
+                .args(args);
+            cmd
+        }
+        fn ticket(&self, args: &[&str]) -> Ticket {
+            self.json(args)
+        }
+        fn json<T: serde::de::DeserializeOwned>(&self, args: &[&str]) -> T {
+            let out = self.cmd(args).output().expect("docket");
+            assert!(out.status.success(), "{args:?}: {out:?}");
+            serde_json::from_slice(&out.stdout).expect("piped JSON")
+        }
+        #[cfg(target_os = "linux")]
+        fn terminal(&self, args: &str) -> String {
+            let out = Command::new("script")
+                .current_dir(self.0.path())
+                .env("DOCKET_BIN", BIN)
+                .args(["-qec", &format!("\"$DOCKET_BIN\" {args}"), "/dev/null"])
+                .output()
+                .expect("util-linux script");
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout)
+                .expect("terminal")
+                .trim()
+                .to_owned()
+        }
+    }
+    #[test]
+    fn skill_workflow_in_a_fresh_checkout() {
+        let repo = Repo::new();
+        let manual = repo.cmd(&["--skill"]).output().expect("skill");
+        assert!(manual.status.success());
+        assert_eq!(manual.stderr, b"");
+        let guide = String::from_utf8(manual.stdout).expect("guide");
+        for command in [
+            "ready",
+            "show",
+            "update",
+            "note",
+            "close",
+            "question new",
+            "question wait",
+        ] {
+            assert!(guide.contains(&format!("docket {command}")));
+        }
+        assert!(guide.contains("Only Ryan"));
+        repo.ticket(&["new", "Fix search"]);
+        let [ticket]: [Ticket; 1] = repo.json(&["ready"]);
+        let id = &ticket.id;
+        assert_eq!(repo.ticket(&["show", id]).title, "Fix search");
+        assert_eq!(
+            repo.ticket(&["update", id, "--status", "in_progress"])
+                .status,
+            "in_progress"
+        );
+        assert!(
+            repo.ticket(&["note", id, "Reproduced"])
+                .body
+                .contains("Reproduced")
+        );
+        assert_eq!(
+            repo.ticket(&["close", id, "--reason", "Verified"]).status,
+            "closed"
+        );
+        assert!(
+            repo.cmd(&["check"])
+                .output()
+                .expect("check")
+                .status
+                .success()
+        );
+        let q: Question = repo.json(&[
+            "question",
+            "new",
+            "--ticket",
+            id,
+            "--kind",
+            "confirm",
+            "--title",
+            "Release?",
+            "--ask",
+            "Ship the fix today?",
+            "--recommend",
+            "yes",
+            "--evidence",
+            id,
+        ]);
+        let qid = &q.header.id;
+        let wait = repo
+            .cmd(&["question", "wait", qid, "--timeout", "10"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("wait");
+        // Simulated human in this isolated fixture only.
+        repo.json::<Question>(&["question", "answer", qid, "--ryan", "--accept"]);
+        let answer = wait.wait_with_output().expect("response");
+        assert!(answer.status.success());
+        let result: Question = serde_json::from_slice(&answer.stdout).expect("JSON");
+        assert_eq!(result.header.status, State::Answered);
+        assert_eq!(result.header.answer, Some(Action::Accept));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn empty_lists_explain_themselves_only_on_a_terminal() {
+        let repo = Repo::new();
+        for verb in ["ls", "tree", "ready"] {
+            assert_eq!(repo.json::<Vec<String>>(&[verb]), Vec::<String>::new());
+            assert_eq!(repo.terminal(&format!("{verb} --json")), "[]");
+        }
+        assert_eq!(repo.terminal("tree"), "No root tickets.");
+        assert_eq!(repo.terminal("ls"), "No tickets.");
+        let active = repo.ticket(&["new", "First", "--status", "in_progress"]);
+        repo.ticket(&["new", "Second", "--blocked-by", &active.id]);
+        repo.ticket(&["new", "Container", "--type", "epic"]);
+        assert_eq!(
+            repo.terminal("ready"),
+            "Nothing ready: 1 blocked, 1 in progress."
+        );
+        assert_eq!(
+            repo.terminal("ls --type bug --status closed"),
+            "No tickets match status=closed, type=bug."
+        );
+        assert_eq!(repo.json::<Vec<String>>(&["ready"]), Vec::<String>::new());
+        assert_eq!(repo.terminal("ready --json"), "[]");
+    }
+}

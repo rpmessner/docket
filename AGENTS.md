@@ -1,8 +1,8 @@
 ## Tickets and documents
 
 In this repo, use `docket` instead of the shared ticket commands. See README.md for setup.
-Use `docket ready`, `docket show <id>`, `docket new <title>`, `docket update <id> --status in_progress`,
-`docket note <id> <text>` and `docket close <id> --reason <reason>`. Run `docket check` after edits.
+Run `docket help` for commands and `docket --skill` for the agent workflow.
+Run `docket check` after edits.
 Keep ticket files compatible with other readers: no `stage` key or `questions/` directory yet.
 
 Before writing a build document, run `docket doc path <kind> <id> --next`; for a note, run

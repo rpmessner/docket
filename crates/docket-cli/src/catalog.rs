@@ -1,0 +1,444 @@
+//! The parser and help renderer share these paths and option spellings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Job {
+    Read,
+    Write,
+    Documents,
+    Questions,
+    Window,
+}
+
+pub(crate) type Flag = (&'static str, &'static str, &'static str);
+#[derive(Debug)]
+pub(crate) struct Command {
+    pub job: Job,
+    pub path: &'static str,
+    pub purpose: &'static str,
+    pub syntax: &'static str,
+    pub details: &'static str,
+    pub flags: &'static [Flag],
+    pub examples: &'static [&'static str],
+    pub output: &'static str,
+}
+
+const STATUS: Flag = (
+    "--status",
+    "STATUS",
+    "open, in_progress, deferred or closed",
+);
+const TYPE: Flag = (
+    "--type",
+    "TYPE",
+    "epic, feature, task, bug, decision or chore",
+);
+pub(super) const FILTERS: &[Flag] = &[STATUS, TYPE];
+const FIELDS: &[Flag] = &[
+    (
+        "--title",
+        "TEXT",
+        "Ticket title. Overrides a positional title.",
+    ),
+    (
+        "--body",
+        "TEXT",
+        "Replace the Markdown body, including notes.",
+    ),
+    ("--priority", "N", "0 (highest) through 4 (lowest)."),
+    STATUS,
+    TYPE,
+    (
+        "--kind",
+        "KIND",
+        "break_fix, mapping, access, feature or internal",
+    ),
+    ("--labels", "NAMES", "Comma-separated labels."),
+    ("--related", "IDS", "Related tickets, separated by commas."),
+    (
+        "--blocked-by",
+        "IDS",
+        "Blocking tickets, separated by commas.",
+    ),
+    (
+        "--supersedes",
+        "IDS",
+        "Replaced tickets, separated by commas.",
+    ),
+    ("--parent", "ID", "Parent ticket. Use null or '' to clear."),
+    (
+        "--discovered-from",
+        "ID",
+        "Source ticket. Use null or '' to clear.",
+    ),
+];
+const ASK: &[Flag] = &[
+    ("--ticket", "ID", "Required. Ticket this decision concerns."),
+    (
+        "--kind",
+        "KIND",
+        "Required. confirm, choice, multi or text.",
+    ),
+    ("--title", "TEXT", "Required. Short decision title."),
+    ("--ask", "TEXT", "Required. Full question for Ryan."),
+    (
+        "--option",
+        "TEXT",
+        "Repeat for distinct choices. Default: none.",
+    ),
+    (
+        "--recommendation",
+        "TEXT",
+        "Suggested answer. Default: none (warns).",
+    ),
+    ("--recommend", "TEXT", "Alias for --recommendation."),
+    (
+        "--evidence",
+        "ITEM",
+        "Repeat for each source. Default: none (warns).",
+    ),
+];
+const ANSWER: &[Flag] = &[
+    ("--ryan", "", "Required. Only Ryan may answer."),
+    ("--accept", "", "Accept a confirm question."),
+    (
+        "--pick",
+        "OPTION...",
+        "One exact choice or several for multi.",
+    ),
+    ("--text", "TEXT", "Write an answer for any kind."),
+    ("--needs-evidence", "", "Ask for more evidence."),
+    ("--not-now", "", "Set aside without ending the wait."),
+];
+const TICKET: &str = "Ticket details on a terminal; a JSON ticket when piped.";
+const LIST: &str = "Ticket summaries on a terminal; a JSON array when piped.";
+const QUESTION: &str = "Question and history on a terminal; a JSON question when piped.";
+const QID: &str = "Use the question ID from docket question ls, not the ticket ID.";
+const GROUP: &str = "Choose a subcommand below. See its help for arguments and output.";
+const GROUP_OUT: &str = "Subcommand help is plain text on a terminal or when piped.";
+
+macro_rules! command {
+    ($job:ident, $path:literal, $purpose:literal, $syntax:literal, $details:expr, $flags:expr, [$($example:literal),+], $output:expr) => {
+        Command { job: Job::$job, path: $path, purpose: $purpose, syntax: $syntax,
+            details: $details, flags: $flags, examples: &[$($example),+], output: $output }
+    };
+}
+
+pub(crate) static COMMANDS: &[Command] = &[
+    command!(
+        Read,
+        "ready",
+        "Find unblocked work in priority order.",
+        "[options]",
+        "Only open non-epics with no unfinished blockers or closed parent qualify.\nFilters match exactly and default to all eligible tickets.",
+        FILTERS,
+        ["ready", "ready --type bug"],
+        LIST
+    ),
+    command!(
+        Read,
+        "ls",
+        "List tickets, including closed ones.",
+        "[options]",
+        "Filters match exactly. Omit both to list all tickets by ID.",
+        FILTERS,
+        ["ls --status in_progress", "ls --type=bug --status=open"],
+        LIST
+    ),
+    command!(
+        Read,
+        "show",
+        "Read one ticket and its notes.",
+        "<id>",
+        "Use a ticket ID from docket ls.",
+        &[],
+        ["show app-1", "show app-1.2 --json"],
+        TICKET
+    ),
+    command!(
+        Read,
+        "tree",
+        "Show parent and child tickets.",
+        "[id]",
+        "Start at a ticket ID. Omit it to show all roots.",
+        &[],
+        ["tree", "tree app-1"],
+        "Indented tickets on a terminal; a JSON tree (all roots: array) when piped."
+    ),
+    command!(
+        Read,
+        "graph",
+        "Show dependencies by epic.",
+        "[epic]",
+        "Pass an epic ticket ID or omit it for all epics.",
+        &[],
+        ["graph", "graph app-1 --json"],
+        "Nodes and edges on a terminal; a JSON graph when piped."
+    ),
+    command!(
+        Read,
+        "check",
+        "Validate tickets and document paths.",
+        "",
+        "Run after editing tickets or adding documents.",
+        &[],
+        ["check", "check --json"],
+        "Terminal: confirmation or diagnostics on stderr. Pipe: JSON report."
+    ),
+    command!(
+        Write,
+        "new",
+        "Create a ticket.",
+        "<title> [options]",
+        "Quote a multiword title or supply --title instead. Defaults: open task,\npriority 2, other fields empty. A parent gives the child a nested ID.",
+        FIELDS,
+        [
+            "new 'Fix search' --type bug",
+            "new --title 'Index notes' --parent app-1"
+        ],
+        TICKET
+    ),
+    command!(
+        Write,
+        "update",
+        "Change ticket fields or start work.",
+        "<id> [options]",
+        "Give a ticket ID. Omitted fields stay unchanged. Lists replace the old\nlist; pass '' to clear one. Use close to record a reason.",
+        FIELDS,
+        [
+            "update app-1 --status in_progress",
+            "update app-1 --labels cli,docs"
+        ],
+        TICKET
+    ),
+    command!(
+        Write,
+        "note",
+        "Append a dated note.",
+        "<id> <text> [options]",
+        "Give a ticket ID and the note as one quoted argument.",
+        &[(
+            "--actor",
+            "NAME",
+            "Author. Defaults to FOREMAN_ACTOR, then user."
+        )],
+        [
+            "note app-1 'Tests pass'",
+            "note app-1 'Reviewed' --actor sam"
+        ],
+        TICKET
+    ),
+    command!(
+        Write,
+        "close",
+        "Close a ticket with a reason.",
+        "<id> --reason <text>",
+        "Give the ticket ID you verified.",
+        &[("--reason", "TEXT", "Required. Nonblank reason for closing.")],
+        [
+            "close app-1 --reason 'Shipped in v2'",
+            "close app-2 --reason 'Duplicate of app-1'"
+        ],
+        TICKET
+    ),
+    command!(
+        Write,
+        "reopen",
+        "Return a ticket to open.",
+        "<id>",
+        "Give the ticket ID to reopen.",
+        &[],
+        ["reopen app-1", "reopen app-1.2 --json"],
+        TICKET
+    ),
+    command!(
+        Write,
+        "stage",
+        "Set or clear a ticket's stage.",
+        "<id> (<name> | --clear)",
+        "Give a ticket ID and a free-text stage. Use only after switching the repo\nto docket check.",
+        &[("--clear", "", "Remove the stage instead of setting a name.")],
+        ["stage app-1 'In review'", "stage app-1 --clear"],
+        TICKET
+    ),
+    command!(
+        Write,
+        "dep",
+        "Manage blockers.",
+        "<command>",
+        GROUP,
+        &[],
+        ["dep add app-2 app-1", "dep rm app-2 app-1"],
+        GROUP_OUT
+    ),
+    command!(
+        Write,
+        "dep add",
+        "Block one ticket on another.",
+        "<id> <blocker>",
+        "First the waiting ticket ID, then the ticket that must close first.",
+        &[],
+        ["dep add app-2 app-1", "dep add app-3 app-2"],
+        TICKET
+    ),
+    command!(
+        Write,
+        "dep rm",
+        "Remove a blocker.",
+        "<id> <blocker>",
+        "First the waiting ticket ID, then the blocker ID to remove.",
+        &[],
+        ["dep rm app-2 app-1", "dep rm app-3 app-2"],
+        TICKET
+    ),
+    command!(
+        Documents,
+        "doc",
+        "Find where documents belong.",
+        "<command>",
+        GROUP,
+        &[],
+        ["doc path brief app-1", "doc path note audit cli"],
+        GROUP_OUT
+    ),
+    command!(
+        Documents,
+        "doc path",
+        "Print a build or note path.",
+        "<kind> <id> [--next]\n       docket doc path note <kind> <slug>",
+        "Build: brief, message, report, review, loop, pr, plan or evidence and a\nticket ID. Note: research, diagnostic, audit, update, message, check,\ndecision or retro and a lowercase kebab-case slug (up to 40 characters).\nUses the main checkout and today's local date for notes.",
+        &[(
+            "--next",
+            "",
+            "Next brief/message/report/review round (default 1)."
+        )],
+        [
+            "doc path report app-1 --next",
+            "doc path note research search-index"
+        ],
+        "Bare path on a terminal or when piped. --json gives an object with path."
+    ),
+    command!(
+        Questions,
+        "question",
+        "Ask Ryan for a decision.",
+        "<command>",
+        GROUP,
+        &[],
+        ["question ls", "question wait app-q-0123456789abcdef"],
+        GROUP_OUT
+    ),
+    command!(
+        Questions,
+        "question new",
+        "Record a question for Ryan.",
+        "[options]",
+        "Use confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.",
+        ASK,
+        [
+            "question new --ticket app-1 --kind confirm --title 'Ship?' \\\n    --ask 'Release v2?' --recommend yes --evidence app-1",
+            "question new --ticket app-1 --kind choice --title 'Format' \\\n    --ask 'Which format?' --option CSV --option JSON"
+        ],
+        QUESTION
+    ),
+    command!(
+        Questions,
+        "question ls",
+        "List questions and their status.",
+        "",
+        "Includes answered and withdrawn questions.",
+        &[],
+        ["question ls", "question ls --json"],
+        "Summaries on a terminal; a JSON array when piped."
+    ),
+    command!(
+        Questions,
+        "question show",
+        "Read a question and its history.",
+        "<id>",
+        QID,
+        &[],
+        [
+            "question show app-q-0123456789abcdef",
+            "question show app-q-0123456789abcdef --json"
+        ],
+        QUESTION
+    ),
+    command!(
+        Questions,
+        "question answer",
+        "Respond to a question (Ryan only).",
+        "<id> --ryan <response>",
+        "Give the question ID, then --ryan, then one response: quoted text or\none of the response options below. There is no default response.",
+        ANSWER,
+        [
+            "question answer app-q-0123456789abcdef --ryan --accept",
+            "question answer app-q-0123456789abcdef --ryan --pick CSV"
+        ],
+        QUESTION
+    ),
+    command!(
+        Questions,
+        "question evidence",
+        "Add requested evidence and reopen.",
+        "<id> <item>...",
+        "Give a question ID in needs evidence and one or more repo paths, ticket\nIDs or HTTP(S) URLs.",
+        &[],
+        [
+            "question evidence app-q-0123456789abcdef app-1",
+            "question evidence app-q-0123456789abcdef builds/app-1/report.md"
+        ],
+        QUESTION
+    ),
+    command!(
+        Questions,
+        "question withdraw",
+        "Withdraw an unresolved question.",
+        "<id>",
+        QID,
+        &[],
+        [
+            "question withdraw app-q-0123456789abcdef",
+            "question withdraw app-q-0123456789abcdef --json"
+        ],
+        QUESTION
+    ),
+    command!(
+        Questions,
+        "question reopen",
+        "Reconsider an answer (Ryan only).",
+        "<id> --ryan",
+        QID,
+        &[("--ryan", "", "Required. Only Ryan can reopen an answer.")],
+        [
+            "question reopen app-q-0123456789abcdef --ryan",
+            "question reopen app-q-0123456789abcdef --ryan --json"
+        ],
+        QUESTION
+    ),
+    command!(
+        Questions,
+        "question wait",
+        "Wait for a response or withdrawal.",
+        "<id> [options]",
+        "Give a question ID. Keeps waiting through open and set aside. Returns on\nanswered, needs evidence or withdrawn.",
+        &[(
+            "--timeout",
+            "SECONDS",
+            "Whole seconds, 0 to check once. Default: no limit."
+        )],
+        [
+            "question wait app-q-0123456789abcdef",
+            "question wait app-q-0123456789abcdef --timeout 60"
+        ],
+        "Status and any answer on a terminal; a JSON question when piped."
+    ),
+    command!(
+        Window,
+        "ui",
+        "Open the dashboard in window builds.",
+        "",
+        "Requires a build with window support.",
+        &[],
+        ["ui", "ui --help"],
+        "No ticket output on a terminal or when piped. No --json support."
+    ),
+];

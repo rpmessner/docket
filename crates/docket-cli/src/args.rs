@@ -1,0 +1,179 @@
+use crate::{
+    catalog::{Command, Job},
+    help, usage,
+};
+use std::{
+    collections::BTreeMap,
+    io::{self, IsTerminal},
+};
+
+pub(super) struct Args<'a> {
+    pub cmd: &'static Command,
+    pub json: bool,
+    pub words: Vec<&'a str>,
+    pub options: BTreeMap<&'a str, &'a str>,
+}
+
+pub(super) enum Request<'a> {
+    Help(Option<&'static Command>),
+    Skill,
+    Version,
+    Run(Args<'a>),
+}
+
+fn filter(arg: &str) -> bool {
+    let key = arg.split_once('=').map_or(arg, |(key, _)| key);
+    crate::catalog::FILTERS
+        .iter()
+        .any(|(flag, _, _)| *flag == key)
+}
+
+pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
+    let mut args = input.iter().map(String::as_str).peekable();
+    let mut json = false;
+    let mut prefix = Vec::new();
+    let mut asking = false;
+    let mut current = None;
+    while let Some(word) = args.next() {
+        match word {
+            "--json" => json = true,
+            "--help" => return Ok(Request::Help(current)),
+            "help" if current.is_none() && !asking => asking = true,
+            "--skill" if current.is_none() && args.peek().is_none() => return Ok(Request::Skill),
+            "--version"
+                if current.is_none()
+                    && prefix.is_empty()
+                    && !asking
+                    && args.clone().all(|v| v == "--json") =>
+            {
+                return Ok(Request::Version);
+            }
+            _ if current.is_none() && filter(word) => {
+                prefix.push(word);
+                if !word.contains('=') {
+                    prefix.push(
+                        args.next()
+                            .ok_or_else(|| help::error(None, &"filter needs a value"))?,
+                    );
+                }
+            }
+            _ => {
+                let cmd = help::lookup(current, word)?;
+                current = Some(cmd);
+                if help::children(cmd.path).next().is_none() {
+                    break;
+                }
+            }
+        }
+    }
+    let Some(cmd) = current else {
+        if prefix.is_empty() && (input.is_empty() || asking) {
+            return Ok(Request::Help(None));
+        }
+        return Err(help::error(None, &"missing command"));
+    };
+    if asking && args.peek().is_none() {
+        return Ok(Request::Help(current));
+    }
+    if asking {
+        return Err(help::error(current, &"unexpected help argument"));
+    }
+    if help::children(cmd.path).next().is_some() {
+        return Err(help::error(current, &"missing subcommand"));
+    }
+    if !prefix.is_empty() && !matches!(cmd.path, "ls" | "ready") {
+        return Err(help::error(
+            current,
+            &"filters before the command require ls or ready",
+        ));
+    }
+    options(cmd, json, prefix.into_iter().chain(args))
+}
+
+fn options<'a>(
+    cmd: &'static Command,
+    json: bool,
+    args: impl Iterator<Item = &'a str>,
+) -> io::Result<Request<'a>> {
+    let current = Some(cmd);
+    let mut result = Args {
+        cmd,
+        json: json
+            || (!matches!(cmd.job, Job::Documents | Job::Window) && !io::stdout().is_terminal()),
+        words: Vec::new(),
+        options: BTreeMap::new(),
+    };
+    let mut tail = args.peekable();
+    while let Some(arg) = tail.next() {
+        match arg {
+            "--help" => return Ok(Request::Help(current)),
+            "--json" => result.json = true,
+            "--" if cmd.job == Job::Write => {
+                result.words.extend(tail);
+                break;
+            }
+            _ if arg.starts_with("--") => {
+                let (key, inline) = arg
+                    .split_once('=')
+                    .map_or((arg, None), |(k, v)| (k, Some(v)));
+                let Some((_, metavar, _)) = cmd.flags.iter().find(|(flag, _, _)| *flag == key)
+                else {
+                    return Err(help::error(current, &format!("unknown option {arg}")));
+                };
+                if inline.is_some()
+                    && (metavar.is_empty() || !matches!(cmd.job, Job::Read | Job::Write))
+                {
+                    return Err(help::error(current, &format!("invalid option {arg}")));
+                }
+                let value = if metavar.is_empty() {
+                    ""
+                } else {
+                    inline
+                        .or_else(|| tail.next_if(|v| !v.starts_with("--") || v.starts_with("---")))
+                        .ok_or_else(|| help::error(current, &format!("{key} needs {metavar}")))?
+                };
+                if cmd.job == Job::Questions {
+                    result.words.push(key);
+                    if !metavar.is_empty() {
+                        result.words.push(value);
+                    }
+                } else if result.options.insert(key, value).is_some() && cmd.job == Job::Write {
+                    return Err(help::error(current, &format!("duplicate option {key}")));
+                }
+            }
+            _ if cmd.job == Job::Read && arg.starts_with('-') => {
+                return Err(help::error(current, &format!("unknown option {arg}")));
+            }
+            _ => result.words.push(arg),
+        }
+    }
+    result.validate().map_err(|e| help::error(current, &e))?;
+    Ok(Request::Run(result))
+}
+
+impl Args<'_> {
+    fn validate(&self) -> io::Result<()> {
+        let valid = match self.cmd.path {
+            "ls" | "ready" | "check" | "ui" => self.words.is_empty(),
+            "tree" | "graph" => self.words.len() <= 1,
+            "show" | "update" | "reopen" | "close" => self.words.len() == 1,
+            "stage" => {
+                matches!(self.words.as_slice(), [_] if self.options.contains_key("--clear"))
+                    || matches!(self.words.as_slice(), [_,_] if self.options.is_empty())
+            }
+            "new" => {
+                self.words.len() == 1
+                    || (self.words.is_empty() && self.options.contains_key("--title"))
+            }
+            "note" | "dep add" | "dep rm" => self.words.len() == 2,
+            _ => true,
+        };
+        if !valid {
+            return Err(usage("wrong number of arguments"));
+        }
+        if self.cmd.path == "close" && !self.options.contains_key("--reason") {
+            return Err(usage("close requires --reason"));
+        }
+        Ok(())
+    }
+}
