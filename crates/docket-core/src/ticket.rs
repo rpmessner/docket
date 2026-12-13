@@ -47,6 +47,37 @@ impl TicketType {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct GoMark {
+    pub(crate) by: &'static str,
+    pub at: String,
+}
+
+impl Ticket {
+    /// Like question answers, Ryan's identity is asserted by the caller.
+    /// # Errors
+    /// Refuses agent edits and approval of closed tickets.
+    pub fn set_go(&mut self, enabled: bool, ryan: bool) -> std::io::Result<()> {
+        if !ryan {
+            return Err(std::io::Error::other(
+                "only Ryan may change go marks (requires --ryan)",
+            ));
+        }
+        if enabled && self.status == Status::Closed {
+            return Err(std::io::Error::other("cannot mark a closed ticket go"));
+        }
+        if enabled {
+            self.go.get_or_insert_with(|| GoMark {
+                by: "ryan",
+                at: jiff::Timestamp::now().to_string(),
+            });
+        } else {
+            self.go = None;
+        }
+        Ok(())
+    }
+}
+
 /// A parsed ticket. Optional outer fields preserve absent versus explicit null.
 /// Lists are sorted bytewise by the codec, independently of natural ticket order.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -57,6 +88,8 @@ pub struct Ticket {
     pub closed: Option<String>,
     pub created: String,
     pub discovered_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub go: Option<GoMark>,
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<Option<String>>,

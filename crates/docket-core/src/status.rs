@@ -4,12 +4,12 @@ use jiff::{Timestamp, tz::TimeZone};
 docket_fsm::machine! {
     states { Open, InProgress, Closed, Deferred }
     events { Reopen, Start, Close, Defer }
-    effects { ClearClosure, StampIfMissing }
+    effects { ClearClosure, StampIfMissing, ClearGo }
     refusals {}
     transitions {
         Open | InProgress | Closed | Deferred + Reopen => Open / [ClearClosure];
         Open | InProgress | Closed | Deferred + Start => InProgress / [ClearClosure];
-        Open | InProgress | Closed | Deferred + Close => Closed / [StampIfMissing];
+        Open | InProgress | Closed | Deferred + Close => Closed / [StampIfMissing, ClearGo];
         Open | InProgress | Closed | Deferred + Defer => Deferred / [ClearClosure];
     }
     refuse {}
@@ -28,6 +28,7 @@ impl crate::Ticket {
                     self.closed = None;
                     self.close_reason = None;
                 }
+                Effect::ClearGo => self.go = None,
                 Effect::StampIfMissing => {
                     self.closed.get_or_insert_with(|| date.to_owned());
                 }
@@ -66,7 +67,11 @@ mod tests {
                 let result = step(from, event);
                 let next = result.expect("all status changes allowed");
                 assert_eq!(next.to, to);
-                assert_eq!(next.effects, [effect]);
+                if event == Event::Close {
+                    assert_eq!(next.effects, [effect, Effect::ClearGo]);
+                } else {
+                    assert_eq!(next.effects, [effect]);
+                }
                 assert!(TABLE.iter().any(|row| row.from.contains(&from)
                     && row.event == event
                     && row.result == result));

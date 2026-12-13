@@ -83,6 +83,10 @@ pub fn parse(text: &str) -> Result<Ticket, ParseError> {
         title: string(&fields, "title")?,
         ticket_type,
         status,
+        go: fields
+            .get("go")
+            .map(|value| go_mark(value, status))
+            .transpose()?,
         stage: fields
             .contains_key("stage")
             .then(|| string(&fields, "stage"))
@@ -141,7 +145,34 @@ const KEYS: &[&str] = &[
     "close_reason",
     "kind",
     "stage",
+    "go",
 ];
+
+fn go_mark(value: &Yaml, status: Status) -> Result<crate::ticket::GoMark, ParseError> {
+    if status == Status::Closed {
+        return Err(ParseError::new(
+            "go",
+            "closed tickets cannot have a go mark",
+        ));
+    }
+    let invalid = || ParseError::new("go", "expected {by: ryan, at: UTC timestamp}");
+    let map = value
+        .as_hash()
+        .filter(|m| m.len() == 2)
+        .ok_or_else(invalid)?;
+    let field = |key: &str| map.get(&Yaml::String(key.into())).and_then(Yaml::as_str);
+    if field("by") != Some("ryan") {
+        return Err(invalid());
+    }
+    let at = field("at")
+        .filter(|s| s.ends_with('Z'))
+        .ok_or_else(invalid)?;
+    at.parse::<jiff::Timestamp>().map_err(|_| invalid())?;
+    Ok(crate::ticket::GoMark {
+        by: "ryan",
+        at: at.into(),
+    })
+}
 
 fn frontmatter(text: &str) -> Result<(&str, &str), ParseError> {
     let rest = text
@@ -298,6 +329,9 @@ pub fn print(ticket: &Ticket) -> Result<String, serde_json::Error> {
     }
     if let Some(Some(kind)) = &ticket.kind {
         append_field(&mut output, "kind", kind);
+    }
+    if let Some(mark) = &ticket.go {
+        append_field(&mut output, "go", &serde_json::to_string(mark)?);
     }
     if let Some(stage) = &ticket.stage {
         append_field(&mut output, "stage", &serde_json::to_string(stage)?);
