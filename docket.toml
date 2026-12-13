@@ -1,5 +1,5 @@
 prefix = "docket"
 
 [docs]
-allow = []
+allow = [".agents/skills/**/*.md"]
 legacy = []

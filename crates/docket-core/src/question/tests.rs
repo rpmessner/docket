@@ -1,5 +1,11 @@
 use super::{Action, Effect, Event, Kind, State, TABLE, step};
 
+// Prefix-related pull fixtures shared with the verify-merge skill.
+const PR_42: &str = "https://github.com/example/project/pull/42";
+const PR_420: &str = "https://github.com/example/project/pull/420";
+
+mod approval;
+
 #[test]
 fn existing_files_round_trip_byte_for_byte() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../questions");

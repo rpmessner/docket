@@ -2,7 +2,7 @@
 id: docket-dnc.37.2
 title: "Board filters, a way into capped columns, and a searchable ticket List"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 63, approved by the owner in the window; Board filters, capped-cell links and the List are live."
 ---
 
 ## What to build
