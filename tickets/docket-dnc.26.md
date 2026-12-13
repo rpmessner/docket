@@ -2,7 +2,7 @@
 id: docket-dnc.26
 title: "Window: open evidence that is not Markdown (HTML in the browser, images in a viewer)"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #45; Ryan confirmed the image viewer in his own window; HTML-in-browser untried by him"
 ---
 
 ## What to build

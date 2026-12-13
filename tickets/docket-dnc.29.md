@@ -2,7 +2,7 @@
 id: docket-dnc.29
 title: "Window: count badges on repo buttons and the Questions button for questions waiting"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #46; Ryan: 'look good'; badges cleared when he answered"
 ---
 
 ## What to build
