@@ -119,7 +119,7 @@ pub fn send(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), 
         state.as_str()
     };
     let pointer = format!("[docket question {id}] {verb}. Run: docket question show {id}");
-    guarded(asker, message, &pointer)
+    guarded(asker, message, &pointer).map_err(DeliveryError::reason)
 }
 
 /// The only non-question lines allowed on the unguarded resting-agent path.
@@ -131,10 +131,32 @@ pub enum Wake {
     Closed(String, u64),
 }
 
+#[derive(Debug)]
+pub enum DeliveryError {
+    Refused(String),
+    Uncertain(String),
+    Invalid(String),
+}
+
+impl DeliveryError {
+    #[must_use]
+    pub fn reason(self) -> String {
+        match self {
+            Self::Refused(reason) | Self::Uncertain(reason) | Self::Invalid(reason) => reason,
+        }
+    }
+}
+
 impl Wake {
     /// # Errors
     /// Reject invalid identifiers and oversized pastes before contacting the coordinator.
     pub fn send(&self, address: String) -> Result<(), String> {
+        self.attempt(address).map_err(DeliveryError::reason)
+    }
+
+    /// # Errors
+    /// Only `Refused` proves a transient failure happened before any paste.
+    pub fn attempt(&self, address: String) -> Result<(), DeliveryError> {
         let line = match self {
             Self::Triage(id, action) if crate::valid_id(id) => {
                 format!(
@@ -160,24 +182,25 @@ impl Wake {
                 format!("[docket] {repo} #{number} {verb}")
             }
             Self::Triage(..) | Self::Ready(_) | Self::Merged(..) | Self::Closed(..) => {
-                return Err("invalid wake identifier".into());
+                return Err(DeliveryError::Invalid("invalid wake identifier".into()));
             }
         };
         // Never truncate an ID into a different valid ticket. The full queue remains on disk.
         if line.len() > 4096 {
-            return Err("wake exceeds 4096 bytes".into());
+            return Err(DeliveryError::Invalid("wake exceeds 4096 bytes".into()));
         }
-        let name = get(&address)?.name;
+        let name = get(&address).map_err(DeliveryError::Refused)?.name;
         guarded(&Asker { name, address }, &line, &line)
     }
 }
 
-fn guarded(asker: &Asker, message: &str, pointer: &str) -> Result<(), String> {
-    let terminal = get(&asker.address)?;
+fn guarded(asker: &Asker, message: &str, pointer: &str) -> Result<(), DeliveryError> {
+    use DeliveryError::{Refused, Uncertain};
+    let terminal = get(&asker.address).map_err(Refused)?;
     if terminal.name != asker.name {
-        return Err("asking terminal changed name".into());
+        return Err(Refused("asking terminal changed name".into()));
     }
-    let state = terminal.agent()?;
+    let state = terminal.agent().map_err(|reason| Refused(reason.into()))?;
     let mut args = vec!["send", "--json"];
     match state {
         "idle" | "working" => args.extend(["--if", state, &asker.address, message]),
@@ -186,13 +209,22 @@ fn guarded(asker: &Asker, message: &str, pointer: &str) -> Result<(), String> {
             // never interpolate the answer (or any other free text) into this paste.
             args.extend([asker.address.as_str(), pointer]);
         }
-        _ => return Err("unknown agent status".into()),
+        _ => return Err(Refused("unknown agent status".into())),
     }
-    // Even without --wait, hc takes ~5.2s to acknowledge an idle paste
-    // if no new turn starts. Leave headroom but bound a stalled client.
-    query::<serde::de::IgnoredAny>(&args, deadline(Duration::from_secs(7))?)
+    // Even without --wait, hc holds input for a person's draft (default 60s),
+    // then can take ~5.2s to acknowledge an idle paste. Leave scheduling margin.
+    let until = deadline(Duration::from_secs(75)).map_err(Refused)?;
+    query::<serde::de::IgnoredAny>(&args, until)
         .map(|_| ())
-        .map_err(|e| failure(&e))
+        .map_err(|e| {
+            if let Some(cause) = e.get_ref()
+                && cause.is::<crate::herdr::Refused>()
+            {
+                Refused(failure(&e))
+            } else {
+                Uncertain(failure(&e))
+            }
+        })
 }
 
 #[cfg(test)]

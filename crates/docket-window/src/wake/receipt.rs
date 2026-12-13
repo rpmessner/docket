@@ -1,22 +1,33 @@
-//! One receipt lives until the ID leaves the queue or the destination changes.
-//! Do not retry a failed paste on a timer: even a timeout can mean it arrived.
+//! One receipt per ready ID and destination. Only proven non-delivery arms a timer.
 docket_fsm::machine! {
-    states { Waiting, Baseline, Sending, Delivered, Failed }
-    events { Reachable, Success, Failure }
-    effects { Send }
-    refusals { NotSending }
+    states { Waiting, Baseline, Sending, Retrying, Delivered, Failed, Uncertain, Retired }
+    events { Reachable, Offline, Success, Failure, Ambiguous, Refused, Due, Retire }
+    effects { Send, Schedule, Clear }
+    refusals { NotSending, NotDue, KeepReceipt }
     transitions {
         Waiting + Reachable => Sending / [Send];
         Baseline + Reachable => Baseline;
         Sending + Reachable => Sending;
+        Retrying + Reachable => Retrying;
         Delivered + Reachable => Delivered;
         Failed + Reachable => Failed;
-        Sending + Success => Delivered / [];
-        Sending + Failure => Failed / [];
+        Uncertain + Reachable => Uncertain;
+        Retired + Reachable => Retired;
+        Sending + Success => Delivered / [Clear];
+        Sending + Failure => Failed;
+        Sending + Ambiguous => Uncertain;
+        Sending + Refused => Retrying / [Schedule];
+        Retrying + Due => Sending / [Send];
+        Retrying + Offline => Waiting;
+        Waiting | Baseline | Sending | Retrying | Delivered | Failed | Uncertain | Retired + Retire => Retired;
     }
     refuse {
-        Waiting | Baseline | Delivered | Failed + Success => NotSending;
-        Waiting | Baseline | Delivered | Failed + Failure => NotSending;
+        Waiting | Baseline | Sending | Delivered | Failed | Uncertain | Retired + Offline => KeepReceipt;
+        Waiting | Baseline | Retrying | Delivered | Failed | Uncertain | Retired + Success => NotSending;
+        Waiting | Baseline | Retrying | Delivered | Failed | Uncertain | Retired + Failure => NotSending;
+        Waiting | Baseline | Retrying | Delivered | Failed | Uncertain | Retired + Ambiguous => NotSending;
+        Waiting | Baseline | Retrying | Delivered | Failed | Uncertain | Retired + Refused => NotSending;
+        Waiting | Baseline | Sending | Delivered | Failed | Uncertain | Retired + Due => NotDue;
     }
 }
 
@@ -24,14 +35,17 @@ docket_fsm::machine! {
 mod tests {
     use super::*;
     #[test]
-    fn only_waiting_ids_start_a_paste() {
+    fn only_new_or_due_ids_start_a_paste() {
         for row in TABLE {
             for &state in row.from {
                 let send =
                     step(state, row.event).is_ok_and(|next| next.effects.contains(&Effect::Send));
                 assert_eq!(
                     send,
-                    state == State::Waiting && row.event == Event::Reachable
+                    matches!(
+                        (state, row.event),
+                        (State::Waiting, Event::Reachable) | (State::Retrying, Event::Due)
+                    )
                 );
             }
         }
