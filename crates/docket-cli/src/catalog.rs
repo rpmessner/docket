@@ -71,7 +71,16 @@ const FIELDS: &[Flag] = &[
     ),
 ];
 const ASK: &[Flag] = &[
-    ("--ticket", "ID", "Required. Ticket this decision concerns."),
+    (
+        "--ticket",
+        "ID",
+        "Ticket this decision concerns. Use either --ticket or --pull.",
+    ),
+    (
+        "--pull",
+        "URL",
+        "GitHub pull request to confirm. Automatically included in evidence.",
+    ),
     (
         "--kind",
         "KIND",
@@ -443,6 +452,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Use confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.",
         ASK,
         [
+            "question new --pull https://github.com/demo/app/pull/7 --kind confirm --title 'Merge?' --ask 'Merge #7?' --recommend yes",
             "question new --ticket app-1 --kind confirm --title 'Ship?' \\\n    --ask 'Release v2?' --recommend yes --evidence app-1",
             "question new --ticket app-1 --kind choice --title 'Format' \\\n    --ask 'Which format?' --option CSV --option JSON"
         ],

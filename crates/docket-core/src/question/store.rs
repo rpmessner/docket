@@ -69,7 +69,12 @@ impl Questions {
         }
         let text = fs::read_to_string(&path).map_err(|e| io(&path, e))?;
         let q = Question::decode(&text).map_err(|e| io(&path, e))?;
-        if q.header.id != id || !q.header.ticket.starts_with(&format!("{}-", self.prefix)) {
+        if q.header.id != id
+            || q.header
+                .ticket
+                .as_ref()
+                .is_some_and(|id| !id.starts_with(&format!("{}-", self.prefix)))
+        {
             return Err(invalid(&path, "question id or ticket prefix mismatch"));
         }
         Ok((q, text))
@@ -111,34 +116,15 @@ impl Questions {
     pub fn create(&self, draft: Draft) -> Result<Question, RepositoryError> {
         Repository::with_write_lock(&self.root, || self.insert(draft, false))
     }
-    /// Create a task in the checkout that owns the confirmation.
+    /// Accept the displayed confirmation, including a legacy ticket question.
     /// # Errors
-    /// Refuses an invalid or unwritable task.
-    pub fn new_pull_ticket(&self, title: String, url: &str) -> Result<String, RepositoryError> {
-        Repository::write(&self.root, |repo| {
-            let mut ticket = repo.new_task(title, None)?;
-            ticket.body.push_str(url);
-            Ok(ticket)
-        })
-        .map(|ticket| ticket.id)
-    }
-
-    /// Accept the displayed confirmation only while its ticket is still open.
-    /// # Errors
-    /// Refuses a stale card, inactive ticket or failed publication.
+    /// Refuses a stale card, ambiguous pull request or failed publication.
     pub fn accept_pull(&self, card: &Question, url: &str) -> Result<Question, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
-            let repo = Repository::load(&self.root)?;
-            if !card.open_confirmation(url)
-                || card
-                    .evidence
-                    .iter()
-                    .any(|item| item != url && item.contains("/pull/"))
-                || repo.open_ticket(&card.header.ticket).is_none()
-            {
+            if !card.can_accept_pull(url) {
                 return Err(invalid(
                     &self.root,
-                    "no open pull confirmation on an active ticket",
+                    "expected an open confirmation for one pull request",
                 ));
             }
             self.publish_locked(
@@ -151,11 +137,11 @@ impl Questions {
         })
     }
 
-    /// Publish a new merge confirmation already answered by the owner in the window.
+    /// Publish a new merge confirmation accepted by the owner in the window.
     /// # Errors
-    /// Refuses stale selections, invalid tickets and publication failures. Existing
-    /// confirmations must instead go through `respond` with the displayed card.
-    pub fn approve_pull(&self, ticket: String, url: String) -> Result<Question, RepositoryError> {
+    /// Refuses duplicates, invalid URLs and publication failures. Existing
+    /// confirmations must instead go through `accept_pull` with the displayed card.
+    pub fn approve_pull(&self, url: String) -> Result<Question, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
             if self
                 .list()?
@@ -169,24 +155,24 @@ impl Questions {
             }
             self.insert(
                 Draft {
-                    ticket,
+                    ticket: None,
+                    pull: Some(url),
                     title: "Merge PR?".into(),
                     kind: super::Kind::Confirm,
                     options: Vec::new(),
                     recommendation: Some("yes".into()),
                     asked_by: None,
                     ask: "Merge this pull request?".into(),
-                    evidence: vec![url],
+                    evidence: Vec::new(),
                 },
                 true,
             )
         })
     }
     fn insert(&self, draft: Draft, accept: bool) -> Result<Question, RepositoryError> {
-        let repo = Repository::load(&self.root)?;
-        if repo.get(&draft.ticket).is_none()
-            || (accept && repo.open_ticket(&draft.ticket).is_none())
-            || !draft.ticket.starts_with(&format!("{}-", self.prefix))
+        if let Some(id) = &draft.ticket
+            && (!id.starts_with(&format!("{}-", self.prefix))
+                || Repository::load(&self.root)?.get(id).is_none())
         {
             return Err(invalid(&self.root, "unknown question ticket"));
         }

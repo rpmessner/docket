@@ -1,4 +1,3 @@
-mod approval;
 mod gh;
 mod images;
 mod refresh;
@@ -9,7 +8,7 @@ mod view;
 
 use crate::{Model, Shell};
 use docket_core::{
-    Repository, Ticket,
+    Repository,
     question::{Question, Questions, delivery},
 };
 use gpui::prelude::*;
@@ -82,36 +81,18 @@ impl Pull {
             ("Mergeable", None)
         }
     }
-    fn candidates<'a>(&'a self, repo: &'a Repository) -> Candidates<'a> {
-        let mut result = Candidates::default();
+    fn ticket_hint(&self, repo: &Repository) -> Option<&str> {
         for source in &self.sources.ordered {
-            let mut seen = std::collections::BTreeSet::new();
-            for id in source.iter().filter(|id| seen.insert(*id)) {
-                if let Some(ticket) = repo.open_ticket(id) {
-                    result.open.push(Candidate { id, ticket });
-                } else if let Some(ticket) = repo.get(id) {
-                    if ticket.status == docket_core::Status::Closed {
-                        result.closed.get_or_insert(ticket);
-                    }
-                } else if self.sources.added.contains(id)
-                    && id.split_once('-').map(|(prefix, _)| prefix) == repo.prefix()
-                {
-                    // An unmerged ticket cannot own a local confirmation yet.
-                    let ancestor = id
-                        .rmatch_indices('.')
-                        .find_map(|(index, _)| repo.open_ticket(id.get(..index)?));
-                    if let Some(ticket) = ancestor {
-                        result.open.push(Candidate { id, ticket });
-                    } else {
-                        result.no_parent.push(id);
-                    }
-                }
-            }
-            if !result.open.is_empty() || !result.no_parent.is_empty() {
-                break;
+            let mut matches = source.iter().filter(|id| {
+                repo.open_ticket(id).is_some()
+                    || (self.sources.added.contains(*id)
+                        && id.split_once('-').map(|(prefix, _)| prefix) == repo.prefix())
+            });
+            if let Some(first) = matches.next() {
+                return matches.all(|id| id == first).then_some(first.as_str());
             }
         }
-        result
+        None
     }
 }
 
@@ -121,71 +102,10 @@ struct Sources {
     added: std::collections::BTreeSet<String>,
 }
 
-struct Candidate<'a> {
-    id: &'a str,
-    ticket: &'a Ticket,
-}
-impl Candidate<'_> {
-    fn label(&self) -> String {
-        if self.id == self.ticket.id {
-            self.id.to_owned()
-        } else {
-            format!(
-                "{} (new in this pull request; recorded on {})",
-                self.id, self.ticket.id
-            )
-        }
-    }
-}
-
-#[derive(Default)]
-struct Candidates<'a> {
-    open: Vec<Candidate<'a>>,
-    no_parent: Vec<&'a str>,
-    closed: Option<&'a Ticket>,
-}
-
-#[derive(Clone)]
-enum Target {
-    Confirmation(Box<Question>),
-    Ticket(String),
-    New,
-}
-
-impl Target {
-    fn save(self, root: &Path, title: String, url: String) -> Result<Question, Receipt> {
-        let store = Questions::open(root).map_err(|_error| {
-            if matches!(self, Self::New) {
-                Receipt::NotCreated
-            } else {
-                Receipt::Unsaved
-            }
-        })?;
-        match self {
-            Self::Confirmation(q) => store
-                .accept_pull(&q, &url)
-                .map_err(|_error| Receipt::Unsaved),
-            Self::Ticket(id) => store
-                .approve_pull(id, url)
-                .map_err(|_error| Receipt::Unsaved),
-            Self::New => {
-                let id = store
-                    .new_pull_ticket(title, &url)
-                    .map_err(|_error| Receipt::NotCreated)?;
-                store
-                    .approve_pull(id.clone(), url)
-                    .map_err(|_error| Receipt::Created(id))
-            }
-        }
-    }
-}
-
 #[derive(Clone)]
 enum Receipt {
     Saving,
     Unsaved,
-    NotCreated,
-    Created(String),
     Local,
     Telling(String),
     Sent(String),
@@ -197,33 +117,10 @@ pub(super) struct Feed {
     listings: BTreeMap<PathBuf, Cache>,
     description: images::Description,
     requested: Option<Trigger>,
-    choosing: Option<String>,
     receipts: BTreeMap<String, Receipt>,
     pub(super) path: Option<OsString>,
 }
 impl Feed {
-    fn transition(&mut self, url: &str, event: approval::Event) -> bool {
-        use approval::{Effect, State as Mode};
-        let mode = if self.choosing.as_deref() == Some(url) {
-            Mode::Choosing
-        } else {
-            Mode::Listing
-        };
-        let Ok(next) = approval::step(mode, event) else {
-            return false;
-        };
-        for effect in next.effects {
-            match effect {
-                Effect::Dismiss => self.choosing = None,
-                Effect::ShowChooser => self.choosing = Some(url.into()),
-                Effect::Publish => return true,
-            }
-        }
-        false
-    }
-    pub(super) fn cancel(&mut self) {
-        self.transition("", approval::Event::Cancel);
-    }
     pub(super) fn snapshot(&self) -> Self {
         Self {
             requested: None,
@@ -283,6 +180,9 @@ impl Shell {
             .as_ref()?
             .iter()
             .find(|p| p.url == url)
+    }
+    pub(super) fn pull_title(&self, url: &str) -> Option<&str> {
+        self.pull(url).map(|p| p.title.as_str())
     }
     pub(super) fn has_pull(&self, url: &str) -> bool {
         self.pull(url).is_some()
@@ -403,14 +303,7 @@ impl Shell {
         })
         .detach();
     }
-    fn approve(
-        &mut self,
-        root: &Path,
-        p: &Pull,
-        target: Option<Target>,
-        event: approval::Event,
-        cx: &mut Context<Self>,
-    ) {
+    fn approve(&mut self, root: &Path, p: &Pull, card: Option<Question>, cx: &mut Context<Self>) {
         if !self.screen.pulls()
             || matches!(self.pulls.receipts.get(&p.url), Some(Receipt::Saving))
             || self.repo().is_none_or(|r| r.root != root)
@@ -423,16 +316,10 @@ impl Shell {
         {
             return;
         }
-        let previous = self.pulls.receipts.get(&p.url).cloned();
         cx.notify();
-        if !self.pulls.transition(&p.url, event) {
-            return;
-        }
         let root = root.to_owned();
         let url = p.url.clone();
         let number = p.number;
-        let Some(target) = target else { return };
-        let title = p.title.clone();
         let coordinator = self
             .model
             .as_ref()
@@ -444,24 +331,19 @@ impl Shell {
             let evidence = url.clone();
             let saved = cx
                 .background_spawn(async move {
-                    target
-                        .save(&dir, title, evidence)
-                        .map_err(|error| match previous {
-                            Some(receipt @ Receipt::Created(_))
-                                if matches!(error, Receipt::Unsaved) =>
-                            {
-                                receipt
-                            }
-                            _ => error,
-                        })
+                    let store = Questions::open(&dir)?;
+                    match card {
+                        Some(q) => store.accept_pull(&q, &evidence),
+                        None => store.approve_pull(evidence),
+                    }
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
                 cx.notify();
                 match saved {
                     Ok(question) => shell.published(&root, url, number, question, coordinator, cx),
-                    Err(error) => {
-                        shell.pulls.receipts.insert(url, error);
+                    Err(_error) => {
+                        shell.pulls.receipts.insert(url, Receipt::Unsaved);
                     }
                 }
             }));

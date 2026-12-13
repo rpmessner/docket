@@ -1,4 +1,4 @@
-use super::{Candidates, Pull, Receipt, Repository, Shell, Target, approval::Event};
+use super::{Pull, Receipt, Repository, Shell};
 use crate::theme::Theme;
 use gpui::{Div, div, prelude::*, rgb};
 
@@ -8,8 +8,7 @@ fn approval_receipt(t: Theme, receipt: Option<&Receipt>) -> Div {
         Some(Receipt::Sent(target)) => format!("Approved ✓ · sent to {target}"),
         Some(Receipt::Failed(target)) => format!("Approved ✓ · notice not delivered to {target}"),
         Some(Receipt::Local) => "Approved ✓ · no coordinator to tell".into(),
-        Some(Receipt::Unsaved | Receipt::Saving | Receipt::Created(_) | Receipt::NotCreated)
-        | None => "Approved ✓".into(),
+        Some(Receipt::Unsaved | Receipt::Saving) | None => "Approved ✓".into(),
     };
     t.recorded(message, matches!(receipt, Some(Receipt::Failed(_))))
 }
@@ -205,41 +204,22 @@ impl Shell {
             .border_l_4()
             .border_color(rgb(color))
             .p_3();
-        let candidates = p.candidates(repo);
-        let direct = match (card, receipt, candidates.open.as_slice()) {
-            (Some(q), _, _) => Some((
-                q.header.ticket.clone(),
-                Target::Confirmation(Box::new(q.clone())),
-            )),
-            (_, Some(Receipt::Created(id)), _) => Some((id.clone(), Target::Ticket(id.clone()))),
-            (_, _, [candidate]) if candidates.no_parent.is_empty() => Some((
-                candidate.label(),
-                Target::Ticket(candidate.ticket.id.clone()),
-            )),
-            _ => None,
-        };
-        let choosing =
-            !approved && direct.is_none() && self.pulls.choosing.as_ref() == Some(&p.url);
+        if let Some(id) = p.ticket_hint(repo) {
+            row = row.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.muted))
+                    .child(format!("→ {id}")),
+            );
+        }
         if approved {
             row = row.child(approval_receipt(t, receipt));
         } else if matches!(receipt, Some(Receipt::Saving)) {
             row = row.child(t.recorded("Saving approval…".into(), true));
-        } else if choosing {
-            row = row.child(t.recorded("Confirm below ↓".into(), true));
         } else if let Some(q) = card
-            && (repo.open_ticket(&q.header.ticket).is_none()
-                || q.evidence
-                    .iter()
-                    .any(|item| item != &p.url && item.contains("/pull/")))
+            && !q.can_accept_pull(&p.url)
         {
-            let label = if repo
-                .get(&q.header.ticket)
-                .is_some_and(|t| t.status == docket_core::Status::Closed)
-            {
-                "Ticket closed · Review in Questions"
-            } else {
-                "Review in Questions"
-            };
+            let label = "Review in Questions";
             let id = q.header.id.clone();
             row = row.child(
                 t.button(("review", p.number), label.into(), false)
@@ -249,156 +229,30 @@ impl Shell {
                     })),
             );
         } else {
-            row = row.child(Self::approve_button(
-                repo,
-                p,
-                direct,
-                status.1.is_none(),
-                t,
-                cx,
-            ));
+            let root = repo.root.clone();
+            let pull = p.clone();
+            let card = card.cloned();
+            let primary = status.1.is_none();
+            row = row.child(
+                t.button(("approve", p.number), "Approve".into(), primary)
+                    .when(!primary, |button| {
+                        button.border_1().border_color(rgb(t.muted))
+                    })
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        cx.stop_propagation();
+                        shell.pull_click(&format!("Approve #{}", pull.number));
+                        shell.approve(&root, &pull, card.clone(), cx);
+                    })),
+            );
         }
         block = block.child(row);
-        let failure = match receipt {
-            Some(Receipt::Unsaved) => {
-                Some("Not saved. Check the question and ticket, then refresh.".into())
-            }
-            Some(Receipt::NotCreated) => Some("Ticket not created. Approval not saved.".into()),
-            Some(Receipt::Created(id)) => Some(format!("Created {id}. Approval not saved.")),
-            _ => None,
-        };
-        if !approved
-            && !choosing
-            && let Some(message) = failure
-        {
-            block = block.child(div().text_color(rgb(red)).child(message));
-        }
-        if choosing {
-            block = block.child(Self::choose_ticket(repo, p, &candidates, t, cx));
+        if !approved && matches!(receipt, Some(Receipt::Unsaved)) {
+            block = block.child(
+                div()
+                    .text_color(rgb(red))
+                    .child("Approval not saved. Check the question, then refresh."),
+            );
         }
         block
-    }
-    fn approve_button(
-        repo: &Repository,
-        p: &Pull,
-        direct: Option<(String, Target)>,
-        primary: bool,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        let root = repo.root.clone();
-        let pull = p.clone();
-        let (label, target) = direct.unzip();
-        let group = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .when_some(label, |group, label| {
-                group.child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(t.muted))
-                        .child(format!("→ {label}")),
-                )
-            });
-        group.child(
-            t.button(("approve", p.number), "Approve".into(), primary)
-                .when(!primary, |button| {
-                    button.border_1().border_color(rgb(t.muted))
-                })
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    cx.stop_propagation();
-                    shell.pull_click(&format!("Approve #{}", pull.number));
-                    let event = if target.is_some() {
-                        Event::Matched
-                    } else {
-                        Event::Unmatched
-                    };
-                    shell.approve(&root, &pull, target.clone(), event, cx);
-                })),
-        )
-    }
-    fn choose_ticket(
-        repo: &Repository,
-        p: &Pull,
-        candidates: &Candidates<'_>,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        let prompt = if !candidates.open.is_empty() {
-            "Choose a ticket to record your approval:".into()
-        } else if !candidates.no_parent.is_empty() {
-            "Create a ticket to record your approval?".into()
-        } else if let Some(ticket) = candidates.closed {
-            format!(
-                "{} is closed. Create a ticket to record your approval?",
-                ticket.id
-            )
-        } else {
-            "No matching ticket. Create a ticket to record your approval?".into()
-        };
-        let mut choices = div().flex().flex_col().gap_2().text_sm().child(prompt);
-        for candidate in &candidates.open {
-            let root = repo.root.clone();
-            let pull = p.clone();
-            let id = candidate.ticket.id.clone();
-            choices = choices.child(
-                t.button(
-                    gpui::SharedString::from(format!("ticket-{}", candidate.id)),
-                    format!(
-                        "Approve #{} on {}   {}",
-                        p.number,
-                        candidate.label(),
-                        candidate.ticket.title
-                    ),
-                    false,
-                )
-                .bg(rgb(t.background))
-                .text_color(rgb(t.accent))
-                .truncate()
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    cx.stop_propagation();
-                    shell.pull_click(&format!("Approve #{} on {id}", pull.number));
-                    shell.approve(
-                        &root,
-                        &pull,
-                        Some(Target::Ticket(id.clone())),
-                        Event::Pick,
-                        cx,
-                    );
-                })),
-            );
-        }
-        for id in &candidates.no_parent {
-            choices = choices.child(format!(
-                "{id} is new in this pull request and has no parent here yet."
-            ));
-        }
-        if candidates.open.is_empty() || !candidates.no_parent.is_empty() {
-            let root = repo.root.clone();
-            let pull = p.clone();
-            choices = choices.child(
-                t.button(
-                    "new-pull-ticket",
-                    "New ticket for this pull request".into(),
-                    true,
-                )
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    cx.stop_propagation();
-                    shell.pull_click(&format!("New ticket for #{}", pull.number));
-                    shell.approve(&root, &pull, Some(Target::New), Event::Pick, cx);
-                })),
-            );
-        }
-        choices.child(
-            t.button("cancel-ticket", "Cancel".into(), false)
-                .bg(rgb(t.background))
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    cx.stop_propagation();
-                    shell.pull_click("Cancel");
-                    shell.pulls.cancel();
-                    cx.notify();
-                })),
-        )
     }
 }

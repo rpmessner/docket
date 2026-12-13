@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 pub mod delivery;
 mod record;
 mod store;
-pub use record::{Asker, Draft, Entry, Header, Question};
+pub use record::{Asker, Draft, Entry, Header, Question, pull_identity};
 pub use store::{Change, Questions};
 
 #[cfg(test)]
