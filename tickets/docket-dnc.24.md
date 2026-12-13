@@ -28,3 +28,4 @@ Design first: mock-ups for Ryan to react to (builds/<this ticket>/evidence/). Th
 ## Notes
 - 2026-12-13 user: 2026-12-13: Ryan picked design A, the timeline of created, last note and last change (question docket-q-64c48439978f6059), over the recommended C.
 - 2026-12-13 user: 2026-12-13: Timeline screen merged (PR #44) with the idleness fallback (PR #46). Remaining for this ticket: triage actions (still wanted, defer, close) from the Timeline; not started, needs Ryan's decision on which actions.
+- 2026-12-13 user: 2026-12-13: owner picked A in docket-q-a5a6dd151d31c9d0: three buttons on a Timeline row (Still wanted, Defer, Close as stale).
