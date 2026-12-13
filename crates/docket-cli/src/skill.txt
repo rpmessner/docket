@@ -1,0 +1,45 @@
+# docket: tickets and decisions in Markdown
+
+Run inside the repository. Read its AGENTS.md before writing. Tickets live in
+`tickets/`. A parent groups children; a blocker must close before work is ready.
+Use `docket help` to list commands and `docket question new --help` for exact
+arguments. Replace the sample IDs below with IDs from command output.
+
+## Pick and finish work
+
+    docket ready
+    docket show app-1
+    docket update app-1 --status in_progress
+    docket note app-1 'Reproduced with an empty index'
+    docket close app-1 --reason 'Fixed empty search; regression test passes'
+    docket check
+
+Pick an open non-epic from ready (priority 0 first). If none qualify, inspect
+`docket ls --status in_progress` and `docket tree`. Verify the work before
+closing. For new work use `docket new 'Fix search'` and keep the returned id.
+
+## Ask Ryan and wait
+
+Only Ryan may answer or reopen a question. Never pass --ryan as an agent.
+Where the repo permits questions, ask before acting on an unresolved decision:
+
+    docket question new --ticket app-1 --kind confirm --title 'Release?' \
+      --ask 'Ship the fix today?' --recommend yes --evidence app-1
+    docket question wait app-q-0123456789abcdef --timeout 300
+
+Use id from question new, not the ticket ID. Questions live in `questions/` in
+the main checkout even from a worktree. The file is authoritative, not a
+terminal notification. Wait continues through open and set_aside. On exit 0
+inspect status:
+
+- answered: read answer or run `docket question show <id>`.
+- needs_evidence: run `docket question evidence <id> <repo-path>` and wait again.
+- withdrawn: stop. To withdraw an obsolete request use `docket question withdraw <id>`.
+
+## Output and exits
+
+Data is text on a terminal, JSON when piped. --json forces JSON. Empty lists
+are []. `docket doc path` prints a bare path unless given --json. Help, version
+and this guide are text. Exit 0 means success, 2 means failure (check stderr
+or the JSON check report), 124 means wait timed out. Wait again on timeout;
+silence is not approval.

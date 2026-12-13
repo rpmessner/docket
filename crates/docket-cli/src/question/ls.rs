@@ -5,11 +5,11 @@ pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<(), 
     }
     let questions = store.list()?;
     if json {
-        return Ok(output::json(&questions)?);
+        return output::json(&questions).map_err(CliError::Stdout);
     }
     let mut out = io::stdout().lock();
     for q in &questions {
-        summary(&mut out, q)?;
+        summary(&mut out, q).map_err(CliError::Stdout)?;
     }
     Ok(())
 }

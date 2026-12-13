@@ -16,15 +16,9 @@ use std::{
     process::ExitCode,
 };
 
-pub(super) fn run(args: &[String], json: bool) -> Result<ExitCode, CliError> {
-    let Some((verb, tail)) = args.split_first() else {
-        return Err(usage(
-            "expected question new, ls, show, answer, withdraw, evidence, reopen or wait",
-        )
-        .into());
-    };
+pub(super) fn run(path: &str, tail: &[String], json: bool) -> Result<ExitCode, CliError> {
     let store = Questions::open(&env::current_dir()?)?;
-    match verb.as_str() {
+    match path.strip_prefix("question ").unwrap_or(path) {
         "new" => new::run(&store, tail, json)?,
         "ls" => ls::run(&store, tail, json)?,
         "show" => show::run(&store, tail, json)?,
@@ -80,7 +74,10 @@ fn response(action: &Action) -> String {
         Action::Withdraw => "withdrawn".into(),
     }
 }
-fn display(q: &Question, json: bool) -> io::Result<()> {
+fn display(q: &Question, json: bool) -> Result<(), CliError> {
+    render(q, json).map_err(CliError::Stdout)
+}
+fn render(q: &Question, json: bool) -> io::Result<()> {
     if json {
         return output::json(q);
     }
