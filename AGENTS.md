@@ -32,8 +32,9 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 
 All crates inherit `[workspace.lints]`. Core has no terminal, window, async runtime,
 database or network dependencies. CLI and window may depend on core; core never
-imports them, and window never imports CLI. The window is a dependency-free stub;
-GPUI 0.3 (see branch `probe/gpui-window`) is not built by this gate.
+imports them, and window never imports CLI. The gate builds GPUI through the window
+crate. For CLI-only iterations, run `cargo test -p docket-cli --no-default-features --locked`.
+The default `window` feature keeps `docket ui` in normal installs.
 
 For a justified pixel-arithmetic exception, use a narrowly scoped
 `#[expect(clippy::float_arithmetic, reason = "<why this operation is safe>")]`
