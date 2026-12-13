@@ -165,7 +165,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ages",
         "List ticket age and idle days, longest idle first.",
         "[options]",
-        "Includes closed tickets. Age counts days since created; idle counts days\nsince the last commit to the ticket file. Unknown idle sorts last.\nJSON adds age_days, idle_days, last_commit, commits, last_note (last dated\nNotes bullet), status_since, ready and dirty (file differs from HEAD).\nUnavailable facts are null, including Git facts for shallow or untracked\ntickets. An imported status without a known start has no status_since.",
+        "Includes closed tickets. Age counts days since created; idle counts days\nsince the last commit to the ticket file. Sorting and --idle-over use\nthat raw idle value. Unknown idle sorts last.\nEFFECTIVE (effective_idle_days) is the Timeline idle count. With one\ncommit it counts from the last note or, without a note, creation.\nBASIS (idle_basis) is commit, note or created.\nJSON also adds age_days, idle_days, last_commit, commits, last_note (last dated\nNotes bullet), status_since, ready and dirty (file differs from HEAD).\nUnavailable facts are null, including Git facts for shallow or untracked\ntickets. An imported status without a known start has no status_since.",
         &[
             STATUS,
             (

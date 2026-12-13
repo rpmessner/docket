@@ -1,5 +1,9 @@
 use crate::{Args, CliError, output, usage};
-use docket_core::{Repository, ages::Age, status};
+use docket_core::{
+    Repository,
+    ages::{Age, IdleBasis},
+    status,
+};
 use std::{
     cmp::Reverse,
     io::{self, Write},
@@ -52,16 +56,25 @@ fn table(rows: &[Age<'_>]) -> io::Result<()> {
         .unwrap_or(2);
     writeln!(
         out,
-        "{:<width$}  {:<11}  IDLE   AGE  LAST COMMIT  TITLE",
+        "{:<width$}  {:<11}  IDLE   AGE  LAST COMMIT  EFFECTIVE  BASIS    TITLE",
         "ID", "STATUS"
     )?;
     for row in rows {
         let idle = row
             .idle_days
             .map_or_else(|| "-".into(), |days| days.to_string());
+        let effective = row
+            .effective_idle_days
+            .map_or_else(|| "-".into(), |days| days.to_string());
+        let basis = match row.idle_basis {
+            Some(IdleBasis::Commit) => "commit",
+            Some(IdleBasis::Note) => "note",
+            Some(IdleBasis::Created) => "created",
+            None => "-",
+        };
         writeln!(
             out,
-            "{:<width$}  {:<11}  {idle:>4}  {:>4}  {:<11}  {}",
+            "{:<width$}  {:<11}  {idle:>4}  {:>4}  {:<11}  {effective:>9}  {basis:<7}  {}",
             row.ticket.id,
             row.ticket.status.as_str(),
             row.age_days,

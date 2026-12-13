@@ -68,6 +68,15 @@ class Commands(unittest.TestCase):
         self.assertEqual((active['age_days'], active['idle_days'], active['commits'], active['ready'], active['dirty']),
                          (4, 2, 3, False, True))
         self.assertIsNone(new['commits'])
+        self.assertEqual([(r['effective_idle_days'], r['idle_basis']) for r in (imported, active, new)],
+                         [(imported['age_days'], 'created'), (2, 'commit'), (None, None)])
+        self.assertEqual(self.read(*args, '--idle-over', '4'), [])
+        with (self.root / 'tickets/test-2.md').open('a') as file:
+            file.write('## Notes\n- 2026-12-15 Ryan: after import\n')
+        self.assertEqual(self.read('ls', '--ages')[1]['idle_basis'], 'note')
+        imported = self.read(*args)[0]
+        self.assertEqual((imported['idle_days'], imported['effective_idle_days'], imported['idle_basis']),
+                         (4, 1, 'note'))
         self.assertEqual(self.read(*args, '--status=open', '--idle-over', '3'), [imported])
         self.put('test-1', status='open')
         self.assertIsNone(self.read('ls', '--json', '--ages')[0]['status_since'])
