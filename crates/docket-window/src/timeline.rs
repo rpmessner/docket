@@ -60,10 +60,13 @@ impl Timeline {
     pub(super) fn contains(&self, id: &str) -> bool {
         self.rows.iter().any(|row| row.id == id)
     }
-    fn axis(&self, width: i32) -> Axis {
+    fn axis(&self, width: i32, view: Viewport) -> Axis {
+        let days = view.span.unwrap_or(self.days).clamp(1, self.days);
         Axis {
-            days: self.days,
+            days,
             width,
+            near: view.near.clamp(0, self.days.saturating_sub(days)),
+            total: self.days,
         }
     }
 }
@@ -71,10 +74,71 @@ impl Timeline {
 struct Axis {
     days: i32,
     width: i32,
+    near: i32,
+    total: i32,
+}
+#[derive(Clone, Copy)]
+pub(super) struct Viewport {
+    span: Option<i32>,
+    near: i32,
+    gesture: crate::graph::State,
+    press: i32,
+    start: i32,
+}
+impl Default for Viewport {
+    fn default() -> Self {
+        Self {
+            span: None,
+            near: 0,
+            gesture: crate::graph::State::Idle,
+            press: 0,
+            start: 0,
+        }
+    }
+}
+impl Viewport {
+    fn zoom(&mut self, axis: Axis, inward: bool) {
+        let days = if inward {
+            axis.days.div_euclid(2).max(1)
+        } else {
+            axis.days.saturating_mul(2).min(axis.total)
+        };
+        self.span = (days < axis.total).then_some(days);
+        self.near = axis.near.min(axis.total.saturating_sub(days));
+    }
+    fn pointer(&mut self, axis: Axis, event: crate::graph::Event, x: i32) {
+        use crate::graph::{self, Event, State};
+        if event == Event::Drag && self.gesture == State::Pressed && self.press.abs_diff(x) <= 4 {
+            return;
+        }
+        let Ok(next) = graph::step(self.gesture, event) else {
+            return;
+        };
+        self.gesture = next.to;
+        if event == Event::Press {
+            self.press = x;
+            self.start = axis.near;
+        }
+        if next.effects.contains(&graph::Effect::Pan) {
+            // Measure from press, so sub-day mouse moves accumulate.
+            let delta = x
+                .saturating_sub(self.press)
+                .saturating_mul(axis.days)
+                .checked_div(axis.width)
+                .unwrap_or_default();
+            self.near = self
+                .start
+                .saturating_add(delta)
+                .clamp(0, axis.total.saturating_sub(axis.days));
+        }
+    }
 }
 impl Axis {
+    fn visible(self, days: i32) -> bool {
+        (self.near..=self.near.saturating_add(self.days)).contains(&days)
+    }
     fn x(self, days: i32) -> i32 {
-        let dx = i64::from(days)
+        let dx = i64::from(days.saturating_sub(self.near).max(0))
             .saturating_mul(i64::from(self.width))
             .checked_div(i64::from(self.days))
             .unwrap_or_default();
@@ -87,6 +151,29 @@ impl Axis {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn zoom_and_drag_stay_in_history_and_ignore_four_pixels() {
+        use crate::graph::Event;
+        let chart = Timeline {
+            days: 60,
+            rows: Vec::new(),
+        };
+        let mut view = Viewport::default();
+        view.zoom(chart.axis(120, view), true);
+        let axis = chart.axis(120, view);
+        assert_eq!(axis.days, 30);
+        view.pointer(axis, Event::Press, 10);
+        view.pointer(axis, Event::Drag, 14);
+        assert_eq!(view.near, 0);
+        view.pointer(axis, Event::Drag, 50);
+        let moved = chart.axis(120, view);
+        assert_eq!((moved.x(40), moved.x(10)), (0, 120));
+        view.pointer(moved, Event::Drag, 200);
+        assert_eq!(view.near, 30);
+        view.pointer(moved, Event::Release, 200);
+        view.zoom(chart.axis(120, view), false);
+        assert_eq!(chart.axis(120, view).near, 0);
+    }
     #[test]
     fn one_day_range_orders_idle_before_recent_before_unknown() {
         let ticket = docket_core::parse(include_str!(
@@ -114,7 +201,10 @@ mod tests {
         assert!(first.single && !last.single);
         assert_eq!((first.note, last.since), (Some(1), None));
         assert_eq!(
-            (chart.axis(300).x(first.age), chart.axis(300).x(0)),
+            (
+                chart.axis(300, Viewport::default()).x(first.age),
+                chart.axis(300, Viewport::default()).x(0)
+            ),
             (0, 300)
         );
     }

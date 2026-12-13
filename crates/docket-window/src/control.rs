@@ -7,6 +7,7 @@ use std::{io, time::Instant};
 #[derive(Default)]
 pub(super) struct Scroll {
     pub board: ScrollHandle,
+    pub timeline: ScrollHandle,
     pub drawer: ScrollHandle,
     pub repos: ScrollHandle,
     pub notices: ScrollHandle,
@@ -21,6 +22,7 @@ impl Scroll {
         }
         Self {
             board: copy(&self.board),
+            timeline: copy(&self.timeline),
             drawer: copy(&self.drawer),
             repos: copy(&self.repos),
             notices: copy(&self.notices),
@@ -190,6 +192,10 @@ impl Shell {
             }
             if matches!(event, Event::Switch | Event::ShowGraph) {
                 self.graph = graph::Viewport::default();
+            }
+            if matches!(event, Event::Switch | Event::ShowTimeline) {
+                self.time_view = crate::timeline::Viewport::default();
+                self.scroll.timeline = ScrollHandle::default();
             }
             self.screen = next.to;
             for effect in next.effects {

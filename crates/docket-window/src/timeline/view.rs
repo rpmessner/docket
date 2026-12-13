@@ -1,6 +1,9 @@
 use super::{Axis, Row, Timeline};
 use crate::{Event, Shell, theme::Theme};
-use gpui::{Div, Pixels, SharedString, div, prelude::*, px, rgb};
+use gpui::{
+    Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
+    SharedString, div, prelude::*, px, rgb,
+};
 
 fn pixels(n: i32) -> Pixels {
     Pixels::from(f64::from(n))
@@ -24,12 +27,15 @@ impl Shell {
             .unwrap_or(i32::MAX)
             .saturating_sub(if self.screen.drawer() { 380 } else { 0 });
         let title = width.saturating_mul(2).div_euclid(5);
-        let axis = chart.axis(width.saturating_sub(title).saturating_sub(142).max(1));
+        let axis = chart.axis(
+            width.saturating_sub(title).saturating_sub(142).max(1),
+            self.time_view,
+        );
         let [warm, ready, _] = t.colors;
         let mut legend = strip()
             .h(px(34.))
             .px_4()
-            .gap_4()
+            .gap_2()
             .text_xs()
             .overflow_hidden()
             .whitespace_nowrap();
@@ -39,8 +45,14 @@ impl Shell {
             ("● Last commit", t.accent),
             ("▪ Status since", ready),
             ("━ Idle", warm),
+            ("¹ One commit", t.muted),
         ] {
             legend = legend.child(div().text_color(rgb(color)).child(name));
+        }
+        if width >= 760 && axis.total > 1 {
+            legend = legend
+                .child(div().flex_1())
+                .child("Wheel on dates to zoom · Drag to pan");
         }
         let header = strip()
             .h(px(32.))
@@ -53,10 +65,11 @@ impl Shell {
                     .truncate()
                     .child("Ticket · longest idle first"),
             )
-            .child(axis.header())
+            .child(axis.header(cx))
             .child(div().flex_1().pr_5().text_right().child("Idle / Age"));
         let mut list = div()
             .id(("timeline", self.repo))
+            .track_scroll(&self.scroll.timeline)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -77,11 +90,54 @@ impl Shell {
     }
 }
 impl Axis {
-    fn header(self) -> Div {
+    fn header(self, cx: &Context<Shell>) -> Div {
+        use crate::graph::Event as Pointer;
+        let x = |v: Pixels| i32::try_from(u32::from(v)).unwrap_or(i32::MAX);
         let mut track = div()
+            .cursor(gpui::CursorStyle::OpenHand)
+            .on_scroll(cx.listener(move |shell, e: &ScrollEvent, _, cx| {
+                let dy = e.delta.pixel_delta(px(20.)).y;
+                if dy != px(0.) {
+                    shell.time_view.zoom(self, dy > px(0.));
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |shell, e: &MouseDownEvent, _, _| {
+                    shell
+                        .time_view
+                        .pointer(self, Pointer::Press, x(e.position.x));
+                }),
+            )
+            .on_mouse_move(cx.listener(move |shell, e: &MouseMoveEvent, _, cx| {
+                if e.dragging() {
+                    shell
+                        .time_view
+                        .pointer(self, Pointer::Drag, x(e.position.x));
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |shell, e: &MouseUpEvent, _, _| {
+                    shell
+                        .time_view
+                        .pointer(self, Pointer::Release, x(e.position.x));
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(move |shell, e: &MouseUpEvent, _, _| {
+                    shell
+                        .time_view
+                        .pointer(self, Pointer::Cancel, x(e.position.x));
+                }),
+            )
             .relative()
             .w(pixels(self.width))
-            .h(px(20.))
+            .h(px(28.))
+            .line_height(px(28.))
             .flex_none();
         let count = self.days.min(self.width.div_euclid(84)).max(1);
         for i in 0..=count {
@@ -89,7 +145,8 @@ impl Axis {
                 .days
                 .saturating_mul(i)
                 .checked_div(count)
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .saturating_add(self.near);
             let label = if days == 0 {
                 "Today".to_owned()
             } else {
@@ -124,10 +181,8 @@ impl Row {
             _ => t.accent,
         };
         let id = self.id.clone();
-        let mut meta = format!("{} · {}", self.id, self.label);
-        if self.single {
-            meta.push_str(" · 1 commit");
-        }
+        let marker = if self.single { "¹" } else { "" };
+        let meta = format!("{}{marker} · {}", self.id, self.label);
         let idle = self.idle.map_or_else(|| "—".into(), |d| format!("{d}d"));
         strip()
             .id(SharedString::from(id.clone()))
@@ -171,14 +226,17 @@ impl Row {
         let [warm, ready, _] = t.colors;
         let mut track = div().relative().flex_none().w(pixels(axis.width)).h_full();
         let created = axis.x(self.age);
-        track = track.child(
-            div()
-                .absolute()
-                .left(pixels(axis.width))
-                .w(px(1.))
-                .h_full()
-                .bg(rgb(t.border)),
-        );
+        if axis.near == 0 {
+            track = track.child(
+                div()
+                    .absolute()
+                    .left(pixels(axis.width))
+                    .w(px(1.))
+                    .h_full()
+                    .bg(rgb(t.muted))
+                    .opacity(0.55),
+            );
+        }
         if let Some(days) = self.idle {
             let x = axis.x(days);
             track = track
@@ -201,18 +259,20 @@ impl Row {
                         .bg(rgb(warm)),
                 );
         }
-        track = track.child(
-            div()
-                .absolute()
-                .left(pixels(created.saturating_sub(7)))
-                .top(px(18.))
-                .size(px(14.))
-                .rounded_full()
-                .border_1()
-                .border_color(rgb(t.foreground))
-                .bg(rgb(t.surface)),
-        );
-        if let Some(days) = self.idle {
+        if axis.visible(self.age) {
+            track = track.child(
+                div()
+                    .absolute()
+                    .left(pixels(created.saturating_sub(7)))
+                    .top(px(18.))
+                    .size(px(14.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(t.foreground))
+                    .bg(rgb(t.surface)),
+            );
+        }
+        if let Some(days) = self.idle.filter(|d| axis.visible(*d)) {
             track = track.child(
                 div()
                     .absolute()
@@ -223,7 +283,7 @@ impl Row {
                     .bg(rgb(t.accent)),
             );
         }
-        if let Some(days) = self.note {
+        if let Some(days) = self.note.filter(|d| axis.visible(*d)) {
             track = track.child(
                 div()
                     .absolute()
@@ -236,7 +296,7 @@ impl Row {
                     .child("◆"),
             );
         }
-        if let Some(days) = self.since {
+        if let Some(days) = self.since.filter(|d| axis.visible(*d)) {
             track = track.child(
                 div()
                     .absolute()
