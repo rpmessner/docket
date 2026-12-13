@@ -104,16 +104,26 @@ fn read_reply<T: DeserializeOwned>(child: &mut Child, deadline: Instant) -> io::
     })?;
     let bytes = receiver
         .recv_timeout(remaining(deadline)?)
-        .map_err(io::Error::other)??;
+        .map_err(|error| match error {
+            mpsc::RecvTimeoutError::Timeout => io::Error::from(io::ErrorKind::TimedOut),
+            mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
+        })??;
     if u64::try_from(bytes.len()).is_ok_and(|size| size >= LIMIT) {
         return Err(io::Error::other("hc output too large"));
     }
     loop {
         if let Some(status) = child.try_wait()? {
             if !status.success() {
-                return Err(io::Error::other("hc failed"));
+                return Err(io::Error::other(match status.code() {
+                    Some(3) => "terminal not found",
+                    Some(9) => "terminal blocked",
+                    Some(10) => "terminal status changed",
+                    Some(11) => "terminal finished",
+                    _ => "hc failed",
+                }));
             }
-            return Ok(serde_json::from_slice(&bytes)?);
+            return serde_json::from_slice(&bytes)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
         }
         thread::sleep(remaining(deadline)?.min(Duration::from_millis(1)));
     }
