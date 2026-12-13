@@ -37,7 +37,11 @@ mod tests {
             let mut cmd = Command::new(BIN);
             cmd.current_dir(self.0.path())
                 .env_remove("HC_TERMINAL_ID")
+                .env("XDG_CONFIG_HOME", self.0.path())
                 .args(args);
+            if args.first() == Some(&"question") {
+                cmd.env("PATH", "/usr/bin:/bin");
+            }
             cmd
         }
         fn ticket(&self, args: &[&str]) -> Ticket {

@@ -1,8 +1,20 @@
-//! Compare successful snapshots only. The first snapshot seeds membership silently.
-use crate::{Model, Shell, model};
+//! Keep a window-local receipt per ready ID and destination. Never persist a route.
+use crate::{Shell, model};
 use docket_core::question::delivery::Wake;
 use gpui::{AppContext, Context};
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+pub(super) type Ledger = BTreeMap<PathBuf, Receipts>;
+#[derive(Clone, Default)]
+pub(super) struct Receipts {
+    address: Option<String>,
+    ids: BTreeMap<String, Receipt>,
+}
+mod receipt;
+use receipt::State as Receipt;
 
 docket_fsm::machine! {
     states { Absent, Seen }
@@ -34,12 +46,49 @@ pub(super) fn left_listing(still_listed: bool) -> bool {
 }
 
 impl Shell {
-    pub(super) fn wake_ready(&self, model: &Model, cx: &Context<Self>) {
-        let Some(old) = &self.model else { return };
+    pub(super) fn coordinator_warning(&self, root: &Path) -> Option<String> {
+        let model = self.model.as_ref()?;
+        let route = model.routes.get(root)?;
+        let answers = self.failed_answers(root);
+        let name = model::name(root);
+        if route.address().is_some() {
+            if self
+                .wakes
+                .get(root)
+                .is_some_and(|r| r.ids.values().any(|s| *s == Receipt::Failed))
+            {
+                return Some(format!(
+                    "Could not send Go marks for {name}. Check the coordinator."
+                ));
+            }
+            return (answers > 0).then(|| {
+                format!("Answers waiting for {name}: {answers}. Choose Resend in Questions.")
+            });
+        }
+        let marks = self.wakes.get(root).map_or(0, |r| {
+            r.ids
+                .iter()
+                .filter(|(id, _)| !self.live.as_ref().is_some_and(|live| live.contains(*id)))
+                .count()
+        });
+        if marks == 0 && answers == 0 {
+            return None;
+        }
+        route.warning(&name, marks, answers)
+    }
+
+    pub(super) fn wake_ready(&mut self, startup: bool, cx: &Context<Self>) {
+        let Some(model) = &self.model else { return };
+        self.wakes
+            .retain(|root, _| model.repos.iter().any(|r| &r.root == root));
         for (root, queue) in &model.queue {
-            let Some(previous) = old.queue.get(root) else {
-                continue;
-            };
+            let address = model.coordinator(root);
+            let receipts = self.wakes.entry(root.clone()).or_default();
+            if address.is_some() && receipts.address.as_deref() != address {
+                receipts.address = address.map(str::to_owned);
+                receipts.ids.clear();
+            }
+            receipts.ids.retain(|id, _| queue.contains(id));
             let Some(repo) = model
                 .repos
                 .iter()
@@ -50,16 +99,36 @@ impl Shell {
             };
             let ids: Vec<_> = queue
                 .iter()
-                .filter(|id| change(previous.contains(*id), true) == Some(Effect::Enter))
                 .filter(|id| {
                     repo.get(id).is_some_and(|ticket| {
                         !docket_core::graph::building(ticket, self.live.as_ref())
                     })
                 })
+                .filter(|id| {
+                    if address.is_none() {
+                        if let std::collections::btree_map::Entry::Vacant(entry) =
+                            receipts.ids.entry((*id).clone())
+                        {
+                            entry.insert(Receipt::Waiting);
+                            return !startup;
+                        }
+                        return false;
+                    }
+                    let state = receipts.ids.entry((*id).clone()).or_insert(if startup {
+                        Receipt::Baseline
+                    } else {
+                        Receipt::Waiting
+                    });
+                    let Ok(next) = receipt::step(*state, receipt::Event::Reachable) else {
+                        return false;
+                    };
+                    *state = next.to;
+                    next.effects.contains(&receipt::Effect::Send)
+                })
                 .cloned()
                 .collect();
             if !ids.is_empty() {
-                Self::wake(root, model.coordinator(root), Wake::Ready(ids), cx);
+                Self::wake(root, address, Wake::Ready(ids), cx);
             }
         }
     }
@@ -73,14 +142,39 @@ impl Shell {
         };
         let root = root.to_owned();
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let (notice, address, result) = cx
                 .background_spawn(async move {
-                    notice.send(address.ok_or("no coordinator configured")?)
+                    let result = address
+                        .clone()
+                        .ok_or_else(|| "no reachable coordinator".to_owned())
+                        .and_then(|a| notice.send(a));
+                    (notice, address, result)
                 })
                 .await;
-            if let Err(reason) = result {
-                drop(this.update(cx, |shell, _| shell.wake_failed(&root, ids, reason)));
-            }
+            drop(this.update(cx, |shell, cx| {
+                if let Wake::Ready(batch) = notice
+                    && address.is_some()
+                    && let Some(receipts) =
+                        shell.wakes.get_mut(&root).filter(|r| r.address == address)
+                {
+                    for id in batch {
+                        let event = if result.is_ok() {
+                            receipt::Event::Success
+                        } else {
+                            receipt::Event::Failure
+                        };
+                        if let Some(item) = receipts.ids.get_mut(&id)
+                            && let Ok(next) = receipt::step(*item, event)
+                        {
+                            *item = next.to;
+                        }
+                    }
+                    cx.notify();
+                }
+                if let Err(reason) = result {
+                    shell.wake_failed(&root, ids, reason);
+                }
+            }));
         })
         .detach();
     }

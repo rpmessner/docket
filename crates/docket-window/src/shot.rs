@@ -29,6 +29,7 @@ impl Shell {
             divider: self.divider.clone(),
             live: self.live.clone(),
             builds: self.builds.clone(),
+            wakes: self.wakes.clone(),
             limits: self.limits,
             limit_error: self.limit_error.clone(),
             scroll: self.scroll.copy(),

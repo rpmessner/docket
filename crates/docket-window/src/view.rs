@@ -132,6 +132,11 @@ impl Shell {
         let label = model::name(&repo.root);
         let active = index == self.repo;
         let button = if repo.readable().is_some() {
+            let label = if self.coordinator_warning(&repo.root).is_some() {
+                format!("{label}  !")
+            } else {
+                label
+            };
             t.button(("repo", index), label, active)
                 .relative()
                 .when_some(count_label(self.waiting_count(index)), |button, count| {
@@ -219,6 +224,15 @@ impl Shell {
             .border_color(rgb(t.border));
         if let Some(indicator) = self.build_indicator(t, cx) {
             footer = footer.child(div().flex_1()).child(indicator);
+            if let Some(warning) = self.repo().and_then(|r| self.coordinator_warning(&r.root)) {
+                footer = footer.child(
+                    div()
+                        .w_full()
+                        .text_right()
+                        .text_color(rgb(t.colors[2]))
+                        .child(warning),
+                );
+            }
         }
         footer
     }

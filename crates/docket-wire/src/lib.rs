@@ -107,6 +107,12 @@ pub struct WindowState {
     #[serde(default)]
     pub waiting_by_repo: std::collections::BTreeMap<PathBuf, usize>,
     #[serde(default)]
+    pub coordinators: std::collections::BTreeMap<PathBuf, String>,
+    #[serde(default)]
+    pub coordinator_warnings: std::collections::BTreeMap<PathBuf, String>,
+    #[serde(default)]
+    pub undelivered_answers: std::collections::BTreeMap<PathBuf, usize>,
+    #[serde(default)]
     pub pulls_by_repo: std::collections::BTreeMap<PathBuf, usize>,
     #[serde(default)]
     pub pulls: std::collections::BTreeMap<PathBuf, Vec<u64>>,

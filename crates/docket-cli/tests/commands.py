@@ -77,7 +77,11 @@ class Commands(unittest.TestCase):
                               (['question', 'reopen'], [question, old])]:
                 result = self.run_cli(*cmd, *args)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stderr, f'warning: {old} is deprecated; use --owner\n')
+                warnings = f'warning: {old} is deprecated; use --owner\n'
+                if 'question' in cmd:
+                    warnings += 'warning: saved but not delivered to coordinator: Herdr is unavailable\n'
+                    self.assertIs(json.loads(result.stdout)['delivered'], False)
+                self.assertEqual(result.stderr, warnings)
                 if 'answer' in cmd:
                     self.assertIn(old, result.stdout)
                 help_text = self.run_cli(*cmd, '--help').stdout

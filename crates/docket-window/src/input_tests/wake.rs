@@ -17,8 +17,14 @@ fn isolated(test: &str) -> bool {
     stub(
         bin.path(),
         r#"case "$1" in
-ls) if test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/offline"; then exit 1; else echo '{"terminals":[]}'; fi ;;
-get) if test "$2" = t55; then echo '{"state":"live","labels":{"ticket":"test-1.1"}}'; exit 0; fi; echo '{"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
+ls) if test -f "$TMPDIR/two"; then echo '{"terminals":[{"address":"t42","state":"live"},{"address":"t43","state":"live"}]}'; elif test -f "$TMPDIR/root"; then echo '{"terminals":[{"address":"t99","state":"finished"},{"address":"t42","state":"live"}]}'; elif test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/offline"; then exit 1; else echo '{"terminals":[{"address":"t99","state":"live"}]}'; fi ;;
+get) if test -f "$TMPDIR/root"; then
+  test "$2" = t42 || test "$2" = t43 || exit 11
+  read -r root < "$TMPDIR/root"
+  echo '{"address":"'"$2"'","state":"live","labels":{"role":"coordinator"},"foreground":{"cwd":"'"$root"'","name":"pi"},"status":{"app":"pi","state":"done"}}'
+  exit 0
+fi
+if test "$2" = t55; then echo '{"state":"live","labels":{"ticket":"test-1.1"}}'; exit 0; fi; echo '{"labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
 send) echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
 esac"#,
     );
@@ -52,7 +58,11 @@ fn messages() -> String {
 }
 fn reload(s: &mut Session, coordinator: Option<&str>) {
     let mut model = Model {
-        coordinator: coordinator.map(str::to_owned),
+        routing: docket_core::coordinator::Config {
+            repos: vec![s.dir.path().join("alpha")],
+            coordinator: coordinator.map(str::to_owned),
+            ..Default::default()
+        },
         ..Model::default()
     };
     model.add_repo(docket_core::Repository::load(&s.dir.path().join("alpha")).expect("repo"));
@@ -69,8 +79,10 @@ fn reload_override(s: &mut Session) {
     .expect("write config");
     install(s, Model::read(config.path()));
 }
-fn install(s: &mut Session, model: Model) {
+fn install(s: &mut Session, mut model: Model) {
+    let builds = model.refresh_routes();
     s.shell.update(&mut s.app, |shell, cx| {
+        shell.set_builds(builds);
         shell.pulls.path = Some(s.dir.path().into());
         assert!(shell.install(model, Instant::now(), cx));
     });
@@ -468,6 +480,131 @@ fn graph_batch() {
     assert!(!can_undo(&mut s));
 }
 
+fn coordinator_at(root: &Path) {
+    writeln!(
+        fs::File::create_new(env::temp_dir().join("root")).expect("file"),
+        "{}",
+        root.display()
+    )
+    .expect("cwd");
+}
+
+#[test]
+fn catch_up_once() {
+    if !isolated("catch_up_once") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    reload(&mut s, None);
+    s.click(440., 205.);
+    s.draw();
+    s.click(860., 85.);
+    reload(&mut s, None);
+    assert_eq!(
+        s.state()
+            .coordinator_warnings
+            .get(&root)
+            .map(String::as_str),
+        Some("No coordinator is running for alpha: 1 Go mark is waiting")
+    );
+    let offline = env::temp_dir().join("offline");
+    fs::File::create_new(&offline).expect("offline");
+    reload_override(&mut s);
+    assert!(
+        s.state()
+            .coordinator_warnings
+            .get(&root)
+            .expect("offline")
+            .contains("Herdr is unavailable")
+    );
+    fs::remove_file(offline).expect("online");
+    coordinator_at(&root);
+    let two = env::temp_dir().join("two");
+    fs::File::create_new(&two).expect("two");
+    reload_override(&mut s);
+    assert!(
+        s.state()
+            .coordinator_warnings
+            .get(&root)
+            .expect("conflict")
+            .contains("t42, t43")
+    );
+    assert_eq!(messages(), "");
+    fs::remove_file(two).expect("unique");
+    reload_override(&mut s);
+    reload_override(&mut s);
+    assert!(s.state().coordinator_warnings.is_empty());
+    assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
+}
+
+#[test]
+fn resend_uses_new_coordinator() {
+    use docket_wire::{Action, Reply, Request, Response};
+    if !isolated("resend_uses_new_coordinator") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let (_, id) = s.ask(None);
+    let offline = env::temp_dir().join("offline");
+    fs::File::create_new(&offline).expect("offline");
+    reload_override(&mut s);
+    let answer = |s: &mut Session, response| {
+        s.shell.update(&mut s.app, |shell, cx| {
+            for action in [
+                Action::Question(id.clone()),
+                Action::Answer(id.clone(), response),
+            ] {
+                let reply = shell.request(Request::Send(action)).0;
+                assert!(matches!(reply, Reply::State(_)), "{reply:?}");
+            }
+            shell.deliver(cx);
+        });
+        s.app.run_until_parked();
+    };
+    answer(&mut s, Response::Write("private".into()));
+    assert_eq!(s.state().undelivered_answers.get(&root), Some(&1));
+    fs::remove_file(offline).expect("online");
+    coordinator_at(&root);
+    reload_override(&mut s);
+    assert_eq!(messages(), "");
+    answer(&mut s, Response::Resend);
+    assert!(s.state().undelivered_answers.is_empty());
+    assert_eq!(
+        messages(),
+        format!(
+            "send --json t42 [docket question {id}] answered. Run: docket question show {id}\n"
+        )
+    );
+}
+
+#[test]
+fn replaced_coordinator() {
+    if !isolated("replaced_coordinator") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    coordinator_at(&root);
+    reload_override(&mut s);
+    s.click(440., 205.);
+    s.draw();
+    s.click(860., 85.);
+    reload_override(&mut s);
+    reload_override(&mut s);
+    assert!(
+        docket_core::Repository::load(&root)
+            .expect("repo")
+            .go_source("test-1.1")
+            .is_some()
+    );
+    assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
+}
+
 #[test]
 fn stale_claim_go() {
     if !isolated("stale_claim_go") {
@@ -572,6 +709,6 @@ fn queue() {
     assert_eq!(failures.len(), 2);
     assert_eq!(
         failures.first().expect("no address"),
-        "no coordinator configured"
+        "no reachable coordinator"
     );
 }

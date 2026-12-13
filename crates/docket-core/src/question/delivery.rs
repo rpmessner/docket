@@ -1,28 +1,9 @@
 use super::{Asker, State, store::valid_question_id};
-use crate::herdr::query;
-use serde::Deserialize;
+use crate::herdr::{Terminal, query};
 use std::{
     env, io,
     time::{Duration, Instant},
 };
-
-#[derive(Deserialize)]
-struct Terminal {
-    address: String,
-    name: Option<String>,
-    state: String,
-    status: Option<Status>,
-    foreground: Option<Program>,
-}
-#[derive(Deserialize)]
-struct Program {
-    name: String,
-}
-#[derive(Deserialize)]
-struct Status {
-    state: String,
-    app: Option<String>,
-}
 
 fn deadline(duration: Duration) -> Result<Instant, String> {
     Instant::now()
@@ -52,7 +33,7 @@ fn get(address: &str) -> Result<Terminal, String> {
         deadline(Duration::from_millis(500))?,
     )
     .map_err(|e| failure(&e))?;
-    if terminal.address != address || terminal.state != "live" {
+    if terminal.address.as_deref() != Some(address) || !terminal.live() {
         return Err("asking terminal no longer live".into());
     }
     Ok(terminal)
@@ -74,10 +55,39 @@ pub fn coordinator(address: String, id: &str) -> Result<(), String> {
     tell(address, id, State::Answered, "answered accept")
 }
 
+/// Choose the recipient after publication. Fall back only before attempting a send:
+/// a timeout is not evidence that the first paste failed.
+pub fn answer(
+    asker: Option<&Asker>,
+    route: Option<&crate::coordinator::Route>,
+    id: &str,
+    state: State,
+    message: &str,
+) -> (String, Result<(), String>) {
+    if let Some(asker) = asker
+        && get(&asker.address).is_ok_and(|t| t.name == asker.name && t.agent().is_ok())
+    {
+        return (
+            asker.name.clone().unwrap_or_else(|| asker.address.clone()),
+            send(asker, id, state, message),
+        );
+    }
+    let Some(address) = route.and_then(crate::coordinator::Route::address) else {
+        return (
+            "coordinator".into(),
+            Err(route.map_or_else(|| "no coordinator available".into(), ToString::to_string)),
+        );
+    };
+    (
+        address.to_owned(),
+        coordinator_response(address.to_owned(), id, state),
+    )
+}
+
 /// Point a configured terminal at the saved response, without forwarding private text.
 /// # Errors
 /// Returns a receipt-safe failure if the agent is unavailable or delivery fails.
-pub fn coordinator_response(address: String, id: &str, state: State) -> Result<(), String> {
+fn coordinator_response(address: String, id: &str, state: State) -> Result<(), String> {
     let verb = if state == State::Open {
         "reopened"
     } else {
@@ -167,22 +177,13 @@ fn guarded(asker: &Asker, message: &str, pointer: &str) -> Result<(), String> {
     if terminal.name != asker.name {
         return Err("asking terminal changed name".into());
     }
-    let status = terminal.status.ok_or("no agent in terminal")?;
-    let app = status
-        .app
-        .filter(|a| !a.is_empty())
-        .ok_or("no agent in terminal")?;
+    let state = terminal.agent()?;
     let mut args = vec!["send", "--json"];
-    match status.state.as_str() {
-        "idle" | "working" => args.extend(["--if", &status.state, &asker.address, message]),
-        "blocked" => return Err("agent blocked".into()),
+    match state {
+        "idle" | "working" => args.extend(["--if", state, &asker.address, message]),
         "done" | "error" => {
             // hc 0.1.23 cannot guard these states. The agent can exit after get:
             // never interpolate the answer (or any other free text) into this paste.
-            let program = terminal.foreground.ok_or("no foreground agent")?;
-            if program.name != app && !(app == "claude-code" && program.name == "claude") {
-                return Err("agent no longer in foreground".into());
-            }
             args.extend([asker.address.as_str(), pointer]);
         }
         _ => return Err("unknown agent status".into()),

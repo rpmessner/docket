@@ -8,21 +8,10 @@ mod cards;
 mod feedback;
 
 #[derive(Clone)]
-enum Recipient {
-    Asker(Asker),
-    Coordinator(String),
-}
-impl Recipient {
-    fn label(&self) -> &str {
-        match self {
-            Self::Asker(asker) => asker.name.as_deref().unwrap_or(&asker.address),
-            Self::Coordinator(address) => address,
-        }
-    }
-}
-#[derive(Clone)]
 struct Notice {
-    recipient: Recipient,
+    asker: Option<Asker>,
+    target: String,
+    root: std::path::PathBuf,
     message: String,
     revision: usize,
     status: Status,
@@ -202,6 +191,19 @@ impl Shell {
         }
         self.decision_transition(event, Some(id.to_owned()))
     }
+    pub(super) fn failed_answers(&self, root: &std::path::Path) -> usize {
+        self.model
+            .as_ref()
+            .and_then(|m| m.questions.get(root))
+            .into_iter()
+            .flatten()
+            .filter(|q| {
+                self.inbox.notices.get(&q.header.id).is_some_and(|n| {
+                    n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
+                })
+            })
+            .count()
+    }
     fn respond(&mut self, id: &str, r: Response) -> Result<(), String> {
         let q = self.question(id).ok_or("question removed")?;
         let revision = q.history.len();
@@ -266,18 +268,13 @@ impl Shell {
             })?;
         self.last_write = Some(Instant::now());
         self.inbox.notices.remove(id);
-        let asker = change.question.header.asked_by.as_ref();
-        let recipient = match self.model.as_ref().and_then(|m| m.coordinator(&root)) {
-            Some(address) if asker.is_none_or(|a| a.address != address) => {
-                Some(Recipient::Coordinator(address.to_owned()))
-            }
-            _ => asker.cloned().map(Recipient::Asker),
-        };
-        if let (Some(recipient), Some(message)) = (recipient, change.notification) {
+        if let Some(message) = change.notification {
             self.inbox.notices.insert(
                 id.to_owned(),
                 Notice {
-                    recipient,
+                    asker: change.question.header.asked_by.clone(),
+                    root: root.clone(),
+                    target: String::new(),
                     message,
                     revision: change.question.history.len(),
                     status: change.question.header.status,
@@ -301,12 +298,20 @@ impl Shell {
         Ok(())
     }
     pub(super) fn deliver(&mut self, cx: &mut Context<Self>) {
-        self.deliver_using(cx, delivery::send);
+        self.deliver_using(cx, delivery::answer);
     }
     pub(super) fn deliver_using(
         &mut self,
         cx: &mut Context<Self>,
-        send: impl FnOnce(&Asker, &str, Status, &str) -> Result<(), String> + Send + 'static,
+        send: impl FnOnce(
+            Option<&Asker>,
+            Option<&docket_core::coordinator::Route>,
+            &str,
+            Status,
+            &str,
+        ) -> (String, Result<(), String>)
+        + Send
+        + 'static,
     ) {
         self.schedule_feedback(cx);
         let Some(id) = self.inbox.pending.take() else {
@@ -316,19 +321,23 @@ impl Shell {
             return;
         };
         let revision = job.revision;
-        let Some(root) = self.checkout_root().map(std::path::Path::to_owned) else {
-            return;
-        };
+        let root = job.root.clone();
         let repo = Some(crate::model::name(&root));
+        let route = self
+            .model
+            .as_ref()
+            .and_then(|m| m.routes.get(&root))
+            .cloned();
         cx.spawn(async move |this, cx| {
-            let (id, delivered) = cx
+            let (id, (target, delivered)) = cx
                 .background_spawn(async move {
-                    let result = match job.recipient {
-                        Recipient::Asker(asker) => send(&asker, &id, job.status, &job.message),
-                        Recipient::Coordinator(address) => {
-                            delivery::coordinator_response(address, &id, job.status)
-                        }
-                    };
+                    let result = send(
+                        job.asker.as_ref(),
+                        route.as_ref(),
+                        &id,
+                        job.status,
+                        &job.message,
+                    );
                     (id, result)
                 })
                 .await;
@@ -352,6 +361,7 @@ impl Shell {
                         .get_mut(&id)
                         .filter(|n| n.revision == revision)
                 {
+                    notice.target = target;
                     notice.result = Some(delivered);
                     cx.notify();
                 }
