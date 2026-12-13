@@ -8,6 +8,79 @@ use std::{fs, os::unix::fs::PermissionsExt};
 pub(crate) const SAMPLE: &str = r#"[{"number":7,"title":"Rebuild index","headRefName":"feat/test-1.1-index","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
 
 #[test]
+fn refresh_only_starts_from_idle_or_after_a_queued_approval() {
+    use super::refresh::{Cache, Effect, Event, State, TABLE, Trigger, step};
+    for row in TABLE {
+        for &from in row.from {
+            let starts =
+                step(from, row.event).is_ok_and(|next| next.effects.contains(&Effect::Fetch));
+            assert_eq!(
+                starts,
+                if row.event == Event::Finished {
+                    from == State::FollowUp
+                } else {
+                    from == State::Idle
+                }
+            );
+        }
+    }
+    let now = super::Instant::now();
+    let mut cache = Cache::new(now);
+    assert!(cache.request(Trigger::Startup, now));
+    assert!(cache.busy());
+    for trigger in [
+        Trigger::Enter,
+        Trigger::Switch,
+        Trigger::Manual,
+        Trigger::Approved,
+        Trigger::Approved,
+    ] {
+        assert!(!cache.request(trigger, now));
+    }
+    assert!(cache.finish(Ok(Vec::new()), now));
+    assert!(!cache.finish(Ok(Vec::new()), now));
+    assert!(!cache.busy());
+}
+
+#[test]
+fn refresh_backs_off_per_checkout_caps_and_resets_on_success() {
+    use super::refresh::{Cache, Trigger};
+    let mut now = super::Instant::now();
+    let mut cache = Cache::new(now);
+    assert!(cache.request(Trigger::Startup, now));
+    assert!(!cache.finish(parse(SAMPLE.as_bytes()), now));
+    assert_eq!(cache.age(now).as_deref(), Some("read 0s ago"));
+    assert!(!cache.request(Trigger::Activate, now));
+    now = now.checked_add(Duration::from_secs(60)).expect("minute");
+    assert_eq!(cache.age(now).as_deref(), Some("read 1 min ago"));
+    assert!(cache.request(Trigger::Tick, now));
+    for seconds in [120, 240, 480, 480] {
+        assert!(!cache.finish(Err("offline"), now));
+        assert_eq!(cache.error, Some("offline"));
+        assert_eq!(cache.rows.as_ref().expect("last good").len(), 1);
+        now = now
+            .checked_add(Duration::from_secs(seconds))
+            .expect("deadline");
+        let early = now.checked_sub(Duration::from_secs(1)).expect("early");
+        for trigger in [
+            Trigger::Enter,
+            Trigger::Switch,
+            Trigger::Activate,
+            Trigger::Tick,
+        ] {
+            assert!(!cache.request(trigger, early));
+        }
+        assert!(cache.request(Trigger::Tick, now));
+    }
+    assert!(!cache.finish(Ok(Vec::new()), now));
+    assert_eq!(cache.error, None);
+    assert!(cache.request(
+        Trigger::Tick,
+        now.checked_add(Duration::from_secs(60)).expect("minute")
+    ));
+}
+
+#[test]
 fn rollup_and_identity() {
     for (merge, check, expected) in [
         ("MERGEABLE", "SUCCESS", ("Mergeable", None)),

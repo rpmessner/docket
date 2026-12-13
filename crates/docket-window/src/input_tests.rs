@@ -15,6 +15,9 @@ struct Session {
 }
 impl Session {
     fn open() -> Self {
+        Self::sized(1000., 720.)
+    }
+    fn sized(width: f32, height: f32) -> Self {
         let dir = tempfile::tempdir().expect("state");
         let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
         let mut model = Model::default();
@@ -49,7 +52,7 @@ impl Session {
         let mut app = HeadlessAppContext::new(gpui_platform::current_platform(true).text_system());
         let shell = app.new(|_| shell);
         let handle = app
-            .open_window(size(px(1000.), px(720.)), |_, _| shell.clone())
+            .open_window(size(px(width), px(height)), |_, _| shell.clone())
             .expect("window");
         let mut test = Self {
             app,
@@ -313,6 +316,103 @@ fn ask_path_and_relative_markdown_link_open_html() {
 }
 
 #[test]
+fn pulls_badges_refresh_on_dashboard_at_start_focus_and_one_minute() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.pulls.path = Some(s.dir.path().into());
+        Shell::poll_pulls(cx);
+        shell.start_pulls(cx);
+    });
+    s.draw();
+    let badges = |s: &mut Session| s.state().pulls_by_repo.into_values().collect::<Vec<_>>();
+    assert_eq!(badges(&mut s), [1, 1]);
+    stub(s.dir.path(), "echo '[]'");
+    s.wait(10_000);
+    s.shell.update(&mut s.app, Shell::activate_pulls);
+    s.app.run_until_parked();
+    assert_eq!(badges(&mut s), [0, 0]);
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.wait(59_000);
+    assert_eq!(badges(&mut s), [0, 0]);
+    s.wait(1_000);
+    assert_eq!(badges(&mut s), [1, 1]);
+    assert_eq!(s.state().screen, "Dashboard");
+}
+
+#[test]
+fn pulls_switch_refreshes_only_destination_and_refresh_keeps_last_good() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    assert_eq!(s.state().pulls[&beta], [7]);
+    stub(s.dir.path(), "echo '[]'");
+    s.click(970., 25.);
+    assert_eq!(s.state().pulls.get(&beta), Some(&Vec::new()));
+    assert_eq!(s.state().pulls[&alpha], [7]);
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.click(950., 85.);
+    assert_eq!(s.state().pulls[&beta], [7]);
+    stub(s.dir.path(), "exit 1");
+    s.click(950., 85.);
+    assert_eq!(s.state().pulls[&beta], [7]);
+}
+
+#[test]
+fn pulls_approve_across_painted_button_logs_once_and_refetches() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    for (x, y) in [(1057., 138.), (1090., 149.), (1127., 157.)] {
+        let mut s = Session::sized(1158., 689.);
+        let (store, _) = s.ask(None);
+        stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.pulls.path = Some(s.dir.path().into());
+        });
+        s.click(390., 667.);
+        s.draw();
+        s.press(x, y);
+        // Complete a failed background refresh between mouse down and up.
+        stub(s.dir.path(), "exit 1");
+        s.wait(10_000);
+        s.shell.update(&mut s.app, Shell::activate_pulls);
+        s.app.run_until_parked();
+        s.draw();
+        stub(s.dir.path(), "echo '[]'");
+        s.release(x, y);
+        assert!(
+            store
+                .list()
+                .expect("cards")
+                .iter()
+                .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
+        );
+        let records = s.records();
+        let clicks: Vec<_> = records
+            .iter()
+            .filter_map(|r| {
+                let Detail::Click { hit } = &r.detail else {
+                    return None;
+                };
+                Some(hit.as_deref())
+            })
+            .collect();
+        assert_eq!(clicks, [Some("Pull requests"), Some("Approve #7")]);
+        assert_eq!(
+            s.state().pulls.get(&s.dir.path().join("alpha")),
+            Some(&Vec::new())
+        );
+    }
+}
+
+#[test]
 fn pull_branch_match_notifies_resting_coordinator_after_publication() {
     use crate::pulls::tests::{SAMPLE, stub};
     use std::{env, process::Command};
@@ -382,6 +482,15 @@ fn pull_without_ticket_waits_for_epic_choice() {
     s.click(100., 130.);
     assert_eq!(s.state().recorded_open.as_deref(), Some(url));
     s.click(930., 150.);
+    // The prompt replaces Approve; clicking again cannot silently choose an epic.
+    s.click(930., 150.);
+    assert_eq!(
+        s.records()
+            .iter()
+            .filter(|r| matches!(&r.detail, Detail::Click { hit: Some(h) } if h == "Approve #7"))
+            .count(),
+        1
+    );
     assert_eq!(store.list().expect("before choice").len(), 1);
     s.click(150., 225.);
     let cards = store.list().expect("after choice");

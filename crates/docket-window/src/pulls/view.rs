@@ -1,11 +1,30 @@
-use super::{Pull, Repository, Shell};
+use super::{Pull, Receipt, Repository, Shell};
 use crate::theme::Theme;
 use docket_core::Status;
 use gpui::{Div, div, prelude::*, rgb};
 
+fn approval_receipt(t: Theme, receipt: Option<&Receipt>) -> Div {
+    let message = match receipt {
+        Some(Receipt::Telling(target)) => format!("Approved ✓ · telling {target}…"),
+        Some(Receipt::Sent(target)) => format!("Approved ✓ · sent to {target}"),
+        Some(Receipt::Failed(target)) => format!("Approved ✓ · notice not delivered to {target}"),
+        Some(Receipt::Local) => "Approved ✓ · no coordinator to tell".into(),
+        Some(Receipt::Unsaved | Receipt::Saving) | None => "Approved ✓".into(),
+    };
+    t.recorded(message, matches!(receipt, Some(Receipt::Failed(_))))
+}
+
 impl Shell {
+    fn pull_click(&mut self, hit: &str) {
+        self.flush_wheel();
+        self.handled_release = true;
+        self.source = "click";
+        self.click(Some(hit));
+        self.source = "window";
+    }
     pub(crate) fn pull_cards(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
-        let busy = self.pulls.loading.contains(&repo.root);
+        let cache = self.pulls.listings.get(&repo.root);
+        let busy = cache.is_some_and(super::Cache::busy);
         let mut header = div()
             .flex()
             .items_center()
@@ -19,6 +38,18 @@ impl Shell {
                     .child(format!("{count} waiting")),
             );
         }
+        if let Some(age) = cache.and_then(|c| c.age(cx.background_executor().now())) {
+            header = header.child(div().text_sm().text_color(rgb(t.muted)).child(age));
+        }
+        // Keep the first row under the pointer when a read fails or recovers.
+        if let Some(reason) = cache.and_then(|c| c.error) {
+            header = header.child(
+                div()
+                    .truncate()
+                    .text_color(rgb(t.colors[0]))
+                    .child(format!("Stale · {reason}")),
+            );
+        }
         header = header.child(div().flex_1());
         header = if busy {
             header.child("Refreshing…")
@@ -26,8 +57,8 @@ impl Shell {
             header.child(
                 t.button("refresh-pulls", "Refresh".into(), false)
                     .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.pulls.requested = true;
-                        cx.notify();
+                        shell.pull_click("Refresh");
+                        shell.fetch_pulls(super::Trigger::Manual, cx);
                     })),
             )
         };
@@ -39,11 +70,10 @@ impl Shell {
             .max_w(gpui::px(1200.))
             .mx_auto()
             .child(header);
-        match self.pulls.listings.get(&repo.root) {
+        match cache.and_then(|c| c.rows.as_ref()) {
             None => list,
-            Some(Err(message)) => list.child(*message),
-            Some(Ok(rows)) if rows.is_empty() => list.child("No open pull requests."),
-            Some(Ok(rows)) => {
+            Some(rows) if rows.is_empty() => list.child("No open pull requests."),
+            Some(rows) => {
                 if rows.len() == super::gh::MAX_ROWS {
                     list = list.child("Showing the newest 1,000 pull requests only. Counts exclude older requests.");
                 }
@@ -73,6 +103,7 @@ impl Shell {
             .hover(Styled::underline)
             .child(format!("#{}   {}", p.number, p.title))
             .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.pull_click("Open pull request");
                 shell.evidence.external(url.clone().into());
                 shell.evidence.launch(cx);
             }));
@@ -103,7 +134,7 @@ impl Shell {
             .child(meta);
         let mut row = div().flex().items_center().gap_2().child(content);
         let questions = self.repo_questions(self.repo);
-        let receipt = self.pulls.receipts.get(&p.url).copied();
+        let receipt = self.pulls.receipts.get(&p.url);
         let approved = questions.iter().any(|q| q.approves(&p.url));
         let card = questions.iter().find(|q| q.open_confirmation(&p.url));
         let mut block = div()
@@ -115,11 +146,13 @@ impl Shell {
             .border_l_4()
             .border_color(rgb(color))
             .p_3();
+        let choosing = !approved && self.pulls.choosing.as_ref() == Some(&p.url);
         if approved {
-            row = row.child(div().text_sm().text_color(rgb(green)).child(match receipt {
-                Some(Ok(text)) => text,
-                _ => "Approved",
-            }));
+            row = row.child(approval_receipt(t, receipt));
+        } else if matches!(receipt, Some(Receipt::Saving)) {
+            row = row.child(t.recorded("Saving approval…".into(), true));
+        } else if choosing {
+            row = row.child(t.recorded("Choose an epic below ↓".into(), true));
         } else if card.is_some_and(|q| {
             q.evidence
                 .iter()
@@ -136,15 +169,20 @@ impl Shell {
                         button.border_1().border_color(rgb(t.muted))
                     })
                     .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.pull_click(&format!("Approve #{}", pull.number));
                         shell.approve(&root, &pull, card.as_ref(), None, cx);
                     })),
             );
         }
         block = block.child(row);
-        if !approved && let Some(Err(error)) = receipt {
-            block = block.child(div().text_color(rgb(red)).child(error));
+        if !approved && matches!(receipt, Some(Receipt::Unsaved)) {
+            block = block.child(
+                div()
+                    .text_color(rgb(red))
+                    .child("Not saved. Check the question and ticket, then refresh."),
+            );
         }
-        if !approved && self.pulls.choosing.as_ref() == Some(&p.url) {
+        if choosing {
             block = block.child(Self::choose_epic(repo, p, t, cx));
         }
         block
@@ -155,7 +193,7 @@ impl Shell {
             .flex_col()
             .gap_2()
             .text_sm()
-            .child("Choose an open epic for this approval:");
+            .child("No matching ticket. Choose an epic to record your approval:");
         let mut empty = true;
         for ticket in repo
             .list(None, Some("epic"))
@@ -169,11 +207,14 @@ impl Shell {
             choices = choices.child(
                 t.button(
                     gpui::SharedString::from(format!("epic-{id}")),
-                    format!("{id}   {}", ticket.title),
+                    format!("Approve #{} on {id}   {}", p.number, ticket.title),
                     false,
                 )
+                .bg(rgb(t.background))
+                .text_color(rgb(t.accent))
                 .truncate()
                 .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.pull_click(&format!("Approve #{} on {id}", pull.number));
                     shell.approve(&root, &pull, None, Some(&id), cx);
                 })),
             );
@@ -184,7 +225,9 @@ impl Shell {
         }
         choices.child(
             t.button("cancel-epic", "Cancel".into(), false)
+                .bg(rgb(t.background))
                 .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.pull_click("Cancel");
                     shell.pulls.cancel();
                     cx.notify();
                 })),
