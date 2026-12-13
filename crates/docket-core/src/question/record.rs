@@ -159,6 +159,13 @@ impl Question {
             .accepted(self.header.kind, self.header.answer.as_ref())
             && self.evidence.iter().any(|item| item == pull_request)
     }
+    /// Is this an unanswered confirmation for this exact evidence URL?
+    #[must_use]
+    pub fn open_confirmation(&self, url: &str) -> bool {
+        self.header.kind == Kind::Confirm
+            && matches!(self.header.status, State::Open | State::SetAside)
+            && self.evidence.iter().any(|item| item == url)
+    }
     pub(super) fn apply(&mut self, action: Action, ryan: bool) -> io::Result<Step> {
         let next = transition(self.header.status, action.event(ryan))?;
         action.validate(&self.header)?;

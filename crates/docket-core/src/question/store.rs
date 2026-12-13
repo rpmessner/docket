@@ -109,20 +109,55 @@ impl Questions {
     /// # Errors
     /// Refuses unknown tickets, invalid drafts, lock conflicts or publication errors.
     pub fn create(&self, draft: Draft) -> Result<Question, RepositoryError> {
+        Repository::with_write_lock(&self.root, || self.insert(draft, false))
+    }
+    /// Publish a new merge confirmation already answered by Ryan in the window.
+    /// # Errors
+    /// Refuses stale selections, invalid tickets and publication failures. Existing
+    /// confirmations must instead go through `respond` with the displayed card.
+    pub fn approve_pull(&self, ticket: String, url: String) -> Result<Question, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
-            if Repository::load(&self.root)?.get(&draft.ticket).is_none()
-                || !draft.ticket.starts_with(&format!("{}-", self.prefix))
+            if self
+                .list()?
+                .iter()
+                .any(|q| q.approves(&url) || q.open_confirmation(&url))
             {
-                return Err(invalid(&self.root, "unknown question ticket"));
+                return Err(invalid(
+                    &self.root,
+                    "confirmation changed; refresh before approving",
+                ));
             }
-            let dir = self.directory()?;
-            let random = getrandom::u64().map_err(|e| invalid(&dir, e.to_string()))?;
-            let id = format!("{}-q-{random:016x}", self.prefix);
-            let q = Question::create(id, draft).map_err(|e| io(&dir, e))?;
-            fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
-            self.save(&q, None)?;
-            Ok(q)
+            self.insert(
+                Draft {
+                    ticket,
+                    title: "Merge PR?".into(),
+                    kind: super::Kind::Confirm,
+                    options: Vec::new(),
+                    recommendation: Some("yes".into()),
+                    asked_by: None,
+                    ask: "Merge this pull request?".into(),
+                    evidence: vec![url],
+                },
+                true,
+            )
         })
+    }
+    fn insert(&self, draft: Draft, accept: bool) -> Result<Question, RepositoryError> {
+        if Repository::load(&self.root)?.get(&draft.ticket).is_none()
+            || !draft.ticket.starts_with(&format!("{}-", self.prefix))
+        {
+            return Err(invalid(&self.root, "unknown question ticket"));
+        }
+        let dir = self.directory()?;
+        let random = getrandom::u64().map_err(|e| invalid(&dir, e.to_string()))?;
+        let id = format!("{}-q-{random:016x}", self.prefix);
+        let mut q = Question::create(id, draft).map_err(|e| io(&dir, e))?;
+        if accept {
+            q.apply(Action::Accept, true).map_err(|e| io(&dir, e))?;
+        }
+        fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
+        self.save(&q, None)?;
+        Ok(q)
     }
     /// Ryan's caller (window or explicit CLI opt-in) passes `true` for `ryan`.
     /// The caller may deliver the returned notification to `header.asked_by`.
