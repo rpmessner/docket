@@ -2,7 +2,7 @@
 id: docket-dnc.24
 title: "Triage view: see tickets by age and staleness"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Timeline merged earlier; triage actions (Still wanted, Defer, Close as stale) from the Timeline and the command line, with Undo and notices; gate passes."
 ---
 
 ## What to build
