@@ -288,6 +288,9 @@ impl Shell {
                     crate::desk::Event::Tickets
                 });
             }
+            if from.graph() {
+                self.graph.dismiss_batch();
+            }
             if from.graph() && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut) {
                 self.cancel_gesture();
             }

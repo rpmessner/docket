@@ -1,4 +1,5 @@
 mod write;
+pub use write::GoReceipt;
 
 use std::{
     collections::{BTreeMap, BTreeSet},

@@ -1,4 +1,5 @@
 //! The core owns the route. This view converts slots to pixels and handles gestures.
+mod batch;
 mod diagram;
 mod motion;
 mod paint;
@@ -17,6 +18,20 @@ use gpui::{
     ScrollEvent, canvas, div, point, prelude::*, px, rgb,
 };
 use std::collections::BTreeSet;
+
+#[cfg(test)]
+fn measured_target(label: String, element: impl IntoElement, cx: &Context<Shell>) -> Div {
+    let shell = cx.entity();
+    div()
+        .on_children_prepainted(move |bounds, _, app| {
+            if let Some(b) = bounds.first() {
+                shell.update(app, |shell, _| {
+                    shell.graph.graph_targets.insert(label.clone(), b.center());
+                });
+            }
+        })
+        .child(element)
+}
 
 type Pos = Point<i64>;
 fn difference(a: Pos, b: Pos) -> Pos {
@@ -115,6 +130,9 @@ docket_fsm::machine! {
 }
 
 pub(super) struct Viewport {
+    batch: batch::Batch,
+    #[cfg(test)]
+    pub(crate) graph_targets: std::collections::BTreeMap<String, Point<Pixels>>,
     diagrams: Option<std::io::Result<Vec<Diagram>>>,
     playback: motion::Playback,
     pub(super) capture_motion: Option<bool>,
@@ -131,6 +149,9 @@ pub(super) struct Viewport {
 impl Default for Viewport {
     fn default() -> Self {
         Self {
+            batch: batch::Batch::default(),
+            #[cfg(test)]
+            graph_targets: std::collections::BTreeMap::new(),
             diagrams: None,
             playback: motion::Playback::default(),
             capture_motion: None,
@@ -178,6 +199,14 @@ impl Viewport {
             }
             self.current = prior.unwrap_or_default();
             *requested = graph.epics.get(self.current).map(|e| e.id.to_owned());
+            let ready = repo.unmarked_ready(live);
+            self.batch.ready = graph
+                .epics
+                .iter()
+                .flat_map(|epic| &epic.nodes)
+                .filter(|node| ready.contains(&node.ticket.id))
+                .map(|node| node.ticket.id.clone())
+                .collect();
             graph
                 .epics
                 .iter()
@@ -402,6 +431,18 @@ impl Viewport {
             .flex_col()
             .size_full()
             .child(bar)
+            .when_some(self.batch.root.as_ref(), InteractiveElement::track_focus)
+            .on_key_down(cx.listener(|_, e: &gpui::KeyDownEvent, window, cx| {
+                if e.keystroke.key == "tab" {
+                    if e.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.notify();
+                }
+            }))
+            .child(self.batch_bar(t, diagram, cx))
             .child(self.surface(t, diagram, shell, cx))
             .child(legend(t))
     }
@@ -479,8 +520,16 @@ impl Viewport {
                         .iter()
                         .any(|l| l.touches(id) && l.touches(&card.id))
             });
-            let mut node = camera.card(t, card, selected == Some(&card.id), faded);
+            let preview = self.batch.previewing();
+            let highlighted = self.batch.ready.contains(&card.id);
+            let mut node = if preview {
+                camera.card(t, card, highlighted, !highlighted)
+            } else {
+                camera.card(t, card, selected == Some(&card.id), faded)
+            };
             if let Some(badge) = view.badge(&card.id, t, cx) {
+                #[cfg(test)]
+                let badge = measured_target(format!("badge-{}", card.id), badge, cx);
                 node = node.child(badge.absolute().right_0().top_0());
             }
             area = area.child(node);
@@ -494,6 +543,22 @@ pub(super) struct Gesture {
     refused: bool,
 }
 impl Shell {
+    pub(super) fn prepare_graph(
+        &mut self,
+        narrow: bool,
+        start: std::time::Instant,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let visible = self.tickets_visible()
+            && self.screen.graph()
+            && !(narrow && self.screen.drawer())
+            && self.repo().is_some();
+        self.graph.animate(visible, self.started, start, cx);
+        if visible {
+            self.graph.prepare_batch(window, cx);
+        }
+    }
     pub(super) fn cancel_gesture(&mut self) {
         self.gesture(Event::Cancel, Point::default());
     }
@@ -645,6 +710,9 @@ impl Camera {
                     }),
             )
             .child(div().flex_1().min_w_0().truncate().child(card.id.clone()))
+            .when(card.go, |s| {
+                s.child(div().text_color(rgb(t.accent)).child("Go"))
+            })
             .when(
                 unit(WIDTH) >= px(155.) && !closed && card.unblocks > 0,
                 |s| s.child(format!("unblocks {}", card.unblocks)),

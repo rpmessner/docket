@@ -292,6 +292,16 @@ impl Session {
         self.press(x, y);
         self.release(x, y);
     }
+    fn click_graph(&mut self, label: &str) {
+        let point = self.shell.update(&mut self.app, |shell, _| {
+            *shell
+                .graph
+                .graph_targets
+                .get(label)
+                .expect("rendered graph target")
+        });
+        self.click(point.x.into(), point.y.into());
+    }
     fn graph(&mut self) {
         self.hit("Graph");
         self.draw();
