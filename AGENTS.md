@@ -60,3 +60,7 @@ hyprctl eval "hl.exec_cmd('env XDG_RUNTIME_DIR=/abs/run XDG_STATE_HOME=/abs/stat
 
 Hyprland starts the program: pass every variable with `env`, use absolute paths, and avoid single quotes
 inside the command. An isolated `XDG_RUNTIME_DIR` is for docket only; never run `hc` with it changed.
+
+Close a scratch window as soon as its check is done. Before reporting, confirm none of yours remains:
+`hyprctl clients -j | jq '.[]|select(.class=="docket")|.pid'`, then match each PID's `XDG_RUNTIME_DIR` in
+`/proc/<pid>/environ` to your scratch folder. A window left open for the user to try is named in the report.
