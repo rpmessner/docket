@@ -58,10 +58,10 @@ impl Shell {
     }
     fn pull_row(&self, repo: &Repository, p: &Pull, t: Theme, cx: &Context<Self>) -> Div {
         let [gold, green, red] = t.colors;
-        let status = p.status();
+        let (status, reason) = p.status();
         let color = match status {
             "Mergeable" => green,
-            "Pending" => gold,
+            "Pending" | "Draft" => gold,
             _ => red,
         };
         let url = p.url.clone();
@@ -83,11 +83,15 @@ impl Shell {
             .text_sm()
             .text_color(rgb(t.muted))
             .child(div().flex_none().text_color(rgb(color)).child(status))
-            .child(div().flex_none().child(format!(
-                "{} · {}d",
-                if p.is_draft { "Draft" } else { "Open" },
-                p.age().unwrap_or_default()
-            )))
+            .when_some(reason, |meta, text| meta.child(div().child(text)))
+            .when(status != "Draft", |meta| {
+                meta.child(if p.is_draft { "Draft" } else { "Open" })
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .child(format!("{}d", p.age().unwrap_or_default())),
+            )
             .child(div().truncate().child(p.head_ref_name.clone()));
         let content = div()
             .flex_1()
@@ -127,7 +131,10 @@ impl Shell {
             let pull = p.clone();
             let card = card.cloned();
             row = row.child(
-                t.button(("approve", p.number), "Approve".into(), true)
+                t.button(("approve", p.number), "Approve".into(), reason.is_none())
+                    .when(reason.is_some(), |button| {
+                        button.border_1().border_color(rgb(t.muted))
+                    })
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.approve(&root, &pull, card.as_ref(), None, cx);
                     })),

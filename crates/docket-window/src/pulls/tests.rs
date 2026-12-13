@@ -10,10 +10,19 @@ pub(crate) const SAMPLE: &str = r#"[{"number":7,"title":"Rebuild index","headRef
 #[test]
 fn rollup_and_identity() {
     for (merge, check, expected) in [
-        ("MERGEABLE", "SUCCESS", "Mergeable"),
-        ("CONFLICTING", "FAILURE", "Conflicts"),
-        ("MERGEABLE", "FAILURE", "Failing"),
-        ("UNKNOWN", "", "Pending"),
+        ("MERGEABLE", "SUCCESS", ("Mergeable", None)),
+        (
+            "CONFLICTING",
+            "FAILURE",
+            ("Conflicts", Some("Resolve conflicts")),
+        ),
+        ("MERGEABLE", "FAILURE", ("Failing", Some("Checks failed"))),
+        ("MERGEABLE", "", ("Pending", Some("Waiting for checks"))),
+        (
+            "UNKNOWN",
+            "SUCCESS",
+            ("Pending", Some("GitHub is checking")),
+        ),
     ] {
         let rows = parse(
             SAMPLE
@@ -24,6 +33,11 @@ fn rollup_and_identity() {
         .expect("gh");
         assert_eq!(rows.first().expect("row").status(), expected);
     }
+    let draft = parse(SAMPLE.replace("false", "true").as_bytes()).expect("draft");
+    assert_eq!(
+        draft.first().expect("row").status(),
+        ("Draft", Some("Not ready for review"))
+    );
     assert!(parse(b"not json").is_err());
     assert!(parse(SAMPLE.replace("pull/7", "pull/8").as_bytes()).is_err());
 }

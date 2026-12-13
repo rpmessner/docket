@@ -395,7 +395,9 @@ fn approve_pull_reuses_open_confirm() {
     let mut s = Session::open();
     let url = "https://github.com/demo/alpha/pull/7";
     let (store, id) = s.ask_with_evidence(None, url);
-    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    // Secondary approval remains clickable before the draft is ready.
+    let draft = SAMPLE.replace("false", "true");
+    stub(s.dir.path(), &format!("echo '{draft}'"));
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });

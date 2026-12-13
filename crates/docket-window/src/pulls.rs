@@ -44,11 +44,12 @@ impl Pull {
         )
         .map(|d| d.max(0))
     }
-    fn status(&self) -> &'static str {
+    // Only rows without a blocker get a primary Approve button.
+    fn status(&self) -> (&'static str, Option<&'static str>) {
         if self.mergeable == "CONFLICTING" {
-            return "Conflicts";
+            return ("Conflicts", Some("Resolve conflicts"));
         }
-        let mut pending = self.mergeable != "MERGEABLE";
+        let mut pending = false;
         for check in self.status_check_rollup.iter().flatten() {
             let result = if check.status.as_deref() == Some("COMPLETED") {
                 check.conclusion.as_deref()
@@ -60,11 +61,19 @@ impl Pull {
                 Some(
                     "ERROR" | "FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED"
                     | "STARTUP_FAILURE" | "STALE",
-                ) => return "Failing",
+                ) => return ("Failing", Some("Checks failed")),
                 _ => pending = true,
             }
         }
-        if pending { "Pending" } else { "Mergeable" }
+        if pending {
+            ("Pending", Some("Waiting for checks"))
+        } else if self.is_draft {
+            ("Draft", Some("Not ready for review"))
+        } else if self.mergeable != "MERGEABLE" {
+            ("Pending", Some("GitHub is checking"))
+        } else {
+            ("Mergeable", None)
+        }
     }
     fn ticket(&self, repo: &Repository) -> Option<String> {
         [&self.head_ref_name, &self.title]
