@@ -482,6 +482,15 @@ fn pull_without_ticket_waits_for_epic_choice() {
     s.click(100., 130.);
     assert_eq!(s.state().recorded_open.as_deref(), Some(url));
     s.click(930., 150.);
+    // The prompt replaces Approve; clicking again cannot silently choose an epic.
+    s.click(930., 150.);
+    assert_eq!(
+        s.records()
+            .iter()
+            .filter(|r| matches!(&r.detail, Detail::Click { hit: Some(h) } if h == "Approve #7"))
+            .count(),
+        1
+    );
     assert_eq!(store.list().expect("before choice").len(), 1);
     s.click(150., 225.);
     let cards = store.list().expect("after choice");

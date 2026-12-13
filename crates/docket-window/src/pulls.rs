@@ -94,6 +94,7 @@ impl Pull {
 
 #[derive(Clone)]
 enum Receipt {
+    Saving,
     Unsaved,
     Local,
     Telling(String),
@@ -210,7 +211,7 @@ impl Shell {
         let Some(model) = &self.model else { return };
         let now = cx.background_executor().now();
         for (index, repo) in model.repos.iter().enumerate() {
-            if matches!(trigger, Trigger::Switch | Trigger::Approved) && index != self.repo {
+            if trigger == Trigger::Switch && index != self.repo {
                 continue;
             }
             let cache = self
@@ -260,6 +261,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if self.screen != State::Pulls
+            || matches!(self.pulls.receipts.get(&p.url), Some(Receipt::Saving))
             || self.repo().is_none_or(|r| r.root != root)
             || !self
                 .pulls
@@ -285,34 +287,75 @@ impl Shell {
         if !self.pulls.transition(&p.url, event) {
             return;
         }
-        let result = if let Some(q) = card {
-            Questions::open(root)
-                .and_then(|store| store.respond(q, Action::Accept))
-                .map(|c| c.question)
-        } else if let Some(ticket) = ticket {
-            Questions::open(root).and_then(|store| store.approve_pull(ticket, p.url.clone()))
-        } else {
-            return;
-        };
-        let Ok(question) = result else {
-            self.pulls.receipts.insert(p.url.clone(), Receipt::Unsaved);
-            return;
-        };
-        self.fetch_pulls(Trigger::Approved, cx);
-        self.inbox.last_write = Some(Instant::now());
-        self.record(docket_wire::Detail::Approved { number: p.number });
-        let Some(model) = &mut self.model else {
-            return;
-        };
-        let id = question.header.id.clone();
-        let records = model.questions.entry(root.to_owned()).or_default();
-        records.retain(|q| q.header.id != id);
-        records.push(question);
-        let Some(address) = model.coordinator.clone() else {
-            self.pulls.receipts.insert(p.url.clone(), Receipt::Local);
-            return;
-        };
+        let root = root.to_owned();
         let url = p.url.clone();
+        let number = p.number;
+        let card = card.cloned();
+        let coordinator = self.model.as_ref().and_then(|m| m.coordinator.clone());
+        self.pulls.receipts.insert(url.clone(), Receipt::Saving);
+        cx.spawn(async move |this, cx| {
+            let dir = root.clone();
+            let evidence = url.clone();
+            let saved = cx
+                .background_spawn(async move {
+                    let store = Questions::open(&dir).map_err(|_error| Receipt::Unsaved)?;
+                    if let Some(q) = card {
+                        store
+                            .respond(&q, Action::Accept)
+                            .map(|change| change.question)
+                    } else {
+                        store.approve_pull(ticket.ok_or(Receipt::Unsaved)?, evidence)
+                    }
+                    .map_err(|_error| Receipt::Unsaved)
+                })
+                .await;
+            drop(this.update(cx, |shell, cx| {
+                cx.notify();
+                match saved {
+                    Ok(question) => shell.published(&root, url, number, question, coordinator, cx),
+                    Err(error) => {
+                        shell.pulls.receipts.insert(url, error);
+                    }
+                }
+            }));
+        })
+        .detach();
+    }
+
+    // The user may have switched checkouts while git and the store were working.
+    fn published(
+        &mut self,
+        root: &Path,
+        url: String,
+        number: u64,
+        question: Question,
+        coordinator: Option<String>,
+        cx: &Context<Self>,
+    ) {
+        self.inbox.last_write = Some(Instant::now());
+        if let Some(log) = &self.journal {
+            log.record(
+                "window",
+                Some(crate::model::name(root)),
+                None,
+                docket_wire::Detail::Approved { number },
+            );
+        }
+        if let Some(cache) = self.pulls.listings.get_mut(root)
+            && cache.request(Trigger::Approved, cx.background_executor().now())
+        {
+            Self::read_pulls(root.to_owned(), self.pulls.path.clone(), cx);
+        }
+        let id = question.header.id.clone();
+        if let Some(model) = &mut self.model {
+            let records = model.questions.entry(root.to_owned()).or_default();
+            records.retain(|q| q.header.id != id);
+            records.push(question);
+        }
+        let Some(address) = coordinator else {
+            self.pulls.receipts.insert(url, Receipt::Local);
+            return;
+        };
         self.pulls
             .receipts
             .insert(url.clone(), Receipt::Telling(address.clone()));

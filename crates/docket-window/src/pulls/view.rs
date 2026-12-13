@@ -9,7 +9,7 @@ fn approval_receipt(t: Theme, receipt: Option<&Receipt>) -> Div {
         Some(Receipt::Sent(target)) => format!("Approved ✓ · sent to {target}"),
         Some(Receipt::Failed(target)) => format!("Approved ✓ · notice not delivered to {target}"),
         Some(Receipt::Local) => "Approved ✓ · no coordinator to tell".into(),
-        Some(Receipt::Unsaved) | None => "Approved ✓".into(),
+        Some(Receipt::Unsaved | Receipt::Saving) | None => "Approved ✓".into(),
     };
     t.recorded(message, matches!(receipt, Some(Receipt::Failed(_))))
 }
@@ -146,8 +146,13 @@ impl Shell {
             .border_l_4()
             .border_color(rgb(color))
             .p_3();
+        let choosing = !approved && self.pulls.choosing.as_ref() == Some(&p.url);
         if approved {
             row = row.child(approval_receipt(t, receipt));
+        } else if matches!(receipt, Some(Receipt::Saving)) {
+            row = row.child(t.recorded("Saving approval…".into(), true));
+        } else if choosing {
+            row = row.child(t.recorded("Choose an epic below ↓".into(), true));
         } else if card.is_some_and(|q| {
             q.evidence
                 .iter()
@@ -177,7 +182,7 @@ impl Shell {
                     .child("Not saved. Check the question and ticket, then refresh."),
             );
         }
-        if !approved && self.pulls.choosing.as_ref() == Some(&p.url) {
+        if choosing {
             block = block.child(Self::choose_epic(repo, p, t, cx));
         }
         block
@@ -188,7 +193,7 @@ impl Shell {
             .flex_col()
             .gap_2()
             .text_sm()
-            .child("Choose an open epic for this approval:");
+            .child("No matching ticket. Choose an epic to record your approval:");
         let mut empty = true;
         for ticket in repo
             .list(None, Some("epic"))
@@ -202,9 +207,11 @@ impl Shell {
             choices = choices.child(
                 t.button(
                     gpui::SharedString::from(format!("epic-{id}")),
-                    format!("{id}   {}", ticket.title),
+                    format!("Approve #{} on {id}   {}", p.number, ticket.title),
                     false,
                 )
+                .bg(rgb(t.background))
+                .text_color(rgb(t.accent))
                 .truncate()
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.pull_click(&format!("Approve #{} on {id}", pull.number));
@@ -218,6 +225,7 @@ impl Shell {
         }
         choices.child(
             t.button("cancel-epic", "Cancel".into(), false)
+                .bg(rgb(t.background))
                 .on_click(cx.listener(|shell, _, _, cx| {
                     shell.pull_click("Cancel");
                     shell.pulls.cancel();
