@@ -1,5 +1,7 @@
 use crate::watch::Watch;
+use docket_core::question::{Question, Questions};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -14,13 +16,61 @@ pub(super) fn loading(elapsed: Duration) -> Option<&'static str> {
     (elapsed > Duration::from_millis(200)).then_some("Reading tickets…")
 }
 
+// Opening a question store validates the ticket repository. Keep the handles
+// until the next full snapshot so question-only edits never reload tickets.
+#[derive(Default)]
+pub(super) struct QuestionFeed {
+    stores: BTreeMap<PathBuf, (PathBuf, Questions)>,
+    pub watch: Option<Watch>,
+}
+#[derive(Default)]
+pub(super) struct QuestionSnapshot {
+    pub records: BTreeMap<PathBuf, Vec<Question>>,
+    pub notices: Vec<String>,
+}
+impl QuestionFeed {
+    pub(super) fn read(&mut self) -> QuestionSnapshot {
+        let mut snapshot = QuestionSnapshot::default();
+        if self.stores.is_empty() {
+            return snapshot;
+        }
+        // Re-arm even when questions/ didn't exist on the previous read.
+        match Watch::new() {
+            Ok(watch) => self.watch = Some(watch),
+            Err(e) => snapshot
+                .notices
+                .push(format!("Could not watch questions: {e}.")),
+        }
+        for (root, (dir, store)) in &self.stores {
+            if let Some(watch) = &self.watch
+                && let Err(e) = watch.directory(dir)
+            {
+                snapshot
+                    .notices
+                    .push(format!("Could not watch {}: {e}.", dir.display()));
+            }
+            match store.list() {
+                Ok(records) => {
+                    snapshot.records.insert(root.clone(), records);
+                }
+                Err(e) => snapshot
+                    .notices
+                    .push(format!("Could not read questions for {}: {e}", name(root))),
+            }
+        }
+        snapshot
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Model {
     pub repos: Vec<docket_core::Repository>,
-    pub timelines: std::collections::BTreeMap<PathBuf, crate::timeline::Timeline>,
+    pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
-    pub questions: std::collections::BTreeMap<PathBuf, Vec<docket_core::question::Question>>,
-    pub roots: std::collections::BTreeMap<PathBuf, PathBuf>,
+    pub questions: BTreeMap<PathBuf, Vec<Question>>,
+    pub question_notices: Vec<String>,
+    pub feed: QuestionFeed,
+    pub roots: BTreeMap<PathBuf, PathBuf>,
     pub watch: Option<std::sync::Arc<Watch>>,
     pub theme: crate::theme::Theme,
 }
@@ -84,12 +134,12 @@ impl Model {
                     };
                     model.roots.insert(root.clone(), main.clone());
                     if main.join("docket.toml").is_file() {
-                        model.observe(&main.join("questions"));
-                        match docket_core::question::Questions::open(&root)
-                            .and_then(|store| store.list())
-                        {
-                            Ok(qs) => {
-                                model.questions.insert(root.clone(), qs);
+                        match Questions::open(&root) {
+                            Ok(store) => {
+                                model
+                                    .feed
+                                    .stores
+                                    .insert(root.clone(), (main.join("questions"), store));
                             }
                             Err(e) => model
                                 .notices
@@ -113,7 +163,13 @@ impl Model {
                 .notices
                 .push(format!("Could not read {}: {e}.", config.display())),
         }
+        let snapshot = model.feed.read();
+        model.set_questions(snapshot);
         model
+    }
+    pub(super) fn set_questions(&mut self, snapshot: QuestionSnapshot) {
+        self.questions = snapshot.records;
+        self.question_notices = snapshot.notices;
     }
     fn observe(&mut self, path: &Path) {
         if let Some(w) = &self.watch

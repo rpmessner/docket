@@ -173,6 +173,7 @@ impl Render for Shell {
                 model
                     .notices
                     .iter()
+                    .chain(&model.question_notices)
                     .map(|n| div().px_4().py_2().child(n.clone())),
             );
             if let Some(repo) = model.repos.get(self.repo) {
@@ -182,6 +183,8 @@ impl Render for Shell {
             let mut switcher = row()
                 .id("repos")
                 // Leave room inside the scroll clip without moving the last tab.
+                .py(px(7.))
+                .my(px(-7.))
                 .pr(px(6.))
                 .mr(px(-6.))
                 .track_scroll(&self.scroll.repos)
@@ -240,10 +243,14 @@ impl Render for Shell {
     }
 }
 
-#[test]
-fn count_label_hides_zero_and_caps_only_above_nine() {
-    assert_eq!(count_label(0), None);
-    assert_eq!(count_label(1).as_deref(), Some("1"));
-    assert_eq!(count_label(9).as_deref(), Some("9"));
-    assert_eq!(count_label(10).as_deref(), Some("9+"));
+#[cfg(test)]
+mod tests {
+    use super::count_label;
+    #[test]
+    fn count_label_hides_zero_and_caps_only_above_nine() {
+        assert_eq!(count_label(0), None);
+        assert_eq!(count_label(1).as_deref(), Some("1"));
+        assert_eq!(count_label(9).as_deref(), Some("9"));
+        assert_eq!(count_label(10).as_deref(), Some("9+"));
+    }
 }
