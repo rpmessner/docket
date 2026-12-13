@@ -1,0 +1,60 @@
+//! Question lifecycle. Only a successful publication can yield a notification.
+use serde::{Deserialize, Serialize};
+
+#[cfg(test)]
+mod tests;
+
+docket_fsm::machine! {
+    states { Absent, Open, SetAside, NeedsEvidence, Answered, Withdrawn }
+    events { Create, Answer, AgentAnswer, SetAside, RequestEvidence, AddEvidence, Reopen, Withdraw }
+    effects { RecordAnswer, ClearAnswer, Publish, Notify }
+    refusals { RyanOnly, InvalidTransition }
+    transitions {
+        Absent + Create => Open / [Publish];
+        Open | SetAside + Answer => Answered / [RecordAnswer, Publish, Notify];
+        Open + SetAside => SetAside / [Publish];
+        Open | SetAside + RequestEvidence => NeedsEvidence / [Publish, Notify];
+        NeedsEvidence + AddEvidence => Open / [Publish];
+        Answered + Reopen => Open / [ClearAnswer, Publish, Notify];
+        Open | SetAside | NeedsEvidence + Withdraw => Withdrawn / [Publish];
+    }
+    refuse {
+        Open | SetAside | NeedsEvidence | Answered | Withdrawn + Create => InvalidTransition;
+        Absent | NeedsEvidence | Answered | Withdrawn + Answer => InvalidTransition;
+        Absent | Open | SetAside | NeedsEvidence | Answered | Withdrawn + AgentAnswer => RyanOnly;
+        Absent | SetAside | NeedsEvidence | Answered | Withdrawn + SetAside => InvalidTransition;
+        Absent | NeedsEvidence | Answered | Withdrawn + RequestEvidence => InvalidTransition;
+        Absent | Open | SetAside | Answered | Withdrawn + AddEvidence => InvalidTransition;
+        Absent | Open | SetAside | NeedsEvidence | Withdrawn + Reopen => InvalidTransition;
+        Absent | Answered | Withdrawn + Withdraw => InvalidTransition;
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Confirm,
+    Choice,
+    Multi,
+    Text,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Accept,
+    Write(String),
+    Pick(Vec<String>),
+    SetAside,
+    RequestEvidence,
+    AddEvidence(Vec<String>),
+    Reopen,
+    Withdraw,
+}
+
+impl State {
+    #[must_use]
+    pub fn accepted(self, kind: Kind, answer: Option<&Action>) -> bool {
+        self == Self::Answered && kind == Kind::Confirm && matches!(answer, Some(Action::Accept))
+    }
+}

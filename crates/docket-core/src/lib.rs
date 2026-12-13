@@ -5,6 +5,7 @@ mod config;
 pub mod doc;
 pub mod graph;
 mod layout;
+pub mod question;
 mod repository;
 pub mod status;
 mod ticket;
