@@ -15,6 +15,7 @@ mod questions;
 mod server;
 mod shot;
 mod theme;
+mod timeline;
 mod view;
 mod watch;
 mod wheel;
@@ -43,6 +44,7 @@ struct Shell {
     started: Instant,
     repo: usize,
     graph: graph::Viewport,
+    time_view: timeline::Viewport,
     selected: Option<String>,
     document: Option<String>,
     drawer: drawer::Sections,
@@ -140,6 +142,7 @@ impl Shell {
             started: Instant::now(),
             repo: 0,
             graph: graph::Viewport::default(),
+            time_view: timeline::Viewport::default(),
             selected: None,
             document: None,
             drawer: drawer::Sections::default(),

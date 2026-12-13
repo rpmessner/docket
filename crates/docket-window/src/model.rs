@@ -17,6 +17,7 @@ pub(super) fn loading(elapsed: Duration) -> Option<&'static str> {
 #[derive(Default)]
 pub(super) struct Model {
     pub repos: Vec<docket_core::Repository>,
+    pub timelines: std::collections::BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
     pub questions: std::collections::BTreeMap<PathBuf, Vec<docket_core::question::Question>>,
     pub roots: std::collections::BTreeMap<PathBuf, PathBuf>,
@@ -24,6 +25,18 @@ pub(super) struct Model {
     pub theme: crate::theme::Theme,
 }
 impl Model {
+    pub(super) fn add_repo(&mut self, repo: docket_core::Repository) {
+        match crate::timeline::Timeline::read(&repo) {
+            Ok(chart) => {
+                self.timelines.insert(repo.root.clone(), chart);
+            }
+            Err(error) => self.notices.push(format!(
+                "Could not read timeline for {}: {error}",
+                name(&repo.root)
+            )),
+        }
+        self.repos.push(repo);
+    }
     pub(super) fn read(config: &Path) -> Self {
         let mut model = Self::default();
         match Watch::new() {
@@ -89,7 +102,7 @@ impl Model {
                         }
                     }
                     match docket_core::Repository::load(&root) {
-                        Ok(repo) => model.repos.push(repo),
+                        Ok(repo) => model.add_repo(repo),
                         Err(e) => model
                             .notices
                             .push(format!("Could not read {}: {e}.", name(&root))),

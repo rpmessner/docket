@@ -10,6 +10,7 @@ impl Shell {
             model: self.model.take(),
             started: self.started,
             repo: self.repo,
+            time_view: self.time_view,
             graph: std::mem::take(&mut self.graph),
             selected: self.selected.clone(),
             document: self.document.clone(),
