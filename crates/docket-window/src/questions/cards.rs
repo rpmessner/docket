@@ -88,15 +88,7 @@ impl Shell {
                 &q.header.id,
             )
         });
-        let count = open
-            .iter()
-            .filter(|q| {
-                exits.get(&q.header.id).is_none_or(|exit| {
-                    exit.phase == State::Receipt || self.question(&q.header.id).is_some_and(waiting)
-                })
-            })
-            .count();
-        (open, count)
+        (open, self.waiting_count(self.repo))
     }
     pub(crate) fn question_cards(&self, t: Theme, cx: &Context<Self>) -> Div {
         let (open, count) = self.waiting_cards();

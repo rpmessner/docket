@@ -379,6 +379,31 @@ fn confirm_card_publishes_from_a_real_pointer_click() {
     );
 }
 #[test]
+fn inactive_repo_badge_tracks_asks_and_answers_without_switching() {
+    use docket_core::question::Action;
+    let mut session = Session::open();
+    session.click(970., 25.);
+    let alpha = session.dir.path().join("alpha");
+    let beta = session.dir.path().join("beta");
+    let counts = |session: &mut Session, expected| {
+        let state = session.state();
+        assert_eq!(state.repo.as_deref(), Some("beta"));
+        assert_eq!(state.waiting_by_repo.get(&alpha), Some(&expected));
+        assert_eq!(state.waiting_by_repo.get(&beta), Some(&0));
+    };
+    counts(&mut session, 0);
+    let (store, id) = session.ask(None);
+    counts(&mut session, 1);
+    store.change(&id, Action::Accept, true).expect("answer");
+    let config = session.dir.path().join("config.toml");
+    fs::write(&config, format!("repos = [{alpha:?}, {beta:?}]")).expect("config");
+    session.shell.update(&mut session.app, |s, cx| {
+        assert!(s.install(Model::read(&config), std::time::Instant::now(), cx));
+    });
+    session.draw();
+    counts(&mut session, 0);
+}
+#[test]
 fn watcher_refresh_does_not_reorder_or_duplicate_overlapping_receipts() {
     use docket_wire::{Action, Reply, Response};
     let mut session = Session::open();
@@ -414,6 +439,8 @@ fn watcher_refresh_does_not_reorder_or_duplicate_overlapping_receipts() {
             assert!(s.install(Model::read(&config), now, cx));
             let (cards, count) = s.waiting_cards();
             assert_eq!(count, expected_count);
+            assert_eq!(s.waiting_count(0), expected_count);
+            assert_eq!(s.state().waiting_by_repo.values().next(), Some(&count));
             assert_eq!(
                 cards.iter().map(|q| &q.header.id).collect::<Vec<_>>(),
                 [&first, &second]

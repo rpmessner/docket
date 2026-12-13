@@ -9,7 +9,39 @@ fn stack() -> Div {
     div().flex().flex_col().gap_2()
 }
 
+fn count_label(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1..=9 => Some(count.to_string()),
+        _ => Some("9+".into()),
+    }
+}
+
 impl Theme {
+    fn counted(self, button: gpui::Stateful<Div>, count: usize) -> gpui::Stateful<Div> {
+        button
+            .relative()
+            .when_some(count_label(count), |button, label| {
+                button.child(
+                    div()
+                        .absolute()
+                        .top(px(-7.))
+                        .right(px(-6.))
+                        .size(px(20.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(rgb(self.background))
+                        .bg(rgb(self.accent))
+                        .text_color(rgb(self.background))
+                        .text_size(px(10.))
+                        .line_height(px(12.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(label),
+                )
+            })
+    }
     pub(super) fn button(
         self,
         id: impl Into<gpui::ElementId>,
@@ -91,6 +123,9 @@ impl Shell {
         ] {
             footer = footer.child(
                 t.button(label, label.into(), active)
+                    .when(matches!(event, Event::ShowQuestions), |button| {
+                        t.counted(button, self.waiting_count(self.repo))
+                    })
                     .on_click(cx.listener(move |shell, _, _, cx| shell.navigate(event, cx))),
             );
         }
@@ -146,11 +181,15 @@ impl Render for Shell {
             }
             let mut switcher = row()
                 .id("repos")
+                // Leave room inside the scroll clip without moving the last tab.
+                .pr(px(6.))
+                .mr(px(-6.))
                 .track_scroll(&self.scroll.repos)
                 .overflow_x_scroll();
             for (index, repo) in model.repos.iter().enumerate() {
                 switcher = switcher.child(
                     t.button(("repo", index), model::name(&repo.root), index == self.repo)
+                        .map(|button| t.counted(button, self.waiting_count(index)))
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             shell.flush_wheel();
                             shell.repo = index;
@@ -199,4 +238,12 @@ impl Render for Shell {
             .child(monitor)
             .children(self.modal(t, window, cx))
     }
+}
+
+#[test]
+fn count_label_hides_zero_and_caps_only_above_nine() {
+    assert_eq!(count_label(0), None);
+    assert_eq!(count_label(1).as_deref(), Some("1"));
+    assert_eq!(count_label(9).as_deref(), Some("9"));
+    assert_eq!(count_label(10).as_deref(), Some("9+"));
 }

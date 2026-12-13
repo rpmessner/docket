@@ -84,6 +84,13 @@ impl Shell {
                 self.selected.clone()
             },
             question_exits: self.inbox.phases(),
+            waiting_by_repo: self
+                .model
+                .iter()
+                .flat_map(|m| m.repos.iter())
+                .enumerate()
+                .map(|(index, repo)| (repo.root.clone(), self.waiting_count(index)))
+                .collect(),
             epic: self.epic(),
             zoom: graph.then_some(zoom),
             pan: graph.then_some(pan),
