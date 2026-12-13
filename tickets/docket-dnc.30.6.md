@@ -2,7 +2,7 @@
 id: docket-dnc.30.6
 title: "Desktop notifications for things waiting on Ryan, behind a platform seam"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.30
 blocked_by: ["docket-dnc.30.7"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 53. A real notification for that pull request reached Ryan's desktop (daemon history: 'docket · docket | #53 ...') and he approved it from the window. form-engine routes to its own coordinator in his config."
 ---
 
 ## What to build
