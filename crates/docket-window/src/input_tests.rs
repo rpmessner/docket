@@ -316,6 +316,144 @@ fn ask_path_and_relative_markdown_link_open_html() {
 }
 
 #[test]
+fn desktop_alerts_summarize_once_and_ignore_local_reopen() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    use docket_wire::{Action, Reply, Response};
+    let mut s = Session::open();
+    let (_, id) = s.ask(None);
+    let (tx, rx) = std::sync::mpsc::channel();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.alerts = crate::alerts::Alerts::new(move |notice| {
+            tx.send(notice.body.clone()).expect("record");
+            Ok(())
+        });
+        shell.pulls.path = Some(s.dir.path().into());
+        shell.start_pulls(cx);
+        shell.check_alerts(cx);
+    });
+    s.draw();
+    assert_eq!(
+        rx.try_recv().expect("summary"),
+        "1 question, 1 pull request waiting"
+    );
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.request(Request::Send(Action::Questions));
+        for response in [Response::Accept, Response::Reopen] {
+            let reply = shell
+                .request(Request::Send(Action::Answer(id.clone(), response)))
+                .0;
+            assert!(matches!(reply, Reply::State(_)));
+            shell.check_alerts(cx);
+        }
+    });
+    s.draw();
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn desktop_alerts_ignore_pull_made_waiting_by_local_reopen() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    use docket_wire::{Action, Reply, Response};
+    let mut s = Session::open();
+    let (_, id) = s.ask_with_evidence(None, "https://github.com/demo/alpha/pull/7");
+    let (tx, rx) = std::sync::mpsc::channel();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.request(Request::Send(Action::Questions));
+        let reply = shell
+            .request(Request::Send(Action::Answer(id.clone(), Response::Accept)))
+            .0;
+        assert!(matches!(reply, Reply::State(_)));
+        shell.alerts = crate::alerts::Alerts::new(move |notice| {
+            tx.send(notice.body.clone()).expect("record");
+            Ok(())
+        });
+        shell.model.as_mut().expect("model").repos.truncate(1);
+        shell.pulls.path = Some(s.dir.path().into());
+        shell.start_pulls(cx);
+        shell.check_alerts(cx);
+    });
+    s.draw();
+    assert!(rx.try_recv().is_err());
+    s.shell.update(&mut s.app, |shell, cx| {
+        let reply = shell
+            .request(Request::Send(Action::Answer(id, Response::Reopen)))
+            .0;
+        assert!(matches!(reply, Reply::State(_)));
+        shell.check_alerts(cx);
+    });
+    s.draw();
+    assert_eq!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+}
+
+#[test]
+fn desktop_alerts_suppress_only_while_viewing_that_repo_or_disabled() {
+    use crate::pulls::tests::stub;
+    let mut s = Session::open();
+    let (tx, rx) = std::sync::mpsc::channel();
+    stub(s.dir.path(), "echo '[]'");
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.alerts = crate::alerts::Alerts::new(move |notice| {
+            tx.send(notice.body.clone()).expect("record");
+            Ok(())
+        });
+        shell.pulls.path = Some(s.dir.path().into());
+        shell.start_pulls(cx);
+        shell.check_alerts(cx);
+        shell.active = true;
+        shell.screen = crate::State::Questions;
+    });
+    s.draw();
+    for (repo, enabled, count) in [(0, true, 0), (1, false, 0), (1, true, 1)] {
+        s.ask(None);
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.model.as_mut().expect("model").notifications = Some(enabled);
+            shell.repo = repo;
+            shell.check_alerts(cx);
+        });
+        s.draw();
+        assert_eq!(rx.try_iter().count(), count);
+    }
+}
+
+#[test]
+fn desktop_alerts_follow_badges_once_even_when_delivery_fails() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let (tx, rx) = std::sync::mpsc::channel();
+    stub(s.dir.path(), "echo '[]'");
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.alerts = crate::alerts::Alerts::new(move |notice| {
+            tx.send(notice.clone()).expect("record");
+            Err(std::io::Error::other("offline"))
+        });
+        shell.pulls.path = Some(s.dir.path().into());
+        Shell::poll_pulls(cx);
+        shell.start_pulls(cx);
+        shell.check_alerts(cx);
+    });
+    s.draw();
+    assert!(rx.try_recv().is_err());
+    s.ask(None);
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.check_alerts(cx);
+        shell.check_alerts(cx);
+    });
+    s.draw();
+    let question = rx.try_recv().expect("question");
+    assert_eq!(question.title, "docket · alpha");
+    assert_eq!(question.body, "Ready?");
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.wait(60_000);
+    s.wait(60_000);
+    let pull = rx.try_recv().expect("pull");
+    assert_eq!(pull.body, "#7 Rebuild index");
+    assert_ne!(question.key, pull.key);
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn pulls_badges_refresh_on_dashboard_at_start_focus_and_one_minute() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
@@ -423,7 +561,7 @@ fn pull_branch_match_notifies_resting_coordinator_after_publication() {
             bin.path(),
             r#"case "$1" in
 get) echo '{"address":"t99","name":"lead","status":{"app":"claude-code","state":"done"},"foreground":{"name":"claude"},"state":"live"}' ;;
-send) grep -q '"answer": "accept"' "$TMPDIR"/.tmp*/alpha/questions/*.md || exit 1; echo "$*" > "$TMPDIR/message"; echo '{}' ;;
+send) grep -q '"answer": "accept"' "$TMPDIR"/.tmp*/alpha/questions/*.md || exit 1; echo "$*" >> "$TMPDIR/message"; echo '{}' ;;
 esac"#,
         );
         fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc stub");
@@ -445,6 +583,12 @@ esac"#,
         assert!(message.starts_with("send --json t99 [docket question test-q-"));
         assert!(message.contains("] answered. Run: docket question show test-q-"));
         assert!(!message.contains("Rebuild"));
+        assert_eq!(message.lines().count(), 2, "approval and answer");
+        assert!(
+            message
+                .lines()
+                .all(|line| line.starts_with("send --json t99 "))
+        );
         return;
     }
     let first = env::split_paths(&env::var_os("PATH").expect("path"))
@@ -453,10 +597,15 @@ esac"#,
     assert_eq!(first, env::temp_dir());
     assert!(first.join("hc").is_file());
     let mut s = Session::open();
-    let (store, _id) = s.ask(None);
+    let (store, id) = s.ask(None);
+    let config = s.dir.path().join("config.toml");
+    writeln!(fs::File::create_new(&config).expect("config"),
+        "repos = ['{0}/alpha', '{0}/beta']\ncoordinator = 't1'\nnotifications = false\n[coordinators]\n'{0}/alpha' = 't99'", s.dir.path().display()).expect("config");
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     s.shell.update(&mut s.app, |shell, _| {
-        shell.model.as_mut().expect("model").coordinator = Some("t99".into());
+        let model = Model::read(&config);
+        assert_eq!(model.notifications, Some(false));
+        shell.model = Some(model);
         shell.pulls.path = Some(s.dir.path().into());
     });
     s.click(415., 698.);
@@ -465,6 +614,16 @@ esac"#,
     assert!(store.list().expect("cards").iter().any(
         |q| q.header.ticket == "test-1.1" && q.approves("https://github.com/demo/alpha/pull/7")
     ));
+    s.shell.update(&mut s.app, |shell, cx| {
+        use docket_wire::{Action, Reply, Response};
+        shell.request(Request::Send(Action::Questions));
+        let reply = shell
+            .request(Request::Send(Action::Answer(id, Response::Accept)))
+            .0;
+        assert!(matches!(reply, Reply::State(_)));
+        shell.deliver(cx);
+    });
+    s.draw();
 }
 #[test]
 fn pull_description_approves_in_one_click() {

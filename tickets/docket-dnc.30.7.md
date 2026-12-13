@@ -2,7 +2,7 @@
 id: docket-dnc.30.7
 title: "OS integrations behind a platform seam, ready for macOS"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.30
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 51 with the gate pin Ryan approved (question docket-q-14bc26e99fd8c69d). macOS not compiled; inventory in docs/platform.md."
 ---
 
 ## What to build
