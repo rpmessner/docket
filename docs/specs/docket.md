@@ -182,6 +182,11 @@ Rules, in Ryan's terms:
     Building, Done), one row per epic with its progress, tickets without a parent in a last row, finished
     epics collapsed to one line, Done showing only the most recent few. It is read-only. This replaces the
     prototype's three-column Dashboard in decision 22; the bottom bar reads Board.
+22b. (user, 2026-12-13) Herdr runs, docket records. Herdr owns what is live (terminals, sessions, spaces,
+    keys); docket owns the record (tickets, dependencies, questions, documents) and views of it. Docket may
+    read Herdr and works without it; Herdr stores no ticket state; anything that connects the two (launching
+    a build for a ticket, notifying a terminal) is glue outside both. The window stays its own program, not
+    a Herdr panel. The interim tickets view inside Herdr is retired at cutover.
 23. (user) Graph: layered left to right; right-angle edges with rounded corners; all edges into one ticket
     share a track and no two bundles share one; long edges pass through reserved empty slots, never across
     a card; solid lines with an arrowhead at the receiving ticket; grey when the blocker is closed, the
