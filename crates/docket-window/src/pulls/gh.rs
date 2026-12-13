@@ -16,22 +16,7 @@ const FAILED: &str = "GitHub unavailable or offline";
 
 // Match the URL form recognized by the merge hook, including the displayed number.
 fn identity(p: &Pull) -> bool {
-    let Some(path) = p.url.strip_prefix("https://github.com/") else {
-        return false;
-    };
-    let mut parts = path.split('/');
-    let segment = |s: &str, dots: bool| {
-        !s.is_empty()
-            && !matches!(s, "." | "..")
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || (dots && c == '.'))
-    };
-    parts.next().is_some_and(|s| segment(s, false))
-        && parts.next().is_some_and(|s| segment(s, true))
-        && parts.next() == Some("pull")
-        && p.number > 0
-        && parts.next().is_some_and(|n| n == p.number.to_string())
-        && parts.next().is_none()
+    docket_core::question::pull_identity(&p.url).is_some_and(|(_, n)| n == p.number)
 }
 #[derive(serde::Deserialize)]
 struct Response {
@@ -47,7 +32,7 @@ struct File {
     change_type: String,
 }
 
-// Infer ticket candidates once, independently of the displayed Markdown.
+// Extract ticket mentions once, independently of the displayed Markdown.
 fn mentions(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
         .filter_map(|word| {

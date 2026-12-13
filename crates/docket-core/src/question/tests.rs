@@ -1,6 +1,44 @@
 use super::{Action, Effect, Event, Kind, State, TABLE, step};
 
 #[test]
+fn existing_files_round_trip_byte_for_byte() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../questions");
+    for entry in std::fs::read_dir(dir).expect("questions") {
+        let path = entry.expect("entry").path();
+        if path.extension().is_some_and(|ext| ext == "md") {
+            let text = std::fs::read_to_string(path).expect("question");
+            let q = super::Question::decode(&text).expect("read");
+            assert_eq!(q.encode().expect("write"), text);
+        }
+    }
+}
+
+#[test]
+fn pull_instead_of_ticket_requires_confirm_and_matching_evidence() {
+    let text = include_str!("../../../../questions/docket-q-a803719ba89b740d.md");
+    let mut q = super::Question::decode(text).expect("fixture");
+    let url = "https://github.com/demo/alpha/pull/7";
+    q.header.kind = Kind::Confirm;
+    q.evidence = vec![url.into()];
+    let original = q.encode().expect("encode");
+    let line = original
+        .lines()
+        .find(|s| s.contains("\"ticket\":"))
+        .expect("ticket");
+    let pull = format!("  \"pull\": \"{url}\",");
+    let record = original.replace(line, &pull);
+    assert!(super::Question::decode(&record).is_ok());
+    for bad in [
+        original.replace(line, ""),
+        original.replace(line, &format!("{line}\n{pull}")),
+        record.replace("\"confirm\"", "\"text\""),
+        record.replacen(url, "https://github.com/demo/alpha/pull/8", 1),
+    ] {
+        assert!(super::Question::decode(&bad).is_err());
+    }
+}
+
+#[test]
 fn all_pairs_and_exactly_the_spec_edges() {
     let mut allowed = 0_usize;
     for row in TABLE {

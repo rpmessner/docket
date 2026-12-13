@@ -84,6 +84,126 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice(&output.stdout).expect("JSON")
     }
+    const URL: &str = "https://github.com/demo/alpha/pull/7";
+    fn ask_pull(repo: &Repo) -> String {
+        let out = repo
+            .cmd(&[
+                "new",
+                "--pull",
+                URL,
+                "--kind",
+                "confirm",
+                "--title",
+                "Merge?",
+                "--ask",
+                "Ship?",
+                "--recommend",
+                "yes",
+            ])
+            .output()
+            .expect("new");
+        let q = success(&out);
+        assert_eq!(out.stderr, b"");
+        assert_eq!(q.evidence, [URL]);
+        q.header.id
+    }
+    #[test]
+    fn refuse_missing_conflicting_or_invalid_subjects() {
+        let repo = Repo::new();
+        for flags in [
+            vec![],
+            vec!["--ticket", "test-1", "--pull", URL],
+            vec!["--pull", URL, "--pull", URL],
+            vec!["--pull", "https://github.com/demo/alpha/pull/0"],
+            vec!["--pull", "https://github.com/demo/alpha/pull/7/files"],
+            vec!["--pull", "https://github.com/demo/../pull/7"],
+            vec!["--pull", "https://example.org/demo/alpha/pull/7"],
+        ] {
+            let mut args = vec![
+                "new", "--kind", "confirm", "--title", "Merge?", "--ask", "Ship?",
+            ];
+            args.extend(flags);
+            repo.refused(&args);
+        }
+        repo.refused(&[
+            "new", "--pull", URL, "--kind", "text", "--title", "Merge?", "--ask", "Ship?",
+        ]);
+        assert!(!repo.cwd.join("questions").exists());
+    }
+    #[test]
+    fn pull_json_and_check_need_no_ticket() {
+        let repo = Repo::new();
+        let id = ask_pull(&repo);
+        let out = repo.cmd(&["show", &id, "--json"]).output().expect("show");
+        assert_eq!(success(&out).header.pull.as_deref(), Some(URL));
+        assert!(
+            std::str::from_utf8(&out.stdout)
+                .expect("json")
+                .contains("\"ticket\":null")
+        );
+        let text = fs::read_to_string(repo.cwd.join(format!("questions/{id}.md"))).expect("file");
+        assert!(!text.contains("\"ticket\":"));
+        assert!(
+            Command::new(env!("CARGO_BIN_EXE_docket"))
+                .current_dir(&repo.cwd)
+                .arg("check")
+                .output()
+                .expect("check")
+                .status
+                .success()
+        );
+    }
+    #[test]
+    fn merge_hook_input_matches_only_the_accepted_url() {
+        let repo = Repo::new();
+        let id = ask_pull(&repo);
+        let bin = Path::new(env!("CARGO_BIN_EXE_docket"))
+            .parent()
+            .expect("bin");
+        let path = std::env::join_paths(std::iter::once(bin.to_owned()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
+        ))
+        .expect("path");
+        let check = |url: &str, accepted: bool| {
+            let out = repo.cmd(&["ls", "--json"]).output().expect("list");
+            let questions: Vec<Question> = serde_json::from_slice(&out.stdout).expect("questions");
+            assert_eq!(questions.len(), 1);
+            assert_eq!(questions.iter().any(|q| q.approves(url)), accepted);
+            // Also run the external policy when supplied. Only Python receives the command text.
+            let Some(script) = std::env::var_os("DOCKET_MERGE_HOOK") else {
+                return;
+            };
+            let mut hook = Command::new("python3")
+                .arg(script)
+                .env("PATH", &path)
+                .current_dir(&repo.cwd)
+                .stdin(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("hook");
+            let payload = std::collections::BTreeMap::from([(
+                "tool_input",
+                std::collections::BTreeMap::from([("command", format!("gh pr merge {url}"))]),
+            )]);
+            serde_json::to_writer(hook.stdin.take().expect("stdin"), &payload).expect("payload");
+            let out = hook.wait_with_output().expect("exit");
+            if !out.status.success() {
+                assert!(
+                    std::str::from_utf8(&out.stderr)
+                        .expect("hook message")
+                        .contains("No accepted confirm"),
+                    "{out:?}"
+                );
+            }
+            assert_eq!(out.status.code(), Some(i32::from(!accepted)));
+        };
+        check(URL, false);
+        repo.ok(&["answer", &id, "--owner", "--accept"]);
+        check(URL, true);
+        check("https://github.com/demo/alpha/pull/8", false);
+        repo.ok(&["reopen", &id, "--owner"]);
+        check(URL, false);
+    }
     #[test]
     fn worktree_uses_main_and_warns_on_missing_context() {
         let mut repo = Repo::new();

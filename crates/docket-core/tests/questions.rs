@@ -36,7 +36,8 @@ mod tests {
 
     fn draft() -> Draft {
         Draft {
-            ticket: "test-1".into(),
+            ticket: Some("test-1".into()),
+            pull: None,
             title: "Release".into(),
             kind: Kind::Confirm,
             options: vec![],
@@ -51,7 +52,7 @@ mod tests {
     fn pull_approval_is_published_once_and_reopening_revokes_it() {
         let (_dir, store) = fixture();
         let url = "https://github.com/demo/alpha/pull/7";
-        let approve = || store.approve_pull("test-1".into(), url.into());
+        let approve = || store.approve_pull(url.into());
         let q = approve().expect("publish");
         assert!(store.show(&q.header.id).expect("read").approves(url));
         assert!(approve().is_err());
@@ -63,7 +64,7 @@ mod tests {
     }
 
     #[test]
-    fn pull_approval_refuses_a_ticket_closed_since_display() {
+    fn closing_a_ticket_does_not_block_its_legacy_confirmation() {
         let (dir, store) = fixture();
         let other = "https://github.com/demo/alpha/pull/8";
         let card = store
@@ -78,10 +79,28 @@ mod tests {
             Ok(ticket)
         })
         .expect("close");
-        let url = "https://github.com/demo/alpha/pull/7";
-        assert!(store.approve_pull("test-1".into(), url.into()).is_err());
-        assert!(store.accept_pull(&card, other).is_err());
-        assert_eq!(store.list().expect("questions"), [card]);
+        assert!(store.approve_pull(other.into()).is_err());
+        let accepted = store.accept_pull(&card, other).expect("reuse");
+        assert_eq!(accepted.header.id, card.header.id);
+        assert!(accepted.approves(other));
+        assert_eq!(store.list().expect("questions"), [accepted]);
+    }
+
+    #[test]
+    fn a_repo_named_pull_is_valid_but_one_confirmation_cannot_approve_two_urls() {
+        let (_dir, store) = fixture();
+        let url = "https://github.com/demo/pull/pull/7";
+        let ask = |other: &str| {
+            store.create(Draft {
+                ticket: None,
+                pull: Some(url.into()),
+                evidence: vec![other.into()],
+                ..draft()
+            })
+        };
+        assert!(ask("https://github.com/demo/pull/pull/8").is_err());
+        let q = ask(url).expect("valid pull");
+        assert_eq!(q.evidence, [url]);
     }
 
     #[test]
@@ -89,7 +108,7 @@ mod tests {
         let (_dir, store) = fixture();
         for bad in [
             Draft {
-                ticket: "test-404".into(),
+                ticket: Some("test-404".into()),
                 ..draft()
             },
             Draft {
