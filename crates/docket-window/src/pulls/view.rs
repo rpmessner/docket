@@ -78,7 +78,16 @@ impl Shell {
                     list = list.child("Showing the newest 1,000 pull requests only. Counts exclude older requests.");
                 }
                 for p in rows {
-                    list = list.child(self.pull_row(repo, p, t, cx));
+                    let url = p.url.clone();
+                    list = list.child(
+                        self.pull_row(repo, p, t, cx, false)
+                            .id(("pull", p.number))
+                            .cursor_pointer()
+                            .hover(|d| d.border_color(rgb(t.accent)))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.activate(crate::Event::Pick, Some(url.clone()), cx);
+                            })),
+                    );
                 }
                 list.child(div().text_sm().text_color(rgb(t.muted)).child(
                     "Approve records your assent in docket. It does not merge or submit a GitHub review.",
@@ -86,28 +95,55 @@ impl Shell {
             }
         }
     }
+    pub(crate) fn pull_link(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let Some(url) = self.selected.clone() else {
+            return div();
+        };
+        div().child(
+            t.button("github", "Open on GitHub ↗".into(), false)
+                .text_color(rgb(t.accent))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.pull_click("Open pull request");
+                    shell.evidence.external(url.clone().into());
+                    shell.evidence.launch(cx);
+                })),
+        )
+    }
+    pub(crate) fn pull_description(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
+        let Some(p) = self.selected.as_deref().and_then(|url| self.pull(url)) else {
+            return div().child("This pull request is no longer in the open list.");
+        };
+        let card = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(self.pull_row(repo, p, t, cx, true).flex_none());
+        let blocks = &self.pulls.description.blocks;
+        if blocks.is_empty() {
+            return card.child(
+                div()
+                    .p_3()
+                    .text_color(rgb(t.muted))
+                    .child("No description provided."),
+            );
+        }
+        let prose = crate::prose::Prose::new(t, self, cx).pull();
+        card.children(blocks.iter().enumerate().map(|(i, b)| prose.block(i, b)))
+    }
     fn pull_content(
         p: &Pull,
         color: u32,
         (status, reason): (&'static str, Option<&'static str>),
         t: Theme,
-        cx: &Context<Self>,
+        expanded: bool,
     ) -> Div {
-        let url = p.url.clone();
         let title = div()
-            .id(("pull", p.number))
-            .truncate()
-            .cursor_pointer()
+            .when(!expanded, Styled::truncate)
             .text_color(rgb(t.accent))
-            .hover(Styled::underline)
-            .child(format!("#{}   {}", p.number, p.title))
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.pull_click("Open pull request");
-                shell.evidence.external(url.clone().into());
-                shell.evidence.launch(cx);
-            }));
+            .child(format!("#{}   {}", p.number, p.title));
         let meta = div()
             .flex()
+            .when(expanded, Styled::flex_wrap)
             .items_center()
             .gap_3()
             .text_sm()
@@ -122,7 +158,11 @@ impl Shell {
                     .flex_none()
                     .child(format!("{}d", p.age().unwrap_or_default())),
             )
-            .child(div().truncate().child(p.head_ref_name.clone()));
+            .child(
+                div()
+                    .when(!expanded, Styled::truncate)
+                    .child(p.head_ref_name.clone()),
+            );
         div()
             .flex_1()
             .min_w_0()
@@ -132,7 +172,14 @@ impl Shell {
             .child(title)
             .child(meta)
     }
-    fn pull_row(&self, repo: &Repository, p: &Pull, t: Theme, cx: &Context<Self>) -> Div {
+    fn pull_row(
+        &self,
+        repo: &Repository,
+        p: &Pull,
+        t: Theme,
+        cx: &Context<Self>,
+        expanded: bool,
+    ) -> Div {
         let [gold, green, red] = t.colors;
         let status = p.status();
         let color = match status.0 {
@@ -144,7 +191,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap_2()
-            .child(Self::pull_content(p, color, status, t, cx));
+            .child(Self::pull_content(p, color, status, t, expanded));
         let questions = self.repo_questions(self.repo);
         let receipt = self.pulls.receipts.get(&p.url);
         let approved = questions.iter().any(|q| q.approves(&p.url));
@@ -197,6 +244,7 @@ impl Shell {
             row = row.child(
                 t.button(("review", p.number), label.into(), false)
                     .on_click(cx.listener(move |shell, _, _, cx| {
+                        cx.stop_propagation();
                         shell.activate(crate::Event::ShowQuestions, Some(id.clone()), cx);
                     })),
             );
@@ -259,6 +307,7 @@ impl Shell {
                     button.border_1().border_color(rgb(t.muted))
                 })
                 .on_click(cx.listener(move |shell, _, _, cx| {
+                    cx.stop_propagation();
                     shell.pull_click(&format!("Approve #{}", pull.number));
                     let event = if target.is_some() {
                         Event::Matched
@@ -308,6 +357,7 @@ impl Shell {
                 .text_color(rgb(t.accent))
                 .truncate()
                 .on_click(cx.listener(move |shell, _, _, cx| {
+                    cx.stop_propagation();
                     shell.pull_click(&format!("Approve #{} on {id}", pull.number));
                     shell.approve(
                         &root,
@@ -334,6 +384,7 @@ impl Shell {
                     true,
                 )
                 .on_click(cx.listener(move |shell, _, _, cx| {
+                    cx.stop_propagation();
                     shell.pull_click(&format!("New ticket for #{}", pull.number));
                     shell.approve(&root, &pull, Some(Target::New), Event::Pick, cx);
                 })),
@@ -343,6 +394,7 @@ impl Shell {
             t.button("cancel-ticket", "Cancel".into(), false)
                 .bg(rgb(t.background))
                 .on_click(cx.listener(|shell, _, _, cx| {
+                    cx.stop_propagation();
                     shell.pull_click("Cancel");
                     shell.pulls.cancel();
                     cx.notify();

@@ -1,12 +1,13 @@
 mod approval;
 mod gh;
+mod images;
 mod refresh;
 use refresh::{Cache, Trigger};
 #[cfg(test)]
 pub(super) mod tests;
 mod view;
 
-use crate::{Model, Shell, State};
+use crate::{Model, Shell};
 use docket_core::{
     Repository, Ticket,
     question::{Question, Questions, delivery},
@@ -29,6 +30,8 @@ struct Pull {
     head_ref_name: String,
     #[serde(skip)]
     sources: std::sync::Arc<Sources>,
+    #[serde(skip)]
+    body: std::sync::Arc<str>,
     created_at: String,
     is_draft: bool,
     mergeable: String,
@@ -192,6 +195,7 @@ enum Receipt {
 #[derive(Default, Clone)]
 pub(super) struct Feed {
     listings: BTreeMap<PathBuf, Cache>,
+    description: images::Description,
     requested: Option<Trigger>,
     choosing: Option<String>,
     receipts: BTreeMap<String, Receipt>,
@@ -243,6 +247,23 @@ impl Feed {
             self.requested = Some(Trigger::Switch);
         }
     }
+    pub(super) fn settled(&self, root: &Path) -> bool {
+        self.listings
+            .get(root)
+            .is_some_and(|cache| cache.rows.is_some() || cache.error.is_some())
+    }
+    pub(super) fn waiting<'a>(
+        &'a self,
+        root: &Path,
+        questions: &'a [Question],
+    ) -> Option<impl Iterator<Item = (&'a str, u64, &'a str)>> {
+        let rows = self.listings.get(root)?.rows.as_ref()?;
+        Some(
+            rows.iter()
+                .filter(|p| !questions.iter().any(|q| q.approves(&p.url)))
+                .map(|p| (p.url.as_str(), p.number, p.title.as_str())),
+        )
+    }
     pub(super) fn numbers(&self) -> BTreeMap<PathBuf, Vec<u64>> {
         self.listings
             .iter()
@@ -254,15 +275,22 @@ impl Feed {
     }
 }
 impl Shell {
+    fn pull(&self, url: &str) -> Option<&Pull> {
+        self.pulls
+            .listings
+            .get(&self.repo()?.root)?
+            .rows
+            .as_ref()?
+            .iter()
+            .find(|p| p.url == url)
+    }
+    pub(super) fn has_pull(&self, url: &str) -> bool {
+        self.pull(url).is_some()
+    }
     pub(super) fn pull_count(&self, index: usize) -> Option<usize> {
         let repo = self.model.as_ref()?.repos.get(index)?;
         let questions = self.repo_questions(index);
-        let rows = self.pulls.listings.get(&repo.root)?.rows.as_ref()?;
-        Some(
-            rows.iter()
-                .filter(|p| !questions.iter().any(|q| q.approves(&p.url)))
-                .count(),
-        )
+        Some(self.pulls.waiting(&repo.root, questions)?.count())
     }
     pub(super) fn poll_pulls(cx: &Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -271,7 +299,7 @@ impl Shell {
                 if this
                     .update(cx, |shell, cx| {
                         shell.fetch_pulls(Trigger::Tick, cx);
-                        if shell.screen == State::Pulls {
+                        if shell.screen.pulls() {
                             cx.notify();
                         }
                     })
@@ -284,6 +312,7 @@ impl Shell {
         .detach();
     }
     pub(super) fn refresh_pulls(&mut self, cx: &mut Context<Self>) {
+        self.prepare_description(cx);
         if let Some(trigger) = self.pulls.requested.take() {
             self.fetch_pulls(trigger, cx);
         }
@@ -307,17 +336,38 @@ impl Shell {
                 .entry(repo.root.clone())
                 .or_insert_with(|| Cache::new(now));
             if cache.request(trigger, now) {
-                Self::read_pulls(repo.root.clone(), self.pulls.path.clone(), cx);
+                Self::read_pulls(repo.root.clone(), cache, self.pulls.path.clone(), cx);
                 cx.notify();
             }
         }
     }
-    fn read_pulls(root: PathBuf, path: Option<OsString>, cx: &Context<Self>) {
+    fn read_pulls(root: PathBuf, cache: &Cache, path: Option<OsString>, cx: &Context<Self>) {
+        let previous: Vec<_> = cache
+            .rows
+            .iter()
+            .flatten()
+            .map(|p| (p.url.clone(), p.number))
+            .collect();
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
-            let result = cx
+            let (result, outcomes) = cx
                 .background_spawn(async move {
-                    gh::fetch(&dir, path.as_deref(), Duration::from_secs(12))
+                    let result = gh::fetch(&dir, path.as_deref(), Duration::from_secs(12));
+                    let mut outcomes = Vec::new();
+                    if let Ok(rows) = &result {
+                        let open: std::collections::BTreeSet<_> =
+                            rows.iter().map(|p| &p.url).collect();
+                        for (url, n) in previous {
+                            if crate::wake::left_listing(open.contains(&url)) {
+                                let state = gh::outcome(&dir, path.as_deref(), &url);
+                                // gh::identity validated owner/repo/pull/number on the original read.
+                                if let Some(repo) = url.rsplit('/').nth(2) {
+                                    outcomes.push((repo.to_owned(), n, state));
+                                }
+                            }
+                        }
+                    }
+                    (result, outcomes)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
@@ -329,10 +379,24 @@ impl Shell {
                     shell.pulls.listings.remove(&root);
                     return;
                 }
+                for (repo, n, state) in outcomes {
+                    let notice = match state {
+                        Ok(gh::Outcome::Open) => continue,
+                        Ok(gh::Outcome::Merged) => delivery::Wake::Merged(repo, n),
+                        Ok(gh::Outcome::Closed) => delivery::Wake::Closed(repo, n),
+                        Err(reason) => {
+                            shell.wake_failed(&root, format!("#{n}"), reason.into());
+                            continue;
+                        }
+                    };
+                    let address = shell.model.as_ref().and_then(|m| m.coordinator(&root));
+                    Self::wake(&root, address, notice, cx);
+                }
                 if let Some(cache) = shell.pulls.listings.get_mut(&root) {
                     if cache.finish(result, cx.background_executor().now()) {
-                        Self::read_pulls(root, shell.pulls.path.clone(), cx);
+                        Self::read_pulls(root, cache, shell.pulls.path.clone(), cx);
                     }
+                    shell.check_alerts(cx);
                     cx.notify();
                 }
             }));
@@ -347,7 +411,7 @@ impl Shell {
         event: approval::Event,
         cx: &mut Context<Self>,
     ) {
-        if self.screen != State::Pulls
+        if !self.screen.pulls()
             || matches!(self.pulls.receipts.get(&p.url), Some(Receipt::Saving))
             || self.repo().is_none_or(|r| r.root != root)
             || !self
@@ -369,7 +433,11 @@ impl Shell {
         let number = p.number;
         let Some(target) = target else { return };
         let title = p.title.clone();
-        let coordinator = self.model.as_ref().and_then(|m| m.coordinator.clone());
+        let coordinator = self
+            .model
+            .as_ref()
+            .and_then(|m| m.coordinator(&root))
+            .map(str::to_owned);
         self.pulls.receipts.insert(url.clone(), Receipt::Saving);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
@@ -423,7 +491,7 @@ impl Shell {
         if let Some(cache) = self.pulls.listings.get_mut(root)
             && cache.request(Trigger::Approved, cx.background_executor().now())
         {
-            Self::read_pulls(root.to_owned(), self.pulls.path.clone(), cx);
+            Self::read_pulls(root.to_owned(), cache, self.pulls.path.clone(), cx);
         }
         let id = question.header.id.clone();
         if let Some(model) = &mut self.model {

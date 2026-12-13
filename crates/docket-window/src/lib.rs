@@ -1,5 +1,7 @@
 //! Native board and shell.
+mod alerts;
 mod board;
+mod builds;
 mod control;
 mod drawer;
 mod editor;
@@ -20,6 +22,7 @@ mod theme;
 mod timeline;
 mod view;
 mod viewer;
+mod wake;
 mod wheel;
 
 use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
@@ -35,6 +38,8 @@ use std::{
 };
 
 struct Shell {
+    alerts: alerts::Alerts,
+    active: bool,
     model: Option<Model>,
     journal: Option<journal::Journal>,
     scroll: control::Scroll,
@@ -56,6 +61,8 @@ struct Shell {
     viewer: Option<viewer::Viewer>,
     screen: State,
     live: Option<BTreeSet<String>>,
+    builds: Option<Vec<String>>,
+    limits: builds::State,
     poll: Option<gpui::Task<()>>,
 }
 impl Shell {
@@ -111,7 +118,8 @@ impl Shell {
         .detach();
         Self::poll_pulls(cx);
         cx.observe_window_activation(window, |shell, window, cx| {
-            if window.is_window_active() {
+            shell.active = window.is_window_active();
+            if shell.active {
                 shell.activate_pulls(cx);
             }
         })
@@ -143,6 +151,8 @@ impl Shell {
         };
         Self {
             started,
+            alerts: alerts::Alerts::new(docket_platform::notify),
+            active: window.is_window_active(),
             poll: window.is_visible().then(|| Self::poll(cx)),
             ..Self::empty(journal)
         }
@@ -158,6 +168,8 @@ impl Shell {
             wheel: None,
             source: "window",
             started: Instant::now(),
+            alerts: alerts::Alerts::new(|_| Ok(())),
+            active: false,
             repo: 0,
             graph: graph::Viewport::default(),
             time_view: timeline::Viewport::default(),
@@ -170,6 +182,8 @@ impl Shell {
             viewer: None,
             screen: State::Dashboard,
             live: None,
+            builds: None,
+            limits: builds::State::Closed,
             poll: None,
         }
     }
@@ -182,6 +196,7 @@ impl Shell {
         self.flush_wheel();
         let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
         let current = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root));
+        self.wake_ready(&model, cx);
         self.pulls.configure(&model);
         self.model = Some(model);
         self.start_pulls(cx);
@@ -189,6 +204,7 @@ impl Shell {
         if current.is_none() {
             drop(self.transition(Event::Switch, None));
         }
+        self.check_alerts(cx);
         self.graph.invalidate();
         self.refresh_drawer();
         self.refresh_evidence();
@@ -228,6 +244,7 @@ impl Shell {
                         }
                         if let Some(model) = &mut shell.model {
                             model.set_questions(snapshot);
+                            shell.check_alerts(cx);
                             shell.graph.invalidate();
                             shell.refresh_drawer();
                             shell.refresh_evidence();
@@ -247,14 +264,20 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             loop {
                 let snapshot = cx
-                    .background_spawn(async { docket_core::graph::live_tickets() })
+                    .background_spawn(async { docket_core::herdr::live_builds() })
                     .await;
                 if this
                     .update(cx, |shell, cx| {
                         match snapshot {
-                            Ok(ids) if shell.live.as_ref() != Some(&ids) => shell.live = Some(ids),
-                            // Unavailable Herdr means use the on-disk ticket status.
-                            Err(_) if shell.live.is_some() => shell.live = None,
+                            Ok(ids) if shell.builds.as_ref() != Some(&ids) => {
+                                shell.live = Some(ids.iter().cloned().collect());
+                                shell.builds = Some(ids);
+                            }
+                            // Only the board can fall back to on-disk status.
+                            Err(_) if shell.live.is_some() => {
+                                shell.live = None;
+                                shell.builds = None;
+                            }
                             Ok(_) | Err(_) => return,
                         }
                         shell.graph.invalidate();

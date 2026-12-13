@@ -1,0 +1,169 @@
+use crate::{Shell, theme::Theme};
+use docket_core::capacity::{Capacity, Limits};
+use gpui::{Div, div, prelude::*, rgb};
+
+docket_fsm::machine! {
+    states { Closed, Open }
+    events { Toggle, Change }
+    effects { Save }
+    refusals { Hidden }
+    transitions {
+        Closed + Toggle => Open / [];
+        Open + Toggle => Closed / [];
+        Open + Change => Open / [Save];
+    }
+    refuse {
+        Closed + Change => Hidden;
+    }
+}
+
+fn label(capacity: &Capacity) -> String {
+    let count = |n: Option<usize>| n.map_or_else(|| "unknown".into(), |v| v.to_string());
+    let running = count(capacity.running);
+    let mut text = match capacity.limit {
+        Some(limit) => format!("Builds {running}/{limit}"),
+        None if capacity.repo_limit.is_some() => format!("Builds {running}"),
+        None => format!("Builds {running} · no limit configured"),
+    };
+    if let Some(limit) = capacity.repo_limit {
+        text = format!("{text} · repo {}/{limit}", count(capacity.repo_running));
+    }
+    if capacity.remaining == Some(0) {
+        text.push_str(" · Go waits: limit reached");
+    } else if capacity.running.is_none() {
+        text.push_str(" · Go waits for Herdr");
+    }
+    text
+}
+
+impl Shell {
+    pub(super) fn build_indicator(
+        &self,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        let model = self.model.as_ref()?;
+        let repo = model.repos.get(self.repo)?;
+        let capacity = model.limits.capacity(repo.prefix(), self.builds.as_deref());
+        Some(
+            t.button("builds", label(&capacity), self.limits == State::Open)
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.change_limit(Event::Toggle, None, None, cx);
+                })),
+        )
+    }
+
+    fn change_limit(
+        &mut self,
+        event: Event,
+        prefix: Option<&str>,
+        value: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(next) = step(self.limits, event) else {
+            return;
+        };
+        self.limits = next.to;
+        self.click(Some(if event == Event::Toggle {
+            "Builds"
+        } else {
+            "Build limit"
+        }));
+        for Effect::Save in next.effects {
+            if let Some(model) = &mut self.model {
+                match Limits::set(&model.config_path, prefix, value) {
+                    Ok(limits) => model.limits = limits,
+                    Err(e) => model
+                        .notices
+                        .push(format!("Could not save build limit: {e}")),
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn limit_controls(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        if self.limits == State::Closed {
+            return None;
+        }
+        let model = self.model.as_ref()?;
+        let prefix = model.repos.get(self.repo)?.prefix();
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap_3()
+            .px_4()
+            .py_2();
+        for key in std::iter::once(None).chain(prefix.map(Some)) {
+            let limit = match key {
+                Some(p) => model.limits.repos.get(p).copied(),
+                None => model.limits.global,
+            };
+            let scope = key.map_or_else(|| "Global".into(), |p| format!("Repo ({p})"));
+            let mut group = div().flex().items_center().gap_1().child(format!(
+                "{scope}: {}",
+                limit.map_or_else(|| "unset".into(), |n| n.to_string())
+            ));
+            for (title, change) in [
+                ("−", limit.and_then(|n| n.checked_sub(1)).map(Some)),
+                ("+", limit.unwrap_or_default().checked_add(1).map(Some)),
+                ("Clear", limit.map(|_| None)),
+            ] {
+                let prefix = key.map(str::to_owned);
+                let button = t.button(
+                    gpui::SharedString::from(format!("{scope}-{title}")),
+                    title.into(),
+                    false,
+                );
+                group = group.child(if let Some(value) = change {
+                    button.on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.change_limit(Event::Change, prefix.as_deref(), value, cx);
+                    }))
+                } else {
+                    button.opacity(0.45).cursor_default()
+                });
+            }
+            row = row.child(group);
+        }
+        Some(
+            row.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child("0 pauses builds"),
+            ),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_visible_controls_save_limits() {
+        for row in TABLE {
+            for state in row.from {
+                let save = step(*state, row.event).is_ok_and(|s| s.effects == [Effect::Save]);
+                assert_eq!(save, *state == State::Open && row.event == Event::Change);
+            }
+        }
+    }
+
+    #[test]
+    fn unavailable_is_not_idle_and_a_full_repo_explains_the_wait() {
+        let mut settings = Limits::default();
+        let unknown = label(&settings.capacity(Some("demo"), None));
+        assert!(unknown.contains("unknown"));
+        assert!(unknown.contains("no limit configured"));
+        settings.global = Some(3);
+        settings.repos.insert("demo".into(), 1);
+        let full = settings.capacity(Some("demo"), Some(&["demo-1".into(), "other-2".into()]));
+        assert_eq!(
+            label(&full),
+            "Builds 2/3 · repo 1/1 · Go waits: limit reached"
+        );
+    }
+}

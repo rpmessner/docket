@@ -9,6 +9,7 @@ pub(super) struct Style {
 }
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Span {
+    pub image: bool,
     pub text: String,
     pub style: Style,
 }
@@ -18,6 +19,7 @@ pub(super) enum Kind {
     Paragraph,
     Heading(u8),
     Code,
+    Diff,
     Rule,
     Table(Vec<Vec<Vec<Span>>>),
 }
@@ -38,6 +40,7 @@ struct Reader {
     quotes: usize,
     style: Style,
     parents: Vec<Style>,
+    images: Vec<usize>,
 }
 impl Reader {
     fn flush(&mut self) {
@@ -62,6 +65,11 @@ impl Reader {
                     H3 | H4 | H5 | H6 => 3,
                 });
             }
+            Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(lang))
+                if lang.split_whitespace().next() == Some("diff") =>
+            {
+                self.current.kind = Kind::Diff;
+            }
             Tag::CodeBlock(_) => self.current.kind = Kind::Code,
             Tag::BlockQuote(_) => {
                 self.flush();
@@ -82,6 +90,9 @@ impl Reader {
             }
             Tag::Strong | Tag::Emphasis | Tag::Link { .. } | Tag::Image { .. } => {
                 self.parents.push(self.style.clone());
+                if matches!(tag, Tag::Image { .. }) {
+                    self.images.push(self.current.spans.len());
+                }
                 self.style.bold |= matches!(tag, Tag::Strong);
                 self.style.italic |= matches!(tag, Tag::Emphasis);
                 if let Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } = tag {
@@ -111,14 +122,19 @@ impl Reader {
         match tag {
             TagEnd::Strong | TagEnd::Emphasis | TagEnd::Link | TagEnd::Image => {
                 if tag == TagEnd::Image
-                    && let Some(text) = self.style.link.clone()
-                    && self
+                    && let Some(start) = self.images.pop()
+                {
+                    let mut text = self
                         .current
                         .spans
-                        .last()
-                        .is_none_or(|s| s.style.link != self.style.link)
-                {
+                        .drain(start..)
+                        .map(|s| s.text)
+                        .collect::<String>();
+                    if text.is_empty() {
+                        text = self.style.link.clone().unwrap_or_default();
+                    }
                     self.current.spans.push(Span {
+                        image: true,
                         text,
                         style: self.style.clone(),
                     });
@@ -207,7 +223,11 @@ pub(super) fn parse(source: &str) -> Vec<Block> {
             Event::SoftBreak => " ".into(),
             Event::HardBreak => "\n".into(),
         };
-        reader.current.spans.push(Span { text, style });
+        reader.current.spans.push(Span {
+            text,
+            style,
+            image: false,
+        });
     }
     reader.flush();
     reader.blocks
@@ -216,6 +236,27 @@ pub(super) fn parse(source: &str) -> Vec<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pull_images_and_fences() {
+        let blocks = parse(
+            "## Evidence\n\nBefore | After\n---|---\n![old *row*](https://raw.githubusercontent.com/a) | ![](https://github.com/user-attachments/assets/b)\n\n```diff\n-old\n+new\n```\n\n```mermaid\ngraph TD\n```",
+        );
+        let [heading, table, diff, mermaid] = blocks.as_slice() else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(heading.kind, Kind::Heading(2));
+        let Kind::Table(rows) = &table.kind else {
+            panic!("table")
+        };
+        let [before, after] = rows.last().expect("pair").as_slice() else {
+            panic!("pair")
+        };
+        assert!(before.first().expect("old").image);
+        assert_eq!(before.first().expect("old").text, "old row");
+        assert!(after.first().expect("new").image);
+        assert_ne!(diff.kind, mermaid.kind);
+        assert_eq!(mermaid.kind, Kind::Code);
+    }
     #[test]
     fn prose() {
         let blocks = parse(

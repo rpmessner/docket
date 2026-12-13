@@ -1,5 +1,6 @@
 mod ages;
 mod args;
+mod capacity;
 mod catalog;
 mod check;
 mod doc;
@@ -80,6 +81,7 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
         }
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
         Job::Window => ui::run(&args)?,
+        Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
         Job::Write => write::run(&Repository::discover(&env::current_dir()?)?, args)?,
         Job::Read if args.cmd.path == "check" => {
             return check::run(json, args.options.contains_key("--all"));
@@ -95,6 +97,7 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
     let status = args.options.get("--status").copied();
     let ticket_type = args.options.get("--type").copied();
     match args.cmd.path {
+        "capacity" => return capacity::read(&repository, args.json),
         "show" => {
             let ticket = id
                 .and_then(|id| repository.get(id))

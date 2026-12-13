@@ -47,7 +47,7 @@ struct File {
     change_type: String,
 }
 
-// Keep only possible IDs, not entire PR descriptions and diffs in every render snapshot.
+// Infer ticket candidates once, independently of the displayed Markdown.
 fn mentions(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
         .filter_map(|word| {
@@ -88,6 +88,7 @@ impl Response {
             mentions(&self.body),
             files,
         ];
+        pull.body = self.body.into();
         pull.sources = super::Sources { ordered, added }.into();
         pull
     }
@@ -120,6 +121,61 @@ fn drain(
 }
 
 pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Listing {
+    run(
+        root,
+        path,
+        timeout,
+        16 * 1024 * 1024,
+        &[
+            "pr",
+            "list",
+            "--state",
+            "open",
+            "--limit",
+            &MAX_ROWS.to_string(),
+            "--json",
+            "number,title,url,headRefName,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
+        ],
+    )
+    .and_then(|bytes| parse(&bytes))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub(super) enum Outcome {
+    Open,
+    Merged,
+    Closed,
+}
+
+pub(super) fn outcome(
+    root: &Path,
+    path: Option<&OsStr>,
+    url: &str,
+) -> Result<Outcome, &'static str> {
+    #[derive(serde::Deserialize)]
+    struct View {
+        state: Outcome,
+    }
+    let bytes = run(
+        root,
+        path,
+        Duration::from_secs(12),
+        1024 * 1024,
+        &["pr", "view", url, "--json", "state"],
+    )?;
+    serde_json::from_slice::<View>(&bytes)
+        .map(|v| v.state)
+        .map_err(|_e| INVALID)
+}
+
+pub(super) fn run(
+    root: &Path,
+    path: Option<&OsStr>,
+    timeout: Duration,
+    limit: u64,
+    args: &[&str],
+) -> Result<Vec<u8>, &'static str> {
     let started = Instant::now();
     let mut cmd = Command::new("gh");
     if let Some(path) = path {
@@ -132,16 +188,7 @@ pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Lis
         .env_remove("GIT_WORK_TREE")
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .args([
-            "pr",
-            "list",
-            "--state",
-            "open",
-            "--limit",
-            &MAX_ROWS.to_string(),
-            "--json",
-            "number,title,url,headRefName,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
-        ])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -156,8 +203,7 @@ pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Lis
     // Drain both pipes concurrently; neither a full pipe nor a descendant
     // retaining a descriptor may extend the deadline. Never forward stderr.
     let mut read = || {
-        const LIMIT: u64 = 16 * 1024 * 1024;
-        let out = drain(child.stdout.take().ok_or(FAILED)?, LIMIT).map_err(|_error| FAILED)?;
+        let out = drain(child.stdout.take().ok_or(FAILED)?, limit).map_err(|_error| FAILED)?;
         let err = drain(child.stderr.take().ok_or(FAILED)?, 65536).map_err(|_error| FAILED)?;
         let remaining = || timeout.checked_sub(started.elapsed()).ok_or(TIMEOUT);
         let receive = |rx: mpsc::Receiver<io::Result<Vec<u8>>>| {
@@ -167,7 +213,7 @@ pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Lis
         };
         let bytes = receive(out)?;
         let errors = receive(err)?;
-        if u64::try_from(bytes.len()).is_ok_and(|n| n >= LIMIT) {
+        if u64::try_from(bytes.len()).is_ok_and(|n| n >= limit) {
             return Err("gh response too large");
         }
         let status = loop {
@@ -178,7 +224,7 @@ pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Lis
         };
         let reason = std::str::from_utf8(&errors).map_err(|_error| FAILED)?;
         match status.code() {
-            Some(0) => parse(&bytes),
+            Some(0) => Ok(bytes),
             Some(4) => Err("Sign in with gh auth login"),
             _ if reason.contains("no git remotes")
                 || reason.contains("none of the git remotes")

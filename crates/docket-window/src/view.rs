@@ -102,6 +102,7 @@ impl Shell {
     fn body(&self, t: Theme, repo: &Repository, narrow: bool, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_1().min_h_0();
         let drawer = self.screen.drawer();
+        let narrow = narrow || (self.screen.pulls() && self.size.width < px(1360.));
         if (!drawer || !narrow) && self.screen.timeline() {
             body = body.child(self.timeline_view(t, cx));
         } else if (!drawer || !narrow) && self.screen.graph() {
@@ -116,7 +117,7 @@ impl Shell {
         } else if !drawer || !narrow {
             let content = if matches!(self.screen, State::Questions | State::Evidence) {
                 self.question_cards(t, cx)
-            } else if self.screen == State::Pulls {
+            } else if self.screen.pulls() {
                 self.pull_cards(repo, t, cx)
             } else {
                 t.board(&graph::dashboard(repo, self.live.as_ref()), self, cx)
@@ -159,11 +160,7 @@ impl Shell {
                 matches!(self.screen, State::Questions | State::Evidence),
             ),
             ("Timeline", Event::ShowTimeline, self.screen.timeline()),
-            (
-                "Pull requests",
-                Event::ShowPulls,
-                self.screen == State::Pulls,
-            ),
+            ("Pull requests", Event::ShowPulls, self.screen.pulls()),
         ] {
             footer = footer.child(
                 t.button(label, label.into(), active)
@@ -176,21 +173,8 @@ impl Shell {
                     .on_click(cx.listener(move |shell, _, _, cx| shell.navigate(event, cx))),
             );
         }
-        if matches!(
-            self.screen,
-            State::Dashboard | State::Graph | State::Timeline
-        ) && self.size.width >= px(820.)
-            && self
-                .model
-                .as_ref()
-                .is_some_and(|m| m.repos.get(self.repo).is_some())
-        {
-            footer = footer.child(div().flex_1()).child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .child("Pick a ticket to read it here."),
-            );
+        if let Some(indicator) = self.build_indicator(t, cx) {
+            footer = footer.child(div().flex_1()).child(indicator);
         }
         footer
     }
@@ -292,6 +276,7 @@ impl Render for Shell {
             .child(header)
             .child(notices)
             .child(body)
+            .children(self.limit_controls(t, cx))
             .child(self.footer(t, cx))
             .child(monitor)
             .children(self.modal(t, window, cx))

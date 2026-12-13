@@ -17,6 +17,8 @@ impl Shell {
             evidence: self.evidence.clone(),
             screen: self.screen,
             live: self.live.clone(),
+            builds: self.builds.clone(),
+            limits: self.limits,
             scroll: self.scroll.copy(),
             ..Self::empty(None)
         };

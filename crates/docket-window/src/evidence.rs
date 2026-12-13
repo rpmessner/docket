@@ -161,6 +161,7 @@ fn folder(root: &Path, path: &Path) -> Result<Vec<Block>, String> {
         .into_iter()
         .map(|(text, target)| Block {
             spans: vec![Span {
+                image: false,
                 text,
                 style: Style {
                     link: Some(target),
