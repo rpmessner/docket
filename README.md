@@ -24,9 +24,10 @@ The existing hook directory keeps its name; its pre-commit hook runs `docket che
 
 `docket ui` opens one window over every repo in its config. **Tickets** and **Decisions**
 scroll independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
-to bring Questions back. Below 860 logical pixels, switch panes with **Tickets** and
-**Decisions**. If you change repos while reading a decision, dismiss the read-only copy
-to see the new repo’s list.
+to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
+**Decisions**. Questions and Pull requests each keep their place when you switch tabs.
+Changing repos pins a read-only copy of the open decision above the new repo’s list.
+You can use the list immediately or click **Dismiss** to remove the copy.
 
 - **Board** and **Graph**: tickets by status and by dependency. On the Graph a ticket being worked
   has a slow ring, with a dot travelling along each edge to what it unblocks. Nothing moves when
@@ -34,12 +35,13 @@ to see the new repo’s list.
 - **List**: search and filter tickets, including closed work.
 - **Timeline**: tickets by age and idleness.
 - **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
-- **Pull requests** (full width): open pull requests read from GitHub with `gh`. Click a row for its description
+- **Pull requests**: open pull requests read from GitHub with `gh`. Click a row in Decisions for its description
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.
 
-Badges on the repo buttons count open questions and waiting pull requests. While the window is
-open, each new one also raises a desktop notification.
+Badges on the repo buttons count open questions and waiting pull requests. Click the lower
+badge to go straight to that repo’s pull request list, even when Decisions is hidden.
+While the window is open, each new item also raises a desktop notification.
 
 ## Keeping work moving
 
@@ -90,6 +92,10 @@ docket ui send graph
 docket ui shot graph.png
 docket ui events --summary --follow
 ```
+
+`docket ui send pulls` and `docket ui send questions` target Decisions without changing Tickets.
+`docket ui state` reports both views in `tickets` and `decisions`, plus the active `screen` and
+`selection` (the pull request URL for an active pull request card).
 
 `docket help ui send` lists the read-only actions. Each process listens on
 `$XDG_RUNTIME_DIR/docket/<pid>.sock` (0600). With multiple windows, set
