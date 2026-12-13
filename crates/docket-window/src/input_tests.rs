@@ -1495,7 +1495,7 @@ fn pull_card_opens_empty_description_approves_and_closes() {
 fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
     use crate::pulls::tests::{SAMPLE, stub};
     use docket_core::question::{Draft, Kind};
-    let mut s = Session::open();
+    let mut s = Session::sized(860., 780.);
     let (store, _) = s.ask(None);
     let url = "https://github.com/demo/alpha/pull/7";
     let card = store
@@ -1512,9 +1512,11 @@ fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
         })
         .expect("pull");
     let id = card.header.id.clone();
-    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    let long = SAMPLE.replace("Rebuild index", &"Rebuild the offline index. ".repeat(6));
+    stub(s.dir.path(), &format!("echo '{long}'"));
     s.shell.update(&mut s.app, |shell, cx| {
         shell.pulls.path = Some(s.dir.path().into());
+        shell.start_pulls(cx);
         shell
             .model
             .as_mut()
@@ -1528,6 +1530,21 @@ fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
         cx.notify();
     });
     s.draw();
+    s.draw();
+    let questions = s.bounds("Questions");
+    let pulls = s.bounds("Pull requests");
+    assert_eq!(questions.origin.y, pulls.origin.y);
+    assert!(pulls.right() <= px(860.));
+    let subject = s.bounds("pull subject");
+    assert!(subject.right() <= px(830.));
+    assert!(subject.size.height < px(25.));
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: subject.center(),
+        ..Default::default()
+    }));
+    s.wait(600);
+    s.draw();
+    assert!(s.bounds("full pull title").size.height > subject.size.height);
     s.hit("pull subject");
     assert_eq!(s.state().recorded_open.as_deref(), Some(url));
     s.hit("Pull requests");

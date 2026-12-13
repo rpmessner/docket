@@ -103,7 +103,14 @@ impl Shell {
         tabs
     }
     fn decision_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let mut tabs = self.tabs(t, "Decisions");
+        // Drop the redundant section title before either tab or its count wraps.
+        let compact = self.desk.layout.split()
+            && u32::from(self.size.width).saturating_sub(self.ticket_width()) < 340;
+        let mut tabs = if compact {
+            group(t)
+        } else {
+            self.tabs(t, "Decisions")
+        };
         for (label, event, active, count) in [
             (
                 "Questions",
