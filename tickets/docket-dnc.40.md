@@ -20,6 +20,7 @@ close_reason: null
 
 ## Acceptance
 - [ ] The window and CLI find a repo's coordinator as the live Herdr terminal labelled role=coordinator whose working folder is that repo's main checkout; the configured address is a fallback, and the global coordinator the last resort
+- [ ] With no labelled terminal, the single agent session open in the repo's main checkout (no ticket label, no parent terminal) is the coordinator, so the owner starts one by opening a session in the folder: no config edit and no label by hand (owner, 2026-12-13: "I'm not going to manually edit a toml file every time I launch a coordinator")
 - [ ] When a new coordinator appears for a repo, it receives one wake-up for go-marked tickets that are ready and were never delivered
 - [ ] When no live coordinator can be reached for a repo that has go-marked ready tickets or undelivered answers, the window says so where the owner looks (the repo button and the Builds line), with the reason, and `docket check` and `docket ui state` report it
 - [ ] Two live terminals labelled coordinator for one repo is reported, not guessed
