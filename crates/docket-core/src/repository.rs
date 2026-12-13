@@ -188,6 +188,12 @@ impl Repository {
     }
 
     #[must_use]
+    pub fn open_ticket(&self, id: &str) -> Option<&Ticket> {
+        self.get(id)
+            .filter(|t| matches!(t.status, Status::Open | Status::InProgress))
+    }
+
+    #[must_use]
     pub fn list(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
         let mut tickets: Vec<_> = self
             .tickets

@@ -14,6 +14,32 @@ fn code(bytes: [u8; 4]) -> String {
 }
 
 impl Repository {
+    /// Build a task with the same defaults as `docket new` inside a write callback.
+    /// # Errors
+    /// Returns the allocation error if no ID is available.
+    pub fn new_task(&self, title: String, parent: Option<String>) -> std::io::Result<Ticket> {
+        Ok(Ticket {
+            id: self.next_id(parent.as_deref())?,
+            title,
+            ticket_type: crate::TicketType::Task,
+            status: crate::Status::Open,
+            priority: 2,
+            parent,
+            blocked_by: Vec::new(),
+            related: Vec::new(),
+            supersedes: Vec::new(),
+            discovered_from: None,
+            labels: Vec::new(),
+            created: crate::status::today(),
+            closed: None,
+            close_reason: None,
+            kind: None,
+            go: None,
+            stage: None,
+            body: String::new(),
+        })
+    }
+
     /// Allocate inside the write callback so the snapshot stays locked.
     ///
     /// # Errors
