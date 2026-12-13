@@ -2,7 +2,7 @@
 id: docket-dnc.5
 title: "Graph data: graph --json with layout and routing in the core"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.2"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #10: graph --json with layout in the core; gate passes; live Herdr states verified on the docket epic"
 ---
 
 ## What to build
