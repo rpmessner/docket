@@ -1,11 +1,78 @@
 use super::{
     Duration, Path,
-    gh::{fetch, parse},
+    forge::{fetch, parse},
 };
 use std::{fs, os::unix::fs::PermissionsExt};
 
 // gh 2.106 pr list, sanitized and reduced to the fields we consume.
 pub(crate) const SAMPLE: &str = r#"[{"number":7,"body":"","files":[],"title":"Rebuild index","headRefName":"feat/test-1.1-index","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
+
+#[test]
+fn checkout_heading_survives_every_read_state() {
+    use super::refresh::{Cache, Trigger};
+    let now = super::Instant::now();
+    let mut cache = Cache::new(now);
+    cache.remote = docket_core::forge::Remote::parse("git@github.com:demo/alpha.git");
+    let check = |cache: &Cache| {
+        assert_eq!(
+            cache.heading(),
+            (
+                "demo/alpha on GitHub ↗".into(),
+                Some("https://github.com/demo/alpha/pulls".into())
+            )
+        );
+    };
+    for result in [
+        Err("offline"),
+        Ok(vec![]),
+        parse(SAMPLE.as_bytes()),
+        Err("offline"),
+    ] {
+        assert!(cache.request(Trigger::Manual, now));
+        check(&cache);
+        assert!(!cache.finish(result, now));
+        check(&cache);
+    }
+}
+
+#[test]
+fn tracked_remote_then_origin_or_missing() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().expect("checkout");
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .current_dir(dir.path())
+                .args(args)
+                .status()
+                .expect("git")
+                .success()
+        );
+    };
+    git(&["init", "-q", "-b", "feature"]);
+    let heading = || super::forge::heading(&super::forge::checkout(dir.path()));
+    assert_eq!(heading(), ("No remote".into(), None));
+    git(&["remote", "add", "origin", "git@elsewhere.test:demo/app.git"]);
+    assert_eq!(
+        heading(),
+        (
+            "elsewhere.test is not supported yet (GitHub only)".into(),
+            None
+        )
+    );
+    git(&[
+        "remote",
+        "add",
+        "upstream",
+        "ssh://git@github.com/demo/app.git",
+    ]);
+    git(&["config", "branch.feature.remote", "upstream"]);
+    git(&["config", "branch.feature.merge", "refs/heads/main"]);
+    assert_eq!(
+        heading().1.as_deref(),
+        Some("https://github.com/demo/app/pulls")
+    );
+}
 
 #[test]
 fn refresh_only_starts_from_idle_or_after_a_queued_approval() {
@@ -162,6 +229,9 @@ fn first_source_with_open_local_tickets_wins() {
             &format!("case \"$*\" in *body*files*) echo '{json}';; *) exit 1;; esac"),
         );
         let rows = fetch(
+            super::Remote::parse("git@github.com:demo/alpha.git")
+                .repo()
+                .expect("repo"),
             dir.path(),
             Some(dir.path().as_os_str()),
             Duration::from_secs(2),
@@ -208,7 +278,16 @@ fn only_added_local_paths_can_supply_an_unmerged_ticket() {
 fn gh_failures_are_bounded_and_redacted() {
     let dir = tempfile::tempdir().expect("dir");
     let root = dir.path();
-    let run = || fetch(root, Some(root.as_os_str()), Duration::from_millis(300)).err();
+    let remote = super::Remote::parse("git@github.com:demo/alpha.git");
+    let run = || {
+        fetch(
+            remote.repo().expect("repo"),
+            root,
+            Some(root.as_os_str()),
+            Duration::from_millis(300),
+        )
+        .err()
+    };
     assert_eq!(run(), Some("gh not installed"));
     for (body, message) in [
         ("exit 4", "Sign in with gh auth login"),

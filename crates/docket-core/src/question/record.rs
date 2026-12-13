@@ -188,7 +188,7 @@ impl Question {
                 None => !self
                     .evidence
                     .iter()
-                    .any(|item| item != url && item.contains("/pull/")),
+                    .any(|item| item != url && crate::forge::mentions_pull(item)),
             }
     }
     pub(super) fn apply(&mut self, action: Action, role: Option<crate::Role>) -> io::Result<Step> {

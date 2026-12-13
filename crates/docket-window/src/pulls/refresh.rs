@@ -1,5 +1,5 @@
 //! One reader per checkout. Only publication needs a read newer than a running one.
-use super::{Duration, Instant, Pull, gh};
+use super::{Duration, Instant, Pull, Remote, forge};
 
 docket_fsm::machine! {
     states { Idle, Reading, FollowUp }
@@ -32,6 +32,7 @@ pub(crate) enum Trigger {
 
 #[derive(Clone)]
 pub(super) struct Cache {
+    pub(super) remote: Remote,
     state: State,
     started: Instant,
     read: Option<Instant>,
@@ -43,6 +44,7 @@ const PERIOD: Duration = Duration::from_secs(60);
 impl Cache {
     pub(super) fn new(now: Instant) -> Self {
         Self {
+            remote: Remote::Missing,
             state: State::Idle,
             started: now,
             read: None,
@@ -50,6 +52,9 @@ impl Cache {
             error: None,
             rows: None,
         }
+    }
+    pub(super) fn heading(&self) -> (String, Option<String>) {
+        forge::heading(&self.remote)
     }
     pub(super) fn busy(&self) -> bool {
         self.state != State::Idle
@@ -95,7 +100,7 @@ impl Cache {
             now,
         )
     }
-    pub(super) fn finish(&mut self, result: gh::Listing, now: Instant) -> bool {
+    pub(super) fn finish(&mut self, result: forge::Listing, now: Instant) -> bool {
         match result {
             Ok(rows) => {
                 self.rows = Some(rows);

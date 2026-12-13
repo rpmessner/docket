@@ -1,4 +1,6 @@
-mod gh;
+mod forge;
+use forge::Pull;
+pub(crate) use forge::checkout;
 mod images;
 mod refresh;
 use refresh::{Cache, Trigger};
@@ -7,12 +9,12 @@ pub(super) mod tests;
 mod view;
 
 use crate::{Model, Shell};
+use docket_core::forge::Remote;
 use docket_core::{
     Repository,
     question::{Question, Questions, delivery},
 };
 use gpui::prelude::*;
-use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -20,67 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Pull {
-    number: u64,
-    title: String,
-    url: String,
-    head_ref_name: String,
-    #[serde(skip)]
-    sources: std::sync::Arc<Sources>,
-    #[serde(skip)]
-    body: std::sync::Arc<str>,
-    created_at: String,
-    is_draft: bool,
-    mergeable: String,
-    status_check_rollup: Option<Vec<Check>>,
-}
-#[derive(Clone, Deserialize)]
-struct Check {
-    state: Option<String>,
-    status: Option<String>,
-    conclusion: Option<String>,
-}
 impl Pull {
-    fn age(&self) -> Option<i32> {
-        docket_core::ages::days_ago(
-            &docket_core::status::today(),
-            self.created_at.split_once('T')?.0,
-        )
-        .map(|d| d.max(0))
-    }
-    // Only rows without a blocker get a primary Approve button.
-    fn status(&self) -> (&'static str, Option<&'static str>) {
-        if self.mergeable == "CONFLICTING" {
-            return ("Conflicts", Some("Resolve conflicts"));
-        }
-        let mut pending = false;
-        for check in self.status_check_rollup.iter().flatten() {
-            let result = if check.status.as_deref() == Some("COMPLETED") {
-                check.conclusion.as_deref()
-            } else {
-                check.state.as_deref()
-            };
-            match result {
-                Some("SUCCESS" | "NEUTRAL" | "SKIPPED") => (),
-                Some(
-                    "ERROR" | "FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED"
-                    | "STARTUP_FAILURE" | "STALE",
-                ) => return ("Failing", Some("Checks failed")),
-                _ => pending = true,
-            }
-        }
-        if pending {
-            ("Pending", Some("Waiting for checks"))
-        } else if self.is_draft {
-            ("Draft", Some("Not ready for review"))
-        } else if self.mergeable != "MERGEABLE" {
-            ("Pending", Some("GitHub is checking"))
-        } else {
-            ("Mergeable", None)
-        }
-    }
     fn ticket_hint(&self, repo: &Repository) -> Option<&str> {
         for source in &self.sources.ordered {
             let mut matches = source.iter().filter(|id| {
@@ -145,9 +87,9 @@ impl Feed {
         }
     }
     pub(super) fn settled(&self, root: &Path) -> bool {
-        self.listings
-            .get(root)
-            .is_some_and(|cache| cache.rows.is_some() || cache.error.is_some())
+        self.listings.get(root).is_some_and(|cache| {
+            cache.remote.repo().is_none() || cache.rows.is_some() || cache.error.is_some()
+        })
     }
     pub(super) fn waiting<'a>(
         &'a self,
@@ -235,13 +177,21 @@ impl Shell {
                 .listings
                 .entry(repo.root.clone())
                 .or_insert_with(|| Cache::new(now));
-            if cache.request(trigger, now) {
+            let remote = model.remotes.get(&repo.root).unwrap_or(&Remote::Missing);
+            if &cache.remote != remote {
+                *cache = Cache::new(now);
+                cache.remote = remote.clone();
+            }
+            if cache.remote.repo().is_some() && cache.request(trigger, now) {
                 Self::read_pulls(repo.root.clone(), cache, self.pulls.path.clone(), cx);
                 cx.notify();
             }
         }
     }
     fn read_pulls(root: PathBuf, cache: &Cache, path: Option<OsString>, cx: &Context<Self>) {
+        let Some(repo) = cache.remote.repo().cloned() else {
+            return;
+        };
         let previous: Vec<_> = cache
             .rows
             .iter()
@@ -250,24 +200,24 @@ impl Shell {
             .collect();
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
-            let (result, outcomes) = cx
+            let (repo, result, outcomes) = cx
                 .background_spawn(async move {
-                    let result = gh::fetch(&dir, path.as_deref(), Duration::from_secs(12));
+                    let result =
+                        forge::fetch(&repo, &dir, path.as_deref(), Duration::from_secs(12));
                     let mut outcomes = Vec::new();
                     if let Ok(rows) = &result {
                         let open: std::collections::BTreeSet<_> =
                             rows.iter().map(|p| &p.url).collect();
                         for (url, n) in previous {
                             if crate::wake::left_listing(open.contains(&url)) {
-                                let state = gh::outcome(&dir, path.as_deref(), &url);
-                                // gh::identity validated owner/repo/pull/number on the original read.
-                                if let Some(repo) = url.rsplit('/').nth(2) {
+                                let state = forge::outcome(&dir, path.as_deref(), &url);
+                                if let Some(repo) = forge::repository_name(&url) {
                                     outcomes.push((repo.to_owned(), n, state));
                                 }
                             }
                         }
                     }
-                    (result, outcomes)
+                    (repo, result, outcomes)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
@@ -279,11 +229,20 @@ impl Shell {
                     shell.pulls.listings.remove(&root);
                     return;
                 }
+                if shell
+                    .pulls
+                    .listings
+                    .get(&root)
+                    .and_then(|c| c.remote.repo())
+                    != Some(&repo)
+                {
+                    return;
+                }
                 for (repo, n, state) in outcomes {
                     let notice = match state {
-                        Ok(gh::Outcome::Open) => continue,
-                        Ok(gh::Outcome::Merged) => delivery::Wake::Merged(repo, n),
-                        Ok(gh::Outcome::Closed) => delivery::Wake::Closed(repo, n),
+                        Ok(forge::Outcome::Open) => continue,
+                        Ok(forge::Outcome::Merged) => delivery::Wake::Merged(repo, n),
+                        Ok(forge::Outcome::Closed) => delivery::Wake::Closed(repo, n),
                         Err(reason) => {
                             shell.wake_failed(&root, format!("#{n}"), reason.into());
                             continue;
