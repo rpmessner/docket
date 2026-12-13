@@ -140,7 +140,7 @@ impl Session {
                 .expect("git")
                 .success()
         );
-        fs::File::create_new(repo.join("docket.toml"))
+        fs::File::create(repo.join("docket.toml"))
             .expect("config")
             .write_all(b"prefix='test'\n")
             .expect("write");
@@ -161,7 +161,7 @@ impl Session {
         self.shell.update(&mut self.app, |shell, cx| {
             let model = shell.model.as_mut().expect("model");
             model.roots.insert(repo.clone(), repo.clone());
-            model.questions.insert(repo, vec![question]);
+            model.questions.entry(repo).or_default().push(question);
             cx.notify();
         });
         self.draw();
@@ -217,6 +217,100 @@ fn confirm_card_publishes_from_a_real_pointer_click() {
         session.records()
     );
     assert_eq!(card.history.len(), 1);
+    assert_eq!(session.state().question_exits.get(&id).unwrap(), "Receipt");
+    session.wait(1200);
+    assert_eq!(session.state().question_exits.get(&id).unwrap(), "Leaving");
+    session.draw();
+    session.wait(100);
+    session.draw();
+    session.shell.update(&mut session.app, |s, _| {
+        assert!((0.4..0.6).contains(&s.inbox.remaining(&id).expect("mid-collapse")));
+    });
+    session.wait(100);
+    assert!(session.state().question_exits.is_empty());
+    assert_eq!(
+        session
+            .records()
+            .iter()
+            .filter(|r| matches!(&r.detail, Detail::Navigation(t) if t.event == "Accept"))
+            .count(),
+        1
+    );
+}
+#[test]
+fn watcher_refresh_does_not_reorder_or_duplicate_overlapping_receipts() {
+    use docket_wire::{Action, Reply, Response};
+    let mut session = Session::open();
+    let (_, first) = session.ask(None);
+    let config = session.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&config).expect("config"),
+        "repos = ['{}/alpha']",
+        session.dir.path().display()
+    )
+    .expect("fixture");
+    let (_, second) = session.ask(None);
+    let started = std::time::Instant::now();
+    let stale = Model::read(&config);
+    session.click(225., 698.);
+    let send = |session: &mut Session, id: &str, response| {
+        session.shell.update(&mut session.app, |s, cx| {
+            let (reply, _) = s.request(Request::Send(Action::Answer(id.to_owned(), response)));
+            assert!(matches!(reply, Reply::State(_)));
+            s.deliver(cx);
+        });
+        session.app.run_until_parked();
+    };
+    send(&mut session, &first, Response::RequestEvidence);
+    session.wait(100);
+    send(&mut session, &second, Response::SetAside);
+    session.shell.update(&mut session.app, |s, cx| {
+        assert!(!s.install(stale, started, cx));
+    });
+    let refresh = |session: &mut Session, expected_count| {
+        session.shell.update(&mut session.app, |s, cx| {
+            let now = std::time::Instant::now();
+            assert!(s.install(Model::read(&config), now, cx));
+            let (cards, count) = s.waiting_cards();
+            assert_eq!(count, expected_count);
+            assert_eq!(
+                cards.iter().map(|q| &q.header.id).collect::<Vec<_>>(),
+                [&first, &second]
+            );
+        });
+        session.draw();
+    };
+    refresh(&mut session, 2);
+    session.wait(1100);
+    refresh(&mut session, 1);
+    let phases = session.state().question_exits;
+    assert_eq!(phases.get(&first).expect("first"), "Leaving");
+    assert_eq!(phases.get(&second).expect("second"), "Receipt");
+    session.wait(100);
+    refresh(&mut session, 1);
+    session.wait(100);
+    assert!(!session.state().question_exits.contains_key(&first));
+    session.wait(100);
+    assert!(session.state().question_exits.is_empty());
+    session.shell.update(&mut session.app, |s, _| {
+        let (cards, count) = s.waiting_cards();
+        assert_eq!(count, 1);
+        assert_eq!(cards.first().expect("deferred").header.id, second);
+    });
+}
+#[test]
+fn reduced_motion_keeps_the_receipt_but_skips_leaving() {
+    let mut session = Session::open();
+    let (_, id) = session.ask(None);
+    session
+        .shell
+        .update(&mut session.app, |_, cx| cx.set_reduce_motion(true));
+    session.click(225., 698.);
+    session.click(64., 305.);
+    session.wait(1199);
+    assert_eq!(session.state().question_exits.get(&id).unwrap(), "Receipt");
+    session.wait(1);
+    assert!(session.state().question_exits.is_empty());
 }
 #[test]
 fn a_stale_card_cannot_replace_a_newer_decision() {
@@ -227,6 +321,12 @@ fn a_stale_card_cannot_replace_a_newer_decision() {
     store.change(&id, Action::Accept, true).expect("accept");
     store.change(&id, Action::Reopen, true).expect("reopen");
     assert!(store.respond(&card, Action::Accept).is_err());
+    session.click(225., 698.);
+    session.click(64., 305.);
+    assert!(session.state().question_exits.is_empty());
+    session.shell.update(&mut session.app, |s, _| {
+        assert!(s.inbox.card_error(&id).is_some());
+    });
     assert_eq!(store.show(&id).expect("newer").history.len(), 2);
 }
 #[test]
