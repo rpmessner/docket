@@ -60,8 +60,16 @@ impl Alerts {
         }
     }
 
-    pub(super) fn published(&mut self, q: &Question) {
-        self.seen.insert(question_key(q));
+    pub(super) fn published(&mut self, before: &Question, after: &Question) {
+        if after.header.status == Status::Open {
+            self.seen.insert(question_key(after));
+            // Reopening a confirmation can also put its pull back on the badge.
+            for url in &before.evidence {
+                if before.approves(url) {
+                    self.seen.insert(url.clone());
+                }
+            }
+        }
     }
 
     fn observe(

@@ -258,7 +258,6 @@ impl Shell {
             .and_then(|store| store.respond(q, action))
             .map_err(|e| format!("Could not save response: {e}"))?;
         self.inbox.last_write = Some(Instant::now());
-        self.alerts.published(&change.question);
         self.inbox.notices.remove(id);
         let asker = change.question.header.asked_by.as_ref();
         let recipient = match self.model.as_ref().and_then(|m| m.coordinator(&root)) {
@@ -286,6 +285,7 @@ impl Shell {
             .and_then(|m| m.questions.get_mut(&root))
             .and_then(|qs| qs.iter_mut().find(|q| q.header.id == id))
         {
+            self.alerts.published(card, &change.question);
             let original = std::mem::replace(card, change.question);
             self.inbox.recorded(original, receipt);
         }

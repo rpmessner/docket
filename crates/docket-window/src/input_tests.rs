@@ -352,6 +352,42 @@ fn desktop_alerts_summarize_once_and_ignore_local_reopen() {
 }
 
 #[test]
+fn desktop_alerts_ignore_pull_made_waiting_by_local_reopen() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    use docket_wire::{Action, Reply, Response};
+    let mut s = Session::open();
+    let (_, id) = s.ask_with_evidence(None, "https://github.com/demo/alpha/pull/7");
+    let (tx, rx) = std::sync::mpsc::channel();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.request(Request::Send(Action::Questions));
+        let reply = shell
+            .request(Request::Send(Action::Answer(id.clone(), Response::Accept)))
+            .0;
+        assert!(matches!(reply, Reply::State(_)));
+        shell.alerts = crate::alerts::Alerts::new(move |notice| {
+            tx.send(notice.body.clone()).expect("record");
+            Ok(())
+        });
+        shell.model.as_mut().expect("model").repos.truncate(1);
+        shell.pulls.path = Some(s.dir.path().into());
+        shell.start_pulls(cx);
+        shell.check_alerts(cx);
+    });
+    s.draw();
+    assert!(rx.try_recv().is_err());
+    s.shell.update(&mut s.app, |shell, cx| {
+        let reply = shell
+            .request(Request::Send(Action::Answer(id, Response::Reopen)))
+            .0;
+        assert!(matches!(reply, Reply::State(_)));
+        shell.check_alerts(cx);
+    });
+    s.draw();
+    assert_eq!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+}
+
+#[test]
 fn desktop_alerts_suppress_only_while_viewing_that_repo_or_disabled() {
     use crate::pulls::tests::stub;
     let mut s = Session::open();
