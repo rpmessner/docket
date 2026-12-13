@@ -17,5 +17,20 @@ git config --local core.hooksPath .foreman/hooks
 docket check
 ```
 
-Cargo installs a release build. The hook setting applies to all worktrees of this clone.
+The hook setting applies to all worktrees of this clone.
 The existing hook directory keeps its name; its pre-commit hook runs `docket check`.
+
+Cargo installs a release build with `docket ui`. Add `--no-default-features` to the
+install command for a CLI-only binary.
+
+For CLI development, skip GPUI without replacing the installed binary:
+
+```sh
+cargo build --locked -p docket-cli --no-default-features
+cargo test --locked -p docket-cli --no-default-features
+```
+
+Keep `-p docket-cli`: a workspace build also selects `docket-window` directly.
+The project builds with or without sccache. Configure it per machine to reuse
+compiled dependencies across worktrees. Keep each worktree's `target` directory
+separate so parallel builds don't wait on the same lock.

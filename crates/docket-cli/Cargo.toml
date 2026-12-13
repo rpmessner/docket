@@ -13,8 +13,12 @@ categories.workspace = true
 name = "docket"
 path = "src/main.rs"
 
+[features]
+default = ["window"]
+window = ["dep:docket-window"]
+
 [dependencies]
-docket-window = { version = "0.1.0", path = "../docket-window" }
+docket-window = { version = "0.1.0", path = "../docket-window", optional = true }
 docket-core = { version = "0.1.0", path = "../docket-core" }
 serde = "1.0.228"
 serde_json = "1.0.149"
