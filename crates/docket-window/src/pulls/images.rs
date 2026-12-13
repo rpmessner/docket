@@ -138,7 +138,10 @@ impl Shell {
                                 .filter_map(|(u, p)| Some((u.clone(), Arc::clone(p.as_ref()?))))
                                 .collect();
                             match crate::viewer::Viewer::screenshots(loaded, &name) {
-                                Ok(viewer) => s.viewer = Some(viewer),
+                                Ok(viewer) => {
+                                    s.desk.image_question = None;
+                                    s.viewer = Some(viewer);
+                                }
                                 Err(error) => s.evidence.error = Some(error),
                             }
                             cx.notify();
@@ -178,9 +181,9 @@ impl Shell {
     }
     pub(super) fn prepare_description(&mut self, cx: &Context<Self>) {
         let source = self
-            .selected
+            .desk
+            .pull
             .as_deref()
-            .filter(|_| self.screen == crate::State::PullReading)
             .and_then(|url| self.pull(url))
             .map_or_else(Arc::default, |p| Arc::clone(&p.body));
         if self.pulls.description.source == source {

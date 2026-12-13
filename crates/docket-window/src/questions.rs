@@ -159,9 +159,6 @@ impl Shell {
         let from = self.desk.decision;
         let result: Result<(), String> = (|| {
             let step = navigation::step(from, event).map_err(|e| format!("{e:?}"))?;
-            if self.desk.pinned.is_some() {
-                return Err("Dismiss the previous decision first.".into());
-            }
             if !self.questions_visible() && !matches!(cmd, Command::Focus) {
                 return Err("Open Questions first.".into());
             }

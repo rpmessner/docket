@@ -22,6 +22,7 @@ fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful<Div> {
 fn group(t: Theme) -> Div {
     row()
         .flex_none()
+        .gap_1()
         .flex_wrap()
         .px_3()
         .py_2()
@@ -79,7 +80,7 @@ impl Shell {
                     .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );
         }
-        if !self.desk.layout.narrow() && !self.screen.pulls() {
+        if !self.desk.layout.narrow() {
             let focused = self.desk.layout == Layout::Focused;
             tabs = tabs.child(div().flex_1()).child(
                 t.button(
@@ -107,13 +108,13 @@ impl Shell {
             (
                 "Questions",
                 Event::ShowQuestions,
-                !self.screen.pulls(),
+                !self.desk.decision.pulls(),
                 self.waiting_count(self.repo),
             ),
             (
                 "Pull requests",
                 Event::ShowPulls,
-                self.screen.pulls(),
+                self.desk.decision.pulls(),
                 self.pull_count(self.repo).unwrap_or_default(),
             ),
         ] {
@@ -132,42 +133,109 @@ impl Shell {
             .map_or_else(String::new, |r| model::name(&r.root));
         format!("Reading {origin} · List now shows {name}")
     }
-    fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let body = stack().flex_1().min_h_0();
-        if let Some(reading) = &self.desk.pinned {
-            return body
-                .p_3()
+    fn pin(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        use crate::desk::Snapshot;
+        let reading = self.desk.pinned.as_ref()?;
+        let title = div().text_color(rgb(t.accent)).child(reading.title.clone());
+        let mut content = div().id("pinned").max_h(gpui::px(88.)).overflow_y_scroll();
+        match &reading.content {
+            Snapshot::Pull(url) => {
+                let url = url.clone();
+                content = content.child(
+                    title
+                        .id("pinned-link")
+                        .cursor_pointer()
+                        .hover(Styled::underline)
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.evidence.external(url.clone().into());
+                            s.evidence.launch(cx);
+                        })),
+                );
+            }
+            Snapshot::Question {
+                blocks, preview, ..
+            } => {
+                let prose = crate::prose::Prose::new(t, self, cx).snapshot();
+                content = content.child(title).children(
+                    blocks
+                        .iter()
+                        .chain(preview.iter())
+                        .enumerate()
+                        .map(|(i, b)| prose.block(i, b)),
+                );
+            }
+        }
+        Some(
+            stack()
+                .flex_none()
+                .mx_3()
+                .mt_3()
+                .p_2()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(t.border))
+                .bg(rgb(t.surface))
                 .child(
                     row()
-                        .flex_wrap()
-                        .child(self.reading_label(&reading.repo))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .child(self.reading_label(&reading.repo)),
+                        )
                         .child(
                             t.button("dismiss-decision", "Dismiss".into(), false)
+                                .bg(rgb(t.background))
                                 .on_click(cx.listener(|s, _, _, cx| {
                                     s.dismiss_decision();
                                     cx.notify();
                                 })),
                         ),
                 )
-                .children(self.outage(t, cx))
+                .child(content),
+        )
+    }
+    fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let body = stack().flex_1().min_h_0();
+        let Some(repo) = self.repo() else {
+            return body
+                .children(self.outage_heading(t, cx))
+                .children(self.outage(t));
+        };
+        if self.desk.decision == State::PullReading {
+            return body
+                .p_3()
+                .child(
+                    row().justify_between().child(self.pull_link(t, cx)).child(
+                        t.button("close-pull", "Close".into(), false)
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                if s.decision_transition(Event::Close, None).is_ok() {
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+                )
                 .child(
                     div()
-                        .id("pinned")
-                        .flex_1()
+                        .id("pull-card")
+                        .track_scroll(&self.scroll.pull_card)
                         .min_h_0()
+                        .flex_1()
                         .overflow_y_scroll()
-                        .child(div().text_color(rgb(t.accent)).child(reading.title.clone()))
-                        .child(div().py_2().child(reading.body.clone()))
-                        .children(self.preview_view(t, cx)),
+                        .child(self.pull_description(repo, t, cx)),
                 );
         }
-        if let Some(outage) = self.outage(t, cx) {
-            return body.child(outage);
-        }
-        if self.screen.pulls()
-            && let Some(repo) = self.repo()
-        {
-            return self.body(t, repo, self.desk.layout.narrow(), cx);
+        if self.desk.decision == State::Pulls {
+            return body.child(
+                div()
+                    .id("pull-list")
+                    .track_scroll(&self.scroll.pulls)
+                    .min_h_0()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(self.pull_cards(repo, t, cx)),
+            );
         }
         if self.desk.decision == State::Evidence {
             return body
@@ -202,12 +270,11 @@ impl Shell {
                 .child(self.question_cards(t, cx)),
         )
     }
-    fn outage(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+    fn outage(&self, t: Theme) -> Option<Div> {
         let repo = self.model.as_ref()?.repos.get(self.repo)?;
         Some(
             stack()
                 .p_4()
-                .children(self.outage_heading(t, cx))
                 .child(div().text_color(rgb(t.colors[2])).child(repo.message()?)),
         )
     }
@@ -223,10 +290,10 @@ impl Shell {
         }
         let mut panes = div().flex().flex_1().min_h_0();
         let pane = || stack().gap_0().relative().min_w_0().overflow_hidden();
-        let image_visible = if self.desk.image_question.is_some() {
-            self.questions_visible()
+        let image_visible = if self.decision_image() {
+            self.decisions_visible()
         } else {
-            self.tickets_visible() || self.screen.pulls()
+            self.tickets_visible()
         };
         let mut modal = if image_visible {
             self.modal(t, w, cx)
@@ -246,32 +313,23 @@ impl Shell {
             if let Some(repo) = self.repo() {
                 left = left.child(self.body(t, repo, self.ticket_width() < 860, cx));
             } else {
-                left = left.children(self.outage(t, cx));
+                left = left.children(self.outage(t));
             }
-            if self.desk.image_question.is_none() {
+            if !self.decision_image() {
                 left = left.children(modal.take());
             }
             panes = panes.child(left);
         }
-        if self.questions_visible() || self.screen.pulls() {
-            let mut right = pane().flex_1();
-            if self.screen.pulls() && !layout.narrow() {
-                right = right.child(
-                    row()
-                        .flex_wrap()
-                        .child(self.ticket_tabs(t, cx))
-                        .child(self.decision_tabs(t, cx)),
-                );
-            } else {
-                right = right
-                    .border_l_1()
-                    .border_color(rgb(t.border))
-                    .child(self.decision_tabs(t, cx));
-            }
-            right = right.child(self.decision_body(t, cx));
-            if self.desk.image_question.is_some() || self.screen.pulls() {
-                right = right.children(modal);
-            }
+        if self.decisions_visible() {
+            let right = pane()
+                .flex_1()
+                .when(layout.split(), |p| {
+                    p.border_l_1().border_color(rgb(t.border))
+                })
+                .child(self.decision_tabs(t, cx))
+                .children(self.pin(t, cx))
+                .child(self.decision_body(t, cx))
+                .children(modal);
             panes = panes.child(right);
         }
         desk.child(panes)

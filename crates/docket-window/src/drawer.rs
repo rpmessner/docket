@@ -73,9 +73,7 @@ impl Sections {
 }
 impl Shell {
     pub(super) fn ticket_id(&self) -> Option<&str> {
-        if self.screen.pulls() {
-            None
-        } else if self.screen.graph() {
+        if self.screen.graph() {
             self.graph.state().0
         } else {
             self.selected.as_deref()
@@ -182,9 +180,6 @@ impl Shell {
                 );
             }
         }
-        if self.screen.pulls() {
-            bar = bar.child(self.pull_link(t, cx));
-        }
         bar = bar.child(div().flex_1());
         if !self.screen.document()
             && let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id))
@@ -220,7 +215,6 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll();
         content = match self.ticket_id() {
-            _ if self.screen.pulls() => content.child(self.pull_description(repo, t, cx)),
             _ if let Some(page) = self.evidence_view(t, cx) => content.child(page),
             _ if self.screen == State::Evidence => content.child("Evidence no longer available."),
             None => content.child("Pick a ticket to read it here."),
@@ -238,7 +232,7 @@ impl Shell {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(if self.screen.pulls() { 760. } else { 380. }))
+            .w(px(380.))
             .when(narrow, Styled::w_full)
             .h_full()
             .bg(rgb(t.surface))

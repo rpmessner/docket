@@ -100,6 +100,13 @@ impl Viewer {
     }
 }
 impl Shell {
+    pub(super) fn decision_image(&self) -> bool {
+        self.desk.image_question.is_some()
+            || self
+                .viewer
+                .as_ref()
+                .is_some_and(|v| matches!(v.gallery, Gallery::Screenshots(_)))
+    }
     pub(super) fn viewer_event(
         &mut self,
         event: Event,
@@ -362,9 +369,6 @@ impl Shell {
                         }
                     }),
                 )
-                .when_some(self.desk.pinned.as_ref(), |area, pin| {
-                    area.child(div().p_2().child(self.reading_label(&pin.repo)))
-                })
                 .child(bar)
                 .children(v.error.clone())
                 .child(

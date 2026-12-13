@@ -79,6 +79,7 @@ pub(super) struct Prose<'a> {
     body: &'static str,
     source: String,
     remote: bool,
+    snapshot: bool,
     question: Option<String>,
     siblings: Arc<[String]>,
 }
@@ -112,9 +113,14 @@ impl<'a> Prose<'a> {
             body,
             source: String::new(),
             remote: false,
+            snapshot: false,
             question: None,
             siblings: Arc::default(),
         }
+    }
+    pub(super) fn snapshot(mut self) -> Self {
+        self.snapshot = true;
+        self
     }
     pub(super) fn pull(mut self) -> Self {
         self.remote = true;
@@ -152,6 +158,9 @@ impl<'a> Prose<'a> {
         )
     }
     fn targets(&self, span: &Span) -> Vec<(std::ops::Range<usize>, String)> {
+        if self.snapshot {
+            return Vec::new();
+        }
         if self.remote {
             return span
                 .style

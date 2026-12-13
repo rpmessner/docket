@@ -175,7 +175,9 @@ fn graph_batch() {
         .expect("fixture");
     }
     reload_override(&mut s);
+    s.hit("Pull requests");
     s.graph();
+    assert_eq!(s.state().decisions, "Pulls");
     let lock = root.join(".git/.foreman-write-lock");
     fs::create_dir(&lock).expect("lock");
     s.list_key("tab");

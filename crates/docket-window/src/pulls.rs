@@ -134,23 +134,18 @@ impl Shell {
             .find(|p| p.url == url)
     }
     pub(super) fn pull_reading(&self, repo: String) -> Option<crate::desk::Reading> {
-        let url = if self.screen.pulls() {
-            self.selected.as_deref()
-        } else {
-            self.desk.parked.as_ref()?.1.as_deref()
-        };
-        let p = self.pull(url?)?;
+        let p = self.pull(self.desk.pull.as_deref()?)?;
         Some(crate::desk::Reading {
             repo,
-            title: p.title.clone(),
-            body: p.body.to_string(),
+            title: format!("#{} {} ↗", p.number, p.title),
+            content: crate::desk::Snapshot::Pull(p.url.clone()),
         })
     }
     pub(super) fn pull_title(&self, url: &str) -> Option<&str> {
         self.pull(url).map(|p| p.title.as_str())
     }
-    pub(super) fn has_pull(&self, url: &str) -> bool {
-        self.pull(url).is_some()
+    pub(super) fn selectable_pull(&self, url: &str) -> bool {
+        self.decisions_visible() && self.desk.decision.pulls() && self.pull(url).is_some()
     }
     pub(super) fn pull_count(&self, index: usize) -> Option<usize> {
         let repo = self.model.as_ref()?.repos.get(index)?.readable()?;
@@ -164,7 +159,7 @@ impl Shell {
                 if this
                     .update(cx, |shell, cx| {
                         shell.fetch_pulls(Trigger::Tick, cx);
-                        if shell.screen.pulls() {
+                        if shell.decisions_visible() && shell.desk.decision.pulls() {
                             cx.notify();
                         }
                     })
@@ -284,7 +279,8 @@ impl Shell {
         .detach();
     }
     fn approve(&mut self, root: &Path, p: &Pull, card: Option<Question>, cx: &mut Context<Self>) {
-        if !self.screen.pulls()
+        if !self.decisions_visible()
+            || !self.desk.decision.pulls()
             || matches!(self.pulls.receipts.get(&p.url), Some(Receipt::Saving))
             || self.repo().is_none_or(|r| r.root != root)
             || !self

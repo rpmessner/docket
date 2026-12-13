@@ -379,7 +379,7 @@ impl Shell {
         let button = |name: &'static str, text: &'static str, primary: bool, response: Response| {
             let key = id.clone();
             t.button(name, text.into(), primary)
-                .when(!primary, |b| b.bg(rgb(t.background)))
+                .when(!primary, |b| b.px_2().bg(rgb(t.background)))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.click_question(&key, Command::Reply(response.clone()), cx);
                 }))
@@ -408,6 +408,7 @@ impl Shell {
                     .child(input.clone());
                 actions = actions.child(
                     t.button("write", "Send answer".into(), h.kind == Kind::Text)
+                        .px_2()
                         .border_1()
                         .border_color(rgb(t.accent))
                         .on_click(cx.listener(move |s, _, _, cx| {

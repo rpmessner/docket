@@ -36,30 +36,6 @@ impl Theme {
             .justify_center()
             .child(label)
     }
-    /// A count on a button's corner: questions above, pull requests below.
-    fn counted(
-        self,
-        button: gpui::Stateful<Div>,
-        count: usize,
-        pulls: bool,
-    ) -> gpui::Stateful<Div> {
-        button
-            .relative()
-            .when_some(count_label(count), |button, label| {
-                button.child(
-                    self.dot(label, pulls)
-                        .absolute()
-                        .map(|dot| {
-                            if pulls {
-                                dot.bottom(px(-7.))
-                            } else {
-                                dot.top(px(-7.))
-                            }
-                        })
-                        .right(px(-6.)),
-                )
-            })
-    }
     /// A count beside a tab's label, clear of the selection underline.
     fn counted_inline(
         self,
@@ -120,7 +96,6 @@ impl Shell {
     fn body(&self, t: Theme, repo: &Repository, narrow: bool, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_1().min_h_0();
         let drawer = self.screen.drawer();
-        let narrow = narrow || (self.screen.pulls() && self.size.width < px(1360.));
         if (!drawer || !narrow) && self.screen.list() {
             body = body.child(self.list_view(t, cx));
         } else if (!drawer || !narrow) && self.screen.timeline() {
@@ -135,11 +110,7 @@ impl Shell {
                     .child(self.graph.render(t, self, cx)),
             );
         } else if !drawer || !narrow {
-            let content = if self.screen.pulls() {
-                self.pull_cards(repo, t, cx)
-            } else {
-                t.board(&graph::dashboard(repo, self.live.as_ref()), self, cx)
-            };
+            let content = t.board(&graph::dashboard(repo, self.live.as_ref()), self, cx);
             body = body.child(
                 div()
                     .id(("body", self.repo))
@@ -166,8 +137,40 @@ impl Shell {
         let active = index == self.repo;
         let button = if repo.readable().is_some() {
             t.button(("repo", index), label, active)
-                .map(|button| t.counted(button, self.waiting_count(index), false))
-                .map(|button| t.counted(button, self.pull_count(index).unwrap_or_default(), true))
+                .relative()
+                .when_some(count_label(self.waiting_count(index)), |button, count| {
+                    button.child(t.dot(count, false).absolute().top(px(-7.)).right(px(-6.)))
+                })
+                .when_some(
+                    self.pull_count(index).and_then(count_label),
+                    |button, count| {
+                        button.child(
+                            t.dot(count, true)
+                                .absolute()
+                                .bottom(px(-7.))
+                                .right(px(-6.))
+                                .id(("waiting-pulls", index))
+                                .map(crate::hit!(format!(
+                                    "waiting pulls {}",
+                                    model::name(&repo.root)
+                                )))
+                                .hover(|dot| dot.border_color(rgb(t.foreground)))
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if s.repo != index {
+                                        s.change_repo(index);
+                                        s.navigate(Event::Switch, cx);
+                                    }
+                                    // A direct route to the list even with a card, viewer or hidden pane.
+                                    if s.decision_image() {
+                                        drop(s.viewer_event(crate::viewer::Event::Close, None));
+                                    }
+                                    s.desk.pull = None;
+                                    s.navigate(Event::ShowPulls, cx);
+                                })),
+                        )
+                    },
+                )
         } else {
             t.button(("repo", index), format!("{label}  !"), active)
                 .bg(rgb(if active { t.colors[2] } else { t.surface }))

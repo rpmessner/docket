@@ -22,7 +22,7 @@ impl Shell {
         self.source = "window";
     }
     pub(crate) fn outage_heading(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        if !self.screen.pulls() {
+        if !self.desk.decision.pulls() {
             return None;
         }
         let model = self.model.as_ref()?;
@@ -39,10 +39,11 @@ impl Shell {
         let mut header = div()
             .flex()
             .items_center()
-            .gap_3()
+            .gap_2()
+            .flex_wrap()
             .child(div().text_lg().child("Pull requests"));
         if let Some((label, url)) = heading {
-            let link = div().text_sm().truncate().child(label);
+            let link = div().text_sm().min_w_0().truncate().child(label);
             if let Some(url) = url {
                 header = header.child(
                     link.id("host-pulls")
@@ -66,26 +67,26 @@ impl Shell {
     pub(crate) fn pull_cards(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
         let cache = self.pulls.listings.get(&repo.root);
         let busy = cache.is_some_and(super::Cache::busy);
-        let mut header = Self::pull_heading(cache.map(super::Cache::heading), t, cx);
-        if let Some(count) = self.pull_count(self.repo) {
+        // Keep the first row under the pointer when a refresh fails or recovers.
+        let mut header = div().flex().items_center().min_h(gpui::px(30.)).gap_2();
+        if let Some(reason) = cache.and_then(|c| c.error) {
+            header = header.child(
+                div()
+                    .text_sm()
+                    .min_w_0()
+                    .text_color(rgb(t.colors[0]))
+                    .child(format!("Stale · {reason}")),
+            );
+        } else if let Some(count) = self.pull_count(self.repo) {
             header = header.child(
                 div()
                     .text_sm()
                     .text_color(rgb(t.muted))
                     .child(format!("{count} waiting")),
             );
-        }
-        if let Some(age) = cache.and_then(|c| c.age(cx.background_executor().now())) {
-            header = header.child(div().text_sm().text_color(rgb(t.muted)).child(age));
-        }
-        // Keep the first row under the pointer when a read fails or recovers.
-        if let Some(reason) = cache.and_then(|c| c.error) {
-            header = header.child(
-                div()
-                    .truncate()
-                    .text_color(rgb(t.colors[0]))
-                    .child(format!("Stale · {reason}")),
-            );
+            if let Some(age) = cache.and_then(|c| c.age(cx.background_executor().now())) {
+                header = header.child(div().text_sm().text_color(rgb(t.muted)).child(age));
+            }
         }
         header = header.child(div().flex_1());
         header = if cache.is_some_and(|c| c.remote.repo().is_none()) {
@@ -105,9 +106,8 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_3()
-            .p_4()
-            .max_w(gpui::px(1200.))
-            .mx_auto()
+            .p_3()
+            .child(Self::pull_heading(cache.map(super::Cache::heading), t, cx))
             .child(header);
         match cache.and_then(|c| c.rows.as_ref()) {
             None => list,
@@ -125,7 +125,12 @@ impl Shell {
                             .cursor_pointer()
                             .hover(|d| d.border_color(rgb(t.accent)))
                             .on_click(cx.listener(move |s, _, _, cx| {
-                                s.activate(crate::Event::Pick, Some(url.clone()), cx);
+                                s.pull_click(&url);
+                                if s.decision_transition(crate::Event::Pick, Some(url.clone()))
+                                    .is_ok()
+                                {
+                                    cx.notify();
+                                }
                             })),
                     );
                 }
@@ -136,7 +141,7 @@ impl Shell {
         }
     }
     pub(crate) fn pull_link(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let Some(url) = self.selected.clone() else {
+        let Some(url) = self.desk.pull.clone() else {
             return div();
         };
         div().child(
@@ -150,7 +155,7 @@ impl Shell {
         )
     }
     pub(crate) fn pull_description(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
-        let Some(p) = self.selected.as_deref().and_then(|url| self.pull(url)) else {
+        let Some(p) = self.desk.pull.as_deref().and_then(|url| self.pull(url)) else {
             return div().child("This pull request is no longer in the open list.");
         };
         let card = div()
@@ -183,9 +188,9 @@ impl Shell {
             .child(format!("#{}   {}", p.number, p.title));
         let meta = div()
             .flex()
-            .when(expanded, Styled::flex_wrap)
+            .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_2()
             .text_sm()
             .text_color(rgb(t.muted))
             .child(div().flex_none().text_color(rgb(color)).child(status))
@@ -204,7 +209,6 @@ impl Shell {
                     .child(p.head_ref_name.clone()),
             );
         div()
-            .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
@@ -230,8 +234,9 @@ impl Shell {
         let mut row = div()
             .flex()
             .items_center()
-            .gap_2()
-            .child(Self::pull_content(p, color, status, t, expanded));
+            .justify_end()
+            .flex_wrap()
+            .gap_2();
         let questions = self.repo_questions(self.repo);
         let receipt = self.pulls.receipts.get(&p.url);
         let approved = questions.iter().any(|q| q.approves(&p.url));
@@ -244,14 +249,17 @@ impl Shell {
             .bg(rgb(t.surface))
             .border_l_4()
             .border_color(rgb(color))
-            .p_3();
+            .p_3()
+            .child(Self::pull_content(p, color, status, t, expanded));
         if let Some(id) = p.ticket_hint(repo) {
-            row = row.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(t.muted))
-                    .child(format!("→ {id}")),
-            );
+            row = row
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(t.muted))
+                        .child(format!("→ {id}")),
+                )
+                .child(div().flex_1());
         }
         if approved {
             row = row.child(approval_receipt(t, receipt));

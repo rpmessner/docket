@@ -45,7 +45,16 @@ impl State {
 pub(super) struct Reading {
     pub repo: String,
     pub title: String,
-    pub body: String,
+    pub content: Snapshot,
+}
+#[derive(Clone)]
+pub(super) enum Snapshot {
+    Pull(String),
+    Question {
+        id: String,
+        blocks: std::sync::Arc<[crate::markdown::Block]>,
+        preview: std::sync::Arc<[crate::markdown::Block]>,
+    },
 }
 
 #[derive(Clone)]
@@ -57,7 +66,7 @@ pub(super) struct Desk {
     pub engaged: Option<String>,
     pub preview: crate::evidence::Evidence,
     pub image_question: Option<String>,
-    pub parked: Option<(navigation::State, Option<String>, Option<String>)>,
+    pub pull: Option<String>,
 }
 impl Default for Desk {
     fn default() -> Self {
@@ -69,7 +78,7 @@ impl Default for Desk {
             engaged: None,
             preview: crate::evidence::Evidence::default(),
             image_question: None,
-            parked: None,
+            pull: None,
         }
     }
 }
@@ -77,16 +86,6 @@ impl Shell {
     pub(super) fn pane(&mut self, event: Event) -> Result<(), String> {
         let next = step(self.desk.layout, event)
             .map_err(|_reason| "Use Tickets or Decisions in a narrow window.")?;
-        if self.desk.layout.narrow()
-            && ((event == Event::Tickets && self.screen.pulls())
-                || (event == Event::Decisions && self.parked_pull().is_some()))
-        {
-            let parked = (self.screen, self.selected.clone(), self.document.clone());
-            self.restore_parked();
-            self.desk.parked = Some(parked);
-        } else if event != Event::Decisions && self.screen.pulls() {
-            self.restore_parked();
-        }
         self.desk.layout = next.to;
         Ok(())
     }
@@ -97,9 +96,7 @@ impl Shell {
         {
             // Freeze text, not executable controls: never route an old card's actions to the new checkout.
             let question = self.desk.engaged.as_ref().or(self.desk.question.as_ref());
-            self.desk.pinned = if self.screen == navigation::State::PullReading
-                || self.parked_pull() == Some(navigation::State::PullReading)
-            {
+            self.desk.pinned = if self.desk.decision.pulls() {
                 self.pull_reading(root)
             } else {
                 self.repo_questions(self.repo)
@@ -108,23 +105,32 @@ impl Shell {
                     .map(|q| Reading {
                         repo: root,
                         title: q.header.title.clone(),
-                        body: [
-                            q.ask.clone(),
-                            q.header.options.join(" · "),
-                            q.header
-                                .recommendation
-                                .as_ref()
-                                .map_or_else(String::new, |r| format!("Recommendation: {r}")),
-                            if self.desk.decision == navigation::State::Evidence {
-                                String::new()
-                            } else {
-                                q.evidence.join("\n")
-                            },
-                        ]
-                        .into_iter()
-                        .filter(|line| !line.is_empty())
-                        .collect::<Vec<_>>()
-                        .join("\n"),
+                        content: Snapshot::Question {
+                            id: q.header.id.clone(),
+                            preview: self.desk.preview.snapshot(),
+                            blocks: crate::markdown::parse(
+                                &[
+                                    q.ask.clone(),
+                                    q.header.options.join(" · "),
+                                    q.header
+                                        .recommendation
+                                        .as_ref()
+                                        .map_or_else(String::new, |r| {
+                                            format!("Recommendation: {r}")
+                                        }),
+                                    if self.desk.decision == navigation::State::Evidence {
+                                        String::new()
+                                    } else {
+                                        q.evidence.join("\n")
+                                    },
+                                ]
+                                .into_iter()
+                                .filter(|line| !line.is_empty())
+                                .collect::<Vec<_>>()
+                                .join("\n\n"),
+                            )
+                            .into(),
+                        },
                     })
             };
         }
@@ -132,13 +138,24 @@ impl Shell {
     }
     pub(super) fn dismiss_decision(&mut self) {
         self.desk.pinned = None;
+    }
+    pub(super) fn reset_decisions(&mut self) -> Result<(), String> {
+        let event = navigation::Event::Switch;
+        self.desk.decision = navigation::step(self.desk.decision, event)
+            .map_err(|e| format!("{e:?}"))?
+            .to;
         self.desk.question = None;
         self.desk.engaged = None;
-        self.desk.decision = navigation::State::Questions;
+        self.desk.pull = None;
         self.desk.preview.clear();
-        if self.desk.image_question.take().is_some() || self.screen.pulls() {
-            self.viewer = None;
+        self.desk.image_question = None;
+        self.viewer = None;
+        self.scroll.questions = gpui::ScrollHandle::default();
+        self.scroll.pulls = gpui::ScrollHandle::default();
+        if self.desk.decision.pulls() {
+            self.pulls.navigate(event);
         }
+        Ok(())
     }
     pub(super) fn decision_transition(
         &mut self,
@@ -146,26 +163,41 @@ impl Shell {
         target: Option<String>,
     ) -> Result<(), String> {
         use navigation::{Effect, Event as Nav};
-        if self.desk.pinned.is_some() {
-            return Err("Dismiss the previous repository’s decision first.".into());
-        }
         let from = self.current();
-        let next = navigation::step(self.desk.decision, event).map_err(|e| format!("{e:?}"))?;
-        if self.screen.pulls() {
-            self.restore_parked();
-        }
-        self.desk.parked = None;
+        let previous = self.desk.decision;
+        let next = navigation::step(previous, event).map_err(|e| format!("{e:?}"))?;
         self.layout(Event::Decisions);
         self.desk.decision = next.to;
-        if next.effects.contains(&Effect::Clear) || next.effects.contains(&Effect::Preview) {
-            self.desk.engaged = None;
-            self.desk.question.clone_from(&target);
-            if event == Nav::ShowQuestions && target.is_some() {
-                self.scroll.questions = gpui::ScrollHandle::default();
+        // Switching tabs resumes the other tab's selection; reselecting Pull requests returns to its list.
+        if next.to.pulls() {
+            self.pulls.navigate(event);
+            if next.effects.contains(&Effect::Select) {
+                self.desk.pull.clone_from(&target);
+                self.scroll.pull_card = gpui::ScrollHandle::default();
+            } else if previous.pulls() {
+                self.desk.pull = None;
+            } else if self.desk.pull.is_some() {
+                self.desk.decision = navigation::step(next.to, Nav::Pick)
+                    .map_err(|e| format!("{e:?}"))?
+                    .to;
             }
-        }
-        if !next.effects.contains(&Effect::Respond) {
-            self.desk.preview.clear();
+        } else if event == Nav::ShowQuestions && target.is_none() && previous.pulls() {
+            if self.desk.preview.is_open() {
+                self.desk.decision = navigation::step(next.to, Nav::Inspect)
+                    .map_err(|e| format!("{e:?}"))?
+                    .to;
+            }
+        } else {
+            if next.effects.contains(&Effect::Clear) || next.effects.contains(&Effect::Preview) {
+                self.desk.engaged = None;
+                self.desk.question.clone_from(&target);
+                if event == Nav::ShowQuestions && target.is_some() {
+                    self.scroll.questions = gpui::ScrollHandle::default();
+                }
+            }
+            if !next.effects.contains(&Effect::Respond) {
+                self.desk.preview.clear();
+            }
         }
         let hit = target.or_else(|| crate::control::control(event).map(str::to_owned));
         if self.source == "click" {
@@ -180,23 +212,23 @@ impl Shell {
         }
     }
     pub(super) fn resize_desk(&mut self) {
-        if self.size.width >= px(860.) && self.parked_pull().is_some() {
-            self.desk.parked = None;
-        }
         self.layout(if self.size.width < px(860.) {
             Event::Narrow
         } else {
             Event::Wide
         });
     }
+    pub(super) fn decisions_visible(&self) -> bool {
+        self.desk.layout.split() || self.desk.layout.decisions()
+    }
     pub(super) fn questions_visible(&self) -> bool {
-        !self.screen.pulls() && (self.desk.layout.split() || self.desk.layout.decisions())
+        self.decisions_visible() && !self.desk.decision.pulls()
     }
     pub(super) fn tickets_visible(&self) -> bool {
-        !self.screen.pulls() && self.desk.layout != State::NarrowDecisions
+        self.desk.layout != State::NarrowDecisions
     }
     pub(super) fn current(&self) -> navigation::State {
-        if self.questions_visible() && self.desk.layout.decisions() {
+        if self.desk.layout.decisions() {
             self.desk.decision
         } else {
             self.screen
@@ -204,21 +236,10 @@ impl Shell {
     }
     pub(super) fn ticket_width(&self) -> u32 {
         let width = u32::from(self.size.width);
-        if self.desk.layout.split() && !self.screen.pulls() {
+        if self.desk.layout.split() {
             width.saturating_mul(65) / 100
         } else {
             width
-        }
-    }
-    pub(super) fn parked_pull(&self) -> Option<navigation::State> {
-        self.desk.parked.as_ref().map(|p| p.0).filter(|s| s.pulls())
-    }
-    pub(super) fn restore_parked(&mut self) {
-        if let Some((screen, selected, document)) = self.desk.parked.take() {
-            self.screen = screen;
-            self.selected = selected;
-            self.document = document;
-            self.refresh_drawer();
         }
     }
 }

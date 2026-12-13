@@ -121,6 +121,14 @@ struct Page {
     blocks: Arc<[Block]>,
 }
 impl Evidence {
+    pub(super) fn is_open(&self) -> bool {
+        self.page.is_some() || self.error.is_some()
+    }
+    pub(super) fn snapshot(&self) -> Arc<[Block]> {
+        self.page
+            .as_ref()
+            .map_or_else(Arc::default, |page| Arc::clone(&page.blocks))
+    }
     pub(super) fn clear(&mut self) {
         self.page = None;
         self.error = None;
@@ -222,9 +230,7 @@ impl Shell {
         })
     }
     pub(super) fn refresh_evidence(&mut self) {
-        if self.desk.pinned.is_none()
-            && let Some(page) = &self.desk.preview.page
-        {
+        if let Some(page) = &self.desk.preview.page {
             match self.page(&page.name, true) {
                 Ok(updated) => self.desk.preview.page = Some(updated),
                 Err(error) => {
@@ -282,9 +288,6 @@ impl Shell {
         question: Option<&str>,
         siblings: &[String],
     ) -> Result<(), String> {
-        if question.is_some() && self.desk.pinned.is_some() {
-            return Err("Dismiss the previous decision first.".into());
-        }
         if question.is_some_and(|id| self.inbox.exiting(id)) {
             return Err("Wait for the receipt to finish before opening evidence.".into());
         }

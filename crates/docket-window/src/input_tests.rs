@@ -136,21 +136,128 @@ fn repo_switch_keeps_the_selected_card_through_another_switch() {
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
 }
 #[test]
-fn repo_switch_keeps_the_pull_description_but_not_its_approval_button() {
+fn repo_switch_keeps_a_pin_and_approves_only_the_destination_pull() {
     use crate::pulls::tests::{SAMPLE, stub};
-    let mut s = Session::open();
+    let mut s = Session::sized(1198., 689.);
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
     assert_eq!(s.state().screen, "PullReading");
+    fs::File::create_new(s.dir.path().join("beta/docket.toml"))
+        .expect("config")
+        .write_all(b"prefix='test'\n")
+        .expect("write");
+    let beta = SAMPLE.replace("alpha", "beta");
+    stub(s.dir.path(), &format!("echo '{beta}'"));
     s.hit("beta");
+    s.draw();
     assert_eq!(s.state().decision_repo.as_deref(), Some("alpha"));
-    s.app
-        .update(|cx| assert!(!cx.global::<Targets>().0.contains_key("Approve")));
+    s.hit("Approve");
+    s.draw();
+    let store = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
+    assert!(
+        store
+            .list()
+            .expect("cards")
+            .iter()
+            .any(|q| q.approves("https://github.com/demo/beta/pull/7"))
+    );
+    assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 1);
     s.hit("Dismiss");
     assert_eq!(s.state().decision_repo.as_deref(), Some("beta"));
     assert_eq!(s.state().screen, "Pulls");
+}
+#[test]
+fn pull_card_survives_ticket_and_question_navigation() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let (_, id) = s.ask(None);
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.draw();
+    s.hit("question badge");
+    s.hit("Pull requests");
+    s.draw();
+    s.hit("pull row");
+    s.hit("Timeline");
+    assert_eq!(s.state().decisions, "PullReading");
+    s.hit("Questions");
+    assert_eq!(s.state().question, Some(id));
+    s.hit("Pull requests");
+    assert_eq!(s.state().screen, "PullReading");
+    assert_eq!(s.state().tickets, "Timeline");
+    s.hit("Approve");
+}
+#[test]
+fn repo_pull_count_reaches_approval_in_two_clicks_even_from_hidden_decisions() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    for width in [760., 1198.] {
+        let mut s = Session::sized(width, 689.);
+        let (store, _) = s.ask(None);
+        stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+        s.shell.update(&mut s.app, Shell::start_pulls);
+        s.draw();
+        s.draw();
+        if width >= 860. {
+            s.hit("Focus tickets");
+        }
+        s.hit("waiting pulls alpha");
+        s.hit("Approve");
+        assert!(
+            store
+                .list()
+                .expect("cards")
+                .iter()
+                .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
+        );
+    }
+}
+#[test]
+fn pull_list_and_card_scroll_survive_switching_decision_tabs() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::sized(1198., 490.);
+    let sample = SAMPLE.replace(
+        r#""body":"""#,
+        &format!(r#""body":"{}""#, "Long paragraph.\\n\\n".repeat(30)),
+    );
+    let rows = (1..=5)
+        .map(|n| {
+            sample
+                .trim_matches(['[', ']'])
+                .replace("\"number\":7", &format!("\"number\":{n}"))
+                .replace("pull/7", &format!("pull/{n}"))
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    stub(s.dir.path(), &format!("echo '[{rows}]'"));
+    s.hit("Pull requests");
+    s.draw();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.scroll.pulls.set_offset(point(px(0.), px(-50.)));
+    });
+    s.draw();
+    s.hit("Questions");
+    s.hit("Pull requests");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(shell.scroll.pulls.offset().y, px(-50.));
+        shell.request(Request::Send(docket_wire::Action::Select(
+            "https://github.com/demo/alpha/pull/1".into(),
+        )));
+    });
+    s.draw();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.scroll.pull_card.set_offset(point(px(0.), px(-60.)));
+    });
+    s.draw();
+    s.hit("Questions");
+    s.hit("Pull requests");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(shell.scroll.pull_card.offset().y, px(-60.));
+    });
+    s.hit("Close");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(shell.scroll.pulls.offset().y, px(-50.));
+    });
 }
 #[test]
 fn narrow_toggle_remembers_pulls() {
@@ -621,9 +728,9 @@ fn unreadable_pulls_only_link_a_resolved_remote() {
             );
             let theme = model.theme;
             shell.model = Some(model);
-            shell.screen = crate::State::Pulls;
+            shell.desk.decision = crate::State::Pulls;
             assert_eq!(shell.outage_heading(theme, cx).is_some(), known);
-            shell.screen = crate::State::Questions;
+            shell.desk.decision = crate::State::Questions;
             assert!(shell.outage_heading(theme, cx).is_none());
         });
     }
