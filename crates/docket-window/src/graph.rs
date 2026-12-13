@@ -53,7 +53,7 @@ fn position(p: Point<Pixels>) -> Pos {
 
 // Translation stays in hundredths of a pixel until rasterization.
 #[derive(Clone, Copy)]
-struct Camera {
+pub(super) struct Camera {
     offset: Pos,
     percent: i64,
 }
@@ -140,7 +140,7 @@ pub(super) struct Viewport {
     current: usize,
     origin: Pos,
     frame: Pos,
-    manual: Option<Camera>,
+    pub(super) manual: Option<Camera>,
     gesture: State,
     last: Pos,
     press: (State, Pos),

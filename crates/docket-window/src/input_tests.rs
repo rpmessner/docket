@@ -8,6 +8,7 @@ use gpui::{
 use std::{fs, io::Write, time::Duration};
 
 mod divider;
+mod history;
 mod list;
 
 #[derive(Default)]

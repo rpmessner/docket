@@ -66,6 +66,9 @@ struct Row {
     is_epic: bool,
 }
 impl Filters {
+    pub(super) fn includes_closed(&self) -> bool {
+        self.status.contains(&State::Closed)
+    }
     fn clear(&mut self) {
         self.status = COLUMNS.into();
         self.epic = None;

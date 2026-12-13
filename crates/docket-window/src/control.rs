@@ -84,6 +84,8 @@ impl Shell {
         let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
         WindowState {
             pid: std::process::id(),
+            history_length: self.history.len(),
+            history_position: self.history.position,
             screen: format!("{:?}", self.current()),
             layout: format!("{:?}", self.desk.layout),
             split_basis_points: self.divider.share,
@@ -263,6 +265,23 @@ impl Shell {
         let hit = target.as_deref().or_else(|| control(event));
         if self.source == "click" {
             self.click(hit);
+        }
+        if matches!(
+            event,
+            Event::Home
+                | Event::ShowGraph
+                | Event::ShowList
+                | Event::ShowTimeline
+                | Event::Pick
+                | Event::Toggle
+                | Event::Next
+                | Event::Previous
+                | Event::OpenDocument
+                | Event::Back
+                | Event::Close
+                | Event::Reset
+        ) {
+            self.begin_visit();
         }
         let result = self.apply_transition(event, target.as_deref());
         self.log_transition(
@@ -597,6 +616,7 @@ impl Shell {
                 self.flush_wheel();
                 self.source = "send";
                 let result = self.send(action);
+                self.finish_visit();
                 self.source = "window";
                 result.map(|()| (Reply::State(Box::new(self.state())), Vec::new()))
             }

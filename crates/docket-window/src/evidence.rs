@@ -121,6 +121,9 @@ struct Page {
     blocks: Arc<[Block]>,
 }
 impl Evidence {
+    pub(super) fn name(&self) -> Option<&str> {
+        Some(&self.page.as_ref()?.name)
+    }
     pub(super) fn is_open(&self) -> bool {
         self.page.is_some() || self.error.is_some()
     }
@@ -186,14 +189,24 @@ impl Shell {
         }
     }
     fn page(&self, name: &str, decision: bool) -> Result<Page, String> {
-        let canonical = self
-            .evidence_root(decision)
-            .ok_or("No repository.")?
-            .canonicalize()
-            .map_err(|e| e.to_string())?;
+        self.page_at(self.repo, name, decision)
+    }
+    fn page_at(&self, index: usize, name: &str, decision: bool) -> Result<Page, String> {
+        let model = self.model.as_ref().ok_or("No repository.")?;
+        let repo = model
+            .repos
+            .get(index)
+            .and_then(|r| r.readable())
+            .ok_or("No repository.")?;
+        let root = if decision {
+            model.roots.get(&repo.root).ok_or("No repository.")?
+        } else {
+            &repo.root
+        };
+        let canonical = root.canonicalize().map_err(|e| e.to_string())?;
         let root = canonical.as_path();
         let mut source = name.to_owned();
-        let blocks = if let Some(ticket) = self.repo().and_then(|repo| repo.get(name)) {
+        let blocks = if let Some(ticket) = repo.get(name) {
             source = format!("tickets/{}.md", ticket.id);
             markdown::parse(&format!(
                 "# {}\n\n{} · P{}\n\n{}",
@@ -222,6 +235,23 @@ impl Shell {
             name: name.to_owned(),
             source,
             blocks: blocks.into(),
+        })
+    }
+    pub(super) fn history_page(
+        &self,
+        index: usize,
+        name: Option<&str>,
+        decision: bool,
+    ) -> Option<Evidence> {
+        let Ok(page) = name
+            .map(|name| self.page_at(index, name, decision))
+            .transpose()
+        else {
+            return None;
+        };
+        Some(Evidence {
+            page,
+            ..Evidence::default()
         })
     }
     pub(super) fn refresh_evidence(&mut self) {
@@ -332,6 +362,7 @@ impl Shell {
             }
         };
         let page = self.page(&name, question.is_some())?;
+        self.begin_visit();
         if let Some(id) = question {
             self.decision_transition(Event::Inspect, Some(id.to_owned()))?;
             self.scroll.preview = gpui::ScrollHandle::default();

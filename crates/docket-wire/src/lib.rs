@@ -81,6 +81,11 @@ pub enum Reply {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct WindowState {
     pub pid: u32,
+    #[serde(default)]
+    pub history_length: usize,
+    /// Zero-based index in this window's history.
+    #[serde(default)]
+    pub history_position: usize,
     pub screen: String,
     #[serde(default)]
     pub layout: String,

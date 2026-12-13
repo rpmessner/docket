@@ -38,7 +38,7 @@ enum Preview {
 
 #[derive(Default)]
 pub(super) struct Panel {
-    scroll: gpui::ScrollHandle,
+    pub(super) scroll: gpui::ScrollHandle,
     show_hidden: bool,
     preview: Preview,
     receipt: Option<GoReceipt>,
