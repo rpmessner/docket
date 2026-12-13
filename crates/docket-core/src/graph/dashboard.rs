@@ -73,19 +73,23 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn parentless_blocker_leads_ready_until_claimed() -> Result<(), Box<dyn std::error::Error>> {
-        let root = tempfile::tempdir()?;
+    fn parentless_blocker_leads_ready_until_claimed() {
+        use std::io::Write;
+        let root = tempfile::tempdir().expect("fixture root");
         let dir = root.path().join("tickets");
-        fs::create_dir(&dir)?;
+        fs::create_dir(&dir).expect("tickets");
         let text = include_str!("../../tests/fixtures/canonical.ticket");
         for id in ["test-1", "test-2", "test-3"] {
             let mut ticket = text.replace("test-1", id);
             if id == "test-3" {
                 ticket = ticket.replace("blocked_by: []", "blocked_by: [test-2]");
             }
-            fs::write(dir.join(format!("{id}.md")), ticket)?;
+            fs::File::create(dir.join(format!("{id}.md")))
+                .expect("ticket")
+                .write_all(ticket.as_bytes())
+                .expect("fixture");
         }
-        let repo = Repository::load(root.path())?;
+        let repo = Repository::load(root.path()).expect("repo");
         let board = dashboard(&repo, None);
         assert_eq!(
             board
@@ -97,6 +101,5 @@ mod tests {
         assert_eq!(board.blocked.len(), 1);
         let live = BTreeSet::from([String::from("test-2")]);
         assert_eq!(dashboard(&repo, Some(&live)).building.len(), 1);
-        Ok(())
     }
 }
