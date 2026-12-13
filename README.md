@@ -22,14 +22,19 @@ The existing hook directory keeps its name; its pre-commit hook runs `docket che
 
 ## What the window shows
 
-`docket ui` opens one window over every repo in its config. Screens, from the bottom bar:
+`docket ui` opens one window over every repo in its config. **Tickets** and **Decisions**
+scroll independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
+to bring Questions back. Below 860 logical pixels, switch panes with **Tickets** and
+**Decisions**. If you change repos while reading a decision, dismiss the read-only copy
+to see the new repo’s list.
 
 - **Board** and **Graph**: tickets by status and by dependency. On the Graph a ticket being worked
   has a slow ring, with a dot travelling along each edge to what it unblocks. Nothing moves when
   nothing is in progress.
-- **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
+- **List**: search and filter tickets, including closed work.
 - **Timeline**: tickets by age and idleness.
-- **Pull requests**: open pull requests read from GitHub with `gh`. Click a row for its description
+- **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
+- **Pull requests** (full width): open pull requests read from GitHub with `gh`. Click a row for its description
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.
 
