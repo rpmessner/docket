@@ -26,3 +26,6 @@ The write verbs with the same canonical written form and id scheme as today (dec
 - [ ] The status transition table has a test per transition and per refused transition
 
 Spec: docs/specs/docket.md (approved 2026-12-12). Design pack: docs/specs/docket.design.md.
+
+## Notes
+- 2026-12-13 user: 2026-12-12 moved from docket-dnc.2: the local-date quirk fix and its test showing old (UTC) and new (local) behaviour belong here, where dates are written.

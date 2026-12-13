@@ -68,6 +68,10 @@ read, or whose view disagrees with its command line.
 
 ### Tickets
 
+6a. (user, 2026-12-12) Reading uses a YAML library, so docket reads any frontmatter foreman reads and can
+    read Open Factory Spec files later; values are then checked against typed fields. Writing uses a
+    hand-written canonical printer, because no YAML library preserves bytes. This replaces the guardrails
+    research's "the parser is hand-written"; the banned YAML crates stay banned.
 6. (user) The ticket file format is unchanged: the same required keys, the same canonical written form,
    the same id scheme. `docket` output for an existing ticket matches foreman's except for the fixes below.
 7. (user) Quirks fixed: ids sort naturally (`.2` before `.10`); dates are local; `ready` leaves out a
