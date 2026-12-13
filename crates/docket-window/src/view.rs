@@ -38,7 +38,9 @@ impl Shell {
     fn body(&self, t: Theme, repo: &Repository, narrow: bool, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_1().min_h_0();
         let drawer = self.screen.drawer();
-        if (!drawer || !narrow) && self.screen.graph() {
+        if (!drawer || !narrow) && self.screen.timeline() {
+            body = body.child(self.timeline_view(t, cx));
+        } else if (!drawer || !narrow) && self.screen.graph() {
             body = body.child(
                 div()
                     .flex_1()
@@ -85,14 +87,17 @@ impl Shell {
                 Event::ShowQuestions,
                 matches!(self.screen, State::Questions | State::Evidence),
             ),
+            ("Timeline", Event::ShowTimeline, self.screen.timeline()),
         ] {
             footer = footer.child(
                 t.button(label, label.into(), active)
                     .on_click(cx.listener(move |shell, _, _, cx| shell.navigate(event, cx))),
             );
         }
-        if matches!(self.screen, State::Dashboard | State::Graph)
-            && self.size.width >= px(600.)
+        if matches!(
+            self.screen,
+            State::Dashboard | State::Graph | State::Timeline
+        ) && self.size.width >= px(660.)
             && self
                 .model
                 .as_ref()

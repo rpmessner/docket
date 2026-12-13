@@ -15,6 +15,7 @@ pub enum Action {
     Board,
     Graph(Option<String>),
     Questions,
+    Timeline,
     Question(String),
     Evidence(String, usize),
     Answer(String, Response),

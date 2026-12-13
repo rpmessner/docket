@@ -43,9 +43,7 @@ impl Session {
                 .expect("brief")
                 .write_all(b"# Brief")
                 .expect("write");
-            model
-                .repos
-                .push(docket_core::Repository::load(&repo).expect("load"));
+            model.add_repo(docket_core::Repository::load(&repo).expect("load"));
         }
         shell.model = Some(model);
         let mut app = HeadlessAppContext::new(gpui_platform::current_platform(true).text_system());
@@ -182,6 +180,17 @@ impl Session {
     }
 }
 
+#[test]
+fn timeline_row_opens_ticket_and_close_keeps_timeline() {
+    let mut session = Session::open();
+    session.click(310., 698.);
+    assert_eq!(session.state().screen, "Timeline");
+    session.click(110., 150.);
+    assert_eq!(session.state().screen, "TimelineReading");
+    assert_eq!(session.state().selection.as_deref(), Some("test-1"));
+    session.click(950., 85.);
+    assert_eq!(session.state().screen, "Timeline");
+}
 #[test]
 fn badges_focus_the_question_instead_of_the_ticket() {
     for graph in [false, true] {

@@ -148,6 +148,15 @@ fn histories(log: &str) -> BTreeMap<&str, History<'_>> {
     files
 }
 
+/// Project a note or status date onto the same calendar as `Repository::ages`.
+#[must_use]
+pub fn days_ago(today: &str, date: &str) -> Option<i32> {
+    let Ok(count) = today.parse().and_then(|today| days(today, date)) else {
+        return None;
+    };
+    Some(count)
+}
+
 fn days(today: Date, date: &str) -> Result<i32, jiff::Error> {
     Ok(today.since(date.parse::<Date>()?)?.get_days())
 }
