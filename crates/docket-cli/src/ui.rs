@@ -40,6 +40,11 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["board"] => Action::Board,
         ["list"] => Action::List,
         ["focus"] => Action::Focus,
+        ["split", "reset"] => Action::Split(None),
+        ["split", percent] => match percent.parse() {
+            Ok(p @ 1..=99) => Action::Split(Some(p)),
+            _ => return Err(usage("expected split 1-99 or split reset")),
+        },
         ["tickets"] => Action::Tickets,
         ["decisions"] => Action::Decisions,
         ["graph"] => Action::Graph(None),

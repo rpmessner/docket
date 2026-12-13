@@ -209,6 +209,9 @@ impl Shell {
     pub(super) fn layout(&mut self, event: Event) {
         if let Ok(next) = step(self.desk.layout, event) {
             self.desk.layout = next.to;
+            if !next.to.split() {
+                self.cancel_divider();
+            }
         }
     }
     pub(super) fn resize_desk(&mut self) {
@@ -237,7 +240,7 @@ impl Shell {
     pub(super) fn ticket_width(&self) -> u32 {
         let width = u32::from(self.size.width);
         if self.desk.layout.split() {
-            width.saturating_mul(65) / 100
+            self.divider.width(width)
         } else {
             width
         }

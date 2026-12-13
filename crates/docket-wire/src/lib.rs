@@ -14,6 +14,7 @@ pub enum Action {
     Board,
     List,
     Focus,
+    Split(Option<u8>),
     Tickets,
     Decisions,
     Graph(Option<String>),
@@ -83,6 +84,8 @@ pub struct WindowState {
     pub screen: String,
     #[serde(default)]
     pub layout: String,
+    #[serde(default)]
+    pub split_basis_points: u32,
     #[serde(default)]
     pub tickets: String,
     #[serde(default)]

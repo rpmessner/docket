@@ -213,6 +213,7 @@ impl Render for Shell {
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
         self.prepare_editors(t, cx);
         self.prepare_search(t, window, cx);
+        self.prepare_divider(window, cx);
         self.refresh_pulls(cx);
         let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
         let mut body = self.panes(t, window, cx);
@@ -257,14 +258,23 @@ impl Render for Shell {
                 this.read(cx).slow("frame", start);
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
-                        this.update(cx, |shell, cx| shell.scroll_tick(e, cx));
+                        if this.read(cx).divider.dragging() {
+                            cx.stop_propagation();
+                        } else {
+                            this.update(cx, |shell, cx| shell.scroll_tick(e, cx));
+                        }
                     }
                 });
             },
         )
         .absolute();
         stack()
+            .when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus)
+            .capture_key_down(cx.listener(Self::divider_key))
             .capture_any_mouse_up(cx.listener(|s, _, _, cx| {
+                if s.divider.dragging() {
+                    return;
+                }
                 s.flush_wheel();
                 s.handled_release = false;
                 let this = cx.entity();
