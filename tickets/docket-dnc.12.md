@@ -2,7 +2,7 @@
 id: docket-dnc.12
 title: "Merge approval rule in the hook"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.11"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "The rule is live in the global hook and the pi guard with test cases; every merge on 2026-12-13 went through it. The owner confirmed go-live in question docket-q-b6af93c6c1778afe."
 ---
 
 ## What to build
