@@ -2,7 +2,7 @@
 id: docket-dnc.37.13
 title: "Decisions gets a Go tab: tickets waiting for the owner's Go, with a count on each repo"
 type: feature
-status: open
+status: closed
 priority: 1
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Go tab in Decisions with per-row Mark go and Not now, Mark all go, counts on every repo button and the command-line list; gate passes."
 ---
 
 ## Why
