@@ -109,7 +109,13 @@ impl Repository {
         mut sources: Option<&mut BTreeMap<PathBuf, String>>,
     ) -> Result<Self, RepositoryError> {
         let directory = root.join("tickets");
-        let metadata = fs::symlink_metadata(&directory).map_err(|error| io(&directory, error))?;
+        let metadata = fs::symlink_metadata(&directory).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                invalid(&directory, "missing tickets/; run docket init --prefix app for a new repo, or mkdir tickets if docket.toml exists")
+            } else {
+                io(&directory, error)
+            }
+        })?;
         if !metadata.is_dir() {
             return Err(invalid(
                 &directory,

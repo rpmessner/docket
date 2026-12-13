@@ -23,6 +23,7 @@ mod tests {
         assert_eq!(root, help(&["--help"]));
         assert!(root.lines().all(|line| line.len() <= 80));
         for path in [
+            "init",
             "show",
             "ls",
             "ready",
@@ -78,6 +79,21 @@ mod tests {
                     >= 2,
                 "{page}"
             );
+        }
+    }
+    #[test]
+    fn first_steps_are_safe_to_follow() {
+        let guide = help(&["--skill"]);
+        for page in [help(&["help"]), help(&["new", "--help"]), guide.clone()] {
+            assert!(page.contains("docket init --prefix app"));
+        }
+        for (page, marker) in [
+            (guide, "`docket ui events "),
+            (help(&["ui", "events", "--help"]), "  docket ui events "),
+        ] {
+            let (before, example) = page.split_once(marker).expect("events example");
+            assert!(before.contains("docket ui state") && before.contains("user's"));
+            assert!(example.starts_with("--since"));
         }
     }
     #[test]
