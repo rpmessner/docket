@@ -133,7 +133,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ready",
         "Find unblocked work in priority order.",
         "[options]",
-        "Only open non-epics with no unfinished blockers or closed parent qualify.\nFilters match exactly and default to all eligible tickets.",
+        "Epics group work and never appear here. Pick a child ticket instead.\nOnly open tickets without unfinished blockers or a closed parent qualify.\nFilters match exactly and default to all eligible tickets.",
         FILTERS,
         ["ready", "ready --type bug"],
         LIST
@@ -182,18 +182,32 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "check",
         "Validate tickets and document paths.",
-        "",
-        "Run after editing tickets or adding documents.",
-        &[],
-        ["check", "check --json"],
+        "[--all]",
+        "Checks all working-tree tickets, their links and cycles. By default only\nnewly staged .md and .html paths are checked against the document layout.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
+        &[(
+            "--all",
+            "",
+            "Check tracked and non-ignored untracked paths on disk."
+        )],
+        ["check", "check --all"],
         "Terminal: confirmation or diagnostics on stderr. Pipe: JSON report."
+    ),
+    command!(
+        Write,
+        "init",
+        "Create tickets/ and docket.toml.",
+        "[--prefix P]",
+        "Run once in a new Git checkout. Refuses if either path exists.\nStart the prefix with a lowercase ASCII letter, then use lowercase\nletters, digits or underscores. Next run docket new 'First task'.",
+        &[("--prefix", "P", "Ticket ID prefix. Default: app.")],
+        ["init", "init --prefix demo"],
+        "Created paths and prefix as text, or JSON when piped."
     ),
     command!(
         Write,
         "new",
         "Create a ticket.",
         "<title> [options]",
-        "Quote a multiword title or supply --title instead. Defaults: open task,\npriority 2, other fields empty. A parent gives the child a nested ID.",
+        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: open task,\npriority 2, other fields empty. A parent gives the child a nested ID.",
         FIELDS,
         [
             "new 'Fix search' --type bug",
@@ -309,7 +323,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "doc path",
         "Print a build or note path.",
         "<kind> <id> [--next]\n       docket doc path note <kind> <slug>",
-        "Build: brief, message, report, review, loop, pr, plan or evidence and a\nticket ID. Note: research, diagnostic, audit, update, message, check,\ndecision or retro and a lowercase kebab-case slug (up to 40 characters).\nUses the main checkout and today's local date for notes.",
+        "Build: brief, message, report, review, loop, pr, plan or evidence and a\nticket ID. Note: research, diagnostic, audit, update, message, check,\ndecision or retro and a lowercase kebab-case slug (up to 40 characters).\nUses the main checkout and today's local date for notes.\nYou create the folder and file. Run --next again after writing the first\nreport, not just the brief. Successive paths end in:\nbuilds/app-1/report.md  then  builds/app-1/report-r2.md",
         NEXT,
         [
             "doc path report app-1 --next",
@@ -486,8 +500,8 @@ pub(crate) static COMMANDS: &[Command] = &[
             )
         ],
         [
-            "ui events --since 1800000000000",
-            "ui events --summary --follow"
+            "ui events --since $(( $(date +%s) * 1000 - 60000 ))",
+            "ui events --since $(date +%s)000 --summary --follow"
         ],
         "JSON lines, oldest first. --summary prints one line per action,\nwithout resize noise, duplicate clicks or intermediate gesture steps."
     ),

@@ -5,6 +5,9 @@ Run inside the repository. Read its AGENTS.md before writing. Tickets live in
 Use `docket help` to list commands and `docket question new --help` for exact
 arguments. Replace the sample IDs below with IDs from command output.
 
+In a new Git repo, run `docket init --prefix app` to create `tickets/` and
+`docket.toml`, then `docket new 'First task'`. Init refuses existing paths.
+
 ## Pick and finish work
 
     docket ready
@@ -13,6 +16,9 @@ arguments. Replace the sample IDs below with IDs from command output.
     docket note app-1 'Reproduced with an empty index'
     docket close app-1 --reason 'Fixed empty search; regression test passes'
     docket check
+
+Use `docket check --all` before staging documents. Plain `check` validates
+all tickets but only newly staged document paths.
 
 Pick an open non-epic from ready (priority 0 first). If none qualify, inspect
 `docket ls --status in_progress` and `docket tree`. Verify the work before
@@ -38,12 +44,14 @@ inspect status:
 
 ## Watch and drive the window
 
-The open window may be the user's. `docket ui send answer` records a real
-answer. Agents must not answer, reopen or resend on the user's behalf.
+Run `docket ui state` first, on its own. The current repo does not select a
+window. Check the PID and repo: an open window may be the user's. Get permission
+before capturing or driving someone else's window. `docket ui send answer`
+records a real answer. Agents must not answer, reopen or resend on the user's behalf.
 
-Run `docket ui state` for JSON and `docket ui shot board.png` for a new PNG.
-`docket ui events --summary --follow` prints actions as they happen. Omit
---summary for raw JSON lines. Use --since with Unix milliseconds.
+`docket ui shot board.png` saves a new PNG. For actions from now on, run
+`docket ui events --since $(date +%s)000 --summary --follow` (Unix milliseconds).
+Omit --summary for raw JSON lines.
 Use `docket ui send graph`, `docket ui send select app-1.2`, then
 `docket ui send board`. See `docket help ui send` for all actions. With
 multiple windows set DOCKET_WINDOW_PID first. Events include all window PIDs.

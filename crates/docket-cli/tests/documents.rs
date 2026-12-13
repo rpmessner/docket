@@ -62,6 +62,121 @@ mod tests {
         }
     }
     #[test]
+    fn init_creates_a_usable_checkout_without_overwriting_either_path() {
+        for args in [&["init"][..], &["init", "--prefix", "ex_2"]] {
+            let dir = tempfile::tempdir().expect("checkout");
+            let root = dir.path();
+            git(root, &["init", "-q"]);
+            let tickets = root.join("tickets");
+            let config = root.join("docket.toml");
+            for invalid in ["Bad", "a-b", ""] {
+                assert_eq!(
+                    docket(root, &["init", "--prefix", invalid]).status.code(),
+                    Some(2)
+                );
+                assert!(!tickets.exists() && !config.exists());
+            }
+            let out = docket(root, args);
+            assert!(out.status.success(), "{out:?}");
+            let prefix = args.get(2).copied().unwrap_or("app");
+            let text = String::from_utf8(out.stdout).expect("output");
+            for part in ["tickets/", "docket.toml", prefix] {
+                assert!(text.contains(part), "{text}");
+            }
+            assert!(docket(root, &["new", "First"]).status.success());
+            let original = fs::read(&config).expect("config");
+            fs::rename(&tickets, root.join("saved")).expect("move tickets");
+            assert_eq!(
+                docket(root, &["init", "--prefix", "other"]).status.code(),
+                Some(2)
+            );
+            assert!(!tickets.exists());
+            assert_eq!(fs::read(&config).expect("preserved"), original);
+            fs::rename(&config, root.join("saved.toml")).expect("move config");
+            fs::rename(root.join("saved"), &tickets).expect("restore tickets");
+            assert_eq!(docket(root, args).status.code(), Some(2));
+            assert!(!config.exists());
+            assert_eq!(fs::read_dir(tickets).expect("tickets").count(), 1);
+        }
+    }
+    #[test]
+    fn setup_errors_show_the_missing_step() {
+        let dir = tempfile::tempdir().expect("checkout");
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        let error = |args: &[&str], example: &str| {
+            let out = docket(root, args);
+            assert_eq!(out.status.code(), Some(2));
+            let text = String::from_utf8(out.stderr).expect("error");
+            assert!(text.contains(example), "{text}");
+        };
+        error(&["ready"], "docket init");
+        fs::create_dir(root.join("tickets")).expect("tickets");
+        let example = "prefix = \"app\"";
+        error(&["new", "First"], example);
+        error(&["question", "ls"], example);
+        error(&["doc", "path", "brief", "app-1"], example);
+        put(
+            root.join("foreman.toml"),
+            "[[repos]]\nkey='one'\nprefix='app'\n[[repos]]\nkey='two'\nprefix='app'\n",
+        )
+        .expect("ambiguous registry");
+        error(&["doc", "path", "brief", "app-1"], example);
+        put(root.join("docket.toml"), "prefix='other'").expect("different prefix");
+        error(&["doc", "path", "brief", "app-1"], example);
+        put(root.join("docket.toml"), "").expect("empty config");
+        error(&["new", "First"], example);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn all_reports_non_utf8_paths_instead_of_treating_them_as_deleted() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let repo = fixture();
+        let root = repo.path();
+        put(root.join(OsStr::from_bytes(b"bad\xff.md")), "").expect("document");
+        let report = result(&docket(root, &["check", "--all"]), 2);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.file.contains("invalid UTF-8"))
+        );
+    }
+    #[test]
+    fn all_checks_current_paths_even_before_staging() {
+        let repo = fixture();
+        let root = repo.path();
+        stage(root, &["builds/ex-a/report.md", "gone.md", "tracked.html"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "base",
+            ],
+        );
+        fs::remove_file(root.join("gone.md")).expect("unstaged deletion");
+        put(root.join(".gitignore"), "ignored.md\n").expect("ignore");
+        fs::create_dir(root.join("builds/ex-999")).expect("other build");
+        for path in [
+            "ignored.md",
+            "builds/ex-a/report-r1.md",
+            "builds/ex-999/report-r2.md",
+        ] {
+            put(root.join(path), "").expect("untracked");
+        }
+        result(&docket(root, &["check"]), 0);
+        let errors = result(&docket(root, &["check", "--all"]), 2).errors;
+        assert_eq!(errors.len(), 2);
+        for path in ["tracked.html", "builds/ex-a/report-r1.md"] {
+            assert!(errors.iter().any(|issue| issue.file == path && issue.reason == "not a document layout path"));
+        }
+    }
+    #[test]
     fn checks_only_added_documents() {
         let repo = fixture();
         let root = repo.path();
