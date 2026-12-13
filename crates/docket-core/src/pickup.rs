@@ -1,0 +1,55 @@
+//! Pickup is a projection, never a second ticket status.
+use crate::question::{Question, State};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hold {
+    pub reason: String,
+    pub waits_on: String,
+    pub by: String,
+    pub at: String,
+    pub approved_at: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pickup {
+    Building,
+    Held,
+    WaitingOnYou,
+    Unclaimed,
+}
+
+impl Pickup {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Building => "building",
+            Self::Held => "held",
+            Self::WaitingOnYou => "waiting on you",
+            Self::Unclaimed => "unclaimed",
+        }
+    }
+}
+
+#[must_use]
+pub fn classify(building: bool, hold: Option<&str>, question: bool, pull: bool) -> Pickup {
+    use Pickup::{Building, Held, Unclaimed, WaitingOnYou};
+    let rules = [
+        (building, Building),
+        (hold.is_some_and(|target| target != "owner"), Held),
+        (hold == Some("owner") || question || pull, WaitingOnYou),
+    ];
+    rules
+        .into_iter()
+        .find_map(|(matches, state)| matches.then_some(state))
+        .unwrap_or(Unclaimed)
+}
+
+#[must_use]
+pub fn open_question<'a>(questions: &'a [Question], id: &str) -> Option<&'a Question> {
+    questions
+        .iter()
+        .find(|q| q.header.status == State::Open && q.header.ticket.as_deref() == Some(id))
+}

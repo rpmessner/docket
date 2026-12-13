@@ -126,13 +126,21 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             status,
             ticket_type,
             match args.cmd.path {
+                "ready"
+                    if args.options.contains_key("--unclaimed")
+                        && !args.options.contains_key("--go") =>
+                {
+                    return Err(usage("--unclaimed requires --go").into());
+                }
                 "ready" if args.options.contains_key("--unmarked") => {
                     if args.options.contains_key("--go") {
                         return Err(usage("Choose either --go or --unmarked").into());
                     }
                     output::List::Unmarked
                 }
-                "ready" if args.options.contains_key("--go") => output::List::Go,
+                "ready" if args.options.contains_key("--go") => output::List::Go {
+                    unclaimed: args.options.contains_key("--unclaimed"),
+                },
                 "ready" => output::List::Ready,
                 _ => output::List::All,
             },
