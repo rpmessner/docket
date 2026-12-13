@@ -55,6 +55,77 @@ mod tests {
     }
 
     #[test]
+    fn triage_undo_preserves_noncanonical_bytes_and_refuses_later_edits() {
+        use docket_core::{Repository, Role, Triage};
+        let repo = Repo::new();
+        let root = repo.0.path();
+        let path = root.join("tickets/test-1.md");
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("open")
+            .write_all(b"\n\n")
+            .expect("seed");
+        let before = repo.file("test-1");
+        let (_, receipt) =
+            Repository::triage(root, "test-1", Triage::Defer, Role::Owner).expect("triage");
+        receipt.undo(root, Role::Owner).expect("restore");
+        assert_eq!(repo.file("test-1"), before);
+        let (_, receipt) =
+            Repository::triage(root, "test-1", Triage::StillWanted, Role::Owner).expect("triage");
+        repo.ok(&["note", "test-1", "later"]);
+        assert!(receipt.undo(root, Role::Owner).is_err());
+        assert!(repo.file("test-1").contains("later"));
+    }
+
+    #[test]
+    fn triage_list_keeps_deferred_last_even_after_an_owner_note() {
+        #[derive(serde::Deserialize)]
+        struct Entry {
+            id: String,
+        }
+        let repo = Repo::new();
+        fs::File::create_new(repo.0.path().join("tickets/test-2.md"))
+            .expect("second ticket")
+            .write_all(ORIGINAL.replace("test-1", "test-2").as_bytes())
+            .expect("seed");
+        repo.ok(&["triage", "test-1", "still-wanted", "--owner"]);
+        let first = || {
+            let json = repo.ok(&["triage", "--list"]);
+            let rows: Vec<Entry> = serde_json::from_str(&json).expect("array");
+            rows.into_iter().next().expect("first entry").id
+        };
+        assert_eq!(first(), "test-1");
+        repo.ok(&["triage", "test-1", "defer", "--owner"]);
+        assert_eq!(first(), "test-2");
+    }
+
+    #[test]
+    fn triage_is_owner_only_and_updates_the_idle_list() {
+        let repo = Repo::new();
+        for action in ["still-wanted", "defer", "close-stale"] {
+            let denied = repo.run(env!("CARGO_BIN_EXE_docket"), &["triage", "test-1", action]);
+            assert!(!denied.status.success());
+            assert!(
+                String::from_utf8(denied.stderr)
+                    .expect("message")
+                    .contains("owner")
+            );
+        }
+        assert_eq!(repo.file("test-1"), ORIGINAL);
+        let act = |name| repo.ok(&["triage", "test-1", name, "--owner"]);
+        assert!(act("still-wanted").contains("owner: still wanted"));
+        assert!(
+            repo.ok(&["triage", "--list"])
+                .contains(r#""effective_idle_days":0"#)
+        );
+        assert!(act("defer").contains(r#""status":"deferred""#));
+        assert!(repo.file("test-1").contains("owner: deferred"));
+        assert!(act("close-stale").contains(r#""close_reason":"stale""#));
+        assert_eq!(repo.ok(&["triage", "--list"]).trim(), "[]");
+    }
+
+    #[test]
     fn go_requires_owner_and_close_revokes_it() {
         let repo = Repo::new();
         for action in [vec!["go", "test-1"], vec!["go", "test-1", "--clear"]] {

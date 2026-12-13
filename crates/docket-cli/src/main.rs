@@ -81,6 +81,9 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
         }
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
         Job::Window => ui::run(&args)?,
+        Job::Write if args.cmd.path == "triage" => {
+            ages::triage(&Repository::discover(&env::current_dir()?)?, &args)?;
+        }
         Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
         Job::Write => write::run(&Repository::discover(&env::current_dir()?)?, args)?,
         Job::Read if args.cmd.path == "check" => {

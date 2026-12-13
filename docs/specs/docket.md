@@ -30,8 +30,8 @@ waiting agent carries on.
 - General ticket format migration. Decision 33 retires the legacy `go` field.
 - A factory runtime or an Open Factory Spec interpreter.
 - Launching, steering or closing build sessions. Herdr and the `dispatch` skill do that.
-- Editing tickets in the window (create, close, re-parent, change dependencies). Version 1 writes only
-  answers to questions.
+- General ticket editing in the window (create, re-parent, change dependencies). Decision 34
+  permits only the three Timeline edits and their guarded Undo.
 - Viewing state charts in the window, one coordinator per initiative, sync with Linear, GitHub Issues or
   beads, accounts, multi-user use.
 - Cutting over repos other than dotfiles, skills and docket. The rest stay on foreman's ticket verbs until
@@ -288,6 +288,14 @@ Screen states and their words:
     The owner can clean those with `check --clean-go --owner`. Legacy fields remain readable;
     `go --migrate --owner` copies them and lists files for PR cleanup. `migrated/<ticket-id>`
     remembers the consumed timestamp so a clear survives reading an old branch.
+
+34. (owner, question docket-q-a5a6dd151d31c9d0) On the Timeline, the owner may make three
+    ticket edits: Still wanted adds a dated owner note, Defer sets deferred status and adds a
+    dated owner note, and Close as stale closes with reason `stale` after confirmation. Open
+    children or a live build prevent closure. These decisions belong in the ticket history,
+    not live steering. Like answers, they stay uncommitted until the coordinator includes
+    them in a pull request. While the window is open, Undo can restore the previous ticket
+    bytes only if the saved content still matches. Undo does not grant Go.
 
 ## Acceptance checks
 
