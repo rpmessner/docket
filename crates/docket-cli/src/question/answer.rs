@@ -1,0 +1,26 @@
+use super::{Action, CliError, Questions, change, usage};
+
+pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<(), CliError> {
+    let Some((id, args)) = args.split_first() else {
+        return Err(usage("expected answer <id> --ryan <response>").into());
+    };
+    let (ryan, args) = match args {
+        [flag, rest @ ..] if flag == "--ryan" => (true, rest),
+        _ => (false, args),
+    };
+    let action = match args {
+        [flag] if flag == "--accept" => Action::Accept,
+        [flag] if flag == "--not-now" => Action::SetAside,
+        [flag] if flag == "--needs-evidence" => Action::RequestEvidence,
+        [text] if !text.starts_with("--") => Action::Write(text.clone()),
+        [flag, text] if flag == "--text" => Action::Write(text.clone()),
+        [flag, items @ ..] if flag == "--pick" => Action::Pick(items.to_vec()),
+        _ => {
+            return Err(usage(
+                "expected text, --accept, --pick <options...>, --not-now or --needs-evidence",
+            )
+            .into());
+        }
+    };
+    change(store, id, action, ryan, json)
+}

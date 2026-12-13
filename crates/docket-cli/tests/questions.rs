@@ -1,0 +1,267 @@
+#[cfg(test)]
+mod tests {
+    use docket_core::question::{Action, Question, State};
+    use std::{
+        fs,
+        io::Write,
+        path::{Path, PathBuf},
+        process::{Command, Output, Stdio},
+        time::Duration,
+    };
+    use tempfile::TempDir;
+
+    struct Repo {
+        dir: TempDir,
+        cwd: PathBuf,
+    }
+    fn seed(path: &Path, text: &str) {
+        fs::File::create_new(path)
+            .expect("file")
+            .write_all(text.as_bytes())
+            .expect("seed");
+    }
+    impl Repo {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("scratch");
+            let cwd = dir.path().to_owned();
+            let repo = Self { dir, cwd };
+            repo.git(&["init", "-q"]);
+            fs::create_dir(repo.cwd.join("tickets")).expect("tickets");
+            seed(
+                &repo.cwd.join("tickets/test-1.md"),
+                include_str!("../../docket-core/tests/fixtures/canonical.ticket"),
+            );
+            seed(&repo.cwd.join("docket.toml"), "prefix = 'test'\n");
+            repo
+        }
+        fn git(&self, args: &[&str]) {
+            assert!(
+                Command::new("git")
+                    .current_dir(&self.cwd)
+                    .args(args)
+                    .status()
+                    .expect("git")
+                    .success()
+            );
+        }
+        fn cmd(&self, args: &[&str]) -> Command {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
+            cmd.current_dir(&self.cwd)
+                .env_remove("HC_TERMINAL_ID")
+                .arg("question")
+                .args(args);
+            cmd
+        }
+        fn ok(&self, args: &[&str]) -> Question {
+            success(&self.cmd(args).output().expect("CLI"))
+        }
+        fn refused(&self, args: &[&str]) {
+            let out = self.cmd(args).output().expect("CLI");
+            assert_eq!(out.status.code(), Some(2), "{out:?}");
+        }
+        fn ask(&self) -> String {
+            let output = self
+                .cmd(&[
+                    "new",
+                    "--ticket",
+                    "test-1",
+                    "--title",
+                    "Merge?",
+                    "--kind",
+                    "confirm",
+                    "--ask",
+                    "ship?\n\n## Evidence\n- old",
+                ])
+                .output()
+                .expect("new");
+            let warnings = std::str::from_utf8(&output.stderr).expect("warnings");
+            let q = success(&output);
+            assert!(warnings.contains("evidence") && warnings.contains("recommendation"));
+            q.header.id
+        }
+    }
+    fn success(output: &Output) -> Question {
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).expect("JSON")
+    }
+    #[test]
+    fn worktree_uses_main_and_warns_on_missing_context() {
+        let mut repo = Repo::new();
+        repo.git(&["add", "."]);
+        repo.git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "seed",
+        ]);
+        repo.git(&["worktree", "add", "-q", "--detach", "build"]);
+        repo.cwd.push("build");
+        let id = repo.ask();
+        assert!(id.starts_with("test-q-"));
+        assert!(repo.dir.path().join(format!("questions/{id}.md")).is_file());
+        assert!(!repo.cwd.join("questions").exists());
+        let q = repo.ok(&["show", &id]);
+        assert_eq!(q.ask, "ship?\n\n## Evidence\n- old");
+        let list: Vec<Question> =
+            serde_json::from_slice(&repo.cmd(&["ls"]).output().expect("ls").stdout).expect("list");
+        assert_eq!(list, [q]);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn sends_only_after_publication_and_notifies_on_reopen() {
+        use std::os::unix::fs::PermissionsExt;
+        let repo = Repo::new();
+        let hc = repo.cwd.join("hc");
+        seed(
+            &hc,
+            r#"#!/bin/sh
+case "$1" in
+  get) echo '{"address":"t99","name":"builder","status":{"state":"working"},"state":"live"}' ;;
+  send) cp questions/*.md delivered; echo "$*" > message; exit 1 ;;
+esac
+"#,
+        );
+        fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).expect("mode");
+        let path = std::env::join_paths(std::iter::once(repo.cwd.clone()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").expect("path")),
+        ))
+        .expect("paths");
+        let run = |args: &[&str]| {
+            repo.cmd(args)
+                .env("PATH", &path)
+                .env("HC_TERMINAL_ID", "t99")
+                .output()
+                .expect("CLI")
+        };
+        let q = success(&run(&[
+            "new", "--ticket", "test-1", "--kind", "text", "--title", "Test", "--ask", "what?",
+        ]));
+        let id = q.header.id;
+        assert_eq!(
+            q.header.asked_by.expect("asker").name.as_deref(),
+            Some("builder")
+        );
+        for args in [
+            vec!["answer", &id, "--ryan", "yes"],
+            vec!["reopen", &id, "--ryan"],
+        ] {
+            let out = run(&args);
+            assert!(
+                std::str::from_utf8(&out.stderr)
+                    .expect("warning")
+                    .contains("not delivered")
+            );
+            let changed = success(&out);
+            assert_eq!(repo.ok(&["show", &id]), changed);
+            assert_eq!(
+                fs::read(repo.cwd.join("delivered")).expect("snapshot"),
+                fs::read(repo.cwd.join(format!("questions/{id}.md"))).expect("record")
+            );
+            let message = fs::read_to_string(repo.cwd.join("message")).expect("message");
+            assert!(
+                message.contains("t99")
+                    && message.contains(&id)
+                    && message.contains(if changed.header.status == State::Answered {
+                        "yes"
+                    } else {
+                        "reopened"
+                    })
+            );
+        }
+    }
+    #[test]
+    fn only_ryan_answers() {
+        let repo = Repo::new();
+        let id = repo.ask();
+        repo.refused(&["answer", &id, "--accept"]);
+        assert_eq!(repo.ok(&["show", &id]).header.status, State::Open);
+        assert_eq!(
+            repo.ok(&["answer", &id, "--ryan", "--accept"])
+                .header
+                .status,
+            State::Answered
+        );
+    }
+    #[test]
+    fn withdrawn_is_final_and_wait_returns() {
+        let repo = Repo::new();
+        let id = repo.ask();
+        repo.ok(&["withdraw", &id]);
+        repo.refused(&["answer", &id, "--ryan", "--accept"]);
+        assert_eq!(
+            repo.ok(&["wait", &id, "--timeout", "0"]).header.status,
+            State::Withdrawn
+        );
+    }
+    #[test]
+    fn reopening_preserves_every_answer() {
+        let repo = Repo::new();
+        let id = repo.ask();
+        let text = "one\n\n## History\n- two";
+        repo.ok(&["answer", &id, "--ryan", text]);
+        repo.refused(&["answer", &id, "--ryan", "replacement"]);
+        repo.refused(&["reopen", &id]);
+        let opened = repo.ok(&["reopen", &id, "--ryan"]);
+        assert_eq!(opened.header.status, State::Open);
+        assert_eq!(opened.header.answer, None);
+        repo.ok(&["answer", &id, "--ryan", "another"]);
+        let q = repo.ok(&["show", &id]);
+        assert_eq!(
+            q.history.into_iter().map(|e| e.action).collect::<Vec<_>>(),
+            [
+                Action::Write(text.into()),
+                Action::Reopen,
+                Action::Write("another".into())
+            ]
+        );
+    }
+    #[test]
+    fn acceptance_is_explicit_and_bound_to_pr_until_reopened() {
+        let repo = Repo::new();
+        let id = repo.ask();
+        let pr = "https://github.com/example/repo/pull/1";
+        repo.ok(&["answer", &id, "--ryan", "--needs-evidence"]);
+        assert_eq!(
+            repo.ok(&["wait", &id, "--timeout", "0"]).header.status,
+            State::NeedsEvidence
+        );
+        assert_eq!(repo.ok(&["evidence", &id, pr]).header.status, State::Open);
+        assert!(!repo.ok(&["answer", &id, "--ryan", "accept"]).approves(pr));
+        repo.ok(&["reopen", &id, "--ryan"]);
+        repo.ok(&["answer", &id, "--ryan", "--accept"]);
+        let q = repo.ok(&["show", &id]);
+        assert!(q.approves(pr));
+        assert!(!q.approves("https://github.com/example/repo/pull/2"));
+        assert!(!repo.ok(&["reopen", &id, "--ryan"]).approves(pr));
+    }
+    #[test]
+    fn waits_through_open_and_set_aside_then_prints_other_process_answer() {
+        let repo = Repo::new();
+        let id = repo.ask();
+        for state in [State::Open, State::SetAside] {
+            if state == State::SetAside {
+                repo.ok(&["answer", &id, "--ryan", "--not-now"]);
+            }
+            assert_eq!(
+                repo.cmd(&["wait", &id, "--timeout", "0"])
+                    .status()
+                    .expect("timeout")
+                    .code(),
+                Some(124)
+            );
+        }
+        let mut waiter = repo
+            .cmd(&["wait", &id, "--timeout", "5"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("wait");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(waiter.try_wait().expect("status").is_none());
+        repo.ok(&["answer", &id, "--ryan", "ship it"]);
+        let q = success(&waiter.wait_with_output().expect("return"));
+        assert_eq!(q.header.answer, Some(Action::Write("ship it".into())));
+    }
+}
