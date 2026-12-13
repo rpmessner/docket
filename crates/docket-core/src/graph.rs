@@ -1,9 +1,8 @@
 //! Repository graph shared by the command line and the window.
 mod dashboard;
 pub use dashboard::{Card, Dashboard, Progress, dashboard};
-mod herdr;
 mod layout;
-pub use herdr::live_tickets;
+pub use crate::herdr::live_tickets;
 
 use crate::{Repository, Status, Ticket, TicketType};
 use serde::Serialize;

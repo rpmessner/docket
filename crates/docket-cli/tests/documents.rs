@@ -169,6 +169,55 @@ mod tests {
         let repo = docket_core::Repository::load(root).expect("load");
         assert_eq!(repo.prefix(), Some("ex"));
     }
+    #[cfg(unix)]
+    #[test]
+    fn repository_hook_rejects_a_broken_ticket_header() {
+        let repo = fixture();
+        let root = repo.path();
+        let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.foreman/hooks");
+        git(
+            root,
+            &["config", "core.hooksPath", hooks.to_str().expect("hooks")],
+        );
+        let bin = Path::new(env!("CARGO_BIN_EXE_docket"))
+            .parent()
+            .expect("bin");
+        let path = std::env::join_paths(std::iter::once(bin.to_owned()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
+        ))
+        .expect("PATH");
+        let commit = || {
+            Command::new("git")
+                .current_dir(root)
+                .env("PATH", &path)
+                .env("FOREMAN_CONFIG_DIR", root)
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.org",
+                    "commit",
+                    "--no-gpg-sign",
+                    "-qm",
+                    "ticket",
+                ])
+                .output()
+                .expect("commit")
+        };
+        let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        let file = root.join("tickets/test-1.md");
+        put(&file, ticket.replace("status: open", "status: broken")).expect("invalid status");
+        git(root, &["add", "tickets"]);
+        let rejected = commit();
+        assert!(!rejected.status.success(), "{rejected:?}");
+        let check = docket(root, &["check"]);
+        assert_eq!(check.status.code(), Some(2));
+        assert_eq!(rejected.stderr, check.stdout);
+        put(file, ticket).expect("repair");
+        git(root, &["add", "tickets"]);
+        let accepted = commit();
+        assert!(accepted.status.success(), "{accepted:?}");
+    }
     #[test]
     fn validates_tickets_and_warns_only_before_hook_cutover() {
         let repo = fixture();

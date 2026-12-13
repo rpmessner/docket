@@ -1,4 +1,4 @@
-//! Optional snapshot for callers of `graph::build`. No Herdr dependency on the read path for other verbs.
+//! Bounded JSON replies from the optional Herdr client.
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     collections::BTreeSet,
@@ -66,7 +66,10 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
         .ok_or_else(|| io::ErrorKind::TimedOut.into())
 }
 
-fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Result<T> {
+/// Run one `hc` command with a caller-supplied deadline.
+/// # Errors
+/// Returns an error on failed execution, timeout, oversized or invalid JSON.
+pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Result<T> {
     remaining(deadline)?;
     let mut child = Command::new("hc")
         .args(args)

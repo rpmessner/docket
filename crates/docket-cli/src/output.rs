@@ -36,7 +36,7 @@ pub(crate) fn check(report: &docket_core::check::Report, use_json: bool) -> io::
     }
     Ok(())
 }
-fn json(value: &impl Serialize) -> io::Result<()> {
+pub(crate) fn json(value: &impl Serialize) -> io::Result<()> {
     let mut out = io::stdout().lock();
     serde_json::to_writer(&mut out, value)?;
     writeln!(out)
