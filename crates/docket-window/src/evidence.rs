@@ -47,7 +47,7 @@ fn resolve(root: &Path, name: &str) -> Result<(Route, PathBuf), String> {
     } else {
         relative
     };
-    let meta = crate::drawer::open_beneath(&root, relative)
+    let meta = docket_platform::open_beneath(&root, relative)
         .and_then(|file| file.metadata())
         .map_err(unreadable)?;
     let kind = if meta.is_dir() {
@@ -93,7 +93,7 @@ pub(super) fn desktop_image(root: &Path, name: &str) -> Result<PathBuf, String> 
 pub(super) fn image(root: &Path, name: &str) -> Result<Arc<gpui::Image>, String> {
     let path = desktop_image(root, name)?;
     let mut bytes = Vec::new();
-    crate::drawer::open_beneath(root, Path::new(&relative(root, &path)?))
+    docket_platform::open_beneath(root, Path::new(&relative(root, &path)?))
         .and_then(|mut f| f.read_to_end(&mut bytes))
         .map_err(|e| e.to_string())?;
     let kind = format(&path).ok_or("Unsupported image.")?;
@@ -134,11 +134,7 @@ impl Evidence {
     }
     pub(super) fn launch(&mut self, cx: &mut gpui::App) {
         if let Some(path) = self.pending.take() {
-            if path.is_absolute() {
-                cx.open_with_system(&path);
-            } else if let Some(url) = path.to_str() {
-                cx.open_url(url);
-            }
+            docket_platform::open_external(cx, &path);
         }
     }
 }

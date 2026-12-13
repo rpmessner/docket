@@ -1,5 +1,5 @@
-use crate::watch::Watch;
 use docket_core::question::{Question, Questions};
+use docket_platform::Watch;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::{
@@ -98,7 +98,7 @@ impl Model {
         if let Some(parent) = config.parent() {
             model.observe(parent);
         }
-        if let Some(path) = crate::theme::path()
+        if let Some(path) = docket_platform::theme_source()
             && let Some(parent) = path.parent()
             && parent.is_dir()
         {
@@ -124,10 +124,7 @@ impl Model {
             Ok(data) => {
                 model.coordinator = data.coordinator;
                 for path in data.repos {
-                    let root = match (path.strip_prefix("~"), std::env::home_dir()) {
-                        (Ok(relative), Some(home)) => home.join(relative),
-                        _ => path,
-                    };
+                    let root = docket_platform::expand_home(path);
                     model.observe(&root.join("tickets"));
                     let main = if root.join(".git").is_file() {
                         docket_core::Repository::main_checkout(&root)

@@ -4,14 +4,19 @@ use async_io::Async;
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use std::{io, os::fd::OwnedFd, path::Path};
 
-pub(super) struct Watch(Async<OwnedFd>);
+#[derive(Debug)]
+pub struct Watch(Async<OwnedFd>);
 impl Watch {
-    pub(super) fn new() -> io::Result<Self> {
+    /// # Errors
+    /// Fails if the host cannot create a watch set.
+    pub fn new() -> io::Result<Self> {
         Ok(Self(Async::new(inotify::init(
             CreateFlags::NONBLOCK | CreateFlags::CLOEXEC,
         )?)?))
     }
-    pub(super) fn directory(&self, path: &Path) -> io::Result<()> {
+    /// # Errors
+    /// Fails if neither the directory nor an existing ancestor can be watched.
+    pub fn directory(&self, path: &Path) -> io::Result<()> {
         let mask = WatchFlags::ONLYDIR
             | WatchFlags::CLOSE_WRITE
             | WatchFlags::MODIFY
@@ -36,7 +41,9 @@ impl Watch {
             .map(|_| ())
             .map_err(Into::into)
     }
-    pub(super) async fn changed(&self) -> io::Result<()> {
+    /// # Errors
+    /// Fails when the watch cannot be read.
+    pub async fn changed(&self) -> io::Result<()> {
         self.0.read_with(Self::read).await
     }
 }

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/docket-core", "crates/docket-cli", "crates/docket-window", "crates/docket-fsm", "crates/docket-wire"]
+members = ["crates/docket-core", "crates/docket-cli", "crates/docket-window", "crates/docket-fsm", "crates/docket-wire", "crates/docket-platform"]
 resolver = "3"
 
 [workspace.package]

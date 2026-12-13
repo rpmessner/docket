@@ -1,5 +1,3 @@
-use std::{env, path::PathBuf};
-
 #[derive(Clone, Copy)]
 pub(super) struct Theme {
     pub background: u32,
@@ -24,13 +22,6 @@ impl Default for Theme {
             colors: [0x00f9_e2af, 0x00a6_e3a1, 0x00f3_8ba8],
         }
     }
-}
-pub(super) fn path() -> Option<PathBuf> {
-    env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| env::home_dir().map(|h| h.join(".local/state")))
-        .map(|p| p.join("omarchy/current/theme/colors.toml"))
 }
 impl Theme {
     pub(super) fn parse(text: &str) -> Self {

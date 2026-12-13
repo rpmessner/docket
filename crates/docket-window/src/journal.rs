@@ -1,3 +1,4 @@
+use docket_platform::{journal_id, journal_options as options};
 use docket_wire::Cursor;
 use docket_wire::{Detail, Record};
 #[derive(serde::Deserialize)]
@@ -5,10 +6,8 @@ struct Stamp {
     time: u64,
 }
 use std::{
-    env,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::PathBuf,
     time::SystemTime,
 };
@@ -23,21 +22,9 @@ fn line(record: &Record) -> io::Result<String> {
     text.push('\n');
     Ok(text)
 }
-fn options() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    options
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
-    options
-}
 impl Journal {
     pub(super) fn open() -> io::Result<Self> {
-        let root = env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| env::home_dir().map(|p| p.join(".local/state")))
-            .ok_or_else(|| io::Error::other("no state directory"))?
-            .join("docket");
+        let root = docket_platform::journal_dir()?;
         fs::create_dir_all(&root)?;
         Ok(Self(root))
     }
@@ -105,7 +92,7 @@ impl Journal {
                     Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                     Err(e) => return Err(e),
                 };
-                let inode = file.metadata()?.ino();
+                let inode = journal_id(&file.metadata()?);
                 if let Some(c) = cursor.filter(|c| c.inode == inode) {
                     bytes.clear();
                     file.seek(SeekFrom::Start(c.offset))?;
@@ -115,7 +102,7 @@ impl Journal {
                         .0
                         .join(CURRENT)
                         .metadata()
-                        .is_ok_and(|m| Some(m.ino()) == cursor.map(|c| c.inode))
+                        .is_ok_and(|m| Some(journal_id(&m)) == cursor.map(|c| c.inode))
                 {
                     continue;
                 }

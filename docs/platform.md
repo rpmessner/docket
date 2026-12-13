@@ -1,6 +1,6 @@
 # Docket's platform boundary
 
-`docket-platform` serves four callers: core finds the legacy registry, the CLI finds a window, wire frames its messages and the window serves them. Putting this in the window would make headless builds depend on it. Only the window enables the platform crate's `window` feature (GPUI, async I/O and rustix). Policy such as which evidence is safe to launch, which directories to watch, journal rotation and snapshot restoration stays with the caller. Future desktop notifications (docket-dnc.30.6) belong beside capture and open; the window decides when to notify.
+`docket-platform` serves four callers: core finds the legacy registry, the CLI finds a window, wire frames its messages and the window serves them. Putting this in the window would make headless builds depend on it. Core needs only the dependency-free path functions. CLI and wire enable `client` for Unix control connections, local date and private PNG files. Only the window enables `window` (GPUI, async I/O and rustix). Policy such as which evidence is safe to launch, which directories to watch, journal rotation and snapshot restoration stays with the caller. Future desktop notifications (docket-dnc.30.6) belong beside capture and open; the window decides when to notify.
 
 ## Inventory before the move
 
@@ -15,7 +15,8 @@ Locations are pinned to `0c97dcb` under `crates/docket-<crate>/src/` so they rem
 | Theme source | window/theme.rs:28, model.rs:101 Omarchy colors.toml under the same state base (Linux desktop convention) | Supply a watchable palette or use the existing dark fallback. |
 | Control endpoint | wire/lib.rs:173 absolute XDG_RUNTIME_DIR/docket; window/server.rs:14–45 Unix PID socket, stale cleanup, 0700 directory, 0600 socket and async accept; cli/ui.rs:11–46 discovery, PID selection and connect; wire/lib.rs:184–200 Unix stream with read/write deadlines | Pick a short private per-user runtime path shared by GUI and shell. Verify Unix socket permissions, timeouts and cleanup. |
 | Desktop open | window/evidence.rs:137–140 GPUI system path or URL dispatch (portable API) | Verify GPUI launches the default app and browser. |
-| Application and capture | window/Cargo.toml:22 Wayland feature, window/lib.rs:290 GPUI startup; window/shot.rs:27–55 GPUI offscreen renderer and PNG (Wayland lacks readback); cli/ui.rs:141 Unix exclusive 0600 output | Verify native GPUI features, headless renderer, fonts and Retina scale, retain private output. |
+| Clipboard | window/editor.rs:86,96 GPUI paste item and copy selected text (portable API) | Verify native pasteboard formats and Command versus Control keybindings. |
+| Application and capture | window/Cargo.toml:22 Wayland feature, window/lib.rs:290 GPUI startup; window/shot.rs:27–55 GPUI offscreen renderer and PNG (Wayland lacks readback); cli/ui.rs:141 Unix exclusive 0600 output | Verify native GPUI features, Metal headless renderer (GPUI Platform 0.3 `current_headless_renderer`), fonts and Retina scale, retain private output. |
 | Local note date | cli/doc.rs:9 Unix `date +%F` | Verify BSD date, timezone and PATH. |
 
 Only `x86_64-unknown-linux-gnu` was installed. No Apple target was compiled. Two source-level blockers for the window are confirmed: rustix `src/fs/mod.rs:35–36,49–50,115–116` gates inotify and openat2 on `linux_raw_dep`. XDG and Omarchy are runtime assumptions, not compiler errors. No claim about further compiler or linker failures.
@@ -24,6 +25,8 @@ Only `x86_64-unknown-linux-gnu` was installed. No Apple target was compiled. Two
 
 - window/pulls/gh.rs:64,88 owns `gh`; core/herdr.rs:74–79 owns `hc` (terminal address input in core/question/delivery.rs:63). Both need the tool on PATH and its normal session or credentials on either OS.
 - `hyprctl` is Linux/Hyprland-only. No Rust caller: AGENTS.md:58,65 owns the scratch-window procedure. Replace that procedure for macOS.
-- Portable Git subprocesses: core/repository.rs:86 (root), repository/write.rs:94 (index), config.rs:114 (discovery), check.rs:60,143 (staged paths and hook), ages.rs:102 (history). Keep Git available on PATH.
+- Portable Git subprocesses: core/repository.rs:86 (root), repository/write.rs:94 (Git directory), config.rs:114 (discovery), check.rs:60,143 (staged paths and hook), ages.rs:102 (history). Keep Git available on PATH.
 
-The workspace source test checks production Rust, not CLI help prose or test fixtures. Unix fixture setup includes window/{control.rs:571,drawer.rs:432,evidence.rs:345,389,pulls/tests.rs:5}, and cli/tests/{questions.rs:115,279,help.rs:108,graph.rs:33,97,documents.rs:133}. Headless GPUI tests use window/{input_tests.rs:52,editor.rs:295,control.rs:527}. Test runners and mock commands are not runtime backends.
+Jiff's system timezone (core/status.rs:42) and getrandom (core/repository/write.rs:50, question/store.rs:152) already have portable APIs. They need no docket-specific backend. GPUI owns the window lifecycle and input events.
+
+`cargo test -p docket-platform --test boundary` scans production Rust under sibling `src/` trees for named platform APIs. It is a lexical check, not name resolution. Test fixtures and CLI help references to XDG defaults aren't platform calls. Unix fixture setup includes window/{control.rs:571,drawer.rs:432,evidence.rs:345,389,pulls/tests.rs:5}, and cli/tests/{questions.rs:115,279,help.rs:108,graph.rs:33,97,documents.rs:133}. Headless GPUI tests use window/{input_tests.rs:52,editor.rs:295,control.rs:527}. Test runners and mock commands are not runtime backends.
