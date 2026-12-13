@@ -93,6 +93,43 @@ mod tests {
             serde_json::from_slice(&self.run(args)).unwrap()
         }
     }
+    impl Fixture {
+        fn fake_hc(&self, script: &str) {
+            use std::os::unix::fs::PermissionsExt;
+            let path = self.0.join("hc");
+            let mut file = fs::File::create(&path).unwrap();
+            writeln!(file, "#!/bin/sh\n{script}").unwrap();
+            file.set_permissions(fs::Permissions::from_mode(0o700))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn labels_override_status_only_for_live_terminals() {
+        let repo = Fixture::new("live");
+        repo.fake_hc(r#"case "$1 $2" in
+        'ls --json') echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"}]}' ;;
+        'get t1') echo '{"state":"live","labels":{"ticket":"x-a.2"}}' ;;
+        'get t2') echo '{"state":"finished","labels":{"ticket":"x-a.1"}}' ;;
+        *) exit 1 ;;
+        esac"#);
+        let graph = repo.graph(&["graph"]);
+        assert_eq!(graph.epics[0].nodes[0].state, "ready");
+        assert_eq!(graph.epics[0].nodes[1].state, "building");
+    }
+
+    #[test]
+    fn unavailable_herdr_falls_back_within_one_budget() {
+        let repo = Fixture::new("unavailable");
+        for script in ["exit 1", "echo garbage", "exec /bin/sleep 5"] {
+            repo.fake_hc(script);
+            let start = std::time::Instant::now();
+            let graph = repo.graph(&["graph"]);
+            assert_eq!(graph.epics[0].nodes[0].state, "building");
+            assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        }
+    }
+
     #[test]
     fn graph_without_hc() {
         let repo = Fixture::new("absent");
