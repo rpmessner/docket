@@ -45,6 +45,56 @@ fn alt_arrows_branch_and_defer_to_the_editor() {
 }
 
 #[test]
+fn narrow_history_restores_the_active_side_without_changing_width() {
+    let mut s = Session::sized(760., 689.);
+    s.hit("Timeline");
+    s.hit("Decisions");
+    s.list_key("alt-left");
+    assert_eq!(s.state().layout, "NarrowTickets");
+    s.list_key("alt-right");
+    assert_eq!(s.state().layout, "NarrowDecisions");
+}
+
+#[test]
+fn alt_arrows_do_not_resize_the_focused_divider() {
+    let mut s = Session::open();
+    s.hit("Timeline");
+    let split = s.state().split_basis_points;
+    s.list_key("f6");
+    s.list_key("alt-left");
+    assert_eq!(s.state().tickets, "Dashboard");
+    assert_eq!(s.state().split_basis_points, split);
+}
+
+#[test]
+fn answer_editor_keeps_arrows_and_draft_across_history() {
+    use gpui::EntityInputHandler;
+    let mut s = Session::open();
+    let (_, id) = s.ask(None);
+    s.hit("question badge");
+    let editor = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            editor.update(cx, |input, cx| {
+                input.focus.focus(w, cx);
+                input.replace_text_in_range(None, "draft", w, cx);
+            });
+        })
+        .expect("type answer");
+    s.draw();
+    s.list_key("alt-left");
+    assert_eq!(s.state().history_position, 1);
+    s.hit("beta");
+    s.side(Back);
+    assert_eq!(s.state().question, Some(id.clone()));
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert_eq!(shell.inbox.editors[&id].read(cx).text, "draft");
+    });
+}
+
+#[test]
 fn selected_question_scroll_and_removed_target() {
     let mut s = Session::sized(860., 480.);
     let (_, id) = s.ask(None);

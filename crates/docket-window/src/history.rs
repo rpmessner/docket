@@ -34,6 +34,7 @@ struct Place {
     document: Option<String>,
     page: Option<String>,
     question: Option<String>,
+    engaged: Option<String>,
     preview: Option<String>,
     pull: Option<String>,
 }
@@ -80,11 +81,13 @@ impl History {
         if next.effects.contains(&Effect::Truncate) {
             self.entries.truncate(self.position.saturating_add(1));
         }
-        self.entries.push_back(after);
-        if self.len() > LIMIT {
-            self.entries.pop_front();
+        if next.effects.contains(&Effect::Append) {
+            self.entries.push_back(after);
+            if self.len() > LIMIT {
+                self.entries.pop_front();
+            }
+            self.position = self.len().saturating_sub(1);
         }
-        self.position = self.len().saturating_sub(1);
     }
 }
 
@@ -111,11 +114,14 @@ impl Shell {
                 .flatten(),
             document: self.document.clone(),
             page: self.evidence.name().map(str::to_owned),
-            question: self
+            // The pinned question controls ordering; the engaged card can be
+            // different. Promoting it to pinned would move the scrolled rows.
+            question: self.desk.question.clone(),
+            engaged: self
                 .desk
                 .engaged
                 .clone()
-                .or_else(|| self.desk.question.clone()),
+                .filter(|id| Some(id) != self.desk.question.as_ref()),
             preview: self.desk.preview.name().map(str::to_owned),
             pull: self.desk.pull.clone(),
         };
@@ -154,8 +160,14 @@ impl Shell {
             .iter()
             .position(|r| r.root == p.root)?;
         let repo = self.model.as_ref()?.repos.get(index)?.readable()?;
-        if let Some(epic) = &p.epic {
-            repo.get(epic)?;
+        if let Some(epic) = &p.epic
+            && (repo.get(epic)?.ticket_type != docket_core::TicketType::Epic
+                || !repo
+                    .list(None, None)
+                    .iter()
+                    .any(|t| t.parent.as_ref() == Some(epic)))
+        {
+            return None;
         }
         if let Some(id) = &p.ticket {
             let ticket = repo.get(id)?;
@@ -177,7 +189,7 @@ impl Shell {
             }
         }
         let questions = self.repo_questions(index);
-        if let Some(id) = &p.question
+        if let Some(id) = p.engaged.as_ref().or(p.question.as_ref())
             && matches!(p.decision, Screen::Questions | Screen::Evidence)
         {
             questions
@@ -261,7 +273,7 @@ impl Shell {
         }
         self.desk.decision = decision;
         self.desk.question.clone_from(&p.question);
-        self.desk.engaged = None;
+        self.desk.engaged.clone_from(&p.engaged);
         self.desk.pull.clone_from(&p.pull);
         self.desk.preview = dest.preview;
         if let Some(ticket) = &p.ticket {
@@ -371,5 +383,28 @@ impl Shell {
         cx.stop_propagation();
         w.prevent_default();
         self.travel(direction, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_new_visit_off_the_tip_discards_forward_places() {
+        for row in TABLE {
+            for &from in row.from {
+                let result = step(from, row.event);
+                assert_eq!(result, row.result);
+                assert_eq!(
+                    result.is_ok_and(|s| s.effects.contains(&Effect::Truncate)),
+                    from == State::Back && row.event == Event::Visit
+                );
+                assert_eq!(
+                    result.is_err(),
+                    from == State::AtTip && matches!(row.event, Event::GoForward | Event::ToTip)
+                );
+            }
+        }
     }
 }

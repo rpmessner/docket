@@ -71,6 +71,15 @@ impl Shell {
             return;
         }
         if !self.screen.timeline() || !self.finder_visible() {
+            if self
+                .triage
+                .focus
+                .as_ref()
+                .is_some_and(|h| h.contains_focused(w, cx))
+                && let Some(root) = &self.desk_focus
+            {
+                root.focus(w, cx);
+            }
             self.triage.focused = None;
             self.triage.groups.clear();
             return;
@@ -94,7 +103,10 @@ impl Shell {
                 .find(|(_, h)| h.contains_focused(w, cx))
                 .map(|(id, _)| id.clone());
         }
-        if w.focused(cx).is_none() {
+        if w.focused(cx).is_none()
+            || (self.desk.layout.narrow()
+                && self.desk_focus.as_ref().is_some_and(|h| h.is_focused(w)))
+        {
             self.triage
                 .focus
                 .get_or_insert_with(|| cx.focus_handle())
