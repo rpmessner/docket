@@ -47,3 +47,16 @@ workspace table or use `#[allow]`.
 The lint floor and text guard are local checks, not their own root of trust.
 The external commit-hook protection is pending coordinator installation.
 Mise selects the moving `stable` channel; toolchain updates can change lint output.
+
+## Scratch windows
+
+A window opened for a check must not land on the screen the user is working on or take focus. On Hyprland
+start it on the DP-2 monitor's current workspace, silently:
+
+```sh
+W=$(hyprctl monitors -j | jq -r '.[]|select(.name=="DP-2")|.activeWorkspace.id')
+hyprctl eval "hl.exec_cmd('env XDG_RUNTIME_DIR=/abs/run XDG_STATE_HOME=/abs/state WAYLAND_DISPLAY=/abs/wayland-socket /abs/path/docket ui', { workspace = '$W silent' })"
+```
+
+Hyprland starts the program: pass every variable with `env`, use absolute paths, and avoid single quotes
+inside the command. An isolated `XDG_RUNTIME_DIR` is for docket only; never run `hc` with it changed.
