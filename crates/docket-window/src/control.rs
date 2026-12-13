@@ -64,7 +64,7 @@ impl Shell {
         if self.screen == State::Graph {
             self.selected.clone()
         } else {
-            None
+            self.repo()?.get(self.selected.as_deref()?)?.parent.clone()
         }
     }
     pub(super) fn record(&self, detail: Detail) {
@@ -106,12 +106,14 @@ impl Shell {
         }
         self.source = "window";
     }
-    fn prepare(&mut self) {
+    pub(super) fn prepare(&mut self) {
         if self.screen == State::Graph
             && let Some(repo) = self.model.as_ref().and_then(|m| m.repos.get(self.repo))
+            && let Some(cancelled) =
+                self.graph
+                    .prepare(repo, self.live.as_ref(), &mut self.selected)
         {
-            self.graph
-                .prepare(repo, self.live.as_ref(), &mut self.selected);
+            self.cancelled(cancelled);
         }
     }
     pub(super) fn transition(
@@ -122,6 +124,11 @@ impl Shell {
         let from = self.screen;
         let result = navigation::step(from, event).map_err(|e| format!("{e:?}"));
         if let Ok(next) = result {
+            if from == State::Graph
+                && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut)
+            {
+                self.cancel_gesture();
+            }
             if matches!(event, Event::Switch | Event::ShowGraph) {
                 self.graph = graph::Viewport::default();
             }
@@ -155,7 +162,8 @@ impl Shell {
             event: format!("{event:?}"),
             next: format!("{:?}", self.screen),
             refused: error.cloned(),
-            target,
+            // Never echo arbitrary command arguments into the persistent log.
+            target: target.filter(|_| error.is_none()),
         }));
         if error.is_none() && matches!(event, Event::ZoomIn | Event::ZoomOut) {
             let (_, percent, pan) = self.graph.state();
@@ -163,6 +171,7 @@ impl Shell {
         }
     }
     fn validate(&self, event: Event, target: Option<&str>) -> Result<(), String> {
+        // Let transition record the machine's own refusal before any target guard.
         if navigation::step(self.screen, event).is_err() {
             return Ok(());
         }
@@ -256,7 +265,12 @@ impl Shell {
                 .and_then(|j| j.events(since, cursor))
                 .map(|(next, bytes)| (Reply::Events(next), bytes))
                 .map_err(|e| e.to_string()),
-            Request::Shot => self.shot().map(|bytes| (Reply::Shot, bytes)),
+            Request::Shot => self.shot().map(|bytes| {
+                (
+                    Reply::Shot(bytes.len().try_into().unwrap_or(u64::MAX)),
+                    bytes,
+                )
+            }),
         };
         result.unwrap_or_else(|e| (Reply::Error(e), Vec::new()))
     }
@@ -296,6 +310,109 @@ mod tests {
                 assert_eq!(entry.refused.is_some(), result.is_err());
             }
         }
+    }
+    #[test]
+    fn gpui_distinguishes_empty_space_from_a_footer_click() {
+        use gpui::{
+            AppContext, HeadlessAppContext, MouseDownEvent, MouseUpEvent, PlatformInput, point, px,
+            size,
+        };
+        let tmp = tempfile::tempdir().expect("state");
+        let mut app = HeadlessAppContext::new(gpui_platform::current_platform(true).text_system());
+        let shell = app.new(|_| Shell::empty(Some(Journal(tmp.path().to_owned()))));
+        let handle = app
+            .open_window(size(px(800.), px(600.)), |_, _| shell.clone())
+            .expect("headless");
+        for position in [point(px(400.), px(300.)), point(px(40.), px(580.))] {
+            app.update_window(handle.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_mouse_move(position, cx);
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            })
+            .expect("click");
+            app.run_until_parked();
+        }
+        let records = shell.update(&mut app, |s, _| s.records()).expect("log");
+        let clicks: Vec<_> = records
+            .into_iter()
+            .filter_map(|r| {
+                if let Detail::Click { hit } = r.detail {
+                    Some(hit)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(clicks, [None, Some("Home".into())]);
+    }
+    #[test]
+    fn scripted_wire_session_can_only_select_rendered_tickets() {
+        use std::{fs, io::Write, os::unix::net::UnixStream};
+        let tmp = tempfile::tempdir().expect("state");
+        let dir = tmp.path().join("tickets");
+        fs::create_dir(&dir).expect("tickets");
+        let template = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        for (id, text) in [
+            ("test-1", template.replace("type: task", "type: epic")),
+            (
+                "test-1.1",
+                template
+                    .replace("test-1", "test-1.1")
+                    .replace("parent: null", "parent: test-1"),
+            ),
+        ] {
+            fs::File::create_new(dir.join(format!("{id}.md")))
+                .expect("fixture")
+                .write_all(text.as_bytes())
+                .expect("write");
+        }
+        let mut shell = Shell::empty(Some(Journal(tmp.path().to_owned())));
+        shell.model = Some(crate::Model {
+            repos: vec![docket_core::Repository::load(tmp.path()).expect("repo")],
+            ..Default::default()
+        });
+        let mut roundtrip = |req: Request| {
+            let (a, b) = UnixStream::pair().expect("socket");
+            docket_wire::write(&a, &req, &[]).expect("request");
+            let (input, _reader) = docket_wire::read(&b).expect("input");
+            let (reply, body) = shell.request(input);
+            docket_wire::write(&b, &reply, &body).expect("reply");
+            docket_wire::read::<Reply>(&a).expect("response").0
+        };
+        for action in [
+            Action::Select("test-1.1".into()),
+            Action::Close,
+            Action::Graph(Some("test-1".into())),
+            Action::Select("test-1.1".into()),
+            Action::ZoomIn,
+        ] {
+            assert!(matches!(roundtrip(Request::Send(action)), Reply::State(_)));
+        }
+        assert!(matches!(
+            roundtrip(Request::Send(Action::Select("not-a-card".into()))),
+            Reply::Error(_)
+        ));
+        assert!(
+            matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="Graph" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(35))
+        );
+        let records = shell.records().expect("records");
+        assert!(records.iter().any(|r|matches!(&r.detail,Detail::Navigation(t) if t.event=="Toggle" && t.target.as_deref()==Some("test-1.1"))));
+        assert!(records.iter().any(|r|matches!(&r.detail,Detail::Navigation(t) if t.refused.is_some() && t.target.is_none())));
     }
     #[test]
     fn session_without_display() {

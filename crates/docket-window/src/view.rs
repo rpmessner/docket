@@ -120,6 +120,7 @@ impl Render for Shell {
             });
         }
         self.scale = window.scale_factor();
+        self.prepare();
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
         let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
         let mut body = div().flex_1();
@@ -137,10 +138,6 @@ impl Render for Shell {
             );
             if let Some(repo) = model.repos.get(self.repo) {
                 header = header.child(div().flex_1().truncate().child(model::name(&repo.root)));
-                if self.screen == State::Graph {
-                    self.graph
-                        .prepare(repo, self.live.as_ref(), &mut self.selected);
-                }
                 body = self.body(t, repo, window.viewport_size().width < px(860.), cx);
             }
             let mut switcher = row()

@@ -44,7 +44,7 @@ pub enum Request {
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
     State(WindowState),
-    Shot,
+    Shot(u64),
     Events(Cursor),
     Error(String),
 }

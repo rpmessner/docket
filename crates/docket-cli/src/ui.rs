@@ -2,7 +2,7 @@ use crate::{Args, CliError, usage};
 use docket_wire::{Action, Reply, Request};
 use std::{
     env, fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     os::unix::{fs::OpenOptionsExt, net::UnixStream},
     time::Duration,
 };
@@ -93,7 +93,12 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
         let (reply, mut body) = docket_wire::read::<Reply>(&socket)?;
         match (&mut request, reply) {
             (_, Reply::Error(e)) => return Err(io::Error::other(e).into()),
-            (Request::Shot, Reply::Shot) => {
+            (Request::Shot, Reply::Shot(size)) => {
+                let mut png = Vec::new();
+                body.take(256 * 1024 * 1024).read_to_end(&mut png)?;
+                if u64::try_from(png.len()) != Ok(size) || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+                    return Err(io::Error::other("incomplete or invalid window PNG").into());
+                }
                 let path = args
                     .words
                     .first()
@@ -103,7 +108,7 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
                     .write(true)
                     .mode(0o600)
                     .open(path)?;
-                io::copy(&mut body, &mut file)?;
+                file.write_all(&png)?;
             }
             (Request::Events { cursor, .. }, Reply::Events(next)) => {
                 io::copy(&mut body, &mut io::stdout().lock()).map_err(CliError::Stdout)?;

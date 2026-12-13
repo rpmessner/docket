@@ -150,10 +150,11 @@ impl Viewport {
         repo: &Repository,
         live: Option<&BTreeSet<String>>,
         requested: &mut Option<String>,
-    ) {
+    ) -> Option<Gesture> {
         if self.diagrams.is_some() {
-            return;
+            return None;
         }
+        let mut cancelled = None;
         self.diagrams = Some(graph::build(repo, None, live).map(|mut graph| {
             graph
                 .epics
@@ -163,12 +164,16 @@ impl Viewport {
                 .iter()
                 .position(|e| Some(e.id) == requested.as_deref());
             if prior.is_none() {
+                if self.gesture != State::Idle {
+                    cancelled = self.pointer(Event::Cancel, Point::default());
+                }
                 self.reset();
             }
             self.current = prior.unwrap_or_default();
             *requested = graph.epics.get(self.current).map(|e| e.id.to_owned());
             graph.epics.iter().map(Diagram::new).collect()
         }));
+        cancelled
     }
     fn diagrams(&self) -> &[Diagram] {
         match &self.diagrams {
@@ -249,7 +254,6 @@ impl Viewport {
     fn reset(&mut self) {
         self.manual = None;
         self.selected = None;
-        self.gesture = State::Idle;
     }
     fn pointer(&mut self, event: Event, p: Point<Pixels>) -> Option<Gesture> {
         let at = difference(position(p), self.origin);
@@ -439,12 +443,18 @@ impl Viewport {
         area
     }
 }
-struct Gesture {
+pub(super) struct Gesture {
     from: State,
     hit: Option<String>,
     refused: bool,
 }
 impl Shell {
+    pub(super) fn cancel_gesture(&mut self) {
+        self.gesture(Event::Cancel, Point::default());
+    }
+    pub(super) fn cancelled(&mut self, action: Gesture) {
+        self.observe_gesture(Event::Cancel, action);
+    }
     fn gesture(&mut self, event: Event, p: Point<Pixels>) {
         if event == Event::Cancel && self.graph.gesture == State::Idle {
             return;
@@ -452,6 +462,9 @@ impl Shell {
         let Some(action) = self.graph.pointer(event, p) else {
             return;
         };
+        self.observe_gesture(event, action);
+    }
+    fn observe_gesture(&mut self, event: Event, action: Gesture) {
         self.record(Detail::Gesture(Transition {
             state: format!("{:?}", action.from),
             event: format!("{event:?}"),
