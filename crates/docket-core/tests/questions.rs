@@ -1,0 +1,208 @@
+#[cfg(test)]
+mod tests {
+    use docket_core::{
+        Repository, RepositoryError,
+        question::{Action, Draft, Kind, Questions},
+    };
+    use std::{fs, io::Write, path::Path, process::Command};
+    use tempfile::TempDir;
+
+    fn put(path: &Path, text: &str) {
+        fs::File::create(path)
+            .expect("file")
+            .write_all(text.as_bytes())
+            .expect("write");
+    }
+
+    fn fixture() -> (TempDir, Questions) {
+        let dir = tempfile::tempdir().expect("checkout");
+        let root = dir.path();
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args(["init", "-q"])
+                .status()
+                .expect("git")
+                .success()
+        );
+        Repository::init(root, "test").expect("init");
+        put(
+            &root.join("tickets/test-1.md"),
+            include_str!("fixtures/canonical.ticket"),
+        );
+        let store = Questions::open(root).expect("questions");
+        (dir, store)
+    }
+
+    fn draft() -> Draft {
+        Draft {
+            ticket: "test-1".into(),
+            title: "Release".into(),
+            kind: Kind::Confirm,
+            options: vec![],
+            recommendation: None,
+            asked_by: None,
+            ask: "Ship today?".into(),
+            evidence: vec!["test-1".into(), "https://example.org/pr/1".into()],
+        }
+    }
+
+    #[test]
+    fn invalid_drafts_leave_no_question() {
+        let (_dir, store) = fixture();
+        for bad in [
+            Draft {
+                ticket: "test-404".into(),
+                ..draft()
+            },
+            Draft {
+                title: " ".into(),
+                ..draft()
+            },
+            Draft {
+                ask: "\t".into(),
+                ..draft()
+            },
+            Draft {
+                kind: Kind::Choice,
+                options: vec!["a".into(), " ".into()],
+                ..draft()
+            },
+            Draft {
+                kind: Kind::Choice,
+                options: vec!["a".into(), "a".into()],
+                ..draft()
+            },
+        ] {
+            assert!(store.create(bad).is_err());
+        }
+        for item in [
+            " ",
+            "a\nb",
+            "https://",
+            "http:///path",
+            "https://a b",
+            "ftp://host",
+            "../secret",
+            "/absolute",
+        ] {
+            assert!(
+                store
+                    .create(Draft {
+                        evidence: vec![item.into()],
+                        ..draft()
+                    })
+                    .is_err(),
+                "{item:?}"
+            );
+        }
+        assert_eq!(store.list().expect("list"), Vec::new());
+    }
+
+    #[test]
+    fn evidence_request_stays_pending_until_valid_evidence_arrives() {
+        let (_dir, store) = fixture();
+        let id = store.create(draft()).expect("ask").header.id;
+        let request = store
+            .change(&id, Action::RequestEvidence, true)
+            .expect("request");
+        assert_eq!(
+            request.notification,
+            Some(format!("[docket question {id}] needs evidence"))
+        );
+        for items in [vec![], vec!["docs/ok.md".into(), "../bad".into()]] {
+            assert!(
+                store
+                    .change(&id, Action::AddEvidence(items), false)
+                    .is_err()
+            );
+            assert_eq!(store.show(&id).expect("read"), request.question);
+        }
+        let path = "builds/test-1/report.md";
+        store
+            .change(&id, Action::AddEvidence(vec![path.into()]), false)
+            .expect("supply");
+        assert_eq!(
+            store
+                .show(&id)
+                .expect("read")
+                .evidence
+                .last()
+                .map(String::as_str),
+            Some(path)
+        );
+    }
+
+    #[test]
+    fn active_questions_precede_answers_and_duplicate_picks_are_refused() {
+        let (_dir, store) = fixture();
+        let first = store.create(draft()).expect("ask").header.id;
+        store.change(&first, Action::Accept, true).expect("answer");
+        let second = store
+            .create(Draft {
+                kind: Kind::Multi,
+                options: vec!["a".into(), "b".into()],
+                ..draft()
+            })
+            .expect("ask")
+            .header
+            .id;
+        assert!(
+            store
+                .change(&second, Action::Pick(vec!["a".into(), "a".into()]), true)
+                .is_err()
+        );
+        store
+            .change(&second, Action::SetAside, true)
+            .expect("set aside");
+        let ids: Vec<_> = store
+            .list()
+            .expect("list")
+            .into_iter()
+            .map(|q| q.header.id)
+            .collect();
+        assert_eq!(ids, [second, first]);
+    }
+
+    #[test]
+    fn reads_require_valid_ids_and_consistent_record_fields() {
+        let (dir, store) = fixture();
+        for id in ["test-q-abc", "test-q-zzzzzzzzzzzzzzzz"] {
+            assert!(matches!(
+                store.show(id),
+                Err(RepositoryError::Invalid { .. })
+            ));
+        }
+        let id = store.create(draft()).expect("ask").header.id;
+        store
+            .change(&id, Action::RequestEvidence, true)
+            .expect("request");
+        store
+            .change(&id, Action::AddEvidence(vec!["proof.md".into()]), false)
+            .expect("supply");
+        let q = store
+            .change(&id, Action::Accept, true)
+            .expect("accept")
+            .question;
+        let file = dir.path().join(format!("questions/{id}.md"));
+        let text = fs::read_to_string(&file).expect("record");
+        for (from, to) in [
+            (id.as_str(), "test-q-1234567890abcdef"),
+            ("test-1", "other-1"),
+            ("test-1", "test-!"),
+            (&q.header.created, "yesterday"),
+            ("\"status\": \"answered\"", "\"status\": \"open\""),
+            ("\"accept\"", "null"),
+            (
+                q.header.answered.as_deref().expect("timestamp"),
+                "2001-01-01T00:00:00Z",
+            ),
+            ("proof.md", "other.md"),
+        ] {
+            let edited = text.replacen(from, to, 1);
+            assert_ne!(edited, text, "{from}");
+            put(&file, &edited);
+            assert!(store.show(&id).is_err(), "{from} -> {to}");
+        }
+    }
+}

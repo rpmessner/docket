@@ -62,6 +62,73 @@ fn project_shows_open_dependencies_and_recent_completions() {
 }
 
 #[test]
+fn open_projects_come_first_and_three_completions_fit_without_overflow() {
+    let repo = fixture(&[
+        ("test-a", "epic", "", "2026-12-16"),
+        ("test-b", "epic", "", ""),
+        ("test-c", "test-a", "", ""),
+        ("test-d", "test-b", "", ""),
+        ("test-e", "test-b", "", "2026-12-14"),
+        ("test-f", "test-b", "", "2026-12-15"),
+        ("test-g", "test-b", "", "2026-12-16"),
+    ]);
+    let board = dashboard(&repo, None);
+    assert_eq!(board.rows[0].title, "test-b");
+    let done = &board.rows[0].cells[3];
+    assert_eq!(done.cards.len(), 3);
+    assert_eq!(done.note, None);
+    let graph = crate::graph::build(&repo, None, None).expect("graph");
+    assert_eq!(graph.epics[0].id, "test-b");
+}
+
+#[test]
+fn graph_places_isolates_last_and_routes_downward_bundles_first() {
+    let repo = fixture(&[
+        ("test-1", "epic", "", ""),
+        ("test-2", "test-1", "", ""),
+        ("test-a", "test-1", "", ""),
+        ("test-b", "test-1", "", ""),
+        ("test-c", "test-1", "", ""),
+        ("test-d", "test-1", "test-a, test-b", ""),
+        ("test-e", "test-1", "test-a, test-b, test-c", ""),
+        ("test-f", "test-1", "test-b, test-c", ""),
+    ]);
+    let graph = crate::graph::build(&repo, None, None).expect("graph");
+    let epic = &graph.epics[0];
+    let row = |id: &str| {
+        epic.nodes
+            .iter()
+            .find(|n| n.ticket.id == id)
+            .expect("card")
+            .row
+    };
+    assert_eq!(
+        [row("test-a"), row("test-b"), row("test-c"), row("test-2")],
+        [0, 1, 2, 3]
+    );
+    // f bends down, d bends up, and e is centered between its sources.
+    for (target, track) in [("test-f", 0), ("test-d", 1), ("test-e", 2)] {
+        let arrivals: Vec<_> = epic.edges.iter().filter(|edge| edge.to == target).collect();
+        assert!(!arrivals.is_empty());
+        for edge in arrivals {
+            assert_eq!(edge.tracks, [Some(track)], "{target}");
+        }
+    }
+}
+
+#[test]
+fn drawer_ignores_non_directory_builds_but_reports_invalid_roots() {
+    let dir = tempfile::tempdir().expect("checkout");
+    let file = dir.path().join("builds");
+    fs::File::create(&file).expect("file");
+    assert_eq!(
+        crate::graph::drawer_documents(dir.path(), "test-1").expect("no builds"),
+        Vec::<String>::new()
+    );
+    assert!(crate::graph::drawer_documents(&file, "test-1").is_err());
+}
+
+#[test]
 fn parentless_blocker_leads_ready_until_claimed() {
     let repo = fixture(&[
         ("test-1", "", "", ""),
