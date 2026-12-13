@@ -41,6 +41,7 @@ impl Theme {
             .gap_0()
             .h(px(8.))
             .w(px(260.))
+            .max_w(gpui::relative(0.36))
             .rounded_md()
             .overflow_hidden();
         let (mut closed, mut building, mut ready, mut blocked) =
@@ -86,11 +87,19 @@ impl Theme {
                         shell.navigate(Event::ShowGraph, cx);
                         shell.selected = Some(id.clone());
                     }))
-                    .child(div().w(px(360.)).truncate().child(p.epic.title.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(p.epic.title.clone()),
+                    )
                     .child(bar)
                     .child(
                         div()
                             .text_xs()
+                            .w(px(86.))
+                            .text_right()
                             .whitespace_nowrap()
                             .text_color(rgb(self.muted))
                             .child(format!("{done}/{} done", p.states.len())),

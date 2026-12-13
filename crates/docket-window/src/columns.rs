@@ -142,7 +142,13 @@ fn ticket(
         .flex()
         .text_size(px(11.))
         .text_color(rgb(t.muted))
-        .child(div().flex_none().whitespace_nowrap().child(detail));
+        .child(
+            div()
+                .flex_none()
+                .max_w_full()
+                .line_height(px(14.))
+                .child(detail),
+        );
     if multiple && let Some(parent) = card.parent {
         line = line.child(div().min_w_0().truncate().child(format!(" · {parent}")));
     }
