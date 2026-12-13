@@ -16,6 +16,7 @@ macro_rules! hit {
 }
 pub(crate) use hit;
 mod desk;
+mod divider;
 mod drawer;
 mod editor;
 mod evidence;
@@ -82,6 +83,9 @@ struct Shell {
     viewer: Option<viewer::Viewer>,
     screen: State,
     desk: desk::Desk,
+    divider: divider::Divider,
+    desk_focus: Option<gpui::FocusHandle>,
+    divider_focus: Option<gpui::FocusHandle>,
     live: Option<BTreeSet<String>>,
     builds: Option<Vec<String>>,
     limits: builds::State,
@@ -154,6 +158,9 @@ impl Shell {
             shell.active = window.is_window_active();
             if shell.active {
                 shell.activate_pulls(cx);
+            } else {
+                shell.cancel_divider();
+                cx.notify();
             }
         })
         .detach();
@@ -193,6 +200,9 @@ impl Shell {
     fn empty(journal: Option<journal::Journal>) -> Self {
         Self {
             model: None,
+            divider: divider::Divider::load(journal.as_ref()),
+            desk_focus: None,
+            divider_focus: None,
             journal,
             scroll: control::Scroll::default(),
             size: gpui::Size::default(),

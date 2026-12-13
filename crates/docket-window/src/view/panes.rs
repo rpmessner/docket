@@ -211,7 +211,7 @@ impl Shell {
                     .child(self.pane_tab(t, Pane::Decisions, "Decisions", cx)),
             );
         }
-        let mut panes = div().flex().flex_1().min_h_0();
+        let mut panes = div().relative().flex().flex_1().min_h_0();
         let pane = || stack().gap_0().relative().min_w_0().overflow_hidden();
         let image_visible = if self.decision_image() {
             self.decisions_visible()
@@ -227,7 +227,7 @@ impl Shell {
             let mut left = pane()
                 .map(|p| {
                     if layout.split() {
-                        p.w(gpui::relative(0.65)).flex_none()
+                        p.w(self.split_position()).flex_none()
                     } else {
                         p.flex_1()
                     }
@@ -250,9 +250,7 @@ impl Shell {
         if layout.split() || layout.decisions() {
             let right = pane()
                 .flex_1()
-                .when(layout.split(), |p| {
-                    p.border_l_1().border_color(rgb(t.border))
-                })
+                .when(layout.split(), Styled::pl_px)
                 .child(self.decision_tabs(t, cx))
                 .map(|right| {
                     if layout.reading()
@@ -265,6 +263,9 @@ impl Shell {
                 })
                 .children(modal);
             panes = panes.child(right);
+        }
+        if layout.split() {
+            panes = panes.child(self.divider_view(t, cx));
         }
         desk.child(panes)
     }

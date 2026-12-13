@@ -84,6 +84,7 @@ impl Shell {
             pid: std::process::id(),
             screen: format!("{:?}", self.current()),
             layout: format!("{:?}", self.desk.layout),
+            split_basis_points: self.divider.share,
             tickets: format!("{:?}", self.finder()),
             ticket_selection: self.ticket_id().map(str::to_owned),
             decisions: if self.desk.layout.reading() {
@@ -435,6 +436,7 @@ impl Shell {
             | Action::Tickets
             | Action::Decisions
             | Action::Focus
+            | Action::Split(_)
             | Action::ViewerNext
             | Action::ViewerPrevious
             | Action::ViewerClose => return Ok(()),
@@ -481,6 +483,7 @@ impl Shell {
             Action::ViewerPrevious => return self.viewer_event(Image::Previous, None),
             Action::ViewerClose => return self.viewer_event(Image::Close, None),
             Action::Focus => return self.pane(crate::desk::Event::Focus),
+            Action::Split(percent) => return self.set_split(percent),
             Action::Tickets => return self.pane(crate::desk::Event::Tickets),
             Action::Decisions => return self.pane(crate::desk::Event::Decisions),
             Action::List => (Event::ShowList, None),

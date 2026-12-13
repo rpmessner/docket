@@ -185,7 +185,9 @@ impl Shell {
         }
         // Keep List keyboard navigation alive while the reader covers Decisions.
         let root = if let Some(search) = &self.search {
-            if !search.focus.contains_focused(w, cx) {
+            if !search.focus.contains_focused(w, cx)
+                && !self.divider_focus.as_ref().is_some_and(|h| h.is_focused(w))
+            {
                 search.focus.focus(w, cx);
             }
             root
@@ -201,7 +203,7 @@ impl Shell {
             root.track_focus(&focus)
         };
         root.capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
-            if e.keystroke.key == "escape" {
+            if e.keystroke.key == "escape" && !s.divider.dragging() {
                 cx.stop_propagation();
                 window.prevent_default();
                 s.navigate(Event::Close, cx);
@@ -237,6 +239,7 @@ impl Render for Shell {
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
         self.prepare_editors(t, cx);
         self.prepare_search(t, window, cx);
+        self.prepare_divider(window, cx);
         self.prepare_timeline(window, cx);
         self.refresh_pulls(cx);
         let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
@@ -282,14 +285,23 @@ impl Render for Shell {
                 this.read(cx).slow("frame", start);
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
-                        this.update(cx, |shell, cx| shell.scroll_tick(e, cx));
+                        if this.read(cx).divider.dragging() {
+                            cx.stop_propagation();
+                        } else {
+                            this.update(cx, |shell, cx| shell.scroll_tick(e, cx));
+                        }
                     }
                 });
             },
         )
         .absolute();
-        self.reader_keys(stack(), window, cx)
+        let root = stack().when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus);
+        self.reader_keys(root, window, cx)
+            .capture_key_down(cx.listener(Self::divider_key))
             .capture_any_mouse_up(cx.listener(|s, _, _, cx| {
+                if s.divider.dragging() {
+                    return;
+                }
                 s.flush_wheel();
                 s.handled_release = false;
                 let this = cx.entity();

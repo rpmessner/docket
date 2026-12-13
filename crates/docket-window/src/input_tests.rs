@@ -7,6 +7,7 @@ use gpui::{
 };
 use std::{fs, io::Write, time::Duration};
 
+mod divider;
 mod list;
 
 #[derive(Default)]
@@ -387,6 +388,9 @@ impl Session {
             model.add_repo(docket_core::Repository::load(&repo).expect("load"));
         }
         shell.model = Some(model);
+        Self::with_shell(shell, dir, width, height)
+    }
+    fn with_shell(shell: Shell, dir: tempfile::TempDir, width: f32, height: f32) -> Self {
         let mut app = HeadlessAppContext::new(gpui_platform::current_platform(true).text_system());
         let shell = app.new(|_| shell);
         let handle = app

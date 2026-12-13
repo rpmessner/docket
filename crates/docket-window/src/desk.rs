@@ -118,7 +118,7 @@ impl Shell {
         let next = step(self.desk.layout, event)
             .map_err(|_reason| "Use Tickets or Decisions in a narrow window.")?;
         self.uncover()?;
-        self.desk.layout = next.to;
+        self.set_layout(next.to);
         Ok(())
     }
     fn uncover(&mut self) -> Result<(), String> {
@@ -321,7 +321,13 @@ impl Shell {
     }
     pub(super) fn layout(&mut self, event: Event) {
         if let Ok(next) = step(self.desk.layout, event) {
-            self.desk.layout = next.to;
+            self.set_layout(next.to);
+        }
+    }
+    fn set_layout(&mut self, layout: State) {
+        self.desk.layout = layout;
+        if !layout.split() {
+            self.cancel_divider();
         }
     }
     pub(super) fn resize_desk(&mut self) {
@@ -350,7 +356,7 @@ impl Shell {
     pub(super) fn ticket_width(&self) -> u32 {
         let width = u32::from(self.size.width);
         if self.desk.layout.split() {
-            width.saturating_mul(65) / 100
+            self.divider.width(width)
         } else {
             width
         }
