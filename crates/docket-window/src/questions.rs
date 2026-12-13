@@ -3,7 +3,9 @@ use docket_core::question::{Action, Asker, Kind, Question, Questions, State as S
 use docket_wire::Response;
 use gpui::{AppContext, Context, Entity};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 mod cards;
+mod feedback;
 
 #[derive(Clone)]
 struct Notice {
@@ -18,12 +20,30 @@ pub(super) struct Inbox {
     marked: BTreeMap<String, BTreeSet<usize>>,
     notices: BTreeMap<String, Notice>,
     pending: Option<String>,
-    error: Option<String>,
+    error: Option<(String, String)>,
+    heights: BTreeMap<String, gpui::Pixels>,
+    exits: BTreeMap<String, feedback::Exit>,
+    start: Option<(String, Duration)>,
+    highlight: Option<Instant>,
+    pub(super) last_write: Option<Instant>,
+    snapshot: bool,
     pub(super) preview: Option<(usize, String, String)>,
 }
 impl Inbox {
-    pub(super) fn snapshot(&self) -> Self {
+    pub(super) fn card_error(&self, id: &str) -> Option<&str> {
+        self.error
+            .as_ref()
+            .filter(|(key, _)| key == id)
+            .map(|(_, error)| error.as_str())
+    }
+    pub(super) fn restore_exits(&mut self, snapshot: &mut Self) {
+        self.exits = std::mem::take(&mut snapshot.exits);
+    }
+    pub(super) fn snapshot(&mut self) -> Self {
         Self {
+            exits: std::mem::take(&mut self.exits),
+            highlight: self.highlight,
+            snapshot: true,
             marked: self.marked.clone(),
             notices: self.notices.clone(),
             preview: self.preview.clone(),
@@ -85,7 +105,9 @@ impl Shell {
             .map(|q| q.header.id.clone())
             .collect();
         self.inbox.editors.retain(|id, _| ids.contains(id));
+        self.inbox.heights.retain(|id, _| ids.contains(id));
         for id in ids {
+            self.inbox.heights.entry(id.clone()).or_default();
             self.inbox
                 .editors
                 .entry(id)
@@ -124,7 +146,7 @@ impl Shell {
     pub(super) fn question_action(&mut self, id: &str, cmd: Command) -> Result<(), String> {
         let event = cmd.event();
         let from = self.screen;
-        let result = (|| {
+        let result: Result<(), String> = (|| {
             let step = navigation::step(from, event).map_err(|e| format!("{e:?}"))?;
             if from == State::Evidence
                 && self.size.width < gpui::px(860.)
@@ -150,6 +172,9 @@ impl Shell {
             Ok(())
         })();
         if let Err(reason) = result {
+            if !self.inbox.exits.contains_key(id) {
+                self.inbox.error = Some((id.to_owned(), reason.clone()));
+            }
             self.log_transition(
                 from,
                 event,
@@ -162,6 +187,9 @@ impl Shell {
         self.transition(event, Some(id.to_owned()))
     }
     fn respond(&mut self, id: &str, r: Response) -> Result<(), String> {
+        if self.inbox.exits.contains_key(id) {
+            return Err("Response already recorded. Wait for the card to move.".into());
+        }
         let q = self.question(id).ok_or("question removed")?;
         let revision = q.history.len();
         if self
@@ -217,9 +245,11 @@ impl Shell {
             Response::Reopen => Action::Reopen,
         };
         let root = self.repo().ok_or("no repo")?.root.clone();
+        let receipt = waiting(q).then(|| cards::receipt(&action));
         let change = Questions::open(&root)
             .and_then(|store| store.respond(q, action))
             .map_err(|e| format!("Could not save response: {e}"))?;
+        self.inbox.last_write = Some(Instant::now());
         self.inbox.notices.remove(id);
         if let (Some(asker), Some(message)) =
             (change.question.header.asked_by.clone(), change.notification)
@@ -241,7 +271,10 @@ impl Shell {
             .and_then(|m| m.questions.get_mut(&root))
             .and_then(|qs| qs.iter_mut().find(|q| q.header.id == id))
         {
-            *card = change.question;
+            let original = std::mem::replace(card, change.question);
+            if let Some(label) = receipt {
+                self.inbox.recorded(original, label);
+            }
         }
         self.inbox.editors.remove(id);
         self.inbox.marked.remove(id);
@@ -255,6 +288,7 @@ impl Shell {
         cx: &mut Context<Self>,
         send: impl FnOnce(&Asker, &str) -> bool + Send + 'static,
     ) {
+        self.schedule_feedback(cx);
         let Some(id) = self.inbox.pending.take() else {
             return;
         };
@@ -284,9 +318,7 @@ impl Shell {
         self.flush_wheel();
         self.handled_release = true;
         self.source = "click";
-        if let Err(reason) = self.question_action(id, cmd) {
-            self.inbox.error = Some(reason);
-        }
+        drop(self.question_action(id, cmd));
         self.source = "window";
         self.deliver(cx);
         cx.notify();

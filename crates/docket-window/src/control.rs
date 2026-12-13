@@ -74,6 +74,7 @@ impl Shell {
             } else {
                 self.selected.clone()
             },
+            question_exits: self.inbox.phases(),
             epic: self.epic(),
             zoom: graph.then_some(zoom),
             pan: graph.then_some(pan),

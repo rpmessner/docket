@@ -73,6 +73,8 @@ pub struct WindowState {
     pub screen: String,
     pub repo: Option<String>,
     pub selection: Option<String>,
+    #[serde(default)]
+    pub question_exits: std::collections::BTreeMap<String, String>,
     pub epic: Option<String>,
     pub zoom: Option<i64>,
     pub pan: Option<[i64; 2]>,

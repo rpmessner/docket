@@ -53,6 +53,9 @@ struct Shell {
 }
 impl Shell {
     fn new(path: PathBuf, window: &mut gpui::Window, cx: &mut Context<Self>) -> Self {
+        if env::var("DOCKET_REDUCED_MOTION").as_deref() == Ok("1") {
+            cx.set_reduce_motion(true);
+        }
         let started = Instant::now();
         cx.on_release(|shell, _| shell.flush_wheel()).detach();
         cx.spawn(async move |this, cx| {
@@ -64,14 +67,14 @@ impl Shell {
                     .await;
                 // The drawer adds the selected build directory while this task waits.
                 let watch = model.watch.as_ref().map(std::sync::Arc::clone);
-                if this
-                    .update(cx, |shell, cx| {
-                        shell.install(model, cx);
-                        shell.slow("reload", reload);
-                    })
-                    .is_err()
-                {
-                    break;
+                match this.update(cx, |shell, cx| {
+                    let installed = shell.install(model, reload, cx);
+                    shell.slow("reload", reload);
+                    installed
+                }) {
+                    Err(_) => break,
+                    Ok(false) => continue,
+                    Ok(true) => (),
                 }
                 let Some(watch) = watch else {
                     break;
@@ -146,7 +149,12 @@ impl Shell {
             poll: None,
         }
     }
-    fn install(&mut self, model: Model, cx: &mut Context<Self>) {
+    fn install(&mut self, model: Model, started: Instant, cx: &mut Context<Self>) -> bool {
+        // A read already in flight at publication can still contain the open
+        // question. Retry before installing, even if the receipt has expired.
+        if self.inbox.last_write.is_some_and(|write| write > started) {
+            return false;
+        }
         self.flush_wheel();
         let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
         let current = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root));
@@ -159,6 +167,7 @@ impl Shell {
         self.refresh_drawer();
         self.refresh_evidence();
         cx.notify();
+        true
     }
     fn poll(cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {

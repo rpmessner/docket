@@ -1,5 +1,8 @@
+use super::feedback::{COLLAPSE, State};
 use super::{Action, Command, Kind, Question, Response, Shell, Status, Theme, waiting};
-use gpui::{Div, FontWeight, MouseButton, SharedString, div, prelude::*, px, rgb};
+use gpui::{
+    Animation, AnimationExt, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px, rgb,
+};
 
 fn stack() -> Div {
     div().flex().flex_col().gap_2().min_w_0()
@@ -21,6 +24,24 @@ fn answer(a: &Action) -> String {
         Action::Withdraw => "Withdrawn".into(),
     }
 }
+pub(super) fn receipt(action: &Action) -> String {
+    match action {
+        Action::SetAside => "Set aside".into(),
+        Action::Write(_) | Action::Pick(_) => format!(
+            "Answered: {}",
+            answer(action)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+        Action::Accept
+        | Action::RequestEvidence
+        | Action::AddEvidence(_)
+        | Action::Reopen
+        | Action::Withdraw => answer(action),
+    }
+}
+
 impl Shell {
     pub(crate) fn badge(
         &self,
@@ -71,29 +92,53 @@ impl Shell {
         }
         view
     }
-    pub(crate) fn question_cards(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let mut list = stack().p_4().gap_3();
-        if let Some(error) = &self.inbox.error {
-            list = list.child(div().text_color(rgb(t.colors[2])).child(error.clone()));
-        }
-        let mut open: Vec<_> = self.questions().iter().filter(|q| waiting(q)).collect();
+    // The watcher can reorder the store immediately after a write. Keep the
+    // original sort keys and card until its own exit has completed.
+    pub(crate) fn waiting_cards(&self) -> (Vec<&Question>, usize) {
+        let exits = &self.inbox.exits;
+        let mut open: Vec<_> = self
+            .questions()
+            .iter()
+            .filter(|q| waiting(q) && !exits.contains_key(&q.header.id))
+            .chain(exits.values().map(|exit| &exit.original))
+            .collect();
         open.sort_by_key(|q| {
             (
                 self.selected.as_ref() != Some(&q.header.id),
                 q.header.status == Status::SetAside,
+                &q.header.created,
+                &q.header.id,
             )
         });
-        if open.is_empty() {
-            list = list.child("Nothing is waiting on you. Answered questions are kept below.");
+        let count = open
+            .iter()
+            .filter(|q| {
+                exits.get(&q.header.id).is_none_or(|exit| {
+                    exit.phase == State::Receipt || self.question(&q.header.id).is_some_and(waiting)
+                })
+            })
+            .count();
+        (open, count)
+    }
+    pub(crate) fn question_cards(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let (open, count) = self.waiting_cards();
+        let title = if count == 0 && self.inbox.highlight.is_none() {
+            "Nothing is waiting on you. Answered questions are kept below.".to_owned()
         } else {
-            list = list.child(
-                div()
-                    .text_size(px(18.))
-                    .child(format!("Waiting on you · {}", open.len())),
-            );
-        }
+            format!("Waiting on you · {count}")
+        };
+        let mut list = stack().p_4().gap_0().child(
+            div()
+                .when(count != 0 || self.inbox.highlight.is_some(), |d| {
+                    d.text_size(px(18.))
+                })
+                .when(self.inbox.highlight.is_some(), |d| {
+                    d.text_color(rgb(t.colors[1]))
+                })
+                .child(title),
+        );
         for q in open {
-            list = list.child(self.question_card(q, t, cx));
+            list = list.child(self.waiting_card(q, t, cx));
         }
         for (status, title) in [
             (Status::NeedsEvidence, "Waiting for evidence"),
@@ -104,16 +149,76 @@ impl Shell {
                 .questions()
                 .iter()
                 .rev()
-                .filter(|q| q.header.status == status)
+                .filter(|q| {
+                    q.header.status == status && !self.inbox.exits.contains_key(&q.header.id)
+                })
                 .peekable();
             if items.peek().is_some() {
                 list = list.child(div().pt_3().text_size(px(16.)).child(title));
             }
             for q in items {
-                list = list.child(self.question_card(q, t, cx));
+                list = list.child(div().pt_3().child(self.question_card(q, t, cx)));
             }
         }
         list
+    }
+    fn waiting_card(&self, q: &Question, t: Theme, cx: &Context<Self>) -> gpui::AnyElement {
+        let id = &q.header.id;
+        let content = div().pt_3().child(self.question_card(q, t, cx));
+        let shell = cx.entity();
+        let key = id.clone();
+        let Some(exit) = self.inbox.exits.get(id) else {
+            return div()
+                .child(content)
+                .on_children_prepainted(move |bounds, _, cx| {
+                    if let Some(card) = bounds.first() {
+                        shell.update(cx, |s, _| {
+                            if let Some(height) = s.inbox.heights.get_mut(&key) {
+                                *height = card.size.height;
+                            }
+                        });
+                    }
+                })
+                .into_any_element();
+        };
+        let height = exit.height;
+        let wrapper = div()
+            .overflow_hidden()
+            .child(content.when(height > px(0.), |d| d.h(height)));
+        if height <= px(0.) {
+            return wrapper.into_any_element();
+        }
+        let resize = move |d: Div, fraction: f32| {
+            d.h(px(f32::from(height).mul_add(fraction, 0.)))
+                .opacity(fraction)
+        };
+        if exit.phase != State::Leaving || self.inbox.snapshot {
+            return resize(wrapper, exit.remaining).into_any_element();
+        }
+        wrapper
+            .with_animation(
+                SharedString::from(format!("collapse-{id}")),
+                // Use GPUI's timer-backed wakes: Wayland can coalesce frame
+                // callbacks for the entire exit on a busy display.
+                Animation::new(COLLAPSE)
+                    .with_max_fps(60.)
+                    .with_easing(gpui::ease_in_out),
+                move |d, progress| {
+                    let key = key.clone();
+                    let shell = shell.clone();
+                    let fraction = progress.mul_add(-1., 1.);
+                    // ui shot renders a new window. Freeze the last painted frame
+                    // there rather than starting another animation at full height.
+                    resize(d, fraction).on_children_prepainted(move |_, _, cx| {
+                        shell.update(cx, |s, _| {
+                            if let Some(exit) = s.inbox.exits.get_mut(&key) {
+                                exit.remaining = fraction;
+                            }
+                        });
+                    })
+                },
+            )
+            .into_any_element()
     }
     fn question_card(
         &self,
@@ -123,13 +228,17 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         let h = &q.header;
         let id = &h.id;
+        let exit = self.inbox.exits.get(id);
         let mut card = stack()
             .id(SharedString::from(id.clone()))
             .p_4()
             .rounded_md()
             .bg(rgb(t.surface))
             .border_1()
-            .border_color(rgb(if self.selected.as_ref() == Some(id) {
+            .when(exit.is_some(), Styled::h_full)
+            .border_color(rgb(if exit.is_some() {
+                t.colors[1]
+            } else if self.selected.as_ref() == Some(id) {
                 t.accent
             } else {
                 t.border
@@ -142,7 +251,11 @@ impl Shell {
             .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
                 "{} · {asker} · {} · {id}",
                 h.ticket,
-                h.status.as_str()
+                if exit.is_some() {
+                    "recorded"
+                } else {
+                    h.status.as_str()
+                }
             )))
             .child(
                 div()
@@ -176,44 +289,60 @@ impl Shell {
             }
             card = card.child(evidence);
         }
+        if let Some(exit) = exit {
+            return card.child(
+                div()
+                    .truncate()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(t.colors[1]))
+                    .child(format!("✓  {}", exit.label)),
+            );
+        }
+        if let Some(error) = self.inbox.card_error(id) {
+            card = card.child(div().text_color(rgb(t.colors[2])).child(error.to_owned()));
+        }
         if let Some(a) = &h.answer {
             card = card.child(label("Your answer", t)).child(answer(a));
         }
-        if let Some(notice) = self
+        card.children(self.delivery_notice(q, t))
+            .child(self.responses(q, t, cx))
+    }
+    fn delivery_notice(&self, q: &Question, t: Theme) -> Option<Div> {
+        let h = &q.header;
+        let id = &h.id;
+        let notice = self
             .inbox
             .notices
             .get(id)
-            .filter(|n| n.revision == q.history.len())
-        {
-            let verb = match h.status {
-                Status::Answered => "Answered",
-                Status::NeedsEvidence => "Evidence requested",
-                Status::Open => "Reopened",
-                Status::SetAside | Status::Withdrawn | Status::Absent => "Saved",
-            };
-            let target = notice
-                .asker
-                .name
-                .as_deref()
-                .unwrap_or(&notice.asker.address);
-            let message = match notice.result {
-                Some(true) => format!("{verb} · sent to {target}"),
-                None => format!("{verb} · sending to {target}…"),
-                Some(false) => format!(
-                    "{verb} · not delivered to {target}. Saved on disk. Choose Resend to try again."
-                ),
-            };
-            card = card.child(
-                div()
-                    .text_color(rgb(if notice.result == Some(false) {
-                        t.colors[0]
-                    } else {
-                        t.colors[1]
-                    }))
-                    .child(message),
-            );
-        }
-        card.child(self.responses(q, t, cx))
+            .filter(|n| n.revision == q.history.len())?;
+        let verb = match h.status {
+            Status::Answered => "Answered",
+            Status::NeedsEvidence => "Evidence requested",
+            Status::Open => "Reopened",
+            Status::SetAside | Status::Withdrawn | Status::Absent => "Saved",
+        };
+        let target = notice
+            .asker
+            .name
+            .as_deref()
+            .unwrap_or(&notice.asker.address);
+        let message = match notice.result {
+            Some(true) => format!("{verb} · sent to {target}"),
+            None => format!("{verb} · sending to {target}…"),
+            Some(false) => format!(
+                "{verb} · not delivered to {target}. Saved on disk. Choose Resend to try again."
+            ),
+        };
+        Some(
+            div()
+                .text_color(rgb(if notice.result == Some(false) {
+                    t.colors[0]
+                } else {
+                    t.colors[1]
+                }))
+                .child(message),
+        )
     }
     fn responses(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
         let h = &q.header;
