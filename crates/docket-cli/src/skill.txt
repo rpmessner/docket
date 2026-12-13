@@ -10,6 +10,11 @@ In a new Git repo, run `docket init --prefix app` to create `tickets/` and
 
 ## Pick and finish work
 
+`docket ready` means unblocked, not approved. Use `docket ready --go --json`
+for work Ryan approved directly or via an epic. Agents must never change
+marks on real repos. Never pass `--ryan`. `docket ui send go ID` and
+`docket ui send ungo ID` act as Ryan: scratch tests only, with that ticket open.
+
     docket ready
     docket show app-1
     docket update app-1 --status in_progress

@@ -83,6 +83,9 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
         ticket.ticket_type.as_str(),
         ticket.created
     )?;
+    if let Some(mark) = &ticket.go {
+        writeln!(out, "Go: Ryan at {}", mark.at)?;
+    }
     if let Some(stage) = &ticket.stage {
         writeln!(out, "Stage: {stage}")?;
     }
@@ -94,17 +97,22 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
     }
     writeln!(out, "\n{}", ticket.body)
 }
+pub(crate) enum List {
+    All,
+    Ready,
+    Go,
+}
 pub(crate) fn tickets(
     repo: &Repository,
     status: Option<&str>,
     kind: Option<&str>,
-    ready: bool,
+    list: List,
     use_json: bool,
 ) -> io::Result<()> {
-    let tickets = if ready {
-        repo.ready(status, kind)
-    } else {
-        repo.list(status, kind)
+    let tickets = match list {
+        List::Go => repo.ready_go(status, kind),
+        List::Ready => repo.ready(status, kind),
+        List::All => repo.list(status, kind),
     };
     if use_json {
         return json(&tickets);
@@ -119,7 +127,10 @@ pub(crate) fn tickets(
         .flatten()
         .collect::<Vec<_>>()
         .join(", ");
-        if ready {
+        if matches!(list, List::Go) {
+            return writeln!(out, "No matching approved work is ready.");
+        }
+        if matches!(list, List::Ready) {
             // Count by type, independent of the status filter. An open epic is
             // a container, not blocked work. Reuse the core eligibility rule.
             let open = repo

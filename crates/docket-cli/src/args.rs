@@ -185,7 +185,7 @@ impl Args<'_> {
             }
             "ui send" => !self.words.is_empty(),
             "tree" | "graph" => self.words.len() <= 1,
-            "ui shot" | "show" | "update" | "reopen" | "close" => self.words.len() == 1,
+            "ui shot" | "show" | "update" | "reopen" | "go" | "close" => self.words.len() == 1,
             "stage" => {
                 matches!(self.words.as_slice(), [_] if self.options.contains_key("--clear"))
                     || matches!(self.words.as_slice(), [_,_] if self.options.is_empty())

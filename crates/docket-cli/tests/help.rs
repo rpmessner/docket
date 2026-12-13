@@ -37,6 +37,7 @@ mod tests {
             "close",
             "reopen",
             "stage",
+            "go",
             "dep",
             "dep add",
             "dep rm",
