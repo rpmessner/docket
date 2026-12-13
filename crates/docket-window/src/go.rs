@@ -39,7 +39,7 @@ enum Preview {
 
 #[derive(Default)]
 pub(super) struct Panel {
-    scroll: gpui::ScrollHandle,
+    pub(super) scroll: gpui::ScrollHandle,
     preview: Preview,
     receipt: Option<GoReceipt>,
     // Keep the clicked row in place until the watch catches up, then offer Undo in the bar.

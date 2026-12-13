@@ -353,8 +353,8 @@ impl Shell {
                 .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
                     let event = match e.keystroke.key.as_str() {
                         "escape" => Event::Close,
-                        "left" => Event::Previous,
-                        "right" => Event::Next,
+                        "left" if !e.keystroke.modifiers.alt => Event::Previous,
+                        "right" if !e.keystroke.modifiers.alt => Event::Next,
                         "+" | "=" => Event::Enlarge,
                         "-" => Event::Reduce,
                         _ => return,

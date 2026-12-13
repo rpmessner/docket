@@ -297,9 +297,11 @@ impl Shell {
             .id(SharedString::from(id.clone()))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |s, _, _, _| {
+                cx.listener(move |s, _, _, cx| {
+                    s.begin_visit();
                     s.desk.engaged = Some(key.clone());
                     s.layout(crate::desk::Event::Decisions);
+                    cx.notify();
                 }),
             )
             .p_4()

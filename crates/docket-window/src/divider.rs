@@ -88,11 +88,12 @@ impl Shell {
         if self.desk.layout.split() {
             self.divider_focus
                 .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
-            if window.focused(cx).is_none() {
-                self.desk_focus
-                    .get_or_insert_with(|| cx.focus_handle())
-                    .focus(window, cx);
-            }
+        }
+        // Root keyboard navigation needs a focus path even without a divider.
+        if window.focused(cx).is_none() {
+            self.desk_focus
+                .get_or_insert_with(|| cx.focus_handle())
+                .focus(window, cx);
         }
     }
     pub(super) fn split_position(&self) -> Pixels {
@@ -177,7 +178,11 @@ impl Shell {
                     w.focus_next(cx);
                 }
             }
-            "left" | "right" if focus.is_focused(w) && !self.divider.dragging() => {
+            "left" | "right"
+                if !e.keystroke.modifiers.alt
+                    && focus.is_focused(w)
+                    && !self.divider.dragging() =>
+            {
                 let width = self.ticket_width();
                 self.set_width(if e.keystroke.key == "left" {
                     width.saturating_sub(10)
