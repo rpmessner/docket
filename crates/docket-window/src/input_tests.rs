@@ -1107,7 +1107,9 @@ fn inactive_repo_badge_tracks_asks_and_answers_without_switching() {
     .expect("fixture");
     let mut model = Model::read(&config);
     let feed = std::mem::take(&mut model.feed);
-    store.change(&id, Action::Accept, true).expect("answer");
+    store
+        .change(&id, Action::Accept, Some(docket_core::Role::Owner))
+        .expect("answer");
     // A question-only refresh must not need the inactive ticket files.
     fs::rename(alpha.join("tickets"), alpha.join("unavailable")).expect("hide tickets");
     let _watch = session.shell.update(&mut session.app, |s, cx| {
@@ -1211,8 +1213,12 @@ fn a_stale_card_cannot_replace_a_newer_decision() {
     let mut session = Session::open();
     let (store, id) = session.ask(None);
     let card = store.show(&id).expect("original");
-    store.change(&id, Action::Accept, true).expect("accept");
-    store.change(&id, Action::Reopen, true).expect("reopen");
+    store
+        .change(&id, Action::Accept, Some(docket_core::Role::Owner))
+        .expect("accept");
+    store
+        .change(&id, Action::Reopen, Some(docket_core::Role::Owner))
+        .expect("reopen");
     assert!(store.respond(&card, Action::Accept).is_err());
     session.click(225., 698.);
     session.click(64., 305.);

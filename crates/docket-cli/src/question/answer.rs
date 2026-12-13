@@ -2,11 +2,11 @@ use super::{Action, CliError, Questions, change, usage};
 
 pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<(), CliError> {
     let Some((id, args)) = args.split_first() else {
-        return Err(usage("expected answer <id> --ryan <response>").into());
+        return Err(usage("expected answer <id> --owner <response>").into());
     };
-    let (ryan, args) = match args {
-        [flag, rest @ ..] if flag == "--ryan" => (true, rest),
-        _ => (false, args),
+    let (role, args) = match args {
+        [flag, rest @ ..] if flag == "--owner" => (Some(docket_core::Role::Owner), rest),
+        _ => (None, args),
     };
     let action = match args {
         [flag] if flag == "--accept" => Action::Accept,
@@ -22,5 +22,5 @@ pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<(), 
             .into());
         }
     };
-    change(store, id, action, ryan, json)
+    change(store, id, action, role, json)
 }

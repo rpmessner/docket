@@ -82,8 +82,8 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
 }
 
 pub(super) fn set(args: &Args<'_>) -> Result<(), CliError> {
-    if !args.options.contains_key("--ryan") {
-        return Err(usage("Only Ryan may change build limits. Use --ryan.").into());
+    if !args.options.contains_key("--owner") {
+        return Err(usage("Only the owner may change build limits. Use --owner.").into());
     }
     let value = match (args.words.as_slice(), args.options.contains_key("--clear")) {
         ([], true) => None,

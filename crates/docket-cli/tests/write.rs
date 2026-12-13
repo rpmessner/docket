@@ -55,7 +55,7 @@ mod tests {
     }
 
     #[test]
-    fn go_requires_ryan_and_close_revokes_it() {
+    fn go_requires_owner_and_close_revokes_it() {
         let repo = Repo::new();
         for action in [vec!["go", "test-1"], vec!["go", "test-1", "--clear"]] {
             let denied = repo.run(env!("CARGO_BIN_EXE_docket"), &action);
@@ -63,19 +63,19 @@ mod tests {
             assert!(
                 String::from_utf8(denied.stderr)
                     .expect("message")
-                    .contains("Ryan")
+                    .contains("owner")
             );
-            let mark = repo.ok(&["go", "test-1", "--ryan"]);
-            assert!(mark.contains(r#""by":"ryan""#));
+            let mark = repo.ok(&["go", "test-1", "--owner"]);
+            assert!(mark.contains(r#""by":"owner""#));
             assert_eq!(repo.ok(&["show", "test-1"]), mark);
             assert_eq!(
                 repo.ok(&["ready", "--go", "--json"]),
                 repo.ok(&["ls", "--json"])
             );
         }
-        repo.ok(&["go", "test-1", "--clear", "--ryan"]);
+        repo.ok(&["go", "test-1", "--clear", "--owner"]);
         assert_eq!(repo.file("test-1"), ORIGINAL);
-        repo.ok(&["go", "test-1", "--ryan"]);
+        repo.ok(&["go", "test-1", "--owner"]);
         repo.ok(&["close", "test-1", "--reason", "done"]);
         assert!(!repo.file("test-1").contains("go:"));
         repo.ok(&["reopen", "test-1"]);

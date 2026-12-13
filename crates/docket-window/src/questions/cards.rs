@@ -205,6 +205,54 @@ impl Shell {
             )
             .into_any_element()
     }
+    fn question_meta(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
+        let h = &q.header;
+        let id = &h.id;
+        let exit = self.inbox.exits.get(id);
+        let recipient = if waiting(q) && exit.is_none() {
+            format!("For {} · ", self.owner_name().unwrap_or("the owner"))
+        } else {
+            String::new()
+        };
+        let asker = h
+            .asked_by
+            .as_ref()
+            .map_or("No terminal", |a| a.name.as_deref().unwrap_or(&a.address));
+        let mut meta = row()
+            .text_xs()
+            .text_color(rgb(t.muted))
+            .when(!recipient.is_empty(), |meta| meta.child(recipient));
+        if let Some(url) = &h.pull
+            && let Some((repo, number)) = docket_core::question::pull_identity(url)
+            && let Some(n) = q.evidence.iter().position(|item| item == url)
+        {
+            let key = id.clone();
+            let title = self
+                .pull_title(url)
+                .map_or_else(String::new, |title| format!(" · {title}"));
+            meta = meta.child(
+                div()
+                    .id("pull-subject")
+                    .text_color(rgb(t.accent))
+                    .child(format!("{repo} #{number}{title} ↗"))
+                    .when(exit.is_none(), |link| {
+                        link.cursor_pointer()
+                            .hover(Styled::underline)
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.click_question(&key, Command::Inspect(n), cx);
+                            }))
+                    }),
+            );
+        } else if let Some(ticket) = &h.ticket {
+            meta = meta.child(ticket.clone());
+        }
+        let status = if exit.is_some() {
+            "recorded"
+        } else {
+            h.status.as_str()
+        };
+        meta.child(format!("· {asker} · {status} · {id}"))
+    }
     fn question_card(
         &self,
         q: &Question,
@@ -227,45 +275,8 @@ impl Shell {
                 t.accent
             } else {
                 t.border
-            }));
-        let asker = h
-            .asked_by
-            .as_ref()
-            .map_or("No terminal", |a| a.name.as_deref().unwrap_or(&a.address));
-        let mut meta = row().text_xs().text_color(rgb(t.muted));
-        if let Some(url) = &h.pull
-            && let Some((repo, number)) = docket_core::question::pull_identity(url)
-            && let Some(n) = q.evidence.iter().position(|item| item == url)
-        {
-            let key = id.clone();
-            let title = self
-                .pull_title(url)
-                .map_or_else(String::new, |title| format!(" · {title}"));
-            meta = meta.child(
-                div()
-                    .id("pull-subject")
-                    .text_color(rgb(t.accent))
-                    .child(format!("{repo} #{number}{title} ↗"))
-                    .when(exit.is_none(), |link| {
-                        link.cursor_pointer()
-                            .hover(Styled::underline)
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.click_question(&key, Command::Inspect(n), cx)
-                            }))
-                    }),
-            );
-        } else if let Some(ticket) = &h.ticket {
-            meta = meta.child(ticket.clone());
-        }
-        card = card
-            .child(meta.child(format!(
-                "· {asker} · {} · {id}",
-                if exit.is_some() {
-                    "recorded"
-                } else {
-                    h.status.as_str()
-                }
-            )))
+            }))
+            .child(self.question_meta(q, t, cx))
             .child(
                 div()
                     .text_size(px(17.))

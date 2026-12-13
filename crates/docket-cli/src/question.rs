@@ -35,10 +35,10 @@ fn change(
     store: &Questions,
     id: &str,
     action: Action,
-    ryan: bool,
+    role: Option<docket_core::Role>,
     json: bool,
 ) -> Result<(), CliError> {
-    let result = store.change(id, action, ryan)?;
+    let result = store.change(id, action, role)?;
     if let (Some(asker), Some(message)) = (&result.question.header.asked_by, result.notification)
         && let Err(reason) = herdr::send(asker, id, result.question.header.status, &message)
     {
@@ -81,17 +81,33 @@ fn display(q: &Question, json: bool) -> Result<(), CliError> {
     render(q, json).map_err(CliError::Stdout)
 }
 // Files omit the unused subject. CLI readers always get both keys.
-fn json_question(q: &Question) -> io::Result<serde_json::Value> {
-    let mut value = serde_json::to_value(q)?;
-    if let Some(fields) = value.as_object_mut() {
-        fields.entry("ticket").or_insert(serde_json::Value::Null);
-        fields.entry("pull").or_insert(serde_json::Value::Null);
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum JsonQuestion<'a> {
+    Ticket {
+        #[serde(flatten)]
+        question: &'a Question,
+        pull: (),
+    },
+    Pull {
+        #[serde(flatten)]
+        question: &'a Question,
+        ticket: (),
+    },
+}
+fn json_question(question: &Question) -> JsonQuestion<'_> {
+    if question.header.pull.is_some() {
+        JsonQuestion::Pull {
+            question,
+            ticket: (),
+        }
+    } else {
+        JsonQuestion::Ticket { question, pull: () }
     }
-    Ok(value)
 }
 fn render(q: &Question, json: bool) -> io::Result<()> {
     if json {
-        return output::json(&json_question(q)?);
+        return output::json(&json_question(q));
     }
     let mut out = io::stdout().lock();
     summary(&mut out, q)?;

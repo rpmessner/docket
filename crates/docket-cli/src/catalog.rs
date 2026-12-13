@@ -87,7 +87,7 @@ const ASK: &[Flag] = &[
         "Required. confirm, choice, multi or text.",
     ),
     ("--title", "TEXT", "Required. Short decision title."),
-    ("--ask", "TEXT", "Required. Full question for Ryan."),
+    ("--ask", "TEXT", "Required. Full question for the owner."),
     (
         "--option",
         "TEXT",
@@ -106,7 +106,7 @@ const ASK: &[Flag] = &[
     ),
 ];
 const ANSWER: &[Flag] = &[
-    ("--ryan", "", "Required. Only Ryan may answer."),
+    ("--owner", "", "Required. Only the owner may answer."),
     ("--accept", "", "Accept a confirm question."),
     (
         "--pick",
@@ -159,7 +159,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--go",
                 "",
-                "Only Ryan-approved work, including via an epic. Sort by priority then ID."
+                "Only owner-approved work, including via an epic. Sort by priority then ID."
             )
         ],
         ["ready", "ready --type bug", "ready --go --json"],
@@ -336,8 +336,8 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Write,
         "build-limit",
-        "Set or clear a build limit (Ryan only).",
-        "<number> | --clear [--repo] --ryan",
+        "Set or clear a build limit (owner only).",
+        "<number> | --clear [--repo] --owner",
         "Zero pauses dispatch. The global limit counts all builds. A repo limit also caps builds with this repo's ticket prefix. Agents must never change limits.",
         &[
             (
@@ -346,22 +346,29 @@ pub(crate) static COMMANDS: &[Command] = &[
                 "Apply to the current repo instead of globally."
             ),
             ("--clear", "", "Remove this limit."),
-            ("--ryan", "", "Required. Only Ryan may change limits.")
+            ("--owner", "", "Required. Only the owner may change limits.")
         ],
-        ["build-limit 3 --ryan", "build-limit --repo --clear --ryan"],
+        [
+            "build-limit 3 --owner",
+            "build-limit --repo --clear --owner"
+        ],
         "The updated limit and prefix (null for global)."
     ),
     command!(
         Write,
         "go",
-        "Approve or clear work (Ryan only).",
-        "<id> [--clear] --ryan",
+        "Approve or clear work (owner only).",
+        "<id> [--clear] --owner",
         "Agents must never set or clear go marks. An epic approves all descendants.\nClearing a child cannot override an epic. Closing removes the direct mark.\nUse only after switching the repo to docket check.",
         &[
             ("--clear", "", "Remove the direct mark."),
-            ("--ryan", "", "Required. Only Ryan may change go marks.")
+            (
+                "--owner",
+                "",
+                "Required. Only the owner may change go marks."
+            )
         ],
-        ["go app-1 --ryan", "go app-1 --clear --ryan"],
+        ["go app-1 --owner", "go app-1 --clear --owner"],
         TICKET
     ),
     command!(
@@ -430,7 +437,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Questions,
         "question",
-        "Ask Ryan for a decision.",
+        "Ask the owner for a decision.",
         "<command>",
         GROUP,
         &[],
@@ -440,7 +447,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Questions,
         "question new",
-        "Record a question for Ryan.",
+        "Record a question for the owner.",
         "[options]",
         "Use confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.",
         ASK,
@@ -477,13 +484,13 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Questions,
         "question answer",
-        "Respond to a question (Ryan only).",
-        "<id> --ryan <response>",
-        "Give the question ID, then --ryan, then one response: quoted text or\none of the response options below. There is no default response.",
+        "Respond to a question (owner only).",
+        "<id> --owner <response>",
+        "Give the question ID, then --owner, then one response: quoted text or\none of the response options below. There is no default response.",
         ANSWER,
         [
-            "question answer app-q-0123456789abcdef --ryan --accept",
-            "question answer app-q-0123456789abcdef --ryan --pick CSV"
+            "question answer app-q-0123456789abcdef --owner --accept",
+            "question answer app-q-0123456789abcdef --owner --pick CSV"
         ],
         QUESTION
     ),
@@ -516,13 +523,17 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Questions,
         "question reopen",
-        "Reconsider an answer (Ryan only).",
-        "<id> --ryan",
+        "Reconsider an answer (owner only).",
+        "<id> --owner",
         QID,
-        &[("--ryan", "", "Required. Only Ryan can reopen an answer.")],
+        &[(
+            "--owner",
+            "",
+            "Required. Only the owner can reopen an answer."
+        )],
         [
-            "question reopen app-q-0123456789abcdef --ryan",
-            "question reopen app-q-0123456789abcdef --ryan --json"
+            "question reopen app-q-0123456789abcdef --owner",
+            "question reopen app-q-0123456789abcdef --owner --json"
         ],
         QUESTION
     ),
@@ -607,7 +618,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ui send",
         "Navigate the running window.",
         "<event> [args...]",
-        "board | graph [board epic ID] | questions | timeline | pulls | repo NAME | select ID | close\nOpen ticket: go ID | ungo ID act as Ryan. Agents: scratch repos only.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, Ryan only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nGraph only: next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
+        "board | graph [board epic ID] | questions | timeline | pulls | repo NAME | select ID | close\nOpen ticket: go ID | ungo ID act as the owner. Agents: scratch repos only.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, owner only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nGraph only: next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
         &[],
         [
             "ui send select app-1.2",

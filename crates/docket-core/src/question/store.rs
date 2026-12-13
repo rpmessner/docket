@@ -132,8 +132,13 @@ impl Questions {
                     "expected an open confirmation for one pull request",
                 ));
             }
-            self.publish_locked(&card.header.id, Action::Accept, true, Some(card))
-                .map(|change| change.question)
+            self.publish_locked(
+                &card.header.id,
+                Action::Accept,
+                Some(crate::Role::Owner),
+                Some(card),
+            )
+            .map(|change| change.question)
         })
     }
 
@@ -181,41 +186,52 @@ impl Questions {
         let id = format!("{}-q-{random:016x}", self.prefix);
         let mut q = Question::create(id, draft).map_err(|e| io(&dir, e))?;
         if accept {
-            q.apply(Action::Accept, true).map_err(|e| io(&dir, e))?;
+            q.apply(Action::Accept, Some(crate::Role::Owner))
+                .map_err(|e| io(&dir, e))?;
         }
         fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
         self.save(&q, None)?;
         Ok(q)
     }
-    /// Ryan's caller (window or explicit CLI opt-in) passes `true` for `ryan`.
+    /// Only the window or an explicit CLI flag asserts the owner role.
     /// The caller may deliver the returned notification to `header.asked_by`.
     /// # Errors
     /// Refuses invalid transitions, bad input, concurrent edits and failed writes.
-    pub fn change(&self, id: &str, action: Action, ryan: bool) -> Result<Change, RepositoryError> {
-        self.publish(id, action, ryan, None)
+    pub fn change(
+        &self,
+        id: &str,
+        action: Action,
+        role: Option<crate::Role>,
+    ) -> Result<Change, RepositoryError> {
+        self.publish(id, action, role, None)
     }
-    /// Apply a window response only to the exact card Ryan saw.
+    /// Apply a window response only to the exact card the owner saw.
     /// # Errors
     /// Also refuses a stale card, including one reopened in a different window.
     pub fn respond(&self, card: &Question, action: Action) -> Result<Change, RepositoryError> {
-        self.publish(&card.header.id, action, true, Some(card))
+        self.publish(
+            &card.header.id,
+            action,
+            Some(crate::Role::Owner),
+            Some(card),
+        )
     }
     fn publish(
         &self,
         id: &str,
         action: Action,
-        ryan: bool,
+        role: Option<crate::Role>,
         expected: Option<&Question>,
     ) -> Result<Change, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
-            self.publish_locked(id, action, ryan, expected)
+            self.publish_locked(id, action, role, expected)
         })
     }
     fn publish_locked(
         &self,
         id: &str,
         action: Action,
-        ryan: bool,
+        role: Option<crate::Role>,
         expected: Option<&Question>,
     ) -> Result<Change, RepositoryError> {
         let (mut question, original) = self.read(id)?;
@@ -226,7 +242,7 @@ impl Questions {
             ));
         }
         let path = self.path(id)?;
-        let next = question.apply(action, ryan).map_err(|e| io(&path, e))?;
+        let next = question.apply(action, role).map_err(|e| io(&path, e))?;
         let mut notification = None;
         for effect in next.effects {
             match effect {

@@ -70,11 +70,11 @@ pub struct Question {
 }
 
 impl Action {
-    fn event(&self, ryan: bool) -> Event {
+    fn event(&self, role: Option<crate::Role>) -> Event {
         match self {
             Self::AddEvidence(_) => Event::AddEvidence,
             Self::Withdraw => Event::Withdraw,
-            _ if !ryan => Event::AgentAnswer,
+            _ if role != Some(crate::Role::Owner) => Event::AgentAnswer,
             Self::Accept | Self::Write(_) | Self::Pick(_) => Event::Answer,
             Self::SetAside => Event::SetAside,
             Self::RequestEvidence => Event::RequestEvidence,
@@ -128,7 +128,7 @@ fn evidence(s: &str) -> bool {
 }
 fn transition(state: State, event: Event) -> io::Result<Step> {
     step(state, event).map_err(|reason| match reason {
-        super::Refused::RyanOnly => Error::other("only Ryan may answer or reopen a question"),
+        super::Refused::OwnerOnly => Error::other("only the owner may answer or reopen a question"),
         super::Refused::InvalidTransition => {
             Error::other(format!("{event:?} refused: question is {}", state.as_str()))
         }
@@ -147,7 +147,9 @@ pub fn pull_identity(url: &str) -> Option<(&str, u64)> {
             && s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || (dots && c == '.'))
     };
-    let n = number.parse::<u64>().ok()?;
+    let Ok(n) = number.parse::<u64>() else {
+        return None;
+    };
     (segment(owner, false) && segment(name, true) && n > 0 && number == n.to_string())
         .then_some((repo, n))
 }
@@ -194,8 +196,8 @@ impl Question {
             && matches!(self.header.status, State::Open | State::SetAside)
             && self.evidence.iter().any(|item| item == url)
     }
-    pub(super) fn apply(&mut self, action: Action, ryan: bool) -> io::Result<Step> {
-        let next = transition(self.header.status, action.event(ryan))?;
+    pub(super) fn apply(&mut self, action: Action, role: Option<crate::Role>) -> io::Result<Step> {
+        let next = transition(self.header.status, action.event(role))?;
         action.validate(&self.header)?;
         let at = jiff::Timestamp::now().to_string();
         for effect in next.effects {
@@ -221,24 +223,23 @@ impl Question {
     // Replay on read: never expose stale approval metadata after a reopening.
     fn validate(&self) -> io::Result<()> {
         let h = &self.header;
-        match (&h.ticket, &h.pull) {
-            (Some(id), None) if crate::valid_id(id) => (),
-            (None, Some(url))
-                if h.kind == Kind::Confirm
+        let valid_subject = match (&h.ticket, &h.pull) {
+            (Some(id), None) => crate::valid_id(id),
+            (None, Some(url)) => {
+                h.kind == Kind::Confirm
                     && pull_identity(url).is_some()
                     && self.evidence.contains(url)
                     && !self
                         .evidence
                         .iter()
-                        .any(|s| s != url && pull_identity(s).is_some()) =>
-            {
-                ()
+                        .any(|s| s != url && pull_identity(s).is_some())
             }
-            _ => {
-                return Err(Error::other(
-                    "expected a ticket or a confirm question for one GitHub pull request",
-                ));
-            }
+            _ => false,
+        };
+        if !valid_subject {
+            return Err(Error::other(
+                "expected a ticket or a confirm question for one GitHub pull request",
+            ));
         }
         if h.title.trim().is_empty()
             || self.ask.trim().is_empty()
@@ -257,7 +258,7 @@ impl Question {
             if let Action::AddEvidence(items) = &entry.action {
                 added.extend_from_slice(items);
             }
-            state = transition(state, entry.action.event(true))?.to;
+            state = transition(state, entry.action.event(Some(crate::Role::Owner)))?.to;
         }
         let answer = self.history.last().filter(|_| state == State::Answered);
         if state != h.status

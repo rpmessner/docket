@@ -39,11 +39,61 @@ class Commands(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_product_names_roles_not_people(self):
+        root = Path(__file__).resolve().parents[3]
+        name = 'ry' + 'an'
+        allowed = {
+            'crates/docket-cli/src/args.rs': [f'arg == "--{name}"'],
+            'crates/docket-core/src/codec.rs': [f'Some("owner" | "{name}")'],
+            'crates/docket-cli/tests/commands.py': [f"old = '--{name}'", f"by='{name}'"],
+        }
+        for scope in ['crates', 'docs', 'AGENTS.md', 'README.md']:
+            base = root / scope
+            for path in base.rglob('*') if base.is_dir() else [base]:
+                if not path.is_file():
+                    continue
+                key = path.relative_to(root).as_posix()
+                text = path.read_bytes().decode(errors='replace')
+                for exception in allowed.get(key, []):
+                    text = text.replace(exception, '', 1)
+                self.assertFalse(name in text.lower(), key)
+
+    def test_legacy_flag_is_hidden_and_warns_once(self):
+        from unittest.mock import patch
+        self.put('test-1')
+        (self.root / 'docket.toml').write_text('prefix = "test"\n')
+        old = '--ryan'
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), PATH='/usr/bin'):
+            os.environ.pop('HC_TERMINAL_ID', None)
+            question = self.read('question', 'new', '--ticket', 'test-1', '--kind', 'text',
+                                 '--title', 'Release', '--ask', 'When?')['id']
+            for cmd, args in [(['go'], ['test-1', old]), (['build-limit'], ['2', old]),
+                              (['question', 'answer'], [question, old, '--text', old]),
+                              (['question', 'reopen'], [question, old])]:
+                result = self.run_cli(*cmd, *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, f'warning: {old} is deprecated; use --owner\n')
+                if 'answer' in cmd:
+                    self.assertIn(old, result.stdout)
+                help_text = self.run_cli(*cmd, '--help').stdout
+                self.assertNotIn(old, help_text)
+                self.assertIn('--owner', help_text)
+        self.assertNotIn(old, self.run_cli('--skill').stdout)
+
+    def test_legacy_mark_migrates_only_on_ticket_write(self):
+        self.put('test-1', go=dict(by='ryan', at='2026-12-13T01:02:03Z'))
+        path = self.root / 'tickets/test-1.md'
+        original = path.read_bytes()
+        self.assertEqual(self.run_cli('check').returncode, 0)
+        self.assertEqual(path.read_bytes(), original)
+        self.read('update', 'test-1', '--title', 'Changed')
+        self.assertIn('go: {"by":"owner","at":"2026-12-13T01:02:03Z"}', path.read_text())
+
     def test_capacity_counts_terminals_and_applies_both_limits(self):
         from unittest.mock import patch
         for ident in ['test-1', 'test-2', 'test-3']:
             self.put(ident, priority=1 if ident == 'test-3' else 2)
-            self.read('go', ident, '--ryan')
+            self.read('go', ident, '--owner')
         hc = self.root / 'hc'
         hc.write_text('''#!/bin/sh
 case "$1:$2" in
@@ -65,23 +115,23 @@ esac
             original = ('# Keep this\nrepos = ["~/demo"]\ncoordinator = "t1"\n'
                         'notifications = false\n[coordinators]\n"~/demo" = "t66"\n')
             config.write_text(original)
-            self.assertIn('Ryan', self.run_cli('build-limit', '4').stderr)
+            self.assertIn('owner', self.run_cli('build-limit', '4').stderr)
             self.assertEqual(config.read_text(), original)
-            self.read('build-limit', '4', '--ryan')
+            self.read('build-limit', '4', '--owner')
             result = self.read('capacity')
             self.assertEqual((result['limit'], result['remaining'], result['next']), (4, 1, ['test-3']))
-            self.read('build-limit', '1', '--repo', '--ryan')
+            self.read('build-limit', '1', '--repo', '--owner')
             expected = tomllib.loads(original)
             expected['builds'] = {'global': 4, 'repos': {'test': 1}}
             self.assertEqual(tomllib.loads(config.read_text()), expected)
             result = self.read('capacity')
             self.assertEqual((result['repo_limit'], result['repo_running']), (1, 2))
             self.assertEqual((result['remaining'], result['next']), (0, []))
-            self.read('build-limit', '--clear', '--repo', '--ryan')
-            self.read('build-limit', '0', '--ryan')
+            self.read('build-limit', '--clear', '--repo', '--owner')
+            self.read('build-limit', '0', '--owner')
             self.assertEqual(self.read('capacity')['remaining'], 0)
             self.assertIn(original, config.read_text())
-            self.read('build-limit', '--clear', '--ryan')
+            self.read('build-limit', '--clear', '--owner')
             cleared = tomllib.loads(config.read_text())
             cleared.pop('builds', None)
             self.assertEqual(cleared, tomllib.loads(original))
@@ -111,7 +161,7 @@ esac
         commit(14)
         self.put('test-3')
         with (self.root / 'tickets/test-1.md').open('a') as file:
-            file.write('## Notes\n- 2026-12-15 Ryan: working copy\n')
+            file.write('## Notes\n- 2026-12-15 user: working copy\n')
         args = ['ages', '--today', '2026-12-16']
         imported, active, new = self.read(*args)
         self.assertEqual([imported['id'], active['id'], new['id']], ['test-2', 'test-1', 'test-3'])
@@ -126,7 +176,7 @@ esac
                          [(imported['age_days'], 'created'), (2, 'commit'), (None, None)])
         self.assertEqual(self.read(*args, '--idle-over', '4'), [])
         with (self.root / 'tickets/test-2.md').open('a') as file:
-            file.write('## Notes\n- 2026-12-15 Ryan: after import\n')
+            file.write('## Notes\n- 2026-12-15 user: after import\n')
         self.assertEqual(self.read('ls', '--ages')[1]['idle_basis'], 'note')
         imported = self.read(*args)[0]
         self.assertEqual((imported['idle_days'], imported['effective_idle_days'], imported['idle_basis']),

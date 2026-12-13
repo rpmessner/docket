@@ -13,7 +13,7 @@ docket_fsm::machine! {
     states { Absent, Open, SetAside, NeedsEvidence, Answered, Withdrawn }
     events { Create, Answer, AgentAnswer, SetAside, RequestEvidence, AddEvidence, Reopen, Withdraw }
     effects { RecordAnswer, ClearAnswer, Publish, Notify }
-    refusals { RyanOnly, InvalidTransition }
+    refusals { OwnerOnly, InvalidTransition }
     transitions {
         Absent + Create => Open / [Publish];
         Open | SetAside + Answer => Answered / [RecordAnswer, Publish, Notify];
@@ -26,7 +26,7 @@ docket_fsm::machine! {
     refuse {
         Open | SetAside | NeedsEvidence | Answered | Withdrawn + Create => InvalidTransition;
         Absent | NeedsEvidence | Answered | Withdrawn + Answer => InvalidTransition;
-        Absent | Open | SetAside | NeedsEvidence | Answered | Withdrawn + AgentAnswer => RyanOnly;
+        Absent | Open | SetAside | NeedsEvidence | Answered | Withdrawn + AgentAnswer => OwnerOnly;
         Absent | SetAside | NeedsEvidence | Answered | Withdrawn + SetAside => InvalidTransition;
         Absent | NeedsEvidence | Answered | Withdrawn + RequestEvidence => InvalidTransition;
         Absent | Open | SetAside | Answered | Withdrawn + AddEvidence => InvalidTransition;

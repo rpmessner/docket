@@ -8,7 +8,7 @@ pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<(), 
         let rows = questions
             .iter()
             .map(super::json_question)
-            .collect::<io::Result<Vec<_>>>()?;
+            .collect::<Vec<_>>();
         return output::json(&rows).map_err(CliError::Stdout);
     }
     let mut out = io::stdout().lock();

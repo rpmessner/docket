@@ -11,9 +11,9 @@ In a new Git repo, run `docket init --prefix app` to create `tickets/` and
 ## Pick and finish work
 
 `docket ready` means unblocked, not approved. Use `docket ready --go --json`
-for work Ryan approved directly or via an epic. Agents must never change
-marks on real repos. Never pass `--ryan`. `docket ui send go ID` and
-`docket ui send ungo ID` act as Ryan: scratch tests only, with that ticket open.
+for work the owner approved directly or via an epic. Agents must never change
+marks on real repos. Never pass `--owner`. `docket ui send go ID` and
+`docket ui send ungo ID` act as the owner: scratch tests only, with that ticket open.
 
 Only an open window sends coordinator wakes. It notices new `ready --go`
 entries on reload (including CLI edits) and checks previously listed pull
@@ -41,9 +41,9 @@ Pick an open non-epic from ready (priority 0 first). If none qualify, inspect
 `docket ls --status in_progress` and `docket tree`. Verify the work before
 closing. For new work use `docket new 'Fix search'` and keep the returned id.
 
-## Ask Ryan and wait
+## Ask the owner and wait
 
-Only Ryan may answer or reopen a question. Never pass --ryan as an agent.
+Only the owner may answer or reopen a question. Never pass --owner as an agent.
 Where the repo permits questions, ask before acting on an unresolved decision:
 
     docket question new --ticket app-1 --kind confirm --title 'Release?' \
@@ -72,6 +72,7 @@ In $XDG_CONFIG_HOME/docket/config.toml (default ~/.config/docket/config.toml):
     repos = ["~/dev/docket", "~/dev/form-engine"]
     coordinator = "t1"
     notifications = true
+    # owner_name = "Alex"  # Optional window label only. The role stays owner.
 
     [coordinators]
     "~/dev/form-engine" = "t66"
@@ -91,7 +92,7 @@ records a real answer. Agents must not answer, reopen or resend on the user's be
 `docket ui shot board.png` saves a new PNG. For actions from now on, run
 `docket ui events --since $(date +%s)000 --summary --follow` (Unix milliseconds).
 Omit --summary for raw JSON lines.
-Use `docket ui send pulls` for open GitHub pull requests. Only Ryan clicks
+Use `docket ui send pulls` for open GitHub pull requests. Only the owner clicks
 Approve. It records a local answer, not a GitHub review or merge.
 Use `docket ui send timeline` for non-closed tickets, longest idle first.
 Try `docket ui send graph`, `docket ui send select app-1.2`, then

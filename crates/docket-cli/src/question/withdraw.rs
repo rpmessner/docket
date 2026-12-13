@@ -3,5 +3,5 @@ pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<(), 
     let [id] = args else {
         return Err(usage("expected withdraw <id>").into());
     };
-    change(store, id, Action::Withdraw, false, json)
+    change(store, id, Action::Withdraw, None, json)
 }

@@ -95,7 +95,12 @@ impl Repository {
     /// Apply a go edit to the ticket as displayed, not a newer revision.
     /// # Errors
     /// Refuses a missing, changed or unwritable ticket.
-    pub fn edit_go(&mut self, id: &str, enabled: bool, ryan: bool) -> Result<(), RepositoryError> {
+    pub fn edit_go(
+        &mut self,
+        id: &str,
+        enabled: bool,
+        role: Option<crate::Role>,
+    ) -> Result<(), RepositoryError> {
         let shown = self
             .get(id)
             .ok_or_else(|| invalid(&self.root, "ticket not found"))?;
@@ -106,7 +111,7 @@ impl Repository {
                 ));
             }
             let mut ticket = shown.clone();
-            ticket.set_go(enabled, ryan)?;
+            ticket.set_go(enabled, role)?;
             Ok(ticket)
         })?;
         self.tickets.insert(updated.id.clone(), updated);

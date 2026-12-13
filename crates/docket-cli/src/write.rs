@@ -28,7 +28,9 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
             let mut ticket = existing(repo, id)?;
             ticket.set_go(
                 !options.contains_key("--clear"),
-                options.contains_key("--ryan"),
+                options
+                    .contains_key("--owner")
+                    .then_some(docket_core::Role::Owner),
             )?;
             Ok(ticket)
         }
