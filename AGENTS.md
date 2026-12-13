@@ -51,10 +51,10 @@ Mise selects the moving `stable` channel; toolchain updates can change lint outp
 ## Scratch windows
 
 A window opened for a check must not land on the screen the user is working on or take focus. On Hyprland
-start it on the DP-2 monitor's current workspace, silently:
+start it on workspace 15 (the fifth workspace of DP-2, kept free for this), silently:
 
 ```sh
-W=$(hyprctl monitors -j | jq -r '.[]|select(.name=="DP-2")|.activeWorkspace.id')
+W=15
 hyprctl eval "hl.exec_cmd('env XDG_RUNTIME_DIR=/abs/run XDG_STATE_HOME=/abs/state WAYLAND_DISPLAY=/abs/wayland-socket /abs/path/docket ui', { workspace = '$W silent' })"
 ```
 
