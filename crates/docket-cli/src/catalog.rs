@@ -79,7 +79,7 @@ const ASK: &[Flag] = &[
     (
         "--pull",
         "URL",
-        "GitHub pull request to confirm. Automatically included in evidence.",
+        "Confirm only. The window records the pull request URL as evidence.",
     ),
     (
         "--kind",
@@ -485,12 +485,11 @@ pub(crate) static COMMANDS: &[Command] = &[
         "question new",
         "Record a question for the owner.",
         "[options]",
-        "Use confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.",
+        "For merges, open the pull request with try-it steps in the body, then stop.\nThe owner clicks Approve on the Pull requests screen.\nDo not run docket question new --pull for a merge. Do not file a question.\nSee docket --skill for verification.\n\nUse confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.",
         ASK,
         [
-            "question new --pull https://github.com/demo/app/pull/7 --kind confirm --title 'Merge?' --ask 'Merge #7?' --recommend yes",
-            "question new --ticket app-1 --kind confirm --title 'Ship?' \\\n    --ask 'Release v2?' --recommend yes --evidence app-1",
-            "question new --ticket app-1 --kind choice --title 'Format' \\\n    --ask 'Which format?' --option CSV --option JSON"
+            "question new --ticket app-1 --kind choice --title 'Format' \\\n    --ask 'Which format?' --option CSV --option JSON --recommend CSV --evidence app-1",
+            "question new --ticket app-1 --kind confirm --title 'Ship?' \\\n    --ask 'Release v2?' --recommend yes --evidence app-1"
         ],
         QUESTION
     ),
