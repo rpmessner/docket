@@ -83,7 +83,7 @@ fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
         .epics
         .first()
         .ok_or_else(|| std::io::Error::other("missing epic"))?;
-    check_clearance(&Diagram::new(epic));
+    check_clearance(&Diagram::new(epic, &repo));
     Ok(())
 }
 fn check_clearance(diagram: &Diagram) {
@@ -162,6 +162,45 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     assert!(view.prepare(&empty, None, &mut requested).is_some());
     assert!(view.manual.is_none());
     assert_eq!(view.gesture, State::Idle);
+}
+
+#[test]
+fn go_lights_follow_direct_and_inherited_approval() {
+    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+    for inherited in [false, true] {
+        let dir = tempfile::tempdir().expect("fixture");
+        let tickets = dir.path().join("tickets");
+        std::fs::create_dir(&tickets).expect("tickets");
+        let epic = template.replace("type: task", "type: epic");
+        let child = template
+            .replace("test-1", "test-1.1")
+            .replace("parent: null", "parent: test-1");
+        for (id, text, marked) in [("test-1", epic, inherited), ("test-1.1", child, !inherited)] {
+            let text = if marked {
+                text.replace(
+                    "close_reason: null",
+                    "close_reason: null\ngo: {by: ryan, at: 2026-12-13T01:02:03Z}",
+                )
+            } else {
+                text
+            };
+            std::fs::File::create_new(tickets.join(format!("{id}.md")))
+                .expect("ticket")
+                .write_all(text.as_bytes())
+                .expect("write");
+        }
+        let repo = Repository::load(dir.path()).expect("repo");
+        let mut viewport = Viewport::default();
+        viewport.prepare(&repo, None, &mut None);
+        let card = viewport
+            .diagram()
+            .and_then(|d| d.cards.first())
+            .expect("child");
+        assert_eq!(
+            motion::motion(card.state, card.go, None),
+            motion::Motion::Waiting
+        );
+    }
 }
 
 #[test]

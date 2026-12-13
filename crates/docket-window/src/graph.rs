@@ -1,5 +1,6 @@
 //! The core owns the route. This view converts slots to pixels and handles gestures.
 mod diagram;
+mod motion;
 mod paint;
 #[cfg(test)]
 mod tests;
@@ -115,6 +116,8 @@ docket_fsm::machine! {
 
 pub(super) struct Viewport {
     diagrams: Option<std::io::Result<Vec<Diagram>>>,
+    playback: motion::Playback,
+    pub(super) capture_motion: Option<bool>,
     anchor: Option<Pos>,
     current: usize,
     origin: Pos,
@@ -129,6 +132,8 @@ impl Default for Viewport {
     fn default() -> Self {
         Self {
             diagrams: None,
+            playback: motion::Playback::default(),
+            capture_motion: None,
             anchor: None,
             current: 0,
             origin: Pos::default(),
@@ -173,7 +178,11 @@ impl Viewport {
             }
             self.current = prior.unwrap_or_default();
             *requested = graph.epics.get(self.current).map(|e| e.id.to_owned());
-            graph.epics.iter().map(Diagram::new).collect()
+            graph
+                .epics
+                .iter()
+                .map(|epic| Diagram::new(epic, repo))
+                .collect()
         }));
         cancelled
     }
@@ -241,6 +250,7 @@ impl Viewport {
                 } else {
                     self.current.saturating_add(1)
                 };
+                self.playback = motion::Playback::default();
                 *epic = self.diagram().map(|d| d.id.clone());
                 self.reset();
             }
@@ -611,7 +621,27 @@ impl Camera {
                 px(9.)
             }))
             .line_height(unit(16).max(px(9.)))
-            .child(div().size(unit(8)).rounded_full().bg(rgb(color)))
+            .child(
+                div()
+                    .relative()
+                    .size(unit(8))
+                    .rounded_full()
+                    .bg(rgb(color))
+                    .when(card.sample.light > 0, |dot| {
+                        let opacity = std::time::Duration::from_millis(card.sample.light)
+                            .div_duration_f32(std::time::Duration::from_millis(100));
+                        dot.child(
+                            div()
+                                .absolute()
+                                .top(pixels(self.length(3).saturating_neg()))
+                                .left(pixels(self.length(3).saturating_neg()))
+                                .size(unit(14))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgb(color).opacity(opacity)),
+                        )
+                    }),
+            )
             .child(div().flex_1().min_w_0().truncate().child(card.id.clone()))
             .when(
                 unit(WIDTH) >= px(155.) && !closed && card.unblocks > 0,

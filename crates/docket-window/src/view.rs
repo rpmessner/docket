@@ -206,6 +206,10 @@ impl Render for Shell {
         }
         self.scale = window.scale_factor();
         self.prepare();
+        let narrow = self.size.width < px(860.);
+        let graph_visible =
+            self.screen.graph() && !(narrow && self.screen.drawer()) && self.repo().is_some();
+        self.graph.animate(graph_visible, self.started, start, cx);
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
         self.prepare_editors(t, cx);
         self.refresh_pulls(cx);
@@ -226,7 +230,7 @@ impl Render for Shell {
             );
             if let Some(repo) = model.repos.get(self.repo) {
                 header = header.child(div().flex_1().truncate().child(model::name(&repo.root)));
-                body = self.body(t, repo, window.viewport_size().width < px(860.), cx);
+                body = self.body(t, repo, narrow, cx);
             }
             let mut switcher = row()
                 .id("repos")

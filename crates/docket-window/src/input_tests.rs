@@ -1199,6 +1199,35 @@ fn clicks_name_the_board_ticket_repo_and_controls() {
     assert!(clicks.next().is_none());
 }
 #[test]
+fn graph_frames_stop_for_idle_reduced_and_hidden_views() {
+    let mut test = Session::open();
+    test.graph();
+    let pending = |test: &mut Session| {
+        test.shell
+            .update(&mut test.app, |s, _| s.graph.frame_pending())
+    };
+    assert!(!pending(&mut test));
+    test.shell.update(&mut test.app, |s, _| {
+        s.live = Some(std::collections::BTreeSet::from([String::from("test-1.1")]));
+        s.graph.invalidate();
+    });
+    test.draw();
+    assert!(pending(&mut test));
+    test.shell
+        .update(&mut test.app, |_, cx| cx.set_reduce_motion(true));
+    test.draw();
+    assert!(!pending(&mut test));
+    test.shell
+        .update(&mut test.app, |_, cx| cx.set_reduce_motion(false));
+    test.draw();
+    assert!(pending(&mut test));
+    test.shell
+        .update(&mut test.app, |s, cx| s.navigate(crate::Event::Home, cx));
+    test.draw();
+    assert!(!pending(&mut test));
+}
+
+#[test]
 fn small_pointer_motion_still_selects_a_graph_card() {
     let mut test = Session::open();
     test.graph();

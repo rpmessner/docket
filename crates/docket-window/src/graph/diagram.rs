@@ -10,11 +10,14 @@ pub(super) struct Card {
     pub id: String,
     pub title: String,
     pub state: Status,
+    pub go: bool,
+    pub sample: super::motion::Sample,
     pub unblocks: usize,
     pub origin: Pos,
 }
 pub(super) struct Line {
     pub from: String,
+    pub source: usize,
     pub to: String,
     pub closed: bool,
     pub points: Vec<Pos>,
@@ -35,7 +38,7 @@ fn index(i: usize) -> i64 {
     i64::try_from(i).unwrap_or(i64::MAX)
 }
 impl Diagram {
-    pub(super) fn new(epic: &graph::Epic<'_>) -> Self {
+    pub(super) fn new(epic: &graph::Epic<'_>, repo: &super::Repository) -> Self {
         let tracks = epic
             .edges
             .iter()
@@ -58,7 +61,8 @@ impl Diagram {
         let nodes: BTreeMap<_, _> = epic
             .nodes
             .iter()
-            .map(|n| (n.ticket.id.as_str(), n))
+            .enumerate()
+            .map(|(i, n)| (n.ticket.id.as_str(), (i, n)))
             .collect();
         let cards = epic
             .nodes
@@ -66,14 +70,21 @@ impl Diagram {
             .map(|n| Card {
                 id: n.ticket.id.clone(),
                 title: n.ticket.title.clone(),
-                state: n.state,
+                state: if n.ticket.status == docket_core::Status::InProgress {
+                    Status::Building
+                } else {
+                    n.state
+                },
+                go: repo.go_source(&n.ticket.id).is_some(),
+                sample: super::motion::Sample::default(),
                 unblocks: n.unblocks,
                 origin: point(x(n.layer), y(n.row)),
             })
             .collect();
         let mut lines = Vec::new();
         for edge in &epic.edges {
-            let (Some(a), Some(b)) = (nodes.get(edge.from), nodes.get(edge.to)) else {
+            let (Some((source, a)), Some((_, b))) = (nodes.get(edge.from), nodes.get(edge.to))
+            else {
                 continue;
             };
             let mut row = a.row;
@@ -93,6 +104,7 @@ impl Diagram {
             points.push(point(x(b.layer).saturating_sub(HEAD), center(b.row)));
             lines.push(Line {
                 from: edge.from.to_owned(),
+                source: *source,
                 to: edge.to.to_owned(),
                 closed: matches!(a.state, Status::Closed),
                 points,
