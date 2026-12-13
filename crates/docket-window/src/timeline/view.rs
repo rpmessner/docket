@@ -85,8 +85,7 @@ impl Shell {
             .overflow_y_scroll()
             .px(px(12.));
         for row in &chart.rows {
-            let picked = self.selected.as_deref() == Some(&row.id);
-            list = list.child(row.view(axis, title, t, picked, cx));
+            list = list.child(row.view(axis, title, t, self, cx));
         }
         div()
             .flex()
@@ -180,9 +179,10 @@ impl Row {
         axis: Axis,
         title: i32,
         t: Theme,
-        picked: bool,
+        shell: &Shell,
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
+        let picked = shell.selected.as_deref() == Some(&self.id);
         let [building, ready, blocked] = t.colors;
         let color = match self.label {
             "Building" => building,
@@ -213,7 +213,11 @@ impl Row {
                     .flex_none()
                     .pr_5()
                     .overflow_hidden()
-                    .child(div().truncate().child(self.title.clone()))
+                    .child(
+                        strip()
+                            .children(shell.go_marker(&self.id, t))
+                            .child(div().min_w_0().truncate().child(self.title.clone())),
+                    )
                     .child(
                         div()
                             .truncate()

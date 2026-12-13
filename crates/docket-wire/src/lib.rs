@@ -24,6 +24,8 @@ pub enum Action {
     Answer(String, Response),
     Repo(String),
     Select(String),
+    Go(String),
+    Ungo(String),
     Document(String),
     Back,
     Close,

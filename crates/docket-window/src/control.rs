@@ -54,6 +54,8 @@ fn control(event: Event) -> Option<&'static str> {
         | Event::Defer
         | Event::Reopen
         | Event::Resend
+        | Event::Go
+        | Event::Ungo
         | Event::Mark
         | Event::OpenDocument
         | Event::Pick
@@ -234,6 +236,7 @@ impl Shell {
                         self.document = None;
                     }
                     Effect::Preview => self.selected = target.map(str::to_owned),
+                    Effect::WriteGo => return self.write_go(target, event == Event::Go),
                     Effect::Respond => (),
                 }
             }
@@ -380,6 +383,8 @@ impl Shell {
             Action::Answer(id, response) => {
                 return self.question_action(&id, crate::questions::Command::Reply(response));
             }
+            Action::Go(id) => (Event::Go, Some(id)),
+            Action::Ungo(id) => (Event::Ungo, Some(id)),
             Action::Close => (Event::Close, None),
             Action::Document(name) => (Event::OpenDocument, Some(name)),
             Action::Back => (Event::Back, None),
@@ -472,7 +477,11 @@ mod tests {
                 let mut shell = Shell::empty(Some(Journal(tmp.path().to_owned())));
                 shell.screen = from;
                 let result = shell.transition(row.event, None);
-                assert_eq!(result.is_ok(), row.result.is_ok());
+                // Approval also requires a real ticket in the drawer.
+                assert_eq!(
+                    result.is_ok(),
+                    row.result.is_ok() && !matches!(row.event, Event::Go | Event::Ungo)
+                );
                 let records = shell.records().expect("log");
                 let entry = records
                     .iter()

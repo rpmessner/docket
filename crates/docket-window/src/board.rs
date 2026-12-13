@@ -193,6 +193,7 @@ impl Theme {
                     .flex()
                     .items_center()
                     .child(div().flex_1().min_w_0().child(self.metadata(card)))
+                    .children(shell.go_marker(&card.ticket.id, self))
                     .children(shell.badge(&card.ticket.id, self, cx)),
             )
     }
