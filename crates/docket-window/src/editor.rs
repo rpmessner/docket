@@ -83,7 +83,7 @@ impl Editor {
         match k.key.as_str() {
             "a" if k.modifiers.control => self.selection = 0..self.text.len(),
             "v" if k.modifiers.control => {
-                if let Some(item) = cx.read_from_clipboard() {
+                if let Some(item) = docket_platform::paste_item(cx) {
                     self.paste(item, w, cx);
                 }
             }
@@ -93,7 +93,7 @@ impl Editor {
                     .get(self.selection.clone())
                     .filter(|s| !s.is_empty())
                 {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(s.to_owned()));
+                    docket_platform::copy_text(cx, s);
                     if k.key == "x" {
                         self.insert(None, "", cx);
                     }

@@ -2,48 +2,10 @@ mod summary;
 use crate::{Args, CliError, usage};
 use docket_wire::{Action, Reply, Request};
 use std::{
-    env, fs,
+    env,
     io::{self, Read, Write},
-    os::unix::{fs::OpenOptionsExt, net::UnixStream},
     time::Duration,
 };
-
-fn connect(pid: Option<u32>) -> io::Result<(u32, UnixStream)> {
-    let missing = || io::Error::other("no running docket window; start docket ui");
-    let dir = docket_wire::runtime()?;
-    let mut found = Vec::new();
-    if !dir.is_dir() {
-        return Err(missing());
-    }
-    for file in fs::read_dir(dir)? {
-        let file = file?;
-        if let Some(name) = file
-            .file_name()
-            .to_str()
-            .and_then(|name| name.strip_suffix(".sock"))
-            && let Ok(id) = name.parse::<u32>()
-            && pid.is_none_or(|p| p == id)
-            && !file.file_type()?.is_symlink()
-        {
-            match UnixStream::connect(file.path()) {
-                Ok(socket) => found.push((id, socket)),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                    ) => {}
-                Err(e) => return Err(e),
-            }
-        }
-    }
-    if found.len() > 1 {
-        return Err(io::Error::other(format!(
-            "multiple windows; set DOCKET_WINDOW_PID to one of {:?}",
-            found.iter().map(|(id, _)| id).collect::<Vec<_>>()
-        )));
-    }
-    found.pop().ok_or_else(missing)
-}
 
 fn action(words: &[&str]) -> io::Result<Action> {
     use docket_wire::Response;
@@ -122,7 +84,7 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
         })
         .transpose()?;
     loop {
-        let (id, socket) = connect(pid)?;
+        let (id, socket) = docket_platform::control::connect(pid)?;
         pid = Some(id);
         docket_wire::write(&socket, &request, &[])?;
         let (reply, mut body) = docket_wire::read::<Reply>(&socket)?;
@@ -138,12 +100,7 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
                     .words
                     .first()
                     .ok_or_else(|| usage("missing PNG path"))?;
-                let mut file = fs::OpenOptions::new()
-                    .create_new(true)
-                    .write(true)
-                    .mode(0o600)
-                    .open(path)?;
-                file.write_all(&png)?;
+                docket_platform::save_capture(std::path::Path::new(path), &png)?;
             }
             (Request::Events { cursor, .. }, Reply::Events(next)) => {
                 if args.options.contains_key("--summary") {

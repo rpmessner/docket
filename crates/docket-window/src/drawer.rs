@@ -2,10 +2,7 @@ use crate::{Shell, markdown};
 use docket_core::{Repository, Status, Ticket};
 
 use crate::State;
-use std::{
-    fs::File,
-    io::{self, Read},
-};
+use std::io::{self, Read};
 
 #[derive(Default)]
 pub(super) struct Sections {
@@ -21,25 +18,13 @@ fn read_file(repo: &Repository, id: &str, name: &str) -> io::Result<String> {
     read_path(&repo.root, &format!("builds/{id}/{name}"))
 }
 pub(super) fn read_path(root: &std::path::Path, path: &str) -> io::Result<String> {
-    let mut file = open_beneath(root, std::path::Path::new(path))?;
+    let mut file = docket_platform::open_beneath(root, std::path::Path::new(path))?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("not a document"));
     }
     let mut text = String::new();
     file.read_to_string(&mut text)?;
     Ok(text)
-}
-pub(super) fn open_beneath(root: &std::path::Path, path: &std::path::Path) -> io::Result<File> {
-    use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
-    let root = File::open(root)?;
-    let fd = openat2(
-        &root,
-        path,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
-    )?;
-    Ok(File::from(fd))
 }
 impl Sections {
     pub(super) fn links(&self, id: &str) -> bool {
@@ -396,7 +381,7 @@ mod tests {
     use super::*;
     #[test]
     fn sections_sort_open_first_and_restrict_document_paths() {
-        use std::io::Write;
+        use std::{fs::File, io::Write};
         let tmp = tempfile::tempdir().expect("repo");
         let tickets = tmp.path().join("tickets");
         let docs = tmp.path().join("builds/test-1");
