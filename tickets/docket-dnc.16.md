@@ -2,7 +2,7 @@
 id: docket-dnc.16
 title: "Empty lists say so on a terminal"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #23: empty lists explain themselves on a terminal; piped output unchanged"
 ---
 
 ## What to build

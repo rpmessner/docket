@@ -2,7 +2,7 @@
 id: docket-dnc.19
 title: "Keep builds fast as the dependency tree grows"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-dnc
 blocked_by: []
