@@ -1,15 +1,17 @@
 docket_fsm::machine! {
-    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Evidence, Timeline, TimelineReading, TimelineDocument, Pulls }
+    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Evidence, Timeline, TimelineReading, TimelineDocument, Pulls, PullReading }
     events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowTimeline, ShowPulls, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark, Go, Ungo }
     effects { Clear, Select, ReadDocument, Return, Respond, Preview, WriteGo }
     refusals { NoTicket, NoDocument, NotOnGraph, NotOnQuestions }
     transitions {
-        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls + ShowPulls => Pulls / [Clear];
-        Pulls + Home => Dashboard / [Clear];
-        Pulls + ShowGraph => Graph / [Clear];
-        Pulls + ShowQuestions => Questions / [Clear];
-        Pulls + ShowTimeline => Timeline / [Clear];
-        Pulls + Switch => Pulls / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls | PullReading + ShowPulls => Pulls / [Clear];
+        Pulls | PullReading + Home => Dashboard / [Clear];
+        Pulls | PullReading + ShowGraph => Graph / [Clear];
+        Pulls | PullReading + ShowQuestions => Questions / [Clear];
+        Pulls | PullReading + ShowTimeline => Timeline / [Clear];
+        Pulls | PullReading + Switch => Pulls / [Clear];
+        Pulls | PullReading + Pick => PullReading / [Select];
+        PullReading + Close => Pulls / [Clear];
         Reading + Go => Reading / [WriteGo];
         Reading + Ungo => Reading / [WriteGo];
         GraphReading + Go => GraphReading / [WriteGo];
@@ -72,27 +74,26 @@ docket_fsm::machine! {
         GraphDocument + ZoomOut => GraphDocument;
     }
     refuse {
-        Pulls + Pick => NoTicket;
         Pulls + Close => NoTicket;
-        Pulls + OpenDocument => NoTicket;
-        Pulls + Back => NoDocument;
-        Pulls + Inspect => NotOnQuestions;
-        Pulls + Accept => NotOnQuestions;
-        Pulls + Choose => NotOnQuestions;
-        Pulls + Write => NotOnQuestions;
-        Pulls + AskEvidence => NotOnQuestions;
-        Pulls + Defer => NotOnQuestions;
-        Pulls + Reopen => NotOnQuestions;
-        Pulls + Resend => NotOnQuestions;
-        Pulls + Mark => NotOnQuestions;
-        Pulls + Next => NotOnGraph;
-        Pulls + Previous => NotOnGraph;
-        Pulls + ZoomIn => NotOnGraph;
-        Pulls + ZoomOut => NotOnGraph;
-        Pulls + Reset => NotOnGraph;
-        Pulls + Toggle => NotOnGraph;
-        Dashboard | Document | Graph | GraphDocument | Questions | Evidence | Timeline | TimelineDocument | Pulls + Go => NoTicket;
-        Dashboard | Document | Graph | GraphDocument | Questions | Evidence | Timeline | TimelineDocument | Pulls + Ungo => NoTicket;
+        Pulls | PullReading + OpenDocument => NoTicket;
+        Pulls | PullReading + Back => NoDocument;
+        Pulls | PullReading + Inspect => NotOnQuestions;
+        Pulls | PullReading + Accept => NotOnQuestions;
+        Pulls | PullReading + Choose => NotOnQuestions;
+        Pulls | PullReading + Write => NotOnQuestions;
+        Pulls | PullReading + AskEvidence => NotOnQuestions;
+        Pulls | PullReading + Defer => NotOnQuestions;
+        Pulls | PullReading + Reopen => NotOnQuestions;
+        Pulls | PullReading + Resend => NotOnQuestions;
+        Pulls | PullReading + Mark => NotOnQuestions;
+        Pulls | PullReading + Next => NotOnGraph;
+        Pulls | PullReading + Previous => NotOnGraph;
+        Pulls | PullReading + ZoomIn => NotOnGraph;
+        Pulls | PullReading + ZoomOut => NotOnGraph;
+        Pulls | PullReading + Reset => NotOnGraph;
+        Pulls | PullReading + Toggle => NotOnGraph;
+        Dashboard | Document | Graph | GraphDocument | Questions | Evidence | Timeline | TimelineDocument | Pulls | PullReading + Go => NoTicket;
+        Dashboard | Document | Graph | GraphDocument | Questions | Evidence | Timeline | TimelineDocument | Pulls | PullReading + Ungo => NoTicket;
         Timeline + Close => NoTicket;
         Timeline | TimelineDocument + OpenDocument => NoTicket;
         Timeline | TimelineReading + Back => NoDocument;
@@ -142,6 +143,9 @@ impl State {
             Self::Timeline | Self::TimelineReading | Self::TimelineDocument
         )
     }
+    pub(super) fn pulls(self) -> bool {
+        matches!(self, Self::Pulls | Self::PullReading)
+    }
     pub(super) fn drawer(self) -> bool {
         matches!(
             self,
@@ -151,6 +155,7 @@ impl State {
                 | Self::GraphDocument
                 | Self::TimelineReading
                 | Self::TimelineDocument
+                | Self::PullReading
                 | Self::Evidence
         )
     }
@@ -187,7 +192,10 @@ mod tests {
                 let result = step(from, row.event);
                 match row.event {
                     Event::Go | Event::Ungo | Event::OpenDocument => {
-                        assert_eq!(result.is_ok(), from.drawer() && !from.document());
+                        assert_eq!(
+                            result.is_ok(),
+                            from.drawer() && !from.document() && !from.pulls()
+                        );
                     }
                     Event::Inspect => assert_eq!(
                         result.is_ok(),
@@ -223,6 +231,8 @@ mod tests {
                                 | State::Timeline
                                 | State::TimelineReading
                                 | State::TimelineDocument
+                                | State::Pulls
+                                | State::PullReading
                         )
                     ),
                     Event::Home

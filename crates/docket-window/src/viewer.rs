@@ -30,11 +30,15 @@ use gpui::{Div, MouseButton, Pixels, Point, Window, div, img, point, prelude::*,
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone)]
+enum Gallery {
+    Files(PathBuf, Arc<gpui::Image>),
+    Screenshots(Vec<Arc<gpui::RenderImage>>),
+}
+#[derive(Clone)]
 pub(super) struct Viewer {
-    root: PathBuf,
+    gallery: Gallery,
     paths: Vec<String>,
     index: usize,
-    image: Arc<gpui::Image>,
     zoom: u8,
     pan: Point<Pixels>,
     drag: Option<Point<Pixels>>,
@@ -48,16 +52,29 @@ fn motion(current: Pixels, previous: Pixels) -> Pixels {
 }
 impl Viewer {
     pub(super) fn open(root: PathBuf, paths: Vec<String>, index: usize) -> Result<Self, String> {
+        let image = crate::evidence::image(&root, paths.get(index).ok_or("Missing image.")?)?;
+        Self::start(Gallery::Files(root, image), paths, index)
+    }
+    pub(super) fn screenshots(
+        images: Vec<(String, Arc<gpui::RenderImage>)>,
+        url: &str,
+    ) -> Result<Self, String> {
+        let index = images
+            .iter()
+            .position(|(name, _)| name == url)
+            .ok_or("Missing screenshot.")?;
+        let (paths, pictures) = images.into_iter().unzip();
+        Self::start(Gallery::Screenshots(pictures), paths, index)
+    }
+    fn start(gallery: Gallery, paths: Vec<String>, index: usize) -> Result<Self, String> {
         let next = step(State::Closed, Event::Open).map_err(|e| format!("{e:?}"))?;
         if !next.effects.contains(&Effect::Load) {
             return Err("Cannot open viewer.".into());
         }
-        let image = crate::evidence::image(&root, paths.get(index).ok_or("Missing image.")?)?;
         Ok(Self {
-            root,
+            gallery,
             paths,
             index,
-            image,
             zoom: 1,
             pan: Point::default(),
             drag: None,
@@ -74,7 +91,9 @@ impl Viewer {
     }
     fn change(&mut self, index: usize) -> Result<(), String> {
         let name = self.paths.get(index).ok_or("Missing image.")?;
-        self.image = crate::evidence::image(&self.root, name)?;
+        if let Gallery::Files(root, image) = &mut self.gallery {
+            *image = crate::evidence::image(root, name)?;
+        }
         self.index = index;
         self.reset();
         Ok(())
@@ -190,34 +209,57 @@ impl Shell {
             .child(button("fit", "Fit", Event::Reset))
             .child(button("larger", "+", Event::Enlarge))
             .child(
-                t.button("external", "Open in image viewer".into(), false)
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        if let Some(viewer) = &s.viewer
-                            && let Some(path) = viewer.path()
-                        {
-                            match crate::evidence::desktop_image(&viewer.root, path) {
-                                Ok(path) => s.evidence.external(path),
-                                Err(e) => {
-                                    if let Some(v) = &mut s.viewer {
-                                        v.error = Some(e);
-                                    }
+                t.button(
+                    "external",
+                    match v.gallery {
+                        Gallery::Files(..) => "Open in image viewer",
+                        Gallery::Screenshots(_) => "Open in browser",
+                    }
+                    .into(),
+                    false,
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    if let Some(viewer) = &s.viewer
+                        && let Some(path) = viewer.path()
+                    {
+                        let target = match &viewer.gallery {
+                            Gallery::Files(root, _) => crate::evidence::desktop_image(root, path),
+                            Gallery::Screenshots(_) => Ok(PathBuf::from(path)),
+                        };
+                        match target {
+                            Ok(path) => s.evidence.external(path),
+                            Err(e) => {
+                                if let Some(v) = &mut s.viewer {
+                                    v.error = Some(e);
                                 }
                             }
                         }
-                        s.evidence.launch(cx);
-                        cx.notify();
-                    })),
+                    }
+                    s.evidence.launch(cx);
+                    cx.notify();
+                })),
             )
             .child(button("dismiss", "Close", Event::Close));
         Some(bar)
     }
     fn image_area(v: &Viewer, w: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let bounds = gpui::ScrollHandle::default();
-        let dimensions = Arc::clone(&v.image)
-            .use_render_image(w, cx)
-            .map(|image| image.size(0));
+        let (picture, dimensions) = match &v.gallery {
+            Gallery::Files(_, image) => (
+                img(Arc::clone(image)),
+                Arc::clone(image)
+                    .use_render_image(w, cx)
+                    .map(|image| image.size(0)),
+            ),
+            Gallery::Screenshots(images) => {
+                let Some(image) = images.get(v.index) else {
+                    return div().id("missing").child("Missing screenshot.");
+                };
+                (img(Arc::clone(image)), Some(image.size(0)))
+            }
+        };
         let scale = gpui::relative(f32::from(v.zoom));
-        let picture = img(Arc::clone(&v.image))
+        let picture = picture
             .flex_none()
             .w(scale)
             .h(scale)

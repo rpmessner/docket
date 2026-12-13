@@ -314,6 +314,12 @@ impl Shell {
         {
             return Err("not a ticket document".into());
         }
+        if event == Event::Pick && self.screen.pulls() {
+            return target
+                .filter(|url| self.has_pull(url))
+                .map(|_| ())
+                .ok_or_else(|| "not an open pull request".into());
+        }
         if event == Event::Pick
             && self.screen.drawer()
             && !self.screen.document()
