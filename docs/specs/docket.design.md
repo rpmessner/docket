@@ -16,7 +16,8 @@ erDiagram
     TICKET ||--o{ TICKET : "parent of"
     TICKET }o--o{ TICKET : "blocked_by"
     TICKET ||--o{ DOCUMENT : "builds/<id>/"
-    TICKET ||--o{ QUESTION : "is about"
+    TICKET |o--o{ QUESTION : "concerns ticket"
+    PULL |o--o{ QUESTION : "concerns pull request"
     QUESTION }o--o{ DOCUMENT : "evidence"
     QUESTION }o--o{ TICKET : "evidence"
     TICKET {
@@ -37,7 +38,8 @@ erDiagram
     }
     QUESTION {
         string id "+ new record"
-        string ticket "+"
+        string ticket "ticket ID unless pull is present"
+        string pull "canonical GitHub URL, confirm only"
         string kind "+ confirm, choice, multi, text"
         list options "+"
         string recommend "+"
@@ -125,6 +127,11 @@ reopening exists.
 
 ## Flows
 
+Approve looks up a confirmation by exact URL. It accepts the displayed open question or
+writes an accepted `confirm` with `pull` and the same URL in evidence under the write lock.
+Already accepted requests show the receipt. The ticket hint is independent of publication,
+even when the pull request adds the ticket. No ticket is written.
+
 ### An agent asks, the owner answers on the card
 
 ```mermaid
@@ -135,7 +142,7 @@ sequenceDiagram
     participant F as questions/ files
     participant W as docket window
     participant H as Herdr (hc)
-    A->>C: docket question new (ticket, kind, ask, evidence)
+    A->>C: docket question new (ticket or pull, kind, ask, evidence)
     C->>F: write the question file
     Note over C,F: Question: asker creates it (to Open)
     A->>C: docket question wait <id>

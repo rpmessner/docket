@@ -1,4 +1,48 @@
-use super::{Duration, Path, Pull};
+mod image;
+mod row;
+use super::{Duration, Path};
+use docket_core::forge::{Remote, Repo, pull_identity};
+pub(super) use image::{endpoint, fetch_image};
+pub(super) use row::Pull;
+
+pub(super) const HOST: &str = "GitHub";
+
+pub(super) fn heading(remote: &Remote) -> (String, Option<String>) {
+    match remote {
+        Remote::Missing => ("No remote".into(), None),
+        Remote::Unsupported(host) => (format!("{host} is not supported yet ({HOST} only)"), None),
+        Remote::Hosted(repo) => (format!("{} on {HOST} ↗", repo.slug()), Some(repo.pulls())),
+    }
+}
+
+/// Called by the background model reader, independently of host availability.
+pub(crate) fn checkout(root: &Path) -> Remote {
+    let git = |args: &[&str]| {
+        let Ok(output) = Command::new("git").current_dir(root).args(args).output() else {
+            return None;
+        };
+        let Ok(text) = String::from_utf8(output.stdout) else {
+            return None;
+        };
+        output.status.success().then(|| text.trim().to_owned())
+    };
+    let tracked = git(&["branch", "--show-current"])
+        .filter(|branch| !branch.is_empty())
+        .and_then(|branch| git(&["config", "--get", &format!("branch.{branch}.remote")]))
+        .filter(|remote| remote != "." && !remote.is_empty());
+    git(&[
+        "remote",
+        "get-url",
+        "--",
+        tracked.as_deref().unwrap_or("origin"),
+    ])
+    .map_or(Remote::Missing, |url| Remote::parse(&url))
+}
+
+pub(super) fn repository_name(url: &str) -> Option<&str> {
+    pull_identity(url)?.0.split_once('/').map(|(_, name)| name)
+}
+
 use std::{
     ffi::OsStr,
     io::{self, Read},
@@ -16,22 +60,7 @@ const FAILED: &str = "GitHub unavailable or offline";
 
 // Match the URL form recognized by the merge hook, including the displayed number.
 fn identity(p: &Pull) -> bool {
-    let Some(path) = p.url.strip_prefix("https://github.com/") else {
-        return false;
-    };
-    let mut parts = path.split('/');
-    let segment = |s: &str, dots: bool| {
-        !s.is_empty()
-            && !matches!(s, "." | "..")
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || (dots && c == '.'))
-    };
-    parts.next().is_some_and(|s| segment(s, false))
-        && parts.next().is_some_and(|s| segment(s, true))
-        && parts.next() == Some("pull")
-        && p.number > 0
-        && parts.next().is_some_and(|n| n == p.number.to_string())
-        && parts.next().is_none()
+    pull_identity(&p.url).is_some_and(|(_, n)| n == p.number)
 }
 #[derive(serde::Deserialize)]
 struct Response {
@@ -47,7 +76,7 @@ struct File {
     change_type: String,
 }
 
-// Infer ticket candidates once, independently of the displayed Markdown.
+// Extract ticket mentions once, independently of the displayed Markdown.
 fn mentions(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
         .filter_map(|word| {
@@ -120,7 +149,7 @@ fn drain(
     Ok(rx)
 }
 
-pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Listing {
+pub(super) fn fetch(repo: &Repo, root: &Path, path: Option<&OsStr>, timeout: Duration) -> Listing {
     run(
         root,
         path,
@@ -129,6 +158,8 @@ pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Lis
         &[
             "pr",
             "list",
+            "--repo",
+            &format!("github.com/{}", repo.slug()),
             "--state",
             "open",
             "--limit",
@@ -169,7 +200,7 @@ pub(super) fn outcome(
         .map_err(|_e| INVALID)
 }
 
-pub(super) fn run(
+fn run(
     root: &Path,
     path: Option<&OsStr>,
     timeout: Duration,

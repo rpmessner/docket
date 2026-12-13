@@ -50,6 +50,12 @@ Where the repo permits questions, ask before acting on an unresolved decision:
       --ask 'Ship the fix today?' --recommend yes --evidence app-1
     docket question wait app-q-0123456789abcdef --timeout 300
 
+For merge approval, ask the owner about the pull request itself. The URL is
+added to evidence automatically. Never create a ticket to hold the approval.
+
+    docket question new --pull https://github.com/demo/app/pull/7 --kind confirm \
+        --title 'Merge?' --ask 'Merge #7?' --recommend yes
+
 Use id from question new, not the ticket ID. Questions live in `questions/` in
 the main checkout even from a worktree. The file is authoritative, not a
 terminal notification. Wait continues through open and set_aside. On exit 0

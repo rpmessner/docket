@@ -1,5 +1,6 @@
 """Regression checks for the guards' public CLI and lint comparison."""
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 import unittest
@@ -7,6 +8,15 @@ import unittest
 import lint_floor
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def clean_env():
+    """The environment without git's variables.
+
+    Inside a commit hook git exports GIT_DIR, so a bare `git init <dir>` would
+    re-initialise the real repository and mark it bare.
+    """
+    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
 
 
 class LintFloorTests(unittest.TestCase):
@@ -41,7 +51,7 @@ class TextGuardTests(unittest.TestCase):
     def run_guard(self, source, extra=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            subprocess.run(["git", "init", "--quiet", directory], check=True)
+            subprocess.run(["git", "init", "--quiet", directory], check=True, env=clean_env())
             (root / "guard").mkdir()
             (root / "guard/text-baseline.toml").write_text("min_tests = 1\nmax_expectations = 0\n")
             (root / "lib.rs").write_text(source)
@@ -51,8 +61,34 @@ class TextGuardTests(unittest.TestCase):
                 path.write_text(text)
             return subprocess.run(
                 ["python3", str(ROOT / "scripts/guard_text.py")],
-                cwd=root, capture_output=True, text=True, check=False,
+                cwd=root, capture_output=True, text=True, check=False, env=clean_env(),
             )
+
+    def test_inherited_git_dir_leaves_that_repository_alone(self):
+        # A commit made from a linked worktree exports that worktree's git directory.
+        with tempfile.TemporaryDirectory() as directory:
+            env = clean_env()
+            real = Path(directory) / "real"
+            git = ["git", "-C", str(real), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            subprocess.run(["git", "init", "--quiet", str(real)], check=True, env=env)
+            subprocess.run([*git, "commit", "--quiet", "--allow-empty", "-m", "init"], check=True, env=env)
+            subprocess.run(
+                [*git, "worktree", "add", "--quiet", "-b", "linked", str(Path(directory) / "linked")],
+                check=True, env=env, capture_output=True,
+            )
+            config = real / ".git/config"
+            before = config.read_text()
+            previous = os.environ.get("GIT_DIR")
+            os.environ["GIT_DIR"] = str(real / ".git/worktrees/linked")
+            try:
+                result = self.run_guard("#[test]\nfn test() {}\n")
+            finally:
+                if previous is None:
+                    del os.environ["GIT_DIR"]
+                else:
+                    os.environ["GIT_DIR"] = previous
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual(config.read_text(), before)
 
     def test_wildcard_match_is_not_discarded_assignment(self):
         result = self.run_guard("#[test]\nfn test() {}\nfn f() { match 1 { _ => () } }\n")

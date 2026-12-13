@@ -22,6 +22,7 @@ impl Session {
     fn sized(width: f32, height: f32) -> Self {
         let dir = tempfile::tempdir().expect("state");
         let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
+        shell.pulls.path = Some(dir.path().into());
         let mut model = Model::default();
         for name in ["alpha", "beta"] {
             let repo = dir.path().join(name);
@@ -48,6 +49,17 @@ impl Session {
                 .expect("brief")
                 .write_all(b"# Brief")
                 .expect("write");
+            let url = format!("git@github.com:demo/{name}.git");
+            for args in [vec!["init", "-q"], vec!["remote", "add", "origin", &url]] {
+                assert!(
+                    std::process::Command::new("git")
+                        .args(args)
+                        .current_dir(&repo)
+                        .status()
+                        .expect("git")
+                        .success()
+                );
+            }
             model.add_repo(docket_core::Repository::load(&repo).expect("load"));
         }
         shell.model = Some(model);
@@ -157,7 +169,8 @@ impl Session {
         let store = Questions::open(&repo).expect("open");
         let question = store
             .create(Draft {
-                ticket: "test-1.1".into(),
+                ticket: Some("test-1.1".into()),
+                pull: None,
                 kind: Kind::Confirm,
                 title: "Ready?".into(),
                 ask: "Publish?".into(),
@@ -390,6 +403,40 @@ fn desktop_alerts_ignore_pull_made_waiting_by_local_reopen() {
 }
 
 #[test]
+fn unreadable_pulls_only_link_a_resolved_remote() {
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    let config = s.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&config).expect("config"),
+        "repos = [{root:?}]"
+    )
+    .expect("write");
+    fs::rename(root.join("tickets"), root.join("away")).expect("missing tickets");
+    for known in [true, false] {
+        if !known {
+            fs::rename(root.join(".git/config"), root.join(".git/away")).expect("remove remote");
+        }
+        s.shell.update(&mut s.app, |shell, cx| {
+            let model = Model::read(&config);
+            let checkout = model.repos.first().expect("checkout");
+            assert!(
+                checkout
+                    .message()
+                    .expect("unreadable")
+                    .contains("tickets folder is missing")
+            );
+            let theme = model.theme;
+            shell.model = Some(model);
+            shell.screen = crate::State::Pulls;
+            assert_eq!(shell.outage_heading(theme, cx).is_some(), known);
+            shell.screen = crate::State::Questions;
+            assert!(shell.outage_heading(theme, cx).is_none());
+        });
+    }
+}
+
+#[test]
 fn unreadable_repo_alerts_once_and_recovers_on_reload() {
     let mut s = Session::open();
     s.ask(None);
@@ -547,6 +594,38 @@ fn pulls_badges_refresh_on_dashboard_at_start_focus_and_one_minute() {
     s.wait(1_000);
     assert_eq!(badges(&mut s), [1, 1]);
     assert_eq!(s.state().screen, "Dashboard");
+}
+
+#[test]
+fn host_link_opens_the_selected_checkout_even_without_rows() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    for (x, y, body) in [
+        (415., 698., "exit 1".into()),
+        (950., 85., "echo '[]'".into()),
+        (950., 85., format!("echo '{SAMPLE}'")),
+    ] {
+        stub(s.dir.path(), &body);
+        s.click(x, y);
+        s.draw();
+        s.click(210., 85.);
+        assert_eq!(
+            s.state().recorded_open.as_deref(),
+            Some("https://github.com/demo/alpha/pulls")
+        );
+        s.shell
+            .update(&mut s.app, |shell, _| shell.evidence.recorded = None);
+    }
+    s.click(970., 25.);
+    s.draw();
+    s.click(210., 85.);
+    assert_eq!(
+        s.state().recorded_open.as_deref(),
+        Some("https://github.com/demo/beta/pulls")
+    );
 }
 
 #[test]
@@ -723,9 +802,11 @@ esac"#,
     s.click(415., 698.);
     s.draw();
     s.click(930., 150.);
-    assert!(store.list().expect("cards").iter().any(
-        |q| q.header.ticket == "test-1.1" && q.approves("https://github.com/demo/alpha/pull/7")
-    ));
+    assert!(
+        store.list().expect("cards").iter().any(
+            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
+        )
+    );
     s.shell.update(&mut s.app, |shell, cx| {
         use docket_wire::{Action, Reply, Response};
         shell.request(Request::Send(Action::Questions));
@@ -752,12 +833,14 @@ fn pull_description_approves_in_one_click() {
     s.click(415., 698.);
     s.draw();
     s.click(930., 150.);
-    assert!(store.list().expect("cards").iter().any(
-        |q| q.header.ticket == "test-1.1" && q.approves("https://github.com/demo/alpha/pull/7")
-    ));
+    assert!(
+        store.list().expect("cards").iter().any(
+            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
+        )
+    );
 }
 #[test]
-fn pull_added_child_uses_nearest_open_ancestor() {
+fn pull_added_child_does_not_use_ancestor() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     let (store, _id) = s.ask(None);
@@ -778,12 +861,14 @@ fn pull_added_child_uses_nearest_open_ancestor() {
     s.click(415., 698.);
     s.draw();
     s.click(930., 150.);
-    assert!(store.list().expect("cards").iter().any(
-        |q| q.header.ticket == "test-1.1" && q.approves("https://github.com/demo/alpha/pull/7")
-    ));
+    assert!(
+        store.list().expect("cards").iter().any(
+            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
+        )
+    );
 }
 #[test]
-fn pull_added_top_level_ticket_requires_confirmation() {
+fn pull_added_top_level_ticket_approves_once_without_creating_a_ticket() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     let (store, _id) = s.ask(None);
@@ -809,19 +894,22 @@ fn pull_added_top_level_ticket_requires_confirmation() {
             .len()
     };
     assert_eq!(count(), 2);
-    assert_eq!(store.list().expect("not approved").len(), 1);
-    s.click(150., 250.);
-    assert_eq!(count(), 3);
-    assert!(
+    let url = "https://github.com/demo/alpha/pull/7";
+    assert_eq!(
         store
             .list()
             .expect("cards")
             .iter()
-            .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
+            .filter(|q| q.approves(url))
+            .count(),
+        1
     );
+    s.click(930., 150.);
+    assert_eq!(count(), 2);
+    assert_eq!(store.list().expect("cards").len(), 2);
 }
 #[test]
-fn pull_ambiguity_waits_for_explicit_choice() {
+fn ambiguous_tickets_do_not_block_approval() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     let (store, _id) = s.ask(None);
@@ -835,14 +923,14 @@ fn pull_ambiguity_waits_for_explicit_choice() {
     s.click(415., 698.);
     s.draw();
     s.click(930., 150.);
-    assert_eq!(store.list().expect("before choice").len(), 1);
-    s.click(150., 260.);
-    assert!(store.list().expect("after choice").iter().any(
-        |q| q.header.ticket == "test-1.1" && q.approves("https://github.com/demo/alpha/pull/7")
-    ));
+    assert!(
+        store.list().expect("cards").iter().any(
+            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
+        )
+    );
 }
 #[test]
-fn pull_without_ticket_waits_for_new_ticket_choice() {
+fn pull_without_ticket_records_approval_once() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     let (store, _id) = s.ask(None);
@@ -860,7 +948,6 @@ fn pull_without_ticket_waits_for_new_ticket_choice() {
     assert_eq!(s.state().recorded_open.as_deref(), Some(url));
     s.click(945., 85.);
     s.click(930., 150.);
-    // Clicking again cannot create a ticket without explicit confirmation.
     s.click(930., 150.);
     assert_eq!(
         s.records()
@@ -869,8 +956,6 @@ fn pull_without_ticket_waits_for_new_ticket_choice() {
             .count(),
         1
     );
-    assert_eq!(store.list().expect("before choice").len(), 1);
-    s.click(150., 260.);
     assert_eq!(
         docket_core::Repository::load(&s.dir.path().join("alpha"))
             .expect("reload")
@@ -878,19 +963,13 @@ fn pull_without_ticket_waits_for_new_ticket_choice() {
             .len(),
         2
     );
-    s.click(930., 150.);
-    s.click(150., 225.);
-    let cards = store.list().expect("after choice");
+    let cards = store.list().expect("after approval");
     let q = cards.iter().find(|q| q.approves(url)).expect("accepted");
-    let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).expect("reload");
-    let ticket = repo.get(&q.header.ticket).expect("new ticket");
-    assert_eq!(ticket.title, "Rebuild index");
-    assert_eq!(ticket.ticket_type, docket_core::TicketType::Task);
-    assert!(ticket.body.contains(url));
-    assert!(!q.header.title.contains("Rebuild"));
+    assert_eq!(q.header.pull.as_deref(), Some(url));
+    assert_eq!(q.header.ticket, None);
 }
 #[test]
-fn pull_new_ticket_retry_does_not_duplicate_the_first_write() {
+fn pull_retry_does_not_write_a_ticket() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     let (store, _id) = s.ask(None);
@@ -902,10 +981,9 @@ fn pull_new_ticket_retry_does_not_duplicate_the_first_write() {
     });
     s.click(415., 698.);
     s.draw();
-    s.click(930., 150.);
     let lock = root.join(".git/.foreman-write-lock");
     fs::create_dir(&lock).expect("busy checkout");
-    s.click(150., 225.);
+    s.click(930., 150.);
     let load = || docket_core::Repository::load(&root).expect("reload");
     assert_eq!(load().list(None, None).len(), 2);
     assert_eq!(store.list().expect("no approval").len(), 1);
@@ -913,23 +991,19 @@ fn pull_new_ticket_retry_does_not_duplicate_the_first_write() {
     let bad = root.join("questions/broken.md");
     fs::File::create_new(&bad).expect("block question publication");
     s.click(930., 150.);
-    s.click(150., 225.);
-    let repo = load();
-    let created = repo
-        .list(None, None)
-        .into_iter()
-        .find(|t| t.title == "Rebuild index")
-        .expect("ticket survived");
+    assert_eq!(load().list(None, None).len(), 2);
     fs::rename(bad, root.join("broken.txt")).expect("repair questions");
     assert_eq!(store.list().expect("no approval").len(), 1);
     s.click(930., 150.);
-    assert_eq!(load().list(None, None).len(), 3);
-    assert!(store.list().expect("retry").iter().any(
-        |q| q.header.ticket == created.id && q.approves("https://github.com/demo/alpha/pull/7")
-    ));
+    assert_eq!(load().list(None, None).len(), 2);
+    assert!(
+        store.list().expect("retry").iter().any(
+            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
+        )
+    );
 }
 #[test]
-fn pull_closed_confirmation_routes_to_questions() {
+fn pull_reuses_confirmation_even_on_closed_ticket() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     let url = "https://github.com/demo/alpha/pull/7";
@@ -955,8 +1029,8 @@ fn pull_closed_confirmation_routes_to_questions() {
     s.click(415., 698.);
     s.draw();
     s.click(930., 150.);
-    assert_eq!(s.state().screen, "Questions");
-    assert!(store.show(&id).expect("question").open_confirmation(url));
+    assert!(store.show(&id).expect("question").approves(url));
+    assert_eq!(store.list().expect("cards").len(), 1);
 }
 #[test]
 fn pull_card_renders_screenshot_pair_and_opens_viewer() {
@@ -997,7 +1071,7 @@ fn pull_card_renders_screenshot_pair_and_opens_viewer() {
     assert_eq!(s.state().viewer.as_deref(), Some(after));
 }
 #[test]
-fn pull_failed_image_keeps_link_and_approval_prompt() {
+fn pull_failed_image_keeps_link_and_one_click_approval() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     let (store, _) = s.ask(None);
@@ -1021,8 +1095,6 @@ fn pull_failed_image_keeps_link_and_approval_prompt() {
     assert_eq!(s.state().recorded_open.as_deref(), Some(url));
     assert!(s.state().viewer.is_none());
     s.click(930., 150.);
-    assert_eq!(store.list().expect("before confirmation").len(), 1);
-    s.click(140., 225.);
     assert!(
         store
             .list()
@@ -1055,6 +1127,51 @@ fn pull_card_opens_empty_description_approves_and_closes() {
     );
     s.click(945., 85.);
     assert_eq!(s.state().screen, "Pulls");
+}
+#[test]
+fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    use docket_core::question::{Draft, Kind};
+    let mut s = Session::open();
+    let (store, _) = s.ask(None);
+    let url = "https://github.com/demo/alpha/pull/7";
+    let card = store
+        .create(Draft {
+            ticket: None,
+            pull: Some(url.into()),
+            kind: Kind::Confirm,
+            title: "Merge?".into(),
+            ask: "Merge this pull request?".into(),
+            recommendation: Some("yes".into()),
+            options: Vec::new(),
+            evidence: vec![format!("{url}/files")],
+            asked_by: None,
+        })
+        .expect("pull");
+    let id = card.header.id.clone();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.pulls.path = Some(s.dir.path().into());
+        shell
+            .model
+            .as_mut()
+            .expect("model")
+            .questions
+            .entry(s.dir.path().join("alpha"))
+            .or_default()
+            .push(card);
+        shell.request(Request::Send(docket_wire::Action::Questions));
+        shell.request(Request::Send(docket_wire::Action::Question(id.clone())));
+        cx.notify();
+    });
+    s.draw();
+    s.click(160., 138.);
+    assert_eq!(s.state().recorded_open.as_deref(), Some(url));
+    s.click(415., 698.);
+    s.draw();
+    s.click(930., 150.);
+    assert!(store.show(&id).expect("question").approves(url));
+    assert_eq!(store.list().expect("cards").len(), 2);
 }
 #[test]
 fn approve_pull_reuses_open_confirm() {

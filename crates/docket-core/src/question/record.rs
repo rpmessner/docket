@@ -11,7 +11,8 @@ pub struct Asker {
 
 #[derive(Debug)]
 pub struct Draft {
-    pub ticket: String,
+    pub ticket: Option<String>,
+    pub pull: Option<String>,
     pub title: String,
     pub kind: Kind,
     pub options: Vec<String>,
@@ -43,7 +44,10 @@ enum Status {
 #[serde(deny_unknown_fields)]
 pub struct Header {
     pub id: String,
-    pub ticket: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull: Option<String>,
     pub title: String,
     pub kind: Kind,
     pub options: Vec<String>,
@@ -130,13 +134,21 @@ fn transition(state: State, event: Event) -> io::Result<Step> {
         }
     })
 }
+pub use crate::forge::pull_identity;
+
 impl Question {
-    pub(super) fn create(id: String, d: Draft) -> io::Result<Self> {
+    pub(super) fn create(id: String, mut d: Draft) -> io::Result<Self> {
+        if let Some(url) = &d.pull
+            && !d.evidence.contains(url)
+        {
+            d.evidence.push(url.clone());
+        }
         let initial = transition(State::Absent, Event::Create)?;
         Ok(Self {
             header: Header {
                 id,
                 ticket: d.ticket,
+                pull: d.pull,
                 title: d.title,
                 kind: d.kind,
                 options: d.options,
@@ -166,6 +178,19 @@ impl Question {
             && matches!(self.header.status, State::Open | State::SetAside)
             && self.evidence.iter().any(|item| item == url)
     }
+    /// Pull subjects are validated on read. Legacy ticket questions may name
+    /// multiple pulls, so keep their conservative review guard.
+    #[must_use]
+    pub fn can_accept_pull(&self, url: &str) -> bool {
+        self.open_confirmation(url)
+            && match &self.header.pull {
+                Some(subject) => subject == url,
+                None => !self
+                    .evidence
+                    .iter()
+                    .any(|item| item != url && crate::forge::mentions_pull(item)),
+            }
+    }
     pub(super) fn apply(&mut self, action: Action, role: Option<crate::Role>) -> io::Result<Step> {
         let next = transition(self.header.status, action.event(role))?;
         action.validate(&self.header)?;
@@ -193,8 +218,25 @@ impl Question {
     // Replay on read: never expose stale approval metadata after a reopening.
     fn validate(&self) -> io::Result<()> {
         let h = &self.header;
-        if !crate::valid_id(&h.ticket)
-            || h.title.trim().is_empty()
+        let valid_subject = match (&h.ticket, &h.pull) {
+            (Some(id), None) => crate::valid_id(id),
+            (None, Some(url)) => {
+                h.kind == Kind::Confirm
+                    && pull_identity(url).is_some()
+                    && self.evidence.contains(url)
+                    && !self
+                        .evidence
+                        .iter()
+                        .any(|s| s != url && pull_identity(s).is_some())
+            }
+            _ => false,
+        };
+        if !valid_subject {
+            return Err(Error::other(
+                "expected a ticket or a confirm question for one GitHub pull request",
+            ));
+        }
+        if h.title.trim().is_empty()
             || self.ask.trim().is_empty()
             || h.created.parse::<jiff::Timestamp>().is_err()
             || h.options.iter().any(|s| s.trim().is_empty())

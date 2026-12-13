@@ -1,11 +1,97 @@
 use super::{
     Duration, Path,
-    gh::{fetch, parse},
+    forge::{fetch, parse},
 };
 use std::{fs, os::unix::fs::PermissionsExt};
 
 // gh 2.106 pr list, sanitized and reduced to the fields we consume.
 pub(crate) const SAMPLE: &str = r#"[{"number":7,"body":"","files":[],"title":"Rebuild index","headRefName":"feat/test-1.1-index","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
+
+#[test]
+fn checkout_heading_survives_every_read_state() {
+    use super::refresh::{Cache, Trigger};
+    let now = super::Instant::now();
+    let mut cache = Cache::new(now);
+    cache.remote = docket_core::forge::Remote::parse("git@github.com:demo/alpha.git");
+    let check = |cache: &Cache| {
+        assert_eq!(
+            cache.heading(),
+            (
+                "demo/alpha on GitHub ↗".into(),
+                Some("https://github.com/demo/alpha/pulls".into())
+            )
+        );
+    };
+    for result in [
+        Err("offline"),
+        Ok(vec![]),
+        parse(SAMPLE.as_bytes()),
+        Err("offline"),
+    ] {
+        assert!(cache.request(Trigger::Manual, now));
+        check(&cache);
+        assert!(!cache.finish(result, now));
+        check(&cache);
+    }
+}
+
+#[test]
+fn changing_remote_drops_rows_but_keeps_one_reader() {
+    use super::refresh::{Cache, Trigger};
+    let now = super::Instant::now();
+    let mut cache = Cache::new(now);
+    cache.retarget(&super::Remote::parse("git@github.com:demo/alpha.git"));
+    assert!(cache.request(Trigger::Startup, now));
+    assert!(!cache.finish(parse(SAMPLE.as_bytes()), now));
+    assert!(cache.request(Trigger::Manual, now));
+    assert!(!cache.request(Trigger::Approved, now));
+    cache.retarget(&super::Remote::parse("git@github.com:demo/beta.git"));
+    assert!(cache.rows.is_none());
+    assert!(!cache.request(Trigger::Startup, now));
+    assert!(cache.discard(now));
+    cache.retarget(&super::Remote::Missing);
+    assert!(!cache.discard(now));
+    assert!(!cache.busy());
+}
+
+#[test]
+fn tracked_remote_then_origin_or_missing() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().expect("checkout");
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .current_dir(dir.path())
+                .args(args)
+                .status()
+                .expect("git")
+                .success()
+        );
+    };
+    git(&["init", "-q", "-b", "feature"]);
+    let heading = || super::forge::heading(&super::forge::checkout(dir.path()));
+    assert_eq!(heading(), ("No remote".into(), None));
+    git(&["remote", "add", "origin", "git@elsewhere.test:demo/app.git"]);
+    assert_eq!(
+        heading(),
+        (
+            "elsewhere.test is not supported yet (GitHub only)".into(),
+            None
+        )
+    );
+    git(&[
+        "remote",
+        "add",
+        "upstream",
+        "ssh://git@github.com/demo/app.git",
+    ]);
+    git(&["config", "branch.feature.remote", "upstream"]);
+    git(&["config", "branch.feature.merge", "refs/heads/main"]);
+    assert_eq!(
+        heading().1.as_deref(),
+        Some("https://github.com/demo/app/pulls")
+    );
+}
 
 #[test]
 fn refresh_only_starts_from_idle_or_after_a_queued_approval() {
@@ -16,10 +102,10 @@ fn refresh_only_starts_from_idle_or_after_a_queued_approval() {
                 step(from, row.event).is_ok_and(|next| next.effects.contains(&Effect::Fetch));
             assert_eq!(
                 starts,
-                if row.event == Event::Finished {
-                    from == State::FollowUp
-                } else {
-                    from == State::Idle
+                match row.event {
+                    Event::Finished => from == State::FollowUp,
+                    Event::Superseded => false,
+                    Event::Request | Event::Published => from == State::Idle,
                 }
             );
         }
@@ -143,20 +229,15 @@ fn first_source_with_open_local_tickets_wins() {
     let repo = super::Repository::load(dir.path()).expect("repo");
     let sample = SAMPLE.replace(r#""files":[]"#, r#""files":[{"path":"tickets/test-2.md","changeType":"DELETED"},{"path":"other/test-2.md","changeType":"ADDED"},{"path":"tickets/test-1.1.md","changeType":"MODIFIED"},{"path":"tickets/test-1.md","changeType":"ADDED"}]"#);
     for (branch, title, body, expected) in [
-        ("fix/test-1.1-index", "test-1", "test-2", vec!["test-1.1"]),
-        ("fix/test-3", "test-1, test-1", "test-2", vec!["test-1"]),
+        ("fix/test-1.1-index", "test-1", "test-2", Some("test-1.1")),
+        ("fix/test-3", "test-1, test-1", "test-2", Some("test-1")),
         (
             "feature/index",
             "foreign-1",
             "test-2, test-1.1, test-2.",
-            vec!["test-2", "test-1.1"],
+            None,
         ),
-        (
-            "feature/index",
-            "test-1.12",
-            "test-3",
-            vec!["test-1.1", "test-1"],
-        ),
+        ("feature/index", "test-1.12", "test-3", None),
     ] {
         let json = sample
             .replace("feat/test-1.1-index", branch)
@@ -167,16 +248,15 @@ fn first_source_with_open_local_tickets_wins() {
             &format!("case \"$*\" in *body*files*) echo '{json}';; *) exit 1;; esac"),
         );
         let rows = fetch(
+            super::Remote::parse("git@github.com:demo/alpha.git")
+                .repo()
+                .expect("repo"),
             dir.path(),
             Some(dir.path().as_os_str()),
             Duration::from_secs(2),
         )
         .expect("read");
-        let result = rows.first().expect("pull").candidates(&repo);
-        assert_eq!(
-            result.open.iter().map(|t| t.id).collect::<Vec<_>>(),
-            expected
-        );
+        assert_eq!(rows.first().expect("pull").ticket_hint(&repo), expected);
     }
     let closed = parse(
         SAMPLE
@@ -184,9 +264,7 @@ fn first_source_with_open_local_tickets_wins() {
             .as_bytes(),
     )
     .expect("closed");
-    let result = closed.first().expect("pull").candidates(&repo);
-    assert_eq!(result.open.len(), 0);
-    assert_eq!(result.closed.expect("explain closure").id, "test-3");
+    assert_eq!(closed.first().expect("pull").ticket_hint(&repo), None);
 }
 
 #[test]
@@ -204,24 +282,31 @@ fn only_added_local_paths_can_supply_an_unmerged_ticket() {
     let repo = super::Repository::load(dir.path()).expect("repo");
     let sample = SAMPLE.replace("feat/test-1.1-index", "no-match").replace(r#""files":[]"#, r#""files":[{"path":"tickets/test-1.15.md","changeType":"ADDED"},{"path":"tickets/test-1.17.md","changeType":"MODIFIED"},{"path":"tickets/other-2.md","changeType":"ADDED"}]"#);
     let rows = parse(sample.as_bytes()).expect("child");
-    let result = rows.first().expect("pull").candidates(&repo);
-    assert_eq!(result.open.len(), 1);
-    assert_eq!(result.no_parent.len(), 0);
     assert_eq!(
-        result.open.first().expect("candidate").label(),
-        "test-1.15 (new in this pull request; recorded on test-1)"
+        rows.first().expect("pull").ticket_hint(&repo),
+        Some("test-1.15")
     );
     let rows = parse(sample.replace("test-1.15", "test-xyz").as_bytes()).expect("top level");
-    let result = rows.first().expect("pull").candidates(&repo);
-    assert_eq!(result.no_parent, ["test-xyz"]);
-    assert_eq!(result.open.len(), 0);
+    assert_eq!(
+        rows.first().expect("pull").ticket_hint(&repo),
+        Some("test-xyz")
+    );
 }
 
 #[test]
 fn gh_failures_are_bounded_and_redacted() {
     let dir = tempfile::tempdir().expect("dir");
     let root = dir.path();
-    let run = || fetch(root, Some(root.as_os_str()), Duration::from_millis(300)).err();
+    let remote = super::Remote::parse("git@github.com:demo/alpha.git");
+    let run = || {
+        fetch(
+            remote.repo().expect("repo"),
+            root,
+            Some(root.as_os_str()),
+            Duration::from_millis(300),
+        )
+        .err()
+    };
     assert_eq!(run(), Some("gh not installed"));
     for (body, message) in [
         ("exit 4", "Sign in with gh auth login"),

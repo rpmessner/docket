@@ -243,9 +243,12 @@ impl Render for Shell {
                     body = self.body(t, snapshot, narrow, cx);
                 } else {
                     body = body
+                        .flex()
+                        .flex_col()
+                        .gap_3()
                         .p_6()
-                        .text_color(rgb(t.colors[2]))
-                        .children(repo.message());
+                        .children(self.outage_heading(t, cx))
+                        .child(div().text_color(rgb(t.colors[2])).children(repo.message()));
                 }
             }
             let mut switcher = row()

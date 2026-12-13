@@ -2,7 +2,7 @@
 id: docket-dnc.35
 title: "Guard tests must not inherit git's environment (git init inside a commit hook re-initialises the real repo)"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Guard tests scrub GIT_* from subprocess environments; regression test with a linked worktree fails without the fix. Approved by the owner in question docket-q-612b2f5d8effd937."
 ---
 
 ## What happened

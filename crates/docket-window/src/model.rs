@@ -145,6 +145,7 @@ pub(super) fn io_reason(error: &std::io::Error) -> String {
 pub(super) struct Model {
     pub owner_name: Option<String>,
     pub repos: Vec<Checkout>,
+    pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
     pub config_path: PathBuf,
     pub limits: docket_core::capacity::Limits,
     pub coordinator: Option<String>,
@@ -185,6 +186,8 @@ impl Model {
                 .map(|ticket| ticket.id.clone())
                 .collect(),
         );
+        self.remotes
+            .insert(repo.root.clone(), crate::pulls::checkout(&repo.root));
         self.repos.push(repo.into());
     }
 
@@ -266,19 +269,28 @@ impl Model {
                     let root = docket_platform::expand_home(path);
                     match model.load_checkout(&root) {
                         Ok(repo) => model.add_repo(repo),
-                        Err(error) => model.repos.push(Checkout {
-                            health: Health::Unreadable {
-                                reason: if matches!(root.try_exists(), Ok(false)) {
-                                    "The configured folder is missing".into()
-                                } else {
-                                    cause(&error)
+                        Err(error) => {
+                            // A bare checkout or broken ticket can still have a usable remote.
+                            // Never inherit a parent repo's remote from a missing checkout.
+                            if root.join(".git").exists() {
+                                model
+                                    .remotes
+                                    .insert(root.clone(), crate::pulls::checkout(&root));
+                            }
+                            model.repos.push(Checkout {
+                                health: Health::Unreadable {
+                                    reason: if matches!(root.try_exists(), Ok(false)) {
+                                        "The configured folder is missing".into()
+                                    } else {
+                                        cause(&error)
+                                    },
+                                    since: jiff::Zoned::now()
+                                        .strftime("%Y-%m-%d %H:%M:%S %Z")
+                                        .to_string(),
                                 },
-                                since: jiff::Zoned::now()
-                                    .strftime("%Y-%m-%d %H:%M:%S %Z")
-                                    .to_string(),
-                            },
-                            root,
-                        }),
+                                root,
+                            });
+                        }
                     }
                 }
             }

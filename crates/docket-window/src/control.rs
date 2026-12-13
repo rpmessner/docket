@@ -229,7 +229,6 @@ impl Shell {
                 self.scroll.timeline = ScrollHandle::default();
             }
             self.screen = next.to;
-            self.pulls.cancel();
             if self.screen == State::Pulls {
                 self.pulls.navigate(event);
             }

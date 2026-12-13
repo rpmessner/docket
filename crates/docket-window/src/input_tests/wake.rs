@@ -81,14 +81,6 @@ fn pulls() {
         return;
     }
     let mut s = Session::open();
-    assert!(
-        Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(s.dir.path().join("alpha"))
-            .status()
-            .expect("git")
-            .success()
-    );
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     reload_override(&mut s);
     let refresh = |s: &mut Session, body: &str| {

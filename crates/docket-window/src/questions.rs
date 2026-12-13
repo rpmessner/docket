@@ -123,7 +123,7 @@ impl Shell {
     pub(super) fn waiting_question(&self, id: &str) -> Option<&Question> {
         self.questions()
             .iter()
-            .find(|q| q.header.ticket == id && waiting(q))
+            .find(|q| q.header.ticket.as_deref() == Some(id) && waiting(q))
     }
     fn question(&self, id: &str) -> Option<&Question> {
         self.questions().iter().find(|q| q.header.id == id)
