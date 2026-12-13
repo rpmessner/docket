@@ -2,6 +2,7 @@ mod check;
 mod doc;
 mod graph;
 mod output;
+mod ui;
 mod write;
 
 use std::{
@@ -100,10 +101,10 @@ fn arguments() -> Result<Arguments, io::Error> {
     match result.verb.as_str() {
         "show" if result.id.is_some() => {}
         "tree" | "doc" | "graph" => {}
-        "check" | "ls" | "ready" | "--version" if result.id.is_none() => {}
+        "check" | "ls" | "ready" | "ui" | "--version" if result.id.is_none() => {}
         _ => {
             return Err(usage(
-                "expected show <id>, ls, ready, tree [id], graph [epic], check, doc path, new, update, note, close, reopen, dep, stage or --version",
+                "expected show <id>, ls, ready, tree [id], graph [epic], check, doc path, new, update, note, close, reopen, dep, stage, ui or --version",
             ));
         }
     }
@@ -113,7 +114,7 @@ fn arguments() -> Result<Arguments, io::Error> {
         return Err(usage("filters are supported by ls and ready only"));
     }
     // `doc path` is used in $(...) like Foreman's: only explicit --json wraps the path.
-    if result.verb != "doc" && !io::stdout().is_terminal() {
+    if !matches!(result.verb.as_str(), "doc" | "ui") && !io::stdout().is_terminal() {
         result.json = true;
     }
     Ok(result)
@@ -131,6 +132,9 @@ fn run() -> Result<ExitCode, CliError> {
     Ok(ExitCode::SUCCESS)
 }
 fn dispatch(args: Arguments) -> Result<(), CliError> {
+    if args.verb == "ui" {
+        return ui::run(args.json);
+    }
     if args.verb == "--version" {
         return Ok(output::version()?);
     }
