@@ -10,10 +10,10 @@
     "name": null,
     "address": "t1"
   },
-  "status": "open",
+  "status": "answered",
   "created": "2026-12-13T07:43:15.54074193Z",
-  "answered": null,
-  "answer": null
+  "answered": "2026-12-13T17:24:17.147985774Z",
+  "answer": "accept"
 }
 ---
 
@@ -24,3 +24,4 @@ The hook that blocks 'gh pr merge' without an accepted docket question naming th
 - "https://github.com/rpmessner/dotfiles/pull/18"
 
 ## History
+- {"at":"2026-12-13T17:24:17.147985774Z","action":"accept"}
