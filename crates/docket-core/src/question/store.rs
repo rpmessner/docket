@@ -46,6 +46,11 @@ impl Questions {
             .to_owned();
         Ok(Self { root, prefix })
     }
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     fn directory(&self) -> Result<PathBuf, RepositoryError> {
         let dir = self.root.join("questions");
         if dir.is_symlink() {

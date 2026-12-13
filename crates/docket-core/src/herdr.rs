@@ -1,8 +1,9 @@
 //! Bounded JSON replies from the optional Herdr client.
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::{self, Read},
+    path::PathBuf,
     process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
@@ -13,7 +14,7 @@ use std::{
 struct Listing {
     terminals: Vec<Summary>,
 }
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum State {
     Live,
@@ -24,14 +25,64 @@ struct Summary {
     address: String,
     state: State,
 }
-#[derive(Deserialize)]
-struct Terminal {
+#[derive(Debug, Deserialize)]
+pub(crate) struct Terminal {
+    pub(crate) address: Option<String>,
+    pub(crate) name: Option<String>,
     state: State,
-    labels: Labels,
+    pub(crate) labels: Option<Labels>,
+    pub(crate) cwd: Option<PathBuf>,
+    pub(crate) parent: Option<String>,
+    pub(crate) status: Option<Status>,
+    pub(crate) foreground: Option<Program>,
 }
-#[derive(Deserialize)]
-struct Labels {
-    ticket: Option<String>,
+#[derive(Debug, Deserialize)]
+pub(crate) struct Program {
+    pub(crate) name: String,
+    pub(crate) cwd: Option<PathBuf>,
+}
+#[derive(Debug, Deserialize)]
+pub(crate) struct Status {
+    pub(crate) state: String,
+    pub(crate) app: Option<String>,
+}
+#[derive(Debug, Deserialize)]
+pub(crate) struct Labels {
+    pub(crate) ticket: Option<String>,
+    pub(crate) role: Option<String>,
+}
+impl Terminal {
+    pub(crate) fn live(&self) -> bool {
+        matches!(self.state, State::Live)
+    }
+
+    pub(crate) fn foreground_agent(&self) -> Result<&str, &'static str> {
+        let status = self.status.as_ref().ok_or("no agent in terminal")?;
+        let app = status
+            .app
+            .as_deref()
+            .filter(|a| !a.is_empty())
+            .ok_or("no agent in terminal")?;
+        let program = self.foreground.as_ref().ok_or("no foreground agent")?;
+        if program.name != app && !(app == "claude-code" && program.name == "claude") {
+            return Err("agent no longer in foreground");
+        }
+        Ok(&status.state)
+    }
+
+    pub(crate) fn agent(&self) -> Result<&str, &'static str> {
+        match self.foreground_agent()? {
+            state @ ("idle" | "working" | "done" | "error") => Ok(state),
+            "blocked" => Err("agent blocked"),
+            _ => Err("unknown agent status"),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Snapshot {
+    pub builds: Vec<String>,
+    pub(crate) terminals: BTreeMap<String, Terminal>,
 }
 
 /// A successful empty result differs from an unavailable or incomplete snapshot.
@@ -47,24 +98,40 @@ pub fn live_tickets() -> io::Result<BTreeSet<String>> {
 /// # Errors
 /// Returns an error rather than a partial count if any query fails.
 pub fn live_builds() -> io::Result<Vec<String>> {
+    snapshot().map(|s| s.builds)
+}
+
+/// Read build labels and coordinator candidates under one deadline.
+/// # Errors
+/// Reject incomplete listings rather than guessing which agent is unique.
+pub fn snapshot() -> io::Result<Snapshot> {
     let deadline = Instant::now()
         .checked_add(Duration::from_millis(250))
         .ok_or_else(|| io::Error::other("invalid deadline"))?;
     let listing: Listing = query(&["ls", "--json"], deadline)?;
-    let mut ids = Vec::new();
+    let mut result = Snapshot::default();
     // `ls` omits labels. Query per live terminal, not per ticket; recheck
     // state because a build may have finished since listing.
     for entry in listing.terminals {
         if matches!(entry.state, State::Live) {
             let terminal: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
-            if matches!(terminal.state, State::Live)
-                && let Some(id) = terminal.labels.ticket
-            {
-                ids.push(id);
+            if terminal.live() {
+                let labels = terminal.labels.as_ref().ok_or(io::ErrorKind::InvalidData)?;
+                if let Some(id) = &labels.ticket {
+                    result.builds.push(id.clone());
+                }
+                if terminal
+                    .address
+                    .as_ref()
+                    .is_some_and(|a| a != &entry.address)
+                {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                result.terminals.insert(entry.address, terminal);
             }
         }
     }
-    Ok(ids)
+    Ok(result)
 }
 
 fn remaining(deadline: Instant) -> io::Result<Duration> {

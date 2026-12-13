@@ -4,6 +4,7 @@ pub mod capacity;
 pub mod check;
 mod codec;
 mod config;
+pub mod coordinator;
 pub mod doc;
 pub mod forge;
 pub mod graph;
