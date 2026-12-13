@@ -1,0 +1,117 @@
+//! One reader per checkout. Only publication needs a read newer than a running one.
+use super::{Duration, Instant, Pull, gh};
+
+docket_fsm::machine! {
+    states { Idle, Reading, FollowUp }
+    events { Request, Published, Finished }
+    effects { Fetch }
+    refusals { NotReading }
+    transitions {
+        Idle + Request => Reading / [Fetch];
+        Idle + Published => Reading / [Fetch];
+        Reading + Request => Reading / [];
+        Reading + Published => FollowUp / [];
+        FollowUp + Request => FollowUp;
+        FollowUp + Published => FollowUp;
+        Reading + Finished => Idle / [];
+        FollowUp + Finished => Reading / [Fetch];
+    }
+    refuse { Idle + Finished => NotReading; }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Trigger {
+    Startup,
+    Enter,
+    Switch,
+    Activate,
+    Tick,
+    Manual,
+    Approved,
+}
+
+#[derive(Clone)]
+pub(super) struct Cache {
+    state: State,
+    started: Instant,
+    read: Option<Instant>,
+    delay: Duration,
+    pub(super) error: Option<&'static str>,
+    pub(super) rows: Option<Vec<Pull>>,
+}
+const PERIOD: Duration = Duration::from_secs(60);
+impl Cache {
+    pub(super) fn new(now: Instant) -> Self {
+        Self {
+            state: State::Idle,
+            started: now,
+            read: None,
+            delay: Duration::ZERO,
+            error: None,
+            rows: None,
+        }
+    }
+    pub(super) fn busy(&self) -> bool {
+        self.state != State::Idle
+    }
+    pub(super) fn age(&self, now: Instant) -> Option<String> {
+        let seconds = now.saturating_duration_since(self.read?).as_secs();
+        Some(if seconds < 60 {
+            format!("read {seconds}s ago")
+        } else {
+            format!("read {} min ago", seconds / 60)
+        })
+    }
+    fn advance(&mut self, event: Event, now: Instant) -> bool {
+        let Ok(next) = step(self.state, event) else {
+            return false;
+        };
+        self.state = next.to;
+        let fetch = next.effects.contains(&Effect::Fetch);
+        if fetch {
+            self.started = now;
+        }
+        fetch
+    }
+    pub(super) fn request(&mut self, trigger: Trigger, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(self.started);
+        let wait = match trigger {
+            Trigger::Manual | Trigger::Approved => Duration::ZERO,
+            _ if self.error.is_some() => self.delay,
+            Trigger::Tick => PERIOD,
+            Trigger::Activate => Duration::from_secs(10),
+            Trigger::Startup if self.read.is_some() => return false,
+            Trigger::Startup | Trigger::Enter | Trigger::Switch => Duration::ZERO,
+        };
+        if elapsed < wait {
+            return false;
+        }
+        self.advance(
+            if trigger == Trigger::Approved {
+                Event::Published
+            } else {
+                Event::Request
+            },
+            now,
+        )
+    }
+    pub(super) fn finish(&mut self, result: gh::Listing, now: Instant) -> bool {
+        match result {
+            Ok(rows) => {
+                self.rows = Some(rows);
+                self.read = Some(now);
+                self.error = None;
+                self.delay = Duration::ZERO;
+            }
+            Err(error) => {
+                self.error = Some(error);
+                self.delay = self
+                    .delay
+                    .max(PERIOD)
+                    .saturating_mul(2)
+                    .min(Duration::from_secs(480));
+            }
+        }
+        self.advance(Event::Finished, now)
+    }
+}

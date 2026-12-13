@@ -4,6 +4,21 @@ use gpui::{
     Animation, AnimationExt, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px, rgb,
 };
 
+impl Theme {
+    pub(crate) fn recorded(self, message: String, warning: bool) -> Div {
+        div()
+            .truncate()
+            .text_size(px(16.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(if warning {
+                self.colors[0]
+            } else {
+                self.colors[1]
+            }))
+            .child(message)
+    }
+}
+
 fn stack() -> Div {
     div().flex().flex_col().gap_2().min_w_0()
 }
@@ -266,14 +281,7 @@ impl Shell {
             card = card.child(evidence);
         }
         if let Some(exit) = exit {
-            return card.child(
-                div()
-                    .truncate()
-                    .text_size(px(16.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(t.colors[1]))
-                    .child(format!("✓  {}", exit.label)),
-            );
+            return card.child(t.recorded(format!("✓  {}", exit.label), false));
         }
         if let Some(error) = self.inbox.card_error(id) {
             card = card.child(div().text_color(rgb(t.colors[2])).child(error.to_owned()));

@@ -1,5 +1,7 @@
 mod approval;
 mod gh;
+mod refresh;
+use refresh::{Cache, Trigger};
 #[cfg(test)]
 pub(super) mod tests;
 mod view;
@@ -12,7 +14,7 @@ use docket_core::{
 use gpui::prelude::*;
 use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     ffi::OsString,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -90,13 +92,21 @@ impl Pull {
     }
 }
 
+#[derive(Clone)]
+enum Receipt {
+    Unsaved,
+    Local,
+    Telling(String),
+    Sent(String),
+    Failed(String),
+}
+
 #[derive(Default, Clone)]
 pub(super) struct Feed {
-    listings: BTreeMap<PathBuf, gh::Listing>,
-    loading: BTreeSet<PathBuf>,
-    pub(super) requested: bool,
+    listings: BTreeMap<PathBuf, Cache>,
+    requested: Option<Trigger>,
     choosing: Option<String>,
-    receipts: BTreeMap<String, Result<&'static str, &'static str>>,
+    receipts: BTreeMap<String, Receipt>,
     pub(super) path: Option<OsString>,
 }
 impl Feed {
@@ -124,25 +134,32 @@ impl Feed {
     }
     pub(super) fn snapshot(&self) -> Self {
         Self {
-            requested: false,
+            requested: None,
             ..self.clone()
         }
     }
     pub(super) fn configure(&mut self, model: &Model) {
-        self.listings
-            .retain(|root, _| model.repos.iter().any(|r| r.root == *root));
-        self.requested |= model
-            .repos
-            .iter()
-            .any(|r| !self.listings.contains_key(&r.root) && !self.loading.contains(&r.root));
+        // Keep the single-flight guard if a checkout disappears and returns mid-read.
+        self.listings.retain(|root, cache| {
+            if model.repos.iter().any(|r| r.root == *root) {
+                return true;
+            }
+            cache.rows = None;
+            cache.busy()
+        });
+    }
+    pub(super) fn navigate(&mut self, event: crate::Event) {
+        if event == crate::Event::ShowPulls {
+            self.requested = Some(Trigger::Enter);
+        } else if event == crate::Event::Switch {
+            self.requested = Some(Trigger::Switch);
+        }
     }
     pub(super) fn numbers(&self) -> BTreeMap<PathBuf, Vec<u64>> {
         self.listings
             .iter()
-            .filter_map(|(root, result)| {
-                let Ok(rows) = result else {
-                    return None;
-                };
+            .filter_map(|(root, cache)| {
+                let rows = cache.rows.as_ref()?;
                 Some((root.clone(), rows.iter().map(|p| p.number).collect()))
             })
             .collect()
@@ -152,9 +169,7 @@ impl Shell {
     pub(super) fn pull_count(&self, index: usize) -> Option<usize> {
         let repo = self.model.as_ref()?.repos.get(index)?;
         let questions = self.repo_questions(index);
-        let Ok(rows) = self.pulls.listings.get(&repo.root)? else {
-            return None;
-        };
+        let rows = self.pulls.listings.get(&repo.root)?.rows.as_ref()?;
         Some(
             rows.iter()
                 .filter(|p| !questions.iter().any(|q| q.approves(&p.url)))
@@ -164,13 +179,11 @@ impl Shell {
     pub(super) fn poll_pulls(cx: &Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_secs(240))
-                    .await;
+                cx.background_executor().timer(Duration::from_secs(1)).await;
                 if this
                     .update(cx, |shell, cx| {
+                        shell.fetch_pulls(Trigger::Tick, cx);
                         if shell.screen == State::Pulls {
-                            shell.pulls.requested = true;
                             cx.notify();
                         }
                     })
@@ -182,40 +195,61 @@ impl Shell {
         })
         .detach();
     }
-    pub(super) fn refresh_pulls(&mut self, cx: &Context<Self>) {
-        if !std::mem::take(&mut self.pulls.requested) {
-            return;
+    pub(super) fn refresh_pulls(&mut self, cx: &mut Context<Self>) {
+        if let Some(trigger) = self.pulls.requested.take() {
+            self.fetch_pulls(trigger, cx);
         }
-        let Some(model) = &self.model else {
-            return;
-        };
-        for repo in &model.repos {
-            let root = repo.root.clone();
-            if !self.pulls.loading.insert(root.clone()) {
+    }
+    pub(super) fn start_pulls(&mut self, cx: &mut Context<Self>) {
+        self.fetch_pulls(Trigger::Startup, cx);
+    }
+    pub(super) fn activate_pulls(&mut self, cx: &mut Context<Self>) {
+        self.fetch_pulls(Trigger::Activate, cx);
+    }
+    fn fetch_pulls(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
+        let Some(model) = &self.model else { return };
+        let now = cx.background_executor().now();
+        for (index, repo) in model.repos.iter().enumerate() {
+            if matches!(trigger, Trigger::Switch | Trigger::Approved) && index != self.repo {
                 continue;
             }
-            let path = self.pulls.path.clone();
-            cx.spawn(async move |this, cx| {
-                let dir = root.clone();
-                let result = cx
-                    .background_spawn(async move {
-                        gh::fetch(&dir, path.as_deref(), Duration::from_secs(12))
-                    })
-                    .await;
-                drop(this.update(cx, |shell, cx| {
-                    shell.pulls.loading.remove(&root);
-                    if shell
-                        .model
-                        .as_ref()
-                        .is_some_and(|m| m.repos.iter().any(|r| r.root == root))
-                    {
-                        shell.pulls.listings.insert(root, result);
-                        cx.notify();
-                    }
-                }));
-            })
-            .detach();
+            let cache = self
+                .pulls
+                .listings
+                .entry(repo.root.clone())
+                .or_insert_with(|| Cache::new(now));
+            if cache.request(trigger, now) {
+                Self::read_pulls(repo.root.clone(), self.pulls.path.clone(), cx);
+                cx.notify();
+            }
         }
+    }
+    fn read_pulls(root: PathBuf, path: Option<OsString>, cx: &Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let dir = root.clone();
+            let result = cx
+                .background_spawn(async move {
+                    gh::fetch(&dir, path.as_deref(), Duration::from_secs(12))
+                })
+                .await;
+            drop(this.update(cx, |shell, cx| {
+                if !shell
+                    .model
+                    .as_ref()
+                    .is_some_and(|m| m.repos.iter().any(|r| r.root == root))
+                {
+                    shell.pulls.listings.remove(&root);
+                    return;
+                }
+                if let Some(cache) = shell.pulls.listings.get_mut(&root) {
+                    if cache.finish(result, cx.background_executor().now()) {
+                        Self::read_pulls(root, shell.pulls.path.clone(), cx);
+                    }
+                    cx.notify();
+                }
+            }));
+        })
+        .detach();
     }
     fn approve(
         &mut self,
@@ -227,11 +261,12 @@ impl Shell {
     ) {
         if self.screen != State::Pulls
             || self.repo().is_none_or(|r| r.root != root)
-            || !self.pulls.listings.get(root).is_some_and(|result| {
-                result
-                    .as_ref()
-                    .is_ok_and(|rows| rows.iter().any(|row| row.url == p.url))
-            })
+            || !self
+                .pulls
+                .listings
+                .get(root)
+                .and_then(|cache| cache.rows.as_ref())
+                .is_some_and(|rows| rows.iter().any(|row| row.url == p.url))
         {
             return;
         }
@@ -260,12 +295,10 @@ impl Shell {
             return;
         };
         let Ok(question) = result else {
-            self.pulls.receipts.insert(
-                p.url.clone(),
-                Err("Not saved. Check the question and ticket, then refresh."),
-            );
+            self.pulls.receipts.insert(p.url.clone(), Receipt::Unsaved);
             return;
         };
+        self.fetch_pulls(Trigger::Approved, cx);
         self.inbox.last_write = Some(Instant::now());
         self.record(docket_wire::Detail::Approved { number: p.number });
         let Some(model) = &mut self.model else {
@@ -276,16 +309,15 @@ impl Shell {
         records.retain(|q| q.header.id != id);
         records.push(question);
         let Some(address) = model.coordinator.clone() else {
-            self.pulls
-                .receipts
-                .insert(p.url.clone(), Ok("Approved; no coordinator to tell"));
+            self.pulls.receipts.insert(p.url.clone(), Receipt::Local);
             return;
         };
         let url = p.url.clone();
         self.pulls
             .receipts
-            .insert(url.clone(), Ok("Approved; notifying coordinator…"));
+            .insert(url.clone(), Receipt::Telling(address.clone()));
         cx.spawn(async move |this, cx| {
+            let target = address.clone();
             let result = cx
                 .background_spawn(async move { delivery::coordinator(address, &id) })
                 .await;
@@ -293,9 +325,9 @@ impl Shell {
                 shell.pulls.receipts.insert(
                     url,
                     if result.is_ok() {
-                        Ok("Approved; coordinator notified")
+                        Receipt::Sent(target)
                     } else {
-                        Ok("Approved; could not notify coordinator")
+                        Receipt::Failed(target)
                     },
                 );
                 cx.notify();

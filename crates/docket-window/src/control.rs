@@ -223,8 +223,8 @@ impl Shell {
             }
             self.screen = next.to;
             self.pulls.cancel();
-            if event == Event::ShowPulls {
-                self.pulls.requested = true;
+            if self.screen == State::Pulls {
+                self.pulls.navigate(event);
             }
             for effect in next.effects {
                 match effect {

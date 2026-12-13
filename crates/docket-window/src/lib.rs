@@ -111,6 +111,12 @@ impl Shell {
         })
         .detach();
         Self::poll_pulls(cx);
+        cx.observe_window_activation(window, |shell, window, cx| {
+            if window.is_window_active() {
+                shell.activate_pulls(cx);
+            }
+        })
+        .detach();
         cx.observe_window_visibility(window, |shell, visibility, _, cx| {
             shell.poll = visibility.is_visible().then(|| Self::poll(cx));
         })
@@ -179,6 +185,7 @@ impl Shell {
         let current = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root));
         self.pulls.configure(&model);
         self.model = Some(model);
+        self.start_pulls(cx);
         self.repo = current.unwrap_or_default();
         if current.is_none() {
             drop(self.transition(Event::Switch, None));
