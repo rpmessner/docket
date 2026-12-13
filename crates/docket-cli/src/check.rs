@@ -12,11 +12,37 @@ pub(super) fn run(args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
                 .then_some(docket_core::Role::Owner),
         )?;
     }
-    let report = check::check_claims(&root, args.options.contains_key("--all"));
+    let mut report = check::check_claims(&root, args.options.contains_key("--all"));
+    // Only the open window has delivery receipts. Never infer them from saved answers.
+    if root.join("questions").is_dir()
+        && let Some(warning) = answer_warning(&root)
+    {
+        report.warnings.push(warning);
+    }
     output::check(&report, args.json)?;
     Ok(if report.valid {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(2)
     })
+}
+
+fn answer_warning(root: &std::path::Path) -> Option<String> {
+    let Ok(pid) = env::var_os("DOCKET_WINDOW_PID")
+        .map(|s| s.to_string_lossy().parse())
+        .transpose()
+    else {
+        return None;
+    };
+    let Ok((_, socket)) = docket_platform::control::connect(pid) else {
+        return None;
+    };
+    if docket_wire::write(&socket, &docket_wire::Request::State, &[]).is_err() {
+        return None;
+    }
+    let Ok((docket_wire::Reply::State(state), _)) = docket_wire::read(&socket) else {
+        return None;
+    };
+    state.undelivered_answers.get(root)?;
+    state.coordinator_warnings.get(root).cloned()
 }

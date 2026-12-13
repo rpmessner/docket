@@ -18,7 +18,7 @@ marks on real repos. Never pass `--owner`. `docket ui send go ID` and
 Only an open window sends coordinator wakes. It notices new `ready --go`
 entries on reload (including CLI edits) and checks previously listed pull
 requests for merge or closure when they disappear. Startup sets a baseline,
-not a replay. Notices contain IDs only and can fail. With the window closed,
+not a replay. A new coordinator gets the ready Go queue once. Notices can fail. With the window closed,
 CLI edits send nothing. Read `docket ready --go --json` at every wake.
 
 Before each go dispatch, coordinators run `docket capacity --json`. Start only
@@ -77,9 +77,12 @@ In $XDG_CONFIG_HOME/docket/config.toml (default ~/.config/docket/config.toml):
     [coordinators]
     "~/dev/form-engine" = "t66"
 
-For window approvals and answers, a checkout's coordinator overrides the
-global coordinator. Without either, answers go to the asker and
-approvals stay local. Use the path from repos. Set notifications = false
+Start an independent agent in the main checkout. Run docket capacity --json.
+Check docket coordinator --json: role=coordinator wins, then one top-level
+agent without a ticket label, then optional repo and global addresses.
+If several agents qualify, label one with hc label t7 role=coordinator.
+Answers go to the original live asker first, otherwise the coordinator gets
+a pointer. delivered=false means saved but not delivered. Set notifications = false
 above [coordinators] to silence desktop alerts, not terminal notices.
 
 ## Watch and drive the window

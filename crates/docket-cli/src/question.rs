@@ -39,17 +39,42 @@ fn change(
     json: bool,
 ) -> Result<(), CliError> {
     let result = store.change(id, action, role)?;
-    if let (Some(asker), Some(message)) = (&result.question.header.asked_by, result.notification)
-        && let Err(reason) = herdr::send(asker, id, result.question.header.status, &message)
-    {
-        writeln!(
-            io::stderr().lock(),
-            "warning: saved but not delivered to {}: {reason}",
-            asker.address
-        )?;
+    if let Some(message) = result.notification {
+        let route = match docket_core::coordinator::Config::read() {
+            Ok(config) => config.resolve(store.root(), &docket_core::herdr::snapshot()),
+            Err(_) => docket_core::coordinator::Route::Unreachable {
+                reason: "Cannot read coordinator config",
+            },
+        };
+        let header = &result.question.header;
+        let (target, delivery) = herdr::answer(
+            header.asked_by.as_ref(),
+            Some(&route),
+            id,
+            header.status,
+            &message,
+        );
+        if let Err(reason) = &delivery {
+            writeln!(
+                io::stderr().lock(),
+                "warning: saved but not delivered to {target}: {reason}"
+            )?;
+        }
+        if json {
+            #[derive(serde::Serialize)]
+            struct Receipt<'a> {
+                #[serde(flatten)]
+                question: JsonQuestion<'a>,
+                delivered: bool,
+            }
+            return output::json(&Receipt {
+                question: json_question(&result.question),
+                delivered: delivery.is_ok(),
+            })
+            .map_err(CliError::Stdout);
+        }
     }
-    display(&result.question, json)?;
-    Ok(())
+    display(&result.question, json)
 }
 fn summary(out: &mut impl Write, q: &Question) -> io::Result<()> {
     let h = &q.header;

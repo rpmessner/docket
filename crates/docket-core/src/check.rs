@@ -201,15 +201,36 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
     };
     if claims && let Some(repo) = &repo {
         let claimed = repo.list(Some("in_progress"), None);
+        let snapshot = crate::herdr::snapshot();
+        let ids = snapshot
+            .as_ref()
+            .map(|s| s.builds.iter().cloned().collect());
+        let marks = match &ids {
+            Ok(live) => repo.ready_go_with_live(None, None, Some(live)).len(),
+            Err(_) => repo.ready_go(None, None).len(),
+        };
+        let name = root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("this repo");
+        match crate::coordinator::Config::read() {
+            Ok(config) => {
+                let route = config.resolve(root, &snapshot);
+                if let Some(warning) = route.warning(name, marks, 0) {
+                    warnings.push(warning);
+                }
+            }
+            Err(e) => warnings.push(format!("Cannot read coordinator config: {e}")),
+        }
         if !claimed.is_empty() {
-            match crate::herdr::live_tickets() {
+            match ids {
                 Ok(ids) => warnings.extend(
                     claimed
                         .into_iter()
                         .filter(|ticket| crate::graph::stale_claim(ticket, Some(&ids)))
                         .map(|ticket| format!("{}: claimed, nothing running", ticket.id)),
                 ),
-                Err(_unavailable) => {
+                Err(_) => {
                     warnings.push("Herdr unavailable; build liveness unknown".into());
                 }
             }

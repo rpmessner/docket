@@ -92,6 +92,27 @@ impl Shell {
                 self.selected.clone()
             },
             question_exits: self.inbox.phases(),
+            coordinators: self
+                .model
+                .iter()
+                .flat_map(|m| &m.routes)
+                .map(|(root, route)| (root.clone(), route.to_string()))
+                .collect(),
+            coordinator_warnings: self
+                .model
+                .iter()
+                .flat_map(|m| m.routes.keys())
+                .filter_map(|root| self.coordinator_warning(root).map(|w| (root.clone(), w)))
+                .collect(),
+            undelivered_answers: self
+                .model
+                .iter()
+                .flat_map(|m| m.routes.keys())
+                .filter_map(|root| {
+                    let count = self.failed_answers(root);
+                    (count > 0).then(|| (root.clone(), count))
+                })
+                .collect(),
             pulls: self.pulls.numbers(),
             pulls_by_repo: self
                 .model

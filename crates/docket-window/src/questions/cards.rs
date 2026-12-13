@@ -341,10 +341,10 @@ impl Shell {
             Status::Open => "Reopened",
             Status::SetAside | Status::Withdrawn | Status::Absent => "Saved",
         };
-        let target = notice.recipient.label();
+        let target = &notice.target;
         let message = match &notice.result {
             Some(Ok(())) => format!("{verb} · sent to {target}"),
-            None => format!("{verb} · sending to {target}…"),
+            None => format!("{verb} · sending notice…"),
             Some(Err(reason)) => format!(
                 "{verb} · notice not delivered to {target}: {reason}. Saved on disk. Choose Resend to try again."
             ),
