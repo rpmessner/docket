@@ -1,0 +1,123 @@
+#![cfg(unix)]
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+    use std::io::Write;
+
+    #[derive(Deserialize)]
+    struct Graph {
+        epics: Vec<Epic>,
+    }
+    #[derive(Deserialize)]
+    struct Epic {
+        id: String,
+        nodes: Vec<Node>,
+        edges: Vec<Edge>,
+    }
+    #[derive(Deserialize)]
+    struct Node {
+        id: String,
+        state: String,
+        docs: Vec<String>,
+        unblocks: usize,
+        layer: usize,
+        row: usize,
+    }
+    #[derive(Deserialize)]
+    struct Edge {
+        from: String,
+        to: String,
+        waypoints: Vec<usize>,
+        tracks: Vec<Option<usize>>,
+    }
+    use std::{fs, os::unix::fs::symlink, path::PathBuf, process::Command};
+
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).expect("cleanup");
+        }
+    }
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("graph-{name}-{}", std::process::id()));
+            fs::create_dir(&root).unwrap();
+            let repo = Self(root);
+            assert!(
+                Command::new("git")
+                    .args(["init", "-q"])
+                    .arg(&repo.0)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .map(|p| p.join("git"))
+                .find(|p| p.is_file())
+                .unwrap();
+            symlink(git.canonicalize().unwrap(), repo.0.join("git")).unwrap();
+            fs::create_dir(repo.0.join("tickets")).unwrap();
+            for (id, kind, parent, status, dependencies) in [
+                ("x-a", "epic", "null", "open", ""),
+                ("x-a.1", "task", "x-a", "in_progress", ""),
+                ("x-a.2", "task", "x-a", "open", "x-a.1"),
+                ("x-a.10", "task", "x-a", "open", "x-a.1, x-a.2"),
+                ("x-b", "epic", "null", "open", ""),
+                ("x-b.1", "task", "x-b", "open", "x-a.1"),
+            ] {
+                let mut file = fs::File::create(repo.0.join(format!("tickets/{id}.md"))).unwrap();
+                write!(file,"---\nid: {id}\ntitle: Test\ntype: {kind}\nstatus: {status}\npriority: 2\nparent: {parent}\nblocked_by: [{dependencies}]\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-12\nclosed: null\nclose_reason: null\n---\n\nText.\n").unwrap();
+            }
+            let docs = repo.0.join("builds/x-a.1");
+            fs::create_dir_all(&docs).unwrap();
+            for name in ["report.md", "brief.md"] {
+                fs::File::create(docs.join(name)).unwrap();
+            }
+            repo
+        }
+        fn run(&self, args: &[&str]) -> Vec<u8> {
+            let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .current_dir(&self.0)
+                .env("PATH", &self.0)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{args:?}: {}",
+                String::from_utf8(out.stderr).unwrap()
+            );
+            out.stdout
+        }
+        fn graph(&self, args: &[&str]) -> Graph {
+            serde_json::from_slice(&self.run(args)).unwrap()
+        }
+    }
+    #[test]
+    fn graph_without_hc() {
+        let repo = Fixture::new("absent");
+        let epics = repo.graph(&["graph", "--json", "x-a"]).epics;
+        assert_eq!(epics.len(), 1);
+        let epic = &epics[0];
+        assert_eq!(epic.id, "x-a");
+        let nodes = &epic.nodes;
+        assert_eq!(nodes[0].state, "building");
+        assert_eq!(nodes[0].docs, ["brief.md", "report.md"]);
+        assert_eq!(nodes[0].unblocks, 3);
+        assert_eq!(nodes[1].state, "blocked");
+        assert_eq!(nodes[2].layer, 2);
+        assert_eq!(nodes[2].id, "x-a.10");
+        let edge = &epic.edges[1];
+        assert_eq!(edge.from, "x-a.1");
+        assert_eq!(edge.to, "x-a.10");
+        assert_eq!(edge.waypoints.len(), 1);
+        assert_ne!(edge.waypoints[0], nodes[1].row);
+        assert_eq!(edge.tracks.len(), 2);
+        let all = repo.graph(&["graph"]);
+        assert_eq!(all.epics[1].nodes[0].state, "blocked");
+        assert!(all.epics[1].edges.is_empty());
+        for args in [&["ls"][..], &["ready"], &["tree"], &["show", "x-a"]] {
+            assert_ne!(repo.run(args), Vec::<u8>::new());
+        }
+    }
+}
