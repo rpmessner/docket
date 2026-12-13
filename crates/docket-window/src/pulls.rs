@@ -243,6 +243,23 @@ impl Feed {
             self.requested = Some(Trigger::Switch);
         }
     }
+    pub(super) fn settled(&self, root: &Path) -> bool {
+        self.listings
+            .get(root)
+            .is_some_and(|cache| cache.rows.is_some() || cache.error.is_some())
+    }
+    pub(super) fn waiting<'a>(
+        &'a self,
+        root: &Path,
+        questions: &'a [Question],
+    ) -> Option<impl Iterator<Item = (&'a str, u64, &'a str)>> {
+        let rows = self.listings.get(root)?.rows.as_ref()?;
+        Some(
+            rows.iter()
+                .filter(|p| !questions.iter().any(|q| q.approves(&p.url)))
+                .map(|p| (p.url.as_str(), p.number, p.title.as_str())),
+        )
+    }
     pub(super) fn numbers(&self) -> BTreeMap<PathBuf, Vec<u64>> {
         self.listings
             .iter()
@@ -257,12 +274,7 @@ impl Shell {
     pub(super) fn pull_count(&self, index: usize) -> Option<usize> {
         let repo = self.model.as_ref()?.repos.get(index)?;
         let questions = self.repo_questions(index);
-        let rows = self.pulls.listings.get(&repo.root)?.rows.as_ref()?;
-        Some(
-            rows.iter()
-                .filter(|p| !questions.iter().any(|q| q.approves(&p.url)))
-                .count(),
-        )
+        Some(self.pulls.waiting(&repo.root, questions)?.count())
     }
     pub(super) fn poll_pulls(cx: &Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -333,6 +345,7 @@ impl Shell {
                     if cache.finish(result, cx.background_executor().now()) {
                         Self::read_pulls(root, shell.pulls.path.clone(), cx);
                     }
+                    shell.check_alerts(cx);
                     cx.notify();
                 }
             }));
@@ -369,7 +382,11 @@ impl Shell {
         let number = p.number;
         let Some(target) = target else { return };
         let title = p.title.clone();
-        let coordinator = self.model.as_ref().and_then(|m| m.coordinator.clone());
+        let coordinator = self
+            .model
+            .as_ref()
+            .and_then(|m| m.coordinator(&root))
+            .map(str::to_owned);
         self.pulls.receipts.insert(url.clone(), Receipt::Saving);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();

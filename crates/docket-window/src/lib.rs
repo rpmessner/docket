@@ -1,4 +1,5 @@
 //! Native board and shell.
+mod alerts;
 mod board;
 mod control;
 mod drawer;
@@ -35,6 +36,8 @@ use std::{
 };
 
 struct Shell {
+    alerts: alerts::Alerts,
+    active: bool,
     model: Option<Model>,
     journal: Option<journal::Journal>,
     scroll: control::Scroll,
@@ -111,7 +114,8 @@ impl Shell {
         .detach();
         Self::poll_pulls(cx);
         cx.observe_window_activation(window, |shell, window, cx| {
-            if window.is_window_active() {
+            shell.active = window.is_window_active();
+            if shell.active {
                 shell.activate_pulls(cx);
             }
         })
@@ -143,6 +147,8 @@ impl Shell {
         };
         Self {
             started,
+            alerts: alerts::Alerts::new(docket_platform::notify),
+            active: window.is_window_active(),
             poll: window.is_visible().then(|| Self::poll(cx)),
             ..Self::empty(journal)
         }
@@ -158,6 +164,8 @@ impl Shell {
             wheel: None,
             source: "window",
             started: Instant::now(),
+            alerts: alerts::Alerts::new(|_| Ok(())),
+            active: false,
             repo: 0,
             graph: graph::Viewport::default(),
             time_view: timeline::Viewport::default(),
@@ -189,6 +197,7 @@ impl Shell {
         if current.is_none() {
             drop(self.transition(Event::Switch, None));
         }
+        self.check_alerts(cx);
         self.graph.invalidate();
         self.refresh_drawer();
         self.refresh_evidence();
@@ -228,6 +237,7 @@ impl Shell {
                         }
                         if let Some(model) = &mut shell.model {
                             model.set_questions(snapshot);
+                            shell.check_alerts(cx);
                             shell.graph.invalidate();
                             shell.refresh_drawer();
                             shell.refresh_evidence();

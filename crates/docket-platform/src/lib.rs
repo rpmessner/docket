@@ -4,6 +4,10 @@ pub mod control;
 #[cfg(feature = "window")]
 mod desktop;
 #[cfg(feature = "window")]
+mod notification;
+#[cfg(feature = "window")]
+pub use notification::{Notification, notify};
+#[cfg(feature = "window")]
 mod watch;
 #[cfg(feature = "window")]
 pub use desktop::*;
