@@ -45,8 +45,7 @@ impl Shell {
         let model = self.model.as_ref()?;
         let repo = model.repos.get(self.repo)?;
         let capacity = model.limits.capacity(repo.prefix(), self.builds.as_deref());
-        let owner = self.owner_name().unwrap_or("Owner");
-        let text = format!("{} · {owner}", label(&capacity));
+        let text = label(&capacity);
         Some(
             t.button("builds", text, self.limits == State::Open)
                 .min_w_0()
