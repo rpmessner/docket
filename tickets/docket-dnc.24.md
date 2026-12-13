@@ -1,0 +1,26 @@
+---
+id: docket-dnc.24
+title: "Triage view: see tickets by age and staleness"
+type: feature
+status: open
+priority: 2
+parent: docket-dnc
+blocked_by: []
+related: []
+supersedes: []
+discovered_from: null
+labels: []
+created: 2026-12-13
+closed: null
+close_reason: null
+---
+
+## What to build
+Ryan, 2026-12-13: "i'd like to also come up w/ a way to visually triage by date/staleness". Backlogs hold tickets that are out of date; the Board and Graph show state and dependencies but not time.
+
+Design first: mock-ups for Ryan to react to (builds/<this ticket>/evidence/). Then a spec for what docket computes (created, last touched from git history and notes, how long in its current status, how long ready and unclaimed) and how the window shows it.
+
+## Acceptance
+- [ ] Ryan picks a direction from the mock-ups
+- [ ] The age facts are available from the command line as JSON before the window uses them
+- [ ] A triage action from the view (close as stale, defer, still wanted) is decided: the window makes one write today (answers); this would be a second
