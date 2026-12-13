@@ -792,13 +792,73 @@ fn busy_queue() -> Session {
     stub(s.dir.path(), "echo '[]'");
     fs::File::create_new(env::temp_dir().join("busy")).expect("busy");
     reload(&mut s, Some("t99"));
-    s.click(440., 205.);
-    s.draw();
-    s.click(860., 85.);
+    s.hit("test-1.1");
+    s.hit("Mark go");
     reload(&mut s, Some("t99"));
     assert_eq!(messages(), "refused\n");
     assert!(s.state().coordinator_warnings.is_empty());
     s
+}
+
+fn reload_both(s: &mut Session) {
+    let mut model = Model::default();
+    model.routing.coordinator = Some("t99".into());
+    for name in ["alpha", "beta"] {
+        let root = s.dir.path().join(name);
+        model.add_repo(docket_core::Repository::load(&root).expect("repo"));
+        model.routing.repos.push(root);
+    }
+    install(s, model);
+}
+
+#[test]
+fn go_tab_retries_single_and_batch_while_another_checkout_is_open() {
+    if !isolated("go_tab_retries_single_and_batch_while_another_checkout_is_open") {
+        return;
+    }
+    for batch in [false, true] {
+        let mut s = Session::sized(1198., 689.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        if batch {
+            let child = fs::read_to_string(root.join("tickets/test-1.1.md")).expect("child");
+            fs::write(
+                root.join("tickets/test-1.2.md"),
+                child.replace("test-1.1", "test-1.2"),
+            )
+            .expect("second child");
+        }
+        let busy = env::temp_dir().join("busy");
+        fs::File::create_new(&busy).expect("busy");
+        reload_both(&mut s);
+        s.hit("Go");
+        if batch {
+            s.hit("Mark all go");
+            s.hit("Confirm");
+        } else {
+            s.hit("Mark go");
+        }
+        s.hit("beta");
+        reload_both(&mut s);
+        assert_eq!(messages(), "refused\n");
+        assert!(s.state().coordinator_warnings.is_empty());
+        fs::remove_file(busy).expect("free");
+        s.wait(1100);
+        assert_eq!(s.state().repo.as_deref(), Some("beta"));
+        let ids = if batch {
+            "test-1.1 test-1.2"
+        } else {
+            "test-1.1"
+        };
+        let expected = format!("refused\nsend --json --if working t99 [docket] ready: {ids}\n");
+        assert_eq!(messages(), expected);
+        s.hit("alpha");
+        reload_both(&mut s);
+        s.wait(8000);
+        assert_eq!(messages(), expected);
+        assert!(s.state().coordinator_warnings.is_empty());
+        fs::remove_file(env::temp_dir().join("messages")).expect("clear log");
+    }
 }
 
 #[test]
@@ -872,9 +932,15 @@ fn ambiguous_until_claimed() {
     let mut s = busy_queue();
     fs::remove_file(env::temp_dir().join("busy")).expect("free");
     fs::File::create_new(env::temp_dir().join("fail")).expect("ambiguous");
+    reload_both(&mut s);
+    s.hit("beta");
     s.wait(1100);
-    reload(&mut s, Some("t99"));
+    reload_both(&mut s);
     s.wait(8000);
+    s.draw();
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    s.bounds("warning alpha");
+    assert_eq!(s.state().coordinator_warnings.len(), 1);
     assert!(
         s.state()
             .coordinator_warnings
@@ -887,7 +953,9 @@ fn ambiguous_until_claimed() {
         Ok(ticket)
     })
     .expect("claim");
-    reload(&mut s, Some("t99"));
+    reload_both(&mut s);
+    assert!(s.state().coordinator_warnings.is_empty());
+    s.hit("alpha");
     assert!(s.state().coordinator_warnings.is_empty());
     assert_eq!(messages().lines().count(), 2);
 }
