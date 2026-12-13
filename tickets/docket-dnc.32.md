@@ -2,7 +2,7 @@
 id: docket-dnc.32
 title: "Docket names a role, not a person: remove the owner's first name from flags, formats, help and docs"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 57, approved from the window. Old flag kept as a hidden alias."
 ---
 
 ## What happened
