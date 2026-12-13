@@ -7,7 +7,8 @@ use gpui::{
 use std::ops::Range;
 
 pub(super) struct Editor {
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
+    search: bool,
     pub text: String,
     selection: Range<usize>,
     marked: Option<Range<usize>>,
@@ -28,11 +29,20 @@ impl Editor {
     pub(super) fn new(theme: Theme, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
+            search: false,
             text: String::new(),
             selection: 0..0,
             marked: None,
             layout: None,
             theme,
+        }
+    }
+    pub(super) fn search(theme: Theme, text: String, cx: &mut Context<Self>) -> Self {
+        Self {
+            search: true,
+            selection: text.len()..text.len(),
+            text,
+            ..Self::new(theme, cx)
         }
     }
     fn bytes(&self, r: Range<usize>) -> Range<usize> {
@@ -99,7 +109,7 @@ impl Editor {
                     }
                 }
             }
-            "enter" => {
+            "enter" if !self.search => {
                 self.insert(None, "\n", cx);
             }
             "backspace" | "delete" => {
@@ -249,7 +259,8 @@ impl Render for Editor {
                 }),
             )
             .w_full()
-            .min_h(px(52.))
+            .when(!self.search, |d| d.min_h(px(52.)))
+            .when(self.search, |d| d.max_h(px(80.)).overflow_hidden())
             .p_2()
             .rounded_md()
             .border_1()

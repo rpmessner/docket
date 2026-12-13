@@ -8,6 +8,8 @@ use docket_core::{
 pub(super) struct Timeline {
     days: i32,
     rows: Vec<Row>,
+    // Reuse the history read for List, including tickets omitted from Timeline.
+    pub(super) dates: std::collections::BTreeMap<String, (i32, i32)>,
 }
 struct Row {
     id: String,
@@ -27,6 +29,24 @@ impl Timeline {
             .map(|ages| Self::layout(&today, ages))
     }
     fn layout(today: &str, mut ages: Vec<Age<'_>>) -> Self {
+        let dates = ages
+            .iter()
+            .map(|a| {
+                let latest = a
+                    .idle_days
+                    .into_iter()
+                    .chain(a.last_note.and_then(|date| days_ago(today, date)))
+                    .chain(
+                        a.ticket
+                            .closed
+                            .as_deref()
+                            .and_then(|date| days_ago(today, date)),
+                    )
+                    .min()
+                    .unwrap_or(a.age_days);
+                (a.ticket.id.clone(), (a.age_days, latest))
+            })
+            .collect();
         ages.retain(|a| a.ticket.status != Status::Closed);
         ages.sort_by_key(|a| (std::cmp::Reverse(a.effective_idle_days), a.ticket.priority));
         let days = ages
@@ -57,7 +77,7 @@ impl Timeline {
                 },
             })
             .collect();
-        Self { days, rows }
+        Self { days, rows, dates }
     }
     pub(super) fn contains(&self, id: &str) -> bool {
         self.rows.iter().any(|row| row.id == id)
@@ -158,6 +178,7 @@ mod tests {
         use crate::graph::Event;
         let chart = Timeline {
             days: 60,
+            dates: std::collections::BTreeMap::default(),
             rows: Vec::new(),
         };
         let mut view = Viewport::default();

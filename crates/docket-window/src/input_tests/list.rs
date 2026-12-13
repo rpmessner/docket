@@ -1,0 +1,115 @@
+use super::*;
+use gpui::{EntityInputHandler, KeyDownEvent, Keystroke};
+
+impl Session {
+    pub(super) fn list_key(&mut self, key: &'static str) {
+        self.dispatch(PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: Keystroke::parse(key).expect("key"),
+            is_held: false,
+            prefer_character_input: false,
+        }));
+        self.draw();
+    }
+    pub(super) fn type_search(&mut self, text: &str) {
+        self.list_key("/");
+        let editor = self.shell.update(&mut self.app, |s, _| {
+            s.search.as_ref().expect("search").editor.clone()
+        });
+        self.app
+            .update_window(self.handle.into(), |_, w, cx| {
+                editor.update(cx, |input, cx| {
+                    assert!(input.focus.is_focused(w));
+                    input.replace_text_in_range(None, text, w, cx);
+                });
+            })
+            .expect("text");
+        self.draw();
+    }
+}
+#[test]
+fn board_filters_survive_install_and_more_opens_all_closed_children() {
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+    for i in 2..=7 {
+        let id = format!("test-1.{i}");
+        let ticket = template
+            .replace("test-1", &id)
+            .replace("parent: null", "parent: test-1")
+            .replace("status: open", "status: closed")
+            .replace("closed: null", "closed: 2026-12-13")
+            .replace("close_reason: null", "close_reason: shipped");
+        fs::File::create_new(root.join(format!("tickets/{id}.md")))
+            .expect("ticket")
+            .write_all(ticket.as_bytes())
+            .expect("write");
+    }
+    s.click(940., 80.);
+    s.draw();
+    s.click(120., 698.);
+    s.draw();
+    s.shell.update(&mut s.app, |shell, cx| {
+        let mut model = Model::default();
+        for path in [s.dir.path().join("beta"), root] {
+            model.add_repo(docket_core::Repository::load(&path).expect("repo"));
+        }
+        assert!(shell.install(model, std::time::Instant::now(), cx));
+        assert!(
+            shell
+                .filters()
+                .board
+                .visible(docket_core::graph::State::Closed)
+        );
+        shell.repo = 0;
+        assert!(
+            !shell
+                .filters()
+                .board
+                .visible(docket_core::graph::State::Closed)
+        );
+        shell.repo = 1;
+    });
+    s.draw();
+    s.click(40., 698.);
+    s.draw();
+    s.click(820., 377.);
+    s.draw();
+    assert_eq!(s.state().screen, "List");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(!shell.list_contains("test-1.1"));
+        for i in 2..=7 {
+            assert!(shell.list_contains(&format!("test-1.{i}")));
+        }
+    });
+    s.type_search("test-1.7");
+    s.click(150., 232.);
+    assert_eq!(s.state().selection.as_deref(), Some("test-1.7"));
+}
+#[test]
+fn list_search_is_private_and_keyboard_opens_a_result() {
+    let mut s = Session::open();
+    s.click(120., 698.);
+    s.draw();
+    assert_eq!(s.state().screen, "List");
+    s.type_search("private-query");
+    s.click(40., 698.);
+    s.draw();
+    s.click(120., 698.);
+    s.draw();
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(!shell.list_contains("test-1.1"));
+    });
+    let records = s.records();
+    assert!(
+        records
+            .iter()
+            .any(|r| matches!(r.detail, Detail::Search { results: 0 }))
+    );
+    assert!(!format!("{records:?}").contains("private-query"));
+    s.list_key("escape");
+    s.type_search("READ test-1.1");
+    s.list_key("enter");
+    assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
+    s.click(950., 85.);
+    assert_eq!(s.state().screen, "List");
+}

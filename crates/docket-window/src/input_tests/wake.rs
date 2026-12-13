@@ -174,7 +174,7 @@ fn queue() {
             .success()
     );
     reload(&mut s, Some("t99"));
-    s.click(320., 155.);
+    s.click(440., 205.);
     s.draw();
     s.click(860., 85.);
     reload(&mut s, Some("t99"));

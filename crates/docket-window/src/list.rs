@@ -1,0 +1,179 @@
+pub(super) mod mode;
+mod view;
+pub(super) use view::Search;
+#[cfg(test)]
+mod tests;
+
+use crate::Shell;
+use docket_core::{
+    TicketType,
+    graph::{self, State},
+};
+use std::{cmp::Reverse, collections::BTreeSet};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Priority,
+    Age,
+    Changed,
+}
+
+#[derive(Clone)]
+enum Group {
+    NoProject,
+    Epic(String),
+}
+impl Group {
+    fn id(&self) -> Option<&str> {
+        match self {
+            Self::NoProject => None,
+            Self::Epic(id) => Some(id),
+        }
+    }
+}
+#[derive(Clone)]
+pub(super) struct Filters {
+    pub board: mode::State,
+    query: String,
+    status: BTreeSet<State>,
+    epic: Option<Group>,
+    sort: Sort,
+}
+pub(super) const COLUMNS: [State; 4] =
+    [State::Blocked, State::Ready, State::Building, State::Closed];
+impl Default for Filters {
+    fn default() -> Self {
+        Self {
+            board: mode::State::Open,
+            query: String::new(),
+            status: COLUMNS
+                .into_iter()
+                .filter(|s| *s != State::Closed)
+                .collect(),
+            epic: None,
+            sort: Sort::Priority,
+        }
+    }
+}
+struct Row {
+    id: String,
+    title: String,
+    state: State,
+    priority: u8,
+    age: i32,
+    changed: i32,
+    epic: Option<String>,
+    is_epic: bool,
+}
+impl Filters {
+    fn clear(&mut self) {
+        self.status = COLUMNS.into();
+        self.epic = None;
+        self.query.clear();
+    }
+    fn preset(&mut self, epic: Option<&str>, column: State) {
+        self.query.clear();
+        self.epic = Some(epic.map_or(Group::NoProject, |id| Group::Epic(id.into())));
+        self.status = [column].into();
+        self.sort = Sort::Priority;
+    }
+    fn empty(&self, count: usize) -> &'static str {
+        if count == 0 {
+            "This repo has no tickets yet."
+        } else if self.query.is_empty()
+            && self.epic.is_none()
+            && self.status == Self::default().status
+        {
+            "No open tickets. Include Done to see closed tickets."
+        } else {
+            "No tickets match these filters."
+        }
+    }
+    fn select(&self, rows: &[Row]) -> Vec<usize> {
+        let query = self.query.to_lowercase();
+        let mut found: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                self.status.contains(&row.state)
+                    && self
+                        .epic
+                        .as_ref()
+                        .is_none_or(|epic| !row.is_epic && epic.id() == row.epic.as_deref())
+                    && (query.is_empty() || {
+                        let id = row.id.to_lowercase();
+                        let title = row.title.to_lowercase();
+                        query
+                            .split_whitespace()
+                            .all(|word| id.contains(word) || title.contains(word))
+                    })
+            })
+            .collect();
+        match self.sort {
+            Sort::Priority => found.sort_by_key(|(_, r)| r.priority),
+            Sort::Age => found.sort_by_key(|(_, r)| Reverse(r.age)),
+            Sort::Changed => found.sort_by_key(|(_, r)| r.changed),
+        }
+        found.into_iter().map(|(i, _)| i).collect()
+    }
+}
+impl Shell {
+    pub(super) fn filters(&self) -> Filters {
+        self.repo()
+            .and_then(|repo| self.filters.get(&repo.root))
+            .cloned()
+            .unwrap_or_default()
+    }
+    fn edit_filters(&mut self, edit: impl FnOnce(&mut Filters)) {
+        if let Some(root) = self.repo().map(|repo| repo.root.clone()) {
+            edit(self.filters.entry(root).or_default());
+        }
+    }
+    pub(super) fn list_contains(&self, id: &str) -> bool {
+        let rows = self.ticket_rows();
+        self.filters()
+            .select(&rows)
+            .into_iter()
+            .any(|i| rows.get(i).is_some_and(|r| r.id == id))
+    }
+    fn ticket_rows(&self) -> Vec<Row> {
+        let Some(repo) = self.repo() else {
+            return Vec::new();
+        };
+        let timeline = self.timeline();
+        repo.list(None, None)
+            .into_iter()
+            .map(|ticket| {
+                let (age, changed) = timeline
+                    .and_then(|chart| chart.dates.get(&ticket.id))
+                    .copied()
+                    .unwrap_or_else(|| {
+                        let today = docket_core::status::today();
+                        let age = docket_core::ages::days_ago(&today, &ticket.created)
+                            .unwrap_or_default();
+                        (
+                            age,
+                            ticket
+                                .closed
+                                .as_deref()
+                                .and_then(|date| docket_core::ages::days_ago(&today, date))
+                                .unwrap_or(age),
+                        )
+                    });
+                Row {
+                    id: ticket.id.clone(),
+                    title: ticket.title.clone(),
+                    state: graph::state(repo, ticket, self.live.as_ref()),
+                    priority: ticket.priority,
+                    age,
+                    changed,
+                    epic: ticket.parent.clone().filter(|id| {
+                        repo.get(id)
+                            .is_some_and(|t| t.ticket_type == TicketType::Epic)
+                    }),
+                    is_epic: ticket.ticket_type == TicketType::Epic,
+                }
+            })
+            .collect()
+    }
+}

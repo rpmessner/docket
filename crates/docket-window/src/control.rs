@@ -40,6 +40,7 @@ fn control(event: Event) -> Option<&'static str> {
         Event::ShowGraph => "Graph",
         Event::ShowQuestions => "Questions",
         Event::ShowTimeline => "Timeline",
+        Event::ShowList => "List",
         Event::ShowPulls => "Pull requests",
         Event::Next => "Next epic",
         Event::Previous => "Previous epic",
@@ -344,6 +345,14 @@ impl Shell {
         if matches!(event, Event::Pick | Event::ShowGraph)
             && let Some(id) = target
         {
+            if self.screen.list() && event == Event::Pick {
+                if (!self.screen.drawer() || self.size.width >= gpui::px(860.))
+                    && self.list_contains(id)
+                {
+                    return Ok(());
+                }
+                return Err("not a list target".into());
+            }
             if self.screen.timeline() && event == Event::Pick {
                 if (!self.screen.drawer() || self.size.width >= gpui::px(860.))
                     && self.timeline().is_some_and(|chart| chart.contains(id))
@@ -361,13 +370,18 @@ impl Shell {
                         .rows
                         .iter()
                         .any(|row| {
-                            if event == Event::ShowGraph {
-                                row.epic_id == Some(id)
-                            } else {
-                                row.cells
-                                    .iter()
-                                    .any(|cell| cell.cards.iter().any(|c| c.ticket.id == id))
-                            }
+                            let mode = self.filters().board;
+                            row.cells
+                                .iter()
+                                .zip(crate::list::COLUMNS)
+                                .any(|(cell, state)| {
+                                    mode.visible(state)
+                                        && if event == Event::ShowGraph {
+                                            cell.count > 0 && row.epic_id == Some(id)
+                                        } else {
+                                            cell.cards.iter().any(|c| c.ticket.id == id)
+                                        }
+                                })
                         })
                 })
             {

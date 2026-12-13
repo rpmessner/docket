@@ -7,6 +7,7 @@ use gpui::{
 };
 use std::{fs, io::Write, time::Duration};
 
+mod list;
 mod wake;
 
 struct Session {
@@ -118,7 +119,7 @@ impl Session {
         self.release(x, y);
     }
     fn graph(&mut self) {
-        self.click(120., 698.);
+        self.click(180., 698.);
         self.draw();
         assert_eq!(self.state().screen, "Graph");
     }
@@ -1073,7 +1074,7 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
             .expect("git")
             .success()
     );
-    session.click(320., 155.);
+    session.click(440., 205.);
     session.draw();
     let ready = || {
         docket_core::Repository::load(&root)
@@ -1109,7 +1110,7 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
 #[test]
 fn timeline_row_opens_ticket_and_close_keeps_timeline() {
     let mut session = Session::open();
-    session.click(310., 698.);
+    session.click(250., 698.);
     assert_eq!(session.state().screen, "Timeline");
     session.click(110., 150.);
     assert_eq!(session.state().screen, "TimelineReading");
@@ -1126,7 +1127,7 @@ fn badges_focus_the_question_instead_of_the_ticket() {
             session.graph();
             session.click(596., 354.);
         } else {
-            session.click(480., 171.);
+            session.click(640., 210.);
         }
         assert_eq!(
             session.state().screen,
@@ -1141,7 +1142,7 @@ fn badges_focus_the_question_instead_of_the_ticket() {
 fn confirm_card_publishes_from_a_real_pointer_click() {
     let mut session = Session::open();
     let (store, id) = session.ask(None);
-    session.click(225., 698.);
+    session.click(330., 698.);
     assert_eq!(session.state().screen, "Questions");
     session.click(64., 305.);
     let card = store.show(&id).expect("saved");
@@ -1234,7 +1235,7 @@ fn watcher_refresh_does_not_reorder_or_duplicate_overlapping_receipts() {
     let (_, second) = session.ask(None);
     let started = std::time::Instant::now();
     let stale = Model::read(&config);
-    session.click(225., 698.);
+    session.click(330., 698.);
     let send = |session: &mut Session, id: &str, response| {
         session.shell.update(&mut session.app, |s, cx| {
             let (reply, _) = s.request(Request::Send(Action::Answer(id.to_owned(), response)));
@@ -1289,7 +1290,7 @@ fn reduced_motion_keeps_the_receipt_but_skips_leaving() {
     session
         .shell
         .update(&mut session.app, |_, cx| cx.set_reduce_motion(true));
-    session.click(225., 698.);
+    session.click(330., 698.);
     session.click(64., 305.);
     session.wait(1199);
     assert_eq!(session.state().question_exits.get(&id).unwrap(), "Receipt");
@@ -1309,7 +1310,7 @@ fn a_stale_card_cannot_replace_a_newer_decision() {
         .change(&id, Action::Reopen, Some(docket_core::Role::Owner))
         .expect("reopen");
     assert!(store.respond(&card, Action::Accept).is_err());
-    session.click(225., 698.);
+    session.click(330., 698.);
     session.click(64., 305.);
     assert!(session.state().question_exits.is_empty());
     session.shell.update(&mut session.app, |s, _| {
@@ -1368,7 +1369,7 @@ fn hidden_document_command_cannot_open_an_external_file() {
     let mut session = Session::open();
     fs::File::create_new(session.dir.path().join("alpha/builds/test-1.1/index.html"))
         .expect("mock");
-    session.click(320., 155.);
+    session.click(440., 205.);
     session.shell.update(&mut session.app, |s, _| {
         let doc = |name: &str| Request::Send(Action::Document(name.into()));
         assert!(matches!(s.request(doc("brief.md")).0, Reply::State(_)));
@@ -1381,7 +1382,7 @@ fn reopen_during_receipt_restarts_the_timer_and_allows_the_same_answer_again() {
     use docket_wire::{Action, Reply, Response};
     let mut session = Session::open();
     let (store, id) = session.ask(None);
-    session.click(225., 698.);
+    session.click(330., 698.);
     let send = |session: &mut Session, response| {
         session.shell.update(&mut session.app, |s, cx| {
             let reply = s
@@ -1433,7 +1434,7 @@ fn receipt_ignores_image_clicks_and_refuses_evidence_send() {
     image::RgbaImage::new(16, 12)
         .save(session.dir.path().join("alpha/chart.png"))
         .expect("image");
-    session.click(225., 698.);
+    session.click(330., 698.);
     session.draw();
     let click_image = |s: &mut Session| s.click(72., 276.);
     click_image(&mut session);
@@ -1491,7 +1492,7 @@ fn drawer_document_and_back_from_both_screens() {
             test.graph();
             test.click(500., 375.);
         } else {
-            test.click(320., 155.);
+            test.click(440., 205.);
         }
         let reading = if graph { "GraphReading" } else { "Reading" };
         assert_eq!(test.state().screen, reading);
@@ -1526,14 +1527,14 @@ fn builds_button_opens_limit_controls() {
 #[test]
 fn clicks_name_the_board_ticket_repo_and_controls() {
     let mut test = Session::open();
-    test.click(320., 155.);
+    test.click(440., 205.);
     assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
     test.click(950., 85.);
     assert_eq!(test.state().screen, "Dashboard");
     test.click(970., 25.);
     test.graph();
     test.click(500., 375.);
-    test.click(225., 698.);
+    test.click(330., 698.);
     test.click(40., 698.);
     let records = test.records();
     let mut clicks = records.iter().filter(|r| r.source == "click");
