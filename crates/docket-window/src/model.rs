@@ -202,7 +202,13 @@ impl Model {
         }
         Repository::discover(root)?;
         let main = Repository::main_checkout(root)?;
+        // Watches are not recursive. Missing paths arm their nearest ancestor.
+        let store = main.join(".git/docket");
+        self.observe(&store);
+        self.observe(&store.join("go"));
+        self.observe(&store.join("migrated"));
         if main != root {
+            self.observe(&Repository::git_dir(root)?);
             self.observe(&main.join(".git"));
             self.observe(&main.join("tickets"));
         }

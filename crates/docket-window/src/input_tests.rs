@@ -1702,21 +1702,24 @@ fn builds_button_opens_limit_controls() {
     assert!(session.records().iter().any(
         |record| matches!(&record.detail, Detail::Click { hit: Some(label) } if label == "Builds")
     ));
-    fs::create_dir(&path).expect("invalid config");
+    let store = session.dir.path().join("alpha/.git/docket");
+    fs::File::create_new(&store).expect("invalid store");
     session.click(795., 650.);
     session.shell.update(&mut session.app, |shell, _| {
         let (prefix, reason) = shell.limit_error.as_ref().expect("failed limit");
         assert_eq!(prefix.as_deref(), Some("test"));
-        assert!(reason.contains("config path is a folder"));
+        assert!(reason.contains("Build limit not saved"));
     });
-    fs::remove_dir(&path).expect("restore");
+    fs::remove_file(&store).expect("restore");
     session.click(795., 650.);
     session.shell.update(&mut session.app, |shell, _| {
         assert!(shell.limit_error.is_none());
     });
-    let limits = docket_core::capacity::Limits::read(&path).expect("config");
-    assert_eq!(limits.repos.get("test"), Some(&1));
-    assert_eq!(limits.global, None);
+    assert_eq!(
+        fs::read_to_string(store.join("build-limit")).expect("repo cap"),
+        "1"
+    );
+    assert!(!path.exists());
 }
 
 #[test]

@@ -18,7 +18,9 @@ struct Settings {
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
     pub global: Option<u32>,
-    pub repos: BTreeMap<String, u32>,
+    // Accept pre-cutover configs without applying one prefix's cap to other clones.
+    #[serde(rename = "repos")]
+    _legacy: BTreeMap<String, u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -32,9 +34,13 @@ pub struct Capacity {
 
 impl Limits {
     #[must_use]
-    pub fn capacity(&self, prefix: Option<&str>, live: Option<&[String]>) -> Capacity {
+    pub fn capacity(
+        &self,
+        prefix: Option<&str>,
+        repo_limit: Option<u32>,
+        live: Option<&[String]>,
+    ) -> Capacity {
         let running = live.map(<[String]>::len);
-        let repo_limit = prefix.and_then(|key| self.repos.get(key).copied());
         let repo_running = prefix.zip(live).map(|(key, ids)| {
             ids.iter()
                 .filter(|id| id.split_once('-').is_some_and(|(p, _)| p == key))
@@ -69,7 +75,7 @@ impl Limits {
     /// Edit one limit without rewriting unrelated preferences or comments.
     /// # Errors
     /// Refuses malformed config, competing writers and failed publication.
-    pub fn set(path: &Path, prefix: Option<&str>, limit: Option<u32>) -> io::Result<Self> {
+    pub fn set_global(path: &Path, limit: Option<u32>) -> io::Result<Self> {
         let dir = path
             .parent()
             .ok_or_else(|| io::Error::other("missing config directory"))?;
@@ -86,14 +92,10 @@ impl Limits {
         let text = source(path)?;
         let mut doc = text.parse::<DocumentMut>().map_err(io::Error::other)?;
         let builds = table(doc.as_table_mut(), "builds")?;
-        let (target, key) = match prefix {
-            Some(key) => (table(builds, "repos")?, key),
-            None => (builds, "global"),
-        };
         if let Some(value) = limit {
-            target.insert(key, toml_edit::value(i64::from(value)));
+            builds.insert("global", toml_edit::value(i64::from(value)));
         } else {
-            target.remove(key);
+            builds.remove("global");
         }
         let updated = doc.to_string();
         let settings = toml::from_str::<Settings>(&updated).map_err(io::Error::other)?;

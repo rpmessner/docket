@@ -247,13 +247,17 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "check",
         "Validate tickets and document paths.",
-        "[--all]",
+        "[--all] [--clean-go --owner]",
         "Checks all working-tree tickets, their links and cycles. By default only\nnewly staged .md and .html paths are checked against the document layout.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
-        &[(
-            "--all",
-            "",
-            "Check tracked and non-ignored untracked paths on disk."
-        )],
+        &[
+            (
+                "--all",
+                "",
+                "Check tracked and non-ignored untracked paths on disk."
+            ),
+            ("--clean-go", "", "Delete stale marks on closed tickets."),
+            ("--owner", "", "Required for --clean-go.")
+        ],
         ["check", "check --all"],
         "Terminal: confirmation or diagnostics on stderr. Pipe: JSON report."
     ),
@@ -358,9 +362,14 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "go",
         "Approve or clear work (owner only).",
-        "<id> [--clear] --owner",
+        "(<id> [--clear] | --migrate) --owner",
         "Agents must never set or clear go marks. An epic approves all descendants.\nClearing a child cannot override an epic. Closing removes the direct mark.\nUse only after switching the repo to docket check.",
         &[
+            (
+                "--migrate",
+                "",
+                "Copy legacy marks to Git's common directory and list ticket files to clean."
+            ),
             ("--clear", "", "Remove the direct mark."),
             (
                 "--owner",
