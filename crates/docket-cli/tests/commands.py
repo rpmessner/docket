@@ -38,6 +38,46 @@ class Commands(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_ages_follow_commits_not_working_copy_or_import_dates(self):
+        def commit(day):
+            subprocess.run(['git', 'add', 'tickets'], cwd=self.root, check=True)
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                            'commit', '--quiet', '--no-gpg-sign', '-m', 'ticket edits'], cwd=self.root,
+                           env=dict(os.environ, GIT_COMMITTER_DATE=f'2026-12-{day}T12:00:00Z'), check=True)
+
+        self.put('test-1', blocked_by=['test-2'])
+        self.put('test-2', created='2025-01-01')
+        self.assertIsNone(self.read('ages')[0]['idle_days'])
+        commit(12)
+        self.assertEqual([row['dirty'] for row in self.read('ages')], [False, False])
+        self.assertEqual(self.read('ages')[0]['status_since'], '2026-12-12')
+        self.put('test-1', status='in_progress', blocked_by=['test-2'])
+        commit(13)
+        self.put('test-1', status='in_progress', title='Changed')
+        commit(14)
+        self.put('test-3')
+        with (self.root / 'tickets/test-1.md').open('a') as file:
+            file.write('## Notes\n- 2026-12-15 Ryan: working copy\n')
+        args = ['ages', '--today', '2026-12-16']
+        imported, active, new = self.read(*args)
+        self.assertEqual([imported['id'], active['id'], new['id']], ['test-2', 'test-1', 'test-3'])
+        self.assertEqual((imported['commits'], imported['status_since'], imported['ready'], imported['dirty']),
+                         (1, None, True, False))
+        self.assertEqual((active['last_commit'], active['last_note'], active['status_since']),
+                         ('2026-12-14', '2026-12-15', '2026-12-13'))
+        self.assertEqual((active['age_days'], active['idle_days'], active['commits'], active['ready'], active['dirty']),
+                         (4, 2, 3, False, True))
+        self.assertIsNone(new['commits'])
+        self.assertEqual(self.read(*args, '--status=open', '--idle-over', '3'), [imported])
+        self.put('test-1', status='open')
+        self.assertIsNone(self.read('ls', '--json', '--ages')[0]['status_since'])
+        self.assertNotIn('idle_days', self.read('ls')[0])
+        for flag, bad in [('--today', '2026-02-29'), ('--idle-over', '-1')]:
+            self.assertEqual(self.run_cli('ages', flag, bad).returncode, 2)
+        clone = self.root / 'shallow'
+        subprocess.run(['git', 'clone', '--quiet', '--depth=1', self.root.as_uri(), clone], check=True)
+        self.assertIsNone(self.read('ages', cwd=clone)[0]['commits'])
+
     def test_natural_order_replaces_bytewise_order_for_all_three_collections(self):
         self.put("test-a", type="epic")
         for suffix in ("10", "2", "1"):

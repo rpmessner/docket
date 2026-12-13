@@ -180,7 +180,7 @@ fn options<'a>(
 impl Args<'_> {
     fn validate(&self) -> io::Result<()> {
         let valid = match self.cmd.path {
-            "init" | "ls" | "ready" | "check" | "ui" | "ui state" | "ui events" => {
+            "init" | "ls" | "ages" | "ready" | "check" | "ui" | "ui state" | "ui events" => {
                 self.words.is_empty()
             }
             "ui send" => !self.words.is_empty(),

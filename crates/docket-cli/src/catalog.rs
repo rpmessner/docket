@@ -144,9 +144,47 @@ pub(crate) static COMMANDS: &[Command] = &[
         "List tickets, including closed ones.",
         "[options]",
         "Filters match exactly. Omit both to list all tickets by ID.",
-        FILTERS,
-        ["ls --status in_progress", "ls --type=bug --status=open"],
+        &[
+            STATUS,
+            TYPE,
+            (
+                "--ages",
+                "",
+                "Include age facts in ID order. See docket help ages."
+            )
+        ],
+        [
+            "ls --status in_progress",
+            "ls --type=bug --status=open",
+            "ls --json --ages"
+        ],
         LIST
+    ),
+    command!(
+        Read,
+        "ages",
+        "List ticket age and idle days, longest idle first.",
+        "[options]",
+        "Includes closed tickets. Age counts days since created; idle counts days\nsince the last commit to the ticket file. Unknown idle sorts last.\nJSON adds age_days, idle_days, last_commit, commits, last_note (last dated\nNotes bullet), status_since, ready and dirty (file differs from HEAD).\nUnavailable facts are null, including Git facts for shallow or untracked\ntickets. An imported status without a known start has no status_since.",
+        &[
+            STATUS,
+            (
+                "--idle-over",
+                "N",
+                "Only tickets idle more than N days (N >= 0)."
+            ),
+            (
+                "--today",
+                "YYYY-MM-DD",
+                "Count days to this date (default: local today)."
+            )
+        ],
+        [
+            "ages",
+            "ages --status open --idle-over 13",
+            "ages --today 2026-12-13 --json"
+        ],
+        "Table on a terminal; a JSON array when piped. - means unknown."
     ),
     command!(
         Read,

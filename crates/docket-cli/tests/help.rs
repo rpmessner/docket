@@ -26,6 +26,7 @@ mod tests {
             "init",
             "show",
             "ls",
+            "ages",
             "ready",
             "tree",
             "graph",

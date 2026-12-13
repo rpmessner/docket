@@ -1,4 +1,5 @@
 //! Shared ticket and question domain. No terminal or window dependencies.
+pub mod ages;
 pub mod check;
 mod codec;
 mod config;
