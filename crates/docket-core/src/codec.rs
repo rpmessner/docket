@@ -331,9 +331,6 @@ pub fn print(ticket: &Ticket) -> Result<String, serde_json::Error> {
     if let Some(Some(kind)) = &ticket.kind {
         append_field(&mut output, "kind", kind);
     }
-    if let Some(mark) = &ticket.go {
-        append_field(&mut output, "go", &serde_json::to_string(mark)?);
-    }
     if let Some(stage) = &ticket.stage {
         append_field(&mut output, "stage", &serde_json::to_string(stage)?);
     }
