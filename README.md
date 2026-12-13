@@ -31,6 +31,6 @@ cargo test --locked -p docket-cli --no-default-features
 ```
 
 Keep `-p docket-cli`: a workspace build also selects `docket-window` directly.
-The project builds with or without sccache and mold. Configure them per machine
-for dependency reuse across worktrees and faster linking. Keep each worktree's
-`target` directory separate so parallel builds don't wait on the same lock.
+The project builds with or without sccache. Configure it per machine to reuse
+compiled dependencies across worktrees. Keep each worktree's `target` directory
+separate so parallel builds don't wait on the same lock.
