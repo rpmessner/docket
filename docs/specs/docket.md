@@ -1,5 +1,7 @@
 # docket
 
+Status: approved by Ryan 2026-12-12.
+
 Map: `tickets/dot-vi4.md` in the dotfiles repo. Research and decisions it cites:
 `builds/dot-vi4.1/report.md` (ticket format contract and quirks), `builds/dot-vi4.4/report.md` (Open
 Factory Spec), `builds/dot-vi4.11/report.md` (Rust guardrails, full lint config), all in dotfiles.
