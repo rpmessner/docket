@@ -33,6 +33,26 @@ pub enum IdleBasis {
     Created,
 }
 
+/// Shared Timeline and owner queue. Include uncommitted notes immediately.
+pub fn triage_order(today: &str, ages: &mut Vec<Age<'_>>) {
+    ages.retain(|a| a.ticket.status != Status::Closed);
+    for age in &mut *ages {
+        if let Some(days) = age.last_note.and_then(|date| days_ago(today, date))
+            && age.effective_idle_days.is_none_or(|idle| days < idle)
+        {
+            age.effective_idle_days = Some(days);
+            age.idle_basis = Some(IdleBasis::Note);
+        }
+    }
+    ages.sort_by_key(|a| {
+        (
+            a.ticket.status == Status::Deferred,
+            std::cmp::Reverse(a.effective_idle_days),
+            a.ticket.priority,
+        )
+    });
+}
+
 fn effective_idle(
     commits: Option<usize>,
     idle: Option<i32>,

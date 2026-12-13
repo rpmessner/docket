@@ -44,6 +44,34 @@ pub(super) fn run(repo: &Repository, args: &Args<'_>) -> Result<(), CliError> {
     .map_err(CliError::Stdout)
 }
 
+pub(super) fn triage(root: &std::path::Path, args: &Args<'_>) -> Result<(), CliError> {
+    use docket_core::Triage;
+    if args.options.contains_key("--list") {
+        if !args.words.is_empty() || args.options.len() != 1 {
+            return Err(usage("use triage --list alone").into());
+        }
+        let repo = Repository::load(root)?;
+        let today = status::today();
+        let mut ages = repo
+            .ages(&today, None, None)
+            .map_err(|error| usage(&error.to_string()))?;
+        docket_core::ages::triage_order(&today, &mut ages);
+        return output::json(&ages).map_err(CliError::Stdout);
+    }
+    if !args.options.contains_key("--owner") {
+        return Err(usage("triage requires --owner").into());
+    }
+    let [id, name] = args.words.as_slice() else {
+        return Err(usage("triage requires a ticket and action").into());
+    };
+    let action = [Triage::StillWanted, Triage::Defer, Triage::CloseStale]
+        .into_iter()
+        .find(|a| a.name() == *name)
+        .ok_or_else(|| usage("expected still-wanted, defer or close-stale"))?;
+    let (ticket, _) = Repository::triage(root, id, action, docket_core::Role::Owner)?;
+    output::json(&ticket).map_err(CliError::Stdout)
+}
+
 fn table(rows: &[Age<'_>]) -> io::Result<()> {
     let mut out = io::stdout().lock();
     if rows.is_empty() {

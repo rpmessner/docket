@@ -360,6 +360,19 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "triage",
+        "List idle tickets or record an owner decision.",
+        "--list | <id> still-wanted|defer|close-stale --owner",
+        "Still wanted adds a note. Defer records deferred status and a note.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
+        &[
+            ("--list", "", "Longest idle first, deferred last."),
+            ("--owner", "", "Required for edits.")
+        ],
+        ["triage --list", "triage app-1 still-wanted --owner"],
+        TICKET
+    ),
+    command!(
+        Write,
         "go",
         "Approve or clear work (owner only).",
         "(<id> [--clear] | --migrate) --owner",
