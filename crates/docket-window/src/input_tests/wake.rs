@@ -307,9 +307,9 @@ fn stale_claim_go() {
         shell.live = Some(docket_core::herdr::live_tickets().expect("listing"));
     });
     reload(&mut s, Some("t99"));
-    s.click(440., 205.);
+    s.hit("test-1.1");
     s.draw();
-    s.click(860., 85.);
+    s.hit("Mark go");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
     assert!(
