@@ -1,5 +1,5 @@
 ---
-id: docket-dnc.22
+id: docket-dnc.23
 title: "Core tests: kill the surviving mutants"
 type: task
 status: open
