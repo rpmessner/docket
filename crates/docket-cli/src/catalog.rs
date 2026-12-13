@@ -21,11 +21,7 @@ pub(crate) struct Command {
     pub output: &'static str,
 }
 
-const STATUS: Flag = (
-    "--status",
-    "STATUS",
-    "open, in_progress, deferred or closed",
-);
+const STATUS: Flag = ("--status", "STATUS", "open, in_progress, backlog or closed");
 const TYPE: Flag = (
     "--type",
     "TYPE",
@@ -169,7 +165,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--unmarked",
                 "",
-                "Waiting for Go, newest first. Includes childless ready epics, excludes Not now."
+                "Waiting for Go, newest first. Includes childless ready epics."
             ),
             (
                 "--go",
@@ -273,7 +269,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--clean-go",
                 "",
-                "Delete Go marks and Not now entries for closed tickets or, in the main checkout, missing tickets."
+                "Delete Go marks for closed tickets or, in the main checkout, missing tickets."
             ),
             ("--owner", "", "Required for --clean-go.")
         ],
@@ -381,14 +377,16 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "triage",
         "List idle tickets or record an owner decision.",
-        "--list | <id> (still-wanted|defer|close-stale) --owner",
-        "Still wanted adds a note. Defer records deferred status and a note.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
+        "--list | --backlog | <id> (still-wanted|park|bring-back|close-stale) --owner",
+        "Still wanted adds a note. Park adds a dated Backlog note. Bring-back reopens.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
         &[
-            ("--list", "", "Longest idle first, deferred last."),
+            ("--list", "", "Longest idle first, Backlog last."),
+            ("--backlog", "", "List parked tickets, oldest first."),
+            ("--reason", "TEXT", "Optional one-line reason for park."),
             ("--owner", "", "Required for edits.")
         ],
         ["triage --list", "triage app-1 still-wanted --owner"],
-        "JSON array of open and deferred work with age facts, or the edited ticket as JSON."
+        "JSON array of age facts or Backlog entries, or the edited ticket as JSON."
     ),
     command!(
         Write,

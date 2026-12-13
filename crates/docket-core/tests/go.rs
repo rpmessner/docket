@@ -135,6 +135,52 @@ mod tests {
         dir
     }
     #[test]
+    fn parked_work_is_not_on_the_board() {
+        let dir = batch_fixture();
+        Repository::triage(
+            dir.path(),
+            "test-1",
+            docket_core::Triage::Park,
+            docket_core::Role::Owner,
+        )
+        .expect("park");
+        let repo = Repository::load(dir.path()).expect("read");
+        assert!(!repo.ready(None, None).iter().any(|t| t.id == "test-1"));
+        let board = docket_core::graph::dashboard(&repo, None);
+        assert!(
+            !board
+                .rows
+                .iter()
+                .flat_map(|r| &r.cells)
+                .flat_map(|c| &c.cards)
+                .any(|c| c.ticket.id == "test-1")
+        );
+    }
+    #[test]
+    fn backlog_approval_undo_restores_the_record_and_only_its_mark() {
+        use docket_core::{Role::Owner, Triage};
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).expect("read");
+        Repository::triage(root, "test-1", Triage::Park, Owner).expect("park");
+        let path = root.join("tickets/test-1.md");
+        let before = fs::read(&path).expect("parked");
+        assert!(String::from_utf8_lossy(&before).contains("owner: Backlog"));
+        let (_, receipt) =
+            Repository::triage(root, "test-1", Triage::MarkGo, Owner).expect("approve");
+        assert!(load().ready_go(None, None).iter().any(|t| t.id == "test-1"));
+        receipt.undo(root, Owner).expect("undo");
+        assert_eq!(fs::read(&path).expect("restored"), before);
+        assert!(load().get("test-1").expect("ticket").go.is_none());
+        let (_, receipt) =
+            Repository::triage(root, "test-1", Triage::MarkGo, Owner).expect("again");
+        load()
+            .edit_go("test-1", false, Some(Owner))
+            .expect("revoked");
+        assert!(receipt.undo(root, Owner).is_err());
+        assert!(load().open_ticket("test-1").is_some());
+    }
+    #[test]
     fn waiting_go() {
         let dir = batch_fixture();
         let load = || Repository::load(dir.path()).expect("load");
@@ -143,17 +189,22 @@ mod tests {
         let ids = repo.unmarked_ready(Some(&live));
         let owner = Some(docket_core::Role::Owner);
         let waiting = |repo: &Repository| {
-            repo.waiting_go(Some(&["test-8".to_owned()].into()), false)
+            repo.waiting_go(Some(&["test-8".to_owned()].into()))
                 .into_iter()
                 .map(|t| t.id.clone())
                 .collect::<Vec<_>>()
         };
         assert_eq!(waiting(&repo), ["test-1", "test-2", "test-5", "test-10"]);
-        assert!(repo.not_now("test-1", true, None).is_err());
-        repo.not_now("test-1", true, owner).expect("hide");
+        Repository::triage(
+            dir.path(),
+            "test-1",
+            docket_core::Triage::Park,
+            docket_core::Role::Owner,
+        )
+        .expect("park");
         assert_eq!(waiting(&load()), ["test-2", "test-5", "test-10"]);
         assert!(repo.mark_waiting(&ids, Some(&live), owner).is_err());
-        repo.not_now("test-1", false, owner).expect("restore");
+        let mut repo = load();
         let empty = ["test-10".to_owned()].into();
         assert!(repo.mark_waiting(&empty, Some(&live), None).is_err());
         let receipt = repo
@@ -161,19 +212,16 @@ mod tests {
             .expect("empty epic");
         repo.undo_go(&receipt, owner).expect("undo empty epic");
         let hidden = dir.path().join(".git/docket/not-now/test-20");
+        fs::create_dir(dir.path().join(".git/docket/not-now")).expect("legacy");
         fs::File::create(&hidden)
-            .unwrap()
+            .expect("entry")
             .write_all(b"invalid")
             .expect("bad entry");
-        assert!(Repository::load(dir.path()).is_err());
-        fs::File::create(&hidden)
-            .unwrap()
-            .write_all(&[b'0'; 64])
-            .expect("obsolete entry");
+        assert!(Repository::load(dir.path()).is_ok());
         assert!(Repository::clean_go(dir.path(), None).is_err());
         assert!(hidden.exists());
         Repository::clean_go(dir.path(), owner).expect("clean");
-        assert!(!hidden.exists());
+        assert!(hidden.exists());
     }
     #[test]
     fn batch_go() {

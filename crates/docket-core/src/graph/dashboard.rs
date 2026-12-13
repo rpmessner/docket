@@ -92,7 +92,8 @@ fn detail(
 
 #[must_use]
 pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> Dashboard<'a> {
-    let tickets = repo.list(None, None);
+    let mut tickets = repo.list(None, None);
+    tickets.retain(|t| t.status != Status::Deferred);
     let counts = super::unblock_counts(&tickets);
     let mut groups = BTreeMap::<Option<&str>, [Cell<'_>; 4]>::new();
     for ticket in &tickets {
@@ -101,7 +102,7 @@ pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> D
         }
         let parent = ticket.parent.as_deref().filter(|id| {
             repo.get(id)
-                .is_some_and(|t| t.ticket_type == TicketType::Epic)
+                .is_some_and(|t| t.ticket_type == TicketType::Epic && t.status != Status::Deferred)
         });
         let [blocked, ready, building, done] = groups.entry(parent).or_default();
         let state = super::state(repo, ticket, live);

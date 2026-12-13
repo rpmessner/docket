@@ -66,7 +66,7 @@ fn summary(out: &mut impl Write, ticket: &Ticket, indent: &str) -> io::Result<()
         out,
         "{indent}{}  [{} P{}] {}",
         ticket.id,
-        ticket.status.as_str(),
+        ticket.status.label(),
         ticket.priority,
         ticket.title
     )
@@ -139,7 +139,7 @@ pub(crate) fn tickets(
     let live = snapshot.as_ref();
     let tickets = match list {
         List::Unmarked => repo
-            .waiting_go(live, false)
+            .waiting_go(live)
             .into_iter()
             .filter(|ticket| {
                 status.is_none_or(|s| s == ticket.status.as_str())
