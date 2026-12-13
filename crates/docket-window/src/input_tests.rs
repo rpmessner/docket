@@ -467,7 +467,111 @@ esac"#,
     ));
 }
 #[test]
-fn pull_without_ticket_waits_for_epic_choice() {
+fn pull_description_approves_in_one_click() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let (store, _id) = s.ask(None);
+    let sample = SAMPLE
+        .replace("feat/test-1.1-index", "feature/index")
+        .replace(r#""body":"""#, r#""body":"Fixes `test-1.1`.""#);
+    stub(s.dir.path(), &format!("echo '{sample}'"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    s.click(930., 150.);
+    assert!(store.list().expect("cards").iter().any(
+        |q| q.header.ticket == "test-1.1" && q.approves("https://github.com/demo/alpha/pull/7")
+    ));
+}
+#[test]
+fn pull_added_child_uses_nearest_open_ancestor() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let (store, _id) = s.ask(None);
+    let sample = SAMPLE
+        .replace(
+            "feat/test-1.1-index",
+            "chore/test-1.1.15-branch-ticket-rule",
+        )
+        .replace("Rebuild index", "Update test-1")
+        .replace(
+            r#""files":[]"#,
+            r#""files":[{"path":"tickets/test-1.1.15.md","changeType":"ADDED"}]"#,
+        );
+    stub(s.dir.path(), &format!("echo '{sample}'"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    s.click(930., 150.);
+    assert!(store.list().expect("cards").iter().any(
+        |q| q.header.ticket == "test-1.1" && q.approves("https://github.com/demo/alpha/pull/7")
+    ));
+}
+#[test]
+fn pull_added_top_level_ticket_requires_confirmation() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let (store, _id) = s.ask(None);
+    let sample = SAMPLE
+        .replace("feat/test-1.1-index", "docs/test-xyz-notes")
+        .replace("Rebuild index", "Update test-1")
+        .replace(
+            r#""files":[]"#,
+            r#""files":[{"path":"tickets/test-xyz.md","changeType":"ADDED"}]"#,
+        );
+    stub(s.dir.path(), &format!("echo '{sample}'"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    s.click(930., 150.);
+    let root = s.dir.path().join("alpha");
+    let count = || {
+        docket_core::Repository::load(&root)
+            .expect("tickets")
+            .list(None, None)
+            .len()
+    };
+    assert_eq!(count(), 2);
+    assert_eq!(store.list().expect("not approved").len(), 1);
+    s.click(150., 250.);
+    assert_eq!(count(), 3);
+    assert!(
+        store
+            .list()
+            .expect("cards")
+            .iter()
+            .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
+    );
+}
+#[test]
+fn pull_ambiguity_waits_for_explicit_choice() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let (store, _id) = s.ask(None);
+    let sample = SAMPLE
+        .replace("feat/test-1.1-index", "feature/index")
+        .replace("Rebuild index", "test-1, test-1.1 and test-1");
+    stub(s.dir.path(), &format!("echo '{sample}'"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    s.click(930., 150.);
+    assert_eq!(store.list().expect("before choice").len(), 1);
+    s.click(150., 260.);
+    assert!(store.list().expect("after choice").iter().any(
+        |q| q.header.ticket == "test-1.1" && q.approves("https://github.com/demo/alpha/pull/7")
+    ));
+}
+#[test]
+fn pull_without_ticket_waits_for_new_ticket_choice() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     let (store, _id) = s.ask(None);
@@ -482,7 +586,7 @@ fn pull_without_ticket_waits_for_epic_choice() {
     s.click(100., 130.);
     assert_eq!(s.state().recorded_open.as_deref(), Some(url));
     s.click(930., 150.);
-    // The prompt replaces Approve; clicking again cannot silently choose an epic.
+    // Clicking again cannot create a ticket without explicit confirmation.
     s.click(930., 150.);
     assert_eq!(
         s.records()
@@ -492,11 +596,93 @@ fn pull_without_ticket_waits_for_epic_choice() {
         1
     );
     assert_eq!(store.list().expect("before choice").len(), 1);
+    s.click(150., 260.);
+    assert_eq!(
+        docket_core::Repository::load(&s.dir.path().join("alpha"))
+            .expect("reload")
+            .list(None, None)
+            .len(),
+        2
+    );
+    s.click(930., 150.);
     s.click(150., 225.);
     let cards = store.list().expect("after choice");
     let q = cards.iter().find(|q| q.approves(url)).expect("accepted");
-    assert_eq!(q.header.ticket, "test-1");
+    let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).expect("reload");
+    let ticket = repo.get(&q.header.ticket).expect("new ticket");
+    assert_eq!(ticket.title, "Rebuild index");
+    assert_eq!(ticket.ticket_type, docket_core::TicketType::Task);
+    assert!(ticket.body.contains(url));
     assert!(!q.header.title.contains("Rebuild"));
+}
+#[test]
+fn pull_new_ticket_retry_does_not_duplicate_the_first_write() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let (store, _id) = s.ask(None);
+    let root = s.dir.path().join("alpha");
+    let sample = SAMPLE.replace("feat/test-1.1-index", "feature/index");
+    stub(s.dir.path(), &format!("echo '{sample}'"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    s.click(930., 150.);
+    let lock = root.join(".git/.foreman-write-lock");
+    fs::create_dir(&lock).expect("busy checkout");
+    s.click(150., 225.);
+    let load = || docket_core::Repository::load(&root).expect("reload");
+    assert_eq!(load().list(None, None).len(), 2);
+    assert_eq!(store.list().expect("no approval").len(), 1);
+    fs::remove_dir(lock).expect("release");
+    let bad = root.join("questions/broken.md");
+    fs::File::create_new(&bad).expect("block question publication");
+    s.click(930., 150.);
+    s.click(150., 225.);
+    let repo = load();
+    let created = repo
+        .list(None, None)
+        .into_iter()
+        .find(|t| t.title == "Rebuild index")
+        .expect("ticket survived");
+    fs::rename(bad, root.join("broken.txt")).expect("repair questions");
+    assert_eq!(store.list().expect("no approval").len(), 1);
+    s.click(930., 150.);
+    assert_eq!(load().list(None, None).len(), 3);
+    assert!(store.list().expect("retry").iter().any(
+        |q| q.header.ticket == created.id && q.approves("https://github.com/demo/alpha/pull/7")
+    ));
+}
+#[test]
+fn pull_closed_confirmation_routes_to_questions() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let url = "https://github.com/demo/alpha/pull/7";
+    let (store, id) = s.ask_with_evidence(None, url);
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").expect("child").clone();
+        ticket.transition(docket_core::status::Event::Close, "2026-12-13");
+        Ok(ticket)
+    })
+    .expect("close");
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, |shell, _| {
+        *shell
+            .model
+            .as_mut()
+            .expect("model")
+            .repos
+            .first_mut()
+            .expect("repo") = docket_core::Repository::load(&root).expect("reload");
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    s.click(930., 150.);
+    assert_eq!(s.state().screen, "Questions");
+    assert!(store.show(&id).expect("question").open_confirmation(url));
 }
 #[test]
 fn approve_pull_reuses_open_confirm() {

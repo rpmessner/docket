@@ -63,6 +63,28 @@ mod tests {
     }
 
     #[test]
+    fn pull_approval_refuses_a_ticket_closed_since_display() {
+        let (dir, store) = fixture();
+        let other = "https://github.com/demo/alpha/pull/8";
+        let card = store
+            .create(Draft {
+                evidence: vec![other.into()],
+                ..draft()
+            })
+            .expect("confirm");
+        Repository::write(dir.path(), |repo| {
+            let mut ticket = repo.get("test-1").expect("ticket").clone();
+            ticket.transition(docket_core::status::Event::Close, "2026-12-13");
+            Ok(ticket)
+        })
+        .expect("close");
+        let url = "https://github.com/demo/alpha/pull/7";
+        assert!(store.approve_pull("test-1".into(), url.into()).is_err());
+        assert!(store.accept_pull(&card, other).is_err());
+        assert_eq!(store.list().expect("questions"), [card]);
+    }
+
+    #[test]
     fn invalid_drafts_leave_no_question() {
         let (_dir, store) = fixture();
         for bad in [

@@ -111,6 +111,41 @@ impl Questions {
     pub fn create(&self, draft: Draft) -> Result<Question, RepositoryError> {
         Repository::with_write_lock(&self.root, || self.insert(draft, false))
     }
+    /// Create a task in the checkout that owns the confirmation.
+    /// # Errors
+    /// Refuses an invalid or unwritable task.
+    pub fn new_pull_ticket(&self, title: String, url: &str) -> Result<String, RepositoryError> {
+        Repository::write(&self.root, |repo| {
+            let mut ticket = repo.new_task(title, None)?;
+            ticket.body.push_str(url);
+            Ok(ticket)
+        })
+        .map(|ticket| ticket.id)
+    }
+
+    /// Accept the displayed confirmation only while its ticket is still open.
+    /// # Errors
+    /// Refuses a stale card, inactive ticket or failed publication.
+    pub fn accept_pull(&self, card: &Question, url: &str) -> Result<Question, RepositoryError> {
+        Repository::with_write_lock(&self.root, || {
+            let repo = Repository::load(&self.root)?;
+            if !card.open_confirmation(url)
+                || card
+                    .evidence
+                    .iter()
+                    .any(|item| item != url && item.contains("/pull/"))
+                || repo.open_ticket(&card.header.ticket).is_none()
+            {
+                return Err(invalid(
+                    &self.root,
+                    "no open pull confirmation on an active ticket",
+                ));
+            }
+            self.publish_locked(&card.header.id, Action::Accept, true, Some(card))
+                .map(|change| change.question)
+        })
+    }
+
     /// Publish a new merge confirmation already answered by Ryan in the window.
     /// # Errors
     /// Refuses stale selections, invalid tickets and publication failures. Existing
@@ -143,7 +178,9 @@ impl Questions {
         })
     }
     fn insert(&self, draft: Draft, accept: bool) -> Result<Question, RepositoryError> {
-        if Repository::load(&self.root)?.get(&draft.ticket).is_none()
+        let repo = Repository::load(&self.root)?;
+        if repo.get(&draft.ticket).is_none()
+            || (accept && repo.open_ticket(&draft.ticket).is_none())
             || !draft.ticket.starts_with(&format!("{}-", self.prefix))
         {
             return Err(invalid(&self.root, "unknown question ticket"));
@@ -180,46 +217,55 @@ impl Questions {
         expected: Option<&Question>,
     ) -> Result<Change, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
-            let (mut question, original) = self.read(id)?;
-            if expected.is_some_and(|card| card != &question) {
-                return Err(invalid(
-                    &self.root,
-                    "question changed; read it again before responding",
-                ));
-            }
-            let path = self.path(id)?;
-            let next = question.apply(action, ryan).map_err(|e| io(&path, e))?;
-            let mut notification = None;
-            for effect in next.effects {
-                match effect {
-                    Effect::RecordAnswer | Effect::ClearAnswer => {}
-                    Effect::Publish => self.save(&question, Some(&original))?,
-                    Effect::Notify => {
-                        let answer = question
-                            .header
-                            .answer
-                            .as_ref()
-                            .map(serde_json::to_string)
-                            .transpose()
-                            .map_err(|e| invalid(&path, e.to_string()))?
-                            .unwrap_or_default();
-                        let status = if question.header.status == State::Open {
-                            "reopened"
-                        } else {
-                            question.header.status.as_str()
-                        };
-                        notification = Some(
-                            format!("[docket question {id}] {status} {answer}")
-                                .trim_end()
-                                .to_owned(),
-                        );
-                    }
+            self.publish_locked(id, action, ryan, expected)
+        })
+    }
+    fn publish_locked(
+        &self,
+        id: &str,
+        action: Action,
+        ryan: bool,
+        expected: Option<&Question>,
+    ) -> Result<Change, RepositoryError> {
+        let (mut question, original) = self.read(id)?;
+        if expected.is_some_and(|card| card != &question) {
+            return Err(invalid(
+                &self.root,
+                "question changed; read it again before responding",
+            ));
+        }
+        let path = self.path(id)?;
+        let next = question.apply(action, ryan).map_err(|e| io(&path, e))?;
+        let mut notification = None;
+        for effect in next.effects {
+            match effect {
+                Effect::RecordAnswer | Effect::ClearAnswer => {}
+                Effect::Publish => self.save(&question, Some(&original))?,
+                Effect::Notify => {
+                    let answer = question
+                        .header
+                        .answer
+                        .as_ref()
+                        .map(serde_json::to_string)
+                        .transpose()
+                        .map_err(|e| invalid(&path, e.to_string()))?
+                        .unwrap_or_default();
+                    let status = if question.header.status == State::Open {
+                        "reopened"
+                    } else {
+                        question.header.status.as_str()
+                    };
+                    notification = Some(
+                        format!("[docket question {id}] {status} {answer}")
+                            .trim_end()
+                            .to_owned(),
+                    );
                 }
             }
-            Ok(Change {
-                question,
-                notification,
-            })
+        }
+        Ok(Change {
+            question,
+            notification,
         })
     }
     fn save(&self, q: &Question, original: Option<&str>) -> Result<(), RepositoryError> {

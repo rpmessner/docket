@@ -33,8 +33,68 @@ fn identity(p: &Pull) -> bool {
         && parts.next().is_some_and(|n| n == p.number.to_string())
         && parts.next().is_none()
 }
+#[derive(serde::Deserialize)]
+struct Response {
+    #[serde(flatten)]
+    pull: Pull,
+    body: String,
+    files: Vec<File>,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct File {
+    path: String,
+    change_type: String,
+}
+
+// Keep only possible IDs, not entire PR descriptions and diffs in every render snapshot.
+fn mentions(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
+        .filter_map(|word| {
+            let (prefix, tail) = word.split_once('-')?;
+            let code = tail.split('-').next()?.trim_end_matches('.');
+            let id = format!("{prefix}-{}", code.strip_suffix(".md").unwrap_or(code));
+            docket_core::valid_id(&id).then_some(id)
+        })
+        .collect()
+}
+impl Response {
+    fn into_pull(self) -> Pull {
+        let mut pull = self.pull;
+        let mut added = std::collections::BTreeSet::new();
+        let files = self
+            .files
+            .iter()
+            .filter(|f| {
+                matches!(
+                    f.change_type.as_str(),
+                    "ADDED" | "MODIFIED" | "RENAMED" | "COPIED"
+                )
+            })
+            .filter_map(|f| {
+                let id = f.path.strip_prefix("tickets/")?.strip_suffix(".md")?;
+                if !docket_core::valid_id(id) {
+                    return None;
+                }
+                if f.change_type == "ADDED" {
+                    added.insert(id.to_owned());
+                }
+                Some(id.to_owned())
+            })
+            .collect();
+        let ordered = [
+            mentions(&pull.head_ref_name),
+            mentions(&pull.title),
+            mentions(&self.body),
+            files,
+        ];
+        pull.sources = super::Sources { ordered, added }.into();
+        pull
+    }
+}
 pub(super) fn parse(bytes: &[u8]) -> Listing {
-    let mut rows: Vec<Pull> = serde_json::from_slice(bytes).map_err(|_error| INVALID)?;
+    let responses: Vec<Response> = serde_json::from_slice(bytes).map_err(|_error| INVALID)?;
+    let mut rows: Vec<Pull> = responses.into_iter().map(Response::into_pull).collect();
     let mut seen = std::collections::BTreeSet::new();
     if rows
         .iter()
@@ -80,7 +140,7 @@ pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Lis
             "--limit",
             &MAX_ROWS.to_string(),
             "--json",
-            "number,title,url,headRefName,createdAt,isDraft,mergeable,statusCheckRollup",
+            "number,title,url,headRefName,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
