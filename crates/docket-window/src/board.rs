@@ -297,6 +297,17 @@ impl Theme {
                     .line_height(px(LINE_HEIGHT))
                     .child(card.ticket.title.clone()),
             )
+            .when(
+                docket_core::graph::stale_claim(card.ticket, shell.live.as_ref()),
+                |card| {
+                    card.child(
+                        div()
+                            .text_xs()
+                            .line_height(px(LINE_HEIGHT))
+                            .child("claimed, nothing running"),
+                    )
+                },
+            )
             .child(
                 div()
                     .flex()

@@ -21,10 +21,11 @@ pub(super) fn run(repo: &Repository, args: &Args<'_>) -> Result<(), CliError> {
         .get("--today")
         .map_or_else(status::today, |day| (*day).to_owned());
     let mut rows = repo
-        .ages(
+        .ages_with_live(
             &today,
             args.options.get("--status").copied(),
             args.options.get("--type").copied(),
+            output::live_labels()?.as_ref(),
         )
         .map_err(|error| usage(&error.to_string()))?;
     if let Some(limit) = over {
