@@ -15,6 +15,12 @@ for work Ryan approved directly or via an epic. Agents must never change
 marks on real repos. Never pass `--ryan`. `docket ui send go ID` and
 `docket ui send ungo ID` act as Ryan: scratch tests only, with that ticket open.
 
+Before each go dispatch, coordinators run `docket capacity --json`. Start only
+an ID in `next`, label its terminal `ticket=<id>`, then recheck. This is a
+snapshot, not a reservation. Both global and repo limits apply. `remaining`
+null with known `running` means no limit configured. If `running` is null,
+Herdr is unavailable: wait and retry. Never change build limits as an agent.
+
     docket ready
     docket show app-1
     docket update app-1 --status in_progress
