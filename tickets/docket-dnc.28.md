@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-13
 closed: null
 close_reason: null
-stage: "prepare"
+stage: "build"
 ---
 
 ## What to build
