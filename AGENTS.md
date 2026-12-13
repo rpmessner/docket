@@ -40,7 +40,7 @@ For a justified pixel-arithmetic exception, use a narrowly scoped
 `#[expect(clippy::float_arithmetic, reason = "<why this operation is safe>")]`
 at the actual operation, naming only the lints that fire. No speculative
 exceptions exist. The floor permits these attributes, but the text guard's
-expectation baseline is zero: increasing it requires Ryan's approval and a
+expectation baseline is zero: increasing it requires the owner's approval and a
 protected-config change. Unneeded expectations fail the gate. Do not relax the
 workspace table or use `#[allow]`.
 

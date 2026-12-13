@@ -47,20 +47,27 @@ impl TicketType {
     }
 }
 
+/// A role asserted by the caller, not an authenticated identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Owner,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct GoMark {
-    pub(crate) by: &'static str,
+    pub(crate) by: Role,
     pub at: String,
 }
 
 impl Ticket {
-    /// Like question answers, Ryan's identity is asserted by the caller.
+    /// Like question answers, the owner role is asserted by the caller.
     /// # Errors
     /// Refuses agent edits and approval of closed tickets.
-    pub fn set_go(&mut self, enabled: bool, ryan: bool) -> std::io::Result<()> {
-        if !ryan {
+    pub fn set_go(&mut self, enabled: bool, role: Option<Role>) -> std::io::Result<()> {
+        if role != Some(Role::Owner) {
             return Err(std::io::Error::other(
-                "only Ryan may change go marks (requires --ryan)",
+                "only the owner may change go marks (requires --owner)",
             ));
         }
         if enabled && self.status == Status::Closed {
@@ -68,7 +75,7 @@ impl Ticket {
         }
         if enabled {
             self.go.get_or_insert_with(|| GoMark {
-                by: "ryan",
+                by: Role::Owner,
                 at: jiff::Timestamp::now().to_string(),
             });
         } else {

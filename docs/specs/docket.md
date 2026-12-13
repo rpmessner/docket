@@ -1,6 +1,6 @@
 # docket
 
-Status: approved by Ryan 2026-12-12.
+Status: approved by the owner on 2026-12-12.
 
 Map: `tickets/dot-vi4.md` in the dotfiles repo. Research and decisions it cites:
 `builds/dot-vi4.1/report.md` (ticket format contract and quirks), `builds/dot-vi4.4/report.md` (Open
@@ -15,7 +15,7 @@ building, the dependency graph, the open questions with their evidence, and any 
 
 ## Why
 
-Ryan plans work as tickets with dependencies and runs builds as agent sessions in Herdr. Today the ticket
+The owner plans work as tickets with dependencies and runs builds as agent sessions in Herdr. Today the ticket
 files are read by foreman's CLI, a parked Elixir app that takes about 276 ms per command and has no view he
 can open. He wants to see what is building and what is blocked at a glance, walk the dependency graph,
 answer agents' questions with the evidence in front of him, and later trace back through those questions
@@ -35,7 +35,7 @@ waiting agent carries on.
 - Viewing state charts in the window, one coordinator per initiative, sync with Linear, GitHub Issues or
   beads, accounts, multi-user use.
 - Cutting over repos other than dotfiles, skills and docket. The rest stay on foreman's ticket verbs until
-  Ryan onboards them.
+  the owner onboards them.
 - macOS and Windows builds of the window. The CLI must build anywhere Rust does; the window targets Linux
   on Wayland.
 
@@ -58,10 +58,10 @@ read, or whose view disagrees with its command line.
    commit-hook rule that refuses an agent commit touching the lint configuration. The lints live in one
    workspace-level table that every crate inherits, apart from dependency lists, and the hook guards that
    table and the lint tool files, not whole manifests, so adding a dependency is not blocked. The first
-   commit that creates the lint configuration is the one exception, and Ryan approves it. The lint table is never relaxed for
+   commit that creates the lint configuration is the one exception, and the owner approves it. The lint table is never relaxed for
    the window's pixel arithmetic. Where an operation needs it, the code carries a site-level
    `#[expect(..., reason = ...)]`; the guard counts these against a protected baseline that starts at
-   zero, so each increase is approved by Ryan. (Changed 2026-12-12 at the first build: no window code
+   zero, so each increase is approved by the owner. (Changed 2026-12-12 at the first build: no window code
    exists yet to show which exceptions are real.)
 5. (agent call) State is modelled as a small transition table with a pure step function returning effects
    as data, per the house rule: ticket status, question status, and the window's screen and drawer state.
@@ -135,7 +135,7 @@ read, or whose view disagrees with its command line.
 19. (agent call) Commands: `docket question new` (requires ticket, kind, title and ask; evidence and
     recommendation strongly expected and warned about when missing), `ls`, `show`, `answer`, `withdraw`,
     `evidence` (the asker adds evidence, returning a `needs evidence` question to `open`), `reopen`
-    (Ryan's "change answer"), and `wait <id> [--timeout]`. `wait` returns when the question is
+    (the owner's "change answer"), and `wait <id> [--timeout]`. `wait` returns when the question is
     `answered`, `needs evidence` or `withdrawn`, printing the status and any answer; it keeps waiting
     through `open` and `set aside`. It watches the file and needs no service.
 20. (user) Answering in the window writes the answer to the file first, then sends it to the asking
@@ -149,26 +149,26 @@ Question states:
 
 | State | Meaning |
 | --- | --- |
-| open | Waiting on Ryan |
-| set aside | Ryan chose "not now"; still counted as waiting |
-| needs evidence | Ryan asked for more evidence; waiting on the asker |
+| open | Waiting on the owner |
+| set aside | The owner chose "not now"; still counted as waiting |
+| needs evidence | The owner asked for more evidence; waiting on the asker |
 | answered | An answer is recorded |
 | withdrawn | The asker no longer needs it |
 
 | Event | From | To |
 | --- | --- | --- |
 | asker creates it | (none) | open |
-| Ryan answers (accept, pick or write) | open, set aside | answered |
-| Ryan picks "not now" | open | set aside |
-| Ryan asks for more evidence | open, set aside | needs evidence |
+| The owner answers (accept, pick or write) | open, set aside | answered |
+| The owner picks "not now" | open | set aside |
+| The owner asks for more evidence | open, set aside | needs evidence |
 | asker adds evidence | needs evidence | open |
-| Ryan changes his answer | answered | open |
+| The owner changes the answer | answered | open |
 | asker withdraws it | open, set aside, needs evidence | withdrawn |
 
-Rules, in Ryan's terms:
+Rules, in the owner's terms:
 
 - A question is never deleted, and every answer it ever had stays in its history.
-- Only Ryan answers. An agent can create, add evidence to, or withdraw a question, never answer one.
+- Only the owner answers. An agent can create, add evidence to, or withdraw a question, never answer one.
 - An answer is on disk before anything is sent.
 - A merge happens only on an answered `confirm` question that accepted it.
 - Changing an answer reopens the question and tells the asker; it does not silently replace the old one.
@@ -179,7 +179,7 @@ Rules, in Ryan's terms:
 22. (user) A native window on GPUI, opened by `docket ui`. Layout and behaviour follow the accepted
     prototype: a repo switcher; a bottom bar switching Dashboard, Graph and Questions; a drawer on the
     right for one ticket or one document.
-22a. (user, 2026-12-13) The Dashboard is a board. After using the first build Ryan asked for a kanban
+22a. (user, 2026-12-13) The Dashboard is a board. After using the first build, the owner asked for a kanban
     layout and accepted a mock-up as the starting point: four columns in flow order (Blocked, Ready,
     Building, Done), one row per epic with its progress, tickets without a parent in a last row, finished
     epics collapsed to one line, Done showing only the most recent few. It is read-only. This replaces the
@@ -247,20 +247,26 @@ Screen states and their words:
 
 31. (user, 2026-12-13) “what determines what you're working on moment-to-moment? I'd like to make sure docket can keep you fed with new work when you're idle”
 
-    `ready` means unblocked, not approved. `ready --go` keeps only ready tickets Ryan approved,
+    `ready` means unblocked, not approved. `ready --go` keeps only ready tickets the owner approved,
     sorted by priority then natural ID. A marked epic approves all descendants, including future
     children. A child cannot opt out. Clearing a direct mark leaves inherited approval in force.
     `ls --json` and `show` report the direct mark only. The drawer names an inherited source;
     board cards and Timeline rows show effective approval, not readiness.
 
-    The optional ticket field is `go: {"by":"ryan","at":"2026-12-13T01:02:03Z"}`. Both keys
+    The optional ticket field is `go: {"by":"owner","at":"2026-12-13T01:02:03Z"}`. Both keys
     are required. No other fields or actors are valid. Closing clears the mark; `check` rejects
     marks on closed tickets. Older strict readers reject marked files. Upgrade readers first.
 
-    Ryan toggles the drawer control or runs `docket go ID [--clear] --ryan`. Like answering a
-    question, this is an assertion, not authentication. The window acts as Ryan, including
+    The owner toggles the drawer control or runs `docket go ID [--clear] --owner`. Like answering a
+    question, this is an assertion, not authentication. The window acts as the owner, including
     `ui send go ID` and `ui send ungo ID` with that ticket open. Agents may exercise those
     actions only in scratch repos and must never grant or revoke real approval.
+
+32. (user, 2026-12-13, question docket-q-933f289756e42b40) The role is `owner`. Question
+    answers and reopens, go marks and build limits use `--owner`. The former flag still works
+    with a warning. The former `by` value denotes the same role and becomes `owner` on the
+    ticket's next write. Reads never migrate files. Optional top-level `owner_name` in the
+    window config changes only the displayed name, never the flag or stored role.
 
 ## Acceptance checks
 
@@ -274,12 +280,12 @@ Screen states and their words:
    `in_progress` tickets as building.
 5. `docket check` refuses a new Markdown file outside the layout and names the `docket doc path` command
    for it; it accepts one inside the layout.
-6. Questions: an agent session runs `question new` then `question wait`; Ryan answers on the card; `wait`
+6. Questions: an agent session runs `question new` then `question wait`; the owner answers on the card; `wait`
    prints the answer and exits 0; the file shows the answer and the history entry; the asker's terminal
    received the message. Repeated with the asker's terminal gone: the answer is recorded, the card says
    not delivered, `wait` (run again) returns the answer.
 7. Every rule under the question state table has a test, including: an agent-invoked `answer` is refused
-   unless run from the window or with Ryan's explicit flag; a withdrawn question refuses an answer.
+   unless run from the window or with the owner's explicit flag; a withdrawn question refuses an answer.
 8. The window on the real dotfiles and skills repos: the three screens and the drawer match the accepted
    prototype; the largest epic's graph has no edge crossing a card; pan and zoom work; a ticket file
    edited on disk appears changed within one second.
@@ -297,10 +303,10 @@ Screen states and their words:
 - Seam 2, the core library: property tests for the file format (parse then write then parse), graph
   layering and routing invariants (no edge crosses a card, one track per bundle), and the transition
   tables.
-- Seam 3, the window: its state table tested without a window; the drawn result checked by Ryan against
+- Seam 3, the window: its state table tested without a window; the drawn result checked by the owner against
   the prototype, since an agent cannot safely screenshot a native window. A headless render to an image
   is used if GPUI supports it.
-- Seam 4, end to end in Herdr: the question round trip in check 6, run by a coordinator with Ryan.
+- Seam 4, end to end in Herdr: the question round trip in check 6, run by a coordinator with the owner.
 - Mutation testing on the core at the end of each stage.
 
 ## Ask-first boundaries
@@ -317,7 +323,7 @@ Screen states and their words:
 
 - Crate layout, error types and the choice of argument parser and Markdown parser, within the guardrails.
 - The exact question id scheme and frontmatter key names, within decision 17.
-- How "run by Ryan" is told apart from "run by an agent" for `question answer`.
+- How "run by the owner" is told apart from "run by an agent" for `question answer`.
 - Text output format on a terminal.
 - The config file's name and location, following platform convention.
 - Whether graph layout is recomputed on every change or cached.

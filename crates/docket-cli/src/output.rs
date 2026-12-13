@@ -84,7 +84,7 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
         ticket.created
     )?;
     if let Some(mark) = &ticket.go {
-        writeln!(out, "Go: Ryan at {}", mark.at)?;
+        writeln!(out, "Go: Owner at {}", mark.at)?;
     }
     if let Some(stage) = &ticket.stage {
         writeln!(out, "Stage: {stage}")?;

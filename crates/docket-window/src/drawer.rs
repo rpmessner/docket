@@ -126,7 +126,8 @@ impl Shell {
             .as_mut()
             .and_then(|model| model.repos.get_mut(self.repo))
             .ok_or("Repository unavailable.")?;
-        repo.edit_go(id, enabled, true).map_err(|e| e.to_string())
+        repo.edit_go(id, enabled, Some(docket_core::Role::Owner))
+            .map_err(|e| e.to_string())
     }
 
     pub(super) fn go_marker(&self, id: &str, t: Theme) -> Option<Div> {

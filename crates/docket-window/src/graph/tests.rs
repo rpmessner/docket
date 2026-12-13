@@ -179,7 +179,7 @@ fn go_lights_follow_direct_and_inherited_approval() {
             let text = if marked {
                 text.replace(
                     "close_reason: null",
-                    "close_reason: null\ngo: {by: ryan, at: 2026-12-13T01:02:03Z}",
+                    "close_reason: null\ngo: {by: owner, at: 2026-12-13T01:02:03Z}",
                 )
             } else {
                 text

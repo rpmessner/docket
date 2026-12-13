@@ -4,7 +4,7 @@ use crate::{
 };
 use std::{
     collections::BTreeMap,
-    io::{self, IsTerminal},
+    io::{self, IsTerminal, Write},
 };
 
 pub(super) struct Args<'a> {
@@ -120,6 +120,7 @@ fn options<'a>(
         options: BTreeMap::new(),
     };
     let mut tail = args.peekable();
+    let mut warned = false;
     while let Some(arg) = tail.next() {
         match arg {
             "--help" => return Ok(Request::Help(current)),
@@ -132,6 +133,18 @@ fn options<'a>(
                 let (key, inline) = arg
                     .split_once('=')
                     .map_or((arg, None), |(k, v)| (k, Some(v)));
+                let key = if arg == "--ryan" && cmd.flags.iter().any(|f| f.0 == "--owner") {
+                    if !warned {
+                        writeln!(
+                            io::stderr().lock(),
+                            "warning: {arg} is deprecated; use --owner"
+                        )?;
+                        warned = true;
+                    }
+                    "--owner"
+                } else {
+                    key
+                };
                 let Some((_, metavar, _)) = cmd.flags.iter().find(|(flag, _, _)| *flag == key)
                 else {
                     return Err(help::error(current, &format!("unknown option {arg}")));

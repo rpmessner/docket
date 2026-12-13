@@ -35,10 +35,10 @@ fn change(
     store: &Questions,
     id: &str,
     action: Action,
-    ryan: bool,
+    role: Option<docket_core::Role>,
     json: bool,
 ) -> Result<(), CliError> {
-    let result = store.change(id, action, ryan)?;
+    let result = store.change(id, action, role)?;
     if let (Some(asker), Some(message)) = (&result.question.header.asked_by, result.notification)
         && let Err(reason) = herdr::send(asker, id, result.question.header.status, &message)
     {
