@@ -34,7 +34,12 @@ erDiagram
         date closed
         string close_reason
         string stage "+ optional, free text"
-        object go "+ optional, by = owner and at = UTC timestamp"
+    }
+    TICKET ||--o| GO_MARK : "joined on read"
+    GO_MARK {
+        string id "filename in common Git dir under docket/go"
+        string by "owner"
+        datetime at "UTC"
     }
     QUESTION {
         string id "+ new record"
@@ -58,7 +63,8 @@ erDiagram
 | Change | What it does | Reversible | Existing files touched |
 | --- | --- | --- | --- |
 | `stage` key on tickets | Optional; absent on every existing ticket | Yes, delete the key | None |
-| `go` key on tickets | Direct approval; epic descendants inherit without copies | Yes, clear the mark | Only the marked ticket |
+| `docket/go/<id>` in the common Git directory | Direct approval; epic descendants inherit without copies | Yes, clear the mark | No tracked files |
+| `docket/build-limit` beside `go/` | Repo cap shared across worktrees; global cap stays in user config | Yes, clear the limit | No tracked files |
 | `questions/` folder | New record kind | Yes, delete the folder | None |
 | Hold status dropped | Was unused | Yes | 0 of 943 tickets use it |
 
