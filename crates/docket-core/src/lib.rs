@@ -3,6 +3,7 @@ pub mod check;
 mod codec;
 mod config;
 pub mod doc;
+pub mod graph;
 mod layout;
 mod repository;
 mod ticket;

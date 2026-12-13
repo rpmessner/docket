@@ -1,5 +1,6 @@
 mod check;
 mod doc;
+mod graph;
 mod output;
 
 use std::{
@@ -86,11 +87,11 @@ fn arguments() -> Result<Arguments, io::Error> {
     }
     match result.verb.as_str() {
         "show" if result.id.is_some() => {}
-        "tree" | "doc" => {}
+        "tree" | "doc" | "graph" => {}
         "check" | "ls" | "ready" | "--version" if result.id.is_none() => {}
         _ => {
             return Err(usage(
-                "expected show <id>, ls, ready, tree [id], check, doc path, or --version",
+                "expected show <id>, ls, ready, tree [id], graph [epic], check, doc path, or --version",
             ));
         }
     }
@@ -143,6 +144,7 @@ fn dispatch(args: Arguments) -> Result<(), CliError> {
             &repository.ready(args.status.as_deref(), args.ticket_type.as_deref()),
             args.json,
         )?,
+        "graph" => graph::run(&repository, args.id.as_deref(), args.json)?,
         "tree" => {
             if let Some(id) = args.id {
                 let tree = repository

@@ -25,3 +25,6 @@ close_reason: null
 - [ ] Ryan checks the Dashboard against the prototype on the real dotfiles and skills repos
 
 Spec: docs/specs/docket.md (approved 2026-12-12). Design pack: docs/specs/docket.design.md.
+
+## Notes
+- 2026-12-13 user: 2026-12-12 Ryan: the window's screen and drawer state are declared with docket-fsm. State machines use the in-house docket-fsm crate (spec decision 5a; research: notes/2026-12-12-research-rust-state-machine-library.md).

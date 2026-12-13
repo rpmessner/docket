@@ -104,6 +104,26 @@ pub(crate) fn trees(trees: &[Tree<'_>], use_json: bool) -> io::Result<()> {
     }
     Ok(())
 }
+pub(crate) fn graph(graph: &docket_core::graph::Graph<'_>, use_json: bool) -> io::Result<()> {
+    if use_json {
+        return json(graph);
+    }
+    let mut out = io::stdout().lock();
+    for epic in &graph.epics {
+        writeln!(out, "{}  {}", epic.id, epic.title)?;
+        for node in &epic.nodes {
+            writeln!(
+                out,
+                "  {}:{}  {}  [{:?}] {}",
+                node.layer, node.row, node.ticket.id, node.state, node.ticket.title
+            )?;
+        }
+        for edge in &epic.edges {
+            writeln!(out, "  {} -> {}", edge.from, edge.to)?;
+        }
+    }
+    Ok(())
+}
 pub(crate) fn error(error: &impl std::fmt::Display) -> io::Result<()> {
     writeln!(io::stderr().lock(), "error: {error}")
 }
