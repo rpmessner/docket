@@ -66,6 +66,14 @@ read, or whose view disagrees with its command line.
 5. (agent call) State is modelled as a small transition table with a pure step function returning effects
    as data, per the house rule: ticket status, question status, and the window's screen and drawer state.
 
+5a. (user, 2026-12-12) Every state machine is declared with an in-house crate, `docket-fsm`: one
+    declarative macro with no dependencies that generates the state and event types, an exhaustive
+    pure step function returning effects as data (an unhandled state and event pair is a compile
+    error), and the same rules as a constant table for diagram export and generic tests. An illegal
+    move on a state read from disk is refused at run time. If a feature needs nested states, parallel
+    regions or history, adopt the `state-machines` crate instead of growing the macro. Research:
+    `notes/2026-12-12-research-rust-state-machine-library.md`.
+
 ### Tickets
 
 6a. (user, 2026-12-12) Reading uses a YAML library, so docket reads any frontmatter foreman reads and can

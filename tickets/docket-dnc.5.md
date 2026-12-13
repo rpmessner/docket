@@ -2,7 +2,7 @@
 id: docket-dnc.5
 title: "Graph data: graph --json with layout and routing in the core"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.2"]
