@@ -2,7 +2,7 @@
 id: docket-dnc.40
 title: "Notices reach a repo's live coordinator, and a dead address is visible"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "docket finds a repo's coordinator from live Herdr terminals (label, then the single agent session in the main checkout, then config); one catch-up wake-up; the window warns when nobody is reachable; answers follow one rule in window and CLI; gate passes."
 ---
 
 ## Problem
