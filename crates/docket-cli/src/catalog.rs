@@ -134,8 +134,16 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Find unblocked work in priority order.",
         "[options]",
         "Epics group work and never appear here. Pick a child ticket instead.\nOnly open tickets without unfinished blockers or a closed parent qualify.\nFilters match exactly and default to all eligible tickets.",
-        FILTERS,
-        ["ready", "ready --type bug"],
+        &[
+            STATUS,
+            TYPE,
+            (
+                "--go",
+                "",
+                "Only Ryan-approved work, including via an epic. Sort by priority then ID."
+            )
+        ],
+        ["ready", "ready --type bug", "ready --go --json"],
         LIST
     ),
     command!(
@@ -304,6 +312,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Give the ticket ID to reopen.",
         &[],
         ["reopen app-1", "reopen app-1.2 --json"],
+        TICKET
+    ),
+    command!(
+        Write,
+        "go",
+        "Approve or clear work (Ryan only).",
+        "<id> [--clear] --ryan",
+        "Agents must never set or clear go marks. An epic approves all descendants.\nClearing a child cannot override an epic. Closing removes the direct mark.\nUse only after switching the repo to docket check.",
+        &[
+            ("--clear", "", "Remove the direct mark."),
+            ("--ryan", "", "Required. Only Ryan may change go marks.")
+        ],
+        ["go app-1 --ryan", "go app-1 --clear --ryan"],
         TICKET
     ),
     command!(
@@ -548,7 +569,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ui send",
         "Navigate the running window.",
         "<event> [args...]",
-        "board | graph [board epic ID] | questions | timeline | repo NAME | select ID | close\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, Ryan only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nGraph only: next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
+        "board | graph [board epic ID] | questions | timeline | pulls | repo NAME | select ID | close\nOpen ticket: go ID | ungo ID act as Ryan. Agents: scratch repos only.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, Ryan only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nGraph only: next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
         &[],
         [
             "ui send select app-1.2",

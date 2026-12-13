@@ -66,6 +66,27 @@ impl Repository {
         Self::with_write_lock(root, || Self::write_locked(root, edit))
     }
 
+    /// Apply a go edit to the ticket as displayed, not a newer revision.
+    /// # Errors
+    /// Refuses a missing, changed or unwritable ticket.
+    pub fn edit_go(&mut self, id: &str, enabled: bool, ryan: bool) -> Result<(), RepositoryError> {
+        let shown = self
+            .get(id)
+            .ok_or_else(|| invalid(&self.root, "ticket not found"))?;
+        let updated = Self::write(&self.root, |repo| {
+            if repo.get(id) != Some(shown) {
+                return Err(std::io::Error::other(
+                    "Ticket changed. Review it before changing go.",
+                ));
+            }
+            let mut ticket = shown.clone();
+            ticket.set_go(enabled, ryan)?;
+            Ok(ticket)
+        })?;
+        self.tickets.insert(updated.id.clone(), updated);
+        Ok(())
+    }
+
     pub(crate) fn with_write_lock<T>(
         root: &Path,
         operation: impl FnOnce() -> Result<T, RepositoryError>,

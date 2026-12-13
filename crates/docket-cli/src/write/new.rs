@@ -26,6 +26,7 @@ pub(super) fn create(repo: &Repository, args: &[&str], options: Options<'_>) -> 
         closed: None,
         close_reason: None,
         kind: None,
+        go: None,
         stage: None,
         body: String::new(),
     };

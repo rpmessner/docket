@@ -10,6 +10,11 @@ In a new Git repo, run `docket init --prefix app` to create `tickets/` and
 
 ## Pick and finish work
 
+`docket ready` means unblocked, not approved. Use `docket ready --go --json`
+for work Ryan approved directly or via an epic. Agents must never change
+marks on real repos. Never pass `--ryan`. `docket ui send go ID` and
+`docket ui send ungo ID` act as Ryan: scratch tests only, with that ticket open.
+
     docket ready
     docket show app-1
     docket update app-1 --status in_progress
@@ -52,6 +57,8 @@ records a real answer. Agents must not answer, reopen or resend on the user's be
 `docket ui shot board.png` saves a new PNG. For actions from now on, run
 `docket ui events --since $(date +%s)000 --summary --follow` (Unix milliseconds).
 Omit --summary for raw JSON lines.
+Use `docket ui send pulls` for open GitHub pull requests. Only Ryan clicks
+Approve. It records a local answer, not a GitHub review or merge.
 Use `docket ui send timeline` for non-closed tickets, longest idle first.
 Try `docket ui send graph`, `docket ui send select app-1.2`, then
 `docket ui send board`. See `docket help ui send` for all actions. With

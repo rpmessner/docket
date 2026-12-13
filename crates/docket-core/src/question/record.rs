@@ -21,7 +21,7 @@ pub struct Draft {
     pub evidence: Vec<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
     pub at: String,
@@ -39,7 +39,7 @@ enum Status {
     Withdrawn,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Header {
     pub id: String,
@@ -56,7 +56,7 @@ pub struct Header {
     pub answer: Option<Action>,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Question {
     #[serde(flatten)]
     pub header: Header,
@@ -158,6 +158,13 @@ impl Question {
             .status
             .accepted(self.header.kind, self.header.answer.as_ref())
             && self.evidence.iter().any(|item| item == pull_request)
+    }
+    /// Is this an unanswered confirmation for this exact evidence URL?
+    #[must_use]
+    pub fn open_confirmation(&self, url: &str) -> bool {
+        self.header.kind == Kind::Confirm
+            && matches!(self.header.status, State::Open | State::SetAside)
+            && self.evidence.iter().any(|item| item == url)
     }
     pub(super) fn apply(&mut self, action: Action, ryan: bool) -> io::Result<Step> {
         let next = transition(self.header.status, action.event(ryan))?;

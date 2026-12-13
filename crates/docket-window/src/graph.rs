@@ -211,6 +211,7 @@ impl Viewport {
             | Nav::ShowGraph
             | Nav::ShowQuestions
             | Nav::ShowTimeline
+            | Nav::ShowPulls
             | Nav::Switch
             | Nav::Pick
             | Nav::OpenDocument
@@ -224,6 +225,8 @@ impl Viewport {
             | Nav::Reopen
             | Nav::Resend
             | Nav::Mark
+            | Nav::Go
+            | Nav::Ungo
             | Nav::Close => true,
         }
     }
@@ -258,7 +261,10 @@ impl Viewport {
             | Nav::ShowGraph
             | Nav::ShowQuestions
             | Nav::ShowTimeline
+            | Nav::ShowPulls
             | Nav::Switch
+            | Nav::Go
+            | Nav::Ungo
             | Nav::OpenDocument
             | Nav::Inspect
             | Nav::Accept

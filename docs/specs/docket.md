@@ -191,6 +191,10 @@ Rules, in Ryan's terms:
     a Herdr panel. One narrow exception (user, 2026-12-13, question docket-q-1e1dac3b6f14f0ee): after
     an answer is written, docket sends a best-effort notice to the asking terminal through Herdr; a failed
     or missing Herdr never blocks or undoes the answer. The interim tickets view inside Herdr is retired at cutover.
+22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
+    checkout. GitHub stays the source of truth. Approve records only an accepted confirm question
+    with the pull request URL as evidence. It never reviews or merges on GitHub. For this answer
+    the optional `coordinator = "t1"` in the window config selects the terminal for the notice.
 23. (user) Graph: layered left to right; right-angle edges with rounded corners; all edges into one ticket
     share a track and no two bundles share one; long edges pass through reserved empty slots, never across
     a card; solid lines with an arrowhead at the receiving ticket; grey when the blocker is closed, the
@@ -233,6 +237,23 @@ Screen states and their words:
     mise. An Arch package is not part of this spec.
 30. (agent call) Delivery order: core and command-line parity with the differential test; documents and
     `check`; questions; the window; cutover. Each stage is usable on its own.
+
+31. (user, 2026-12-13) “what determines what you're working on moment-to-moment? I'd like to make sure docket can keep you fed with new work when you're idle”
+
+    `ready` means unblocked, not approved. `ready --go` keeps only ready tickets Ryan approved,
+    sorted by priority then natural ID. A marked epic approves all descendants, including future
+    children. A child cannot opt out. Clearing a direct mark leaves inherited approval in force.
+    `ls --json` and `show` report the direct mark only. The drawer names an inherited source;
+    board cards and Timeline rows show effective approval, not readiness.
+
+    The optional ticket field is `go: {"by":"ryan","at":"2026-12-13T01:02:03Z"}`. Both keys
+    are required. No other fields or actors are valid. Closing clears the mark; `check` rejects
+    marks on closed tickets. Older strict readers reject marked files. Upgrade readers first.
+
+    Ryan toggles the drawer control or runs `docket go ID [--clear] --ryan`. Like answering a
+    question, this is an assertion, not authentication. The window acts as Ryan, including
+    `ui send go ID` and `ui send ungo ID` with that ticket open. Agents may exercise those
+    actions only in scratch repos and must never grant or revoke real approval.
 
 ## Acceptance checks
 
@@ -277,7 +298,7 @@ Screen states and their words:
 
 ## Ask-first boundaries
 
-- Any change to the ticket file format beyond the `stage` key.
+- Any change to the ticket file format beyond the `stage` and `go` keys.
 - Adding a dependency that brings a database, an async runtime in the core, or a network client.
 - Loosening any lint, or editing the lint configuration.
 - Cutting over a repo other than dotfiles, skills and docket, or removing foreman's ticket verbs anywhere.

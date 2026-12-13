@@ -67,6 +67,19 @@ pub fn asker() -> Option<Asker> {
     Some(Asker { name, address })
 }
 
+/// Tell the configured coordinator about a published answer, without PR text.
+/// # Errors
+/// Returns a receipt-safe failure if the agent is unavailable or delivery fails.
+pub fn coordinator(address: String, id: &str) -> Result<(), String> {
+    let name = get(&address)?.name;
+    send(
+        &Asker { name, address },
+        id,
+        State::Answered,
+        &format!("[docket question {id}] answered accept. Run: docket question show {id}"),
+    )
+}
+
 /// Deliver only after publication. Never retry an ambiguous timeout.
 /// # Errors
 /// Returns a receipt-safe reason for refusal or failed delivery.

@@ -10,6 +10,7 @@ use std::{
 struct Config {
     #[serde(default)]
     repos: Vec<PathBuf>,
+    coordinator: Option<String>,
 }
 
 pub(super) fn loading(elapsed: Duration) -> Option<&'static str> {
@@ -65,6 +66,7 @@ impl QuestionFeed {
 #[derive(Default)]
 pub(super) struct Model {
     pub repos: Vec<docket_core::Repository>,
+    pub coordinator: Option<String>,
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
@@ -120,6 +122,7 @@ impl Model {
                 config.display()
             )),
             Ok(data) => {
+                model.coordinator = data.coordinator;
                 for path in data.repos {
                     let root = match (path.strip_prefix("~"), std::env::home_dir()) {
                         (Ok(relative), Some(home)) => home.join(relative),
