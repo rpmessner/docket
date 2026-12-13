@@ -177,6 +177,11 @@ Rules, in Ryan's terms:
 22. (user) A native window on GPUI, opened by `docket ui`. Layout and behaviour follow the accepted
     prototype: a repo switcher; a bottom bar switching Dashboard, Graph and Questions; a drawer on the
     right for one ticket or one document.
+22a. (user, 2026-12-13) The Dashboard is a board. After using the first build Ryan asked for a kanban
+    layout and accepted a mock-up as the starting point: four columns in flow order (Blocked, Ready,
+    Building, Done), one row per epic with its progress, tickets without a parent in a last row, finished
+    epics collapsed to one line, Done showing only the most recent few. It is read-only. This replaces the
+    prototype's three-column Dashboard in decision 22; the bottom bar reads Board.
 23. (user) Graph: layered left to right; right-angle edges with rounded corners; all edges into one ticket
     share a track and no two bundles share one; long edges pass through reserved empty slots, never across
     a card; solid lines with an arrowhead at the receiving ticket; grey when the blocker is closed, the

@@ -2,7 +2,7 @@
 id: docket-dnc.16
 title: "Empty lists say so on a terminal"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-dnc
 blocked_by: []

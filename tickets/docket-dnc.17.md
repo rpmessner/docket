@@ -2,7 +2,7 @@
 id: docket-dnc.17
 title: "Help a person or an agent can discover the whole command line from"
 type: task
-status: open
+status: in_progress
 priority: 1
 parent: docket-dnc
 blocked_by: []
