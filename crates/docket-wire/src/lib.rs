@@ -138,10 +138,31 @@ pub struct Record {
     #[serde(flatten)]
     pub detail: Detail,
 }
+/// For Epic, Record.epic identifies the target; for All it is just the visible graph.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchScope {
+    Epic,
+    All,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Detail {
     Navigation(Transition),
+    BatchGo {
+        scope: BatchScope,
+        count: usize,
+        ids: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    BatchUndo {
+        count: usize,
+        ids: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     Approved {
         number: u64,
     },
