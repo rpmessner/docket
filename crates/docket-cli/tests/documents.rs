@@ -373,6 +373,157 @@ mod tests {
         );
     }
     #[test]
+    fn check_distinguishes_notes_builds_and_single_directory_globs() {
+        let dir = fixture();
+        let root = dir.path();
+        put(
+            root.join("docket.toml"),
+            "prefix='ex'\n[docs]\nallow=['custom/*.md']",
+        )
+        .expect("config");
+        stage(
+            root,
+            &[
+                "custom/a.md",
+                "custom/nested/b.md",
+                "docs/a.html",
+                "docs/.md",
+                ".md",
+                "scratch.txt",
+                "message-2026-team-sync.md",
+                "report.md",
+                "builds/bad/message.md",
+                "builds/ex-a/message-r0.md",
+            ],
+        );
+        let issues = result(&docket(root, &["check"]), 2).errors;
+        let suggestions: std::collections::BTreeMap<_, _> = issues
+            .iter()
+            .map(|i| (i.file.as_str(), i.command.as_deref()))
+            .collect();
+        assert_eq!(suggestions.len(), 6, "{suggestions:?}");
+        for file in ["custom/nested/b.md", "docs/a.html"] {
+            assert!(suggestions.contains_key(file));
+        }
+        for (file, command) in [
+            (
+                "message-2026-team-sync.md",
+                "docket doc path note message team-sync",
+            ),
+            ("report.md", "docket doc path report <ticket-id> --next"),
+            (
+                "builds/bad/message.md",
+                "docket doc path message <ticket-id> --next",
+            ),
+            (
+                "builds/ex-a/message-r0.md",
+                "docket doc path message ex-a --next",
+            ),
+        ] {
+            assert_eq!(suggestions.get(file), Some(&Some(command)), "{file}");
+        }
+    }
+
+    #[test]
+    fn questions_alone_warn_only_for_foreman_check() {
+        let dir = fixture();
+        let root = dir.path();
+        fs::create_dir(root.join("questions")).expect("questions");
+        git(root, &["config", "core.hooksPath", "hooks"]);
+        let hook = root.join("lefthook.yml");
+        put(&hook, "run: foreman ready").expect("hook");
+        assert_eq!(
+            result(&docket(root, &["check"]), 0).warnings,
+            Vec::<String>::new()
+        );
+        put(&hook, "run: foreman check").expect("hook");
+        let warnings = result(&docket(root, &["check"]), 0).warnings;
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("questions/"));
+    }
+
+    #[test]
+    fn round_scans_are_opt_in_and_propagate_read_errors() {
+        use docket_core::doc::{build_path, note_path};
+        let dir = fixture();
+        let root = dir.path();
+        let build = root.join("builds/ex-a");
+        fs::create_dir_all(&build).expect("build");
+        put(build.join("report.md"), "").expect("report");
+        assert_eq!(
+            build_path(root, "report", "ex-a", false).expect("first"),
+            build.join("report.md")
+        );
+        put(root.join("builds/ex-b"), "").expect("not a directory");
+        assert!(build_path(root, "report", "ex-b", true).is_err());
+        assert!(build_path(root, "plan", "ex-b", true).is_ok());
+        for (date, kind, slug) in [
+            ("2026-12-01", "brief", "abc"),
+            ("2026-12-01", "audit", "Bad"),
+            ("2026-02-29", "audit", "abc"),
+        ] {
+            assert!(note_path(root, date, kind, slug).is_err());
+        }
+    }
+
+    #[test]
+    fn registry_merges_local_paths_by_key_and_resolves_from_outside_git() {
+        let dir = tempfile::tempdir().expect("outside");
+        let root = dir.path();
+        put(
+            root.join("foreman.toml"),
+            "[[repos]]\nkey='app'\nprefix='ex'\npath='/old'",
+        )
+        .expect("base");
+        let docs = root.join("records");
+        put(
+            root.join("foreman.local.toml"),
+            format!(
+                "[[repos]]\nkey='app'\npath='{}'\ncode_path='{}'",
+                docs.display(),
+                root.display()
+            ),
+        )
+        .expect("local");
+        let build = || docket(root, &["doc", "path", "report", "ex-a", "--json"]);
+        let note = || docket(root, &["doc", "path", "note", "audit", "abc", "--json"]);
+        assert_eq!(
+            result(&build(), 0).path.as_deref(),
+            docs.join("builds/ex-a/report.md").to_str()
+        );
+        let outside = note();
+        assert_eq!(outside.status.code(), Some(2));
+        assert!(
+            String::from_utf8(outside.stderr)
+                .expect("stderr")
+                .contains("not inside a git checkout")
+        );
+        git(root, &["init", "-q"]);
+        let path = result(&note(), 0).path.expect("note");
+        assert!(Path::new(&path).starts_with(docs.join("notes")));
+    }
+
+    #[test]
+    fn inferred_build_prefix_must_match_and_unreadable_config_is_not_absent() {
+        let dir = tempfile::tempdir().expect("checkout");
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        fs::create_dir(root.join("tickets")).expect("tickets");
+        put(
+            root.join("tickets/test-1.md"),
+            include_str!("../../docket-core/tests/fixtures/canonical.ticket"),
+        )
+        .expect("ticket");
+        let path = || docket(root, &["doc", "path", "report", "test-1", "--json"]);
+        assert_eq!(
+            result(&path(), 0).path.as_deref(),
+            root.join("builds/test-1/report.md").to_str()
+        );
+        fs::create_dir(root.join("docket.toml")).expect("not a file");
+        assert_eq!(path().status.code(), Some(2));
+    }
+
+    #[test]
     fn piped_doc_path_is_a_bare_path_for_command_substitution() {
         let repo = fixture();
         let root = repo.path();
