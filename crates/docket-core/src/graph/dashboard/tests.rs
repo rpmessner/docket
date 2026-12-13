@@ -46,10 +46,18 @@ fn project_shows_open_dependencies_and_recent_completions() {
     assert_eq!(project.progress, "4 of 6 done");
     let [blocked, ready, building, done] = &project.cells;
     assert_eq!(blocked.cards[0].detail, "test-b · blocked by test-c");
+    assert_eq!(
+        blocked.cards[0].compact.as_deref(),
+        Some("test-b · blocked by 1")
+    );
     assert_eq!(ready.cards[0].detail, "test-c · unblocks 1");
     assert_eq!(building.note.as_deref(), Some("—"));
     assert_eq!(done.cards.len(), 3);
     assert_eq!(done.cards[0].detail, "test-e · closed 2026-12-16");
+    assert_eq!(
+        done.cards[0].compact.as_deref(),
+        Some("test-e · closed 12-16")
+    );
     assert_eq!(done.note.as_deref(), Some("+1 more"));
 }
 
@@ -65,6 +73,24 @@ fn parentless_blocker_leads_ready_until_claimed() {
     assert_eq!(board.rows[0].cells[1].cards[0].ticket.id, "test-2");
     let live = BTreeSet::from([String::from("test-2")]);
     assert_eq!(dashboard(&repo, Some(&live)).headers[2].count, 1);
+}
+
+#[test]
+fn building_cards_show_impact_not_open_blockers() {
+    let repo = fixture(&[
+        ("test-1", "", "", ""),
+        ("test-2", "", "test-1", ""),
+        ("test-3", "", "test-2", ""),
+    ]);
+    let live = BTreeSet::from([String::from("test-2"), String::from("test-3")]);
+    let board = dashboard(&repo, Some(&live));
+    let cards = &board.rows[0].cells[2].cards;
+    assert_eq!(cards[0].detail, "test-2 · unblocks 1");
+    assert_eq!(cards[1].detail, "test-3");
+    assert_eq!(
+        board.blockers("test-2").as_deref(),
+        Some("Blocked by test-1")
+    );
 }
 
 #[test]

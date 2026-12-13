@@ -2,7 +2,10 @@
 use crate::{Event, Shell, theme::Theme};
 use docket_core::graph::{
     State,
-    dashboard::{BAR_HEIGHT, BAR_WIDTH, CARD_GAP, COLUMN_GAP, Card, Dashboard, Row},
+    dashboard::{
+        BAR_HEIGHT, BAR_MAX_FRACTION, BAR_WIDTH, CARD_GAP, COLUMN_GAP, Card, DOT_SIZE, Dashboard,
+        LINE_HEIGHT, Row, STRIPE_WIDTH,
+    },
 };
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 
@@ -37,7 +40,13 @@ impl Theme {
                 column()
                     .items_center()
                     .gap_2()
-                    .child(div().size(px(8.)).flex_none().rounded_full().bg(rgb(color)))
+                    .child(
+                        div()
+                            .size(px(DOT_SIZE))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(rgb(color)),
+                    )
                     .child(
                         div()
                             .truncate()
@@ -101,7 +110,7 @@ impl Theme {
             .flex()
             .h(px(BAR_HEIGHT))
             .w(px(BAR_WIDTH))
-            .max_w(gpui::relative(0.3))
+            .max_w(gpui::relative(BAR_MAX_FRACTION))
             .rounded_full()
             .overflow_hidden();
         for (cell, color) in row.cells.iter().zip(colors).rev() {
@@ -146,7 +155,7 @@ impl Theme {
             .id(SharedString::from(id.clone()))
             .rounded_md()
             .bg(rgb(self.surface))
-            .border_l(px(3.))
+            .border_l(px(STRIPE_WIDTH))
             .border_color(rgb(color))
             .px_2()
             .py_2()
@@ -159,16 +168,38 @@ impl Theme {
             .child(
                 div()
                     .truncate()
-                    .line_height(px(19.))
+                    .line_height(px(LINE_HEIGHT))
                     .child(card.ticket.title.clone()),
             )
+            .child(self.metadata(card))
+    }
+
+    fn metadata(self, card: &Card<'_>) -> Div {
+        let id = card.ticket.id.clone();
+        let full = card.detail.clone();
+        let compact = card.compact.clone();
+        div()
+            .text_xs()
+            .line_height(px(LINE_HEIGHT))
+            .text_color(rgb(self.muted))
             .child(
-                div()
-                    .truncate()
-                    .text_xs()
-                    .line_height(px(19.))
-                    .text_color(rgb(self.muted))
-                    .child(card.detail.clone()),
+                gpui::container_query(move |size, window, _| {
+                    let style = window.text_style();
+                    let font_size = style.font_size.to_pixels(window.rem_size());
+                    let text = std::iter::once(full)
+                        .chain(compact)
+                        .find(|text| {
+                            let run = style.to_run(text.len());
+                            window
+                                .text_system()
+                                .layout_line(text.clone(), font_size, &[run], None)
+                                .width
+                                <= size.width
+                        })
+                        .unwrap_or(id);
+                    div().w_full().truncate().child(text)
+                })
+                .h(px(LINE_HEIGHT)),
             )
     }
 }

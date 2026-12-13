@@ -9,6 +9,10 @@ use std::{
 const RECENT: usize = 3;
 pub const COLUMN_GAP: f32 = 12.;
 pub const CARD_GAP: f32 = 8.;
+pub const LINE_HEIGHT: f32 = 19.;
+pub const STRIPE_WIDTH: f32 = 3.;
+pub const DOT_SIZE: f32 = 8.;
+pub const BAR_MAX_FRACTION: f32 = 0.3;
 pub const BAR_WIDTH: f32 = 160.;
 pub const BAR_HEIGHT: f32 = 6.;
 
@@ -16,6 +20,7 @@ pub const BAR_HEIGHT: f32 = 6.;
 pub struct Card<'a> {
     pub ticket: &'a Ticket,
     pub detail: String,
+    pub compact: Option<String>,
     blockers: Vec<&'a str>,
     unblocks: usize,
 }
@@ -63,19 +68,33 @@ impl Dashboard<'_> {
     }
 }
 
-fn detail(ticket: &Ticket, blockers: &[&str], unblocks: usize) -> String {
+fn detail(
+    ticket: &Ticket,
+    state: State,
+    blockers: &[&str],
+    unblocks: usize,
+) -> (String, Option<String>) {
     let id = &ticket.id;
-    if ticket.status == Status::Closed {
-        return ticket.closed.as_ref().map_or_else(
-            || format!("{id} · closed"),
-            |date| format!("{id} · closed {date}"),
-        );
-    }
-    match blockers {
-        [] if unblocks > 0 => format!("{id} · unblocks {unblocks}"),
-        [] => id.clone(),
-        [one] => format!("{id} · blocked by {one}"),
-        many => format!("{id} · blocked by {}", many.len()),
+    match state {
+        State::Closed => match &ticket.closed {
+            Some(date) => (
+                format!("{id} · closed {date}"),
+                date.split_once('-')
+                    .map(|(_, day)| format!("{id} · closed {day}")),
+            ),
+            None => (format!("{id} · closed"), None),
+        },
+        State::Blocked => match blockers {
+            [one] => (
+                format!("{id} · blocked by {one}"),
+                Some(format!("{id} · blocked by 1")),
+            ),
+            many => (format!("{id} · blocked by {}", many.len()), None),
+        },
+        State::Ready | State::Building if unblocks > 0 => {
+            (format!("{id} · unblocks {unblocks}"), None)
+        }
+        State::Ready | State::Building => (id.clone(), None),
     }
 }
 
@@ -93,7 +112,8 @@ pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> D
                 .is_some_and(|t| t.ticket_type == TicketType::Epic)
         });
         let [blocked, ready, building, done] = groups.entry(parent).or_default();
-        let cell = match super::state(repo, ticket, live) {
+        let state = super::state(repo, ticket, live);
+        let cell = match state {
             State::Closed => done,
             State::Building => building,
             State::Ready => ready,
@@ -106,9 +126,11 @@ pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> D
             .map(String::as_str)
             .collect();
         let unblocks = counts.get(ticket.id.as_str()).copied().unwrap_or_default();
+        let (detail, compact) = detail(ticket, state, &blockers, unblocks);
         cell.cards.push(Card {
             ticket,
-            detail: detail(ticket, &blockers, unblocks),
+            detail,
+            compact,
             blockers,
             unblocks,
         });
