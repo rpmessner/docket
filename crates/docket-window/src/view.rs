@@ -219,9 +219,7 @@ impl Render for Shell {
         self.scale = window.scale_factor();
         self.prepare();
         let narrow = self.size.width < px(860.);
-        let graph_visible =
-            self.screen.graph() && !(narrow && self.screen.drawer()) && self.repo().is_some();
-        self.graph.animate(graph_visible, self.started, start, cx);
+        self.prepare_graph(narrow, start, window, cx);
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
         self.prepare_editors(t, cx);
         self.prepare_search(t, window, cx);

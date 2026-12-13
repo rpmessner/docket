@@ -158,6 +158,70 @@ fn epic() {
 }
 
 #[test]
+fn graph_batch() {
+    if !isolated("graph_batch") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    for (id, source) in [("test-2", "test-1"), ("test-2.1", "test-1.1")] {
+        docket_core::Repository::write(&root, |repo| {
+            let mut ticket = repo.get(source).expect("template").clone();
+            ticket.id = id.into();
+            ticket.parent = ticket.parent.map(|_| "test-2".into());
+            Ok(ticket)
+        })
+        .expect("fixture");
+    }
+    reload_override(&mut s);
+    s.graph();
+    let lock = root.join(".git/.foreman-write-lock");
+    fs::create_dir(&lock).expect("lock");
+    s.list_key("tab");
+    s.list_key("enter");
+    assert!(s.shell.update(&mut s.app, |shell, _| {
+        shell
+            .graph
+            .batch_error()
+            .is_some_and(|e| e.contains("locked"))
+    }));
+    fs::remove_dir(lock).expect("unlock");
+    s.click_graph("All epics · Mark 2 go");
+    assert_eq!(
+        s.shell.update(&mut s.app, |shell, _| shell
+            .repo()
+            .expect("repo")
+            .ready_go(None, None)
+            .len()),
+        2
+    );
+    reload_override(&mut s);
+    reload_override(&mut s);
+    assert_eq!(
+        messages(),
+        "send --json --if working t99 [docket] ready: test-1.1 test-2.1\n"
+    );
+    s.click_graph("Undo");
+    reload_override(&mut s);
+    assert_eq!(
+        docket_core::Repository::load(&root)
+            .expect("repo")
+            .ready_go(None, None)
+            .len(),
+        0
+    );
+    s.click_graph("This epic · Mark 1 go");
+    assert_eq!(
+        docket_core::Repository::load(&root)
+            .expect("repo")
+            .ready_go(None, None)
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn queue() {
     if !isolated("queue") {
         return;
