@@ -2,7 +2,7 @@
 id: docket-dnc.37.11
 title: "Interaction log: record Mark all go and its Undo"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Batch go, its Undo and failed batches are each recorded with scope, count and ids; the summary counts them; gate passes."
 ---
 
 ## Problem
