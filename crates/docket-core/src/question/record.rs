@@ -1,0 +1,269 @@
+use super::{Action, Effect, Event, Kind, State, Step, step};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::io::{self, Error};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Asker {
+    pub name: Option<String>,
+    pub address: String,
+}
+
+#[derive(Debug)]
+pub struct Draft {
+    pub ticket: String,
+    pub title: String,
+    pub kind: Kind,
+    pub options: Vec<String>,
+    pub recommendation: Option<String>,
+    pub asked_by: Option<Asker>,
+    pub ask: String,
+    pub evidence: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    pub at: String,
+    pub action: Action,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "State", rename_all = "snake_case")]
+enum Status {
+    Absent,
+    Open,
+    SetAside,
+    NeedsEvidence,
+    Answered,
+    Withdrawn,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Header {
+    pub id: String,
+    pub ticket: String,
+    pub title: String,
+    pub kind: Kind,
+    pub options: Vec<String>,
+    pub recommendation: Option<String>,
+    pub asked_by: Option<Asker>,
+    #[serde(with = "Status")]
+    pub status: State,
+    pub created: String,
+    pub answered: Option<String>,
+    pub answer: Option<Action>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Question {
+    #[serde(flatten)]
+    pub header: Header,
+    pub ask: String,
+    pub evidence: Vec<String>,
+    pub history: Vec<Entry>,
+}
+
+impl Action {
+    fn event(&self, ryan: bool) -> Event {
+        match self {
+            Self::AddEvidence(_) => Event::AddEvidence,
+            Self::Withdraw => Event::Withdraw,
+            _ if !ryan => Event::AgentAnswer,
+            Self::Accept | Self::Write(_) | Self::Pick(_) => Event::Answer,
+            Self::SetAside => Event::SetAside,
+            Self::RequestEvidence => Event::RequestEvidence,
+            Self::Reopen => Event::Reopen,
+        }
+    }
+    fn validate(&self, h: &Header) -> io::Result<()> {
+        let valid = match self {
+            Self::Accept => h.kind == Kind::Confirm,
+            Self::Write(text) => !text.trim().is_empty(),
+            Self::Pick(items) => {
+                (h.kind == Kind::Multi || (h.kind == Kind::Choice && items.len() == 1))
+                    && !items.is_empty()
+                    && items.iter().all(|item| h.options.contains(item))
+                    && unique(items)
+            }
+            Self::AddEvidence(items) => !items.is_empty() && items.iter().all(|s| evidence(s)),
+            Self::SetAside | Self::RequestEvidence | Self::Reopen | Self::Withdraw => true,
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(Error::other(
+                "invalid response for question kind, options or evidence",
+            ))
+        }
+    }
+}
+fn unique(items: &[String]) -> bool {
+    items
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        == items.len()
+}
+fn evidence(s: &str) -> bool {
+    if s.trim().is_empty() || s.contains(['\r', '\n']) {
+        return false;
+    }
+    if let Some(url) = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+    {
+        return !url.is_empty() && !url.starts_with('/') && !url.contains(char::is_whitespace);
+    }
+    crate::valid_id(s)
+        || (!s.contains("://")
+            && std::path::Path::new(s)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_))))
+}
+fn transition(state: State, event: Event) -> io::Result<Step> {
+    step(state, event).map_err(|reason| match reason {
+        super::Refused::RyanOnly => Error::other("only Ryan may answer or reopen a question"),
+        super::Refused::InvalidTransition => {
+            Error::other(format!("{event:?} refused: question is {}", state.as_str()))
+        }
+    })
+}
+impl Question {
+    pub(super) fn create(id: String, d: Draft) -> io::Result<Self> {
+        let initial = transition(State::Absent, Event::Create)?;
+        Ok(Self {
+            header: Header {
+                id,
+                ticket: d.ticket,
+                title: d.title,
+                kind: d.kind,
+                options: d.options,
+                recommendation: d.recommendation,
+                asked_by: d.asked_by,
+                status: initial.to,
+                created: jiff::Timestamp::now().to_string(),
+                answered: None,
+                answer: None,
+            },
+            ask: d.ask,
+            evidence: d.evidence,
+            history: Vec::new(),
+        })
+    }
+    #[must_use]
+    pub fn approves(&self, pull_request: &str) -> bool {
+        self.header
+            .status
+            .accepted(self.header.kind, self.header.answer.as_ref())
+            && self.evidence.iter().any(|item| item == pull_request)
+    }
+    pub(super) fn apply(&mut self, action: Action, ryan: bool) -> io::Result<Step> {
+        let next = transition(self.header.status, action.event(ryan))?;
+        action.validate(&self.header)?;
+        let at = jiff::Timestamp::now().to_string();
+        for effect in next.effects {
+            match effect {
+                Effect::RecordAnswer => {
+                    self.header.answer = Some(action.clone());
+                    self.header.answered = Some(at.clone());
+                }
+                Effect::ClearAnswer => {
+                    self.header.answer = None;
+                    self.header.answered = None;
+                }
+                Effect::Publish | Effect::Notify => {} // Applied by the store after validation.
+            }
+        }
+        if let Action::AddEvidence(items) = &action {
+            self.evidence.extend_from_slice(items);
+        }
+        self.history.push(Entry { at, action });
+        self.header.status = next.to;
+        Ok(next)
+    }
+    // Replay on read: never expose stale approval metadata after a reopening.
+    fn validate(&self) -> io::Result<()> {
+        let h = &self.header;
+        if !crate::valid_id(&h.ticket)
+            || h.title.trim().is_empty()
+            || self.ask.trim().is_empty()
+            || h.created.parse::<jiff::Timestamp>().is_err()
+            || h.options.iter().any(|s| s.trim().is_empty())
+            || !unique(&h.options)
+            || !self.evidence.iter().all(|s| evidence(s))
+        {
+            return Err(Error::other("invalid question fields or evidence"));
+        }
+        let mut state = transition(State::Absent, Event::Create)?.to;
+        let mut added = Vec::new();
+        for entry in &self.history {
+            entry.at.parse::<jiff::Timestamp>().map_err(Error::other)?;
+            entry.action.validate(h)?;
+            if let Action::AddEvidence(items) = &entry.action {
+                added.extend_from_slice(items);
+            }
+            state = transition(state, entry.action.event(true))?.to;
+        }
+        let answer = self.history.last().filter(|_| state == State::Answered);
+        if state != h.status
+            || h.answer.as_ref() != answer.map(|e| &e.action)
+            || h.answered.as_ref() != answer.map(|e| &e.at)
+            || !self.evidence.ends_with(&added)
+        {
+            return Err(Error::other("question does not match history"));
+        }
+        Ok(())
+    }
+    // JSON is a YAML subset. One JSON value per bullet escapes newlines;
+    // split from the right so even section headings in the ask are literal.
+    pub(super) fn encode(&self) -> io::Result<String> {
+        let mut text = format!(
+            "---\n{}\n---\n\n{}\n\n## Evidence\n",
+            serde_json::to_string_pretty(&self.header)?,
+            self.ask
+        );
+        bullets(&mut text, &self.evidence)?;
+        text.push_str("\n## History\n");
+        bullets(&mut text, &self.history)?;
+        Ok(text)
+    }
+    pub(super) fn decode(text: &str) -> io::Result<Self> {
+        let malformed = || Error::other("malformed question Markdown");
+        let (head, body) = text
+            .strip_prefix("---\n")
+            .and_then(|s| s.split_once("\n---\n\n"))
+            .ok_or_else(malformed)?;
+        let (body, history) = body.rsplit_once("\n## History\n").ok_or_else(malformed)?;
+        let (ask, items) = body
+            .rsplit_once("\n\n## Evidence\n")
+            .ok_or_else(malformed)?;
+        let q = Self {
+            header: serde_json::from_str(head)?,
+            ask: ask.into(),
+            evidence: parse_list(items)?,
+            history: parse_list(history)?,
+        };
+        q.validate()?;
+        Ok(q)
+    }
+}
+fn bullets<T: Serialize>(text: &mut String, items: &[T]) -> io::Result<()> {
+    for item in items {
+        text.push_str("- ");
+        text.push_str(&serde_json::to_string(item)?);
+        text.push('\n');
+    }
+    Ok(())
+}
+fn parse_list<T: DeserializeOwned>(text: &str) -> io::Result<Vec<T>> {
+    text.lines()
+        .map(|line| {
+            let value = line
+                .strip_prefix("- ")
+                .ok_or_else(|| Error::other("invalid question list"))?;
+            Ok(serde_json::from_str(value)?)
+        })
+        .collect()
+}

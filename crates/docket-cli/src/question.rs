@@ -1,0 +1,122 @@
+mod answer;
+mod evidence;
+mod herdr;
+mod ls;
+mod new;
+mod reopen;
+mod show;
+mod wait;
+mod withdraw;
+
+use crate::{CliError, output, usage};
+use docket_core::question::{Action, Question, Questions};
+use std::{
+    env,
+    io::{self, Write},
+    process::ExitCode,
+};
+
+pub(super) fn run(args: &[String], json: bool) -> Result<ExitCode, CliError> {
+    let Some((verb, tail)) = args.split_first() else {
+        return Err(usage(
+            "expected question new, ls, show, answer, withdraw, evidence, reopen or wait",
+        )
+        .into());
+    };
+    let store = Questions::open(&env::current_dir()?)?;
+    match verb.as_str() {
+        "new" => new::run(&store, tail, json)?,
+        "ls" => ls::run(&store, tail, json)?,
+        "show" => show::run(&store, tail, json)?,
+        "answer" => answer::run(&store, tail, json)?,
+        "evidence" => evidence::run(&store, tail, json)?,
+        "reopen" => reopen::run(&store, tail, json)?,
+        "withdraw" => withdraw::run(&store, tail, json)?,
+        "wait" => return wait::run(&store, tail, json),
+        _ => return Err(usage("unknown question command").into()),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+fn change(
+    store: &Questions,
+    id: &str,
+    action: Action,
+    ryan: bool,
+    json: bool,
+) -> Result<(), CliError> {
+    let result = store.change(id, action, ryan)?;
+    if let (Some(asker), Some(message)) = (&result.question.header.asked_by, result.notification)
+        && !herdr::send(asker, &message)
+    {
+        writeln!(
+            io::stderr().lock(),
+            "warning: saved but not delivered to {}",
+            asker.address
+        )?;
+    }
+    display(&result.question, json)?;
+    Ok(())
+}
+fn summary(out: &mut impl Write, q: &Question) -> io::Result<()> {
+    let h = &q.header;
+    writeln!(
+        out,
+        "{}  [{}] {}  ({})",
+        h.id,
+        h.status.as_str(),
+        h.title,
+        h.ticket
+    )
+}
+fn response(action: &Action) -> String {
+    match action {
+        Action::Accept => "accepted".into(),
+        Action::Write(text) => text.clone(),
+        Action::Pick(items) => items.join(", "),
+        Action::SetAside => "set aside".into(),
+        Action::RequestEvidence => "requested evidence".into(),
+        Action::AddEvidence(items) => format!("added evidence: {}", items.join(", ")),
+        Action::Reopen => "reopened".into(),
+        Action::Withdraw => "withdrawn".into(),
+    }
+}
+fn display(q: &Question, json: bool) -> io::Result<()> {
+    if json {
+        return output::json(q);
+    }
+    let mut out = io::stdout().lock();
+    summary(&mut out, q)?;
+    let h = &q.header;
+    writeln!(out, "{:?} · {}\n\n{}", h.kind, h.created, q.ask)?;
+    if let Some(asker) = &h.asked_by {
+        writeln!(
+            out,
+            "Asked by: {} ({})",
+            asker.name.as_deref().unwrap_or("unnamed"),
+            asker.address
+        )?;
+    }
+    if !h.options.is_empty() {
+        writeln!(out, "Options: {}", h.options.join(", "))?;
+    }
+    if let Some(rec) = &h.recommendation {
+        writeln!(out, "Recommendation: {rec}")?;
+    }
+    for item in &q.evidence {
+        writeln!(out, "Evidence: {item}")?;
+    }
+    for entry in &q.history {
+        let label = match entry.action {
+            Action::Write(_) => "wrote: ",
+            Action::Pick(_) => "picked: ",
+            Action::Accept
+            | Action::SetAside
+            | Action::RequestEvidence
+            | Action::AddEvidence(_)
+            | Action::Reopen
+            | Action::Withdraw => "",
+        };
+        writeln!(out, "{}  {label}{}", entry.at, response(&entry.action))?;
+    }
+    Ok(())
+}

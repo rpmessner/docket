@@ -2,6 +2,7 @@ mod check;
 mod doc;
 mod graph;
 mod output;
+mod question;
 mod write;
 
 use std::{
@@ -68,7 +69,7 @@ fn arguments() -> Result<Arguments, io::Error> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" => result.json = true,
-            _ if result.verb == "doc" => result.doc.push(arg),
+            _ if matches!(result.verb.as_str(), "doc" | "question") => result.doc.push(arg),
             value if value.starts_with("--status=") => {
                 result.status = value.strip_prefix("--status=").map(str::to_owned);
             }
@@ -99,11 +100,11 @@ fn arguments() -> Result<Arguments, io::Error> {
     }
     match result.verb.as_str() {
         "show" if result.id.is_some() => {}
-        "tree" | "doc" | "graph" => {}
+        "tree" | "doc" | "graph" | "question" => {}
         "check" | "ls" | "ready" | "--version" if result.id.is_none() => {}
         _ => {
             return Err(usage(
-                "expected show <id>, ls, ready, tree [id], graph [epic], check, doc path, new, update, note, close, reopen, dep, stage or --version",
+                "expected show <id>, ls, ready, tree [id], graph [epic], check, doc path, question, new, update, note, close, reopen, dep, stage or --version",
             ));
         }
     }
@@ -126,6 +127,9 @@ fn run() -> Result<ExitCode, CliError> {
     let args = arguments()?;
     if args.verb == "check" {
         return check::run(args.json);
+    }
+    if args.verb == "question" {
+        return question::run(&args.doc, args.json);
     }
     dispatch(args)?;
     Ok(ExitCode::SUCCESS)

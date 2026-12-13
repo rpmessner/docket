@@ -1,0 +1,184 @@
+use super::{Action, Draft, Effect, Question, State};
+use crate::{
+    Repository, RepositoryError,
+    config::document_root,
+    repository::{invalid, io},
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug)]
+pub struct Questions {
+    root: PathBuf,
+    prefix: String,
+}
+#[derive(Debug)]
+pub struct Change {
+    pub question: Question,
+    pub notification: Option<String>,
+}
+
+impl Questions {
+    /// # Errors
+    /// Requires the ticket repository's main checkout to have cut over to docket.
+    pub fn open(cwd: &Path) -> Result<Self, RepositoryError> {
+        let root = document_root(cwd, None)?;
+        if !root.join("docket.toml").is_file() {
+            return Err(invalid(
+                &root,
+                "questions require docket.toml in the main checkout",
+            ));
+        }
+        let prefix = Repository::load(&root)?
+            .prefix()
+            .ok_or_else(|| invalid(&root, "missing prefix"))?
+            .to_owned();
+        Ok(Self { root, prefix })
+    }
+    fn directory(&self) -> Result<PathBuf, RepositoryError> {
+        let dir = self.root.join("questions");
+        if dir.is_symlink() {
+            return Err(invalid(&dir, "refusing symlinked questions directory"));
+        }
+        Ok(dir)
+    }
+    fn path(&self, id: &str) -> Result<PathBuf, RepositoryError> {
+        if !id
+            .strip_prefix(&format!("{}-q-", self.prefix))
+            .is_some_and(|s| s.len() == 16 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Err(invalid(&self.root, "invalid question id"));
+        }
+        Ok(self.directory()?.join(format!("{id}.md")))
+    }
+    fn read(&self, id: &str) -> Result<(Question, String), RepositoryError> {
+        let path = self.path(id)?;
+        if !fs::symlink_metadata(&path)
+            .map_err(|e| io(&path, e))?
+            .is_file()
+        {
+            return Err(invalid(&path, "expected regular question file"));
+        }
+        let text = fs::read_to_string(&path).map_err(|e| io(&path, e))?;
+        let q = Question::decode(&text).map_err(|e| io(&path, e))?;
+        if q.header.id != id || !q.header.ticket.starts_with(&format!("{}-", self.prefix)) {
+            return Err(invalid(&path, "question id or ticket prefix mismatch"));
+        }
+        Ok((q, text))
+    }
+    /// # Errors
+    /// Returns a missing or malformed record error rather than stale data.
+    pub fn show(&self, id: &str) -> Result<Question, RepositoryError> {
+        self.read(id).map(|(q, _)| q)
+    }
+    /// # Errors
+    /// Refuses unreadable directories and malformed questions.
+    pub fn list(&self) -> Result<Vec<Question>, RepositoryError> {
+        let dir = self.directory()?;
+        let mut questions = Vec::new();
+        if !dir.try_exists().map_err(|e| io(&dir, e))? {
+            return Ok(questions);
+        }
+        for file in fs::read_dir(&dir).map_err(|e| io(&dir, e))? {
+            let path = file.map_err(|e| io(&dir, e))?.path();
+            if path.extension().is_some_and(|s| s == "md") {
+                let id = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .ok_or_else(|| invalid(&path, "invalid question name"))?;
+                questions.push(self.show(id)?);
+            }
+        }
+        questions.sort_by_key(|q| {
+            (
+                !matches!(q.header.status, State::Open | State::SetAside),
+                q.header.created.clone(),
+                q.header.id.clone(),
+            )
+        });
+        Ok(questions)
+    }
+    /// # Errors
+    /// Refuses unknown tickets, invalid drafts, lock conflicts or publication errors.
+    pub fn create(&self, draft: Draft) -> Result<Question, RepositoryError> {
+        Repository::with_write_lock(&self.root, || {
+            if Repository::load(&self.root)?.get(&draft.ticket).is_none()
+                || !draft.ticket.starts_with(&format!("{}-", self.prefix))
+            {
+                return Err(invalid(&self.root, "unknown question ticket"));
+            }
+            let dir = self.directory()?;
+            let random = getrandom::u64().map_err(|e| invalid(&dir, e.to_string()))?;
+            let id = format!("{}-q-{random:016x}", self.prefix);
+            let q = Question::create(id, draft).map_err(|e| io(&dir, e))?;
+            fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
+            self.save(&q, None)?;
+            Ok(q)
+        })
+    }
+    /// Ryan's caller (window or explicit CLI opt-in) passes `true` for `ryan`.
+    /// The caller may deliver the returned notification to `header.asked_by`.
+    /// # Errors
+    /// Refuses invalid transitions, bad input, concurrent edits and failed writes.
+    pub fn change(&self, id: &str, action: Action, ryan: bool) -> Result<Change, RepositoryError> {
+        Repository::with_write_lock(&self.root, || {
+            let (mut question, original) = self.read(id)?;
+            let path = self.path(id)?;
+            let next = question.apply(action, ryan).map_err(|e| io(&path, e))?;
+            let mut notification = None;
+            for effect in next.effects {
+                match effect {
+                    Effect::RecordAnswer | Effect::ClearAnswer => {}
+                    Effect::Publish => self.save(&question, Some(&original))?,
+                    Effect::Notify => {
+                        let answer = question
+                            .header
+                            .answer
+                            .as_ref()
+                            .map(serde_json::to_string)
+                            .transpose()
+                            .map_err(|e| invalid(&path, e.to_string()))?
+                            .unwrap_or_default();
+                        let status = if question.header.status == State::Open {
+                            "reopened"
+                        } else {
+                            question.header.status.as_str()
+                        };
+                        notification = Some(
+                            format!("[docket question {id}] {status} {answer}")
+                                .trim_end()
+                                .to_owned(),
+                        );
+                    }
+                }
+            }
+            Ok(Change {
+                question,
+                notification,
+            })
+        })
+    }
+    fn save(&self, q: &Question, original: Option<&str>) -> Result<(), RepositoryError> {
+        let path = self.path(&q.header.id)?;
+        let text = q.encode().map_err(|e| io(&path, e))?;
+        if Question::decode(&text).map_err(|e| io(&path, e))? != *q {
+            return Err(invalid(&path, "question failed round trip"));
+        }
+        Repository::publish(
+            &path,
+            &text,
+            original.is_some(),
+            "read-only question",
+            || {
+                if let Some(old) = original
+                    && self.read(&q.header.id)?.1 != old
+                {
+                    return Err(invalid(&path, "question changed since read"));
+                }
+                Ok(())
+            },
+        )
+    }
+}
