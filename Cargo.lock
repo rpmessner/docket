@@ -72,6 +72,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "docket-fsm"
+version = "0.1.0"
+
+[[package]]
 name = "docket-window"
 version = "0.1.0"
 
