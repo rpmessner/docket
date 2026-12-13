@@ -27,3 +27,4 @@ close_reason: null
 
 ## Notes
 - 2026-12-13 user: 2026-12-13, same session: Ryan clicked Approve on docket 48 and 'clicking approve doesn't seem to register anything'. The log shows three clicks on the Pulls screen recorded as 'click empty space' (at +5 s, +7 s, +11 s after the list loaded) before one registered as 'approved #48' 26 s later. Also nothing on the row confirms an approval the way a question card's receipt does.
+- 2026-12-13 user: 2026-12-13 Ryan: hover colour for buttons is too close to the deselected colour, so a click is hard to see. Added to this build: rest, hover, pressed and selected-while-hovered must be distinguishable, from Theme colours.
