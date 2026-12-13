@@ -157,6 +157,11 @@ pub(crate) static COMMANDS: &[Command] = &[
             STATUS,
             TYPE,
             (
+                "--unmarked",
+                "",
+                "Waiting for Go, newest first. Includes childless ready epics, excludes Not now."
+            ),
+            (
                 "--go",
                 "",
                 "Only owner-approved work, including via an epic. Sort by priority then ID."
@@ -255,7 +260,11 @@ pub(crate) static COMMANDS: &[Command] = &[
                 "",
                 "Check tracked and non-ignored untracked paths on disk."
             ),
-            ("--clean-go", "", "Delete stale marks on closed tickets."),
+            (
+                "--clean-go",
+                "",
+                "Delete closed-ticket marks and closed or missing Not now entries."
+            ),
             ("--owner", "", "Required for --clean-go.")
         ],
         ["check", "check --all"],

@@ -187,6 +187,9 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
                     command: None,
                 });
             }
+            for id in &repo.deferred.obsolete {
+                warnings.push(format!("Not now on closed or missing ticket {id}; owner can run docket check --clean-go --owner"));
+            }
             for id in repo.stale_go() {
                 warnings.push(format!("stale go mark on closed ticket {id}; owner can run docket check --clean-go --owner"));
             }

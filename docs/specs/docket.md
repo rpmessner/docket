@@ -271,7 +271,7 @@ Screen states and their words:
     window config changes only the displayed name, never the flag or stored role.
 
 33. (owner, 2026-12-13, question docket-q-8c6ff43c6c158169) The record (tickets, questions,
-    notes) is files in Git. Live steering (Go marks and the repo build limit) is files in
+    notes) is files in Git. Live steering (Go marks, Not now and the repo build limit) is files in
     `<git common dir>/docket/`. Derived data (indexes, caches) may use other storage later,
     but must be rebuildable and is never the source of truth.
 
@@ -280,6 +280,11 @@ Screen states and their words:
     these files need no commit or sync, cannot block a fast-forward and survive ticket merges.
     They have no Git history and do not travel to another clone. Plain files keep this small
     store inspectable without a database dependency.
+
+    Not now stores the lowercase SHA-256 of the ticket file in `not-now/<ticket-id>`.
+    Only the owner can hide or bring back a ticket. It stays out of Decisions → Go and
+    `ready --unmarked` while the bytes match. `check --clean-go --owner` also clears
+    Not now files for closed or missing tickets.
 
     Publish by atomic rename, clear by deletion. Stage the whole batch before publishing;
     roll back on failure. Undo checks timestamps. The open window watches the store and sends
