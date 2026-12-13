@@ -47,12 +47,9 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
         return Err(usage("provide exactly one of --ticket or --pull").into());
     }
     if let Some(url) = &pull
-        && (kind != Some(Kind::Confirm) || docket_core::question::pull_identity(url).is_none())
+        && (kind != Some(Kind::Confirm) || docket_core::forge::pull_identity(url).is_none())
     {
-        return Err(usage(
-            "--pull requires --kind confirm and https://github.com/OWNER/REPO/pull/NUMBER",
-        )
-        .into());
+        return Err(usage(docket_core::forge::PULL_REQUIREMENT).into());
     }
     let draft = Draft {
         ticket,
