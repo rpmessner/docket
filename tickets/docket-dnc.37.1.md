@@ -2,7 +2,7 @@
 id: docket-dnc.37.1
 title: "Design pass: workflows from real use, and three navigation concepts as mock-ups"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Workflow analysis and three clickable concepts delivered; the owner opened them from the question and chose C."
 ---
 
 ## What to produce

@@ -32,3 +32,6 @@ Owner, 2026-12-13: "as we start accreting more pages, and when pages can have su
 
 ## Not decided
 Everything about the solution.
+
+## Notes
+- 2026-12-13 user: Decision (question docket-q-800823d9c03c891b, 2026-12-13): the owner chose concept C, Project inbox: questions and pull requests in one scroll grouped by project, ticket views behind a Tickets menu. The design build had recommended A. Mock-ups and analysis: builds/docket-dnc.37.1/. Next: spec (tight-spec, owner-invoked), then tickets.
