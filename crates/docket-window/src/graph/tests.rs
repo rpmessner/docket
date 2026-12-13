@@ -1,0 +1,178 @@
+use super::*;
+use std::io::Write;
+
+#[test]
+fn pan_is_in_screen_pixels_and_zoom_keeps_the_cursor_fixed() {
+    let mut view = Camera::default();
+    let card = point(300, 180);
+    let cursor = point(224, 247);
+    view.pan(card, cursor);
+    assert_eq!(view.project(card), cursor);
+    for _ in 0..40 {
+        view.zoom(cursor, true);
+        assert_eq!(view.project(card), cursor);
+    }
+    assert_eq!(view.percent, 300);
+    let moved = point(254, 177);
+    view.pan(cursor, moved);
+    assert_eq!(view.project(card), moved);
+    for _ in 0..40 {
+        view.zoom(moved, false);
+        assert_eq!(view.project(card), moved);
+    }
+    assert_eq!(view.percent, 25);
+}
+
+#[test]
+fn fit_obeys_both_axes_and_zoom_limits() {
+    let frame = point(800, 360);
+    for (extent, percent) in [
+        (point(300, 200), 100),
+        (point(1600, 300), 50),
+        (point(800, 900), 40),
+        (point(4000, 2000), 25),
+    ] {
+        assert_eq!(Camera::fit(frame, extent).percent, percent);
+    }
+}
+
+#[test]
+fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
+    // dot-ttt's dependency shape, including isolated tickets and long fan-out.
+    let dir = tempfile::tempdir()?;
+    let tickets = dir.path().join("tickets");
+    std::fs::create_dir(&tickets)?;
+    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+    std::fs::File::create_new(tickets.join("test-1.md"))?
+        .write_all(template.replace("type: task", "type: epic").as_bytes())?;
+    for i in 1..=31 {
+        let blockers = match i {
+            1 => "8",
+            5 => "11",
+            6 => "1 10 12 2 3 5",
+            7 => "6",
+            13 => "9",
+            15 => "1 13 4",
+            20 => "21",
+            22 => "20",
+            23 => "22",
+            24 => "23",
+            25 => "24",
+            26 => "16 25",
+            27 => "18",
+            29 => "26 28",
+            30 => "28",
+            _ => "",
+        }
+        .split_whitespace()
+        .map(|id| format!("test-1.{id}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+        let id = format!("test-1.{i}");
+        std::fs::File::create_new(tickets.join(format!("{id}.md")))?.write_all(
+            template
+                .replace("test-1", &id)
+                .replace("parent: null", "parent: test-1")
+                .replace("blocked_by: []", &format!("blocked_by: [{blockers}]"))
+                .as_bytes(),
+        )?;
+    }
+    let repo = Repository::load(dir.path()).map_err(std::io::Error::other)?;
+    let graph = graph::build(&repo, None, None)?;
+    let epic = graph
+        .epics
+        .first()
+        .ok_or_else(|| std::io::Error::other("missing epic"))?;
+    check_clearance(&Diagram::new(epic));
+    Ok(())
+}
+fn check_clearance(diagram: &Diagram) {
+    assert_eq!(diagram.cards.len(), 31);
+    assert_eq!(diagram.lines.len(), 24);
+    for percent in [25, 28, 33, 45, 46, 54, 55, 60, 100, 300] {
+        check_scale(
+            diagram,
+            Camera {
+                percent,
+                ..Camera::default()
+            },
+        );
+    }
+}
+fn check_scale(diagram: &Diagram, camera: Camera) {
+    for line in &diagram.lines {
+        for pair in line.points.windows(2) {
+            if let [a, b] = pair {
+                let (a, b) = (camera.project(*a), camera.project(*b));
+                assert!(a.x == b.x || a.y == b.y);
+                for card in &diagram.cards {
+                    let (p, end) = camera.card_bounds(card.origin);
+                    assert!(
+                        a.x.max(b.x) <= p.x
+                            || a.x.min(b.x) >= end.x
+                            || a.y.max(b.y) <= p.y
+                            || a.y.min(b.y) >= end.y,
+                        "{a:?} to {b:?} crosses {}",
+                        card.id
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let dir = root.path().join("tickets");
+    std::fs::create_dir(&dir).expect("tickets");
+    let mut view = Viewport::default();
+    let mut requested = None;
+    let empty = Repository::load(root.path()).expect("empty repo");
+    view.prepare(&empty, None, &mut requested);
+    assert!(matches!(&view.diagrams, Some(Ok(d)) if d.is_empty()));
+    for id in ["test-1", "test-2"] {
+        let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+        let epic = template
+            .replace("test-1", id)
+            .replace("type: task", "type: epic");
+        let mut child = template
+            .replace("test-1", &format!("{id}.1"))
+            .replace("parent: null", &format!("parent: {id}"));
+        if id == "test-1" {
+            child = child
+                .replace("status: open", "status: closed")
+                .replace("closed: null", "closed: 2026-12-12")
+                .replace("close_reason: null", "close_reason: done");
+        }
+        for (name, text) in [(id.to_owned(), epic), (format!("{id}.1"), child)] {
+            std::fs::File::create_new(dir.join(format!("{name}.md")))
+                .expect("ticket")
+                .write_all(text.as_bytes())
+                .expect("fixture");
+        }
+    }
+    let repo = Repository::load(root.path()).expect("repo");
+    view.invalidate();
+    view.prepare(&repo, None, &mut requested);
+    assert_eq!(requested.as_deref(), Some("test-2"));
+    view.manual = Some(Camera::default());
+    view.pointer(Event::Press, Point::default());
+    view.invalidate();
+    view.prepare(&empty, None, &mut requested);
+    assert!(view.manual.is_none());
+    assert_eq!(view.gesture, State::Idle);
+}
+
+#[test]
+fn only_a_click_selects() {
+    for row in TABLE {
+        for &from in row.from {
+            let result = step(from, row.event);
+            assert_eq!(
+                result.is_ok_and(|s| s.effects.contains(&Effect::Pick)),
+                from == State::Pressed && row.event == Event::Release
+            );
+        }
+    }
+}
