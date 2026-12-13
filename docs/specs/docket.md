@@ -58,9 +58,11 @@ read, or whose view disagrees with its command line.
    commit-hook rule that refuses an agent commit touching the lint configuration. The lints live in one
    workspace-level table that every crate inherits, apart from dependency lists, and the hook guards that
    table and the lint tool files, not whole manifests, so adding a dependency is not blocked. The first
-   commit that creates the lint configuration is the one exception, and Ryan approves it. If the window
-   crate needs a lint relaxed for pixel arithmetic, that is a named, commented exception in that first
-   commit, not a later edit.
+   commit that creates the lint configuration is the one exception, and Ryan approves it. The lint table is never relaxed for
+   the window's pixel arithmetic. Where an operation needs it, the code carries a site-level
+   `#[expect(..., reason = ...)]`; the guard counts these against a protected baseline that starts at
+   zero, so each increase is approved by Ryan. (Changed 2026-12-12 at the first build: no window code
+   exists yet to show which exceptions are real.)
 5. (agent call) State is modelled as a small transition table with a pure step function returning effects
    as data, per the house rule: ticket status, question status, and the window's screen and drawer state.
 

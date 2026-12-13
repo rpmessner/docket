@@ -2,7 +2,7 @@
 id: docket-dnc.1
 title: "Workspace and guardrails"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-dnc
 blocked_by: []
