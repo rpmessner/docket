@@ -80,8 +80,9 @@ All worktrees of one clone share Go marks and the repo build limit. Git does not
 A fresh clone or a second machine gets **no marks and no repo limit**. The global limit stays
 in your user config. To inspect the live files, run `git rev-parse --git-common-dir` and look
 under `docket/go/<ticket-id>` (owner and UTC timestamp) and `docket/build-limit` (a number).
-Closing a ticket clears its mark. `docket check` warns about leftover marks on closed tickets;
-the owner can remove them with `docket check --clean-go --owner`.
+Closing a ticket clears its mark. `docket check` warns about leftover marks on closed tickets.
+Only the main checkout warns about marks for missing tickets: a linked worktree may predate
+them. Run `docket check --clean-go --owner` in the main checkout to remove both kinds.
 
 **Upgrading:** Before removing any `go:` lines, have the owner run `docket go --migrate --owner`
 in each main checkout with the new binary. It copies the marks and lists files to clean in a PR,

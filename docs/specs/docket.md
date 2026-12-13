@@ -284,8 +284,11 @@ Screen states and their words:
     Publish by atomic rename, clear by deletion. Stage the whole batch before publishing;
     roll back on failure. Undo checks timestamps. The open window watches the store and sends
     one wake for newly ready approved IDs per batch. `capacity` applies both limits.
-    `check` reports malformed files and unknown IDs, and warns on stale closed-ticket marks.
-    The owner can clean those with `check --clean-go --owner`. Legacy fields remain readable;
+    `check` rejects malformed files and warns on stale closed-ticket marks in every checkout.
+    Readers skip marks for tickets absent from the checkout. Only the main checkout warns
+    about them on `check`: a linked worktree may predate the ticket. `check --clean-go --owner`
+    removes stale marks and, in the main checkout, marks for missing tickets. A linked worktree
+    with missing tickets refuses cleanup before deleting any marks. Legacy fields remain readable;
     `go --migrate --owner` copies them and lists files for PR cleanup. `migrated/<ticket-id>`
     remembers the consumed timestamp so a clear survives reading an old branch.
 

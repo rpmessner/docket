@@ -255,7 +255,11 @@ pub(crate) static COMMANDS: &[Command] = &[
                 "",
                 "Check tracked and non-ignored untracked paths on disk."
             ),
-            ("--clean-go", "", "Delete stale marks on closed tickets."),
+            (
+                "--clean-go",
+                "",
+                "Delete marks for closed tickets or, in the main checkout, missing tickets."
+            ),
             ("--owner", "", "Required for --clean-go.")
         ],
         ["check", "check --all"],
