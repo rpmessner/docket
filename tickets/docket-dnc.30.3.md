@@ -23,3 +23,6 @@ Glue outside docket's core, per decision 22b: when a go ticket becomes ready, or
 - [ ] A merge on GitHub produces one notice naming the repo and number
 - [ ] No coordinator registered, or Herdr absent: nothing breaks and nothing is lost (the next wake reads the queue)
 - [ ] Notices carry ids only, never free text
+
+## Notes
+- 2026-12-13 user: Decision (Ryan, question docket-q-88cb5775a9e6d011, 2026-12-13): the docket window notices merges while it is open; no background service.

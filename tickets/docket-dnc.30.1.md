@@ -2,7 +2,7 @@
 id: docket-dnc.30.1
 title: "Go mark: tickets Ryan has approved to build without asking again"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.30
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 48; Ryan accepted it as built in question docket-q-f7294072d417bff0 (marker clear, an epic covers its children)."
 ---
 
 ## What to build
