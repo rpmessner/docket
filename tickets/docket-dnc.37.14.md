@@ -2,7 +2,7 @@
 id: docket-dnc.37.14
 title: "Backlog: one place to park tickets, with its own tab"
 type: feature
-status: open
+status: closed
 priority: 1
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Backlog tab with Bring back, Mark go and Close as stale; Go rows park with an optional reason; Not now removed; gate passes."
 ---
 
 Owner request 2026-12-13, design chosen in question docket-q-b56ad8ff2b918ec6 (option A).
