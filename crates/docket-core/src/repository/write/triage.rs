@@ -118,16 +118,18 @@ impl Repository {
         action: Triage,
         crate::Role::Owner: crate::Role,
     ) -> Result<(Ticket, TriageReceipt), RepositoryError> {
-        Self::record_triage(root, id, action, "", crate::Role::Owner)
+        Self::record_triage(root, id, action, "", None, crate::Role::Owner)
     }
 
     /// # Errors
-    /// As for triage. Only parking accepts a single-line reason.
+    /// As for triage. Only parking accepts a single-line reason. A window passes
+    /// the ticket it displayed so unseen edits cannot be approved.
     pub fn record_triage(
         root: &Path,
         id: &str,
         action: Triage,
         reason: &str,
+        reviewed: Option<&Ticket>,
         owner: crate::Role,
     ) -> Result<(Ticket, TriageReceipt), RepositoryError> {
         if reason.contains(['\n', '\r']) || (action != Triage::Park && !reason.is_empty()) {
@@ -135,6 +137,11 @@ impl Repository {
         }
         Self::with_store(root, |store| {
             let (mut ticket, receipt) = Self::write_locked(root, store, |repo| {
+                if reviewed.is_some() && repo.get(id) != reviewed {
+                    return Err(io::Error::other(
+                        "Ticket changed. Review it before trying again.",
+                    ));
+                }
                 repo.triage_edit(id, action, reason.trim())
             })?;
             let mut receipt = receipt.ok_or_else(|| invalid(root, "ticket was not changed"))?;

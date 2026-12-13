@@ -6,13 +6,16 @@ use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
 docket_fsm::machine! {
     states { Idle, Reason, Confirming, Writing, Done, Failed }
-    events { Ask, Close, Submit, Cancel, Saved, Restored, Error, Undo }
-    effects { Edit, Persist, Restore }
+    events { Ask, Close, Park, BringBack, MarkGo, Confirm, Cancel, Saved, Restored, Error, Undo }
+    effects { Edit, Postpone, Reopen, Approve, Finish, Restore }
     refusals { Busy, NoWrite, NoReceipt }
     transitions {
         Idle | Done | Failed + Ask => Reason / [Edit];
         Idle | Done | Failed + Close => Confirming;
-        Idle | Done | Failed | Reason | Confirming + Submit => Writing / [Persist];
+        Reason + Park => Writing / [Postpone];
+        Confirming + Confirm => Writing / [Finish];
+        Idle | Done | Failed + BringBack => Writing / [Reopen];
+        Idle | Done | Failed + MarkGo => Writing / [Approve];
         Reason | Confirming | Failed | Done + Cancel => Idle;
         Done | Failed + Undo => Writing / [Restore];
         Writing + Saved => Done;
@@ -22,12 +25,36 @@ docket_fsm::machine! {
     refuse {
         Reason | Confirming | Writing + Ask => Busy;
         Reason | Confirming | Writing + Close => Busy;
-        Writing + Submit => Busy;
+        Idle | Done | Failed | Confirming | Writing + Park => NoWrite;
+        Idle | Done | Failed | Reason | Writing + Confirm => NoWrite;
+        Reason | Confirming | Writing + BringBack => Busy;
+        Reason | Confirming | Writing + MarkGo => Busy;
         Idle | Writing + Cancel => Busy;
         Idle | Reason | Confirming | Writing + Undo => NoReceipt;
         Idle | Reason | Confirming | Done | Failed + Saved => NoWrite;
         Idle | Reason | Confirming | Done | Failed + Restored => NoWrite;
         Idle | Reason | Confirming | Done | Failed + Error => NoWrite;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn park_and_close_require_their_own_inline_confirmation() {
+        for row in TABLE {
+            for &from in row.from {
+                let effect = |e| step(from, row.event).is_ok_and(|s| s.effects.contains(&e));
+                assert_eq!(
+                    effect(Effect::Postpone),
+                    from == State::Reason && row.event == Event::Park
+                );
+                assert_eq!(
+                    effect(Effect::Finish),
+                    from == State::Confirming && row.event == Event::Confirm
+                );
+            }
+        }
     }
 }
 
@@ -80,14 +107,7 @@ impl Shell {
     fn parked_row(&self, place: Place) -> Option<&Decision> {
         self.backlog.rows.get(&(self.repo()?.root.clone(), place))
     }
-    fn park_event(
-        &mut self,
-        place: Place,
-        id: &str,
-        event: Event,
-        action: Triage,
-        cx: &mut Context<Self>,
-    ) {
+    fn park_event(&mut self, place: Place, id: &str, event: Event, cx: &mut Context<Self>) {
         let Some(repo) = self.repo() else { return };
         let root = repo.root.clone();
         let key = (root, place);
@@ -105,9 +125,6 @@ impl Shell {
             return;
         }
         let state = if row.id == id { row.state } else { State::Idle };
-        if action == Triage::CloseStale && event == Event::Submit && state != State::Confirming {
-            return;
-        }
         let Ok(next) = step(state, event) else { return };
         row.state = next.to;
         id.clone_into(&mut row.id);
@@ -122,10 +139,14 @@ impl Shell {
         if !next.effects.contains(&Effect::Restore) {
             row.receipt = None;
         }
-        if row.state != State::Writing {
-            return;
-        }
-        let edit = next.effects.contains(&Effect::Persist).then_some(action);
+        let edit = match next.effects.first() {
+            Some(Effect::Postpone) => Some(Triage::Park),
+            Some(Effect::Reopen) => Some(Triage::BringBack),
+            Some(Effect::Approve) => Some(Triage::MarkGo),
+            Some(Effect::Finish) => Some(Triage::CloseStale),
+            Some(Effect::Restore) => None,
+            Some(Effect::Edit) | None => return,
+        };
         let receipt = row.receipt.clone();
         let reason = if edit == Some(Triage::Park) {
             self.backlog
@@ -135,7 +156,8 @@ impl Shell {
         } else {
             String::new()
         };
-        Self::write_backlog(key, id.to_owned(), edit, receipt, reason, cx);
+        let reviewed = self.repo().and_then(|repo| repo.get(id)).cloned();
+        Self::write_backlog(key, id.to_owned(), edit, receipt, reason, reviewed, cx);
     }
     fn write_backlog(
         key: (PathBuf, Place),
@@ -143,6 +165,7 @@ impl Shell {
         edit: Option<Triage>,
         receipt: Option<TriageReceipt>,
         reason: String,
+        reviewed: Option<docket_core::Ticket>,
         cx: &Context<Self>,
     ) {
         let (root, place) = key.clone();
@@ -153,9 +176,17 @@ impl Shell {
                 .background_spawn(async move {
                     match edit {
                         Some(a) => {
-                            Repository::record_triage(&target, &ticket, a, &reason, Role::Owner)
-                                .map(|(_, saved)| Some(saved))
-                                .map_err(|e| crate::model::cause(&e))
+                            let seen = reviewed.as_ref().ok_or("Ticket no longer available.")?;
+                            Repository::record_triage(
+                                &target,
+                                &ticket,
+                                a,
+                                &reason,
+                                Some(seen),
+                                Role::Owner,
+                            )
+                            .map(|(_, saved)| Some(saved))
+                            .map_err(|e| crate::model::cause(&e))
                         }
                         None => receipt
                             .ok_or("No saved edit.")?
@@ -234,7 +265,7 @@ impl Shell {
         .on_click(cx.listener(move |s, _, w, cx| {
             cx.stop_propagation();
             s.backlog.rows.retain(|_, r| r.state != State::Reason);
-            s.park_event(place, &target, Event::Ask, Triage::Park, cx);
+            s.park_event(place, &target, Event::Ask, cx);
             if s.parked_row(place)
                 .is_some_and(|r| r.state == State::Reason)
             {
@@ -288,23 +319,15 @@ impl Shell {
                             )
                         }),
                 )
-                .child(Self::row_button(
-                    place,
-                    id,
-                    "Park",
-                    Event::Submit,
-                    Triage::Park,
-                    t,
-                    cx,
-                ))
+                .child(Self::row_button(place, id, "Park", Event::Park, t, cx))
                 .on_key_down(cx.listener(move |s, e: &KeyDownEvent, _, cx| {
                     let event = match e.keystroke.key.as_str() {
-                        "enter" => Event::Submit,
+                        "enter" => Event::Park,
                         "escape" => Event::Cancel,
                         _ => return,
                     };
                     cx.stop_propagation();
-                    s.park_event(place, &target, event, Triage::Park, cx);
+                    s.park_event(place, &target, event, cx);
                 })),
         )
     }
@@ -313,7 +336,6 @@ impl Shell {
         id: &str,
         label: &'static str,
         event: Event,
-        action: Triage,
         t: Theme,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -327,7 +349,7 @@ impl Shell {
         .map(crate::hit!(format!("backlog {label} {id}")))
         .on_click(cx.listener(move |s, _, _, cx| {
             cx.stop_propagation();
-            s.park_event(place, &target, event, action, cx);
+            s.park_event(place, &target, event, cx);
         }))
     }
     pub(crate) fn park_message(&self, place: Place, t: Theme, cx: &Context<Self>) -> Option<Div> {
@@ -344,26 +366,10 @@ impl Shell {
                 };
                 line = line.child(div().min_w_0().child(message));
                 if row.receipt.is_some() {
-                    line = line.child(Self::row_button(
-                        place,
-                        id,
-                        "Undo",
-                        Event::Undo,
-                        Triage::Park,
-                        t,
-                        cx,
-                    ));
+                    line = line.child(Self::row_button(place, id, "Undo", Event::Undo, t, cx));
                 }
                 if row.state == State::Failed {
-                    line = line.child(Self::row_button(
-                        place,
-                        id,
-                        "Dismiss",
-                        Event::Cancel,
-                        Triage::Park,
-                        t,
-                        cx,
-                    ));
+                    line = line.child(Self::row_button(place, id, "Dismiss", Event::Cancel, t, cx));
                 }
                 Some(line)
             }
@@ -399,22 +405,20 @@ impl Shell {
                     let id = &row.ticket.id;
                     let target = id.clone();
                     let meta = format!("{id} · Parked {}", row.parked.unwrap_or("date unknown"));
-                    let button = |label, event, action| {
-                        Self::row_button(Backlog, id, label, event, action, t, cx)
-                    };
+                    let button = |label, event| Self::row_button(Backlog, id, label, event, t, cx);
                     let actions = div().flex().flex_wrap().gap_2().items_center();
                     let actions = if self
                         .parked_row(Backlog)
                         .is_some_and(|r| r.id == *id && r.state == State::Confirming)
                     {
                         actions
-                            .child(button("Cancel", Event::Cancel, Triage::CloseStale))
-                            .child(button("Confirm close", Event::Submit, Triage::CloseStale))
+                            .child(button("Cancel", Event::Cancel))
+                            .child(button("Confirm close", Event::Confirm))
                     } else {
                         actions
-                            .child(button("Bring back", Event::Submit, Triage::BringBack))
-                            .child(button("Mark go", Event::Submit, Triage::MarkGo))
-                            .child(button("Close as stale", Event::Close, Triage::CloseStale))
+                            .child(button("Bring back", Event::BringBack))
+                            .child(button("Mark go", Event::MarkGo))
+                            .child(button("Close as stale", Event::Close))
                     };
                     div()
                         .flex()

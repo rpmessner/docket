@@ -82,7 +82,7 @@ pub(super) fn triage(root: &std::path::Path, args: &Args<'_>) -> Result<(), CliE
     .ok_or_else(|| usage("expected still-wanted, park, bring-back or close-stale"))?;
     let reason = args.options.get("--reason").copied().unwrap_or_default();
     let (ticket, _) =
-        Repository::record_triage(root, id, action, reason, docket_core::Role::Owner)?;
+        Repository::record_triage(root, id, action, reason, None, docket_core::Role::Owner)?;
     output::json(&ticket).map_err(CliError::Stdout)
 }
 

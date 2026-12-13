@@ -723,6 +723,34 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
 }
 
 #[test]
+fn backlog_approval_refuses_an_unseen_edit() {
+    if !isolated("backlog_approval_refuses_an_unseen_edit") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::triage(
+        &root,
+        "test-1.1",
+        docket_core::Triage::Park,
+        docket_core::Role::Owner,
+    )
+    .unwrap();
+    reload(&mut s, None);
+    s.hit("Backlog tab");
+    fs::OpenOptions::new()
+        .append(true)
+        .open(root.join("tickets/test-1.1.md"))
+        .unwrap()
+        .write_all(b"Changed scope.\n")
+        .unwrap();
+    s.hit("backlog Mark go test-1.1");
+    let repo = docket_core::Repository::load(&root).unwrap();
+    assert_eq!(repo.backlog().len(), 1);
+    assert!(repo.get("test-1.1").unwrap().go.is_none());
+}
+
+#[test]
 fn backlog_round_trip() {
     use gpui::EntityInputHandler;
     if !isolated("backlog_round_trip") {
