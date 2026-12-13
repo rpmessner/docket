@@ -1,3 +1,4 @@
+use crate::watch::Watch;
 use serde::Deserialize;
 use std::{
     path::{Path, PathBuf},
@@ -17,10 +18,28 @@ pub(super) fn loading(elapsed: Duration) -> Option<&'static str> {
 pub(super) struct Model {
     pub repos: Vec<docket_core::Repository>,
     pub notices: Vec<String>,
+    pub watch: Option<Watch>,
+    pub theme: crate::theme::Theme,
 }
 impl Model {
     pub(super) fn read(config: &Path) -> Self {
         let mut model = Self::default();
+        match Watch::new() {
+            Ok(watch) => model.watch = Some(watch),
+            Err(e) => model.notices.push(format!("Could not watch files: {e}.")),
+        }
+        if let Some(parent) = config.parent() {
+            model.observe(parent);
+        }
+        if let Some(path) = crate::theme::path()
+            && let Some(parent) = path.parent()
+            && parent.is_dir()
+        {
+            model.observe(parent);
+            if let Ok(text) = std::fs::read_to_string(path) {
+                model.theme = crate::theme::Theme::parse(&text);
+            }
+        }
         let config_data = std::fs::read_to_string(config)
             .or_else(|e| {
                 if e.kind() == std::io::ErrorKind::NotFound {
@@ -41,6 +60,7 @@ impl Model {
                         (Ok(relative), Some(home)) => home.join(relative),
                         _ => path,
                     };
+                    model.observe(&root.join("tickets"));
                     match docket_core::Repository::load(&root) {
                         Ok(repo) => model.repos.push(repo),
                         Err(e) => model
@@ -54,6 +74,14 @@ impl Model {
                 .push(format!("Could not read {}: {e}.", config.display())),
         }
         model
+    }
+    fn observe(&mut self, path: &Path) {
+        if let Some(w) = &self.watch
+            && let Err(e) = w.directory(path)
+        {
+            self.notices
+                .push(format!("Could not watch {}: {e}.", path.display()));
+        }
     }
 }
 

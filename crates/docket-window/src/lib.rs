@@ -1,12 +1,15 @@
 //! Native Dashboard and shell.
 mod model;
 mod navigation;
+mod theme;
 mod view;
+mod watch;
 
 use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 use model::Model;
 use navigation::{Effect, Event, State};
 use std::{
+    collections::BTreeSet,
     env, io,
     path::PathBuf,
     sync::mpsc,
@@ -19,19 +22,49 @@ struct Shell {
     repo: usize,
     selected: Option<String>,
     screen: State,
+    live: Option<BTreeSet<String>>,
+    poll: Option<gpui::Task<()>>,
 }
 impl Shell {
-    fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+    fn new(path: PathBuf, window: &mut gpui::Window, cx: &mut Context<Self>) -> Self {
         let started = Instant::now();
-        let read = cx.background_spawn(async move { Model::read(&path) });
         cx.spawn(async move |this, cx| {
-            let model = read.await;
-            this.update(cx, |shell, cx| {
-                shell.model = Some(model);
-                cx.notify();
-            })
+            loop {
+                let config = path.clone();
+                let mut model = cx
+                    .background_spawn(async move { Model::read(&config) })
+                    .await;
+                let watch = model.watch.take();
+                if this
+                    .update(cx, |shell, cx| shell.install(model, cx))
+                    .is_err()
+                {
+                    break;
+                }
+                let Some(watch) = watch else {
+                    break;
+                };
+                if let Err(error) = watch.changed().await {
+                    drop(this.update(cx, |shell, cx| {
+                        if let Some(model) = &mut shell.model {
+                            model
+                                .notices
+                                .push(format!("File watching stopped: {error}."));
+                            cx.notify();
+                        }
+                    }));
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(40))
+                    .await;
+            }
         })
-        .detach_and_log_err(cx);
+        .detach();
+        cx.observe_window_visibility(window, |shell, visibility, _, cx| {
+            shell.poll = visibility.is_visible().then(|| Self::poll(cx));
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(201))
@@ -49,7 +82,47 @@ impl Shell {
             repo: 0,
             selected: None,
             screen: State::Dashboard,
+            live: None,
+            poll: window.is_visible().then(|| Self::poll(cx)),
         }
+    }
+    fn install(&mut self, model: Model, cx: &mut Context<Self>) {
+        let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
+        if let Some(index) = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root))
+        {
+            self.repo = index;
+        } else {
+            self.repo = 0;
+            self.navigate(Event::Switch, cx);
+        }
+        self.model = Some(model);
+        cx.notify();
+    }
+    fn poll(cx: &Context<Self>) -> gpui::Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let snapshot = cx
+                    .background_spawn(async { docket_core::graph::live_tickets() })
+                    .await;
+                if this
+                    .update(cx, |shell, cx| {
+                        match snapshot {
+                            Ok(ids) if shell.live.as_ref() != Some(&ids) => shell.live = Some(ids),
+                            // Unavailable Herdr means use the on-disk ticket status.
+                            Err(_) if shell.live.is_some() => shell.live = None,
+                            Ok(_) | Err(_) => return,
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_secs(15))
+                    .await;
+            }
+        })
     }
     fn navigate(&mut self, event: Event, cx: &mut Context<Self>) {
         if let Ok(next) = navigation::step(self.screen, event) {
@@ -84,7 +157,7 @@ pub fn run() -> io::Result<()> {
         };
         let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title("docket");
-            cx.new(|cx| Shell::new(path, cx))
+            cx.new(|cx| Shell::new(path, window, cx))
         });
         cx.spawn(async move |cx| {
             if let Err(e) = opening.await {
