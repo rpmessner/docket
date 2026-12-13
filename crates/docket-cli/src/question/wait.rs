@@ -1,4 +1,4 @@
-use super::{Action, CliError, ExitCode, Questions, Write, io, output, usage};
+use super::{CliError, ExitCode, Questions, Write, io, output, response, usage};
 use docket_core::question::State;
 use std::{
     thread,
@@ -34,16 +34,7 @@ pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<Exit
                 let mut out = io::stdout().lock();
                 writeln!(out, "{}", q.header.status.as_str())?;
                 if let Some(answer) = q.header.answer {
-                    match answer {
-                        Action::Write(text) => writeln!(out, "{text}")?,
-                        Action::Pick(items) => writeln!(out, "{}", items.join(", "))?,
-                        Action::Accept => writeln!(out, "accepted")?,
-                        Action::SetAside
-                        | Action::AddEvidence(_)
-                        | Action::RequestEvidence
-                        | Action::Reopen
-                        | Action::Withdraw => return Err(usage("invalid recorded answer").into()),
-                    }
+                    writeln!(out, "{}", response(&answer))?;
                 }
             }
             return Ok(ExitCode::SUCCESS);

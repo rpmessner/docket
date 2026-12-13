@@ -68,6 +68,18 @@ fn summary(out: &mut impl Write, q: &Question) -> io::Result<()> {
         h.ticket
     )
 }
+fn response(action: &Action) -> String {
+    match action {
+        Action::Accept => "accepted".into(),
+        Action::Write(text) => text.clone(),
+        Action::Pick(items) => items.join(", "),
+        Action::SetAside => "set aside".into(),
+        Action::RequestEvidence => "requested evidence".into(),
+        Action::AddEvidence(items) => format!("added evidence: {}", items.join(", ")),
+        Action::Reopen => "reopened".into(),
+        Action::Withdraw => "withdrawn".into(),
+    }
+}
 fn display(q: &Question, json: bool) -> io::Result<()> {
     if json {
         return output::json(q);
@@ -94,7 +106,17 @@ fn display(q: &Question, json: bool) -> io::Result<()> {
         writeln!(out, "Evidence: {item}")?;
     }
     for entry in &q.history {
-        writeln!(out, "{}  {:?}", entry.at, entry.action)?;
+        let label = match entry.action {
+            Action::Write(_) => "wrote: ",
+            Action::Pick(_) => "picked: ",
+            Action::Accept
+            | Action::SetAside
+            | Action::RequestEvidence
+            | Action::AddEvidence(_)
+            | Action::Reopen
+            | Action::Withdraw => "",
+        };
+        writeln!(out, "{}  {label}{}", entry.at, response(&entry.action))?;
     }
     Ok(())
 }

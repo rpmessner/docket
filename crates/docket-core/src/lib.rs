@@ -4,6 +4,7 @@ mod codec;
 mod config;
 pub mod doc;
 pub mod graph;
+pub mod herdr;
 mod layout;
 pub mod question;
 mod repository;

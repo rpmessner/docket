@@ -173,6 +173,116 @@ esac
         }
     }
     #[test]
+    fn validates_picks_and_preserves_markdown() {
+        let repo = Repo::new();
+        for kind in ["choice", "multi"] {
+            let ask = "---\nchoose\n---\n\n## History\n";
+            let q = repo.ok(&[
+                "new",
+                "--ticket",
+                "test-1",
+                "--title",
+                "Pick",
+                "--ask",
+                ask,
+                "--kind",
+                kind,
+                "--option",
+                "A",
+                "--option",
+                "B",
+                "--evidence",
+                "test-1",
+                "--recommendation",
+                "B",
+            ]);
+            assert_eq!(q.ask, ask);
+            let id = q.header.id;
+            repo.refused(&["answer", &id, "--ryan", "--accept"]);
+            repo.refused(&["answer", &id, "--ryan", "--pick", "C"]);
+            let mut args = vec!["answer", &id, "--ryan", "--pick", "A", "B"];
+            if kind == "choice" {
+                repo.refused(&args);
+                args.pop();
+            }
+            let answered = repo.ok(&args);
+            assert_eq!(
+                answered.header.answer,
+                Some(Action::Pick(if kind == "choice" {
+                    vec!["A".into()]
+                } else {
+                    vec!["A".into(), "B".into()]
+                }))
+            );
+        }
+    }
+    #[test]
+    fn competing_answers_publish_once() {
+        let repo = Repo::new();
+        let id = repo.ask();
+        let writers = ["first", "second"].map(|value| {
+            repo.cmd(&["answer", &id, "--ryan", value])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("answer")
+        });
+        let results = writers.map(|child| child.wait_with_output().expect("result"));
+        assert_eq!(results.iter().filter(|o| o.status.success()).count(), 1);
+        let q = repo.ok(&["show", &id]);
+        assert_eq!(q.history.len(), 1);
+        assert_eq!(
+            q,
+            success(results.iter().find(|o| o.status.success()).expect("winner"))
+        );
+    }
+    #[test]
+    fn inconsistent_approval_fails_closed() {
+        let repo = Repo::new();
+        let id = repo.ask();
+        repo.ok(&["answer", &id, "--ryan", "--accept"]);
+        let path = repo.cwd.join(format!("questions/{id}.md"));
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("record");
+        writeln!(
+            file,
+            "- {{\"at\":\"2026-12-12T12:00:00Z\",\"action\":\"reopen\"}}"
+        )
+        .expect("partial edit");
+        repo.refused(&["show", &id]);
+        repo.refused(&["wait", &id, "--timeout", "0"]);
+        repo.refused(&["reopen", &id, "--ryan"]);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn unavailable_herdr_does_not_hold_creation() {
+        use std::os::unix::fs::PermissionsExt;
+        let repo = Repo::new();
+        let hc = repo.cwd.join("hc");
+        seed(&hc, "#!/bin/sh\nexec sleep 3\n");
+        fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).expect("mode");
+        let path = std::env::join_paths(std::iter::once(repo.cwd.clone()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").expect("path")),
+        ))
+        .expect("paths");
+        let start = std::time::Instant::now();
+        let out = repo
+            .cmd(&[
+                "new", "--ticket", "test-1", "--kind", "text", "--title", "Test", "--ask", "what?",
+            ])
+            .env("PATH", path)
+            .env("HC_TERMINAL_ID", "t99")
+            .output()
+            .expect("new");
+        assert_eq!(
+            success(&out).header.asked_by.expect("fallback").address,
+            "t99"
+        );
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+    #[test]
     fn only_ryan_answers() {
         let repo = Repo::new();
         let id = repo.ask();

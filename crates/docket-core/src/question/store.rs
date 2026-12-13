@@ -166,13 +166,19 @@ impl Questions {
         if Question::decode(&text).map_err(|e| io(&path, e))? != *q {
             return Err(invalid(&path, "question failed round trip"));
         }
-        Repository::publish(&path, &text, original.is_some(), || {
-            if let Some(old) = original
-                && self.read(&q.header.id)?.1 != old
-            {
-                return Err(invalid(&path, "question changed since read"));
-            }
-            Ok(())
-        })
+        Repository::publish(
+            &path,
+            &text,
+            original.is_some(),
+            "read-only question",
+            || {
+                if let Some(old) = original
+                    && self.read(&q.header.id)?.1 != old
+                {
+                    return Err(invalid(&path, "question changed since read"));
+                }
+                Ok(())
+            },
+        )
     }
 }

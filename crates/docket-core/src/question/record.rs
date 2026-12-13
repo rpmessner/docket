@@ -123,8 +123,12 @@ fn evidence(s: &str) -> bool {
                 .all(|part| matches!(part, std::path::Component::Normal(_))))
 }
 fn transition(state: State, event: Event) -> io::Result<Step> {
-    step(state, event)
-        .map_err(|reason| Error::other(format!("{event:?} refused in {state:?}: {reason:?}")))
+    step(state, event).map_err(|reason| match reason {
+        super::Refused::RyanOnly => Error::other("only Ryan may answer or reopen a question"),
+        super::Refused::InvalidTransition => {
+            Error::other(format!("{event:?} refused: question is {}", state.as_str()))
+        }
+    })
 }
 impl Question {
     pub(super) fn create(id: String, d: Draft) -> io::Result<Self> {

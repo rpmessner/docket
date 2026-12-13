@@ -115,7 +115,7 @@ impl Repository {
         }
         repo.tickets.insert(ticket.id.clone(), ticket.clone());
         repo.validate()?;
-        Self::publish(&path, &text, original.is_some(), || {
+        Self::publish(&path, &text, original.is_some(), "read-only ticket", || {
             let mut current = BTreeMap::new();
             Self::load_snapshot(root, Some(&mut current))?;
             if current != sources {
@@ -130,6 +130,7 @@ impl Repository {
         path: &Path,
         text: &str,
         replace: bool,
+        read_only_error: &str,
         recheck: impl FnOnce() -> Result<(), RepositoryError>,
     ) -> Result<(), RepositoryError> {
         let dir = path
@@ -141,7 +142,7 @@ impl Repository {
                 .map_err(|error| io(path, error))?
                 .permissions();
             if permissions.readonly() {
-                return Err(invalid(path, "read-only record"));
+                return Err(invalid(path, read_only_error));
             }
             temp.as_file()
                 .set_permissions(permissions)

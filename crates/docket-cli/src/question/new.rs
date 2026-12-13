@@ -14,7 +14,7 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
     let mut options = Vec::new();
     let mut evidence = Vec::new();
     while let [key, value, rest @ ..] = args {
-        if value.trim().is_empty() || value.starts_with("--") {
+        if value.trim().is_empty() {
             return Err(usage("expected a nonempty question value").into());
         }
         match key.as_str() {

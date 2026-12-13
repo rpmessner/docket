@@ -1,6 +1,10 @@
+use docket_core::herdr::query;
 use docket_core::question::Asker;
 use serde::Deserialize;
-use std::{env, process::Command};
+use std::{
+    env,
+    time::{Duration, Instant},
+};
 
 #[derive(Deserialize)]
 struct Terminal {
@@ -17,11 +21,8 @@ fn get(address: &str) -> Option<Terminal> {
     if address.is_empty() || address.starts_with('-') {
         return None;
     }
-    let Ok(reply) = Command::new("hc").args(["get", address, "--json"]).output() else {
-        return None;
-    };
-    if reply.status.success()
-        && let Ok(terminal) = serde_json::from_slice::<Terminal>(&reply.stdout)
+    let deadline = Instant::now().checked_add(Duration::from_millis(500))?;
+    if let Ok(terminal) = query::<Terminal>(&["get", address, "--json"], deadline)
         && terminal.address == address
     {
         return Some(terminal);
@@ -45,10 +46,21 @@ pub(super) fn send(asker: &Asker, message: &str) -> bool {
     let Some(status) = terminal.status else {
         return false;
     };
+    let Some(deadline) = Instant::now().checked_add(Duration::from_secs(5)) else {
+        return false;
+    };
     terminal.name == asker.name
         && matches!(status.state.as_str(), "idle" | "working")
-        && Command::new("hc")
-            .args(["send", "--if", &status.state, &asker.address, message])
-            .output()
-            .is_ok_and(|reply| reply.status.success())
+        && query::<serde::de::IgnoredAny>(
+            &[
+                "send",
+                "--json",
+                "--if",
+                &status.state,
+                &asker.address,
+                message,
+            ],
+            deadline,
+        )
+        .is_ok()
 }
