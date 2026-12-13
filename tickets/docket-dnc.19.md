@@ -2,7 +2,7 @@
 id: docket-dnc.19
 title: "Keep builds fast as the dependency tree grows"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "merged in PR #27: CLI-only builds skip GPUI (cold 3.4 s vs 26.4 s; CLI edit 0.17 s); dev profile line approved by Ryan; sccache on per machine via dotfiles (second cold build 20.4 s vs 30.2 s); mold dropped, rust-lld is the default linker"
 ---
 
 ## What to build
