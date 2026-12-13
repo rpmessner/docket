@@ -4,7 +4,9 @@ use super::{Repository, RepositoryError, invalid, io};
 use crate::{Ticket, parse, print};
 
 mod batch;
+mod triage;
 pub use batch::GoReceipt;
+pub use triage::{Triage, TriageReceipt};
 
 const CODES: u32 = 46_656;
 
@@ -92,7 +94,9 @@ impl Repository {
         root: &Path,
         edit: impl FnOnce(&Self) -> std::io::Result<Ticket>,
     ) -> Result<Ticket, RepositoryError> {
-        Self::with_store(root, |dir| Self::write_locked(root, dir, edit))
+        Self::with_store(root, |dir| {
+            Self::write_locked(root, dir, edit).map(|(ticket, _)| ticket)
+        })
     }
 
     pub(crate) fn with_write_lock<T>(
@@ -110,12 +114,12 @@ impl Repository {
         root: &Path,
         store: &Path,
         edit: impl FnOnce(&Self) -> std::io::Result<Ticket>,
-    ) -> Result<Ticket, RepositoryError> {
+    ) -> Result<(Ticket, Option<TriageReceipt>), RepositoryError> {
         let mut sources = BTreeMap::new();
         let mut repo = Self::load_snapshot(root, Some(&mut sources), Some(store))?;
         let ticket = edit(&repo).map_err(|error| io(root, error))?;
         if repo.get(&ticket.id) == Some(&ticket) {
-            return Ok(ticket);
+            return Ok((ticket, None));
         }
         let mark = store.join("go").join(&ticket.id);
         if repo.legacy.contains_key(&ticket.id)
@@ -144,7 +148,7 @@ impl Repository {
         let path = dir.join(format!("{}.md", ticket.id));
         let original = sources.get(&path);
         if original == Some(&text) {
-            return Ok(ticket);
+            return Ok((ticket, None));
         }
         repo.tickets.insert(ticket.id.clone(), ticket.clone());
         repo.validate()?;
@@ -159,7 +163,10 @@ impl Repository {
         if closing {
             super::store::remove(&mark)?;
         }
-        Ok(ticket)
+        let receipt = sources
+            .remove(&path)
+            .map(|before| TriageReceipt::new(path, before, text));
+        Ok((ticket, receipt))
     }
 
     fn stage(

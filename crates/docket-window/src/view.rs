@@ -240,6 +240,7 @@ impl Render for Shell {
         self.prepare_editors(t, cx);
         self.prepare_search(t, window, cx);
         self.prepare_divider(window, cx);
+        self.prepare_timeline(window, cx);
         self.refresh_pulls(cx);
         let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
         let mut body = self.panes(t, window, cx);

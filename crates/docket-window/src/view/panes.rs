@@ -50,18 +50,8 @@ impl Shell {
         let b = t.counted_inline(b, self.waiting_count(self.repo), false);
         t.counted_inline(b, self.pull_count(self.repo).unwrap_or_default(), true)
     }
-    fn tabs(&self, t: Theme, title: &'static str) -> Div {
-        group(t).when(!self.desk.layout.narrow(), |bar| {
-            bar.child(
-                div()
-                    .text_color(rgb(t.muted))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child(title),
-            )
-        })
-    }
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let mut tabs = self.tabs(t, "Tickets");
+        let mut tabs = group(t);
         for (label, event, active) in [
             (
                 "Board",
@@ -103,14 +93,7 @@ impl Shell {
         tabs
     }
     fn decision_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
-        // Drop the redundant section title before either tab or its count wraps.
-        let compact = self.desk.layout.split()
-            && u32::from(self.size.width).saturating_sub(self.ticket_width()) < 340;
-        let mut tabs = if compact {
-            group(t)
-        } else {
-            self.tabs(t, "Decisions")
-        };
+        let mut tabs = group(t);
         for (label, event, active, count) in [
             (
                 "Questions",

@@ -1,6 +1,6 @@
 mod store;
 mod write;
-pub use write::GoReceipt;
+pub use write::{GoReceipt, Triage, TriageReceipt};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
