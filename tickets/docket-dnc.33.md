@@ -26,3 +26,6 @@ close_reason: null
 ## Acceptance
 - [ ] Approving a pull request that brings its own new top-level ticket leaves no duplicate ticket behind
 - [ ] The merge-approval hook still finds the approval by pull request URL
+
+## Notes
+- 2026-12-13 user: Decision (question docket-q-ecde89b7f9e9e33d, 2026-12-13): a merge approval concerns the pull request itself; no ticket needed for that kind of question.
