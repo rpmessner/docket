@@ -1,0 +1,265 @@
+# docket
+
+Map: `tickets/dot-vi4.md` in the dotfiles repo. Research and decisions it cites:
+`builds/dot-vi4.1/report.md` (ticket format contract and quirks), `builds/dot-vi4.4/report.md` (Open
+Factory Spec), `builds/dot-vi4.11/report.md` (Rust guardrails, full lint config), all in dotfiles.
+Prototypes: the interim Herdr view in `mod/` and the native window probe on branch `probe/gpui-window`.
+
+## Goal
+
+One Rust binary, `docket`, that reads and writes the existing `tickets/` Markdown files, owns the document
+layout, keeps questions as first-class records with history, and opens a native window showing what is
+building, the dependency graph, the open questions with their evidence, and any ticket or document in full.
+
+## Why
+
+Ryan plans work as tickets with dependencies and runs builds as agent sessions in Herdr. Today the ticket
+files are read by foreman's CLI, a parked Elixir app that takes about 276 ms per command and has no view he
+can open. He wants to see what is building and what is blocked at a glance, walk the dependency graph,
+answer agents' questions with the evidence in front of him, and later trace back through those questions
+and decisions in a retro. Beads was dropped because its database bogged the machine down, so this must be
+light. Success: he keeps one window open beside Herdr, answers a question by clicking a card, and the
+waiting agent carries on.
+
+## Non-goals
+
+- A database, an always-on daemon, or a web interface. The window is the only long-running process, and
+  only while it is open.
+- Migrating ticket files. The current format is the contract.
+- A factory runtime or an Open Factory Spec interpreter.
+- Launching, steering or closing build sessions. Herdr and the `dispatch` skill do that.
+- Editing tickets in the window (create, close, re-parent, change dependencies). Version 1 writes only
+  answers to questions.
+- Viewing state charts in the window, one coordinator per initiative, sync with Linear, GitHub Issues or
+  beads, accounts, multi-user use.
+- Cutting over repos other than dotfiles, skills and docket. The rest stay on foreman's ticket verbs until
+  Ryan onboards them.
+- macOS and Windows builds of the window. The CLI must build anywhere Rust does; the window targets Linux
+  on Wayland.
+
+Anti-goals: a tool that is slow enough to notice, that needs something running before a ticket can be
+read, or whose view disagrees with its command line.
+
+## Decisions
+
+### Shape
+
+1. (user) Rust, one repo, one binary. `docket <verb>` is the command line; `docket ui` opens the window.
+   Both use the same core library, so they cannot disagree.
+2. (user) No database and no service. Every command reads the files, acts and exits. The window watches
+   the files while it is open.
+3. (agent call) Three layers with one-way dependencies: a core library (ticket and question files, graph,
+   layout, document rules; no terminal or window code), the command line, and the window. Graph layering,
+   row ordering and edge routing live in the core so the window and `docket graph --json` share them.
+4. (user, placement by agent call) Rust guardrails as approved on the map: the strict lint table, `clippy.toml`, cargo-deny, the
+   lint-floor check and the gate commands from the guardrails report; the adapted Rust skill set; a global
+   commit-hook rule that refuses an agent commit touching the lint configuration. The lints live in one
+   workspace-level table that every crate inherits, apart from dependency lists, and the hook guards that
+   table and the lint tool files, not whole manifests, so adding a dependency is not blocked. The first
+   commit that creates the lint configuration is the one exception, and Ryan approves it. If the window
+   crate needs a lint relaxed for pixel arithmetic, that is a named, commented exception in that first
+   commit, not a later edit.
+5. (agent call) State is modelled as a small transition table with a pure step function returning effects
+   as data, per the house rule: ticket status, question status, and the window's screen and drawer state.
+
+### Tickets
+
+6. (user) The ticket file format is unchanged: the same required keys, the same canonical written form,
+   the same id scheme. `docket` output for an existing ticket matches foreman's except for the fixes below.
+7. (user) Quirks fixed: ids sort naturally (`.2` before `.10`); dates are local; `ready` leaves out a
+   ticket whose parent is closed; a failed write exits non-zero; the unused hold status is dropped.
+8. (user) One new optional key, `stage`, set with `docket stage <id> <name>` and cleared with
+   `docket stage <id> --clear`. It is free text owned by whatever factory or coordinator uses it; docket
+   stores and shows it and gives it no meaning. Build state is never written into a ticket file.
+9. (agent call) Foreman's checker rejects a file with a `stage` key (probed). So a repo uses `stage` only
+   after it has cut over to `docket check`; `docket check` warns if a `stage` key appears in a repo whose
+   hooks still call foreman. The same holds for `questions/`: foreman's layout check refuses the folder,
+   so questions exist only in cut-over repos.
+10. (user) Commands keep foreman's verb names: `new`, `show`, `ls`, `ready`, `update`, `note`, `close`,
+    `reopen`, `dep`, `tree`, `check`, `doc path`. Added: `graph`, `stage`, `question`, `ui`. Output is
+    JSON when piped and readable text on a terminal; `--json` forces JSON.
+11. (user) `docket graph --json [<epic>]` gives, per epic: nodes with state, layer, row, unlock count and
+    documents; edges with their waypoints. Node states are `closed`, `building`, `ready`, `blocked`.
+12. (agent call) `building` means a live Herdr terminal carries the label `ticket=<id>`, which the
+    rewritten `dispatch` skill sets on every build (`hc ls` reports labels); if `hc` is not
+    installed or not running, it falls back to ticket status `in_progress`. docket never fails because
+    Herdr is absent.
+13. (agent call) Repos are found in two ways: the current directory's repo for every command, and a
+    user config file listing repo paths for the window and for `--all`. No registry service. Each
+    cut-over repo carries a small tracked `docket.toml` with its id prefix and its document allowances
+    (the values foreman's config holds today). For a repo not yet cut over, docket infers the prefix from
+    the existing tickets and reads foreman's config read-only, so the two cannot drift.
+
+### Documents
+
+14. (user) docket owns the document layout foreman enforces today: `builds/<ticket>/` (brief, message,
+    report, review, loop, plan, pr, evidence), `notes/<date>-<kind>-<slug>.md`, `docs/specs/`, `docs/adr/`,
+    plus the new `questions/`. `docket doc path` hands out paths; `docket check` refuses a newly added
+    Markdown or HTML document anywhere else, with the same exemptions foreman has.
+15. (user) A ticket's documents are whatever sits in its build folder; the window lists them on the ticket.
+
+### Questions
+
+16. (user) A question is a first-class record, one Markdown file per question in `questions/`, kept
+    forever. Answered questions are history, not deleted. (agent call) Question files live in the main
+    checkout of the repo that holds the ticket, never in a build's worktree: every `question` command
+    resolves that path the way `doc path` does. They are tracked in git and committed by the coordinator
+    with its ticket commits, like other text documents; the window only writes the file.
+17. (agent call) A question file holds: id, the ticket it is about, title, kind, options, the asker's
+    recommendation, who asked (the Herdr terminal's name and address as `hc` reports them), status, created and
+    answered times, the answer, and in its body the ask in full, an evidence list, and an appended history
+    of every answer and reopening. Evidence entries are a document path in the repo, a ticket id, or a URL.
+    Ids use the repo's prefix with a `q` marker so they never collide with ticket ids.
+18. (user) Card kinds, each a shape in the window: `confirm` (accept the recommendation), `choice` (pick
+    one), `multi` (pick any), `text` (write an answer). Every kind also allows a written answer, "ask for
+    more evidence" and "not now". A merge request is a `confirm` question whose evidence is the pull
+    request.
+19. (agent call) Commands: `docket question new` (requires ticket, kind, title and ask; evidence and
+    recommendation strongly expected and warned about when missing), `ls`, `show`, `answer`, `withdraw`,
+    `evidence` (the asker adds evidence, returning a `needs evidence` question to `open`), `reopen`
+    (Ryan's "change answer"), and `wait <id> [--timeout]`. `wait` returns when the question is
+    `answered`, `needs evidence` or `withdrawn`, printing the status and any answer; it keeps waiting
+    through `open` and `set aside`. It watches the file and needs no service.
+20. (user) Answering in the window writes the answer to the file first, then sends it to the asking
+    session's terminal through Herdr. The file is the record; the message only wakes the asker. If the
+    send fails, the answer is still recorded, the card says it was not delivered, and `wait` still returns.
+21. (agent call) A recorded approval of a merge question is what allows a merge. The global hook blocks
+    `gh pr merge` unless `docket question show` reports an accepted `confirm` question naming that pull
+    request. This lands with the cutover, not before.
+
+Question states:
+
+| State | Meaning |
+| --- | --- |
+| open | Waiting on Ryan |
+| set aside | Ryan chose "not now"; still counted as waiting |
+| needs evidence | Ryan asked for more evidence; waiting on the asker |
+| answered | An answer is recorded |
+| withdrawn | The asker no longer needs it |
+
+| Event | From | To |
+| --- | --- | --- |
+| asker creates it | (none) | open |
+| Ryan answers (accept, pick or write) | open, set aside | answered |
+| Ryan picks "not now" | open | set aside |
+| Ryan asks for more evidence | open, set aside | needs evidence |
+| asker adds evidence | needs evidence | open |
+| Ryan changes his answer | answered | open |
+| asker withdraws it | open, set aside, needs evidence | withdrawn |
+
+Rules, in Ryan's terms:
+
+- A question is never deleted, and every answer it ever had stays in its history.
+- Only Ryan answers. An agent can create, add evidence to, or withdraw a question, never answer one.
+- An answer is on disk before anything is sent.
+- A merge happens only on an answered `confirm` question that accepted it.
+- Changing an answer reopens the question and tells the asker; it does not silently replace the old one.
+- A withdrawn question cannot be answered.
+
+### Window
+
+22. (user) A native window on GPUI, opened by `docket ui`. Layout and behaviour follow the accepted
+    prototype: a repo switcher; a bottom bar switching Dashboard, Graph and Questions; a drawer on the
+    right for one ticket or one document.
+23. (user) Graph: layered left to right; right-angle edges with rounded corners; all edges into one ticket
+    share a track and no two bundles share one; long edges pass through reserved empty slots, never across
+    a card; solid lines with an arrowhead at the receiving ticket; grey when the blocker is closed, the
+    blocked colour when it is open. Clicking a ticket highlights its edges and fades the rest. Drag pans;
+    scroll zooms between 25% and 300%, keeping the point under the cursor fixed.
+24. (agent call) Layout method: longest-path layering, a virtual waypoint in every layer a long edge
+    crosses (one chain per source), repeated barycenter sweeps keeping the pass with the fewest crossings,
+    then per-gutter track ordering. Written in the core; no layout library.
+25. (user) Drawer: ticket metadata, what it waits on, what it unblocks, its documents, and the full
+    ticket text rendered as Markdown; a document opens in the same drawer with a way back. A ticket with
+    an open question shows a link to it, and its graph node carries a badge.
+26. (agent call) The window follows the Omarchy theme where it can read it, else a built-in dark theme.
+27. (agent call) Live updates: file changes under the watched repos redraw within one second. Herdr
+    terminal state is read on a slow poll only while the window is visible.
+
+Screen states and their words:
+
+| Screen | State | Shows |
+| --- | --- | --- |
+| Any | Loading | "Reading tickets…" (only if reading takes over 200 ms) |
+| Any | No repos configured | "No repos yet. Add one to the config file at <path>." |
+| Any | A repo fails to read | The other repos, plus "Could not read <repo>: <reason>." |
+| Dashboard | Nothing building | "Nothing is building." |
+| Dashboard | Nothing ready | "Nothing is ready." |
+| Dashboard | Nothing blocked | "Nothing is blocked." |
+| Graph | Repo has no epics | "This repo has no epics. Tickets without a parent are on the Dashboard." |
+| Questions | None waiting | "Nothing is waiting on you. Answered questions are kept below." |
+| Questions | Answer recorded and sent | "Answered · sent to <asker>" |
+| Questions | Answer recorded, send failed | "Answered · not delivered: <reason>. The answer is saved." |
+| Drawer | Nothing selected | "Pick a ticket to read it here." |
+| Drawer | Document missing | "Could not read <path>. Check the file exists." |
+| Drawer | Ticket has no text | "This ticket has no text." |
+
+### Cutover
+
+28. (user) dotfiles, skills and docket cut over first: their git hooks call `docket check`, their agent
+    instructions and the `foreman` skill's ticket section name `docket`, and the interim Herdr view and
+    its stand-in scripts are deleted. Other repos keep foreman's ticket verbs until onboarded.
+29. (agent call) Install is `cargo install` from the repo through a dotfiles task, with Rust pinned by
+    mise. An Arch package is not part of this spec.
+30. (agent call) Delivery order: core and command-line parity with the differential test; documents and
+    `check`; questions; the window; cutover. Each stage is usable on its own.
+
+## Acceptance checks
+
+1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show
+   --json` equals foreman's output for each, and `docket ls`, `ready` and `tree` equal foreman's, except
+   for the listed fixes, each of which has its own test showing old and new behaviour.
+2. Round trip: rewriting every ticket that is already in canonical form produces a byte-identical file.
+3. Speed, release build, on this machine: any read command over the largest repo finishes in under 30 ms
+   (baseline: foreman, about 276 ms); `docket check` over the largest repo in under 100 ms.
+4. With Herdr stopped or `hc` removed from the path, every command still works and `graph` reports
+   `in_progress` tickets as building.
+5. `docket check` refuses a new Markdown file outside the layout and names the `docket doc path` command
+   for it; it accepts one inside the layout.
+6. Questions: an agent session runs `question new` then `question wait`; Ryan answers on the card; `wait`
+   prints the answer and exits 0; the file shows the answer and the history entry; the asker's terminal
+   received the message. Repeated with the asker's terminal gone: the answer is recorded, the card says
+   not delivered, `wait` (run again) returns the answer.
+7. Every rule under the question state table has a test, including: an agent-invoked `answer` is refused
+   unless run from the window or with Ryan's explicit flag; a withdrawn question refuses an answer.
+8. The window on the real dotfiles and skills repos: the three screens and the drawer match the accepted
+   prototype; the largest epic's graph has no edge crossing a card; pan and zoom work; a ticket file
+   edited on disk appears changed within one second.
+9. Idle cost with the window open and nothing changing: under 1% of one core, measured over a minute.
+   Memory is measured and reported.
+10. Guardrails: the gate commands pass; a deliberate `unwrap()` in a scratch branch fails the gate; an
+    agent commit that edits the lint configuration is refused by the hook.
+11. After cutover: a commit in dotfiles runs `docket check`; no skill or agent instruction in the three
+    repos names a foreman command; the interim Herdr view is gone.
+
+## Verification plan
+
+- Seam 1, the command line as a subprocess: the differential test against foreman, round-trip and
+  snapshot tests of output, timing. This is the main seam.
+- Seam 2, the core library: property tests for the file format (parse then write then parse), graph
+  layering and routing invariants (no edge crosses a card, one track per bundle), and the transition
+  tables.
+- Seam 3, the window: its state table tested without a window; the drawn result checked by Ryan against
+  the prototype, since an agent cannot safely screenshot a native window. A headless render to an image
+  is used if GPUI supports it.
+- Seam 4, end to end in Herdr: the question round trip in check 6, run by a coordinator with Ryan.
+- Mutation testing on the core at the end of each stage.
+
+## Ask-first boundaries
+
+- Any change to the ticket file format beyond the `stage` key.
+- Adding a dependency that brings a database, an async runtime in the core, or a network client.
+- Loosening any lint, or editing the lint configuration.
+- Cutting over a repo other than dotfiles, skills and docket, or removing foreman's ticket verbs anywhere.
+- The merge-blocking hook rule (decision 21) going live.
+- Idle cost or memory far outside check 9, or GPUI forcing a toolkit change.
+- Any write from the window other than answering a question.
+
+## Left to the builder
+
+- Crate layout, error types and the choice of argument parser and Markdown parser, within the guardrails.
+- The exact question id scheme and frontmatter key names, within decision 17.
+- How "run by Ryan" is told apart from "run by an agent" for `question answer`.
+- Text output format on a terminal.
+- The config file's name and location, following platform convention.
+- Whether graph layout is recomputed on every change or cached.
