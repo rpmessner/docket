@@ -26,8 +26,15 @@ The existing hook directory keeps its name; its pre-commit hook runs `docket che
 scroll independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
 to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
 **Decisions**. Questions and Pull requests each keep their place when you switch tabs.
-Changing repos pins a read-only copy of the open decision above the new repo’s list.
-You can use the list immediately or click **Dismiss** to remove the copy.
+
+Click a ticket to read it on the right without moving the Board, List, Graph or Timeline.
+Click another to replace it. **Close** or Escape returns from a document to its ticket,
+then from the ticket to the previous decision view. Clicking a Decisions tab goes straight
+there. If you started in **Focus tickets**, closing the ticket restores full width. In a
+narrow window the ticket fills the column until you close it.
+
+Changing repos pins the open ticket or decision above the new repo’s list. Click a pinned
+ticket to return to its repo, or **Dismiss** to remove the pin.
 
 - **Board** and **Graph**: tickets by status and by dependency. On the Graph a ticket being worked
   has a slow ring, with a dot travelling along each edge to what it unblocks. Nothing moves when
@@ -108,7 +115,9 @@ docket ui events --summary --follow
 
 `docket ui send pulls` and `docket ui send questions` target Decisions without changing Tickets.
 `docket ui state` reports both views in `tickets` and `decisions`, plus the active `screen` and
-`selection` (the pull request URL for an active pull request card).
+`selection` (the pull request URL for an active pull request card). Use `docket ui send select ID`
+to open a ticket and `docket ui send close` to go back one level. While reading, `decisions`
+shows `Ticket` or `Document`, `ticket_selection` gives the ID and `close_to` names the return view.
 
 `docket help ui send` lists the read-only actions. Each process listens on
 `$XDG_RUNTIME_DIR/docket/<pid>.sock` (0600). With multiple windows, set
