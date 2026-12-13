@@ -10,6 +10,8 @@ use std::{
 struct Config {
     #[serde(default)]
     repos: Vec<PathBuf>,
+    #[serde(default)]
+    builds: docket_core::capacity::Limits,
     coordinator: Option<String>,
 }
 
@@ -66,6 +68,8 @@ impl QuestionFeed {
 #[derive(Default)]
 pub(super) struct Model {
     pub repos: Vec<docket_core::Repository>,
+    pub config_path: PathBuf,
+    pub limits: docket_core::capacity::Limits,
     pub coordinator: Option<String>,
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
@@ -123,6 +127,8 @@ impl Model {
             )),
             Ok(data) => {
                 model.coordinator = data.coordinator;
+                config.clone_into(&mut model.config_path);
+                model.limits = data.builds;
                 for path in data.repos {
                     let root = docket_platform::expand_home(path);
                     model.observe(&root.join("tickets"));

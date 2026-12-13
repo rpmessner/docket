@@ -176,21 +176,8 @@ impl Shell {
                     .on_click(cx.listener(move |shell, _, _, cx| shell.navigate(event, cx))),
             );
         }
-        if matches!(
-            self.screen,
-            State::Dashboard | State::Graph | State::Timeline
-        ) && self.size.width >= px(820.)
-            && self
-                .model
-                .as_ref()
-                .is_some_and(|m| m.repos.get(self.repo).is_some())
-        {
-            footer = footer.child(div().flex_1()).child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .child("Pick a ticket to read it here."),
-            );
+        if let Some(indicator) = self.build_indicator(t, cx) {
+            footer = footer.child(div().flex_1()).child(indicator);
         }
         footer
     }
@@ -288,6 +275,7 @@ impl Render for Shell {
             .child(header)
             .child(notices)
             .child(body)
+            .children(self.limit_controls(t, cx))
             .child(self.footer(t, cx))
             .child(monitor)
             .children(self.modal(t, window, cx))
