@@ -89,6 +89,8 @@ pub struct WindowState {
     pub ticket_selection: Option<String>,
     #[serde(default)]
     pub decisions: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_to: Option<String>,
     #[serde(default)]
     pub question: Option<String>,
     #[serde(default)]

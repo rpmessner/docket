@@ -522,12 +522,13 @@ impl Viewport {
             });
             let preview = self.batch.previewing();
             let highlighted = self.batch.ready.contains(&card.id);
+            let badge = view.badge(&card.id, t, cx);
             let mut node = if preview {
-                camera.card(t, card, highlighted, !highlighted)
+                camera.card(t, card, highlighted, !highlighted, badge.is_some())
             } else {
-                camera.card(t, card, selected == Some(&card.id), faded)
+                camera.card(t, card, selected == Some(&card.id), faded, badge.is_some())
             };
-            if let Some(badge) = view.badge(&card.id, t, cx) {
+            if let Some(badge) = badge {
                 #[cfg(test)]
                 let badge = measured_target(format!("badge-{}", card.id), badge, cx);
                 node = node.child(badge.absolute().right_0().top_0());
@@ -545,15 +546,11 @@ pub(super) struct Gesture {
 impl Shell {
     pub(super) fn prepare_graph(
         &mut self,
-        narrow: bool,
         start: std::time::Instant,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        let visible = self.tickets_visible()
-            && self.screen.graph()
-            && !(narrow && self.screen.drawer())
-            && self.repo().is_some();
+        let visible = self.finder_visible() && self.screen.graph() && self.repo().is_some();
         self.graph.animate(visible, self.started, start, cx);
         if visible {
             self.graph.prepare_batch(window, cx);
@@ -663,7 +660,7 @@ impl Camera {
         let right = self.project(sum(origin, point(WIDTH, 0))).x;
         (top, point(right, top.y.saturating_add(height)))
     }
-    fn card(self, t: Theme, card: &diagram::Card, chosen: bool, faded: bool) -> Div {
+    fn card(self, t: Theme, card: &diagram::Card, chosen: bool, faded: bool, badge: bool) -> Div {
         let [building, ready, blocked] = t.colors;
         let color = match card.state {
             Status::Building => building,
@@ -678,6 +675,7 @@ impl Camera {
         let unit = |n| pixels(self.length(n));
         let compact = dimensions.y < px(27.);
         let meta = div()
+            .when(badge, Styled::pr_3)
             .flex()
             .items_center()
             .gap(unit(6))

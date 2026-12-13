@@ -23,9 +23,7 @@ impl Shell {
         if chart.rows.is_empty() {
             return div().p_4().child("No open tickets.");
         }
-        let width = i32::try_from(self.ticket_width())
-            .unwrap_or(i32::MAX)
-            .saturating_sub(if self.screen.drawer() { 380 } else { 0 });
+        let width = i32::try_from(self.ticket_width()).unwrap_or(i32::MAX);
         let title = width.saturating_mul(2).div_euclid(5);
         let axis = chart.axis(
             width.saturating_sub(title).saturating_sub(142).max(1),

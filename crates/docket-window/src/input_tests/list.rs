@@ -110,6 +110,10 @@ fn list_search_is_private_and_keyboard_opens_a_result() {
     s.type_search("READ test-1.1");
     s.list_key("enter");
     assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
+    s.list_key("escape");
+    assert_eq!(s.state().screen, "List");
+    s.list_key("enter");
+    assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
     s.hit("Close");
     assert_eq!(s.state().screen, "List");
 }

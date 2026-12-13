@@ -93,9 +93,9 @@ impl Shell {
                     .into(),
                     false,
                 )
-                .when(focused, |b| self.badges(t, b))
+                .when(focused, |b| self.badges(t, b.flex().items_center().gap_1()))
                 .on_click(cx.listener(|s, _, _, cx| {
-                    s.layout(Pane::Focus);
+                    drop(s.pane(Pane::Focus));
                     cx.notify();
                 })),
             );
@@ -119,8 +119,12 @@ impl Shell {
             ),
         ] {
             tabs = tabs.child(
-                t.counted_inline(tab(t, label, active), count, event == Event::ShowPulls)
-                    .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
+                t.counted_inline(
+                    tab(t, label, active && !self.desk.layout.reading()),
+                    count,
+                    event == Event::ShowPulls,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );
         }
         tabs
@@ -139,6 +143,35 @@ impl Shell {
         let title = div().text_color(rgb(t.accent)).child(reading.title.clone());
         let mut content = div().id("pinned").max_h(gpui::px(88.)).overflow_y_scroll();
         match &reading.content {
+            Snapshot::Ticket { root, id } => {
+                let root = root.clone();
+                let id = id.clone();
+                content = content.child(
+                    title
+                        .id("pinned-ticket")
+                        .map(crate::hit!("pinned ticket"))
+                        .cursor_pointer()
+                        .hover(Styled::underline)
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if let Some(index) = s.model.as_ref().and_then(|model| {
+                                model
+                                    .repos
+                                    .iter()
+                                    .position(|r| r.root == root && r.readable().is_some())
+                            }) {
+                                s.change_repo(index);
+                                s.dismiss_decision();
+                                s.navigate(Event::Switch, cx);
+                                let pick = if s.screen.graph() {
+                                    Event::Toggle
+                                } else {
+                                    Event::Pick
+                                };
+                                s.activate(pick, Some(id.clone()), cx);
+                            }
+                        })),
+                );
+            }
             Snapshot::Pull(url) => {
                 let url = url.clone();
                 content = content.child(
@@ -293,7 +326,7 @@ impl Shell {
         let image_visible = if self.decision_image() {
             self.decisions_visible()
         } else {
-            self.tickets_visible()
+            layout.reading()
         };
         let mut modal = if image_visible {
             self.modal(t, w, cx)
@@ -311,24 +344,37 @@ impl Shell {
                 })
                 .child(self.ticket_tabs(t, cx));
             if let Some(repo) = self.repo() {
-                left = left.child(self.body(t, repo, self.ticket_width() < 860, cx));
+                left = left.child(if self.finder_visible() {
+                    self.body(t, repo, cx)
+                } else {
+                    self.ticket_reading(t, repo, cx)
+                });
             } else {
                 left = left.children(self.outage(t));
             }
-            if !self.decision_image() {
+            if layout.narrow() {
                 left = left.children(modal.take());
             }
             panes = panes.child(left);
         }
-        if self.decisions_visible() {
+        if layout.split() || layout.decisions() {
             let right = pane()
                 .flex_1()
                 .when(layout.split(), |p| {
                     p.border_l_1().border_color(rgb(t.border))
                 })
                 .child(self.decision_tabs(t, cx))
-                .children(self.pin(t, cx))
-                .child(self.decision_body(t, cx))
+                .map(|right| {
+                    if layout.reading()
+                        && let Some(repo) = self.repo()
+                    {
+                        right.child(self.ticket_reading(t, repo, cx))
+                    } else {
+                        right
+                            .children(self.pin(t, cx))
+                            .child(self.decision_body(t, cx))
+                    }
+                })
                 .children(modal);
             panes = panes.child(right);
         }

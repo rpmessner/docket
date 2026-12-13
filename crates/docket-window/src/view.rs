@@ -93,14 +93,13 @@ impl Theme {
 }
 
 impl Shell {
-    fn body(&self, t: Theme, repo: &Repository, narrow: bool, cx: &Context<Self>) -> Div {
+    fn body(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_1().min_h_0();
-        let drawer = self.screen.drawer();
-        if (!drawer || !narrow) && self.screen.list() {
+        if self.screen.list() {
             body = body.child(self.list_view(t, cx));
-        } else if (!drawer || !narrow) && self.screen.timeline() {
+        } else if self.screen.timeline() {
             body = body.child(self.timeline_view(t, cx));
-        } else if (!drawer || !narrow) && self.screen.graph() {
+        } else if self.screen.graph() {
             body = body.child(
                 div()
                     .flex_1()
@@ -109,7 +108,7 @@ impl Shell {
                     .overflow_hidden()
                     .child(self.graph.render(t, self, cx)),
             );
-        } else if !drawer || !narrow {
+        } else {
             let content = t.board(&graph::dashboard(repo, self.live.as_ref()), self, cx);
             body = body.child(
                 div()
@@ -120,9 +119,6 @@ impl Shell {
                     .overflow_y_scroll()
                     .child(content),
             );
-        }
-        if drawer {
-            body = body.child(self.drawer_view(t, repo, narrow, cx));
         }
         body
     }
@@ -183,6 +179,35 @@ impl Shell {
         }))
     }
 
+    fn reader_keys(&self, root: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        if !self.desk.layout.reading() || (self.viewer.is_some() && !self.decision_image()) {
+            return root;
+        }
+        // Keep List keyboard navigation alive while the reader covers Decisions.
+        let root = if let Some(search) = &self.search {
+            if !search.focus.contains_focused(w, cx) {
+                search.focus.focus(w, cx);
+            }
+            root
+        } else {
+            let focus = w
+                .use_state(cx, |window, cx| {
+                    let handle = cx.focus_handle();
+                    handle.focus(window, cx);
+                    handle
+                })
+                .read(cx)
+                .clone();
+            root.track_focus(&focus)
+        };
+        root.capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
+            if e.keystroke.key == "escape" {
+                cx.stop_propagation();
+                window.prevent_default();
+                s.navigate(Event::Close, cx);
+            }
+        }))
+    }
     fn footer(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut footer = row()
             .flex_wrap()
@@ -208,8 +233,7 @@ impl Render for Shell {
         }
         self.scale = window.scale_factor();
         self.prepare();
-        let narrow = self.ticket_width() < 860;
-        self.prepare_graph(narrow, start, window, cx);
+        self.prepare_graph(start, window, cx);
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
         self.prepare_editors(t, cx);
         self.prepare_search(t, window, cx);
@@ -263,7 +287,7 @@ impl Render for Shell {
             },
         )
         .absolute();
-        stack()
+        self.reader_keys(stack(), window, cx)
             .capture_any_mouse_up(cx.listener(|s, _, _, cx| {
                 s.flush_wheel();
                 s.handled_release = false;

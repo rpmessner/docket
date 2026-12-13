@@ -279,6 +279,9 @@ impl Theme {
             .map(crate::hit!(id.clone()))
             .rounded_md()
             .bg(rgb(self.surface))
+            .when(shell.ticket_id() == Some(&id), |card| {
+                card.bg(rgb(self.border)).text_color(rgb(self.accent))
+            })
             .border_l(px(STRIPE_WIDTH))
             .border_color(rgb(color))
             .px_2()
