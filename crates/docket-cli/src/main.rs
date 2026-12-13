@@ -1,3 +1,4 @@
+mod graph;
 mod output;
 mod write;
 
@@ -92,11 +93,11 @@ fn arguments() -> Result<Arguments, io::Error> {
     }
     match result.verb.as_str() {
         "show" if result.id.is_some() => {}
-        "tree" => {}
+        "tree" | "graph" => {}
         "ls" | "ready" | "--version" if result.id.is_none() => {}
         _ => {
             return Err(usage(
-                "expected show <id>, ls, ready, tree [id], new, update, note, close, reopen, dep, stage or --version",
+                "expected show <id>, ls, ready, tree [id], graph [epic], new, update, note, close, reopen, dep, stage or --version",
             ));
         }
     }
@@ -138,6 +139,7 @@ fn run() -> Result<(), CliError> {
             &repository.ready(args.status.as_deref(), args.ticket_type.as_deref()),
             args.json,
         )?,
+        "graph" => graph::run(&repository, args.id.as_deref(), args.json)?,
         "tree" => {
             if let Some(id) = args.id {
                 let tree = repository
