@@ -8,6 +8,7 @@ use crate::{
 use docket_core::{GoReceipt, Repository, Role};
 use gpui::Context;
 use std::{collections::BTreeSet, time::Instant};
+pub(super) use view::epic;
 
 docket_fsm::machine! {
     states { Idle, Writing, Done, Failed }
@@ -39,7 +40,6 @@ enum Preview {
 #[derive(Default)]
 pub(super) struct Panel {
     scroll: gpui::ScrollHandle,
-    show_hidden: bool,
     preview: Preview,
     receipt: Option<GoReceipt>,
     // Keep the clicked row in place until the watch catches up, then offer Undo in the bar.
@@ -65,8 +65,6 @@ impl Panel {
 enum Action {
     Mark(usize, String),
     All(BTreeSet<String>),
-    Hide(String),
-    Restore(String),
     Undo,
 }
 
@@ -75,7 +73,7 @@ impl Shell {
         self.model
             .as_ref()
             .and_then(|m| m.repos.get(index)?.readable())
-            .map_or(0, |repo| repo.waiting_go(self.live.as_ref(), false).len())
+            .map_or(0, |repo| repo.waiting_go(self.live.as_ref()).len())
     }
 
     fn go_action(&mut self, action: &Action, cx: &mut Context<Self>) {
@@ -130,15 +128,6 @@ impl Shell {
         Repository::discover(&repo.root).map_err(|e| cause(&e))?;
         let owner = Some(Role::Owner);
         let failed = |e| format!("Not saved. {}. Review the list and try again.", cause(&e));
-        if let Action::Hide(id) | Action::Restore(id) = action {
-            let hide = matches!(action, Action::Hide(_));
-            repo.not_now(id, hide, owner).map_err(failed)?;
-            if hide {
-                self.go.show_hidden = false;
-            }
-            // Hiding another ticket must not consume the latest approval's Undo.
-            return Ok(self.go.receipt.take());
-        }
         let state = if self.go.receipt.is_some() {
             batch::State::Offered
         } else {
@@ -160,7 +149,7 @@ impl Shell {
                     let ids = match action {
                         Action::Mark(_, id) => &BTreeSet::from([id.clone()]),
                         Action::All(ids) => ids,
-                        Action::Undo | Action::Hide(_) | Action::Restore(_) => {
+                        Action::Undo => {
                             return Err("Select a ticket first.".into());
                         }
                     };

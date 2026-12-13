@@ -15,6 +15,7 @@ macro_rules! hit {
     };
 }
 pub(crate) use hit;
+mod backlog;
 mod desk;
 mod divider;
 mod drawer;
@@ -81,6 +82,7 @@ struct Shell {
     drawer: drawer::Sections,
     inbox: questions::Inbox,
     go: go::Panel,
+    backlog: backlog::Panel,
     evidence: evidence::Evidence,
     viewer: Option<viewer::Viewer>,
     screen: State,
@@ -229,6 +231,7 @@ impl Shell {
             drawer: drawer::Sections::default(),
             inbox: questions::Inbox::default(),
             go: go::Panel::default(),
+            backlog: backlog::Panel::default(),
             evidence: evidence::Evidence::default(),
             viewer: None,
             screen: State::Dashboard,

@@ -1,0 +1,452 @@
+//! One inline reason editor; each checkout keeps its own action receipts.
+use crate::{Shell, editor::Editor, theme::Theme};
+use docket_core::{Repository, Role, Triage, TriageReceipt, question::delivery::Wake};
+use gpui::{Div, Entity, KeyDownEvent, SharedString, div, prelude::*, rgb};
+use std::{collections::BTreeMap, path::PathBuf, time::Instant};
+
+docket_fsm::machine! {
+    states { Idle, Reason, Confirming, Writing, Done, Failed }
+    events { Ask, Close, Submit, Cancel, Saved, Restored, Error, Undo }
+    effects { Edit, Persist, Restore }
+    refusals { Busy, NoWrite, NoReceipt }
+    transitions {
+        Idle | Done | Failed + Ask => Reason / [Edit];
+        Idle | Done | Failed + Close => Confirming;
+        Idle | Done | Failed | Reason | Confirming + Submit => Writing / [Persist];
+        Reason | Confirming | Failed | Done + Cancel => Idle;
+        Done | Failed + Undo => Writing / [Restore];
+        Writing + Saved => Done;
+        Writing + Restored => Idle;
+        Writing + Error => Failed;
+    }
+    refuse {
+        Reason | Confirming | Writing + Ask => Busy;
+        Reason | Confirming | Writing + Close => Busy;
+        Writing + Submit => Busy;
+        Idle | Writing + Cancel => Busy;
+        Idle | Reason | Confirming | Writing + Undo => NoReceipt;
+        Idle | Reason | Confirming | Done | Failed + Saved => NoWrite;
+        Idle | Reason | Confirming | Done | Failed + Restored => NoWrite;
+        Idle | Reason | Confirming | Done | Failed + Error => NoWrite;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Place {
+    Go,
+    Timeline,
+    Backlog,
+}
+use Place::{Backlog, Timeline};
+
+#[derive(Clone)]
+struct Decision {
+    state: State,
+    id: String,
+    receipt: Option<TriageReceipt>,
+    message: String,
+}
+#[derive(Default, Clone)]
+pub(super) struct Panel {
+    rows: BTreeMap<(PathBuf, Place), Decision>,
+    pub(super) editor: Option<Entity<Editor>>,
+    draft: String,
+}
+impl Panel {
+    pub(super) fn snapshot(&self) -> Self {
+        Self {
+            rows: self.rows.clone(),
+            editor: None,
+            draft: self.draft.clone(),
+        }
+    }
+}
+impl Shell {
+    pub(super) fn backlog_ids(&self) -> BTreeMap<PathBuf, Vec<String>> {
+        self.model
+            .iter()
+            .flat_map(|m| &m.repos)
+            .map(|r| {
+                let ids = r
+                    .readable()
+                    .into_iter()
+                    .flat_map(Repository::backlog)
+                    .map(|row| row.ticket.id.clone())
+                    .collect();
+                (r.root.clone(), ids)
+            })
+            .collect()
+    }
+    fn parked_row(&self, place: Place) -> Option<&Decision> {
+        self.backlog.rows.get(&(self.repo()?.root.clone(), place))
+    }
+    fn park_event(
+        &mut self,
+        place: Place,
+        id: &str,
+        event: Event,
+        action: Triage,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repo) = self.repo() else { return };
+        let root = repo.root.clone();
+        let key = (root, place);
+        let row = self
+            .backlog
+            .rows
+            .entry(key.clone())
+            .or_insert_with(|| Decision {
+                state: State::Idle,
+                id: id.to_owned(),
+                receipt: None,
+                message: String::new(),
+            });
+        if row.id != id && row.state == State::Writing {
+            return;
+        }
+        let state = if row.id == id { row.state } else { State::Idle };
+        if action == Triage::CloseStale && event == Event::Submit && state != State::Confirming {
+            return;
+        }
+        let Ok(next) = step(state, event) else { return };
+        row.state = next.to;
+        id.clone_into(&mut row.id);
+        cx.notify();
+        if event == Event::Cancel {
+            if state == State::Reason {
+                self.backlog.editor = None;
+            }
+            self.backlog.rows.remove(&key);
+            return;
+        }
+        if !next.effects.contains(&Effect::Restore) {
+            row.receipt = None;
+        }
+        if row.state != State::Writing {
+            return;
+        }
+        let edit = next.effects.contains(&Effect::Persist).then_some(action);
+        let receipt = row.receipt.clone();
+        let reason = if edit == Some(Triage::Park) {
+            self.backlog
+                .editor
+                .take()
+                .map_or_default(|e| e.read(cx).text.clone())
+        } else {
+            String::new()
+        };
+        Self::write_backlog(key, id.to_owned(), edit, receipt, reason, cx);
+    }
+    fn write_backlog(
+        key: (PathBuf, Place),
+        id: String,
+        edit: Option<Triage>,
+        receipt: Option<TriageReceipt>,
+        reason: String,
+        cx: &Context<Self>,
+    ) {
+        let (root, place) = key.clone();
+        cx.spawn(async move |this, cx| {
+            let target = root.clone();
+            let ticket = id.clone();
+            let result = cx
+                .background_spawn(async move {
+                    match edit {
+                        Some(a) => {
+                            Repository::record_triage(&target, &ticket, a, &reason, Role::Owner)
+                                .map(|(_, saved)| Some(saved))
+                                .map_err(|e| crate::model::cause(&e))
+                        }
+                        None => receipt
+                            .ok_or("No saved edit.")?
+                            .undo(&target, Role::Owner)
+                            .map(|()| None)
+                            .map_err(|e| crate::model::cause(&e)),
+                    }
+                })
+                .await;
+            drop(this.update(cx, |s, cx| {
+                let Some(row) = s.backlog.rows.get_mut(&key) else {
+                    return;
+                };
+                let outcome = match result {
+                    Ok(Some(_)) => Event::Saved,
+                    Ok(None) => Event::Restored,
+                    Err(_) => Event::Error,
+                };
+                let Ok(end) = step(row.state, outcome) else {
+                    return;
+                };
+                row.state = end.to;
+                match result {
+                    Ok(saved) => {
+                        row.receipt = saved;
+                        row.message = match edit {
+                            Some(Triage::Park) => "Parked in Backlog",
+                            Some(Triage::BringBack) => "Brought back",
+                            Some(Triage::MarkGo) => "Marked go",
+                            Some(Triage::CloseStale) => "Closed as stale",
+                            Some(Triage::StillWanted) => "Still wanted",
+                            None => "",
+                        }
+                        .into();
+                        s.backlog.rows.retain(|(path, source), other| {
+                            *source == place
+                                || *path != root
+                                || other.id != id
+                                || other.state == State::Writing
+                        });
+                        s.triage.last_write = Some(Instant::now());
+                        let address = s.model.as_ref().and_then(|m| m.coordinator(&root));
+                        Self::wake(&root, address, Wake::Triage(id, edit), cx);
+                    }
+                    Err(reason) => row.message = reason,
+                }
+                cx.notify();
+            }));
+        })
+        .detach();
+    }
+
+    pub(crate) fn park_button(
+        id: &str,
+        place: Place,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let target = id.to_owned();
+        t.button(
+            SharedString::from(format!("park-{id}")),
+            "Backlog".into(),
+            false,
+        )
+        .when(place == Timeline, |b| {
+            b.focusable()
+                .tab_stop(true)
+                .focus_visible(|s| s.border_1().border_color(rgb(t.accent)))
+                .px_2()
+        })
+        .map(crate::hit!(if place == Place::Go {
+            format!("park go {id}")
+        } else {
+            format!("{id} Backlog")
+        }))
+        .on_click(cx.listener(move |s, _, w, cx| {
+            cx.stop_propagation();
+            s.backlog.rows.retain(|_, r| r.state != State::Reason);
+            s.park_event(place, &target, Event::Ask, Triage::Park, cx);
+            if s.parked_row(place)
+                .is_some_and(|r| r.state == State::Reason)
+            {
+                let editor = cx.new(|cx| Editor::reason(t, cx));
+                editor.read(cx).focus.clone().focus(w, cx);
+                s.backlog.draft.clear();
+                cx.observe(&editor, |s, editor, cx| {
+                    if s.backlog.editor.as_ref() == Some(&editor) {
+                        s.backlog.draft.clone_from(&editor.read(cx).text);
+                    }
+                })
+                .detach();
+                s.backlog.editor = Some(editor);
+            }
+        }))
+    }
+    pub(crate) fn park_field(
+        &self,
+        id: &str,
+        place: Place,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let row = self.parked_row(place)?;
+        if row.id != id || row.state != State::Reason {
+            return None;
+        }
+        let target = id.to_owned();
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .gap_1()
+                .items_center()
+                .text_xs()
+                .child("Reason (optional)")
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .when_some(self.backlog.editor.clone(), ParentElement::child)
+                        .when(self.backlog.editor.is_none(), |d| {
+                            d.child(
+                                div()
+                                    .rounded_md()
+                                    .p_2()
+                                    .border_1()
+                                    .border_color(rgb(t.accent))
+                                    .bg(rgb(t.background))
+                                    .child(self.backlog.draft.clone()),
+                            )
+                        }),
+                )
+                .child(Self::row_button(
+                    place,
+                    id,
+                    "Park",
+                    Event::Submit,
+                    Triage::Park,
+                    t,
+                    cx,
+                ))
+                .on_key_down(cx.listener(move |s, e: &KeyDownEvent, _, cx| {
+                    let event = match e.keystroke.key.as_str() {
+                        "enter" => Event::Submit,
+                        "escape" => Event::Cancel,
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    s.park_event(place, &target, event, Triage::Park, cx);
+                })),
+        )
+    }
+    fn row_button(
+        place: Place,
+        id: &str,
+        label: &'static str,
+        event: Event,
+        action: Triage,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let target = id.to_owned();
+        t.button(
+            SharedString::from(format!("{id}-{label}")),
+            label.into(),
+            matches!(label, "Park" | "Bring back"),
+        )
+        .map(crate::hit!(format!("{id} {label}")))
+        .map(crate::hit!(format!("backlog {label} {id}")))
+        .on_click(cx.listener(move |s, _, _, cx| {
+            cx.stop_propagation();
+            s.park_event(place, &target, event, action, cx);
+        }))
+    }
+    pub(crate) fn park_message(&self, place: Place, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        let row = self.parked_row(place)?;
+        let mut line = div().flex().items_center().gap_2().text_xs().px_2().py_1();
+        match row.state {
+            State::Writing => Some(line.child("Saving…")),
+            State::Failed | State::Done => {
+                let id = &row.id;
+                let message = if place == Timeline {
+                    row.message.clone()
+                } else {
+                    format!("{id} · {}", row.message)
+                };
+                line = line.child(div().min_w_0().child(message));
+                if row.receipt.is_some() {
+                    line = line.child(Self::row_button(
+                        place,
+                        id,
+                        "Undo",
+                        Event::Undo,
+                        Triage::Park,
+                        t,
+                        cx,
+                    ));
+                }
+                if row.state == State::Failed {
+                    line = line.child(Self::row_button(
+                        place,
+                        id,
+                        "Dismiss",
+                        Event::Cancel,
+                        Triage::Park,
+                        t,
+                        cx,
+                    ));
+                }
+                Some(line)
+            }
+            State::Reason | State::Idle | State::Confirming => None,
+        }
+    }
+    pub(crate) fn timeline_park(&self, id: &str, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        self.parked_row(Timeline).filter(|r| r.id == id)?;
+        self.park_field(id, Timeline, t, cx)
+            .or_else(|| self.park_message(Timeline, t, cx))
+    }
+    pub(crate) fn backlog_view(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
+        let rows = repo.backlog();
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .text_sm()
+            .children(self.park_message(Backlog, t, cx));
+        if rows.is_empty() {
+            panel = panel.child(div().p_3().child(
+                "Nothing is parked here; choose Backlog in Go or Timeline to park a ticket.",
+            ));
+        }
+        panel.child(
+            div()
+                .id("backlog-list")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(rows.into_iter().map(|row| {
+                    let id = &row.ticket.id;
+                    let target = id.clone();
+                    let meta = format!("{id} · Parked {}", row.parked.unwrap_or("date unknown"));
+                    let button = |label, event, action| {
+                        Self::row_button(Backlog, id, label, event, action, t, cx)
+                    };
+                    let actions = div().flex().flex_wrap().gap_2().items_center();
+                    let actions = if self
+                        .parked_row(Backlog)
+                        .is_some_and(|r| r.id == *id && r.state == State::Confirming)
+                    {
+                        actions
+                            .child(button("Cancel", Event::Cancel, Triage::CloseStale))
+                            .child(button("Confirm close", Event::Submit, Triage::CloseStale))
+                    } else {
+                        actions
+                            .child(button("Bring back", Event::Submit, Triage::BringBack))
+                            .child(button("Mark go", Event::Submit, Triage::MarkGo))
+                            .child(button("Close as stale", Event::Close, Triage::CloseStale))
+                    };
+                    div()
+                        .flex()
+                        .flex_col()
+                        .p_3()
+                        .gap_1()
+                        .border_b_1()
+                        .border_color(rgb(t.border))
+                        .child(div().text_xs().text_color(rgb(t.muted)).child(meta))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("read-backlog-{id}")))
+                                .map(crate::hit!(format!("read backlog {id}")))
+                                .cursor_pointer()
+                                .text_color(rgb(t.accent))
+                                .hover(Styled::underline)
+                                .child(row.ticket.title.clone())
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    s.activate(crate::Event::Pick, Some(target.clone()), cx);
+                                })),
+                        )
+                        .when_some(crate::go::epic(repo, row.ticket), |d, parent| {
+                            d.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(t.muted))
+                                    .child(parent.to_owned()),
+                            )
+                        })
+                        .when_some(row.reason, |d, reason| d.child(reason.to_owned()))
+                        .child(actions.mt_1())
+                })),
+        )
+    }
+}

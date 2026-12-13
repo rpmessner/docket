@@ -17,6 +17,7 @@ impl Shell {
             filters: self.filters.clone(),
             time_view: self.time_view,
             triage: self.triage.snapshot(),
+            backlog: self.backlog.snapshot(),
             pulls: self.pulls.snapshot(),
             graph: std::mem::take(&mut self.graph),
             go: std::mem::take(&mut self.go),

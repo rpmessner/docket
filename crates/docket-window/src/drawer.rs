@@ -302,7 +302,7 @@ impl Shell {
         if docket_core::graph::stale_claim(ticket, self.live.as_ref()) {
             "claimed, nothing running".to_owned()
         } else {
-            ticket.status.as_str().replace('_', " ")
+            ticket.status.label().replace('_', " ")
         }
     }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
@@ -351,7 +351,7 @@ impl Shell {
                                 .hover(Styled::underline)
                                 .child(format!(
                                     "{id} · {} · {}",
-                                    other.status.as_str().replace('_', " "),
+                                    other.status.label().replace('_', " "),
                                     other.title
                                 ))
                                 .on_click(cx.listener(move |s, _, _, cx| {
