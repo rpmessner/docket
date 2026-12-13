@@ -132,6 +132,9 @@ pub enum Detail {
         reason: String,
     },
     Gesture(Transition),
+    Search {
+        results: usize,
+    },
     Click {
         hit: Option<String>,
     },
