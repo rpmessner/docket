@@ -1,0 +1,117 @@
+use super::*;
+use std::{fs, io::Write};
+
+fn fixture(rows: &[(&str, &str, &str, &str)]) -> Repository {
+    let root = tempfile::tempdir().expect("fixture root");
+    let dir = root.path().join("tickets");
+    fs::create_dir(&dir).expect("tickets");
+    for &(id, parent, blockers, closed) in rows {
+        let mut text = include_str!("../../../tests/fixtures/canonical.ticket")
+            .replace("test-1", id)
+            .replace("Read me", id)
+            .replace("blocked_by: []", &format!("blocked_by: [{blockers}]"));
+        if parent == "epic" {
+            text = text.replace("type: task", "type: epic");
+        } else if !parent.is_empty() {
+            text = text.replace("parent: null", &format!("parent: {parent}"));
+        }
+        if !closed.is_empty() {
+            text = text
+                .replace("status: open", "status: closed")
+                .replace("closed: null", &format!("closed: {closed}"))
+                .replace("close_reason: null", "close_reason: shipped");
+        }
+        fs::File::create(dir.join(format!("{id}.md")))
+            .expect("ticket")
+            .write_all(text.as_bytes())
+            .expect("fixture");
+    }
+    Repository::load(root.path()).expect("repo")
+}
+
+#[test]
+fn project_shows_open_dependencies_and_recent_completions() {
+    let repo = fixture(&[
+        ("test-a", "epic", "", ""),
+        ("test-b", "test-a", "test-c, test-d", ""),
+        ("test-c", "test-a", "", ""),
+        ("test-d", "test-a", "", "2026-12-13"),
+        ("test-e", "test-a", "", "2026-12-16"),
+        ("test-f", "test-a", "", "2026-12-15"),
+        ("test-g", "test-a", "", "2026-12-14"),
+    ]);
+    let board = dashboard(&repo, None);
+    assert_eq!(board.headers.each_ref().map(|h| h.count), [1, 1, 0, 4]);
+    let project = &board.rows[0];
+    assert_eq!(project.progress, "4 of 6 done");
+    let [blocked, ready, building, done] = &project.cells;
+    assert_eq!(blocked.cards[0].detail, "test-b · blocked by test-c");
+    assert_eq!(ready.cards[0].detail, "test-c · unblocks 1");
+    assert_eq!(building.note.as_deref(), Some("—"));
+    assert_eq!(done.cards.len(), 3);
+    assert_eq!(done.cards[0].detail, "test-e · closed 2026-12-16");
+    assert_eq!(done.note.as_deref(), Some("+1 more"));
+}
+
+#[test]
+fn parentless_blocker_leads_ready_until_claimed() {
+    let repo = fixture(&[
+        ("test-1", "", "", ""),
+        ("test-2", "", "", ""),
+        ("test-3", "", "test-2", ""),
+    ]);
+    let board = dashboard(&repo, None);
+    assert_eq!(board.rows[0].title, "No project");
+    assert_eq!(board.rows[0].cells[1].cards[0].ticket.id, "test-2");
+    let live = BTreeSet::from([String::from("test-2")]);
+    assert_eq!(dashboard(&repo, Some(&live)).headers[2].count, 1);
+}
+
+#[test]
+fn projects_precede_unassigned_work_and_share_counts() {
+    let repo = fixture(&[
+        ("test-a", "epic", "", ""),
+        ("test-b", "test-a", "", ""),
+        ("test-c", "epic", "", ""),
+        ("test-d", "test-c", "", ""),
+        ("test-e", "", "test-b, test-d", ""),
+        ("test-f", "epic", "", ""),
+        ("test-g", "test-f", "", "2026-12-13"),
+    ]);
+    let board = dashboard(&repo, None);
+    assert_eq!(
+        board.rows.iter().map(|r| r.title).collect::<Vec<_>>(),
+        ["test-a", "test-c", "No project"]
+    );
+    assert_eq!(board.headers.each_ref().map(|h| h.count), [1, 2, 0, 1]);
+    assert_eq!(
+        board.rows[2].cells[0].cards[0].detail,
+        "test-e · blocked by 2"
+    );
+    assert_eq!(
+        board.blockers("test-e").as_deref(),
+        Some("Blocked by test-b, test-d")
+    );
+    assert_eq!(
+        board.finished.as_deref(),
+        Some("Finished projects: test-f (1)")
+    );
+    assert_eq!(board.empty, None);
+}
+
+#[test]
+fn completed_projects_share_one_summary_and_one_empty_message() {
+    let repo = fixture(&[
+        ("test-a", "epic", "", ""),
+        ("test-b", "test-a", "", "2026-12-13"),
+        ("test-c", "epic", "", ""),
+        ("test-d", "test-c", "", "2026-12-14"),
+    ]);
+    let board = dashboard(&repo, None);
+    assert!(board.rows.is_empty());
+    assert_eq!(
+        board.finished.as_deref(),
+        Some("Finished projects: test-a (1) · test-c (1)")
+    );
+    assert_eq!(board.empty, Some("No open work."));
+}

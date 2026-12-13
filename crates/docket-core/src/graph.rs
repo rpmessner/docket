@@ -1,6 +1,6 @@
 //! Repository graph shared by the command line and the window.
-mod dashboard;
-pub use dashboard::{Card, Dashboard, Progress, dashboard};
+pub mod dashboard;
+pub use dashboard::dashboard;
 mod layout;
 pub use crate::herdr::live_tickets;
 

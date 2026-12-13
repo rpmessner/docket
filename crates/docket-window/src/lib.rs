@@ -1,5 +1,5 @@
-//! Native Dashboard and shell.
-mod columns;
+//! Native board and shell.
+mod board;
 mod model;
 mod navigation;
 mod theme;
@@ -21,7 +21,6 @@ struct Shell {
     model: Option<Model>,
     started: Instant,
     repo: usize,
-    columns: columns::Viewport,
     selected: Option<String>,
     screen: State,
     live: Option<BTreeSet<String>>,
@@ -82,7 +81,6 @@ impl Shell {
             model: None,
             started,
             repo: 0,
-            columns: columns::Viewport::default(),
             selected: None,
             screen: State::Dashboard,
             live: None,
@@ -129,9 +127,6 @@ impl Shell {
     }
     fn navigate(&mut self, event: Event, cx: &mut Context<Self>) {
         if let Ok(next) = navigation::step(self.screen, event) {
-            if event == Event::Switch {
-                self.columns = columns::Viewport::default();
-            }
             self.screen = next.to;
             for effect in next.effects {
                 match effect {
