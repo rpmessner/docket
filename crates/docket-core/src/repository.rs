@@ -35,13 +35,13 @@ impl fmt::Display for RepositoryError {
     }
 }
 impl Error for RepositoryError {}
-fn invalid(path: &Path, reason: impl Into<String>) -> RepositoryError {
+pub(crate) fn invalid(path: &Path, reason: impl Into<String>) -> RepositoryError {
     RepositoryError::Invalid {
         path: path.into(),
         reason: reason.into(),
     }
 }
-fn io(path: &Path, source: std::io::Error) -> RepositoryError {
+pub(crate) fn io(path: &Path, source: std::io::Error) -> RepositoryError {
     RepositoryError::Io {
         path: path.into(),
         source,
@@ -52,6 +52,7 @@ fn io(path: &Path, source: std::io::Error) -> RepositoryError {
 #[derive(Debug)]
 pub struct Repository {
     pub root: PathBuf,
+    pub(crate) config: crate::config::Config,
     tickets: BTreeMap<String, Ticket>,
 }
 
@@ -138,15 +139,19 @@ impl Repository {
         }
         let repository = Self {
             root: root.into(),
+            config: crate::config::Config::load(root)?,
             tickets,
         };
         repository.validate()?;
         Ok(repository)
     }
 
-    /// Infer an unambiguous prefix. Empty or mixed-prefix repositories have none.
+    /// Prefer docket.toml, then the Foreman registration, then unambiguous ticket ids.
     #[must_use]
     pub fn prefix(&self) -> Option<&str> {
+        if let Some(prefix) = self.config.prefix.as_deref() {
+            return Some(prefix);
+        }
         let prefixes: BTreeSet<_> = self
             .tickets
             .keys()
