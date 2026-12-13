@@ -71,12 +71,28 @@ pub fn asker() -> Option<Asker> {
 /// # Errors
 /// Returns a receipt-safe failure if the agent is unavailable or delivery fails.
 pub fn coordinator(address: String, id: &str) -> Result<(), String> {
+    tell(address, id, State::Answered, "answered accept")
+}
+
+/// Point a configured terminal at the saved response, without forwarding private text.
+/// # Errors
+/// Returns a receipt-safe failure if the agent is unavailable or delivery fails.
+pub fn coordinator_response(address: String, id: &str, state: State) -> Result<(), String> {
+    let verb = if state == State::Open {
+        "reopened"
+    } else {
+        state.as_str()
+    };
+    tell(address, id, state, verb)
+}
+
+fn tell(address: String, id: &str, state: State, verb: &str) -> Result<(), String> {
     let name = get(&address)?.name;
     send(
         &Asker { name, address },
         id,
-        State::Answered,
-        &format!("[docket question {id}] answered accept. Run: docket question show {id}"),
+        state,
+        &format!("[docket question {id}] {verb}. Run: docket question show {id}"),
     )
 }
 

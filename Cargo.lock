@@ -1286,6 +1286,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "notify-rust",
  "rustix",
  "tempfile",
 ]

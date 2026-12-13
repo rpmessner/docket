@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 BINARY = sys.argv.pop(1)
@@ -61,7 +62,8 @@ esac
             self.assertEqual(result['next'], ['test-3', 'test-2'])
             config = self.root / 'docket/config.toml'
             config.parent.mkdir()
-            original = '# Keep this\nrepos = []\ncoordinator = "t1"\n'
+            original = ('# Keep this\nrepos = ["~/demo"]\ncoordinator = "t1"\n'
+                        'notifications = false\n[coordinators]\n"~/demo" = "t66"\n')
             config.write_text(original)
             self.assertIn('Ryan', self.run_cli('build-limit', '4').stderr)
             self.assertEqual(config.read_text(), original)
@@ -69,6 +71,9 @@ esac
             result = self.read('capacity')
             self.assertEqual((result['limit'], result['remaining'], result['next']), (4, 1, ['test-3']))
             self.read('build-limit', '1', '--repo', '--ryan')
+            expected = tomllib.loads(original)
+            expected['builds'] = {'global': 4, 'repos': {'test': 1}}
+            self.assertEqual(tomllib.loads(config.read_text()), expected)
             result = self.read('capacity')
             self.assertEqual((result['repo_limit'], result['repo_running']), (1, 2))
             self.assertEqual((result['remaining'], result['next']), (0, []))
@@ -77,6 +82,9 @@ esac
             self.assertEqual(self.read('capacity')['remaining'], 0)
             self.assertIn(original, config.read_text())
             self.read('build-limit', '--clear', '--ryan')
+            cleared = tomllib.loads(config.read_text())
+            cleared.pop('builds', None)
+            self.assertEqual(cleared, tomllib.loads(original))
             hc.unlink()
             (self.root / 'git').symlink_to('/usr/bin/git')
             os.environ['PATH'] = str(self.root)

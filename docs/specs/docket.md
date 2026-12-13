@@ -193,8 +193,15 @@ Rules, in Ryan's terms:
     or missing Herdr never blocks or undoes the answer. The interim tickets view inside Herdr is retired at cutover.
 22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
     checkout. GitHub stays the source of truth. Approve records only an accepted confirm question
-    with the pull request URL as evidence. It never reviews or merges on GitHub. For this answer
-    the optional `coordinator = "t1"` in the window config selects the terminal for the notice.
+    with the pull request URL as evidence. It never reviews or merges on GitHub.
+    For approval and answer notices the window looks up the checkout path in `[coordinators]`
+    (for example `"~/dev/form-engine" = "t66"`), then falls back to `coordinator = "t1"` at
+    the top level. Both paths and `repos` expand `~`. Without a coordinator, answers go to the
+    asking terminal and approvals stay local. A different coordinator gets a pointer, not answer text.
+22d. While the window runs, new open questions and unapproved pull requests raise normal desktop
+    notifications with the repo and title (plus the pull number). Startup sends at most one count
+    summary. Repeat reads, local actions and the active window's current list in the same repo
+    don't raise notices. Top-level `notifications = false` disables desktop notices only.
 23. (user) Graph: layered left to right; right-angle edges with rounded corners; all edges into one ticket
     share a track and no two bundles share one; long edges pass through reserved empty slots, never across
     a card; solid lines with an arrowhead at the receiving ticket; grey when the blocker is closed, the

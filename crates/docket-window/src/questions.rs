@@ -8,8 +8,21 @@ mod cards;
 mod feedback;
 
 #[derive(Clone)]
+enum Recipient {
+    Asker(Asker),
+    Coordinator(String),
+}
+impl Recipient {
+    fn label(&self) -> &str {
+        match self {
+            Self::Asker(asker) => asker.name.as_deref().unwrap_or(&asker.address),
+            Self::Coordinator(address) => address,
+        }
+    }
+}
+#[derive(Clone)]
 struct Notice {
-    asker: Asker,
+    recipient: Recipient,
     message: String,
     revision: usize,
     status: Status,
@@ -246,13 +259,18 @@ impl Shell {
             .map_err(|e| format!("Could not save response: {e}"))?;
         self.inbox.last_write = Some(Instant::now());
         self.inbox.notices.remove(id);
-        if let (Some(asker), Some(message)) =
-            (change.question.header.asked_by.clone(), change.notification)
-        {
+        let asker = change.question.header.asked_by.as_ref();
+        let recipient = match self.model.as_ref().and_then(|m| m.coordinator(&root)) {
+            Some(address) if asker.is_none_or(|a| a.address != address) => {
+                Some(Recipient::Coordinator(address.to_owned()))
+            }
+            _ => asker.cloned().map(Recipient::Asker),
+        };
+        if let (Some(recipient), Some(message)) = (recipient, change.notification) {
             self.inbox.notices.insert(
                 id.to_owned(),
                 Notice {
-                    asker,
+                    recipient,
                     message,
                     revision: change.question.history.len(),
                     status: change.question.header.status,
@@ -267,6 +285,7 @@ impl Shell {
             .and_then(|m| m.questions.get_mut(&root))
             .and_then(|qs| qs.iter_mut().find(|q| q.header.id == id))
         {
+            self.alerts.published(card, &change.question);
             let original = std::mem::replace(card, change.question);
             self.inbox.recorded(original, receipt);
         }
@@ -294,7 +313,12 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let (id, delivered) = cx
                 .background_spawn(async move {
-                    let result = send(&job.asker, &id, job.status, &job.message);
+                    let result = match job.recipient {
+                        Recipient::Asker(asker) => send(&asker, &id, job.status, &job.message),
+                        Recipient::Coordinator(address) => {
+                            delivery::coordinator_response(address, &id, job.status)
+                        }
+                    };
                     (id, result)
                 })
                 .await;
