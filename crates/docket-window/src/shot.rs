@@ -19,6 +19,7 @@ impl Shell {
             triage: self.triage.snapshot(),
             pulls: self.pulls.snapshot(),
             graph: std::mem::take(&mut self.graph),
+            go: std::mem::take(&mut self.go),
             selected: self.selected.clone(),
             document: self.document.clone(),
             drawer: std::mem::take(&mut self.drawer),
@@ -42,6 +43,7 @@ impl Shell {
             self.views = std::mem::take(&mut snapshot.views);
             self.drawer = std::mem::take(&mut snapshot.drawer);
             self.graph = std::mem::take(&mut snapshot.graph);
+            self.go = std::mem::take(&mut snapshot.go);
         })
     }
 }

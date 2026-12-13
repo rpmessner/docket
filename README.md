@@ -23,8 +23,8 @@ The existing hook directory keeps its name; its pre-commit hook runs `docket che
 ## What the window shows
 
 `docket ui` opens one window over every repo in its config. On the left, switch between
-**Board**, **List**, **Graph** and **Timeline**. On the right, choose **Questions** or
-**Pull requests**. The panes scroll independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
+**Board**, **List**, **Graph** and **Timeline**. On the right, choose **Questions**, **Pull requests**
+or **Go**. The panes scroll independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
 to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
 **Decisions**. Questions and Pull requests each keep their place when you switch tabs.
 
@@ -55,9 +55,15 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.
 
-Badges on the repo buttons count open questions and waiting pull requests. Click the lower
-badge to go straight to that repo’s pull request list, even when Decisions is hidden.
-While the window is open, each new item also raises a desktop notification.
+- **Go**: ready tickets without a direct or inherited Go mark, newest first. Includes stale
+  claims and epics without open children. Click a title to read it, or **Mark go** to approve.
+  **Not now** hides a ticket until its file changes. Use **Show hidden** and **Bring back** to
+  restore it sooner. Hover **Mark all go** to preview the waiting tickets, then click and
+  confirm. Hidden tickets are for review only. Both approvals offer **Undo**.
+
+Repo buttons show nonzero counts for questions, pull requests and Go in that order.
+Click a count to open that tab, even when Decisions is hidden. New questions and pull
+requests also raise desktop notifications while the window is open.
 
 ## Keeping work moving
 
@@ -66,6 +72,7 @@ The owner approves work ahead of time; a coordinating agent picks it up.
 ```sh
 docket go app-1 --owner          # approve a ticket, or an epic and everything under it
 docket ready --go                # approved, unblocked, not yet started
+docket ready --unmarked --json   # tickets waiting in the Go tab
 docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
@@ -98,13 +105,15 @@ window answer. The CLI warns on stderr and reports `"delivered": false` in JSON.
 
 ### Where approvals live
 
-All worktrees of one clone share Go marks and the repo build limit. Git does not track them.
+All worktrees of one clone share Go marks, Not now and the repo build limit. Git does not track them.
 A fresh clone or a second machine gets **no marks and no repo limit**. The global limit stays
 in your user config. To inspect the live files, run `git rev-parse --git-common-dir` and look
 under `docket/go/<ticket-id>` (owner and UTC timestamp) and `docket/build-limit` (a number).
-Closing a ticket clears its mark. `docket check` warns about leftover marks on closed tickets.
-Only the main checkout warns about marks for missing tickets: a linked worktree may predate
-them. Run `docket check --clean-go --owner` in the main checkout to remove both kinds.
+Each `docket/not-now/<ticket-id>` holds the SHA-256 hash of the ticket file when the owner hid it.
+Closing a ticket clears its Go mark. `docket check` warns about leftover Go marks and Not now
+entries for closed tickets. Only the main checkout warns about entries for missing tickets:
+a linked worktree may predate them. Run `docket check --clean-go --owner` in the main
+checkout to remove both kinds.
 
 **Upgrading:** Before removing any `go:` lines, have the owner run `docket go --migrate --owner`
 in each main checkout with the new binary. It copies the marks and lists files to clean in a PR,

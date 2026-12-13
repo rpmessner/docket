@@ -116,7 +116,12 @@ mod tests {
         }
         let repo = Fixture::new("claim");
         repo.fake_hc(r#"echo '{"terminals":[]}'"#);
+        let waiting = ["ready", "--unmarked", "--json"];
+        let rows: Vec<Ready> = serde_json::from_slice(&repo.run(&waiting)).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].stale_claim);
         repo.run(&["go", "x-a.1", "--owner"]);
+        assert_eq!(repo.run(&waiting), b"[]\n");
         for args in [&["ready", "--go", "--json"][..], &["ready", "--json"]] {
             let rows: Vec<Ready> = serde_json::from_slice(&repo.run(args)).unwrap();
             assert_eq!(rows.len(), 1, "{args:?}: {rows:?}");

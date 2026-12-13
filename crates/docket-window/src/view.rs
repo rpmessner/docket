@@ -19,15 +19,14 @@ fn count_label(count: usize) -> Option<String> {
 }
 
 impl Theme {
-    fn dot(self, label: String, pulls: bool) -> Div {
-        let [gold, ..] = self.colors;
+    fn dot(self, label: String, color: u32) -> Div {
         div()
             .flex_none()
             .size(px(20.))
             .rounded_full()
             .border_2()
             .border_color(rgb(self.background))
-            .bg(rgb(if pulls { gold } else { self.accent }))
+            .bg(rgb(color))
             .text_color(rgb(self.background))
             .text_size(px(10.))
             .line_height(px(12.))
@@ -41,10 +40,10 @@ impl Theme {
         self,
         tab: gpui::Stateful<Div>,
         count: usize,
-        pulls: bool,
+        color: u32,
     ) -> gpui::Stateful<Div> {
         tab.when_some(count_label(count), |tab, label| {
-            tab.child(self.dot(label, pulls))
+            tab.child(self.dot(label, color))
         })
     }
     pub(super) fn button(
@@ -53,9 +52,13 @@ impl Theme {
         label: String,
         active: bool,
     ) -> gpui::Stateful<Div> {
+        self.button_frame(id, active)
+            .map(crate::hit!(label.clone()))
+            .child(label)
+    }
+    fn button_frame(self, id: impl Into<gpui::ElementId>, active: bool) -> gpui::Stateful<Div> {
         div()
             .id(id)
-            .map(crate::hit!(label.clone()))
             .rounded_md()
             .px_3()
             .py_1()
@@ -88,7 +91,6 @@ impl Theme {
                             .inset(),
                     ])
             })
-            .child(label)
     }
 }
 
@@ -132,51 +134,75 @@ impl Shell {
         let label = model::name(&repo.root);
         let active = index == self.repo;
         let button = if repo.readable().is_some() {
-            t.button(("repo", index), label, active)
+            let mut button = t
+                .button_frame(("repo", index), active)
                 .relative()
+                .map(crate::hit!(format!("repo frame {label}")))
+                .child(
+                    div()
+                        .relative()
+                        .map(crate::hit!(label.clone()))
+                        .child(label),
+                )
+                .flex()
+                .items_center()
+                .flex_none()
+                .px_2()
+                .gap_0p5()
                 .when(self.coordinator_warning(&repo.root).is_some(), |button| {
-                    button.flex().items_center().gap_2().pr_5().child(
+                    button.child(
                         div()
+                            .relative()
                             .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
                             .flex_none()
+                            .px_0p5()
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(rgb(if active { t.background } else { t.colors[0] }))
                             .child("!"),
                     )
-                })
-                .when_some(count_label(self.waiting_count(index)), |button, count| {
-                    button.child(t.dot(count, false).absolute().top(px(-7.)).right(px(-6.)))
-                })
-                .when_some(
-                    self.pull_count(index).and_then(count_label),
-                    |button, count| {
-                        button.child(
-                            t.dot(count, true)
-                                .absolute()
-                                .bottom(px(-7.))
-                                .right(px(-6.))
-                                .id(("waiting-pulls", index))
-                                .map(crate::hit!(format!(
-                                    "waiting pulls {}",
-                                    model::name(&repo.root)
-                                )))
-                                .hover(|dot| dot.border_color(rgb(t.foreground)))
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    cx.stop_propagation();
-                                    if s.repo != index {
-                                        s.change_repo(index);
-                                        s.navigate(Event::Switch, cx);
-                                    }
-                                    // A direct route to the list even with a card, viewer or hidden pane.
-                                    if s.decision_image() {
-                                        drop(s.viewer_event(crate::viewer::Event::Close, None));
-                                    }
+                });
+            for (name, event, color, n) in [
+                (
+                    "questions",
+                    Event::ShowQuestions,
+                    t.accent,
+                    self.waiting_count(index),
+                ),
+                (
+                    "pulls",
+                    Event::ShowPulls,
+                    t.colors[0],
+                    self.pull_count(index).unwrap_or_default(),
+                ),
+                ("go", Event::ShowGo, t.colors[1], self.go_count(index)),
+            ] {
+                if let Some(count) = count_label(n) {
+                    button = button.child(
+                        t.dot(count, color)
+                            .id((name, index))
+                            .map(crate::hit!(format!(
+                                "waiting {name} {}",
+                                model::name(&repo.root)
+                            )))
+                            .hover(|dot| dot.border_color(rgb(t.foreground)))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                cx.stop_propagation();
+                                if s.repo != index {
+                                    s.change_repo(index);
+                                    s.navigate(Event::Switch, cx);
+                                }
+                                if s.decision_image() {
+                                    drop(s.viewer_event(crate::viewer::Event::Close, None));
+                                }
+                                if event == Event::ShowPulls {
                                     s.desk.pull = None;
-                                    s.navigate(Event::ShowPulls, cx);
-                                })),
-                        )
-                    },
-                )
+                                }
+                                s.navigate(event, cx);
+                            })),
+                    );
+                }
+            }
+            button
         } else {
             t.button(("repo", index), format!("{label}  !"), active)
                 .bg(rgb(if active { t.colors[2] } else { t.surface }))
@@ -279,11 +305,7 @@ impl Render for Shell {
             }
             let mut switcher = row()
                 .id("repos")
-                // Leave room inside the scroll clip without moving the last tab.
-                .py(px(7.))
-                .my(px(-7.))
-                .pr(px(6.))
-                .mr(px(-6.))
+                .min_w_0()
                 .track_scroll(&self.scroll.repos)
                 .overflow_x_scroll();
             for (index, repo) in model.repos.iter().enumerate() {

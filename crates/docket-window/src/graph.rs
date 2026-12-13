@@ -1,5 +1,5 @@
 //! The core owns the route. This view converts slots to pixels and handles gestures.
-mod batch;
+pub(super) mod batch;
 mod diagram;
 mod motion;
 mod paint;
@@ -252,6 +252,7 @@ impl Viewport {
             | Nav::ShowPulls
             | Nav::ShowList
             | Nav::Switch
+            | Nav::ShowGo
             | Nav::Pick
             | Nav::OpenDocument
             | Nav::Back
@@ -304,6 +305,7 @@ impl Viewport {
             | Nav::ShowPulls
             | Nav::ShowList
             | Nav::Switch
+            | Nav::ShowGo
             | Nav::Go
             | Nav::Ungo
             | Nav::OpenDocument

@@ -136,6 +136,15 @@ class Commands(unittest.TestCase):
         with tempfile.TemporaryDirectory() as linked:
             git('worktree', 'add', '-q', '-b', 'older', linked)
             self.put('test-2')
+            # An older branch cannot distinguish deleted tickets from newly filed ones.
+            entry = self.root / '.git/docket/not-now/test-2'
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_text('0' * 64)
+            self.assertFalse(self.read('check', cwd=linked).get('warnings'))
+            refused = self.run_cli('check', '--clean-go', '--owner', cwd=linked)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn('main checkout', refused.stderr)
+            self.assertTrue(entry.exists())
             mark = self.read('go', 'test-2', '--owner')
             check = self.run_cli('check', cwd=linked)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
@@ -157,6 +166,17 @@ class Commands(unittest.TestCase):
                 git('-c', f'core.hooksPath={hook.parent}', 'commit', '-qam', 'change', cwd=linked)
             (self.root / '.git/docket/go/test-2').write_text('{}')
             self.assertEqual(self.run_cli('check', cwd=linked).returncode, 2)
+
+    def test_not_now_missing_in_main(self):
+        self.put('test-1')
+        entry = self.root / '.git/docket/not-now/test-2'
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_text('0' * 64)
+        report = self.read('check')
+        self.assertTrue(report['valid'])
+        self.assertIn('test-2', str(report['warnings']))
+        self.read('check', '--clean-go', '--owner')
+        self.assertFalse(entry.exists())
 
     def test_store_check(self):
         self.put('test-1')

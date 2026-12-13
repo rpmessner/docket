@@ -114,6 +114,7 @@ pub(crate) fn live_labels() -> io::Result<Option<std::collections::BTreeSet<Stri
 pub(crate) enum List {
     All,
     Ready,
+    Unmarked,
     Go,
 }
 #[derive(Serialize)]
@@ -137,6 +138,14 @@ pub(crate) fn tickets(
     };
     let live = snapshot.as_ref();
     let tickets = match list {
+        List::Unmarked => repo
+            .waiting_go(live, false)
+            .into_iter()
+            .filter(|ticket| {
+                status.is_none_or(|s| s == ticket.status.as_str())
+                    && kind.is_none_or(|k| k == ticket.ticket_type.as_str())
+            })
+            .collect(),
         List::Go => repo.ready_go_with_live(status, kind, live),
         List::Ready => repo.ready_with_live(status, kind, live),
         List::All => repo.list(status, kind),
@@ -165,6 +174,9 @@ pub(crate) fn tickets(
         .flatten()
         .collect::<Vec<_>>()
         .join(", ");
+        if matches!(list, List::Unmarked) {
+            return writeln!(out, "Nothing is waiting for your Go.");
+        }
         if matches!(list, List::Go) {
             return writeln!(out, "No matching approved work is ready.");
         }

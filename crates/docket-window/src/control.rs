@@ -50,6 +50,7 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         Event::ShowTimeline => "Timeline",
         Event::ShowList => "List",
         Event::ShowPulls => "Pull requests",
+        Event::ShowGo => "Go",
         Event::Next => "Next epic",
         Event::Previous => "Previous epic",
         Event::ZoomIn => "Zoom in",
@@ -80,6 +81,7 @@ impl Shell {
     pub(super) fn state(&self) -> WindowState {
         let graph = self.screen.graph();
         let (selection, zoom, pan) = self.graph.state();
+        let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
         WindowState {
             pid: std::process::id(),
             screen: format!("{:?}", self.current()),
@@ -114,7 +116,9 @@ impl Shell {
                 .as_ref()
                 .and_then(|m| m.repos.get(self.repo))
                 .map(|r| model::name(&r.root)),
-            selection: if self.current().pulls() {
+            selection: if self.current() == State::Go {
+                None
+            } else if self.current().pulls() {
                 self.desk.pull.clone()
             } else if self.current() == self.desk.decision {
                 self.desk.question.clone()
@@ -146,17 +150,13 @@ impl Shell {
                 })
                 .collect(),
             pulls: self.pulls.numbers(),
-            pulls_by_repo: self
-                .model
-                .iter()
-                .flat_map(|m| m.repos.iter().enumerate())
+            pulls_by_repo: repos()
                 .filter_map(|(i, r)| self.pull_count(i).map(|n| (r.root.clone(), n)))
                 .collect(),
-            waiting_by_repo: self
-                .model
-                .iter()
-                .flat_map(|m| m.repos.iter())
-                .enumerate()
+            go_by_repo: repos()
+                .map(|(index, repo)| (repo.root.clone(), self.go_count(index)))
+                .collect(),
+            waiting_by_repo: repos()
                 .map(|(index, repo)| (repo.root.clone(), self.waiting_count(index)))
                 .collect(),
             epic: self.epic(),
@@ -248,7 +248,10 @@ impl Shell {
         event: Event,
         target: Option<String>,
     ) -> Result<(), String> {
-        if matches!(event, Event::ShowQuestions | Event::ShowPulls) {
+        if matches!(
+            event,
+            Event::ShowQuestions | Event::ShowPulls | Event::ShowGo
+        ) {
             return self.decision_transition(event, target);
         }
         let from = self.current();

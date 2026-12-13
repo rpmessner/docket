@@ -334,6 +334,59 @@ fn narrow_remembers_ticket() {
 }
 mod wake;
 
+#[test]
+fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
+    let mut s = Session::sized(1198., 689.);
+    drop(s.ask(None));
+    for finder in ["Graph", "Timeline", "List", "Board"] {
+        s.hit(finder);
+        let before = s.state().tickets;
+        s.hit("Go");
+        s.hit("read go test-1.1");
+        assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+        s.hit("Close");
+        assert_eq!(s.state().tickets, before);
+        assert_eq!(s.state().screen, "Go");
+        s.hit("waiting questions alpha");
+        assert_eq!(s.state().screen, "Questions");
+    }
+}
+
+#[test]
+fn go_tab_reads_and_marks_in_the_selected_checkout() {
+    for width in [658., 860., 1198., 1600.] {
+        let mut s = Session::sized(width, 689.);
+        s.hit("waiting go beta");
+        assert_eq!(s.state().decisions, "Go");
+        s.hit("read go test-1.1");
+        assert_eq!(s.state().close_to.as_deref(), Some("Go"));
+        s.hit("Close");
+        assert_eq!(s.state().screen, "Go");
+        let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
+        s.hit("Mark go");
+        assert!(mark.exists());
+        assert!(!s.dir.path().join("alpha/.git/docket/go/test-1.1").exists());
+        s.hit("Undo");
+        assert!(!mark.exists());
+        s.hit("Not now");
+        s.hit("Show hidden (1)");
+        s.hit("alpha");
+        s.hit("Questions");
+        s.hit("beta");
+        assert_eq!(s.state().decisions, "Go");
+        s.hit("Bring back");
+        s.hit("Not now");
+        s.hit("Show hidden (1)");
+        s.hit("Bring back");
+        s.hit("Mark all go");
+        assert!(!mark.exists());
+        s.hit("Confirm");
+        assert!(mark.exists());
+        s.hit("Undo");
+        assert!(!mark.exists());
+    }
+}
+
 struct Session {
     app: HeadlessAppContext,
     handle: WindowHandle<Shell>,

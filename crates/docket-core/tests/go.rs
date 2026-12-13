@@ -86,9 +86,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn batch_go() {
-        use docket_core::Role;
+    fn batch_fixture() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("temp");
         let mut git = std::process::Command::new("git");
         for (key, _) in std::env::vars_os() {
@@ -114,6 +112,17 @@ mod tests {
             (6, marked(MARK).replace("type: task", "type: epic")),
             (7, BASE.replace("parent: null", "parent: test-6")),
             (8, BASE.to_owned()),
+            (9, BASE.replace("type: task", "type: epic")),
+            (
+                10,
+                BASE.replace("type: task", "type: epic")
+                    .replace("2026", "2025"),
+            ),
+            (
+                11,
+                BASE.replace("parent: null", "parent: test-9")
+                    .replace("blocked_by: []", "blocked_by: [test-1]"),
+            ),
         ] {
             fs::File::create_new(tickets.join(format!("test-{id}.md")))
                 .expect("fixture")
@@ -123,6 +132,52 @@ mod tests {
                 )
                 .expect("write");
         }
+        dir
+    }
+    #[test]
+    fn waiting_go() {
+        let dir = batch_fixture();
+        let load = || Repository::load(dir.path()).expect("load");
+        let mut repo = load();
+        let live = ["test-8".to_owned(), "test-5".to_owned()].into();
+        let ids = repo.unmarked_ready(Some(&live));
+        let owner = Some(docket_core::Role::Owner);
+        let waiting = |repo: &Repository| {
+            repo.waiting_go(Some(&["test-8".to_owned()].into()), false)
+                .into_iter()
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(waiting(&repo), ["test-1", "test-2", "test-5", "test-10"]);
+        assert!(repo.not_now("test-1", true, None).is_err());
+        repo.not_now("test-1", true, owner).expect("hide");
+        assert_eq!(waiting(&load()), ["test-2", "test-5", "test-10"]);
+        assert!(repo.mark_waiting(&ids, Some(&live), owner).is_err());
+        repo.not_now("test-1", false, owner).expect("restore");
+        let empty = ["test-10".to_owned()].into();
+        assert!(repo.mark_waiting(&empty, Some(&live), None).is_err());
+        let receipt = repo
+            .mark_waiting(&empty, Some(&live), owner)
+            .expect("empty epic");
+        repo.undo_go(&receipt, owner).expect("undo empty epic");
+        let hidden = dir.path().join(".git/docket/not-now/test-20");
+        fs::File::create(&hidden)
+            .unwrap()
+            .write_all(b"invalid")
+            .expect("bad entry");
+        assert!(Repository::load(dir.path()).is_err());
+        fs::File::create(&hidden)
+            .unwrap()
+            .write_all(&[b'0'; 64])
+            .expect("obsolete entry");
+        assert!(Repository::clean_go(dir.path(), None).is_err());
+        assert!(hidden.exists());
+        Repository::clean_go(dir.path(), owner).expect("clean");
+        assert!(!hidden.exists());
+    }
+    #[test]
+    fn batch_go() {
+        let dir = batch_fixture();
         let load = || Repository::load(dir.path()).expect("load");
         let mut repo = load();
         let live = ["test-8".to_owned(), "test-5".to_owned()].into();
@@ -132,7 +187,7 @@ mod tests {
         );
         let ids = repo.unmarked_ready(Some(&live));
         assert_eq!(ids, ["test-1".to_owned(), "test-2".to_owned()].into());
-        let owner = Some(Role::Owner);
+        let owner = Some(docket_core::Role::Owner);
         assert!(repo.mark_ready(&ids, Some(&live), None).is_err());
         for id in [3, 4, 5, 6, 7, 8] {
             let mut stale = ids.clone();
@@ -151,7 +206,7 @@ mod tests {
         let receipt = repo.mark_ready(&ids, Some(&live), owner).expect("mark");
         assert_eq!(load().ready_go(None, None).len(), 4);
         assert_eq!(
-            fs::read_to_string(tickets.join("test-1.md")).expect("ticket"),
+            fs::read_to_string(dir.path().join("tickets/test-1.md")).expect("ticket"),
             BASE
         );
         assert!(dir.path().join(".git/docket/go/test-1").is_file());

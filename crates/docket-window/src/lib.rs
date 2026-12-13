@@ -20,6 +20,7 @@ mod divider;
 mod drawer;
 mod editor;
 mod evidence;
+mod go;
 mod graph;
 #[cfg(test)]
 mod input_tests;
@@ -79,6 +80,7 @@ struct Shell {
     document: Option<String>,
     drawer: drawer::Sections,
     inbox: questions::Inbox,
+    go: go::Panel,
     evidence: evidence::Evidence,
     viewer: Option<viewer::Viewer>,
     screen: State,
@@ -226,6 +228,7 @@ impl Shell {
             document: None,
             drawer: drawer::Sections::default(),
             inbox: questions::Inbox::default(),
+            go: go::Panel::default(),
             evidence: evidence::Evidence::default(),
             viewer: None,
             screen: State::Dashboard,
@@ -253,6 +256,10 @@ impl Shell {
         self.update_health(&mut model, cx);
         let startup = self.model.is_none();
         self.installed = Some(Instant::now());
+        self.go.reload();
+        for view in self.views.values_mut() {
+            view.go.reload();
+        }
         self.pulls.configure(&model);
         if current.is_none() {
             self.save_view();

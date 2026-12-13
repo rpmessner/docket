@@ -61,7 +61,16 @@ pub struct Repository {
     legacy: BTreeMap<String, ticket::GoMark>,
     stale: Vec<String>,
     unknown: Vec<String>,
+    pub(crate) deferred: Box<Deferred>,
     pub repo_limit: Option<u32>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Deferred {
+    hashes: BTreeMap<String, String>,
+    hidden: BTreeSet<String>,
+    pub(crate) closed: Vec<String>,
+    pub(crate) missing: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -134,6 +143,7 @@ impl Repository {
         mut sources: Option<&mut BTreeMap<PathBuf, String>>,
         store: Option<&Path>,
     ) -> Result<Self, RepositoryError> {
+        use sha2::{Digest as _, Sha256};
         let directory = root.join("tickets");
         let metadata = fs::symlink_metadata(&directory).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -154,6 +164,7 @@ impl Repository {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| io(&directory, error))?;
         paths.sort();
+        let mut hashes = BTreeMap::new();
         let mut tickets = BTreeMap::new();
         for path in paths {
             if path.extension().is_none_or(|extension| extension != "md") {
@@ -176,6 +187,17 @@ impl Repository {
             if path.file_stem().and_then(|name| name.to_str()) != Some(ticket.id.as_str()) {
                 return Err(invalid(&path, "id must match filename"));
             }
+            hashes.insert(
+                ticket.id.clone(),
+                Sha256::digest(text.as_bytes()).iter().try_fold(
+                    String::with_capacity(64),
+                    |mut hex, byte| {
+                        use std::fmt::Write as _;
+                        write!(hex, "{byte:02x}").map_err(|e| invalid(&path, e.to_string()))?;
+                        Ok::<_, RepositoryError>(hex)
+                    },
+                )?,
+            );
             if let Some(files) = &mut sources {
                 files.insert(path, text);
             }
@@ -186,6 +208,10 @@ impl Repository {
             legacy: BTreeMap::new(),
             stale: Vec::new(),
             unknown: Vec::new(),
+            deferred: Box::new(Deferred {
+                hashes,
+                ..Deferred::default()
+            }),
             repo_limit: None,
             config: crate::config::Config::load(root)?,
             tickets,
@@ -267,6 +293,41 @@ impl Repository {
                 .then_with(|| natural_cmp(&a.id, &b.id))
         });
         tickets
+    }
+
+    #[must_use]
+    pub fn waiting_go(
+        &self,
+        live: Option<&BTreeSet<String>>,
+        include_hidden: bool,
+    ) -> Vec<&Ticket> {
+        let parents: BTreeSet<_> = self
+            .tickets
+            .values()
+            .filter(|t| t.status != Status::Closed)
+            .filter_map(|t| t.parent.as_ref())
+            .collect();
+        let mut rows: Vec<_> = self
+            .tickets
+            .values()
+            .filter(|t| {
+                (include_hidden || !self.is_hidden(&t.id))
+                    && (t.ticket_type != TicketType::Epic || !parents.contains(&t.id))
+                    && crate::graph::state(self, t, live) == crate::graph::State::Ready
+                    && self.go_source(&t.id).is_none()
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            b.created
+                .cmp(&a.created)
+                .then_with(|| natural_cmp(&a.id, &b.id))
+        });
+        rows
+    }
+
+    #[must_use]
+    pub fn is_hidden(&self, id: &str) -> bool {
+        self.deferred.hidden.contains(id)
     }
 
     #[must_use]

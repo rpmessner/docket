@@ -38,7 +38,19 @@ impl Repository {
         live: Option<&BTreeSet<String>>,
         role: Option<Role>,
     ) -> Result<GoReceipt, RepositoryError> {
-        self.batch_go(ids, live, role, None)
+        self.batch_go(ids, live, role, None, false)
+    }
+
+    /// Approve only the previewed Decisions rows, including eligible empty epics.
+    /// # Errors
+    /// Refuses non-owner, changed, hidden or no longer ready rows.
+    pub fn mark_waiting(
+        &mut self,
+        ids: &BTreeSet<String>,
+        live: Option<&BTreeSet<String>>,
+        role: Option<Role>,
+    ) -> Result<GoReceipt, RepositoryError> {
+        self.batch_go(ids, live, role, None, true)
     }
 
     /// # Errors
@@ -56,6 +68,7 @@ impl Repository {
             None,
             role,
             Some(receipt),
+            false,
         )
         .map(drop)
     }
@@ -66,13 +79,30 @@ impl Repository {
         live: Option<&BTreeSet<String>>,
         role: Option<Role>,
         undo: Option<&GoReceipt>,
+        waiting: bool,
     ) -> Result<GoReceipt, RepositoryError> {
         store::owner(&self.root, role)?;
         let root = self.root.clone();
         Self::with_store(&root, |store| {
             let mut sources = BTreeMap::new();
             let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(store))?;
-            if ids.is_empty() || (undo.is_none() && !ids.is_subset(&repo.unmarked_ready(live))) {
+            if waiting {
+                let eligible = repo
+                    .waiting_go(live, false)
+                    .into_iter()
+                    .map(|t| t.id.clone())
+                    .collect();
+                if ids.is_empty()
+                    || !ids.is_subset(&eligible)
+                    || ids
+                        .iter()
+                        .any(|id| self.deferred.hashes.get(id) != repo.deferred.hashes.get(id))
+                {
+                    return Err(invalid(&root, "Ready work changed. Review the Go list"));
+                }
+            } else if ids.is_empty()
+                || (undo.is_none() && !ids.is_subset(&repo.unmarked_ready(live)))
+            {
                 return Err(invalid(&root, "Ready work changed. Review the graph"));
             }
             let dir = store.join("go");
