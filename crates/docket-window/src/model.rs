@@ -11,6 +11,7 @@ struct Config {
     #[serde(default)]
     repos: Vec<PathBuf>,
     coordinator: Option<String>,
+    notifications: Option<bool>,
 }
 
 pub(super) fn loading(elapsed: Duration) -> Option<&'static str> {
@@ -67,6 +68,7 @@ impl QuestionFeed {
 pub(super) struct Model {
     pub repos: Vec<docket_core::Repository>,
     pub coordinator: Option<String>,
+    pub notifications: Option<bool>,
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
@@ -123,6 +125,7 @@ impl Model {
             )),
             Ok(data) => {
                 model.coordinator = data.coordinator;
+                model.notifications = data.notifications;
                 for path in data.repos {
                     let root = docket_platform::expand_home(path);
                     model.observe(&root.join("tickets"));

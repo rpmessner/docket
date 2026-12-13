@@ -245,6 +245,7 @@ impl Shell {
             .and_then(|store| store.respond(q, action))
             .map_err(|e| format!("Could not save response: {e}"))?;
         self.inbox.last_write = Some(Instant::now());
+        self.alerts.published(&change.question);
         self.inbox.notices.remove(id);
         if let (Some(asker), Some(message)) =
             (change.question.header.asked_by.clone(), change.notification)

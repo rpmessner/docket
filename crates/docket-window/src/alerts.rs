@@ -1,0 +1,201 @@
+//! The question snapshot arrives before the independent pull reads. New
+//! questions need not wait for the last checkout to finish its first read.
+use crate::{Shell, State as Screen, model::name};
+use docket_core::question::{Question, State as Status};
+use docket_platform::Notification;
+use gpui::prelude::*;
+use std::{
+    collections::BTreeSet,
+    io::{self, Write},
+    path::Path,
+    sync::Arc,
+};
+
+docket_fsm::machine! {
+    states { First, Loading, Live }
+    events { Question, Pull, Pending, Settled, Suppressed }
+    effects { Count, Send, Summarize }
+    refusals {}
+    transitions {
+        First + Question => First / [Count];
+        Loading + Question => Loading / [Send];
+        Live + Question => Live / [Send];
+        First + Pull => First / [Count];
+        Loading + Pull => Loading / [Count];
+        Live + Pull => Live / [Send];
+        First | Loading + Pending => Loading;
+        First | Loading + Settled => Live / [Summarize];
+        Live + Pending => Live;
+        Live + Settled => Live;
+        First + Suppressed => First;
+        Loading + Suppressed => Loading;
+        Live + Suppressed => Live;
+    }
+    refuse {}
+}
+
+type Backend = dyn Fn(&Notification) -> io::Result<()> + Send + Sync;
+
+pub(super) struct Alerts {
+    phase: State,
+    seen: BTreeSet<String>,
+    startup: BTreeSet<String>,
+    send: Arc<Backend>,
+}
+
+// Evidence and reopening create a new open revision of the same question.
+fn question_key(q: &Question) -> String {
+    format!("{}:{}", q.header.id, q.history.len())
+}
+
+impl Alerts {
+    pub(super) fn new(
+        send: impl Fn(&Notification) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            phase: State::First,
+            seen: BTreeSet::new(),
+            startup: BTreeSet::new(),
+            send: Arc::new(send),
+        }
+    }
+
+    pub(super) fn published(&mut self, q: &Question) {
+        self.seen.insert(question_key(q));
+    }
+
+    fn observe(
+        &mut self,
+        event: Event,
+        key: String,
+        root: &Path,
+        body: impl FnOnce() -> String,
+        cx: &Context<Shell>,
+    ) {
+        if !self.seen.insert(key.clone()) {
+            return;
+        }
+        let Ok(next) = step(self.phase, event);
+        if next.effects.contains(&Effect::Count) {
+            self.startup.insert(key);
+        } else if next.effects.contains(&Effect::Send) {
+            self.dispatch(
+                Notification {
+                    key,
+                    title: format!("docket · {}", name(root)),
+                    body: body(),
+                },
+                cx,
+            );
+        }
+    }
+
+    fn dispatch(&self, notice: Notification, cx: &Context<Shell>) {
+        let send = Arc::clone(&self.send);
+        cx.background_spawn(async move {
+            if let Err(error) = send(&notice) {
+                drop(writeln!(
+                    io::stderr(),
+                    "docket desktop notification failed: {error}"
+                ));
+            }
+        })
+        .detach();
+    }
+
+    fn finish(&mut self, settled: bool, questions: usize, pulls: usize, cx: &Context<Shell>) {
+        let Ok(next) = step(
+            self.phase,
+            if settled {
+                Event::Settled
+            } else {
+                Event::Pending
+            },
+        );
+        self.phase = next.to;
+        if next.effects.contains(&Effect::Summarize) && (questions != 0 || pulls != 0) {
+            let plural = |n| if n == 1 { "" } else { "s" };
+            self.dispatch(
+                Notification {
+                    key: "startup".into(),
+                    title: "docket".into(),
+                    body: format!(
+                        "{questions} question{}, {pulls} pull request{} waiting",
+                        plural(questions),
+                        plural(pulls)
+                    ),
+                },
+                cx,
+            );
+        }
+        if settled {
+            self.startup.clear();
+        }
+    }
+}
+
+impl Shell {
+    pub(super) fn check_alerts(&mut self, cx: &Context<Self>) {
+        let Some(model) = &self.model else { return };
+        let mut settled = true;
+        let mut questions = BTreeSet::new();
+        let mut pulls = BTreeSet::new();
+        for (index, repo) in model.repos.iter().enumerate() {
+            let event = |screen, item| {
+                if model.notifications == Some(false)
+                    || (self.active && index == self.repo && self.screen == screen)
+                {
+                    Event::Suppressed
+                } else {
+                    item
+                }
+            };
+            let root = &repo.root;
+            let records = model.questions.get(root).map_or(&[][..], Vec::as_slice);
+            let question = event(Screen::Questions, Event::Question);
+            for q in records.iter().filter(|q| q.header.status == Status::Open) {
+                let key = question_key(q);
+                self.alerts
+                    .observe(question, key.clone(), root, || q.header.title.clone(), cx);
+                if question == Event::Question && self.alerts.startup.contains(&key) {
+                    questions.insert(key);
+                }
+            }
+            settled &= self.pulls.settled(root);
+            let pull = event(Screen::Pulls, Event::Pull);
+            if let Some(rows) = self.pulls.waiting(root, records) {
+                for (url, number, text) in rows {
+                    self.alerts.observe(
+                        pull,
+                        url.to_owned(),
+                        root,
+                        || format!("#{number} {text}"),
+                        cx,
+                    );
+                    if pull == Event::Pull && self.alerts.startup.contains(url) {
+                        pulls.insert(url);
+                    }
+                }
+            }
+        }
+        self.alerts
+            .finish(settled, questions.len(), pulls.len(), cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_initial_settlement_can_summarize() {
+        for row in TABLE {
+            for &state in row.from {
+                let Ok(next) = step(state, row.event);
+                assert_eq!(
+                    next.effects.contains(&Effect::Summarize),
+                    state != State::Live && row.event == Event::Settled
+                );
+            }
+        }
+    }
+}
