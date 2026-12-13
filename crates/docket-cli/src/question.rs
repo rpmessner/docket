@@ -1,6 +1,6 @@
 mod answer;
 mod evidence;
-mod herdr;
+use docket_core::question::delivery as herdr;
 mod ls;
 mod new;
 mod reopen;

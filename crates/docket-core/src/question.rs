@@ -1,5 +1,6 @@
 //! Question lifecycle. Only a successful publication can yield a notification.
 use serde::{Deserialize, Serialize};
+pub mod delivery;
 mod record;
 mod store;
 pub use record::{Asker, Draft, Entry, Header, Question};
