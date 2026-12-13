@@ -7,6 +7,35 @@ use serde::Serialize;
 pub(crate) fn version() -> io::Result<()> {
     writeln!(io::stdout().lock(), "docket {}", env!("CARGO_PKG_VERSION"))
 }
+pub(crate) fn path(path: &std::path::Path, use_json: bool) -> io::Result<()> {
+    if use_json {
+        #[derive(Serialize)]
+        struct Document<'a> {
+            path: &'a std::path::Path,
+        }
+        return json(&Document { path });
+    }
+    writeln!(io::stdout().lock(), "{}", path.display())
+}
+pub(crate) fn check(report: &docket_core::check::Report, use_json: bool) -> io::Result<()> {
+    if use_json {
+        return json(report);
+    }
+    let mut err = io::stderr().lock();
+    for warning in &report.warnings {
+        writeln!(err, "warning: {warning}")?;
+    }
+    for issue in &report.errors {
+        writeln!(err, "{}: {}", issue.file, issue.reason)?;
+        if let Some(command) = &issue.command {
+            writeln!(err, "  {command}")?;
+        }
+    }
+    if report.valid {
+        writeln!(io::stdout().lock(), "tickets valid")?;
+    }
+    Ok(())
+}
 fn json(value: &impl Serialize) -> io::Result<()> {
     let mut out = io::stdout().lock();
     serde_json::to_writer(&mut out, value)?;
