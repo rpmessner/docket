@@ -745,7 +745,10 @@ fn pull_without_ticket_waits_for_new_ticket_choice() {
     s.click(415., 698.);
     s.draw();
     s.click(100., 130.);
+    assert_eq!(s.state().screen, "PullReading");
+    s.click(80., 85.);
     assert_eq!(s.state().recorded_open.as_deref(), Some(url));
+    s.click(945., 85.);
     s.click(930., 150.);
     // Clicking again cannot create a ticket without explicit confirmation.
     s.click(930., 150.);
@@ -844,6 +847,104 @@ fn pull_closed_confirmation_routes_to_questions() {
     s.click(930., 150.);
     assert_eq!(s.state().screen, "Questions");
     assert!(store.show(&id).expect("question").open_confirmation(url));
+}
+#[test]
+fn pull_card_renders_screenshot_pair_and_opens_viewer() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let before = "https://github.com/user-attachments/assets/123";
+    let after = "https://raw.githubusercontent.com/demo/app/main/after.png";
+    let body = format!(
+        "## Evidence\n\nBefore | After\n---|---\n![original]({before}) | ![updated]({after})\n\n```diff\n-old\n+new\n```"
+    );
+    let data = SAMPLE.replace(
+        r#""body":"""#,
+        &format!(r#""body":{}"#, serde_json::to_string(&body).expect("body")),
+    );
+    let png = s.dir.path().join("sample.png");
+    image::RgbImage::new(400, 100).save(&png).expect("png");
+    stub(
+        s.dir.path(),
+        &format!(
+            "if [ \"$1\" = api ]; then exec /usr/bin/dd if={} status=none; fi\nprintf '%s' '{data}'",
+            png.display()
+        ),
+    );
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    s.click(320., 145.);
+    s.draw();
+    s.click(180., 330.);
+    assert_eq!(s.state().viewer.as_deref(), Some(before));
+    s.shell
+        .update(&mut s.app, |shell, _| {
+            shell.viewer_event(crate::viewer::Event::Next, None)
+        })
+        .expect("next screenshot");
+    assert_eq!(s.state().viewer.as_deref(), Some(after));
+}
+#[test]
+fn pull_failed_image_keeps_link_and_approval_prompt() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let (store, _) = s.ask(None);
+    let url = "https://github.com/user-attachments/assets/404";
+    let row = SAMPLE.replace("feat/test-1.1-index", "no-match").replace(
+        r#""body":"""#,
+        &format!(r#""body":"![Missing capture]({url})""#),
+    );
+    stub(
+        s.dir.path(),
+        &format!("if [ \"$1\" = api ]; then printf 'not an image'; else printf '%s' '{row}'; fi"),
+    );
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    s.click(320., 145.);
+    s.draw();
+    s.click(100., 240.);
+    assert_eq!(s.state().recorded_open.as_deref(), Some(url));
+    assert!(s.state().viewer.is_none());
+    s.click(930., 150.);
+    assert_eq!(store.list().expect("before confirmation").len(), 1);
+    s.click(140., 225.);
+    assert!(
+        store
+            .list()
+            .expect("confirmed")
+            .iter()
+            .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
+    );
+}
+#[test]
+fn pull_card_opens_empty_description_approves_and_closes() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let (store, _) = s.ask(None);
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pulls.path = Some(s.dir.path().into());
+    });
+    s.click(415., 698.);
+    s.draw();
+    s.click(320., 145.);
+    assert_eq!(s.state().screen, "PullReading");
+    assert_eq!(store.list().expect("no approval").len(), 1);
+    s.click(930., 154.);
+    assert!(
+        store
+            .list()
+            .expect("list")
+            .iter()
+            .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
+    );
+    s.click(945., 85.);
+    assert_eq!(s.state().screen, "Pulls");
 }
 #[test]
 fn approve_pull_reuses_open_confirm() {

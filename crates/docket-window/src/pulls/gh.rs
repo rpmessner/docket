@@ -47,7 +47,7 @@ struct File {
     change_type: String,
 }
 
-// Keep only possible IDs, not entire PR descriptions and diffs in every render snapshot.
+// Infer ticket candidates once, independently of the displayed Markdown.
 fn mentions(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
         .filter_map(|word| {
@@ -88,6 +88,7 @@ impl Response {
             mentions(&self.body),
             files,
         ];
+        pull.body = self.body.into();
         pull.sources = super::Sources { ordered, added }.into();
         pull
     }
@@ -120,10 +121,11 @@ fn drain(
 }
 
 pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Listing {
-    let bytes = run(
+    run(
         root,
         path,
         timeout,
+        16 * 1024 * 1024,
         &[
             "pr",
             "list",
@@ -134,8 +136,8 @@ pub(super) fn fetch(root: &Path, path: Option<&OsStr>, timeout: Duration) -> Lis
             "--json",
             "number,title,url,headRefName,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
         ],
-    )?;
-    parse(&bytes)
+    )
+    .and_then(|bytes| parse(&bytes))
 }
 
 #[derive(serde::Deserialize)]
@@ -159,6 +161,7 @@ pub(super) fn outcome(
         root,
         path,
         Duration::from_secs(12),
+        1024 * 1024,
         &["pr", "view", url, "--json", "state"],
     )?;
     serde_json::from_slice::<View>(&bytes)
@@ -166,10 +169,11 @@ pub(super) fn outcome(
         .map_err(|_e| INVALID)
 }
 
-fn run(
+pub(super) fn run(
     root: &Path,
     path: Option<&OsStr>,
     timeout: Duration,
+    limit: u64,
     args: &[&str],
 ) -> Result<Vec<u8>, &'static str> {
     let started = Instant::now();
@@ -199,8 +203,7 @@ fn run(
     // Drain both pipes concurrently; neither a full pipe nor a descendant
     // retaining a descriptor may extend the deadline. Never forward stderr.
     let mut read = || {
-        const LIMIT: u64 = 16 * 1024 * 1024;
-        let out = drain(child.stdout.take().ok_or(FAILED)?, LIMIT).map_err(|_error| FAILED)?;
+        let out = drain(child.stdout.take().ok_or(FAILED)?, limit).map_err(|_error| FAILED)?;
         let err = drain(child.stderr.take().ok_or(FAILED)?, 65536).map_err(|_error| FAILED)?;
         let remaining = || timeout.checked_sub(started.elapsed()).ok_or(TIMEOUT);
         let receive = |rx: mpsc::Receiver<io::Result<Vec<u8>>>| {
@@ -210,7 +213,7 @@ fn run(
         };
         let bytes = receive(out)?;
         let errors = receive(err)?;
-        if u64::try_from(bytes.len()).is_ok_and(|n| n >= LIMIT) {
+        if u64::try_from(bytes.len()).is_ok_and(|n| n >= limit) {
             return Err("gh response too large");
         }
         let status = loop {

@@ -78,6 +78,7 @@ pub(super) struct Prose<'a> {
     mono: &'static str,
     body: &'static str,
     source: String,
+    remote: bool,
     question: Option<String>,
     siblings: Arc<[String]>,
 }
@@ -110,9 +111,14 @@ impl<'a> Prose<'a> {
             mono,
             body,
             source: String::new(),
+            remote: false,
             question: None,
             siblings: Arc::default(),
         }
+    }
+    pub(super) fn pull(mut self) -> Self {
+        self.remote = true;
+        self
     }
     pub(super) fn document(mut self, source: &str, blocks: &[Block]) -> Self {
         self.source = source.into();
@@ -134,6 +140,7 @@ impl<'a> Prose<'a> {
         self.prose(
             "ask".into(),
             &[Span {
+                image: false,
                 text: q.ask.clone(),
                 style: crate::markdown::Style::default(),
             }],
@@ -141,6 +148,15 @@ impl<'a> Prose<'a> {
         )
     }
     fn targets(&self, span: &Span) -> Vec<(std::ops::Range<usize>, String)> {
+        if self.remote {
+            return span
+                .style
+                .link
+                .iter()
+                .filter(|url| url.starts_with("https://") && !url.contains(char::is_control))
+                .map(|url| (0..span.text.len(), url.clone()))
+                .collect();
+        }
         let root = self.shell.evidence_root();
         if let Some(url) = &span.style.link {
             vec![(0..span.text.len(), destination(root, &self.source, url))]
@@ -149,6 +165,26 @@ impl<'a> Prose<'a> {
         }
     }
     fn prose(&self, id: String, spans: &[Span], bold: bool) -> AnyElement {
+        if self.remote && spans.iter().any(|s| s.image) {
+            let mut items = div().w_full().flex().flex_col().gap_1();
+            for (i, group) in spans.chunk_by(|a, b| !a.image && !b.image).enumerate() {
+                let key = format!("{id}-{i}");
+                if let [span] = group
+                    && span.image
+                {
+                    items = items.child(self.shell.screenshot(
+                        key,
+                        span.style.link.as_deref().unwrap_or_default(),
+                        &span.text,
+                        self.theme,
+                        self.cx,
+                    ));
+                } else {
+                    items = items.child(self.prose(key, group, bold));
+                }
+            }
+            return items.into_any_element();
+        }
         let mut ranges = Vec::new();
         let mut links = Vec::new();
         let mut text = String::new();
@@ -260,46 +296,78 @@ impl<'a> Prose<'a> {
                 row.child(area.child(self.prose(format!("p{index}"), &block.spans, false)))
             }
             Kind::Rule => row.child(area.border_t_1().border_color(rgb(self.theme.border))),
-            Kind::Code => {
+            Kind::Code | Kind::Diff => {
                 let code = block
                     .spans
                     .iter()
                     .map(|s| s.text.as_str())
                     .collect::<String>();
+                let text = code.trim_end_matches('\n');
+                let runs = text
+                    .split_inclusive('\n')
+                    .map(|line| {
+                        let mut run = TextStyle::default().to_run(line.len());
+                        run.font.family = self.mono.into();
+                        run.color = rgb(match (&block.kind, line.as_bytes().first()) {
+                            (Kind::Diff, Some(b'+')) => self.theme.colors[1],
+                            (Kind::Diff, Some(b'-')) => self.theme.colors[2],
+                            (Kind::Diff, Some(b'@')) => self.theme.accent,
+                            _ => self.theme.foreground,
+                        })
+                        .into();
+                        run
+                    })
+                    .collect();
                 row.child(
                     area.rounded_md()
                         .bg(rgb(self.theme.background))
                         .p_2()
                         .font_family(self.mono)
-                        .child(code.trim_end_matches('\n').to_owned()),
+                        .child(StyledText::new(text.to_owned()).with_runs(runs)),
                 )
             }
-            Kind::Table(rows) => {
-                let mut table = area
-                    .border_t_1()
-                    .border_l_1()
-                    .border_color(rgb(self.theme.border));
-                for (n, cells) in rows.iter().enumerate() {
-                    let mut line = div()
-                        .flex()
-                        .w_full()
-                        .when(n == 0, |d| d.bg(rgb(self.theme.background)));
-                    for (col, cell) in cells.iter().enumerate() {
-                        line = line.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .p_1()
-                                .border_b_1()
-                                .border_r_1()
-                                .border_color(rgb(self.theme.border))
-                                .child(self.prose(format!("t{index}-{n}-{col}"), cell, n == 0)),
-                        );
-                    }
-                    table = table.child(line);
-                }
-                row.child(table)
-            }
+            Kind::Table(rows) => row.child(self.table(area, index, rows)),
         }
+    }
+    fn table(&self, area: Div, index: usize, rows: &[Vec<Vec<Span>>]) -> Div {
+        let mut table = area
+            .border_t_1()
+            .border_l_1()
+            .border_color(rgb(self.theme.border));
+        let stacked = self.remote
+            && self.shell.size.width < px(600.)
+            && rows.iter().flatten().flatten().any(|s| s.image);
+        for (n, cells) in rows.iter().enumerate() {
+            if stacked && n == 0 && rows.len() > 1 {
+                continue;
+            }
+            let mut line = div()
+                .flex()
+                .w_full()
+                .when(stacked, Styled::flex_col)
+                .when(n == 0, |d| d.bg(rgb(self.theme.background)));
+            for (col, cell) in cells.iter().enumerate() {
+                line = line.child(
+                    div()
+                        .when(!stacked, Styled::flex_1)
+                        .when(stacked, Styled::w_full)
+                        .min_w_0()
+                        .p_1()
+                        .border_b_1()
+                        .border_r_1()
+                        .border_color(rgb(self.theme.border))
+                        .when(stacked && n > 0, |d| {
+                            d.children(
+                                rows.first()
+                                    .and_then(|h| h.get(col))
+                                    .map(|h| self.prose(format!("th{index}-{n}-{col}"), h, true)),
+                            )
+                        })
+                        .child(self.prose(format!("t{index}-{n}-{col}"), cell, n == 0)),
+                );
+            }
+            table = table.child(line);
+        }
+        table
     }
 }

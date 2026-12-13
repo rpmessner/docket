@@ -1,12 +1,13 @@
 mod approval;
 mod gh;
+mod images;
 mod refresh;
 use refresh::{Cache, Trigger};
 #[cfg(test)]
 pub(super) mod tests;
 mod view;
 
-use crate::{Model, Shell, State};
+use crate::{Model, Shell};
 use docket_core::{
     Repository, Ticket,
     question::{Question, Questions, delivery},
@@ -29,6 +30,8 @@ struct Pull {
     head_ref_name: String,
     #[serde(skip)]
     sources: std::sync::Arc<Sources>,
+    #[serde(skip)]
+    body: std::sync::Arc<str>,
     created_at: String,
     is_draft: bool,
     mergeable: String,
@@ -192,6 +195,7 @@ enum Receipt {
 #[derive(Default, Clone)]
 pub(super) struct Feed {
     listings: BTreeMap<PathBuf, Cache>,
+    description: images::Description,
     requested: Option<Trigger>,
     choosing: Option<String>,
     receipts: BTreeMap<String, Receipt>,
@@ -271,6 +275,18 @@ impl Feed {
     }
 }
 impl Shell {
+    fn pull(&self, url: &str) -> Option<&Pull> {
+        self.pulls
+            .listings
+            .get(&self.repo()?.root)?
+            .rows
+            .as_ref()?
+            .iter()
+            .find(|p| p.url == url)
+    }
+    pub(super) fn has_pull(&self, url: &str) -> bool {
+        self.pull(url).is_some()
+    }
     pub(super) fn pull_count(&self, index: usize) -> Option<usize> {
         let repo = self.model.as_ref()?.repos.get(index)?;
         let questions = self.repo_questions(index);
@@ -283,7 +299,7 @@ impl Shell {
                 if this
                     .update(cx, |shell, cx| {
                         shell.fetch_pulls(Trigger::Tick, cx);
-                        if shell.screen == State::Pulls {
+                        if shell.screen.pulls() {
                             cx.notify();
                         }
                     })
@@ -296,6 +312,7 @@ impl Shell {
         .detach();
     }
     pub(super) fn refresh_pulls(&mut self, cx: &mut Context<Self>) {
+        self.prepare_description(cx);
         if let Some(trigger) = self.pulls.requested.take() {
             self.fetch_pulls(trigger, cx);
         }
@@ -394,7 +411,7 @@ impl Shell {
         event: approval::Event,
         cx: &mut Context<Self>,
     ) {
-        if self.screen != State::Pulls
+        if !self.screen.pulls()
             || matches!(self.pulls.receipts.get(&p.url), Some(Receipt::Saving))
             || self.repo().is_none_or(|r| r.root != root)
             || !self
