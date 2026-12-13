@@ -2,7 +2,7 @@
 id: docket-dnc.8
 title: "Window: Graph screen"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-dnc
 blocked_by: ["docket-dnc.7"]
