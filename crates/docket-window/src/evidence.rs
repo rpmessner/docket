@@ -257,6 +257,9 @@ impl Shell {
         question: Option<&str>,
         siblings: &[String],
     ) -> Result<(), String> {
+        if question.is_some_and(|id| self.inbox.exiting(id)) {
+            return Err("Wait for the receipt to finish before opening evidence.".into());
+        }
         self.evidence.error = None;
         let root = self
             .evidence_root()

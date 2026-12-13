@@ -15,6 +15,7 @@ pub enum Action {
     Board,
     Graph(Option<String>),
     Questions,
+    Timeline,
     Question(String),
     Evidence(String, usize),
     ViewerNext,
@@ -80,6 +81,8 @@ pub struct WindowState {
     pub recorded_open: Option<String>,
     pub repo: Option<String>,
     pub selection: Option<String>,
+    #[serde(default)]
+    pub question_exits: std::collections::BTreeMap<String, String>,
     pub epic: Option<String>,
     pub zoom: Option<i64>,
     pub pan: Option<[i64; 2]>,
@@ -109,6 +112,10 @@ pub struct Record {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Detail {
     Navigation(Transition),
+    NoticeFailed {
+        question: String,
+        reason: String,
+    },
     Gesture(Transition),
     Click {
         hit: Option<String>,

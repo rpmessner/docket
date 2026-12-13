@@ -1,12 +1,21 @@
 docket_fsm::machine! {
-    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Evidence }
-    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark }
+    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Evidence, Timeline, TimelineReading, TimelineDocument }
+    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowTimeline, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark }
     effects { Clear, Select, ReadDocument, Return, Respond, Preview }
     refusals { NoTicket, NoDocument, NotOnGraph, NotOnQuestions }
     transitions {
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + Home => Dashboard / [Clear];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + ShowGraph => Graph / [Clear];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence + ShowQuestions => Questions / [Clear];
+        Timeline | TimelineReading | TimelineDocument + Home => Dashboard / [Clear];
+        Timeline | TimelineReading | TimelineDocument + ShowGraph => Graph / [Clear];
+        Timeline | TimelineReading | TimelineDocument + ShowQuestions => Questions / [Clear];
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument + ShowTimeline => Timeline / [Clear];
+        Timeline | TimelineReading | TimelineDocument + Switch => Timeline / [Clear];
+        Timeline | TimelineReading | TimelineDocument + Pick => TimelineReading / [Select];
+        TimelineReading | TimelineDocument + Close => Timeline / [Clear];
+        TimelineReading + OpenDocument => TimelineDocument / [ReadDocument];
+        TimelineDocument + Back => TimelineReading / [Return];
         Dashboard | Reading | Document + Switch => Dashboard / [Clear];
         Graph | GraphReading | GraphDocument + Switch => Graph / [Clear];
         Questions | Evidence + Switch => Questions / [Clear];
@@ -51,6 +60,24 @@ docket_fsm::machine! {
         GraphDocument + ZoomOut => GraphDocument;
     }
     refuse {
+        Timeline + Close => NoTicket;
+        Timeline | TimelineDocument + OpenDocument => NoTicket;
+        Timeline | TimelineReading + Back => NoDocument;
+        Timeline | TimelineReading | TimelineDocument + Inspect => NotOnQuestions;
+        Timeline | TimelineReading | TimelineDocument + Accept => NotOnQuestions;
+        Timeline | TimelineReading | TimelineDocument + Choose => NotOnQuestions;
+        Timeline | TimelineReading | TimelineDocument + Write => NotOnQuestions;
+        Timeline | TimelineReading | TimelineDocument + AskEvidence => NotOnQuestions;
+        Timeline | TimelineReading | TimelineDocument + Defer => NotOnQuestions;
+        Timeline | TimelineReading | TimelineDocument + Reopen => NotOnQuestions;
+        Timeline | TimelineReading | TimelineDocument + Resend => NotOnQuestions;
+        Timeline | TimelineReading | TimelineDocument + Mark => NotOnQuestions;
+        Timeline | TimelineReading | TimelineDocument + Next => NotOnGraph;
+        Timeline | TimelineReading | TimelineDocument + Previous => NotOnGraph;
+        Timeline | TimelineReading | TimelineDocument + ZoomIn => NotOnGraph;
+        Timeline | TimelineReading | TimelineDocument + ZoomOut => NotOnGraph;
+        Timeline | TimelineReading | TimelineDocument + Reset => NotOnGraph;
+        Timeline | TimelineReading | TimelineDocument + Toggle => NotOnGraph;
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Inspect => NotOnQuestions;
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Accept => NotOnQuestions;
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument + Choose => NotOnQuestions;
@@ -76,6 +103,12 @@ impl State {
     pub(super) fn graph(self) -> bool {
         matches!(self, Self::Graph | Self::GraphReading | Self::GraphDocument)
     }
+    pub(super) fn timeline(self) -> bool {
+        matches!(
+            self,
+            Self::Timeline | Self::TimelineReading | Self::TimelineDocument
+        )
+    }
     pub(super) fn drawer(self) -> bool {
         matches!(
             self,
@@ -83,11 +116,16 @@ impl State {
                 | Self::Document
                 | Self::GraphReading
                 | Self::GraphDocument
+                | Self::TimelineReading
+                | Self::TimelineDocument
                 | Self::Evidence
         )
     }
     pub(super) fn document(self) -> bool {
-        matches!(self, Self::Document | Self::GraphDocument | Self::Evidence)
+        matches!(
+            self,
+            Self::Document | Self::GraphDocument | Self::TimelineDocument | Self::Evidence
+        )
     }
 }
 #[cfg(test)]
@@ -98,6 +136,11 @@ mod tests {
         for (from, reading, doc) in [
             (State::Dashboard, State::Reading, State::Document),
             (State::Graph, State::GraphReading, State::GraphDocument),
+            (
+                State::Timeline,
+                State::TimelineReading,
+                State::TimelineDocument,
+            ),
         ] {
             assert_eq!(step(reading, Event::OpenDocument).expect("open").to, doc);
             assert_eq!(step(doc, Event::Back).expect("back").to, reading);
@@ -144,9 +187,16 @@ mod tests {
                                 | State::Reading
                                 | State::Document
                                 | State::GraphReading
+                                | State::Timeline
+                                | State::TimelineReading
+                                | State::TimelineDocument
                         )
                     ),
-                    Event::Home | Event::ShowQuestions | Event::ShowGraph | Event::Switch => {
+                    Event::Home
+                    | Event::ShowQuestions
+                    | Event::ShowTimeline
+                    | Event::ShowGraph
+                    | Event::Switch => {
                         assert_eq!(result.expect("transition").effects, &[Effect::Clear]);
                     }
                 }

@@ -10,10 +10,10 @@
     "name": null,
     "address": "t1"
   },
-  "status": "open",
+  "status": "answered",
   "created": "2026-12-13T07:43:15.562395677Z",
-  "answered": null,
-  "answer": null
+  "answered": "2026-12-13T17:26:16.200417793Z",
+  "answer": "accept"
 }
 ---
 
@@ -24,3 +24,4 @@ The rule is 'Herdr runs, docket records': docket may read Herdr and must work wi
 - "docket-dnc.10"
 
 ## History
+- {"at":"2026-12-13T17:26:16.200417793Z","action":"accept"}

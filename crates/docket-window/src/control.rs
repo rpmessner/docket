@@ -7,6 +7,7 @@ use std::{io, time::Instant};
 #[derive(Default)]
 pub(super) struct Scroll {
     pub board: ScrollHandle,
+    pub timeline: ScrollHandle,
     pub drawer: ScrollHandle,
     pub repos: ScrollHandle,
     pub notices: ScrollHandle,
@@ -21,6 +22,7 @@ impl Scroll {
         }
         Self {
             board: copy(&self.board),
+            timeline: copy(&self.timeline),
             drawer: copy(&self.drawer),
             repos: copy(&self.repos),
             notices: copy(&self.notices),
@@ -37,6 +39,7 @@ fn control(event: Event) -> Option<&'static str> {
         Event::Close => "Close",
         Event::ShowGraph => "Graph",
         Event::ShowQuestions => "Questions",
+        Event::ShowTimeline => "Timeline",
         Event::Next => "Next epic",
         Event::Previous => "Previous epic",
         Event::ZoomIn => "Zoom in",
@@ -80,6 +83,7 @@ impl Shell {
             } else {
                 self.selected.clone()
             },
+            question_exits: self.inbox.phases(),
             epic: self.epic(),
             zoom: graph.then_some(zoom),
             pan: graph.then_some(pan),
@@ -196,6 +200,10 @@ impl Shell {
             if matches!(event, Event::Switch | Event::ShowGraph) {
                 self.graph = graph::Viewport::default();
             }
+            if matches!(event, Event::Switch | Event::ShowTimeline) {
+                self.time_view = crate::timeline::Viewport::default();
+                self.scroll.timeline = ScrollHandle::default();
+            }
             self.screen = next.to;
             for effect in next.effects {
                 match effect {
@@ -309,6 +317,14 @@ impl Shell {
         if matches!(event, Event::Pick | Event::ShowGraph)
             && let Some(id) = target
         {
+            if self.screen.timeline() && event == Event::Pick {
+                if (!self.screen.drawer() || self.size.width >= gpui::px(860.))
+                    && self.timeline().is_some_and(|chart| chart.contains(id))
+                {
+                    return Ok(());
+                }
+                return Err("not a timeline target".into());
+            }
             let board = self.screen == State::Dashboard
                 || (matches!(self.screen, State::Reading | State::Document)
                     && self.size.width >= gpui::px(860.));
@@ -347,6 +363,7 @@ impl Shell {
             Action::Board => (Event::Home, None),
             Action::Graph(id) => (Event::ShowGraph, id),
             Action::Questions => (Event::ShowQuestions, None),
+            Action::Timeline => (Event::ShowTimeline, None),
             Action::Question(id) => {
                 return self.question_action(&id, crate::questions::Command::Focus);
             }

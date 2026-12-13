@@ -10,6 +10,7 @@ impl Shell {
             model: self.model.take(),
             started: self.started,
             repo: self.repo,
+            time_view: self.time_view,
             graph: std::mem::take(&mut self.graph),
             selected: self.selected.clone(),
             document: self.document.clone(),
@@ -41,6 +42,7 @@ impl Shell {
             app.capture_screenshot(handle).map_err(|e| e.to_string())
         })();
         root.update(&mut app, |snapshot, _| {
+            self.inbox.restore_exits(&mut snapshot.inbox);
             self.model = snapshot.model.take();
             self.drawer = std::mem::take(&mut snapshot.drawer);
             self.graph = std::mem::take(&mut snapshot.graph);

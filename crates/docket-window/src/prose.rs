@@ -209,7 +209,7 @@ impl<'a> Prose<'a> {
                     s.update(cx, |s, cx| {
                         let result = s.open_target(name, question.as_deref(), &siblings);
                         if let Some(id) = &question {
-                            s.inbox.file_error = result.err().map(|e| (id.clone(), e));
+                            s.inbox.error = result.err().map(|e| (id.clone(), e));
                         } else {
                             s.evidence.error = result.err();
                         }

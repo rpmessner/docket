@@ -40,11 +40,11 @@ fn change(
 ) -> Result<(), CliError> {
     let result = store.change(id, action, ryan)?;
     if let (Some(asker), Some(message)) = (&result.question.header.asked_by, result.notification)
-        && !herdr::send(asker, &message)
+        && let Err(reason) = herdr::send(asker, id, result.question.header.status, &message)
     {
         writeln!(
             io::stderr().lock(),
-            "warning: saved but not delivered to {}",
+            "warning: saved but not delivered to {}: {reason}",
             asker.address
         )?;
     }
