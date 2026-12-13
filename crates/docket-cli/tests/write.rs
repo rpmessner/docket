@@ -273,6 +273,84 @@ mod tests {
     }
 
     #[test]
+    fn literal_values_survive_option_parsing() {
+        let repo = Repo::new();
+        for value in ["--clear", "--status=closed"] {
+            repo.ok(&["stage", "test-1", "--", value]);
+            assert!(repo.file("test-1").contains(&format!("stage: \"{value}\"")));
+        }
+        repo.ok(&["update", "test-1", "--body", "---\nTitle\n---"]);
+        assert!(repo.file("test-1").ends_with("\n\n---\nTitle\n---\n"));
+    }
+
+    #[test]
+    fn busy_lock_and_invalid_options_do_not_change_files() {
+        let repo = Repo::new();
+        let lock = repo.0.path().join(".git/.foreman-write-lock");
+        fs::create_dir(&lock).expect("lock");
+        let bin = env!("CARGO_BIN_EXE_docket");
+        assert!(
+            !repo
+                .run(bin, &["stage", "test-1", "stale"])
+                .status
+                .success()
+        );
+        fs::remove_dir(lock).expect("lock still present");
+        for (key, value) in [
+            ("--status", "parked"),
+            ("--priority", "5"),
+            ("--kind", "internal\nstage: hidden"),
+            ("--parent", "test-1"),
+        ] {
+            assert!(
+                !repo
+                    .run(bin, &["update", "test-1", key, value])
+                    .status
+                    .success()
+            );
+        }
+        assert_eq!(repo.file("test-1"), ORIGINAL);
+    }
+
+    #[test]
+    fn changed_snapshot_prevents_publish_and_cleans_temp_file() {
+        let repo = Repo::new();
+        let root = repo.0.path();
+        let edited = ORIGINAL.replace("Hello.", "Concurrent edit");
+        let result = docket_core::Repository::write(root, |snapshot| {
+            let mut ticket = snapshot.get("test-1").expect("seed").clone();
+            ticket.stage = Some("lost update".into());
+            fs::File::create(root.join("tickets/test-1.md"))?.write_all(edited.as_bytes())?;
+            Ok(ticket)
+        });
+        assert!(
+            result
+                .expect_err("snapshot conflict")
+                .to_string()
+                .contains("changed since read")
+        );
+        assert_eq!(repo.file("test-1"), edited);
+        assert_eq!(fs::read_dir(root.join("tickets")).expect("dir").count(), 1);
+    }
+
+    #[test]
+    fn no_op_preserves_hand_written_header() {
+        let repo = Repo::new();
+        let text = ORIGINAL.replace("priority: 2", "priority: 2 # keep");
+        fs::File::create(repo.0.path().join("tickets/test-1.md"))
+            .expect("ticket")
+            .write_all(text.as_bytes())
+            .expect("header");
+        repo.ok(&["update", "test-1", "--priority", "2"]);
+        assert_eq!(repo.file("test-1"), text);
+        repo.ok(&["update", "test-1", "--priority", "1"]);
+        assert_eq!(
+            repo.file("test-1"),
+            ORIGINAL.replace("priority: 2", "priority: 1")
+        );
+    }
+
+    #[test]
     fn stage_is_optional_free_text() {
         let repo = Repo::new();
         repo.ok(&["stage", "test-1", "Review: \"now\""]);

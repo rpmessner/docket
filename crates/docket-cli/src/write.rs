@@ -22,6 +22,7 @@ pub(super) fn run(
 ) -> Result<(), CliError> {
     let mut options = Options::new();
     let mut positional = Vec::new();
+    let mut clear = false;
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         match arg {
@@ -30,14 +31,14 @@ pub(super) fn run(
                 positional.extend(args);
                 break;
             }
-            "--clear" if verb == "stage" => positional.push(arg),
+            "--clear" if verb == "stage" && !clear => clear = true,
             flag if flag.starts_with("--") => {
                 let (key, value) = match flag.split_once('=') {
                     Some(pair) => pair,
                     None => (
                         flag,
                         args.next()
-                            .filter(|v| !v.starts_with("--"))
+                            .filter(|v| !v.starts_with("--") || v.starts_with("---"))
                             .ok_or_else(|| usage("option needs a value"))?,
                     ),
                 };
@@ -55,7 +56,8 @@ pub(super) fn run(
         }
         ("note", [id, text]) => note::edit(existing(repo, id)?, text, &options),
         ("reopen", [id]) if options.is_empty() => Ok(reopen::edit(existing(repo, id)?)),
-        ("stage", [id, name]) if options.is_empty() => stage::edit(repo, id, name),
+        ("stage", [id, name]) if options.is_empty() && !clear => stage::edit(repo, id, Some(name)),
+        ("stage", [id]) if options.is_empty() && clear => stage::edit(repo, id, None),
         ("new", args) if args.len() <= 1 => new::create(repo, args, options),
         ("update", [id]) => update::apply(existing(repo, id)?, options),
         _ => Err(usage("invalid write arguments")),

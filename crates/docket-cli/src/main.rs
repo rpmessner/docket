@@ -51,13 +51,7 @@ fn arguments() -> Result<Arguments, io::Error> {
                 .map_err(|_argument| usage("arguments must be valid UTF-8"))
         })
         .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .flat_map(|arg| match arg.split_once('=') {
-            Some((flag, value)) if ["--status", "--type"].contains(&flag) => {
-                vec![flag.to_owned(), value.to_owned()]
-            }
-            _ => vec![arg],
-        });
+        .into_iter();
     let mut result = Arguments {
         verb: String::new(),
         id: None,
@@ -69,6 +63,12 @@ fn arguments() -> Result<Arguments, io::Error> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" => result.json = true,
+            value if value.starts_with("--status=") => {
+                result.status = value.strip_prefix("--status=").map(str::to_owned);
+            }
+            value if value.starts_with("--type=") => {
+                result.ticket_type = value.strip_prefix("--type=").map(str::to_owned);
+            }
             "--status" | "--type" => {
                 let value = args.next().ok_or_else(|| usage("filter needs a value"))?;
                 if arg == "--status" {
@@ -96,7 +96,7 @@ fn arguments() -> Result<Arguments, io::Error> {
         "ls" | "ready" | "--version" if result.id.is_none() => {}
         _ => {
             return Err(usage(
-                "expected show <id>, ls, ready, tree [id], or --version",
+                "expected show <id>, ls, ready, tree [id], new, update, note, close, reopen, dep, stage or --version",
             ));
         }
     }
