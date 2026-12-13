@@ -25,7 +25,7 @@ get) if test -f "$TMPDIR/root"; then
   exit 0
 fi
 if test "$2" = t55; then echo '{"state":"live","labels":{"ticket":"test-1.1"}}'; exit 0; fi; echo '{"labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
-send) echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
+send) if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
 esac"#,
     );
     fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc");
@@ -785,6 +785,141 @@ fn stale_claim_go() {
         messages(),
         "send --json --if working t99 [docket] ready: test-1.1\n"
     );
+}
+
+fn busy_queue() -> Session {
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    fs::File::create_new(env::temp_dir().join("busy")).expect("busy");
+    reload(&mut s, Some("t99"));
+    s.click(440., 205.);
+    s.draw();
+    s.click(860., 85.);
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages(), "refused\n");
+    assert!(s.state().coordinator_warnings.is_empty());
+    s
+}
+
+#[test]
+fn busy_then_free() {
+    if !isolated("busy_then_free") {
+        return;
+    }
+    let mut s = busy_queue();
+    s.wait(900);
+    assert_eq!(messages(), "refused\n");
+    fs::remove_file(env::temp_dir().join("busy")).expect("free");
+    s.wait(200);
+    reload(&mut s, Some("t99"));
+    s.wait(8000);
+    assert_eq!(
+        messages(),
+        "refused\nsend --json --if working t99 [docket] ready: test-1.1\n"
+    );
+    assert!(s.state().coordinator_warnings.is_empty());
+}
+
+#[test]
+fn replaced_during_retry() {
+    if !isolated("replaced_during_retry") {
+        return;
+    }
+    let mut s = busy_queue();
+    fs::remove_file(env::temp_dir().join("busy")).expect("free");
+    coordinator_at(&s.dir.path().join("alpha"));
+    s.wait(1100);
+    reload_override(&mut s);
+    assert_eq!(
+        messages(),
+        "refused\nsend --json t42 [docket] ready: test-1.1\n"
+    );
+}
+
+#[test]
+fn building_during_retry() {
+    if !isolated("building_during_retry") {
+        return;
+    }
+    let mut s = busy_queue();
+    fs::File::create_new(env::temp_dir().join("build")).expect("build");
+    s.wait(1100);
+    assert_eq!(messages(), "refused\n");
+    assert!(s.state().coordinator_warnings.is_empty());
+}
+
+#[test]
+fn withdrawn_during_retry() {
+    if !isolated("withdrawn_during_retry") {
+        return;
+    }
+    let mut s = busy_queue();
+    docket_core::Repository::load(&s.dir.path().join("alpha"))
+        .expect("repo")
+        .edit_go("test-1.1", false, Some(docket_core::Role::Owner))
+        .expect("withdraw");
+    reload(&mut s, Some("t99"));
+    s.wait(1100);
+    assert_eq!(messages(), "refused\n");
+    assert!(s.state().coordinator_warnings.is_empty());
+}
+
+#[test]
+fn ambiguous_until_claimed() {
+    if !isolated("ambiguous_until_claimed") {
+        return;
+    }
+    let mut s = busy_queue();
+    fs::remove_file(env::temp_dir().join("busy")).expect("free");
+    fs::File::create_new(env::temp_dir().join("fail")).expect("ambiguous");
+    s.wait(1100);
+    reload(&mut s, Some("t99"));
+    s.wait(8000);
+    assert!(
+        s.state()
+            .coordinator_warnings
+            .values()
+            .any(|warning| warning.contains("may not have reached") && warning.contains("draft"))
+    );
+    docket_core::Repository::write(&s.dir.path().join("alpha"), |repo| {
+        let mut ticket = repo.get("test-1.1").expect("ticket").clone();
+        ticket.status = docket_core::Status::InProgress;
+        Ok(ticket)
+    })
+    .expect("claim");
+    reload(&mut s, Some("t99"));
+    assert!(s.state().coordinator_warnings.is_empty());
+    assert_eq!(messages().lines().count(), 2);
+}
+
+#[test]
+fn exhausted_then_success() {
+    if !isolated("exhausted_then_success") {
+        return;
+    }
+    let mut s = busy_queue();
+    for delay in [1000, 2000, 4000] {
+        assert!(s.state().coordinator_warnings.is_empty());
+        s.wait(delay);
+    }
+    assert_eq!(messages(), "refused\n".repeat(4));
+    assert_eq!(s.state().coordinator_warnings.len(), 1);
+    fs::remove_file(env::temp_dir().join("busy")).expect("free");
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").expect("child").clone();
+        ticket.id = "test-1.2".into();
+        Ok(ticket)
+    })
+    .expect("new child");
+    docket_core::Repository::load(&root)
+        .expect("repo")
+        .edit_go("test-1.2", true, Some(docket_core::Role::Owner))
+        .expect("approve child");
+    reload(&mut s, Some("t99"));
+    assert!(s.state().coordinator_warnings.is_empty());
+    assert_eq!(messages().lines().count(), 5);
+    assert!(messages().ends_with("ready: test-1.2\n"));
 }
 
 #[test]
