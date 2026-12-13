@@ -1,8 +1,8 @@
 docket_fsm::machine! {
     states { Dashboard, Reading, Graph, Questions }
-    events { Home, Pick, Close, ShowGraph, ShowQuestions, Switch }
+    events { Home, Pick, Close, ShowGraph, ShowQuestions, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle }
     effects { Clear }
-    refusals { NotOnDashboard }
+    refusals { NotOnDashboard, NotOnGraph }
     transitions {
         Dashboard | Reading | Graph | Questions + Home => Dashboard / [Clear];
         Dashboard | Reading + Pick => Reading;
@@ -11,9 +11,24 @@ docket_fsm::machine! {
         Dashboard | Reading | Graph | Questions + ShowQuestions => Questions / [Clear];
         Dashboard | Reading + Switch => Dashboard / [Clear];
         Graph + Switch => Graph / [Clear];
+        Graph + Next => Graph;
+        Graph + Previous => Graph;
+        Graph + ZoomIn => Graph;
+        Graph + ZoomOut => Graph;
+        Graph + Reset => Graph;
+        Graph + Toggle => Graph;
         Questions + Switch => Questions / [Clear];
     }
-    refuse { Graph | Questions + Pick => NotOnDashboard; Graph | Questions + Close => NotOnDashboard; }
+    refuse {
+        Graph | Questions + Pick => NotOnDashboard;
+        Graph | Questions + Close => NotOnDashboard;
+        Dashboard | Reading | Questions + Next => NotOnGraph;
+        Dashboard | Reading | Questions + Previous => NotOnGraph;
+        Dashboard | Reading | Questions + ZoomIn => NotOnGraph;
+        Dashboard | Reading | Questions + ZoomOut => NotOnGraph;
+        Dashboard | Reading | Questions + Reset => NotOnGraph;
+        Dashboard | Reading | Questions + Toggle => NotOnGraph;
+    }
 }
 
 #[cfg(test)]
@@ -29,6 +44,12 @@ mod tests {
                         assert_eq!(result.map(|s| s.to), Ok(State::Reading));
                     }
                     Event::Pick => assert_eq!(result, Err(Refused::NotOnDashboard)),
+                    Event::Next
+                    | Event::Previous
+                    | Event::ZoomIn
+                    | Event::ZoomOut
+                    | Event::Reset
+                    | Event::Toggle => assert_eq!(result.is_ok(), from == State::Graph),
                     Event::Close
                     | Event::Home
                     | Event::ShowGraph

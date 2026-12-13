@@ -86,7 +86,7 @@ pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
     if asking {
         return Err(help::error(current, &"unexpected help argument"));
     }
-    if help::children(cmd.path).next().is_some() {
+    if cmd.path != "ui" && help::children(cmd.path).next().is_some() {
         return Err(help::error(current, &"missing subcommand"));
     }
     if prefix.first().is_some_and(|word| filter(word)) && !matches!(cmd.path, "ls" | "ready") {
@@ -180,9 +180,10 @@ fn options<'a>(
 impl Args<'_> {
     fn validate(&self) -> io::Result<()> {
         let valid = match self.cmd.path {
-            "ls" | "ready" | "check" | "ui" => self.words.is_empty(),
+            "ls" | "ready" | "check" | "ui" | "ui state" | "ui events" => self.words.is_empty(),
+            "ui send" => !self.words.is_empty(),
             "tree" | "graph" => self.words.len() <= 1,
-            "show" | "update" | "reopen" | "close" => self.words.len() == 1,
+            "ui shot" | "show" | "update" | "reopen" | "close" => self.words.len() == 1,
             "stage" => {
                 matches!(self.words.as_slice(), [_] if self.options.contains_key("--clear"))
                     || matches!(self.words.as_slice(), [_,_] if self.options.is_empty())

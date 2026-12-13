@@ -41,7 +41,7 @@ impl Shell {
         let board = graph::dashboard(repo, self.live.as_ref());
         if !drawer || !narrow {
             let content = match self.screen {
-                State::Dashboard | State::Reading => t.board(&board, cx),
+                State::Dashboard | State::Reading => t.board(&board, &self.scroll, cx),
                 State::Graph => return body.child(self.graph.render(t, cx)),
                 State::Questions => div().p_4().text_xs().child("Questions is not built yet."),
             };
@@ -73,6 +73,7 @@ impl Shell {
                     .child(
                         div()
                             .id("ticket")
+                            .track_scroll(&self.scroll.drawer)
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
@@ -111,10 +112,22 @@ impl Shell {
 }
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let start = std::time::Instant::now();
+        if self.size != window.viewport_size() {
+            self.size = window.viewport_size();
+            self.record(docket_wire::Detail::Resize {
+                size: self.state().size,
+            });
+        }
+        self.scale = window.scale_factor();
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
         let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
         let mut body = div().flex_1();
-        let mut notices = div().id("notices").max_h(px(120.)).overflow_y_scroll();
+        let mut notices = div()
+            .id("notices")
+            .track_scroll(&self.scroll.notices)
+            .max_h(px(120.))
+            .overflow_y_scroll();
         if let Some(model) = &self.model {
             notices = notices.children(
                 model
@@ -130,7 +143,10 @@ impl Render for Shell {
                 }
                 body = self.body(t, repo, window.viewport_size().width < px(860.), cx);
             }
-            let mut switcher = row().id("repos").overflow_x_scroll();
+            let mut switcher = row()
+                .id("repos")
+                .track_scroll(&self.scroll.repos)
+                .overflow_x_scroll();
             for (index, repo) in model.repos.iter().enumerate() {
                 switcher = switcher.child(
                     t.button(("repo", index), model::name(&repo.root), index == self.repo)
@@ -144,7 +160,34 @@ impl Render for Shell {
         } else {
             body = body.children(model::loading(self.started.elapsed()));
         }
+        let this = cx.entity();
+        let monitor = gpui::canvas(
+            |_, _, _| (),
+            move |_, (), window, cx| {
+                this.read(cx).slow("frame", start);
+                window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        let d = e.delta.pixel_delta(px(20.));
+                        this.read(cx).record(docket_wire::Detail::Scroll {
+                            delta: [d.x.into(), d.y.into()],
+                            position: [e.position.x.into(), e.position.y.into()],
+                        });
+                    }
+                });
+            },
+        )
+        .absolute();
         stack()
+            .capture_any_mouse_up(cx.listener(|s, _, _, cx| {
+                s.hit = None;
+                let this = cx.entity();
+                cx.defer(move |cx| {
+                    let shell = this.read(cx);
+                    if shell.hit.as_deref() != Some("drag") {
+                        shell.click(shell.hit.as_deref());
+                    }
+                });
+            }))
             .size_full()
             .gap_0()
             .bg(rgb(t.background))
@@ -154,5 +197,6 @@ impl Render for Shell {
             .child(notices)
             .child(body)
             .child(self.footer(t, cx))
+            .child(monitor)
     }
 }

@@ -1,8 +1,12 @@
 //! Native board and shell.
 mod board;
+mod control;
 mod graph;
+mod journal;
 mod model;
 mod navigation;
+mod server;
+mod shot;
 mod theme;
 mod view;
 mod watch;
@@ -13,6 +17,7 @@ use navigation::{Effect, Event, State};
 use std::{
     collections::BTreeSet,
     env, io,
+    io::Write,
     path::PathBuf,
     sync::mpsc,
     time::{Duration, Instant},
@@ -20,6 +25,12 @@ use std::{
 
 struct Shell {
     model: Option<Model>,
+    journal: Option<journal::Journal>,
+    scroll: control::Scroll,
+    size: gpui::Size<gpui::Pixels>,
+    scale: f32,
+    hit: Option<String>,
+    source: &'static str,
     started: Instant,
     repo: usize,
     graph: graph::Viewport,
@@ -33,13 +44,17 @@ impl Shell {
         let started = Instant::now();
         cx.spawn(async move |this, cx| {
             loop {
+                let reload = Instant::now();
                 let config = path.clone();
                 let mut model = cx
                     .background_spawn(async move { Model::read(&config) })
                     .await;
                 let watch = model.watch.take();
                 if this
-                    .update(cx, |shell, cx| shell.install(model, cx))
+                    .update(cx, |shell, cx| {
+                        shell.install(model, cx);
+                        shell.slow("reload", reload);
+                    })
                     .is_err()
                 {
                     break;
@@ -79,28 +94,49 @@ impl Shell {
             })
         })
         .detach_and_log_err(cx);
+        if let Err(e) = server::listen(window, cx) {
+            drop(writeln!(io::stderr(), "docket window socket: {e}"));
+        }
+        let journal = match journal::Journal::open() {
+            Ok(j) => Some(j),
+            Err(e) => {
+                drop(writeln!(io::stderr(), "docket interaction log: {e}"));
+                None
+            }
+        };
+        Self {
+            started,
+            poll: window.is_visible().then(|| Self::poll(cx)),
+            ..Self::empty(journal)
+        }
+    }
+    fn empty(journal: Option<journal::Journal>) -> Self {
         Self {
             model: None,
-            started,
+            journal,
+            scroll: control::Scroll::default(),
+            size: gpui::Size::default(),
+            scale: 1.,
+            hit: None,
+            source: "window",
+            started: Instant::now(),
             repo: 0,
             graph: graph::Viewport::default(),
             selected: None,
             screen: State::Dashboard,
             live: None,
-            poll: window.is_visible().then(|| Self::poll(cx)),
+            poll: None,
         }
     }
     fn install(&mut self, model: Model, cx: &mut Context<Self>) {
         let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
-        if let Some(index) = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root))
-        {
-            self.repo = index;
-        } else {
-            self.repo = 0;
-            self.navigate(Event::Switch, cx);
+        let current = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root));
+        self.model = Some(model);
+        self.repo = current.unwrap_or_default();
+        if current.is_none() {
+            drop(self.transition(Event::Switch, None));
         }
         self.graph.invalidate();
-        self.model = Some(model);
         cx.notify();
     }
     fn poll(cx: &Context<Self>) -> gpui::Task<()> {
@@ -131,18 +167,7 @@ impl Shell {
         })
     }
     fn navigate(&mut self, event: Event, cx: &mut Context<Self>) {
-        if let Ok(next) = navigation::step(self.screen, event) {
-            if event == Event::Switch || event == Event::ShowGraph {
-                self.graph = graph::Viewport::default();
-            }
-            self.screen = next.to;
-            for effect in next.effects {
-                match effect {
-                    Effect::Clear => self.selected = None,
-                }
-            }
-            cx.notify();
-        }
+        self.activate(event, None, cx);
     }
 }
 

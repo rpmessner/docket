@@ -19,3 +19,27 @@ docket check
 
 Cargo installs a release build. The hook setting applies to all worktrees of this clone.
 The existing hook directory keeps its name; its pre-commit hook runs `docket check`.
+
+## Watch a window
+
+Run `docket ui`, then in another shell:
+
+```sh
+docket ui state
+docket ui send graph
+docket ui shot graph.png
+docket ui events --follow
+```
+
+`docket help ui send` lists the read-only actions. Each process listens on
+`$XDG_RUNTIME_DIR/docket/<pid>.sock` (0600). With multiple windows, set
+`DOCKET_WINDOW_PID` to choose one. No command starts a missing window.
+`shot` uses GPUI's headless renderer with the live view, not a desktop capture.
+The caller creates a new file. Pan is in hundredths of a logical pixel.
+
+Window activity stays in `$XDG_STATE_HOME/docket/events.jsonl` (default
+`~/.local/state/docket/`). At 4 MiB the window keeps one previous file as
+`events.jsonl.1`. Both are shared by all windows. Filter by `pid` and `time`
+(Unix milliseconds). Records include repo names, ticket and epic IDs, pointer
+actions, navigation, sizes, and reloads or view builds through paint over 50 ms.
+No typed text or ticket contents are logged. Delete both files to clear history.

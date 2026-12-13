@@ -36,6 +36,14 @@ inspect status:
 - needs_evidence: run `docket question evidence <id> <repo-path>` and wait again.
 - withdrawn: stop. To withdraw an obsolete request use `docket question withdraw <id>`.
 
+## Watch and drive the window
+
+Run `docket ui state` for JSON and `docket ui shot board.png` for a new PNG.
+`docket ui events --follow` streams local JSON lines; --since takes Unix ms.
+Use `docket ui send graph`, `docket ui send select app-1.2`, then
+`docket ui send board`. See `docket help ui send` for all actions. With
+multiple windows set DOCKET_WINDOW_PID first. Events include all window PIDs.
+
 ## Output and exits
 
 Data is text on a terminal, JSON when piped. --json forces JSON. Empty lists

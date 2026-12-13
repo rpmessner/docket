@@ -157,7 +157,7 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     view.prepare(&repo, None, &mut requested);
     assert_eq!(requested.as_deref(), Some("test-2"));
     view.manual = Some(Camera::default());
-    view.pointer(Event::Press, Point::default());
+    assert!(view.pointer(Event::Press, Point::default()).is_some());
     view.invalidate();
     view.prepare(&empty, None, &mut requested);
     assert!(view.manual.is_none());
