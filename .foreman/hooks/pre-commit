@@ -1,0 +1,4 @@
+#!/bin/sh
+# BEGIN FOREMAN CHECK
+foreman check || exit $?
+# END FOREMAN CHECK
