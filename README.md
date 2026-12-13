@@ -29,6 +29,11 @@ to bring the decision pane back. Below 860 logical pixels, switch panes with **T
 Changing repos pins a read-only copy of the open decision above the new repo’s list.
 You can use the list immediately or click **Dismiss** to remove the copy.
 
+Drag the divider, or press **F6** and use **Left** and **Right** to move it 10 pixels.
+**Escape** cancels a drag. Double-click the line to restore the 65% ticket share.
+The window remembers the share across repos and restarts. It keeps at least 548 pixels
+for Tickets and 300 for Decisions without changing the saved share when the window shrinks.
+
 - **Board** and **Graph**: tickets by status and by dependency. On the Graph a ticket being worked
   has a slow ring, with a dot travelling along each edge to what it unblocks. Nothing moves when
   nothing is in progress.
@@ -92,6 +97,10 @@ docket ui send graph
 docket ui shot graph.png
 docket ui events --summary --follow
 ```
+
+`docket ui send split 60` gives Tickets 60% of the width, subject to the pane minimums.
+Use a whole percentage from 1 to 99 or `docket ui send split reset` for the default.
+`ui state` reports the requested share as `split_basis_points` (6000 for 60%).
 
 `docket ui send pulls` and `docket ui send questions` target Decisions without changing Tickets.
 `docket ui state` reports both views in `tickets` and `decisions`, plus the active `screen` and
