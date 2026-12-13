@@ -135,16 +135,16 @@ impl Shell {
         if !drawer || !narrow {
             let content = match self.screen {
                 State::Dashboard | State::Reading => t.dashboard(&board, self, cx),
-                State::Graph => div().p_4().child(
-                    self.selected
-                        .as_deref()
-                        .and_then(|id| repo.get(id))
-                        .map_or_else(
-                            || String::from("Graph"),
-                            |ticket| format!("Graph · {}", ticket.title),
-                        ),
-                ),
-                State::Questions => div().p_4().child("Questions"),
+                State::Graph => stack()
+                    .p_4()
+                    .children(
+                        self.selected
+                            .as_deref()
+                            .and_then(|id| repo.get(id))
+                            .map(|ticket| format!("Graph · {}", ticket.title)),
+                    )
+                    .child(div().text_xs().child("Graph is not built yet.")),
+                State::Questions => div().p_4().text_xs().child("Questions is not built yet."),
             };
             body = body.child(
                 div()
