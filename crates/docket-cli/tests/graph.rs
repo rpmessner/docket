@@ -69,7 +69,7 @@ mod tests {
                 write!(file,"---\nid: {id}\ntitle: Test\ntype: {kind}\nstatus: {status}\npriority: 2\nparent: {parent}\nblocked_by: [{dependencies}]\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-12\nclosed: null\nclose_reason: null\n---\n\nText.\n").unwrap();
             }
             let docs = repo.0.join("builds/x-a.1");
-            fs::create_dir_all(&docs).unwrap();
+            fs::create_dir_all(docs.join("evidence")).unwrap();
             for name in ["report.md", "brief.md"] {
                 fs::File::create(docs.join(name)).unwrap();
             }
@@ -92,8 +92,7 @@ mod tests {
         fn graph(&self, args: &[&str]) -> Graph {
             serde_json::from_slice(&self.run(args)).unwrap()
         }
-    }
-    impl Fixture {
+
         fn fake_hc(&self, script: &str) {
             use std::os::unix::fs::PermissionsExt;
             let path = self.0.join("hc");
@@ -121,7 +120,12 @@ mod tests {
     #[test]
     fn unavailable_herdr_falls_back_within_one_budget() {
         let repo = Fixture::new("unavailable");
-        for script in ["exit 1", "echo garbage", "exec /bin/sleep 5"] {
+        for script in [
+            "exit 1",
+            "echo garbage",
+            r#"echo '{"terminals":[{"address":"t1","state":"invalid"}]}'"#,
+            "exec /bin/sleep 5",
+        ] {
             repo.fake_hc(script);
             let start = std::time::Instant::now();
             let graph = repo.graph(&["graph"]);
@@ -139,7 +143,7 @@ mod tests {
         assert_eq!(epic.id, "x-a");
         let nodes = &epic.nodes;
         assert_eq!(nodes[0].state, "building");
-        assert_eq!(nodes[0].docs, ["brief.md", "report.md"]);
+        assert_eq!(nodes[0].docs, ["brief.md", "evidence", "report.md"]);
         assert_eq!(nodes[0].unblocks, 3);
         assert_eq!(nodes[1].state, "blocked");
         assert_eq!(nodes[2].layer, 2);

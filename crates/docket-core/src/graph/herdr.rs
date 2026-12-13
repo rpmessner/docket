@@ -14,13 +14,19 @@ struct Listing {
     terminals: Vec<Summary>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum State {
+    Live,
+    Finished,
+}
+#[derive(Deserialize)]
 struct Summary {
     address: String,
-    state: String,
+    state: State,
 }
 #[derive(Deserialize)]
 struct Terminal {
-    state: String,
+    state: State,
     labels: Labels,
 }
 #[derive(Deserialize)]
@@ -42,9 +48,9 @@ pub fn live_tickets() -> io::Result<BTreeSet<String>> {
     // `ls` omits labels. Query per live terminal, not per ticket; recheck
     // state because a build may have finished since listing.
     for entry in listing.terminals {
-        if entry.state == "live" {
+        if matches!(entry.state, State::Live) {
             let terminal: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
-            if terminal.state == "live"
+            if matches!(terminal.state, State::Live)
                 && let Some(id) = terminal.labels.ticket
             {
                 ids.insert(id);
