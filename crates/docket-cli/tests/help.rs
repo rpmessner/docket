@@ -72,6 +72,55 @@ mod tests {
         }
     }
     #[test]
+    fn summary_prints_actions_once_and_reads_older_log_records() {
+        assert!(help(&["ui", "events", "--help"]).contains("--summary"));
+        assert!(help(&["--skill"]).contains("--summary"));
+        let dir = tempfile::tempdir().expect("runtime");
+        let root = dir.path().join("docket");
+        std::fs::create_dir(&root).expect("docket");
+        let listener = std::os::unix::net::UnixListener::bind(root.join("42.sock")).expect("bind");
+        let server = std::thread::spawn(move || {
+            let (socket, _) = listener.accept().expect("accept");
+            let (request, _reader) =
+                docket_wire::read::<docket_wire::Request>(&socket).expect("request");
+            assert!(matches!(
+                request,
+                docket_wire::Request::Events { since: 100, .. }
+            ));
+            let lines=br#"{"time":100,"pid":42,"source":"click","repo":"demo","kind":"navigation","state":"Dashboard","event":"Pick","next":"Reading","target":"test-1"}
+{"time":100,"pid":42,"source":"window","repo":"demo","kind":"click","hit":"Pick"}
+{"time":101,"pid":42,"source":"window","repo":"demo","kind":"drag_end","pan":[200,300]}
+{"time":102,"pid":42,"source":"window","repo":"demo","kind":"zoom","percent":130,"pan":[200,300]}
+{"time":103,"pid":42,"source":"window","repo":"demo","kind":"click","hit":null}
+"#;
+            docket_wire::write(
+                &socket,
+                &docket_wire::Reply::Events(docket_wire::Cursor {
+                    inode: 1,
+                    offset: 0,
+                }),
+                lines,
+            )
+            .expect("reply");
+        });
+        let result = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("DOCKET_WINDOW_PID", "42")
+            .args(["ui", "events", "--summary", "--since", "100"])
+            .output()
+            .expect("summary");
+        assert!(result.status.success(), "{result:?}");
+        server.join().expect("server");
+        let text = String::from_utf8(result.stdout).expect("plain");
+        assert_eq!(text.lines().count(), 4, "{text}");
+        for (line, expected) in text
+            .lines()
+            .zip(["open test-1", "pan", "zoom 130%", "empty space"])
+        {
+            assert!(line.contains(expected), "{text}");
+        }
+    }
+    #[test]
     fn window_commands_need_a_live_window() {
         let tmp = tempfile::tempdir().expect("runtime");
         for args in [

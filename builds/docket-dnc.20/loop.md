@@ -7,6 +7,6 @@
 - Model: openai-codex/gpt-6.3-astra (trial)
 - Brief: /home/rpmessner/dev/utils/docket/builds/docket-dnc.20/brief.md
 - Report: /home/rpmessner/dev/utils/docket/builds/docket-dnc.20/report.md
-- Fix rounds: 0
+- Fix rounds: 1 (brief-2.md, branch feat/docket-dnc.20-log-fixes)
 - Coordinator: t1
 - Terminal: t30

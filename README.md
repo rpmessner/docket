@@ -28,7 +28,7 @@ Run `docket ui`, then in another shell:
 docket ui state
 docket ui send graph
 docket ui shot graph.png
-docket ui events --follow
+docket ui events --summary --follow
 ```
 
 `docket help ui send` lists the read-only actions. Each process listens on
@@ -42,6 +42,11 @@ Window activity stays in `$XDG_STATE_HOME/docket/events.jsonl` (default
 `events.jsonl.1`. Both are shared by all windows. Filter by `pid` and `time`
 (Unix milliseconds). Records include repo names, ticket and epic IDs, pointer
 actions, navigation, sizes, and reloads or view builds through paint over 50 ms.
+A wheel burst ends after 150 ms of quiet or a new action. Scroll records give
+net delta and final pointer position; graph wheel bursts give the final zoom
+and pan instead of per-tick events. Drag ends include movement in logical
+pixels and resulting pan. `--summary` prints one line per action, skipping
+resize noise and duplicate hits. Omit it for raw JSON lines.
 No typed text or ticket contents are logged. Delete both files to clear history.
 
 ## Build options

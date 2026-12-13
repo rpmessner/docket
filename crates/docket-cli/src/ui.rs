@@ -1,3 +1,4 @@
+mod summary;
 use crate::{Args, CliError, usage};
 use docket_wire::{Action, Reply, Request};
 use std::{
@@ -111,7 +112,11 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
                 file.write_all(&png)?;
             }
             (Request::Events { cursor, .. }, Reply::Events(next)) => {
-                io::copy(&mut body, &mut io::stdout().lock()).map_err(CliError::Stdout)?;
+                if args.options.contains_key("--summary") {
+                    summary::print(body)?;
+                } else {
+                    io::copy(&mut body, &mut io::stdout().lock()).map_err(CliError::Stdout)?;
+                }
                 if args.options.contains_key("--follow") {
                     *cursor = Some(next);
                     std::thread::sleep(Duration::from_millis(250));

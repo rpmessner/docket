@@ -122,6 +122,7 @@ pub(super) struct Viewport {
     manual: Option<Camera>,
     gesture: State,
     last: Pos,
+    press: (State, Pos),
     selected: Option<String>,
 }
 impl Default for Viewport {
@@ -135,6 +136,7 @@ impl Default for Viewport {
             manual: None,
             gesture: State::Idle,
             last: Pos::default(),
+            press: (State::Idle, Pos::default()),
             selected: None,
         }
     }
@@ -273,6 +275,9 @@ impl Viewport {
             action.refused = true;
             return Some(action);
         };
+        if event == Event::Press {
+            self.press = (self.gesture, at);
+        }
         self.gesture = next.to;
         let mut camera = self.camera();
         for effect in next.effects {
@@ -418,14 +423,11 @@ impl Viewport {
                 let dy = e.delta.pixel_delta(px(20.)).y;
                 if dy != px(0.) {
                     s.graph.anchor = Some(difference(position(e.position), s.graph.origin));
-                    drop(s.transition(
-                        if dy > px(0.) {
-                            Nav::ZoomIn
-                        } else {
-                            Nav::ZoomOut
-                        },
-                        None,
-                    ));
+                    s.wheel_zoom(if dy > px(0.) {
+                        Nav::ZoomIn
+                    } else {
+                        Nav::ZoomOut
+                    });
                     cx.notify();
                 }
             }))
@@ -456,6 +458,9 @@ impl Shell {
         self.observe_gesture(Event::Cancel, action);
     }
     fn gesture(&mut self, event: Event, p: Point<Pixels>) {
+        if event == Event::Press {
+            self.flush_wheel();
+        }
         if event == Event::Cancel && self.graph.gesture == State::Idle {
             return;
         }
@@ -465,20 +470,31 @@ impl Shell {
         self.observe_gesture(event, action);
     }
     fn observe_gesture(&mut self, event: Event, action: Gesture) {
-        self.record(Detail::Gesture(Transition {
-            state: format!("{:?}", action.from),
-            event: format!("{event:?}"),
-            next: format!("{:?}", self.graph.gesture),
-            refused: action.refused.then(|| "NoPress".into()),
-            target: action.hit.clone(),
-        }));
-        if action.from == State::Pressed && event == Event::Release {
-            self.hit.clone_from(&action.hit);
-            drop(self.transition(Nav::Toggle, action.hit));
+        if action.refused {
+            self.record(Detail::Gesture(Transition {
+                state: format!("{:?}", action.from),
+                event: format!("{event:?}"),
+                next: format!("{:?}", self.graph.gesture),
+                refused: Some("NoPress".into()),
+                target: None,
+            }));
+        } else if action.from == State::Pressed && event == Event::Drag {
+            // Only now can we tell this was the start of a pan, not a click.
+            self.record(Detail::Gesture(Transition {
+                state: format!("{:?}", self.graph.press.0),
+                event: format!("{:?}", Event::Press),
+                next: format!("{:?}", action.from),
+                refused: None,
+                target: None,
+            }));
+        } else if action.from == State::Pressed && event == Event::Release {
+            drop(self.pointer_transition(Nav::Toggle, action.hit));
         } else if action.from == State::Panning && matches!(event, Event::Release | Event::Cancel) {
-            self.hit = Some("drag".into());
+            self.handled_release = true;
+            let delta = difference(self.graph.last, self.graph.press.1);
             self.record(Detail::DragEnd {
                 pan: self.graph.state().2,
+                delta: Some([delta.x, delta.y]),
             });
         }
     }
