@@ -1,10 +1,12 @@
 //! Decisions → Go. The finder owns the actual ticket reader, including documents.
+mod pickup;
 mod view;
 use crate::{
     Shell,
     graph::batch,
     model::{Health, cause},
 };
+use docket_core::pickup::Pickup;
 use docket_core::{GoReceipt, Repository, Role};
 use gpui::Context;
 use std::{collections::BTreeSet, time::Instant};
@@ -73,7 +75,14 @@ impl Shell {
         self.model
             .as_ref()
             .and_then(|m| m.repos.get(index)?.readable())
-            .map_or(0, |repo| repo.waiting_go(self.live.as_ref()).len())
+            .map_or(0, |repo| {
+                repo.waiting_go(self.live.as_ref()).len().saturating_add(
+                    self.approved(repo)
+                        .iter()
+                        .filter(|r| r.state == Pickup::WaitingOnYou && r.owner_step)
+                        .count(),
+                )
+            })
     }
 
     fn go_action(&mut self, action: &Action, cx: &mut Context<Self>) {

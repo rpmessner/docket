@@ -268,8 +268,8 @@ impl Shell {
             self.save_view();
         }
         self.model = Some(model);
-        self.wake_ready(startup, cx);
         self.start_pulls(cx);
+        self.wake_ready(startup, cx);
         self.repo = current.unwrap_or_default();
         if current.is_none() {
             drop(self.transition(Event::Switch, None));
@@ -314,6 +314,7 @@ impl Shell {
                         }
                         if let Some(model) = &mut shell.model {
                             model.set_questions(snapshot);
+                            shell.wake_ready(false, cx);
                             shell.check_alerts(cx);
                             shell.graph.invalidate();
                             shell.refresh_drawer();
@@ -376,6 +377,9 @@ impl Shell {
                         {
                             model.routes = routes;
                             shell.wake_ready(false, cx);
+                            cx.notify();
+                        } else if !shell.wakes.is_empty() {
+                            // The warning threshold can pass without any file or route change.
                             cx.notify();
                         }
                     })

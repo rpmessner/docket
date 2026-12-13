@@ -17,7 +17,7 @@ fn isolated(test: &str) -> bool {
     stub(
         bin.path(),
         r#"case "$1" in
-ls) if test -f "$TMPDIR/two"; then echo '{"terminals":[{"address":"t42","state":"live"},{"address":"t43","state":"live"}]}'; elif test -f "$TMPDIR/root"; then echo '{"terminals":[{"address":"t99","state":"finished"},{"address":"t42","state":"live"}]}'; elif test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/offline"; then exit 1; else echo '{"terminals":[{"address":"t99","state":"live"}]}'; fi ;;
+ls) if test -f "$TMPDIR/parallel"; then echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/two"; then echo '{"terminals":[{"address":"t42","state":"live"},{"address":"t43","state":"live"}]}'; elif test -f "$TMPDIR/root"; then echo '{"terminals":[{"address":"t99","state":"finished"},{"address":"t42","state":"live"}]}'; elif test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/offline"; then exit 1; else echo '{"terminals":[{"address":"t99","state":"live"}]}'; fi ;;
 get) if test -f "$TMPDIR/root"; then
   test "$2" = t42 || test "$2" = t43 || exit 11
   read -r root < "$TMPDIR/root"
@@ -825,6 +825,183 @@ fn backlog_round_trip() {
             Some("stale")
         );
     }
+}
+
+#[test]
+fn pickup_pull() {
+    if !isolated("pickup_pull") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages(), "");
+    assert_eq!(
+        s.state().pickup_by_repo[&root]["test-1.1"].pickup,
+        "waiting_on_you"
+    );
+    stub(
+        s.dir.path(),
+        r#"case "$2" in
+list) echo '[]' ;;
+view) echo '{"state":"CLOSED"}' ;;
+esac"#,
+    );
+    s.wait(120_000);
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages().matches("ready: test-1.1").count(), 1);
+}
+
+#[test]
+fn pickup_rows() {
+    if !isolated("pickup_rows") {
+        return;
+    }
+    fs::File::create_new(env::temp_dir().join("parallel")).unwrap();
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        let config = s.dir.path().join("config.toml");
+        writeln!(
+            fs::File::create_new(&config).unwrap(),
+            "repos = [{root:?}]\ncoordinator='t99'\nunclaimed_minutes=0"
+        )
+        .unwrap();
+        for (id, title) in [
+            ("test-1.1", "Make the ticket list searchable"),
+            ("test-2", "Add keyboard navigation"),
+            ("test-3", "Group related notes"),
+            ("test-4", "Export the weekly report"),
+        ] {
+            docket_core::Repository::write(&root, |repo| {
+                let mut ticket = repo.get("test-1.1").unwrap().clone();
+                id.clone_into(&mut ticket.id);
+                title.clone_into(&mut ticket.title);
+                ticket.go = None;
+                Ok(ticket)
+            })
+            .unwrap();
+            docket_core::Repository::load(&root)
+                .unwrap()
+                .edit_go(id, true, Some(docket_core::Role::Owner))
+                .unwrap();
+        }
+        let repo = docket_core::Repository::load(&root).unwrap();
+        repo.hold(
+            "test-2",
+            "Try Tab and Shift+Tab in the ticket list.",
+            "owner",
+            "t99",
+            &[],
+        )
+        .unwrap();
+        repo.hold(
+            "test-3",
+            "Split the notes editor into a separate ticket.",
+            "rescope",
+            "t99",
+            &[],
+        )
+        .unwrap();
+        install(&mut s, Model::read(&config));
+        s.hit("waiting go alpha");
+        for label in [
+            "building test-1.1",
+            "waiting on you test-2",
+            "held test-3",
+            "unclaimed test-4",
+        ] {
+            s.bounds(label);
+        }
+        let state = s.state();
+        assert!(
+            state.pickup_by_repo[&root]["test-4"]
+                .warning
+                .as_deref()
+                .unwrap()
+                .contains("Told t99")
+        );
+        if let Some(dir) = env::var_os("DOCKET_PICKUP_SHOTS") {
+            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+            fs::File::create_new(Path::new(&dir).join(format!("pk-{width}.png")))
+                .unwrap()
+                .write_all(&png)
+                .unwrap();
+        }
+        s.hit("held test-3");
+        assert_eq!(s.state().ticket_selection.as_deref(), Some("test-3"));
+    }
+}
+
+#[test]
+fn pickup_edges() {
+    if !isolated("pickup_edges") {
+        return;
+    }
+    let mut s = Session::sized(658., 800.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let config = s.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&config).unwrap(),
+        "repos = [{root:?}]\ncoordinator='t99'\nunclaimed_minutes=0"
+    )
+    .unwrap();
+    let refresh = |s: &mut Session| install(s, Model::read(&config));
+    let repo = || docket_core::Repository::load(&root).unwrap();
+    let id = "test-1.1";
+    repo()
+        .edit_go(id, true, Some(docket_core::Role::Owner))
+        .unwrap();
+    repo()
+        .hold(id, "Try the shortcut", "owner", "t99", &[])
+        .unwrap();
+    refresh(&mut s);
+    refresh(&mut s);
+    assert_eq!(messages(), "");
+    s.hit("waiting go alpha");
+    s.bounds("waiting on you test-1.1");
+    assert_eq!(s.state().go_by_repo[&root], 1);
+    repo().release(id).unwrap();
+    refresh(&mut s);
+    refresh(&mut s);
+    let line = "send --json --if working t99 [docket] ready: test-1.1\n";
+    assert_eq!(messages(), line);
+    s.bounds("unclaimed test-1.1");
+    s.bounds("warning alpha");
+    let (store, q) = s.ask(None);
+    refresh(&mut s);
+    refresh(&mut s);
+    assert!(s.state().coordinator_warnings.is_empty());
+    assert_eq!(messages(), line);
+    store
+        .change(
+            &q,
+            docket_core::question::Action::Accept,
+            Some(docket_core::Role::Owner),
+        )
+        .unwrap();
+    refresh(&mut s);
+    refresh(&mut s);
+    assert_eq!(messages(), line.repeat(2));
+    repo()
+        .hold(id, "Split scope", "rescope", "t99", &[])
+        .unwrap();
+    refresh(&mut s);
+    s.bounds("held test-1.1");
+    assert!(s.state().coordinator_warnings.is_empty());
+    fs::File::create_new(env::temp_dir().join("build")).unwrap();
+    refresh(&mut s);
+    s.bounds("building test-1.1");
 }
 
 #[test]

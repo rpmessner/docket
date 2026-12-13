@@ -64,7 +64,8 @@ impl Shell {
             .text_sm()
             .child(self.go_bar(t, ids, cx))
             .children(self.park_message(Go, t, cx));
-        if rows.is_empty() {
+        let approved = self.approved(repo);
+        if rows.is_empty() && approved.is_empty() {
             let marked = repo
                 .list(None, None)
                 .iter()
@@ -84,6 +85,27 @@ impl Shell {
             );
         }
         let date = today();
+        let mut sections = Vec::new();
+        for (owner, heading) in [(true, "Approved, waiting on you"), (false, "Approved")] {
+            let mut items = approved
+                .iter()
+                .filter(|row| row.owner_step == owner)
+                .peekable();
+            if items.peek().is_none() {
+                continue;
+            }
+            sections.push(
+                div()
+                    .px_3()
+                    .pt_3()
+                    .pb_1()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(heading),
+            );
+            for row in items {
+                sections.push(Self::approved_row(row, t, cx));
+            }
+        }
         panel.child(
             div()
                 .id("waiting-go")
@@ -98,8 +120,44 @@ impl Shell {
                         None => ticket.created.clone(),
                     };
                     self.go_row(repo, ticket, index, &age, t, cx)
-                })),
+                }))
+                .children(sections),
         )
+    }
+
+    fn approved_row(row: &super::pickup::Approved<'_>, t: Theme, cx: &Context<Self>) -> Div {
+        let id = row.ticket.id.clone();
+        let label = row.state.label();
+        let title = div()
+            .id(SharedString::from(format!("approved-{id}")))
+            .map(crate::hit!(format!("{label} {id}")))
+            .cursor_pointer()
+            .text_color(rgb(t.accent))
+            .hover(Styled::underline)
+            .child(row.ticket.title.clone())
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.decision_transition(Event::Pick, Some(id.clone())).is_ok() {
+                    cx.notify();
+                }
+            }));
+        column()
+            .px_3()
+            .py_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(if row.warning.is_some() {
+                        t.colors[0]
+                    } else {
+                        t.muted
+                    }))
+                    .child(format!("{} · {label}", row.ticket.id)),
+            )
+            .child(title)
+            .when_some(row.reason.clone(), ParentElement::child)
+            .when_some(row.warning.clone(), |c, text| {
+                c.child(div().text_color(rgb(t.colors[0])).child(text))
+            })
     }
 
     fn go_bar(&self, t: Theme, ids: BTreeSet<String>, cx: &Context<Self>) -> Div {

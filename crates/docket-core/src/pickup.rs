@@ -23,6 +23,13 @@ pub enum Pickup {
 
 impl Pickup {
     #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::WaitingOnYou => "waiting_on_you",
+            Self::Building | Self::Held | Self::Unclaimed => self.label(),
+        }
+    }
+    #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Building => "building",

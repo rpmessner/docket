@@ -14,6 +14,7 @@ pub(super) type Ledger = BTreeMap<PathBuf, Receipts>;
 pub(super) struct Receipts {
     address: Option<String>,
     ids: BTreeMap<String, Entry>,
+    unclaimed: BTreeMap<String, jiff::Timestamp>,
 }
 mod receipt;
 use receipt::{Effect as Action, Event as Response, State as Receipt};
@@ -25,6 +26,7 @@ struct Entry {
     batch: Arc<()>,
     initial_status: docket_core::Status,
     reason: Option<String>,
+    delivered: Option<jiff::Zoned>,
 }
 
 impl Entry {
@@ -69,6 +71,33 @@ pub(super) fn left_listing(still_listed: bool) -> bool {
 }
 
 impl Shell {
+    pub(super) fn pickup_warning(&self, root: &Path, id: &str) -> Option<String> {
+        let minutes = self.model.as_ref()?.unclaimed_minutes.unwrap_or(10);
+        let receipts = self.wakes.get(root)?;
+        let since = receipts.unclaimed.get(id)?;
+        let elapsed = jiff::Timestamp::now()
+            .as_millisecond()
+            .saturating_sub(since.as_millisecond());
+        if minutes > 0 && i128::from(elapsed) <= i128::from(minutes.saturating_mul(60_000)) {
+            return None;
+        }
+        let entry = receipts.ids.get(id)?;
+        if let (Some(at), Some(address)) = (&entry.delivered, &receipts.address) {
+            return Some(format!(
+                "Told {address} at {}",
+                at.strftime("%Y-%m-%d %H:%M")
+            ));
+        }
+        Some(match entry.state {
+            Receipt::Baseline => "No delivery receipt since the window opened".into(),
+            Receipt::Uncertain => "Delivery to the coordinator is uncertain".into(),
+            Receipt::Retrying | Receipt::Sending => "Contacting the coordinator…".into(),
+            Receipt::Waiting | Receipt::Delivered | Receipt::Failed | Receipt::Retired => {
+                "No coordinator was reachable".into()
+            }
+        })
+    }
+
     pub(super) fn coordinator_warning(&self, root: &Path) -> Option<String> {
         let model = self.model.as_ref()?;
         let route = model.routes.get(root)?;
@@ -90,6 +119,13 @@ impl Shell {
                         "Could not send Go marks for {name}: {reason}. Run docket capacity in the coordinator terminal."
                     )
                 });
+            }
+            if self.wakes.get(root).is_some_and(|r| {
+                r.unclaimed
+                    .keys()
+                    .any(|id| self.pickup_warning(root, id).is_some())
+            }) {
+                return Some(format!("Approved work in {name} is unclaimed. Check Go."));
             }
             return (answers > 0).then(|| {
                 format!("Answers waiting for {name}: {answers}. Choose Resend in Questions.")
@@ -131,6 +167,7 @@ impl Shell {
                 receipts.ids.clear();
             }
             receipts.ids.retain(|id, _| queue.contains(id));
+            receipts.unclaimed.retain(|id, _| queue.contains(id));
             let Some(repo) = model
                 .repos
                 .iter()
@@ -144,12 +181,32 @@ impl Shell {
             let mut retries = Vec::new();
             for id in queue {
                 let Some(ticket) = repo.get(id) else { continue };
-                if docket_core::graph::building(ticket, self.live.as_ref()) {
+                let building = docket_core::graph::building(ticket, self.live.as_ref());
+                let row = model.pickup(&self.pulls, root, ticket, building);
+                if matches!(
+                    row.state,
+                    docket_core::pickup::Pickup::Held | docket_core::pickup::Pickup::WaitingOnYou
+                ) {
+                    receipts.ids.remove(id);
+                    receipts.unclaimed.remove(id);
+                    continue;
+                }
+                if building {
+                    receipts.unclaimed.remove(id);
                     if let Some(entry) = receipts.ids.get_mut(id) {
                         entry.apply(Response::Retire);
                     }
                     continue;
                 }
+                receipts.unclaimed.entry(id.clone()).or_insert_with(|| {
+                    if startup
+                        && let Some(mark) = repo.go_source(id).and_then(|t| t.go.as_ref())
+                        && let Ok(at) = mark.at.parse()
+                    {
+                        return at;
+                    }
+                    jiff::Timestamp::now()
+                });
                 let fresh = !receipts.ids.contains_key(id);
                 let entry = receipts.ids.entry(id.clone()).or_insert_with(|| Entry {
                     state: if startup && address.is_some() {
@@ -160,7 +217,12 @@ impl Shell {
                     batch: Arc::clone(&batch),
                     initial_status: ticket.status,
                     reason: None,
+                    delivered: None,
                 });
+                // Keep startup baselines, but defer a new paste until the first PR read.
+                if !self.pulls.settled(root) && address.is_some() {
+                    continue;
+                }
                 // A pre-existing stale claim can be approved. A new claim consumes the wake.
                 if ticket.status == docket_core::Status::InProgress
                     && entry.initial_status != ticket.status
@@ -251,6 +313,9 @@ impl Shell {
                             .filter(|e| Arc::ptr_eq(&token, &e.batch))
                         {
                             action = item.apply(event).or(action);
+                            if item.state == Receipt::Delivered {
+                                item.delivered = Some(jiff::Zoned::now());
+                            }
                             item.reason.clone_from(&reason);
                         }
                     }

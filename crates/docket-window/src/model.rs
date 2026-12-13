@@ -9,6 +9,7 @@ use std::{
 #[derive(Deserialize, Default)]
 struct Config {
     owner_name: Option<String>,
+    unclaimed_minutes: Option<u64>,
     #[serde(flatten)]
     routing: docket_core::coordinator::Config,
     #[serde(default)]
@@ -141,6 +142,8 @@ pub(super) fn io_reason(error: &std::io::Error) -> String {
 #[derive(Default)]
 pub(super) struct Model {
     pub owner_name: Option<String>,
+    pub unclaimed_minutes: Option<u64>,
+    pub holds: BTreeMap<PathBuf, BTreeMap<String, docket_core::pickup::Hold>>,
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
     pub config_path: PathBuf,
@@ -179,6 +182,21 @@ impl Model {
                 name(&repo.root)
             )),
         }
+        match repo.active_holds(&self.routing.repos) {
+            Ok(holds) => {
+                self.holds.insert(repo.root.clone(), holds);
+            }
+            Err(error) => {
+                self.repos.push(Checkout {
+                    root: repo.root,
+                    health: Health::Unreadable {
+                        reason: cause(&error),
+                        since: jiff::Zoned::now().to_string(),
+                    },
+                });
+                return;
+            }
+        }
         self.queue.insert(
             repo.root.clone(),
             repo.ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
@@ -206,6 +224,7 @@ impl Model {
         let store = main.join(".git/docket");
         self.observe(&store);
         self.observe(&store.join("go"));
+        self.observe(&store.join("hold"));
         self.observe(&store.join("migrated"));
         if main != root {
             self.observe(&Repository::git_dir(root)?);
@@ -266,6 +285,7 @@ impl Model {
                 config.clone_into(&mut model.config_path);
                 model.limits = data.builds;
                 model.notifications = data.notifications;
+                model.unclaimed_minutes = data.unclaimed_minutes;
                 for path in model.routing.repos.clone() {
                     let root = docket_platform::expand_home(path);
                     match model.load_checkout(&root) {

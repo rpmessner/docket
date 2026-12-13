@@ -157,6 +157,7 @@ impl Shell {
             pulls_by_repo: repos()
                 .filter_map(|(i, r)| self.pull_count(i).map(|n| (r.root.clone(), n)))
                 .collect(),
+            pickup_by_repo: self.pickup_by_repo(),
             go_by_repo: repos()
                 .map(|(index, repo)| (repo.root.clone(), self.go_count(index)))
                 .collect(),
