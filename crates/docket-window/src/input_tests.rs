@@ -122,6 +122,37 @@ fn repo_change_keeps_evidence_until_dismissed_and_blocks_stale_answers() {
     assert_eq!(s.state().decision_repo.as_deref(), Some("beta"));
 }
 #[test]
+fn repo_switch_keeps_the_selected_card_through_another_switch() {
+    let mut s = Session::open();
+    let (_, id) = s.ask(None);
+    s.draw();
+    s.hit("question badge");
+    s.hit("beta");
+    assert_eq!(s.state().question, Some(id));
+    assert_eq!(s.state().decision_repo.as_deref(), Some("alpha"));
+    s.hit("alpha");
+    s.hit("Dismiss");
+    assert_eq!(s.state().question, None);
+    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+}
+#[test]
+fn repo_switch_keeps_the_pull_description_but_not_its_approval_button() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.hit("Pull requests");
+    s.draw();
+    s.hit("pull row");
+    assert_eq!(s.state().screen, "PullReading");
+    s.hit("beta");
+    assert_eq!(s.state().decision_repo.as_deref(), Some("alpha"));
+    s.app
+        .update(|cx| assert!(!cx.global::<Targets>().0.contains_key("Approve")));
+    s.hit("Dismiss");
+    assert_eq!(s.state().decision_repo.as_deref(), Some("beta"));
+    assert_eq!(s.state().screen, "Pulls");
+}
+#[test]
 fn narrow_toggle_remembers_pulls() {
     let mut s = Session::sized(750., 610.);
     s.hit("Decisions");
