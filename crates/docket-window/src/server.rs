@@ -17,6 +17,12 @@ pub(super) fn listen(window: &Window, cx: &Context<Shell>) -> io::Result<()> {
                 let Ok(Ok(result)) = cx.update(|window, app| {
                     let send = matches!(request, Request::Send(_));
                     let result = this.update(app, |shell, cx| {
+                        if matches!(request, Request::Shot) {
+                            shell.graph.capture_motion = Some(cx.reduce_motion());
+                            let reply = shell.request(request);
+                            shell.graph.capture_motion = None;
+                            return reply;
+                        }
                         let reply = shell.request(request);
                         if send {
                             shell.evidence.launch(cx);
