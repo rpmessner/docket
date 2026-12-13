@@ -1,4 +1,4 @@
-//! Check the checkout's tickets and only the documents added to its index.
+//! Check tickets and either staged document additions or the working tree.
 use crate::{Repository, RepositoryError, config::Config, layout};
 use serde::Serialize;
 use std::{fs, path::Path, process::Command};
@@ -33,21 +33,38 @@ fn ticket_error(root: &Path, error: RepositoryError) -> Finding {
         command: None,
     }
 }
-fn staged(root: &Path) -> Result<Vec<String>, String> {
+fn document_paths(root: &Path, all: bool) -> Result<Vec<String>, String> {
+    let (verb, args) = if all {
+        (
+            "ls-files",
+            [
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--deduplicate",
+                "-z",
+            ],
+        )
+    } else {
+        (
+            "diff",
+            [
+                "--cached",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                "--diff-filter=A",
+            ],
+        )
+    };
     let out = Command::new("git")
         .current_dir(root)
-        .args([
-            "diff",
-            "--cached",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            "--diff-filter=A",
-        ])
+        .arg(verb)
+        .args(args)
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
-        return Err(format!("git diff exited {}", out.status));
+        return Err(format!("git {verb} exited {}", out.status));
     }
     Ok(out
         .stdout
@@ -60,9 +77,18 @@ fn staged(root: &Path) -> Result<Vec<String>, String> {
                 .next()
                 .is_some_and(|stem| !stem.is_empty() && !stem.ends_with(b"/"))
         })
-        .map(|bytes| {
-            String::from_utf8(bytes.to_vec())
-                .unwrap_or_else(|e| format!("invalid UTF-8 document path: {:?}", e.as_bytes()))
+        .filter_map(|bytes| {
+            let Ok(path) = std::str::from_utf8(bytes) else {
+                return Some(format!("invalid UTF-8 document path: {bytes:?}"));
+            };
+            // The index still lists unstaged deletions. Keep dangling symlinks.
+            if all
+                && let Err(e) = fs::symlink_metadata(root.join(path))
+                && e.kind() == std::io::ErrorKind::NotFound
+            {
+                return None;
+            }
+            Some(path.to_owned())
         })
         .collect())
 }
@@ -134,6 +160,16 @@ fn foreman_hook(root: &Path) -> bool {
 /// Validate the current checkout without changing the working tree or index.
 #[must_use]
 pub fn check(root: &Path) -> Report {
+    validate(root, false)
+}
+
+/// Include tracked and non-ignored untracked documents on disk.
+#[must_use]
+pub fn check_all(root: &Path) -> Report {
+    validate(root, true)
+}
+
+fn validate(root: &Path, all: bool) -> Report {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let repo = match Repository::load(root) {
@@ -156,7 +192,7 @@ pub fn check(root: &Path) -> Report {
             warnings.push("foreman check rejects questions/; switch hooks to docket check".into());
         }
     }
-    match staged(root) {
+    match document_paths(root, all) {
         Ok(paths) => {
             if let Some(repo) = repo {
                 documents(paths, &repo.config, repo.prefix(), &mut errors);
@@ -164,6 +200,11 @@ pub fn check(root: &Path) -> Report {
                 documents(paths, &config, config.prefix.as_deref(), &mut errors);
             }
         }
+        Err(reason) if all => errors.push(Finding {
+            file: ".".into(),
+            reason,
+            command: None,
+        }),
         Err(reason) => warnings.push(format!("document layout check skipped: {reason}")),
     }
     Report {

@@ -37,13 +37,25 @@ impl Theme {
 impl Shell {
     fn body(&self, t: Theme, repo: &Repository, narrow: bool, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_1().min_h_0();
-        let drawer = self.screen == State::Reading;
-        let board = graph::dashboard(repo, self.live.as_ref());
-        if !drawer || !narrow {
-            let content = match self.screen {
-                State::Dashboard | State::Reading => t.board(&board, &self.scroll, cx),
-                State::Graph => return body.child(self.graph.render(t, cx)),
-                State::Questions => div().p_4().text_xs().child("Questions is not built yet."),
+        let drawer = self.screen.drawer();
+        if (!drawer || !narrow) && self.screen.graph() {
+            body = body.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    .child(self.graph.render(t, cx)),
+            );
+        } else if !drawer || !narrow {
+            let content = if self.screen == State::Questions {
+                div().p_4().text_xs().child("Questions is not built yet.")
+            } else {
+                t.board(
+                    &graph::dashboard(repo, self.live.as_ref()),
+                    &self.scroll,
+                    cx,
+                )
             };
             body = body.child(
                 div()
@@ -56,34 +68,7 @@ impl Shell {
             );
         }
         if drawer {
-            let mut pane = stack()
-                .w(px(380.))
-                .when(narrow, Styled::w_full)
-                .bg(rgb(t.surface))
-                .p_4()
-                .child(
-                    t.button("close", "Close".into(), false)
-                        .on_click(cx.listener(|shell, _, _, cx| shell.navigate(Event::Close, cx))),
-                );
-            if let Some(ticket) = self.selected.as_deref().and_then(|id| repo.get(id)) {
-                let blockers = board.blockers(&ticket.id);
-                pane = pane
-                    .child(ticket.id.clone())
-                    .child(ticket.title.clone())
-                    .child(
-                        div()
-                            .id("ticket")
-                            .track_scroll(&self.scroll.drawer)
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .children(blockers.map(|text| div().pb_3().child(text)))
-                            .child(ticket.body.clone()),
-                    );
-            } else {
-                pane = pane.child("Pick a ticket to read it here.");
-            }
-            body = body.child(pane);
+            body = body.child(self.drawer_view(t, repo, narrow, cx));
         }
         body
     }
@@ -93,9 +78,12 @@ impl Shell {
             (
                 "Board",
                 Event::Home,
-                matches!(self.screen, State::Dashboard | State::Reading),
+                matches!(
+                    self.screen,
+                    State::Dashboard | State::Reading | State::Document
+                ),
             ),
-            ("Graph", Event::ShowGraph, self.screen == State::Graph),
+            ("Graph", Event::ShowGraph, self.screen.graph()),
             (
                 "Questions",
                 Event::ShowQuestions,
@@ -105,6 +93,20 @@ impl Shell {
             footer = footer.child(
                 t.button(label, label.into(), active)
                     .on_click(cx.listener(move |shell, _, _, cx| shell.navigate(event, cx))),
+            );
+        }
+        if matches!(self.screen, State::Dashboard | State::Graph)
+            && self.size.width >= px(600.)
+            && self
+                .model
+                .as_ref()
+                .is_some_and(|m| m.repos.get(self.repo).is_some())
+        {
+            footer = footer.child(div().flex_1()).child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child("Pick a ticket to read it here."),
             );
         }
         footer

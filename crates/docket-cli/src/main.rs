@@ -80,7 +80,9 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
         Job::Window => ui::run(&args)?,
         Job::Write => write::run(&Repository::discover(&env::current_dir()?)?, args)?,
-        Job::Read if args.cmd.path == "check" => return check::run(json),
+        Job::Read if args.cmd.path == "check" => {
+            return check::run(json, args.options.contains_key("--all"));
+        }
         Job::Read => read(&args)?,
     }
     Ok(ExitCode::SUCCESS)

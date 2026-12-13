@@ -1,12 +1,15 @@
 //! Native board and shell.
 mod board;
 mod control;
+mod drawer;
 mod graph;
 #[cfg(test)]
 mod input_tests;
 mod journal;
+mod markdown;
 mod model;
 mod navigation;
+mod prose;
 mod server;
 mod shot;
 mod theme;
@@ -39,6 +42,8 @@ struct Shell {
     repo: usize,
     graph: graph::Viewport,
     selected: Option<String>,
+    document: Option<String>,
+    drawer: drawer::Sections,
     screen: State,
     live: Option<BTreeSet<String>>,
     poll: Option<gpui::Task<()>>,
@@ -51,10 +56,11 @@ impl Shell {
             loop {
                 let reload = Instant::now();
                 let config = path.clone();
-                let mut model = cx
+                let model = cx
                     .background_spawn(async move { Model::read(&config) })
                     .await;
-                let watch = model.watch.take();
+                // The drawer adds the selected build directory while this task waits.
+                let watch = model.watch.as_ref().map(std::sync::Arc::clone);
                 if this
                     .update(cx, |shell, cx| {
                         shell.install(model, cx);
@@ -129,6 +135,8 @@ impl Shell {
             repo: 0,
             graph: graph::Viewport::default(),
             selected: None,
+            document: None,
+            drawer: drawer::Sections::default(),
             screen: State::Dashboard,
             live: None,
             poll: None,
@@ -144,6 +152,7 @@ impl Shell {
             drop(self.transition(Event::Switch, None));
         }
         self.graph.invalidate();
+        self.refresh_drawer();
         cx.notify();
     }
     fn poll(cx: &Context<Self>) -> gpui::Task<()> {

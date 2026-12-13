@@ -12,6 +12,8 @@ impl Shell {
             repo: self.repo,
             graph: std::mem::take(&mut self.graph),
             selected: self.selected.clone(),
+            document: self.document.clone(),
+            drawer: std::mem::take(&mut self.drawer),
             screen: self.screen,
             live: self.live.clone(),
             scroll: self.scroll.copy(),
@@ -37,6 +39,7 @@ impl Shell {
         })();
         root.update(&mut app, |snapshot, _| {
             self.model = snapshot.model.take();
+            self.drawer = std::mem::take(&mut snapshot.drawer);
             self.graph = std::mem::take(&mut snapshot.graph);
         });
         let image = result?;

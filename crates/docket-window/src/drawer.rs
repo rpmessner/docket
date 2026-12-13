@@ -1,0 +1,367 @@
+use crate::{Shell, markdown};
+use docket_core::{Repository, Status, Ticket};
+
+use docket_core::question::{Questions, State as QuestionStatus};
+use std::{
+    fs::File,
+    io::{self, Read},
+};
+
+#[derive(Default)]
+pub(super) struct Sections {
+    waiting: Vec<String>,
+    unblocks: Vec<String>,
+    pub documents: Vec<String>,
+    question: bool,
+    blocks: Option<Vec<markdown::Block>>,
+    listing_failed: bool,
+}
+
+fn read_file(repo: &Repository, id: &str, name: &str) -> io::Result<String> {
+    use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+    let root = File::open(&repo.root)?;
+    let fd = openat2(
+        &root,
+        format!("builds/{id}/{name}"),
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+    )?;
+    let mut file = File::from(fd);
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a document"));
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
+}
+impl Sections {
+    pub(super) fn links(&self, id: &str) -> bool {
+        self.waiting.iter().chain(&self.unblocks).any(|s| s == id)
+    }
+    fn read(repo: &Repository, ticket: &Ticket, document: Option<&str>, question: bool) -> Self {
+        let open_first = |mut tickets: Vec<&Ticket>| {
+            tickets.sort_by_key(|t| t.status == Status::Closed);
+            tickets.into_iter().map(|t| t.id.clone()).collect()
+        };
+        let listing = docket_core::graph::drawer_documents(&repo.root, &ticket.id);
+        let (documents, listing_failed) = match listing {
+            Ok(files) => (files, false),
+            Err(_error) => (Vec::new(), true),
+        };
+        let blocks = match document {
+            None => Some(markdown::parse(&ticket.body)),
+            Some(name) if documents.iter().any(|d| d == name) => {
+                match read_file(repo, &ticket.id, name) {
+                    Ok(text) => Some(markdown::parse(&text)),
+                    Err(_error) => None,
+                }
+            }
+            Some(_) => None,
+        };
+        Self {
+            waiting: open_first(
+                ticket
+                    .blocked_by
+                    .iter()
+                    .filter_map(|id| repo.get(id))
+                    .collect(),
+            ),
+            unblocks: open_first(
+                repo.list(None, None)
+                    .into_iter()
+                    .filter(|t| t.blocked_by.contains(&ticket.id))
+                    .collect(),
+            ),
+            documents,
+            question,
+            blocks,
+            listing_failed,
+        }
+    }
+}
+impl Shell {
+    pub(super) fn ticket_id(&self) -> Option<&str> {
+        if self.screen.graph() {
+            self.graph.state().0
+        } else {
+            self.selected.as_deref()
+        }
+    }
+    pub(super) fn refresh_drawer(&mut self) {
+        self.drawer = Sections::default();
+        if !self.screen.drawer() {
+            return;
+        }
+        let Some(repo) = self.model.as_ref().and_then(|m| m.repos.get(self.repo)) else {
+            return;
+        };
+        let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id)) else {
+            return;
+        };
+        if let Some(watch) = self.model.as_ref().and_then(|m| m.watch.as_ref()) {
+            let dir = repo.root.join("builds").join(&ticket.id);
+            for path in [&dir, &dir.join("evidence")] {
+                if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                    drop(watch.directory(path));
+                }
+            }
+        }
+        let question = repo.root.join("questions").is_dir()
+            && Questions::open(&repo.root)
+                .and_then(|q| q.list())
+                .is_ok_and(|qs| {
+                    qs.iter().any(|q| {
+                        q.header.ticket == ticket.id
+                            && matches!(
+                                q.header.status,
+                                QuestionStatus::Open | QuestionStatus::SetAside
+                            )
+                    })
+                });
+        self.drawer = Sections::read(repo, ticket, self.document.as_deref(), question);
+    }
+}
+
+use crate::{Event, theme::Theme};
+use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
+
+fn heading(text: &'static str, t: Theme) -> Div {
+    div()
+        .pt_2()
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(t.muted))
+        .child(text)
+}
+impl Shell {
+    pub(super) fn drawer_view(
+        &self,
+        t: Theme,
+        repo: &Repository,
+        narrow: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let mut bar = div().flex().items_center().flex_none().gap_2();
+        if let Some(id) = self.ticket_id() {
+            if self.screen.document() {
+                bar = bar.child(
+                    t.button("back", format!("Back to {id}"), false)
+                        .bg(rgb(t.background))
+                        .text_color(rgb(t.accent))
+                        .min_w_0()
+                        .truncate()
+                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
+                );
+            } else {
+                bar = bar.child(
+                    div()
+                        .truncate()
+                        .text_color(rgb(t.accent))
+                        .child(id.to_owned()),
+                );
+            }
+        }
+        bar = bar.child(div().flex_1()).child(
+            t.button("close", "Close".into(), false)
+                .flex_none()
+                .bg(rgb(t.background))
+                .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx))),
+        );
+        let mut content = div()
+            .id("ticket")
+            .track_scroll(&self.scroll.drawer)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
+        content = match self.ticket_id() {
+            None => content.child("Pick a ticket to read it here."),
+            Some(id) => {
+                if let Some(ticket) = repo.get(id) {
+                    content.child(self.details(t, repo, ticket, cx))
+                } else {
+                    content.child(format!(
+                        "{id} was removed. Close this drawer and pick another ticket."
+                    ))
+                }
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(380.))
+            .when(narrow, Styled::w_full)
+            .h_full()
+            .bg(rgb(t.surface))
+            .p_4()
+            .gap_2()
+            .child(bar)
+            .child(content)
+    }
+    fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
+        let mut body = div().flex().flex_col().gap_1().pb_4();
+        let title = div().text_size(px(18.)).font_weight(FontWeight::BOLD);
+        if let Some(name) = &self.document {
+            body = body.child(title.child(name.clone()));
+            if self.drawer.blocks.is_none() {
+                return body.child(format!("Could not read builds/{}/{name}. Check that the file exists and is readable text.",ticket.id));
+            }
+        } else {
+            body = body.child(title.child(ticket.title.clone())).child(format!(
+                "{} · {} · P{}",
+                ticket.status.as_str().replace('_', " "),
+                ticket.ticket_type.as_str(),
+                ticket.priority
+            ));
+            if !ticket.labels.is_empty() {
+                body = body.child(ticket.labels.join(" · "));
+            }
+            let mut dates = format!("Created {}", ticket.created);
+            if let Some(date) = &ticket.closed {
+                dates.push_str(" · Closed ");
+                dates.push_str(date);
+            }
+            body = body.child(div().text_xs().text_color(rgb(t.muted)).child(dates));
+            if self.drawer.question {
+                body = body.child(
+                    div()
+                        .id("question")
+                        .cursor_pointer()
+                        .text_color(rgb(t.accent))
+                        .hover(Styled::underline)
+                        .child("View open question →")
+                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::ShowQuestions, cx))),
+                );
+            }
+            for (label, ids) in [
+                ("Waiting on", &self.drawer.waiting),
+                ("Unblocks", &self.drawer.unblocks),
+            ] {
+                body = body.child(heading(label, t));
+                if ids.is_empty() {
+                    body = body.child("None");
+                }
+                for (index, id) in ids.iter().enumerate() {
+                    if let Some(other) = repo.get(id) {
+                        let target = id.clone();
+                        body = body.child(
+                            div()
+                                .id((label, index))
+                                .cursor_pointer()
+                                .py_1()
+                                .text_color(rgb(t.accent))
+                                .hover(Styled::underline)
+                                .child(format!(
+                                    "{id} · {} · {}",
+                                    other.status.as_str().replace('_', " "),
+                                    other.title
+                                ))
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    s.activate(Event::Pick, Some(target.clone()), cx);
+                                })),
+                        );
+                    }
+                }
+            }
+            body = body.child(heading("Documents", t));
+            if self.drawer.listing_failed {
+                body =
+                    body.child("Could not list documents. Check the build directory permissions.");
+            } else if self.drawer.documents.is_empty() {
+                body = body.child("None");
+            }
+            for (index, name) in self.drawer.documents.iter().enumerate() {
+                let target = name.clone();
+                body = body.child(
+                    div()
+                        .id(("document", index))
+                        .py_1()
+                        .cursor_pointer()
+                        .text_color(rgb(t.accent))
+                        .hover(Styled::underline)
+                        .child(name.clone())
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.activate(Event::OpenDocument, Some(target.clone()), cx);
+                        })),
+                );
+            }
+        }
+        body = body.child(div().my_2().border_t_1().border_color(rgb(t.border)));
+        if let Some(blocks) = &self.drawer.blocks {
+            if blocks.is_empty() {
+                return body.child(if self.screen.document() {
+                    "This document has no text."
+                } else {
+                    "This ticket has no text."
+                });
+            }
+            let prose = crate::prose::Prose::new(t, self, cx);
+            body = body.children(blocks.iter().enumerate().map(|(i, b)| prose.block(i, b)));
+        }
+        body
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sections_sort_open_first_and_restrict_document_paths() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().expect("repo");
+        let tickets = tmp.path().join("tickets");
+        let docs = tmp.path().join("builds/test-1");
+        std::fs::create_dir_all(&tickets).expect("tickets");
+        std::fs::create_dir_all(docs.join("evidence")).expect("docs");
+        let template = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        for (id, blocked) in [
+            ("test-1", "[test-2, test-3]"),
+            ("test-2", "[]"),
+            ("test-3", "[]"),
+            ("test-4", "[test-1]"),
+        ] {
+            let mut text = template
+                .replace("test-1", id)
+                .replace("blocked_by: []", &format!("blocked_by: {blocked}"));
+            if id == "test-2" {
+                text = text
+                    .replace("status: open", "status: closed")
+                    .replace("closed: null", "closed: 2026-12-13")
+                    .replace("close_reason: null", "close_reason: done");
+            }
+            File::create_new(tickets.join(format!("{id}.md")))
+                .expect("ticket")
+                .write_all(text.as_bytes())
+                .expect("write");
+        }
+        for name in ["brief.md", "report-2.md", "evidence/test.md"] {
+            File::create_new(docs.join(name))
+                .expect("doc")
+                .write_all(b"# Note")
+                .expect("write");
+        }
+        std::os::unix::fs::symlink(tickets.join("test-1.md"), docs.join("link.md")).expect("link");
+        let repo = Repository::load(tmp.path()).expect("load");
+        let ticket = repo.get("test-1").expect("ticket");
+        let sections = Sections::read(&repo, ticket, None, true);
+        assert_eq!(sections.waiting, ["test-3", "test-2"]);
+        assert_eq!(sections.unblocks, ["test-4"]);
+        assert!(sections.question);
+        assert_eq!(
+            sections.documents,
+            ["brief.md", "evidence/test.md", "report-2.md"]
+        );
+        assert!(sections.links("test-4"));
+        assert!(
+            Sections::read(&repo, ticket, Some("../../tickets/test-1.md"), false)
+                .blocks
+                .is_none()
+        );
+        assert!(
+            Sections::read(&repo, ticket, Some("brief.md"), false)
+                .blocks
+                .is_some()
+        );
+    }
+}

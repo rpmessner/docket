@@ -18,14 +18,14 @@ pub(super) fn loading(elapsed: Duration) -> Option<&'static str> {
 pub(super) struct Model {
     pub repos: Vec<docket_core::Repository>,
     pub notices: Vec<String>,
-    pub watch: Option<Watch>,
+    pub watch: Option<std::sync::Arc<Watch>>,
     pub theme: crate::theme::Theme,
 }
 impl Model {
     pub(super) fn read(config: &Path) -> Self {
         let mut model = Self::default();
         match Watch::new() {
-            Ok(watch) => model.watch = Some(watch),
+            Ok(watch) => model.watch = Some(std::sync::Arc::new(watch)),
             Err(e) => model.notices.push(format!("Could not watch files: {e}.")),
         }
         if let Some(parent) = config.parent() {
@@ -61,6 +61,11 @@ impl Model {
                         _ => path,
                     };
                     model.observe(&root.join("tickets"));
+                    for dir in [root.join("questions"), root.join("builds")] {
+                        if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                            model.observe(&dir);
+                        }
+                    }
                     match docket_core::Repository::load(&root) {
                         Ok(repo) => model.repos.push(repo),
                         Err(e) => model

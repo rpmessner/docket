@@ -23,6 +23,7 @@ mod tests {
         assert_eq!(root, help(&["--help"]));
         assert!(root.lines().all(|line| line.len() <= 80));
         for path in [
+            "init",
             "show",
             "ls",
             "ready",
@@ -59,6 +60,12 @@ mod tests {
             let page = help(&[&["help"][..], &words].concat());
             assert_eq!(page, help(&[&words[..], &["--help"]].concat()));
             assert!(page.contains(&format!("Usage: docket {path}")), "{page}");
+            if path == "ui send" {
+                assert!(
+                    page.contains("document NAME") && page.contains("ui send back"),
+                    "{page}"
+                );
+            }
             for heading in ["Examples", "Output", "Exit"] {
                 assert!(page.contains(heading), "{page}");
             }
@@ -69,6 +76,21 @@ mod tests {
                     >= 2,
                 "{page}"
             );
+        }
+    }
+    #[test]
+    fn first_steps_are_safe_to_follow() {
+        let guide = help(&["--skill"]);
+        for page in [help(&["help"]), help(&["new", "--help"]), guide.clone()] {
+            assert!(page.contains("docket init --prefix app"));
+        }
+        for (page, marker) in [
+            (guide, "`docket ui events "),
+            (help(&["ui", "events", "--help"]), "  docket ui events "),
+        ] {
+            let (before, example) = page.split_once(marker).expect("events example");
+            assert!(before.contains("docket ui state") && before.contains("user's"));
+            assert!(example.starts_with("--since"));
         }
     }
     #[test]
@@ -127,6 +149,8 @@ mod tests {
             &["state"][..],
             &["events"],
             &["send", "board"],
+            &["send", "document", "brief.md"],
+            &["send", "back"],
             &["shot", "board.png"],
         ] {
             let result = Command::new(env!("CARGO_BIN_EXE_docket"))

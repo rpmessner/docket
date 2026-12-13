@@ -84,6 +84,29 @@ fn registry() -> Result<Vec<Registration>, RepositoryError> {
     Ok(repos)
 }
 impl Repository {
+    /// Set up a new ticket repository without replacing existing data.
+    /// # Errors
+    /// Refuses invalid prefixes, existing paths and filesystem failures.
+    pub fn init(root: &Path, prefix: &str) -> Result<(), RepositoryError> {
+        let config = root.join("docket.toml");
+        let tickets = root.join("tickets");
+        if !valid_id(&format!("{prefix}-1")) {
+            return Err(invalid(
+                &config,
+                "invalid prefix; try docket init --prefix app",
+            ));
+        }
+        Self::with_write_lock(root, || {
+            fs::create_dir(&tickets).map_err(|e| io(&tickets, e))?;
+            let text = format!("prefix = \"{prefix}\"\n");
+            if let Err(error) = Self::publish(&config, &text, false, "", || Ok(())) {
+                fs::remove_dir(&tickets).map_err(|e| io(&tickets, e))?;
+                return Err(error);
+            }
+            Ok(())
+        })
+    }
+
     /// Main checkout for shared documents, even when invoked in a linked worktree.
     /// # Errors
     /// Fails if Git cannot identify a main checkout.
@@ -120,7 +143,10 @@ impl Config {
                 .as_ref()
                 .is_some_and(|p| valid_id(&format!("{p}-1")))
         {
-            return Err(invalid(&path, "expected a valid ticket prefix"));
+            return Err(invalid(
+                &path,
+                "expected a valid ticket prefix, e.g. prefix = \"app\"",
+            ));
         }
         Ok(config)
     }
@@ -163,14 +189,20 @@ pub(crate) fn document_root(cwd: &Path, prefix: Option<&str>) -> Result<PathBuf,
         if prefix.is_none() || config.prefix.as_deref() == prefix {
             return Ok(main.clone());
         }
-        return Err(invalid(root, "unknown ticket prefix"));
+        return Err(invalid(
+            root,
+            "unknown ticket prefix; use an ID from docket ls matching docket.toml (e.g. prefix = \"app\" for app-1)",
+        ));
     }
     let repos = registry()?;
     if let Some(prefix) = prefix {
         let mut matches = repos.iter().filter(|r| r.prefix.as_deref() == Some(prefix));
         if let Some(repo) = matches.next() {
             if matches.next().is_some() {
-                return Err(invalid(cwd, "ambiguous ticket prefix"));
+                return Err(invalid(
+                    cwd,
+                    "ambiguous ticket prefix; set a unique prefix in docket.toml, e.g. prefix = \"app\"",
+                ));
             }
             return repo
                 .path
@@ -183,7 +215,10 @@ pub(crate) fn document_root(cwd: &Path, prefix: Option<&str>) -> Result<PathBuf,
         {
             return Ok(main.clone());
         }
-        return Err(invalid(cwd, "unknown ticket prefix"));
+        return Err(invalid(
+            cwd,
+            "unknown ticket prefix; set the matching prefix in docket.toml, e.g. prefix = \"app\" for app-1",
+        ));
     }
     let main = main.ok_or_else(|| invalid(cwd, "no main checkout"))?;
     Ok(repos

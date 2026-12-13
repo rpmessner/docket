@@ -17,6 +17,8 @@ pub enum Action {
     Questions,
     Repo(String),
     Select(String),
+    Document(String),
+    Back,
     Close,
     Next,
     Previous,

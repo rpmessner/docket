@@ -14,6 +14,11 @@ type Options<'a> = BTreeMap<&'a str, &'a str>;
 
 pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     let options = args.options;
+    if args.cmd.path == "init" {
+        let prefix = options.get("--prefix").copied().unwrap_or("app");
+        Repository::init(root, prefix)?;
+        return output::initialized(prefix, args.json).map_err(CliError::Stdout);
+    }
     let ticket = Repository::write(root, |repo| match (args.cmd.path, args.words.as_slice()) {
         ("close", [id]) => close::edit(existing(repo, id)?, &options),
         ("dep add", [id, blocker]) => dep::edit(existing(repo, id)?, "add", blocker),

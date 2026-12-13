@@ -169,7 +169,7 @@ impl Viewport {
                 if self.gesture != State::Idle {
                     cancelled = self.pointer(Event::Cancel, Point::default());
                 }
-                self.reset();
+                self.manual = None;
             }
             self.current = prior.unwrap_or_default();
             *requested = graph.epics.get(self.current).map(|e| e.id.to_owned());
@@ -212,6 +212,8 @@ impl Viewport {
             | Nav::ShowQuestions
             | Nav::Switch
             | Nav::Pick
+            | Nav::OpenDocument
+            | Nav::Back
             | Nav::Close => true,
         }
     }
@@ -229,11 +231,8 @@ impl Viewport {
                 *epic = self.diagram().map(|d| d.id.clone());
                 self.reset();
             }
-            Nav::Toggle => {
-                self.selected = target
-                    .filter(|id| Some(*id) != self.selected.as_deref())
-                    .map(str::to_owned);
-            }
+            Nav::Toggle | Nav::Pick => self.selected = target.map(str::to_owned),
+            Nav::Close => self.selected = None,
             Nav::Reset => self.reset(),
             Nav::ZoomIn | Nav::ZoomOut => {
                 let mut camera = self.camera();
@@ -249,8 +248,8 @@ impl Viewport {
             | Nav::ShowGraph
             | Nav::ShowQuestions
             | Nav::Switch
-            | Nav::Pick
-            | Nav::Close => (),
+            | Nav::OpenDocument
+            | Nav::Back => (),
         }
     }
     fn reset(&mut self) {
@@ -262,7 +261,9 @@ impl Viewport {
         let delta = difference(at, self.last);
         if event == Event::Drag
             && self.gesture == State::Pressed
-            && delta.x.abs().max(delta.y.abs()) < 3
+            // Stay at the press point until the first real drag, so Pan
+            // includes the entire displacement, not just the last move.
+            && delta.x.abs().max(delta.y.abs()) <= 4
         {
             return None;
         }
@@ -488,7 +489,13 @@ impl Shell {
                 target: None,
             }));
         } else if action.from == State::Pressed && event == Event::Release {
-            drop(self.pointer_transition(Nav::Toggle, action.hit));
+            if action.hit.is_none() || action.hit == self.graph.selected {
+                if self.screen.drawer() {
+                    drop(self.pointer_transition(Nav::Close, None));
+                }
+            } else {
+                drop(self.pointer_transition(Nav::Toggle, action.hit));
+            }
         } else if action.from == State::Panning && matches!(event, Event::Release | Event::Cancel) {
             self.handled_release = true;
             let delta = difference(self.graph.last, self.graph.press.1);

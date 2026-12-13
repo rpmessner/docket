@@ -18,6 +18,7 @@ docket-fsm = { version = "0.1.0", path = "../docket-fsm" }
 toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
 serde = { version = "1.0", features = ["derive"] }
 gpui = "0.3"
+pulldown-cmark = { version = "0.13", default-features = false }
 gpui_platform = { version = "0.3", features = ["wayland", "test-support"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1"
