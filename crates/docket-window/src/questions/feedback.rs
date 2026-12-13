@@ -87,11 +87,15 @@ impl Shell {
             return;
         };
         let token = exit.recorded;
+        let Some(root) = self.checkout_root().map(std::path::Path::to_owned) else {
+            return;
+        };
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(delay).await;
                 let Ok(Some(next)) = this.update(cx, |shell, cx| {
-                    let exit = shell.inbox.exits.get(&id)?;
+                    let (inbox, desk) = shell.question_view(&root)?;
+                    let exit = inbox.exits.get(&id)?;
                     if token != exit.recorded {
                         return None;
                     }
@@ -103,17 +107,17 @@ impl Shell {
                         Event::Elapsed
                     };
                     if event != Event::Finished {
-                        shell.inbox.highlight = Some(token);
+                        inbox.highlight = Some(token);
                     }
-                    let next = shell.inbox.advance(&id, event);
-                    if next.is_none() && shell.desk.engaged.as_ref() == Some(&id) {
-                        shell.desk.engaged = None;
+                    let next = inbox.advance(&id, event);
+                    if next.is_none() && desk.engaged.as_ref() == Some(&id) {
+                        desk.engaged = None;
                     }
                     if next.is_none()
-                        && shell.desk.question.as_ref() == Some(&id)
-                        && shell.desk.decision == crate::State::Questions
+                        && desk.question.as_ref() == Some(&id)
+                        && desk.decision == crate::State::Questions
                     {
-                        shell.desk.question = None;
+                        desk.question = None;
                     }
                     cx.notify();
                     next
@@ -126,8 +130,10 @@ impl Shell {
                 .timer(Duration::from_millis(300))
                 .await;
             drop(this.update(cx, |shell, cx| {
-                if shell.inbox.highlight == Some(token) {
-                    shell.inbox.highlight = None;
+                if let Some((inbox, _)) = shell.question_view(&root)
+                    && inbox.highlight == Some(token)
+                {
+                    inbox.highlight = None;
                     cx.notify();
                 }
             }));

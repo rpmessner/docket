@@ -124,11 +124,6 @@ impl Evidence {
     pub(super) fn is_open(&self) -> bool {
         self.page.is_some() || self.error.is_some()
     }
-    pub(super) fn snapshot(&self) -> Arc<[Block]> {
-        self.page
-            .as_ref()
-            .map_or_else(Arc::default, |page| Arc::clone(&page.blocks))
-    }
     pub(super) fn clear(&mut self) {
         self.page = None;
         self.error = None;

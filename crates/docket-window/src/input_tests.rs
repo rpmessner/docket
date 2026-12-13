@@ -97,7 +97,7 @@ fn focus_and_narrow_toggle_keep_each_selection_and_scroll() {
     }
 }
 #[test]
-fn repo_change_keeps_evidence_until_dismissed_and_blocks_stale_answers() {
+fn repo_change_restores_evidence_and_blocks_stale_answers() {
     use docket_wire::{Action, Reply, Response};
     let mut s = Session::open();
     let (store, id) = s.ask(None);
@@ -111,8 +111,14 @@ fn repo_change_keeps_evidence_until_dismissed_and_blocks_stale_answers() {
     assert_eq!(s.state().decisions, "Evidence");
     s.hit("beta");
     let state = s.state();
-    assert_eq!(state.decision_repo.as_deref(), Some("alpha"));
+    assert_eq!(state.question, None);
+    assert_eq!(state.decisions, "Questions");
     assert_eq!(state.repo.as_deref(), Some("beta"));
+    let mut line = serde_json::to_value(state).expect("serialize state");
+    assert!(line.get("decision_repo").is_none());
+    line["decision_repo"] = "alpha".into();
+    let old: docket_wire::WindowState = serde_json::from_value(line).expect("read old state");
+    assert_eq!(old.repo.as_deref(), Some("beta"));
     s.shell.update(&mut s.app, |shell, _| {
         assert!(matches!(
             shell
@@ -122,29 +128,52 @@ fn repo_change_keeps_evidence_until_dismissed_and_blocks_stale_answers() {
         ));
     });
     assert_eq!(store.show(&id).expect("unchanged").history.len(), 0);
-    s.hit("Dismiss");
-    assert_eq!(s.state().decisions, "Questions");
-    assert_eq!(s.state().decision_repo.as_deref(), Some("beta"));
+    s.hit("alpha");
+    assert_eq!(s.state().decisions, "Evidence");
+    assert_eq!(s.state().question, Some(id));
 }
 #[test]
-fn repo_switch_keeps_the_selected_card_through_another_switch() {
+fn repo_switch_restores_question_draft_and_finder() {
+    use gpui::EntityInputHandler;
     let mut s = Session::open();
     let (_, id) = s.ask(None);
     s.draw();
     s.hit("question badge");
+    let editor = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            editor.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "unfinished", w, cx);
+            });
+        })
+        .expect("type answer");
+    s.hit("Timeline");
     s.hit("beta");
-    assert_eq!(s.state().question, Some(id));
-    assert_eq!(s.state().decision_repo.as_deref(), Some("alpha"));
-    s.hit("alpha");
-    s.hit("Dismiss");
     assert_eq!(s.state().question, None);
-    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+    s.hit("List");
+    s.hit("Pull requests");
+    s.hit("alpha");
+    assert_eq!(s.state().tickets, "Timeline");
+    assert_eq!(s.state().decisions, "Questions");
+    assert_eq!(s.state().question, Some(id.clone()));
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert_eq!(shell.inbox.editors[&id].read(cx).text, "unfinished");
+    });
+    s.hit("beta");
+    assert_eq!(s.state().tickets, "List");
+    assert_eq!(s.state().decisions, "Pulls");
 }
 #[test]
-fn repo_switch_keeps_a_pin_and_approves_only_the_destination_pull() {
+fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::sized(1198., 689.);
-    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    let long = SAMPLE.replace(
+        r#""body":"""#,
+        &format!(r#""body":"{}""#, "Paragraph.\\n\\n".repeat(50)),
+    );
+    stub(s.dir.path(), &format!("echo '{long}'"));
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
@@ -153,11 +182,15 @@ fn repo_switch_keeps_a_pin_and_approves_only_the_destination_pull() {
         .expect("config")
         .write_all(b"prefix='test'\n")
         .expect("write");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.scroll.pull_card.set_offset(point(px(0.), px(-60.)));
+    });
+    s.draw();
     let beta = SAMPLE.replace("alpha", "beta");
     stub(s.dir.path(), &format!("echo '{beta}'"));
     s.hit("beta");
     s.draw();
-    assert_eq!(s.state().decision_repo.as_deref(), Some("alpha"));
+    assert_eq!(s.state().screen, "Pulls");
     s.hit("Approve");
     s.draw();
     let store = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
@@ -169,9 +202,17 @@ fn repo_switch_keeps_a_pin_and_approves_only_the_destination_pull() {
             .any(|q| q.approves("https://github.com/demo/beta/pull/7"))
     );
     assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 1);
-    s.hit("Dismiss");
-    assert_eq!(s.state().decision_repo.as_deref(), Some("beta"));
-    assert_eq!(s.state().screen, "Pulls");
+    stub(s.dir.path(), &format!("echo '{long}'"));
+    s.hit("alpha");
+    s.draw();
+    assert_eq!(s.state().screen, "PullReading");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(
+            shell.desk.pull.as_deref(),
+            Some("https://github.com/demo/alpha/pull/7")
+        );
+        assert_eq!(shell.scroll.pull_card.offset().y, px(-60.));
+    });
 }
 #[test]
 fn pull_card_survives_ticket_and_question_navigation() {
@@ -1458,7 +1499,7 @@ fn pull_card_opens_empty_description_approves_and_closes() {
 fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
     use crate::pulls::tests::{SAMPLE, stub};
     use docket_core::question::{Draft, Kind};
-    let mut s = Session::open();
+    let mut s = Session::sized(860., 780.);
     let (store, _) = s.ask(None);
     let url = "https://github.com/demo/alpha/pull/7";
     let card = store
@@ -1475,9 +1516,11 @@ fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
         })
         .expect("pull");
     let id = card.header.id.clone();
-    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    let long = SAMPLE.replace("Rebuild index", &"Rebuild the offline index. ".repeat(6));
+    stub(s.dir.path(), &format!("echo '{long}'"));
     s.shell.update(&mut s.app, |shell, cx| {
         shell.pulls.path = Some(s.dir.path().into());
+        shell.start_pulls(cx);
         shell
             .model
             .as_mut()
@@ -1491,6 +1534,21 @@ fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
         cx.notify();
     });
     s.draw();
+    s.draw();
+    let questions = s.bounds("Questions");
+    let pulls = s.bounds("Pull requests");
+    assert_eq!(questions.origin.y, pulls.origin.y);
+    assert!(pulls.right() <= px(860.));
+    let subject = s.bounds("pull subject");
+    assert!(subject.right() <= px(830.));
+    assert!(subject.size.height < px(25.));
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: subject.center(),
+        ..Default::default()
+    }));
+    s.wait(600);
+    s.draw();
+    assert!(s.bounds("full pull title").size.height > subject.size.height);
     s.hit("pull subject");
     assert_eq!(s.state().recorded_open.as_deref(), Some(url));
     s.hit("Pull requests");
@@ -1649,6 +1707,8 @@ fn right_reader_returns_to_scrolled_list_in_both_layouts() {
         s.shell.update(&mut s.app, |shell, cx| {
             let mut model = Model::default();
             model.add_repo(docket_core::Repository::load(&root).expect("repo"));
+            model
+                .add_repo(docket_core::Repository::load(&s.dir.path().join("beta")).expect("beta"));
             assert!(shell.install(model, std::time::Instant::now(), cx));
         });
         s.hit("List");
@@ -1676,6 +1736,10 @@ fn right_reader_returns_to_scrolled_list_in_both_layouts() {
         s.hit(&id);
         assert_eq!(s.state().ticket_selection, Some(id));
         s.hit("Close");
+        assert_eq!(s.state().scroll.list, before);
+        s.hit("beta");
+        assert_eq!(s.state().scroll.list, [0., 0.]);
+        s.hit("alpha");
         assert_eq!(s.state().scroll.list, before);
     }
 }
@@ -1713,7 +1777,7 @@ fn right_reader_replaces_then_returns_to_open_pull() {
     );
 }
 #[test]
-fn right_reader_focus_narrow_and_repo_pin() {
+fn right_reader_focus_narrow_and_repo_change() {
     let mut s = Session::open();
     s.hit("Focus tickets");
     s.hit("test-1.1");
@@ -1722,10 +1786,10 @@ fn right_reader_focus_narrow_and_repo_pin() {
     assert_eq!(s.state().layout, "Focused");
     s.hit("test-1.1");
     s.hit("beta");
-    assert_eq!(s.state().decision_repo.as_deref(), Some("alpha"));
-    s.hit("pinned ticket");
+    assert_eq!(s.state().ticket_selection, None);
+    assert_eq!(s.state().decisions, "Questions");
+    s.hit("alpha");
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
-    assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
     s.hit("Questions");
     assert_eq!(s.state().ticket_selection, None);
     let (_, id) = s.ask(None);

@@ -102,17 +102,7 @@ impl Shell {
                 .desk
                 .engaged
                 .clone()
-                .or_else(|| self.desk.question.clone())
-                .or_else(|| match &self.desk.pinned.as_ref()?.content {
-                    crate::desk::Snapshot::Question { id, .. } => Some(id.clone()),
-                    crate::desk::Snapshot::Pull(_) | crate::desk::Snapshot::Ticket { .. } => None,
-                }),
-            decision_repo: self
-                .desk
-                .pinned
-                .as_ref()
-                .map(|p| p.repo.clone())
-                .or_else(|| self.repo().map(|r| model::name(&r.root))),
+                .or_else(|| self.desk.question.clone()),
             viewer: self
                 .viewer
                 .as_ref()
@@ -312,8 +302,7 @@ impl Shell {
                 self.selected = target.map(str::to_owned);
             }
             if event == Event::Switch {
-                self.inbox = crate::questions::Inbox::default();
-                self.reset_decisions()?;
+                self.restore_view()?;
             }
             if !next.effects.is_empty() && !next.effects.contains(&Effect::Respond) {
                 self.evidence.clear();
@@ -458,8 +447,7 @@ impl Shell {
             | Action::Questions
             | Action::Pulls => true,
             Action::Back | Action::Close
-                if matches!(self.current(), State::Evidence | State::PullReading)
-                    || self.desk.pinned.is_some() =>
+                if matches!(self.current(), State::Evidence | State::PullReading) =>
             {
                 self.desk.layout.decisions()
             }
@@ -509,12 +497,6 @@ impl Shell {
                 if matches!(self.current(), State::PullReading | State::Evidence) =>
             {
                 return self.decision_transition(Event::Close, None);
-            }
-            Action::Back | Action::Close
-                if self.desk.layout.decisions() && self.desk.pinned.is_some() =>
-            {
-                self.dismiss_decision();
-                return Ok(());
             }
             Action::Board => (Event::Home, None),
             Action::Graph(id) => (Event::ShowGraph, id),

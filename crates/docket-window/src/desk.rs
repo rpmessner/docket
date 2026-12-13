@@ -75,30 +75,22 @@ impl State {
     }
 }
 
-#[derive(Clone)]
-pub(super) struct Reading {
-    pub repo: String,
-    pub title: String,
-    pub content: Snapshot,
-}
-#[derive(Clone)]
-pub(super) enum Snapshot {
-    Pull(String),
-    Ticket {
-        root: std::path::PathBuf,
-        id: String,
-    },
-    Question {
-        id: String,
-        blocks: std::sync::Arc<[crate::markdown::Block]>,
-        preview: std::sync::Arc<[crate::markdown::Block]>,
-    },
+// Only inactive checkouts live here. The ticket reader closes on switch;
+// the finder and the decision beneath the reader keep their places.
+pub(super) struct RepoView {
+    finder: navigation::State,
+    epic: Option<String>,
+    graph: crate::graph::Viewport,
+    timeline: crate::timeline::Viewport,
+    list: gpui::UniformListScrollHandle,
+    scroll: crate::control::Scroll,
+    desk: Desk,
+    inbox: crate::questions::Inbox,
 }
 
 #[derive(Clone)]
 pub(super) struct Desk {
     pub layout: State,
-    pub pinned: Option<Reading>,
     pub decision: navigation::State,
     pub question: Option<String>,
     pub engaged: Option<String>,
@@ -110,7 +102,6 @@ pub(super) struct Desk {
 impl Default for Desk {
     fn default() -> Self {
         Self {
-            pinned: None,
             layout: State::SplitTickets,
             decision: navigation::State::Questions,
             question: None,
@@ -194,81 +185,81 @@ impl Shell {
             format!("{:?}", self.desk.decision)
         })
     }
-    pub(super) fn change_repo(&mut self, index: usize) {
-        if index != self.repo
-            && self.desk.pinned.is_none()
-            && let Some(root) = self.repo().map(|r| crate::model::name(&r.root))
-        {
-            // Freeze text, not executable controls: never route an old card's actions to the new checkout.
-            let question = self.desk.engaged.as_ref().or(self.desk.question.as_ref());
-            self.desk.pinned = if self.desk.layout.reading() {
-                self.repo().and_then(|repo| {
-                    let ticket = repo.get(self.ticket_id()?)?;
-                    Some(Reading {
-                        repo: root,
-                        title: format!("{} · {} ↗", ticket.id, ticket.title),
-                        content: Snapshot::Ticket {
-                            root: repo.root.clone(),
-                            id: ticket.id.clone(),
-                        },
-                    })
-                })
-            } else if self.desk.decision.pulls() {
-                self.pull_reading(root)
-            } else {
-                self.repo_questions(self.repo)
-                    .iter()
-                    .find(|q| Some(&q.header.id) == question)
-                    .map(|q| Reading {
-                        repo: root,
-                        title: q.header.title.clone(),
-                        content: Snapshot::Question {
-                            id: q.header.id.clone(),
-                            preview: self.desk.preview.snapshot(),
-                            blocks: crate::markdown::parse(
-                                &[
-                                    q.ask.clone(),
-                                    q.header.options.join(" · "),
-                                    q.header
-                                        .recommendation
-                                        .as_ref()
-                                        .map_or_else(String::new, |r| {
-                                            format!("Recommendation: {r}")
-                                        }),
-                                    if self.desk.decision == navigation::State::Evidence {
-                                        String::new()
-                                    } else {
-                                        q.evidence.join("\n")
-                                    },
-                                ]
-                                .into_iter()
-                                .filter(|line| !line.is_empty())
-                                .collect::<Vec<_>>()
-                                .join("\n\n"),
-                            )
-                            .into(),
-                        },
-                    })
-            };
+    pub(super) fn checkout_root(&self) -> Option<&std::path::Path> {
+        Some(&self.model.as_ref()?.repos.get(self.repo)?.root)
+    }
+    pub(super) fn question_view(
+        &mut self,
+        root: &std::path::Path,
+    ) -> Option<(&mut crate::questions::Inbox, &mut Desk)> {
+        if self.checkout_root() == Some(root) {
+            return Some((&mut self.inbox, &mut self.desk));
         }
+        let view = self.views.get_mut(root)?;
+        Some((&mut view.inbox, &mut view.desk))
+    }
+    pub(super) fn change_repo(&mut self, index: usize) {
+        self.save_view();
         self.repo = index;
     }
-    pub(super) fn dismiss_decision(&mut self) {
-        self.desk.pinned = None;
+    pub(super) fn save_view(&mut self) {
+        use std::mem::take;
+        let Some(root) = self.checkout_root().map(std::path::Path::to_owned) else {
+            return;
+        };
+        let finder = self.finder();
+        if finder.graph() {
+            self.cancel_gesture();
+            self.graph.dismiss_batch();
+            self.graph
+                .apply(navigation::Event::Close, None, &mut self.selected);
+            self.graph.invalidate();
+        }
+        self.search = None;
+        let mut desk = take(&mut self.desk);
+        self.desk.layout = desk.layout;
+        self.desk.decision = desk.decision;
+        desk.covered_image = None;
+        desk.image_question = None;
+        let mut scroll = take(&mut self.scroll);
+        self.scroll.repos = take(&mut scroll.repos);
+        self.scroll.notices = take(&mut scroll.notices);
+        self.views.insert(
+            root,
+            RepoView {
+                finder,
+                epic: finder.graph().then(|| self.selected.clone()).flatten(),
+                graph: take(&mut self.graph),
+                timeline: take(&mut self.time_view),
+                list: take(&mut self.list_scroll),
+                scroll,
+                desk,
+                inbox: take(&mut self.inbox),
+            },
+        );
     }
-    pub(super) fn reset_decisions(&mut self) -> Result<(), String> {
+    pub(super) fn restore_view(&mut self) -> Result<(), String> {
         let event = navigation::Event::Switch;
-        self.desk.decision = navigation::step(self.desk.decision, event)
-            .map_err(|e| format!("{e:?}"))?
-            .to;
-        self.desk.question = None;
-        self.desk.engaged = None;
-        self.desk.pull = None;
-        self.desk.preview.clear();
-        self.desk.image_question = None;
         self.viewer = None;
-        self.scroll.questions = gpui::ScrollHandle::default();
-        self.scroll.pulls = gpui::ScrollHandle::default();
+        let root = self.checkout_root().map(std::path::Path::to_owned);
+        if let Some(mut view) = root.and_then(|root| self.views.remove(&root)) {
+            view.desk.layout = self.desk.layout;
+            view.scroll.repos = std::mem::take(&mut self.scroll.repos);
+            view.scroll.notices = std::mem::take(&mut self.scroll.notices);
+            self.screen = view.finder;
+            self.selected = view.epic;
+            self.graph = view.graph;
+            self.time_view = view.timeline;
+            self.list_scroll = view.list;
+            self.scroll = view.scroll;
+            self.desk = view.desk;
+            self.inbox = view.inbox;
+            self.refresh_evidence();
+        } else {
+            self.desk.decision = navigation::step(self.desk.decision, event)
+                .map_err(|e| format!("{e:?}"))?
+                .to;
+        }
         if self.desk.decision.pulls() {
             self.pulls.navigate(event);
         }

@@ -133,14 +133,6 @@ impl Shell {
             .iter()
             .find(|p| p.url == url)
     }
-    pub(super) fn pull_reading(&self, repo: String) -> Option<crate::desk::Reading> {
-        let p = self.pull(self.desk.pull.as_deref()?)?;
-        Some(crate::desk::Reading {
-            repo,
-            title: format!("#{} {} ↗", p.number, p.title),
-            content: crate::desk::Snapshot::Pull(p.url.clone()),
-        })
-    }
     pub(super) fn pull_title(&self, url: &str) -> Option<&str> {
         self.pull(url).map(|p| p.title.as_str())
     }
@@ -340,7 +332,7 @@ impl Shell {
         coordinator: Option<String>,
         cx: &Context<Self>,
     ) {
-        self.inbox.last_write = Some(Instant::now());
+        self.last_write = Some(Instant::now());
         if let Some(log) = &self.journal {
             log.record(
                 "window",

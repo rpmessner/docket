@@ -65,6 +65,8 @@ struct Shell {
     source: &'static str,
     started: Instant,
     repo: usize,
+    views: std::collections::BTreeMap<PathBuf, desk::RepoView>,
+    last_write: Option<Instant>,
     graph: graph::Viewport,
     last_batch: Option<Instant>,
     filters: std::collections::BTreeMap<PathBuf, list::Filters>,
@@ -211,6 +213,8 @@ impl Shell {
             alerts: alerts::Alerts::new(|_| Ok(())),
             active: false,
             repo: 0,
+            views: std::collections::BTreeMap::default(),
+            last_write: None,
             graph: graph::Viewport::default(),
             last_batch: None,
             filters: std::collections::BTreeMap::default(),
@@ -236,7 +240,7 @@ impl Shell {
     fn install(&mut self, mut model: Model, started: Instant, cx: &mut Context<Self>) -> bool {
         // A read already in flight at publication can still contain the open
         // question. Retry before installing, even if the receipt has expired.
-        if self.inbox.last_write.is_some_and(|write| write > started)
+        if self.last_write.is_some_and(|write| write > started)
             || self.last_batch.is_some_and(|write| write > started)
         {
             return false;
@@ -247,6 +251,9 @@ impl Shell {
         self.update_health(&mut model, cx);
         self.wake_ready(&model, cx);
         self.pulls.configure(&model);
+        if current.is_none() {
+            self.save_view();
+        }
         self.model = Some(model);
         self.start_pulls(cx);
         self.repo = current.unwrap_or_default();
@@ -288,7 +295,7 @@ impl Shell {
                     feed = next;
                     match this.update(cx, |shell, cx| {
                         // Retry if a local publication raced the snapshot.
-                        if shell.inbox.last_write.is_some_and(|write| write > started) {
+                        if shell.last_write.is_some_and(|write| write > started) {
                             return false;
                         }
                         if let Some(model) = &mut shell.model {

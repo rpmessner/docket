@@ -4,6 +4,24 @@ use gpui::{
     Animation, AnimationExt, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px, rgb,
 };
 
+struct PullTitle(SharedString, Theme);
+
+impl Render for PullTitle {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .map(crate::hit!("full pull title"))
+            .max_w(px(360.))
+            .p_2()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(self.1.border))
+            .bg(rgb(self.1.background))
+            .text_color(rgb(self.1.foreground))
+            .text_sm()
+            .child(self.0.clone())
+    }
+}
+
 impl Theme {
     pub(crate) fn recorded(self, message: String, warning: bool) -> Div {
         div()
@@ -210,19 +228,20 @@ impl Shell {
         let h = &q.header;
         let id = &h.id;
         let exit = self.inbox.exits.get(id);
-        let recipient = if waiting(q) && exit.is_none() {
-            format!("For {} · ", self.owner_name().unwrap_or("the owner"))
-        } else {
-            String::new()
-        };
+        // Gaps separate whole items without leaving punctuation at line breaks.
+        let item = |text: String| div().max_w_full().truncate().child(text);
+        let mut items = row().gap_x_3().gap_y_1();
+        if waiting(q) && exit.is_none() {
+            items = items.child(item(format!(
+                "For {}",
+                self.owner_name().unwrap_or("the owner")
+            )));
+        }
         let asker = h
             .asked_by
             .as_ref()
             .map_or("No terminal", |a| a.name.as_deref().unwrap_or(&a.address));
-        let mut meta = row()
-            .text_xs()
-            .text_color(rgb(t.muted))
-            .when(!recipient.is_empty(), |meta| meta.child(recipient));
+        let mut meta = stack().gap_1().text_xs().text_color(rgb(t.muted));
         if let Some(url) = &h.pull
             && let Some((repo, number)) = docket_core::question::pull_identity(url)
             && let Some(n) = q.evidence.iter().position(|item| item == url)
@@ -231,12 +250,16 @@ impl Shell {
             let title = self
                 .pull_title(url)
                 .map_or_else(String::new, |title| format!(" · {title}"));
+            let subject = SharedString::from(format!("{repo} #{number}{title} ↗"));
             meta = meta.child(
                 div()
                     .id("pull-subject")
                     .map(crate::hit!("pull subject"))
+                    .w_full()
+                    .truncate()
                     .text_color(rgb(t.accent))
-                    .child(format!("{repo} #{number}{title} ↗"))
+                    .child(subject.clone())
+                    .tooltip(move |_, cx| cx.new(|_| PullTitle(subject.clone(), t)).into())
                     .when(exit.is_none(), |link| {
                         link.cursor_pointer()
                             .hover(Styled::underline)
@@ -246,14 +269,19 @@ impl Shell {
                     }),
             );
         } else if let Some(ticket) = &h.ticket {
-            meta = meta.child(ticket.clone());
+            items = items.child(item(ticket.clone()));
         }
         let status = if exit.is_some() {
             "recorded"
         } else {
             h.status.as_str()
         };
-        meta.child(format!("· {asker} · {status} · {id}"))
+        meta.child(
+            items
+                .child(item(asker.to_owned()))
+                .child(item(status.to_owned()))
+                .child(item(id.clone())),
+        )
     }
     fn question_card(
         &self,
