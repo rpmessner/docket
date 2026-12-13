@@ -87,6 +87,71 @@ mod tests {
     }
 
     #[test]
+    fn batch_go() {
+        use docket_core::Role;
+        let dir = tempfile::tempdir().expect("temp");
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(dir.path())
+                .status()
+                .expect("git")
+                .success()
+        );
+        let tickets = dir.path().join("tickets");
+        fs::create_dir(&tickets).expect("mkdir");
+        for (id, text) in [
+            (1, BASE.to_owned()),
+            (2, BASE.to_owned()),
+            (3, marked(MARK)),
+            (4, BASE.replace("blocked_by: []", "blocked_by: [test-1]")),
+            (5, BASE.replace("status: open", "status: in_progress")),
+            (6, marked(MARK).replace("type: task", "type: epic")),
+            (7, BASE.replace("parent: null", "parent: test-6")),
+            (8, BASE.to_owned()),
+        ] {
+            fs::File::create_new(tickets.join(format!("test-{id}.md")))
+                .expect("fixture")
+                .write_all(
+                    text.replacen("id: test-1", &format!("id: test-{id}"), 1)
+                        .as_bytes(),
+                )
+                .expect("write");
+        }
+        let load = || Repository::load(dir.path()).expect("load");
+        let mut repo = load();
+        let live = ["test-8".to_owned()].into();
+        let ids = repo.unmarked_ready(Some(&live));
+        assert_eq!(ids, ["test-1".to_owned(), "test-2".to_owned()].into());
+        let owner = Some(Role::Owner);
+        assert!(repo.mark_ready(&ids, Some(&live), None).is_err());
+        for id in [3, 4, 5, 6, 7, 8] {
+            let mut stale = ids.clone();
+            stale.insert(format!("test-{id}"));
+            assert!(repo.mark_ready(&stale, Some(&live), owner).is_err());
+        }
+        let last = tickets.join("test-2.md");
+        let mode = fs::metadata(&last).expect("file").permissions();
+        let mut locked = mode.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&last, locked).expect("lock");
+        assert!(repo.mark_ready(&ids, Some(&live), owner).is_err());
+        assert_eq!(load().unmarked_ready(Some(&live)), ids);
+        fs::set_permissions(last, mode).expect("unlock");
+        let receipt = repo.mark_ready(&ids, Some(&live), owner).expect("mark");
+        assert_eq!(load().ready_go(None, None).len(), 4);
+        assert!(repo.undo_go(&receipt, None).is_err());
+        repo.undo_go(&receipt, owner).expect("undo");
+        assert_eq!(load().unmarked_ready(Some(&live)), ids);
+        assert_eq!(load().ready_go(None, None).len(), 2);
+        let _new = repo
+            .mark_ready(&ids, Some(&live), owner)
+            .expect("mark again");
+        assert!(repo.undo_go(&receipt, owner).is_err());
+        assert_eq!(load().ready_go(None, None).len(), 4);
+    }
+
+    #[test]
     fn repository_tickets_round_trip() {
         let tickets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tickets");
         for entry in fs::read_dir(tickets).expect("tickets") {

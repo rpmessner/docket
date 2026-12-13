@@ -3,6 +3,9 @@ use std::{collections::BTreeMap, fs, io::Write, path::Path, process::Command};
 use super::{Repository, RepositoryError, invalid, io};
 use crate::{Ticket, parse, print};
 
+mod batch;
+pub use batch::GoReceipt;
+
 const CODES: u32 = 46_656;
 
 fn code(bytes: [u8; 4]) -> String {
@@ -180,13 +183,12 @@ impl Repository {
         Ok(ticket)
     }
 
-    pub(crate) fn publish(
+    fn stage(
         path: &Path,
         text: &str,
         replace: bool,
         read_only_error: &str,
-        recheck: impl FnOnce() -> Result<(), RepositoryError>,
-    ) -> Result<(), RepositoryError> {
+    ) -> Result<tempfile::NamedTempFile, RepositoryError> {
         let dir = path
             .parent()
             .ok_or_else(|| invalid(path, "missing parent"))?;
@@ -205,6 +207,17 @@ impl Repository {
         temp.write_all(text.as_bytes())
             .and_then(|()| temp.as_file().sync_all())
             .map_err(|error| io(path, error))?;
+        Ok(temp)
+    }
+
+    pub(crate) fn publish(
+        path: &Path,
+        text: &str,
+        replace: bool,
+        read_only_error: &str,
+        recheck: impl FnOnce() -> Result<(), RepositoryError>,
+    ) -> Result<(), RepositoryError> {
+        let temp = Self::stage(path, text, replace, read_only_error)?;
         recheck()?;
         if replace {
             temp.persist(path)
