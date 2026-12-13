@@ -2,7 +2,7 @@
 id: docket-dnc.30.5
 title: "Pull requests list goes stale: a new pull request did not appear, a merged one stayed"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.30
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 50, approved by Ryan from the window running that build; list, Approve prompt and button states fixed with before/after captures in the pull request."
 ---
 
 ## What happened
