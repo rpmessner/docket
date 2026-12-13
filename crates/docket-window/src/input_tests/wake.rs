@@ -212,6 +212,17 @@ fn graph_batch() {
         0
     );
     s.click_graph("This epic · Mark 1 go");
+    let can_undo = |s: &mut Session| {
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.graph.graph_targets.contains_key("Undo")
+        })
+    };
+    assert!(can_undo(&mut s));
+    let lock = root.join(".git/.foreman-write-lock");
+    fs::create_dir(&lock).expect("lock");
+    s.click_graph("All epics · Mark 1 go");
+    assert!(!can_undo(&mut s), "next mark attempt retires previous undo");
+    fs::remove_dir(lock).expect("unlock");
     assert_eq!(
         docket_core::Repository::load(&root)
             .expect("repo")
@@ -219,6 +230,11 @@ fn graph_batch() {
             .len(),
         1
     );
+    s.click_graph("All epics · Mark 1 go");
+    assert!(can_undo(&mut s));
+    s.wait(8100);
+    s.draw();
+    assert!(!can_undo(&mut s));
 }
 
 #[test]

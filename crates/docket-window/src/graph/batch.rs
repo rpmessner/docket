@@ -7,6 +7,22 @@ use std::{
     time::{Duration, Instant},
 };
 
+// The receipt is the state: only a successful write supplies a new one.
+// An Undo failure keeps its receipt for retry; any other action supersedes it.
+docket_fsm::machine! {
+    states { Idle, Offered }
+    events { Mark, Undo, Dismiss }
+    effects { Forget, Write, Clear }
+    refusals { Expired }
+    transitions {
+        Idle + Mark => Offered / [Write];
+        Offered + Mark => Offered / [Forget, Write];
+        Offered + Undo => Idle / [Clear, Forget];
+        Idle | Offered + Dismiss => Idle / [Forget];
+    }
+    refuse { Idle + Undo => Expired; }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Action {
     Epic,
@@ -47,8 +63,22 @@ impl Viewport {
         self.batch.error.as_deref()
     }
 
+    fn batch_state(&self) -> State {
+        if self.batch.receipt.is_some() {
+            State::Offered
+        } else {
+            State::Idle
+        }
+    }
     pub(crate) fn dismiss_batch(&mut self) {
-        self.batch.receipt = None;
+        if let Ok(next) = step(self.batch_state(), Event::Dismiss)
+            && next.effects.contains(&Effect::Forget)
+        {
+            self.batch.receipt = None;
+        }
+        self.reset_preview();
+    }
+    fn reset_preview(&mut self) {
         self.batch.error = None;
         self.batch.hover = None;
         self.batch.focus = None;
@@ -170,14 +200,14 @@ impl Shell {
         match self.write_batch(action, ids) {
             Ok(receipt) => {
                 self.last_batch = Some(Instant::now());
-                self.graph.dismiss_batch();
+                self.graph.reset_preview();
                 self.graph.invalidate();
                 self.refresh_drawer();
                 if let Some(receipt) = receipt {
                     let timer = cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(Duration::from_secs(8)).await;
                         drop(this.update(cx, |shell, cx| {
-                            shell.graph.batch.receipt = None;
+                            shell.graph.dismiss_batch();
                             cx.notify();
                         }));
                     });
@@ -195,6 +225,26 @@ impl Shell {
         action: Action,
         ids: &BTreeSet<String>,
     ) -> Result<Option<GoReceipt>, String> {
+        let event = if action == Action::Undo {
+            Event::Undo
+        } else {
+            Event::Mark
+        };
+        let next = step(self.graph.batch_state(), event).map_err(|_expired| "Undo expired")?;
+        let mut saved = None;
+        for effect in next.effects {
+            match effect {
+                Effect::Forget => self.graph.batch.receipt = None,
+                Effect::Write | Effect::Clear => saved = self.persist_batch(*effect, ids)?,
+            }
+        }
+        Ok(saved)
+    }
+    fn persist_batch(
+        &mut self,
+        effect: Effect,
+        ids: &BTreeSet<String>,
+    ) -> Result<Option<GoReceipt>, String> {
         let checkout = self
             .model
             .as_mut()
@@ -205,7 +255,7 @@ impl Shell {
         };
         Repository::discover(&repo.root).map_err(|e| cause(&e))?;
         let owner = Some(Role::Owner);
-        if action == Action::Undo {
+        if effect == Effect::Clear {
             let (_, receipt, _) = self.graph.batch.receipt.as_ref().ok_or("Undo expired")?;
             repo.undo_go(receipt, owner).map_err(|e| cause(&e))?;
             Ok(None)
@@ -213,6 +263,31 @@ impl Shell {
             repo.mark_ready(ids, self.live.as_ref(), owner)
                 .map(Some)
                 .map_err(|e| cause(&e))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_offered_receipt_allows_clearing() {
+        for row in TABLE {
+            for &from in row.from {
+                let next = step(from, row.event);
+                assert_eq!(
+                    next.is_err(),
+                    from == State::Idle && row.event == Event::Undo
+                );
+                if let Ok(next) = next {
+                    assert_eq!(next.to == State::Offered, row.event == Event::Mark);
+                    assert_eq!(
+                        next.effects.contains(&Effect::Clear),
+                        row.event == Event::Undo
+                    );
+                }
+            }
         }
     }
 }
