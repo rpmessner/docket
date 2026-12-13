@@ -130,6 +130,10 @@ impl Repository {
         Self::git_path(root, "--absolute-git-dir")
     }
 
+    pub(crate) fn is_main_checkout(root: &Path) -> Result<bool, RepositoryError> {
+        Ok(Self::git_dir(root)? == Self::common_dir(root)?)
+    }
+
     /// Main checkout for shared documents.
     /// # Errors
     /// Fails if Git cannot identify a main checkout.
