@@ -1,0 +1,29 @@
+---
+id: docket-dnc.11
+title: "Cutover: dotfiles, skills and docket"
+type: task
+status: open
+priority: 2
+parent: docket-dnc
+blocked_by: ["docket-dnc.10","docket-dnc.4","docket-dnc.6"]
+related: []
+supersedes: []
+discovered_from: null
+labels: []
+created: 2026-12-13
+closed: null
+close_reason: null
+---
+
+## What to build
+Decisions 28, 29: an install task in dotfiles (`cargo install` from the repo, Rust pinned by mise); the three repos' git hooks call `docket check`; their agent instructions and the `foreman` skill's ticket section name `docket`; each gets a tracked docket.toml; the interim Herdr view and its stand-in scripts (mod/) are deleted and its questions.json entries migrated to question files where still useful. Other repos keep foreman's ticket verbs. Mutation testing on the core is run and reported.
+
+Ask first: cutting over any other repo, or removing foreman's ticket verbs anywhere.
+
+## Acceptance
+- [ ] A commit in dotfiles runs `docket check`
+- [ ] No skill or agent instruction in the three repos names a foreman command
+- [ ] The interim Herdr view is gone and the docket window shows the three repos
+- [ ] Skills changes pass that repo's check and go through their own PR
+
+Spec: docs/specs/docket.md (approved 2026-12-12). Design pack: docs/specs/docket.design.md.
