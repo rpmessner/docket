@@ -1,0 +1,175 @@
+"""Hermetic command-line contracts. Run: python3 commands.py /absolute/path/to/docket."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+BINARY = sys.argv.pop(1)
+
+
+def ticket(ident, **changes):
+    facts = dict(id=ident, title="Read me", type="task", status="open", priority=2,
+                 parent=None, blocked_by=[], related=[], supersedes=[],
+                 discovered_from=None, labels=[], created="2026-12-12", closed=None,
+                 close_reason=None)
+    facts.update(changes)
+    return "---\n" + "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in facts.items()) + "\n---\n\nHello.\n"
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="docket-commands-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
+        (self.root / "tickets").mkdir()
+
+    def put(self, ident, **changes):
+        (self.root / "tickets" / f"{ident}.md").write_text(ticket(ident, **changes))
+
+    def run_cli(self, *args, cwd=None):
+        return subprocess.run([BINARY, *args], cwd=cwd or self.root, capture_output=True, text=True, timeout=10)
+
+    def read(self, *args, cwd=None):
+        result = self.run_cli(*args, cwd=cwd)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_natural_order_replaces_bytewise_order_for_all_three_collections(self):
+        self.put("test-a", type="epic")
+        for suffix in ("10", "2", "1"):
+            self.put(f"test-a.{suffix}", parent="test-a")
+        # Foreman's old order is .1, .10, .2. The new order is .1, .2, .10.
+        expected = ["test-a.1", "test-a.2", "test-a.10"]
+        self.assertEqual([t["id"] for t in self.read("ls")], ["test-a", *expected])
+        self.assertEqual([t["id"] for t in self.read("ready")], expected)
+        self.assertEqual([t["id"] for t in self.read("tree", "test-a")["children"]], expected)
+
+    def test_closed_parent_is_not_ready_unlike_foreman(self):
+        self.put("test-parent", type="epic", status="closed")
+        self.put("test-child", parent="test-parent")
+        self.assertEqual(self.read("ready"), [])
+
+    def test_hold_is_rejected_unlike_foreman(self):
+        self.put("test-hold", status="parked", parked="2026-12-12", parked_reason="Waiting")
+        result = self.run_cli("show", "test-hold", "--json")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("test-hold.md", result.stderr)
+        self.assertTrue("status" in result.stderr or "parked" in result.stderr)
+
+    def test_ready_filters_blockers_and_priority_then_date(self):
+        self.put("test-epic", type="epic", blocked_by=["test-blocker"])
+        self.put("test-blocker", status="deferred")
+        self.put("test-blocked", blocked_by=["test-blocker"])
+        self.put("test-active", status="in_progress")
+        self.put("test-done", status="closed")
+        self.put("test-later", blocked_by=["test-done"], parent="test-epic", priority=1)
+        self.put("test-older", created="2025-01-01", priority=1)
+        self.put("test-first", priority=0, type="bug")
+        self.assertEqual([t["id"] for t in self.read("ready")], ["test-first", "test-older", "test-later"])
+        self.assertEqual(self.read("ready", "--status", "closed"), [])
+        self.assertEqual([t["id"] for t in self.read("ready", "--type", "bug")], ["test-first"])
+        self.assertEqual(self.read("ls", "--status", "not-a-status"), [])
+        self.assertEqual([t["id"] for t in self.read("ls", "--status", "closed")], ["test-done"])
+
+    def test_tree_uses_parent_not_id_and_subdirectories_work(self):
+        self.put("test-root", type="feature")
+        self.put("other-9", parent="test-root")
+        self.put("test-root.1")
+        (self.root / "nested").mkdir()
+        roots = self.read("tree", cwd=self.root / "nested")
+        self.assertEqual([t["id"] for t in roots], ["test-root", "test-root.1"])
+        self.assertEqual([t["id"] for t in roots[0]["children"]], ["other-9"])
+        self.assertEqual(self.read("tree", "other-9")["children"], [])
+
+    def test_yaml_variants_and_sorted_lists_keep_body_opaque(self):
+        text = ticket("test-1", labels=["z", "a", "a"], related=["other-9", "other-1"])
+        text = text.replace('parent: null', 'parent: # empty is null')
+        text = text.replace('title: "Read me"', 'title: >-\n  Read\n  me')
+        text = text.replace('labels: ["z", "a", "a"]', 'labels:\n  - z\n  - a\n  - a')
+        text = text.replace('closed: null', 'closed: ~')
+        text = text.replace('supersedes: []\n', '')
+        text += '\n---\nBody delimiter stays.\n'
+        (self.root / "tickets/test-1.md").write_text(text)
+        result = self.read("show", "test-1")
+        self.assertEqual(result["title"], "Read me")
+        self.assertEqual(result["labels"], ["a", "a", "z"])
+        self.assertEqual(result["related"], ["other-1", "other-9"])
+        self.assertEqual(result["supersedes"], [])
+        self.assertIsNone(result["parent"])
+        self.assertEqual(result["body"], 'Hello.\n\n---\nBody delimiter stays.\n')
+
+    def test_one_bad_file_stops_every_read_and_reports_the_file(self):
+        self.put("test-good")
+        for broken in [ticket("test-bad", priority="2"), ticket("test-bad", created="2025-02-29"),
+                       ticket("test-bad") .replace('title: "Read me"', 'title: "Read me"\ntitle: "Again"'),
+                       ticket("test-bad", extra="unknown"), ticket("test-bad", labels=[3]),
+                       ticket("test-bad", parent="test-missing"), ticket("test-bad", blocked_by=["test-bad"]),
+                       ticket("test-bad", parent="test-bad"), ticket("test-mismatch")]:
+            (self.root / "tickets/test-bad.md").write_text(broken)
+            for args in [("show", "test-good"), ("ls",), ("ready",), ("tree",)]:
+                with self.subTest(broken=broken, args=args):
+                    result = self.run_cli(*args)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("test-bad.md", result.stderr)
+                    self.assertEqual(result.stdout, "")
+
+    def test_descendant_of_parent_cycle_fails_without_hanging(self):
+        self.put("test-a", parent="test-b")
+        self.put("test-b", parent="test-c")
+        self.put("test-c", parent="test-b")
+        self.assertEqual(self.run_cli("ls").returncode, 2)
+
+    def test_epic_cannot_block_its_descendant(self):
+        self.put("test-epic", type="epic")
+        self.put("test-child", parent="test-epic", blocked_by=["test-epic"])
+        self.assertIn("cannot block", self.run_cli("ls").stderr)
+
+    @unittest.skipUnless(os.name == "posix", "symlink semantics are platform-specific")
+    def test_symlink_ticket_and_symlink_directory_are_rejected(self):
+        self.put("test-1")
+        (self.root / "tickets/test-2.md").symlink_to("test-1.md")
+        self.assertEqual(self.run_cli("ls").returncode, 2)
+        (self.root / "tickets/test-2.md").unlink()
+        (self.root / "tickets").rename(self.root / "real-tickets")
+        (self.root / "tickets").symlink_to("real-tickets", target_is_directory=True)
+        self.assertEqual(self.run_cli("ls").returncode, 2)
+
+    def test_invalid_arguments_and_missing_ticket_fail(self):
+        for args in [("show",), ("show", "test-absent"), ("tree", "test-absent"), ("ls", "--status"), ("ls", "--wat"), ("ready", "extra")]:
+            self.assertEqual(self.run_cli(*args).returncode, 2, args)
+
+    @unittest.skipUnless(os.name == "posix", "non-UTF-8 argv requires POSIX")
+    def test_non_utf8_argument_is_a_usage_error_not_a_panic(self):
+        result = subprocess.run([os.fsencode(BINARY), b"show", b"test-\xff"], cwd=self.root, capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn(b"panicked", result.stderr)
+
+    @unittest.skipUnless(os.name == "posix", "PTY requires POSIX")
+    def test_terminal_text_and_forced_json(self):
+        import pty
+        self.put("test-1")
+        for force_json in (False, True):
+            master, slave = pty.openpty()
+            try:
+                args = [BINARY, "show", "test-1"] + (["--json"] if force_json else [])
+                process = subprocess.Popen(args, cwd=self.root, stdout=slave, stderr=subprocess.PIPE)
+                os.close(slave)
+                process.communicate(timeout=10)
+                self.assertEqual(process.returncode, 0)
+                output = os.read(master, 65536).decode()
+                if force_json:
+                    self.assertEqual(json.loads(output)["id"], "test-1")
+                else:
+                    self.assertIn("test-1  [open P2] Read me", output)
+                    self.assertIn("Hello.", output)
+                    self.assertFalse(output.startswith("{"))
+            finally:
+                os.close(master)
+
+
+if __name__ == "__main__":
+    unittest.main()

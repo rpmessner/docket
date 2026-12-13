@@ -1,0 +1,18 @@
+---
+id: test-1
+title: "Read me"
+type: task
+status: open
+priority: 2
+parent: null
+blocked_by: []
+related: []
+supersedes: []
+discovered_from: null
+labels: []
+created: 2026-12-12
+closed: null
+close_reason: null
+---
+
+Hello.

@@ -1,0 +1,289 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fmt, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use serde::Serialize;
+
+use crate::{ParseError, Status, Ticket, TicketType, natural_cmp, parse};
+
+#[derive(Debug)]
+pub enum RepositoryError {
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    Parse {
+        path: PathBuf,
+        source: ParseError,
+    },
+    Invalid {
+        path: PathBuf,
+        reason: String,
+    },
+}
+impl fmt::Display for RepositoryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            Self::Parse { path, source } => write!(f, "{}: {source}", path.display()),
+            Self::Invalid { path, reason } => write!(f, "{}: {reason}", path.display()),
+        }
+    }
+}
+impl Error for RepositoryError {}
+fn invalid(path: &Path, reason: impl Into<String>) -> RepositoryError {
+    RepositoryError::Invalid {
+        path: path.into(),
+        reason: reason.into(),
+    }
+}
+fn io(path: &Path, source: std::io::Error) -> RepositoryError {
+    RepositoryError::Io {
+        path: path.into(),
+        source,
+    }
+}
+
+/// One validated checkout snapshot. No files are written or locked by reads.
+#[derive(Debug)]
+pub struct Repository {
+    pub root: PathBuf,
+    tickets: BTreeMap<String, Ticket>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Tree<'a> {
+    #[serde(flatten)]
+    pub ticket: &'a Ticket,
+    pub children: Vec<Self>,
+}
+
+fn children<'a>(ordered: &[&'a Ticket], parent: Option<&str>) -> Vec<Tree<'a>> {
+    ordered
+        .iter()
+        .copied()
+        .filter(|ticket| ticket.parent.as_deref() == parent)
+        .map(|ticket| Tree {
+            ticket,
+            children: children(ordered, Some(&ticket.id)),
+        })
+        .collect()
+}
+
+impl Repository {
+    /// Resolve git's current checkout, including linked worktrees and subdirectories.
+    ///
+    /// # Errors
+    /// Returns an error outside a checkout or when git cannot be executed.
+    pub fn discover(directory: &Path) -> Result<PathBuf, RepositoryError> {
+        let output = Command::new("git")
+            .args(["rev-parse", "--show-toplevel"])
+            .current_dir(directory)
+            .output()
+            .map_err(|error| io(directory, error))?;
+        if !output.status.success() {
+            return Err(invalid(directory, "not inside a git checkout"));
+        }
+        let root = String::from_utf8(output.stdout)
+            .map_err(|error| invalid(directory, error.to_string()))?;
+        Ok(PathBuf::from(root.trim_end_matches('\n')))
+    }
+
+    /// Read and validate all files and graph relationships before exposing any ticket.
+    ///
+    /// # Errors
+    /// Reports non-regular files, invalid UTF-8/frontmatter, missing edges and cycles.
+    pub fn load(root: &Path) -> Result<Self, RepositoryError> {
+        let directory = root.join("tickets");
+        let metadata = fs::symlink_metadata(&directory).map_err(|error| io(&directory, error))?;
+        if !metadata.is_dir() {
+            return Err(invalid(
+                &directory,
+                "expected a real directory, not a symlink",
+            ));
+        }
+        let mut paths = fs::read_dir(&directory)
+            .map_err(|error| io(&directory, error))?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| io(&directory, error))?;
+        paths.sort();
+        let mut tickets = BTreeMap::new();
+        for path in paths {
+            if path.extension().is_none_or(|extension| extension != "md") {
+                continue;
+            }
+            if !fs::symlink_metadata(&path)
+                .map_err(|error| io(&path, error))?
+                .is_file()
+            {
+                return Err(invalid(
+                    &path,
+                    "expected regular file, not directory or symlink",
+                ));
+            }
+            let text = fs::read_to_string(&path).map_err(|error| io(&path, error))?;
+            let ticket = parse(&text).map_err(|source| RepositoryError::Parse {
+                path: path.clone(),
+                source,
+            })?;
+            if path.file_stem().and_then(|name| name.to_str()) != Some(ticket.id.as_str()) {
+                return Err(invalid(&path, "id must match filename"));
+            }
+            tickets.insert(ticket.id.clone(), ticket);
+        }
+        let repository = Self {
+            root: root.into(),
+            tickets,
+        };
+        repository.validate()?;
+        Ok(repository)
+    }
+
+    /// Infer an unambiguous prefix. Empty or mixed-prefix repositories have none.
+    #[must_use]
+    pub fn prefix(&self) -> Option<&str> {
+        let prefixes: BTreeSet<_> = self
+            .tickets
+            .keys()
+            .filter_map(|id| id.split_once('-').map(|(prefix, _)| prefix))
+            .collect();
+        if prefixes.len() == 1 {
+            prefixes.first().copied()
+        } else {
+            None
+        }
+    }
+
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<&Ticket> {
+        self.tickets.get(id)
+    }
+
+    #[must_use]
+    pub fn list(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
+        let mut tickets: Vec<_> = self
+            .tickets
+            .values()
+            .filter(|ticket| {
+                status.is_none_or(|value| value == ticket.status.as_str())
+                    && ticket_type.is_none_or(|value| value == ticket.ticket_type.as_str())
+            })
+            .collect();
+        tickets.sort_by(|a, b| natural_cmp(&a.id, &b.id));
+        tickets
+    }
+
+    #[must_use]
+    pub fn ready(&self, status: Option<&str>, ticket_type: Option<&str>) -> Vec<&Ticket> {
+        let mut tickets = self.list(status, ticket_type);
+        tickets.retain(|ticket| {
+            ticket.status == Status::Open
+                && ticket.ticket_type != TicketType::Epic
+                && ticket.parent.as_deref().is_none_or(|id| {
+                    self.get(id)
+                        .is_some_and(|parent| parent.status != Status::Closed)
+                })
+                && ticket
+                    .blocked_by
+                    .iter()
+                    .all(|id| self.get(id).is_some_and(|t| t.status == Status::Closed))
+        });
+        tickets.sort_by(|a, b| {
+            a.priority
+                .cmp(&b.priority)
+                .then_with(|| a.created.cmp(&b.created))
+                .then_with(|| natural_cmp(&a.id, &b.id))
+        });
+        tickets
+    }
+
+    #[must_use]
+    pub fn tree(&self, id: &str) -> Option<Tree<'_>> {
+        self.get(id).map(|ticket| Tree {
+            ticket,
+            children: children(&self.list(None, None), Some(id)),
+        })
+    }
+
+    #[must_use]
+    pub fn roots(&self) -> Vec<Tree<'_>> {
+        children(&self.list(None, None), None)
+    }
+
+    fn validate(&self) -> Result<(), RepositoryError> {
+        for ticket in self.tickets.values() {
+            let path = self.root.join("tickets").join(format!("{}.md", ticket.id));
+            if let Some(parent) = &ticket.parent
+                && !self.tickets.contains_key(parent)
+            {
+                return Err(invalid(&path, format!("missing parent: {parent}")));
+            }
+            for blocker in &ticket.blocked_by {
+                if !self.tickets.contains_key(blocker) {
+                    return Err(invalid(&path, format!("missing blocker: {blocker}")));
+                }
+            }
+            self.check_cycle(ticket, false, &path)?;
+            self.check_cycle(ticket, true, &path)?;
+            let mut parent = ticket.parent.as_deref();
+            let mut ancestors = BTreeSet::new();
+            while let Some(ancestor) = parent.and_then(|id| self.get(id)) {
+                if !ancestors.insert(&ancestor.id) {
+                    return Err(invalid(&path, "parent cycle"));
+                }
+                if ancestor.ticket_type == TicketType::Epic
+                    && ticket.blocked_by.contains(&ancestor.id)
+                {
+                    return Err(invalid(
+                        &path,
+                        format!("epic {} cannot block its own child", ancestor.id),
+                    ));
+                }
+                parent = ancestor.parent.as_deref();
+            }
+        }
+        Ok(())
+    }
+
+    fn check_cycle(
+        &self,
+        ticket: &Ticket,
+        parents: bool,
+        path: &Path,
+    ) -> Result<(), RepositoryError> {
+        let mut seen = BTreeSet::new();
+        let mut pending: Vec<&str> = if parents {
+            ticket.parent.iter().map(String::as_str).collect()
+        } else {
+            ticket.blocked_by.iter().map(String::as_str).collect()
+        };
+        while let Some(id) = pending.pop() {
+            if id == ticket.id {
+                return Err(invalid(
+                    path,
+                    if parents {
+                        "parent cycle"
+                    } else {
+                        "blocked_by cycle"
+                    },
+                ));
+            }
+            if !seen.insert(id) {
+                continue;
+            }
+            if let Some(next) = self.get(id) {
+                if parents {
+                    pending.extend(next.parent.iter().map(String::as_str));
+                } else {
+                    pending.extend(next.blocked_by.iter().map(String::as_str));
+                }
+            }
+        }
+        Ok(())
+    }
+}

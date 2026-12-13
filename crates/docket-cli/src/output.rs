@@ -1,6 +1,80 @@
 //! All terminal output is written through locked handles with propagated errors.
 use std::io::{self, Write};
 
+use docket_core::{Ticket, Tree};
+use serde::Serialize;
+
 pub(crate) fn version() -> io::Result<()> {
     writeln!(io::stdout().lock(), "docket {}", env!("CARGO_PKG_VERSION"))
+}
+fn json(value: &impl Serialize) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    serde_json::to_writer(&mut out, value)?;
+    writeln!(out)
+}
+fn summary(out: &mut impl Write, ticket: &Ticket, indent: &str) -> io::Result<()> {
+    writeln!(
+        out,
+        "{indent}{}  [{} P{}] {}",
+        ticket.id,
+        ticket.status.as_str(),
+        ticket.priority,
+        ticket.title
+    )
+}
+pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
+    if use_json {
+        return json(ticket);
+    }
+    let mut out = io::stdout().lock();
+    summary(&mut out, ticket, "")?;
+    writeln!(
+        out,
+        "Type: {}  Created: {}",
+        ticket.ticket_type.as_str(),
+        ticket.created
+    )?;
+    if let Some(parent) = &ticket.parent {
+        writeln!(out, "Parent: {parent}")?;
+    }
+    if !ticket.blocked_by.is_empty() {
+        writeln!(out, "Blocked by: {}", ticket.blocked_by.join(", "))?;
+    }
+    writeln!(out, "\n{}", ticket.body)
+}
+pub(crate) fn tickets(tickets: &[&Ticket], use_json: bool) -> io::Result<()> {
+    if use_json {
+        return json(&tickets);
+    }
+    let mut out = io::stdout().lock();
+    for ticket in tickets {
+        summary(&mut out, ticket, "")?;
+    }
+    Ok(())
+}
+fn branch(out: &mut impl Write, tree: &Tree<'_>, indent: &str) -> io::Result<()> {
+    summary(out, tree.ticket, indent)?;
+    for child in &tree.children {
+        branch(out, child, &format!("{indent}  "))?;
+    }
+    Ok(())
+}
+pub(crate) fn tree(tree: &Tree<'_>, use_json: bool) -> io::Result<()> {
+    if use_json {
+        return json(tree);
+    }
+    branch(&mut io::stdout().lock(), tree, "")
+}
+pub(crate) fn trees(trees: &[Tree<'_>], use_json: bool) -> io::Result<()> {
+    if use_json {
+        return json(&trees);
+    }
+    let mut out = io::stdout().lock();
+    for tree in trees {
+        branch(&mut out, tree, "")?;
+    }
+    Ok(())
+}
+pub(crate) fn error(error: &impl std::fmt::Display) -> io::Result<()> {
+    writeln!(io::stderr().lock(), "error: {error}")
 }
