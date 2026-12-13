@@ -2,7 +2,7 @@
 id: docket-dnc.41
 title: "check fails in a worktree when a Go mark names a ticket newer than the branch"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "A mark for a ticket absent from the checkout no longer fails check (warning in main, silent in a worktree); regression test commits from a linked worktree; gate passes."
 ---
 
 ## Problem
