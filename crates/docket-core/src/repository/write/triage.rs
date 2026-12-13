@@ -119,10 +119,14 @@ impl Repository {
                 {
                     return Err(io::Error::other("Close open children first."));
                 }
-                if crate::herdr::live_tickets()
-                    .map_or(ticket.status == Status::InProgress, |ids| ids.contains(id))
-                {
-                    return Err(io::Error::other("Build active. Wait for it to finish."));
+                match crate::herdr::live_tickets() {
+                    Ok(ids) if crate::graph::building(&ticket, Some(&ids)) => {
+                        return Err(io::Error::other("Build active. Wait for it to finish."));
+                    }
+                    Err(_) if crate::graph::building(&ticket, None) => {
+                        return Err(io::Error::other("In progress. Herdr unavailable."));
+                    }
+                    Ok(_) | Err(_) => {}
                 }
                 ticket.transition(Event::Close, &today());
                 ticket.close_reason = Some("stale".into());
