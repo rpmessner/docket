@@ -1,6 +1,7 @@
 //! The core owns the route. This view converts slots to pixels and handles gestures.
 pub(super) mod batch;
 mod diagram;
+mod map;
 mod motion;
 mod paint;
 #[cfg(test)]
@@ -131,6 +132,7 @@ docket_fsm::machine! {
 
 pub(super) struct Viewport {
     batch: batch::Batch,
+    map: map::Overview,
     #[cfg(test)]
     pub(crate) graph_targets: std::collections::BTreeMap<String, Point<Pixels>>,
     diagrams: Option<std::io::Result<Vec<Diagram>>>,
@@ -150,6 +152,7 @@ impl Default for Viewport {
     fn default() -> Self {
         Self {
             batch: batch::Batch::default(),
+            map: map::Overview::default(),
             #[cfg(test)]
             graph_targets: std::collections::BTreeMap::new(),
             diagrams: None,
@@ -197,6 +200,7 @@ impl Viewport {
                 }
                 self.manual = None;
             }
+            self.map.load(graph.epics.len(), prior.is_some());
             self.current = prior.unwrap_or_default();
             *requested = graph.epics.get(self.current).map(|e| e.id.to_owned());
             let ready = repo.unmarked_ready(live);
@@ -239,6 +243,14 @@ impl Viewport {
         )
     }
     pub(super) fn available(&self, event: Nav, target: Option<&str>) -> bool {
+        if self.on_map()
+            && matches!(
+                event,
+                Nav::Next | Nav::Previous | Nav::Toggle | Nav::ZoomIn | Nav::ZoomOut | Nav::Reset
+            )
+        {
+            return false;
+        }
         match event {
             Nav::Toggle => self
                 .diagram()
@@ -385,6 +397,14 @@ impl Viewport {
                 .p_4()
                 .child("This repo has no epics. Tickets without a parent are on the Board.");
         };
+        let bar = if self.on_map() {
+            self.map_bar(t, cx)
+        } else {
+            self.focus_bar(t, diagram, shell.ticket_width(), cx)
+        };
+        self.content(bar.flex_none(), t, diagram, shell, cx)
+    }
+    fn focus_bar(&self, t: Theme, diagram: &Diagram, width: u32, cx: &Context<Shell>) -> Div {
         let count = self.diagrams().len();
         let mut bar = div()
             .flex()
@@ -393,6 +413,13 @@ impl Viewport {
             .gap_2()
             .px_4()
             .py_2();
+        bar = bar.child(
+            t.button("epic-map-return", "Epic map".into(), false)
+                .on_click(cx.listener(|s, _, _, cx| {
+                    drop(s.epic_map(None, None));
+                    cx.notify();
+                })),
+        );
         if count > 1 {
             for (label, event) in [("←", Nav::Previous), ("→", Nav::Next)] {
                 bar = bar.child(t.button(label, label.into(), false).on_click(cx.listener(
@@ -407,18 +434,23 @@ impl Viewport {
                     .child(format!("Epic {}/{count}", self.current.saturating_add(1))),
             );
         }
+        let heading = diagram
+            .cards
+            .iter()
+            .find(|c| Some(&c.id) == self.selected.as_ref())
+            .map_or_else(
+                || diagram.title.clone(),
+                |c| format!("{} · {}", c.id, c.title),
+            );
+        let compact = width < 548;
         bar = bar
+            .flex_wrap()
             .child(
-                div().flex_1().min_w_0().truncate().child(
-                    diagram
-                        .cards
-                        .iter()
-                        .find(|c| Some(&c.id) == self.selected.as_ref())
-                        .map_or_else(
-                            || diagram.title.clone(),
-                            |c| format!("{} · {}", c.id, c.title),
-                        ),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(!compact, |el| el.child(heading.clone())),
             )
             .child(
                 div()
@@ -432,25 +464,53 @@ impl Viewport {
                         s.navigate(Nav::Reset, cx);
                     })),
             );
+        if compact {
+            div()
+                .flex()
+                .flex_col()
+                .child(bar)
+                .child(div().px_4().pb_1().child(heading))
+        } else {
+            bar
+        }
+    }
+    fn content(
+        &self,
+        bar: Div,
+        t: Theme,
+        diagram: &Diagram,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> Div {
         div()
             .flex()
             .flex_col()
             .size_full()
             .child(bar)
             .when_some(self.batch.root.as_ref(), InteractiveElement::track_focus)
-            .on_key_down(cx.listener(|_, e: &gpui::KeyDownEvent, window, cx| {
-                if e.keystroke.key == "tab" {
+            .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
+                if e.keystroke.key == "escape" && !s.graph.on_map() && !s.divider.dragging() {
+                    drop(s.epic_map(None, None));
+                    cx.notify();
+                } else if e.keystroke.key == "tab" {
                     if e.keystroke.modifiers.shift {
                         window.focus_prev(cx);
                     } else {
                         window.focus_next(cx);
                     }
+                    s.graph.reveal_tile(window, s.ticket_width());
                     cx.notify();
                 }
             }))
             .child(self.batch_bar(t, diagram, cx))
-            .child(self.surface(t, diagram, shell, cx))
-            .child(legend(t))
+            .map(|el| {
+                if self.on_map() {
+                    el.child(self.tiles(shell.ticket_width(), t, cx))
+                } else {
+                    el.child(self.surface(t, diagram, shell, cx))
+                        .child(legend(t))
+                }
+            })
     }
     fn surface(&self, t: Theme, diagram: &Diagram, view: &Shell, cx: &Context<Shell>) -> Div {
         let camera = self.camera();
@@ -560,6 +620,7 @@ impl Shell {
         self.graph.animate(visible, self.started, start, cx);
         if visible {
             self.graph.prepare_batch(window, cx);
+            self.graph.prepare_tiles(window, cx);
         }
     }
     pub(super) fn cancel_gesture(&mut self) {

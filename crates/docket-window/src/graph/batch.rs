@@ -137,11 +137,21 @@ impl Viewport {
     }
     pub(super) fn batch_bar(&self, t: Theme, diagram: &Diagram, cx: &Context<Shell>) -> Div {
         let mut row = div().flex().items_center().flex_wrap().gap_2().text_sm();
+        if self.on_map() {
+            let ready: usize = self.diagrams().iter().map(|d| d.summary.ready).sum();
+            row = row.child(format!(
+                "All epics · {ready} ready · {} undecided",
+                self.batch.ready.len()
+            ));
+        }
         for (action, handle) in &self.batch.handles {
             let action = *action;
             let ids = self.targets(action, diagram);
             let label = match action {
-                Action::Epic if !ids.is_empty() => format!("This epic · Mark {} go", ids.len()),
+                Action::Epic if !self.on_map() && !ids.is_empty() => {
+                    format!("This epic · Mark {} go", ids.len())
+                }
+                Action::All if self.on_map() && !ids.is_empty() => format!("Mark {} go", ids.len()),
                 Action::All if !ids.is_empty() && self.diagrams().len() > 1 => {
                     format!("All epics · Mark {} go", ids.len())
                 }
