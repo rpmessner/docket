@@ -16,22 +16,33 @@ fn note<'a>((date, rest): (&'a str, &'a str)) -> Option<(&'a str, Option<&'a str
     }
 }
 
+impl crate::Decision {
+    pub(crate) fn parked(body: &str) -> Self {
+        let (since, reason) = crate::ages::notes(body)
+            .filter_map(note)
+            .last()
+            .map_or((None, None), |(date, why)| {
+                (Some(date.to_owned()), why.map(str::to_owned))
+            });
+        Self::Backlog { since, reason }
+    }
+}
+
 impl Repository {
     #[must_use]
     pub fn backlog(&self) -> Vec<Parked<'_>> {
         let mut rows: Vec<_> = self
-            .list(Some("deferred"), None)
+            .list(None, None)
             .into_iter()
-            .map(|ticket| {
-                let (parked, reason) = crate::ages::notes(&ticket.body)
-                    .filter_map(note)
-                    .last()
-                    .map_or((None, None), |(date, why)| (Some(date), why));
-                Parked {
+            .filter_map(|ticket| {
+                let crate::Decision::Backlog { since, reason } = ticket.decision() else {
+                    return None;
+                };
+                Some(Parked {
                     ticket,
-                    parked,
-                    reason,
-                }
+                    parked: since.as_deref(),
+                    reason: reason.as_deref(),
+                })
             })
             .collect();
         rows.sort_by_key(|row| (row.parked.is_none(), row.parked));

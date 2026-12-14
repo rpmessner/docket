@@ -40,7 +40,7 @@ impl Sections {
     }
     fn read(repo: &Repository, ticket: &Ticket, document: Option<&str>, question: bool) -> Self {
         let open_first = |mut tickets: Vec<&Ticket>| {
-            tickets.sort_by_key(|t| t.status == Status::Closed);
+            tickets.sort_by_key(|t| t.status() == Status::Closed);
             tickets.into_iter().map(|t| t.id.clone()).collect()
         };
         let listing = docket_core::graph::drawer_documents(&repo.root, &ticket.id);
@@ -185,10 +185,11 @@ impl Shell {
         bar = bar.when(self.screen.document(), |b| b.child(div().flex_1()));
         if !self.screen.document()
             && let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id))
-            && ticket.status != Status::Closed
+            && ticket.status() != Status::Closed
+            && !ticket.is_backlogged()
         {
             let id = ticket.id.clone();
-            let marked = ticket.go.is_some();
+            let marked = ticket.own_go().is_some();
             let (event, label) = if marked {
                 (Event::Ungo, "Go · clear")
             } else {
@@ -305,7 +306,7 @@ impl Shell {
         if docket_core::graph::stale_claim(ticket, self.live.as_ref()) {
             "claimed, nothing running".to_owned()
         } else {
-            ticket.status.label().replace('_', " ")
+            ticket.status().label().replace('_', " ")
         }
     }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
@@ -411,7 +412,7 @@ impl Shell {
                             .child(text(format!(
                                 "{} · {} · {}",
                                 ticket.blocker_label(id),
-                                other.status.label().replace('_', " "),
+                                other.status().label().replace('_', " "),
                                 other.title
                             )))
                             .on_click(cx.listener(move |s, _, _, cx| {

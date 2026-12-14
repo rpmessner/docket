@@ -450,7 +450,7 @@ fn foreign_blocker_opens_from_go_and_ticket_reader() {
             s.hit("Decisions");
         }
         s.hit("Go");
-        s.hit("blocked go aa-1");
+        s.hit("read go aa-1");
         assert_eq!(s.state().ticket_selection.as_deref(), Some("aa-1"));
         s.hit("Waiting on bb-1");
         assert_eq!(s.state().repo.as_deref(), Some("beta"));

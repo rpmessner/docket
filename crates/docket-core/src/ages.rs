@@ -36,7 +36,7 @@ pub enum IdleBasis {
 /// Shared Timeline and owner queue. An owner reaffirmation resets idleness
 /// even before the commit, without guessing idle days for other untracked files.
 pub fn triage_order(today: &str, ages: &mut Vec<Age<'_>>) {
-    ages.retain(|a| a.ticket.status != Status::Closed);
+    ages.retain(|a| a.ticket.status() != Status::Closed);
     for age in &mut *ages {
         if let Some(days) = notes(&age.ticket.body)
             .filter(|(_, text)| *text == "owner: still wanted")
@@ -50,7 +50,7 @@ pub fn triage_order(today: &str, ages: &mut Vec<Age<'_>>) {
     }
     ages.sort_by_key(|a| {
         (
-            a.ticket.status == Status::Deferred,
+            a.ticket.is_backlogged(),
             std::cmp::Reverse(a.effective_idle_days),
             a.ticket.priority,
         )
@@ -189,7 +189,7 @@ fn histories(log: &str) -> BTreeMap<&str, History<'_>> {
             };
             let history = files.entry(id).or_default();
             let text = postimage(patch);
-            let status = parse(&text).map_or(None, |ticket| Some(ticket.status));
+            let status = parse(&text).map_or(None, |ticket| Some(ticket.status()));
             if history.revisions.is_empty() {
                 history.head = text;
             }
@@ -271,7 +271,7 @@ impl Repository {
                     commits,
                     last_note,
                     status_since: history
-                        .and_then(|file| file.status_since(ticket.status, &ticket.created)),
+                        .and_then(|file| file.status_since(ticket.status(), &ticket.created)),
                     idle_days,
                     effective_idle_days,
                     idle_basis,

@@ -27,7 +27,7 @@ impl Repository {
             id: self.next_id(parent.as_deref())?,
             title,
             ticket_type: crate::TicketType::Task,
-            status: crate::Status::Open,
+            record: crate::ticket::Record::new(crate::Status::Open, ""),
             priority: 2,
             parent,
             blocked_by: Vec::new(),
@@ -40,7 +40,6 @@ impl Repository {
             closed: None,
             close_reason: None,
             kind: None,
-            go: None,
             stage: None,
             body: String::new(),
         })
@@ -96,7 +95,18 @@ impl Repository {
         edit: impl FnOnce(&Self) -> std::io::Result<Ticket>,
     ) -> Result<Ticket, RepositoryError> {
         Self::with_store(root, |dir| {
-            Self::write_locked(root, dir, edit).map(|(ticket, _)| ticket)
+            Self::write_locked(root, dir, |repo| {
+                let ticket = edit(repo)?;
+                if ticket.is_backlogged() && repo.get(&ticket.id).and_then(Ticket::own_go).is_some()
+                {
+                    return Err(std::io::Error::other(format!(
+                        "Only the owner can park marked work. Run docket triage {} park --owner",
+                        ticket.id
+                    )));
+                }
+                Ok(ticket)
+            })
+            .map(|(ticket, _)| ticket)
         })
     }
 
@@ -123,8 +133,18 @@ impl Repository {
             return Ok((ticket, None));
         }
         let mark = store.join("go").join(&ticket.id);
-        if repo.legacy.contains_key(&ticket.id)
-            && repo.get(&ticket.id).is_some_and(|t| t.go.is_some())
+        if repo.conflicts.contains(&ticket.id) {
+            return Err(invalid(
+                root,
+                format!(
+                    "Backlog has a Go mark. First run docket go {} --clear --owner",
+                    ticket.id
+                ),
+            ));
+        }
+        if !ticket.is_backlogged()
+            && repo.legacy.contains_key(&ticket.id)
+            && repo.get(&ticket.id).is_some_and(|t| t.own_go().is_some())
             && !mark.try_exists().map_err(|e| io(&mark, e))?
         {
             return Err(invalid(
@@ -132,7 +152,7 @@ impl Repository {
                 "ask the owner to run docket go --migrate before editing this ticket",
             ));
         }
-        let closing = ticket.status == crate::Status::Closed || repo.stale.contains(&ticket.id);
+        let closing = ticket.status() == crate::Status::Closed || repo.stale.contains(&ticket.id);
         let text = print(&ticket).map_err(|error| invalid(root, error.to_string()))?;
         let checked = parse(&text).map_err(|source| RepositoryError::Parse {
             path: root.into(),
@@ -157,6 +177,7 @@ impl Repository {
         });
         repo.tickets.insert(ticket.id.clone(), ticket.clone());
         repo.validate()?;
+        repo.resolve_inheritance();
         repo.resolve_blockers();
         if added
             && let Some((_, reason)) = repo
@@ -178,12 +199,22 @@ impl Repository {
             }
             Ok(())
         })?;
-        if closing {
-            super::store::remove(&mark)?;
-        }
         let receipt = sources
             .remove(&path)
             .map(|before| TriageReceipt::new(path, before, text));
+        if closing {
+            super::store::remove(&mark)?;
+        } else if ticket.is_backlogged()
+            && let Some(saved) = &receipt
+        {
+            let consume = repo.legacy.get(&ticket.id).map_or(Ok(()), |old| {
+                super::store::save(&store.join("migrated").join(&ticket.id), &old.at)
+            });
+            if let Err(error) = consume.and_then(|()| super::store::remove(&mark)) {
+                saved.restore_ticket()?;
+                return Err(error);
+            }
+        }
         Ok((ticket, receipt))
     }
 

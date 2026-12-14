@@ -201,7 +201,7 @@ impl Axis {
 impl Row {
     fn status(&self, shell: &Shell, t: Theme) -> (&'static str, u32) {
         use docket_core::{
-            Status, TicketType,
+            TicketType,
             graph::{self, State},
         };
         let [building, ready, blocked] = t.colors;
@@ -212,17 +212,14 @@ impl Row {
             return ("Unavailable", t.muted);
         };
         let live = shell.live.as_ref();
-        match ticket.status {
-            Status::Closed => ("Closed", t.closed),
-            Status::Deferred => ("Backlog", t.muted),
+        match graph::state(repo, ticket, live) {
+            State::Closed => ("Closed", t.closed),
+            _ if ticket.is_backlogged() => ("Backlog", t.muted),
             _ if graph::stale_claim(ticket, live) => ("claimed, nothing running", building),
             _ if ticket.ticket_type == TicketType::Epic => ("Epic", t.accent),
-            Status::Open | Status::InProgress => match graph::state(repo, ticket, live) {
-                State::Building => ("Building", building),
-                State::Ready => ("Ready", ready),
-                State::Blocked => ("Blocked", blocked),
-                State::Closed => ("Closed", t.closed),
-            },
+            State::Building => ("Building", building),
+            State::Ready => ("Ready", ready),
+            State::Blocked => ("Blocked", blocked),
         }
     }
     fn view(

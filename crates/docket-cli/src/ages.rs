@@ -118,7 +118,7 @@ fn table(rows: &[Age<'_>]) -> io::Result<()> {
             out,
             "{:<width$}  {:<11}  {idle:>4}  {:>4}  {:<11}  {effective:>9}  {basis:<7}  {}",
             row.ticket.id,
-            row.ticket.status.label(),
+            row.ticket.status().label(),
             row.age_days,
             row.last_commit.as_deref().unwrap_or("-"),
             row.ticket.title

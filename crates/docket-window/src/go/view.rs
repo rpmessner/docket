@@ -2,7 +2,10 @@ use super::{Action, Preview};
 use crate::backlog::Place::Go;
 use crate::{Event, Shell, theme::Theme};
 use docket_core::{
-    Repository, Ticket, TicketType, ages::days_ago, graph::stale_claim, status::today,
+    Repository, Ticket, TicketType,
+    ages::days_ago,
+    graph::{self, State, stale_claim},
+    status::today,
 };
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 use std::collections::BTreeSet;
@@ -42,6 +45,49 @@ pub(crate) fn epic<'a>(repo: &'a Repository, ticket: &'a Ticket) -> Option<&'a s
     }
     None
 }
+fn wait_line(repo: &Repository, ticket: &Ticket, state: State) -> Option<String> {
+    match state {
+        State::Building => Some("Building".into()),
+        State::Blocked => {
+            let labels = ticket
+                .blocked_by
+                .iter()
+                .filter(|id| !repo.blocker_closed(ticket, id))
+                .map(|id| {
+                    repo.get(id)
+                        .map_or_else(|| ticket.blocker_label(id), |t| t.title.as_str())
+                })
+                .collect::<Vec<_>>();
+            if labels.is_empty() {
+                ticket
+                    .parent
+                    .as_deref()
+                    .and_then(|id| repo.get(id))
+                    .map(|t| format!("Parent closed: {}", t.title))
+            } else {
+                Some(format!("Waiting on {}", labels.join(", ")))
+            }
+        }
+        State::Closed | State::Ready => None,
+    }
+}
+
+fn approved_foreign_waits(repo: &Repository) -> Vec<(&Ticket, String)> {
+    repo.list(None, None)
+        .into_iter()
+        .filter(|ticket| repo.go_source(&ticket.id).is_some())
+        .filter_map(|ticket| {
+            let labels = ticket
+                .foreign_blockers
+                .values()
+                .filter(|edge| edge.status != Some(docket_core::Status::Closed))
+                .map(|edge| edge.label.as_str())
+                .collect::<Vec<_>>();
+            (!labels.is_empty()).then(|| (ticket, labels.join(", ")))
+        })
+        .collect()
+}
+
 fn line() -> Div {
     div().flex().items_center().gap_1().flex_wrap()
 }
@@ -52,10 +98,16 @@ fn column() -> Div {
 impl Shell {
     pub(crate) fn go_panel(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
         let mut rows = repo.waiting_go(self.live.as_ref());
-        let ids = rows.iter().map(|r| r.id.clone()).collect();
+        let ready =
+            |ticket: &Ticket| graph::state(repo, ticket, self.live.as_ref()) == State::Ready;
+        let ids = rows
+            .iter()
+            .take_while(|r| ready(r))
+            .map(|r| r.id.clone())
+            .collect();
         if let Some((index, id)) = &self.go.inline
             && let Some(ticket) = repo.get(id)
-            && ticket.go.is_some()
+            && ticket.own_go().is_some()
         {
             rows.insert((*index).min(rows.len()), ticket);
         }
@@ -67,25 +119,12 @@ impl Shell {
             .child(self.go_bar(t, ids, cx))
             .children(self.park_message(Go, t, cx));
         let approved = self.approved(repo);
-        let blocked: Vec<_> = repo
-            .list(None, None)
-            .into_iter()
-            .filter(|ticket| ticket.status != docket_core::Status::Closed)
-            .filter_map(|ticket| {
-                let labels = ticket
-                    .foreign_blockers
-                    .values()
-                    .filter(|edge| edge.status != Some(docket_core::Status::Closed))
-                    .map(|edge| edge.label.as_str())
-                    .collect::<Vec<_>>();
-                (!labels.is_empty()).then(|| (ticket, labels.join(", ")))
-            })
-            .collect();
+        let blocked = approved_foreign_waits(repo);
         if rows.is_empty() && approved.is_empty() && blocked.is_empty() {
             let marked = repo
                 .list(None, None)
                 .iter()
-                .filter(|r| r.go.is_some())
+                .filter(|r| r.own_go().is_some())
                 .count();
             panel = panel.child(
                 column()
@@ -102,6 +141,28 @@ impl Shell {
         }
         let date = today();
         let mut sections = Vec::new();
+        let split = rows.partition_point(|r| ready(r));
+        for (index, ticket) in rows.iter().enumerate() {
+            if index == split || (index == 0 && split < rows.len()) {
+                sections.push(
+                    div()
+                        .px_3()
+                        .pt_3()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(if index == split {
+                            "Not ready yet"
+                        } else {
+                            "Ready"
+                        }),
+                );
+            }
+            let age = match days_ago(&date, &ticket.created) {
+                Some(0) => "today".into(),
+                Some(days) => format!("{days}d"),
+                None => ticket.created.clone(),
+            };
+            sections.push(self.go_row(repo, ticket, index, &age, t, cx));
+        }
         if !approved.is_empty() {
             sections.push(
                 div()
@@ -123,14 +184,6 @@ impl Shell {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .children(rows.into_iter().enumerate().map(|(index, ticket)| {
-                    let age = match days_ago(&date, &ticket.created) {
-                        Some(0) => "today".into(),
-                        Some(days) => format!("{days}d"),
-                        None => ticket.created.clone(),
-                    };
-                    self.go_row(repo, ticket, index, &age, t, cx)
-                }))
                 .children(sections),
         )
     }
@@ -242,7 +295,11 @@ impl Shell {
         {
             let all = Action::All(ids.clone());
             actions = actions
-                .child(format!("Mark {} go?", ids.len()))
+                .child(if ids.len() == 1 {
+                    "Mark 1 ready ticket go?".into()
+                } else {
+                    format!("Mark {} ready tickets go?", ids.len())
+                })
                 .child(
                     t.button("confirm-go", "Confirm".into(), true)
                         .on_click(cx.listener(move |s, _, _, cx| s.go_action(&all, cx))),
@@ -256,19 +313,21 @@ impl Shell {
                 );
         } else if !ids.is_empty() {
             let selection = ids.clone();
-            actions = actions.child(
-                t.button("all-go", "Mark all go".into(), false)
-                    .on_hover(cx.listener(|s, over: &bool, _, cx| {
-                        if !matches!(s.go.preview, Preview::Confirm(_)) {
-                            s.go.preview = if *over { Preview::Hover } else { Preview::Off };
+            actions = actions
+                .child(
+                    t.button("all-go", "Mark all go".into(), false)
+                        .on_hover(cx.listener(|s, over: &bool, _, cx| {
+                            if !matches!(s.go.preview, Preview::Confirm(_)) {
+                                s.go.preview = if *over { Preview::Hover } else { Preview::Off };
+                                cx.notify();
+                            }
+                        }))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.go.preview = Preview::Confirm(selection.clone());
                             cx.notify();
-                        }
-                    }))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.go.preview = Preview::Confirm(selection.clone());
-                        cx.notify();
-                    })),
-            );
+                        })),
+                )
+                .child(div().text_xs().text_color(rgb(t.muted)).child("Ready only"));
         }
         let mut bar = column().flex_none().px_3().pt_2().child(actions);
         if !matches!(self.go.preview, Preview::Off) && !ids.is_empty() {
@@ -316,7 +375,8 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let id = &ticket.id;
-        let done = ticket.go.is_some();
+        let done = ticket.own_go().is_some();
+        let state = graph::state(repo, ticket, self.live.as_ref());
         let mut actions = line().flex_none();
         if done {
             actions = actions.child("Marked go").child(Self::go_undo(t, cx));
@@ -364,6 +424,14 @@ impl Shell {
             .flex_1()
             .child(meta)
             .child(title)
+            .when_some(wait_line(repo, ticket, state), |c, wait| {
+                c.child(
+                    div()
+                        .truncate()
+                        .text_color(rgb(t.muted))
+                        .child(GoText.plain(cx, wait)),
+                )
+            })
             .when_some(epic(repo, ticket), |c, parent| {
                 c.child(
                     div()
@@ -385,9 +453,10 @@ impl Shell {
             .flex()
             .gap_2()
             .p_3()
-            .when(!done && !matches!(self.go.preview, Preview::Off), |r| {
-                r.border_l_2().border_color(rgb(t.colors[1]))
-            })
+            .when(
+                !done && state == State::Ready && !matches!(self.go.preview, Preview::Off),
+                |r| r.border_l_2().border_color(rgb(t.colors[1])),
+            )
             .when(narrow, Styled::flex_col)
             .when(!narrow, Styled::items_center)
             .child(detail)

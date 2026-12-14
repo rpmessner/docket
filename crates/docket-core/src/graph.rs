@@ -55,28 +55,28 @@ pub enum State {
 
 #[must_use]
 pub fn building(ticket: &Ticket, live: Option<&BTreeSet<String>>) -> bool {
-    ticket.status != Status::Closed
-        && live.map_or(ticket.status == Status::InProgress, |ids| {
+    ticket.status() != Status::Closed
+        && live.map_or(ticket.status() == Status::InProgress, |ids| {
             ids.contains(&ticket.id)
         })
 }
 
 #[must_use]
 pub fn stale_claim(ticket: &Ticket, live: Option<&BTreeSet<String>>) -> bool {
-    ticket.status == Status::InProgress && !building(ticket, live)
+    ticket.status() == Status::InProgress && !building(ticket, live)
 }
 
 /// The same work state used for graph nodes, Board cells and List filters.
 #[must_use]
 pub fn state(repo: &Repository, ticket: &Ticket, live: Option<&BTreeSet<String>>) -> State {
-    if ticket.status == Status::Closed {
+    if ticket.status() == Status::Closed {
         State::Closed
     } else if building(ticket, live) {
         State::Building
-    } else if matches!(ticket.status, Status::Open | Status::InProgress)
+    } else if !ticket.is_backlogged()
         && ticket.parent.as_deref().is_none_or(|id| {
             repo.get(id)
-                .is_some_and(|parent| parent.status != Status::Closed)
+                .is_some_and(|parent| parent.status() != Status::Closed)
         })
         && ticket
             .blocked_by
@@ -148,7 +148,7 @@ pub fn drawer_documents(root: &Path, id: &str) -> io::Result<Vec<String>> {
 
 fn unblock_counts<'a>(tickets: &[&'a Ticket]) -> BTreeMap<&'a str, usize> {
     let mut counts = BTreeMap::<&str, usize>::new();
-    for t in tickets.iter().filter(|t| t.status != Status::Closed) {
+    for t in tickets.iter().filter(|t| t.status() != Status::Closed) {
         for id in t.blocked_by.iter().collect::<BTreeSet<_>>() {
             let count = counts.entry(id).or_default();
             *count = count.saturating_add(1);
@@ -224,7 +224,7 @@ pub fn build<'a>(
             Epic {
                 id: &t.id,
                 title: &t.title,
-                status: t.status,
+                status: t.status(),
                 nodes,
                 edges: layout.edges,
             },

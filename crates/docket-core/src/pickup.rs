@@ -45,7 +45,7 @@ impl Pickup {
 /// A held claim stays visibly building even between live label updates.
 #[must_use]
 pub fn building(ticket: &crate::Ticket, hold: Option<&Hold>, live: bool) -> bool {
-    live || (hold.is_some() && ticket.status == crate::Status::InProgress)
+    live || (hold.is_some() && ticket.status() == crate::Status::InProgress)
 }
 
 #[must_use]

@@ -97,7 +97,7 @@ impl Catalog {
         let label = format!("{name} · {id}");
         let status = target.and_then(|r| {
             r.get(id)
-                .map(|t| t.status)
+                .map(Ticket::status)
                 .ok_or_else(|| format!("missing blocker: {id} in {}", r.root.display()))
         });
         let (status, error) = match status {
@@ -141,7 +141,7 @@ impl Repository {
         let Ok(repo) = catalog.target(id) else {
             return None;
         };
-        Some((repo.root.clone(), repo.get(id)?.status))
+        Some((repo.root.clone(), repo.get(id)?.status()))
     }
     pub(super) fn foreign(&self, id: &str) -> bool {
         let Some((prefix, _)) = id.split_once('-') else {
@@ -210,7 +210,7 @@ impl Repository {
     pub fn blocker_closed(&self, ticket: &Ticket, id: &str) -> bool {
         matches!(
             self.get(id)
-                .map(|t| t.status)
+                .map(Ticket::status)
                 .or_else(|| ticket.foreign_blockers.get(id)?.status),
             Some(Status::Closed)
         )

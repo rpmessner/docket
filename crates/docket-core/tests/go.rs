@@ -317,7 +317,7 @@ mod tests {
         assert!(load().ready_go(None, None).iter().any(|t| t.id == "test-1"));
         receipt.undo(root, Owner).expect("undo");
         assert_eq!(fs::read(&path).expect("restored"), before);
-        assert!(load().get("test-1").expect("ticket").go.is_none());
+        assert!(load().get("test-1").expect("ticket").own_go().is_none());
         let (_, receipt) =
             Repository::triage(root, "test-1", Triage::MarkGo, Owner).expect("again");
         load()
@@ -326,6 +326,154 @@ mod tests {
         assert!(receipt.undo(root, Owner).is_err());
         assert!(load().open_ticket("test-1").is_some());
     }
+    #[test]
+    fn blocked_siblings_and_conflicting_backlog() {
+        let dir = batch_fixture();
+        let tickets = dir.path().join("tickets");
+        for id in ["test-fax.12", "test-irb.2", "test-irb.3", "test-djr.10"] {
+            let text = if id == "test-djr.10" {
+                marked(MARK).replace("status: open", "status: deferred")
+            } else {
+                BASE.replace("blocked_by: []", "blocked_by: [test-1]")
+            };
+            fs::File::create_new(tickets.join(format!("{id}.md")))
+                .unwrap()
+                .write_all(
+                    text.replacen("id: test-1", &format!("id: {id}"), 1)
+                        .as_bytes(),
+                )
+                .unwrap();
+        }
+        let repo = Repository::load(dir.path()).unwrap();
+        let listed: Vec<_> = repo
+            .waiting_go(None)
+            .into_iter()
+            .filter(|t| t.id.contains('.'))
+            .map(|t| t.id.as_str())
+            .collect();
+        assert_eq!(
+            (listed, repo.go_source("test-djr.10").is_some()),
+            (vec!["test-fax.12", "test-irb.2", "test-irb.3"], false)
+        );
+    }
+
+    #[test]
+    fn park_revokes_direct_go_and_bring_back_does_not_restore_it() {
+        use docket_core::{Role::Owner, Triage};
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).expect("load");
+        let owner = Some(Owner);
+        load().edit_go("test-1", true, owner).unwrap();
+        Repository::triage(root, "test-1", Triage::Park, Owner).unwrap();
+        assert!(!root.join(".git/docket/go/test-1").exists());
+        assert!(
+            load()
+                .edit_go("test-1", true, owner)
+                .unwrap_err()
+                .to_string()
+                .contains("Bring it back first")
+        );
+        Repository::triage(root, "test-1", Triage::BringBack, Owner).unwrap();
+        assert!(load().waiting_go(None).iter().any(|t| t.id == "test-1"));
+        let (_, receipt) = Repository::triage(root, "test-3", Triage::Park, Owner).unwrap();
+        receipt.undo(root, Owner).unwrap();
+        assert!(load().go_source("test-3").is_none());
+        Repository::triage(root, "test-7", Triage::Park, Owner).unwrap();
+        assert!(load().go_source("test-7").is_none());
+        Repository::triage(root, "test-7", Triage::BringBack, Owner).unwrap();
+        assert_eq!(load().go_source("test-7").unwrap().id, "test-6");
+    }
+
+    #[test]
+    fn undo_cannot_park_over_a_later_approval() {
+        use docket_core::{Role::Owner, Triage};
+        let dir = batch_fixture();
+        let root = dir.path();
+        Repository::triage(root, "test-1", Triage::Park, Owner).unwrap();
+        let (_, undo) = Repository::triage(root, "test-1", Triage::BringBack, Owner).unwrap();
+        Repository::load(root)
+            .unwrap()
+            .edit_go("test-1", true, Some(Owner))
+            .unwrap();
+        assert!(undo.undo(root, Owner).is_err());
+        assert!(
+            Repository::load(root)
+                .unwrap()
+                .go_source("test-1")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn check_names_a_working_repair_for_conflicting_store_marks() {
+        use docket_core::Role::Owner;
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).expect("load");
+        load().edit_go("test-1", true, Some(Owner)).unwrap();
+        rewrite(
+            &root.join("tickets/test-1.md"),
+            &BASE.replace("status: open", "status: deferred"),
+        );
+        let warning = || {
+            check::check(root)
+                .warnings
+                .iter()
+                .any(|w| w.contains("docket go test-1 --clear --owner"))
+        };
+        assert!(warning());
+        assert!(load().go_source("test-1").is_none());
+        assert!(!load().ready_go(None, None).iter().any(|t| t.id == "test-1"));
+        load().edit_go("test-1", false, Some(Owner)).unwrap();
+        assert!(!warning());
+        assert!(load().get("test-1").unwrap().is_backlogged());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn open_leaves_have_one_place(
+            epic_go in proptest::bool::ANY,
+            cases in proptest::collection::vec((0u8..4, proptest::bool::ANY, proptest::bool::ANY, proptest::bool::ANY), 1..18)
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let tickets = dir.path().join("tickets");
+            fs::create_dir(&tickets).unwrap();
+            fs::File::create_new(tickets.join("test-2.md")).unwrap()
+                .write_all(BASE.replace("test-1", "test-2").as_bytes()).unwrap();
+            let epic = if epic_go { marked(MARK) } else { BASE.to_owned() };
+            fs::File::create_new(tickets.join("test-1.md")).unwrap().write_all(epic.replace("type: task", "type: epic").as_bytes()).unwrap();
+            let mut live = std::collections::BTreeSet::new();
+            for (i, &(status, own, blocked, building)) in cases.iter().enumerate() {
+                let id = format!("test-1.{}", i.saturating_add(1));
+                let mut text = if own && status != 3 { marked(MARK) } else { BASE.to_owned() };
+                text = text.replace("id: test-1", &format!("id: {id}")).replace("parent: null", "parent: test-1");
+                text = match status {
+                    1 => text.replace("status: open", "status: in_progress"),
+                    2 => text.replace("status: open", "status: deferred"),
+                    3 => text.replace("status: open", "status: closed").replace("closed: null", "closed: 2026-12-13").replace("close_reason: null", "close_reason: done"),
+                    _ => text,
+                };
+                if blocked { text = text.replace("blocked_by: []", "blocked_by: [test-2]"); }
+                fs::File::create_new(tickets.join(format!("{id}.md"))).unwrap().write_all(text.as_bytes()).unwrap();
+                if building { live.insert(id); }
+            }
+            let repo = Repository::load(dir.path()).unwrap();
+            let waiting = repo.waiting_go(Some(&live));
+            let backlog = repo.backlog();
+            for (i, &(status, own, _, _)) in cases.iter().enumerate() {
+                let id = format!("test-1.{}", i.saturating_add(1));
+                let listed = waiting.iter().filter(|t| t.id == id).count();
+                let parked = backlog.iter().filter(|t| t.ticket.id == id).count();
+                let approved = repo.go_source(&id).map(|t| t.id.as_str());
+                proptest::prop_assert_eq!(listed.saturating_add(parked).saturating_add(usize::from(approved.is_some())), usize::from(status != 3));
+                proptest::prop_assert_eq!(parked, usize::from(status == 2));
+                let source = if status >= 2 { None } else if own { Some(id.as_str()) } else { epic_go.then_some("test-1") };
+                proptest::prop_assert_eq!(approved, source);
+            }
+        }
+    }
+
     #[test]
     fn waiting_go() {
         let dir = batch_fixture();
@@ -340,7 +488,12 @@ mod tests {
                 .map(|t| t.id.clone())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(waiting(&repo), ["test-1", "test-2", "test-5", "test-10"]);
+        assert_eq!(
+            waiting(&repo),
+            [
+                "test-1", "test-2", "test-5", "test-10", "test-4", "test-8", "test-11"
+            ]
+        );
         Repository::triage(
             dir.path(),
             "test-1",
@@ -348,7 +501,10 @@ mod tests {
             docket_core::Role::Owner,
         )
         .expect("park");
-        assert_eq!(waiting(&load()), ["test-2", "test-5", "test-10"]);
+        assert_eq!(
+            waiting(&load()),
+            ["test-2", "test-5", "test-10", "test-4", "test-8", "test-11"]
+        );
         assert!(repo.mark_waiting(&ids, Some(&live), owner).is_err());
         let mut repo = load();
         let empty = ["test-10".to_owned()].into();

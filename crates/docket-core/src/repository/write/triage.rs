@@ -71,8 +71,9 @@ impl TriageReceipt {
                 source,
             })?;
             let mark = store.join("go").join(&original.id);
-            if self.granted.is_some()
-                && repo.get(&original.id).and_then(|t| t.go.as_ref()) != self.granted.as_ref()
+            if repo.conflicts.contains(&original.id)
+                || (original.is_backlogged()
+                    && repo.get(&original.id).and_then(Ticket::own_go) != self.granted.as_ref())
             {
                 return Err(invalid(&mark, "Go mark changed. Review the ticket."));
             }
@@ -94,6 +95,10 @@ impl TriageReceipt {
             }
             Ok(())
         })
+    }
+
+    pub(super) fn restore_ticket(&self) -> Result<(), RepositoryError> {
+        self.rollback(&self.after, &self.before)
     }
 
     fn rollback(&self, expected: &str, restore: &str) -> Result<(), RepositoryError> {
@@ -145,23 +150,22 @@ impl Repository {
                 repo.triage_edit(id, action, reason.trim())
             })?;
             let mut receipt = receipt.ok_or_else(|| invalid(root, "ticket was not changed"))?;
-            if action == Triage::MarkGo && ticket.go.is_none() {
+            if action == Triage::MarkGo && ticket.own_go().is_none() {
                 let path = store.join("go").join(id);
                 let mut grant = || -> Result<(), RepositoryError> {
                     ticket
                         .set_go(true, Some(owner))
                         .map_err(|e| failure(root, e))?;
                     let mark = ticket
-                        .go
-                        .as_ref()
+                        .own_go()
                         .ok_or_else(|| invalid(root, "Missing Go mark"))?;
                     store::save(&path, &store::encode(&path, mark)?)
                 };
                 if let Err(error) = grant() {
-                    receipt.rollback(&receipt.after, &receipt.before)?;
+                    receipt.restore_ticket()?;
                     return Err(error);
                 }
-                receipt.granted.clone_from(&ticket.go);
+                receipt.granted = ticket.own_go().cloned();
             }
             Ok((ticket, receipt))
         })
@@ -172,24 +176,24 @@ impl Repository {
             .get(id)
             .ok_or_else(|| io::Error::other("Ticket not found."))?
             .clone();
-        if ticket.status == Status::Closed {
+        if ticket.status() == Status::Closed {
             return Err(io::Error::other("Ticket already closed."));
         }
         match action {
             Triage::StillWanted => ticket.add_note("owner", "still wanted"),
             Triage::Park => {
-                if ticket.status == Status::Deferred {
+                if ticket.is_backlogged() {
                     return Err(io::Error::other("Already in Backlog."));
                 }
-                ticket.transition(Event::Defer, &today());
                 if reason.is_empty() {
                     ticket.add_note("owner", "Backlog");
                 } else {
                     ticket.add_note("owner", &format!("Backlog: {reason}"));
                 }
+                ticket.transition(Event::Defer, &today());
             }
             Triage::BringBack | Triage::MarkGo => {
-                if ticket.status != Status::Deferred {
+                if !ticket.is_backlogged() {
                     return Err(io::Error::other("Ticket is not in Backlog."));
                 }
                 ticket.transition(Event::Reopen, &today());
@@ -198,7 +202,7 @@ impl Repository {
                 if self
                     .tickets
                     .values()
-                    .any(|t| t.parent.as_deref() == Some(id) && t.status != Status::Closed)
+                    .any(|t| t.parent.as_deref() == Some(id) && t.status() != Status::Closed)
                 {
                     return Err(io::Error::other("Close open children first."));
                 }

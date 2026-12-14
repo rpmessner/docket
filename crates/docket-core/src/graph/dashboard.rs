@@ -93,7 +93,7 @@ fn detail(
 #[must_use]
 pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> Dashboard<'a> {
     let mut tickets = repo.list(None, None);
-    tickets.retain(|t| t.status != Status::Deferred);
+    tickets.retain(|t| !t.is_backlogged());
     let counts = super::unblock_counts(&tickets);
     let mut groups = BTreeMap::<Option<&str>, [Cell<'_>; 4]>::new();
     for ticket in &tickets {
@@ -102,7 +102,7 @@ pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> D
         }
         let parent = ticket.parent.as_deref().filter(|id| {
             repo.get(id)
-                .is_some_and(|t| t.ticket_type == TicketType::Epic && t.status != Status::Deferred)
+                .is_some_and(|t| t.ticket_type == TicketType::Epic && !t.is_backlogged())
         });
         let [blocked, ready, building, done] = groups.entry(parent).or_default();
         let state = super::state(repo, ticket, live);
@@ -145,7 +145,7 @@ pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> D
         .into_iter()
         .filter(|t| t.ticket_type == TicketType::Epic)
         .collect();
-    epics.sort_by_key(|t| (t.status == Status::Closed, &t.created));
+    epics.sort_by_key(|t| (t.status() == Status::Closed, &t.created));
     for epic in epics.into_iter().map(Some).chain([None]) {
         let parent = epic.map(|t| t.id.as_str());
         let Some(mut cells) = groups.remove(&parent) else {
