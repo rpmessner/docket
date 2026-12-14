@@ -55,9 +55,12 @@ impl Editor {
         }
     }
     pub(super) fn reason(theme: Theme, cx: &mut Context<Self>) -> Self {
+        Self::reason_draft(theme, String::new(), cx)
+    }
+    pub(super) fn reason_draft(theme: Theme, text: String, cx: &mut Context<Self>) -> Self {
         Self {
             reason: true,
-            ..Self::search(theme, String::new(), cx)
+            ..Self::search(theme, text, cx)
         }
     }
     fn bytes(&self, r: Range<usize>) -> Range<usize> {

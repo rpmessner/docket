@@ -23,6 +23,7 @@ use transport::{Identity, Machine, Problem};
 enum Tab {
     #[default]
     Questions,
+    Steps,
     Go,
     Pulls,
 }
@@ -129,6 +130,11 @@ impl Session {
                 .and_then(|d| d.projects.iter().find(|p| p.key == *key))
                 .map(|p| &p.sections);
             let s = &mut project.sections;
+            if s.steps.error.is_some()
+                && let Some(old) = prev
+            {
+                s.step_versions.clone_from(&old.step_versions);
+            }
             for (source, ok) in [
                 (
                     "Questions",
@@ -281,10 +287,10 @@ impl Machines {
             size,
             screen: screen.clone(),
             decisions: screen,
-            layout: if page.is_some_and(|p| p.tab == Tab::Questions) {
-                "Questions"
-            } else {
-                "Read only"
+            layout: match page.map(|p| &p.tab) {
+                Some(Tab::Questions) => "Questions",
+                Some(Tab::Steps) => "Your steps",
+                _ => "Read only",
             }
             .into(),
             all_projects: project.is_none(),

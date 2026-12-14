@@ -1,7 +1,7 @@
 use super::{
     Machines, Page, Problem, Session, Shell, State, Tab,
     action::State as Phase,
-    decisions::{Click, Decision, Target},
+    decisions::{Click, Decision, Reviewed, Target},
 };
 use crate::theme::Theme;
 use docket_core::remote::{Card, Notice, Outcome};
@@ -12,6 +12,7 @@ use docket_core::{
 use gpui::{Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
 use std::time::SystemTime;
 
+mod step_cards;
 fn row() -> Div {
     div().flex().items_center().gap_2()
 }
@@ -504,7 +505,7 @@ impl Shell {
         if self.machines.answers.warning {
             root = root.child(
                 line(
-                    "Couldn’t save answers here. Nothing new was sent. Check local storage.".into(),
+                    "Couldn’t save changes here. Nothing new was sent. Check local storage.".into(),
                 )
                 .p_2(),
             );
@@ -544,10 +545,11 @@ impl Shell {
         let selected = s.prefs.page.project.as_ref();
         let projects = s.projects();
         let project = projects.iter().find(|p| Some(&p.key) == selected);
-        let [questions, _, pulls, go] = project_counts(s, selected.map(String::as_str));
+        let [questions, steps, pulls, go] = project_counts(s, selected.map(String::as_str));
         let mut tabs = crate::view::panes::group(t);
         for (tab, title, count, color) in [
             (Tab::Questions, "Questions", questions, t.accent),
+            (Tab::Steps, "Your steps", steps, t.colors[2]),
             (Tab::Pulls, "Pull requests", pulls, t.colors[0]),
             (Tab::Go, "Go", go, t.colors[1]),
         ] {
@@ -570,7 +572,7 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .p_3();
-        if s.prefs.page.tab == Tab::Questions {
+        if matches!(s.prefs.page.tab, Tab::Questions | Tab::Steps) {
             list = list.child(self.machines.unlisted(s, name, t, cx));
         }
         if selected.is_some() && project.is_none() {
@@ -578,14 +580,14 @@ impl Shell {
                 .child(format!("Unavailable on {name}. Choose another project."))
                 .child(list);
         }
-        if selected.is_none() && s.prefs.page.tab == Tab::Go {
-            return root.child(line(format!("Choose a project on {name}")).p_3());
+        if selected.is_none() && matches!(s.prefs.page.tab, Tab::Go | Tab::Steps) {
+            return root.child(list.child(line(format!("Choose a project on {name}"))));
         }
         for p in projects
             .into_iter()
             .filter(|p| selected.is_none_or(|k| *k == p.key))
         {
-            list = list.child(section(&self.machines, s, p, name, t, cx));
+            list = list.child(section(self, s, p, name, t, cx));
         }
         root.child(list)
     }
@@ -647,6 +649,12 @@ fn status(d: &Decision) -> String {
         (Phase::Draft, _) => "Draft kept here".into(),
         (Phase::Sent, _) => "Sent".into(),
         (Phase::Unknown | Phase::Retryable, _) => "Sent, not confirmed".into(),
+        (Phase::Retiring, _) if d.target.step => {
+            "Sent, not confirmed · The step changed. Checking the previous response…".into()
+        }
+        (Phase::Changed, _) if d.target.step => {
+            "This step changed. Review it again before sending.".into()
+        }
         (Phase::Retiring, _) => {
             "Sent, not confirmed · The question changed. Checking the previous answer…".into()
         }
@@ -659,7 +667,11 @@ fn status(d: &Decision) -> String {
                 Notice::Failed => " · Notice not delivered",
                 Notice::Unknown => " · Notice delivery unknown",
             };
-            format!("Confirmed · {at}{delivery}")
+            let time = at.parse::<jiff::Timestamp>().map_or_else(
+                |_| "Time unavailable".into(),
+                |ts| crate::answered::date(ts, &jiff::Zoned::now(), true),
+            );
+            format!("Confirmed · {time}{delivery}")
         }
         _ => "Check the latest question".into(),
     }
@@ -676,11 +688,13 @@ fn feedback(mut card: Div, d: &Decision, t: Theme, cx: &Context<Shell>, editable
                     )),
                 );
     }
-    if !d.marked.is_empty() {
+    if !d.marked.is_empty()
+        && let Reviewed::Question(q) = &d.reviewed
+    {
         let items: Vec<_> = d
             .marked
             .iter()
-            .filter_map(|i| d.reviewed.question.header.options.get(*i).cloned())
+            .filter_map(|i| q.question.header.options.get(*i).cloned())
             .collect();
         card = card.child(line(format!("Your choices: {}", items.join(", "))));
     }
@@ -690,8 +704,20 @@ impl Machines {
     fn unlisted(&self, s: &Session, name: &str, t: Theme, cx: &Context<Shell>) -> Div {
         let mut list = stack();
         for d in &self.answers.rows {
-            if Some(&d.target.machine) != self.current()
+            if (s
+                .data
+                .as_ref()
+                .is_some_and(|data| !data.projects.is_empty())
+                && d.target.step != (s.prefs.page.tab == Tab::Steps))
+                || Some(&d.target.machine) != self.current()
                 || s.data.iter().flat_map(|x| &x.projects).any(|p| {
+                    if d.target.step {
+                        return p.key == d.target.project
+                            && p.sections
+                                .step_versions
+                                .as_ref()
+                                .is_some_and(|v| v.contains_key(&d.target.id));
+                    }
                     p.key == d.target.project
                         && p.sections
                             .questions
@@ -703,8 +729,16 @@ impl Machines {
             {
                 continue;
             }
-            let card = Shell::far_question(&d.reviewed.question, name, t)
-                .child("Last reviewed · Current question unavailable");
+            let card = match &d.reviewed {
+                Reviewed::Question(q) => Shell::far_question(&q.question, name, t)
+                    .child("Last reviewed · Current question unavailable"),
+                Reviewed::Step { step, .. } => card(
+                    t,
+                    &format!("{name} · {}", d.target.project),
+                    step.instruction.clone(),
+                )
+                .child("Last reviewed · Current step unavailable"),
+            };
             list = list.child(feedback(card, d, t, cx, false));
         }
         list
@@ -736,10 +770,11 @@ impl Machines {
                     .child("The records on this machine were replaced. Check the answer there.");
             }
             if matches!(d.phase, Phase::Changed | Phase::Retiring)
-                && q.version != d.reviewed.version
+                && q.version != d.reviewed.version()
+                && let Reviewed::Question(previous) = &d.reviewed
             {
                 card = card.child(Shell::far_question(
-                    &d.reviewed.question,
+                    &previous.question,
                     "Previously reviewed",
                     t,
                 ));
@@ -764,7 +799,7 @@ impl Machines {
                 | Phase::Refused => None,
             };
             if let Some((label, action)) = action {
-                let q = q.clone();
+                let q = Reviewed::Question(Box::new(q.clone()));
                 return card.child(row().child(t.button(label, label.into(), true).on_click(
                     cx.listener(move |shell, _, _, cx| {
                         shell.far_click(&key, &q, action.clone(), cx);
@@ -782,7 +817,7 @@ impl Machines {
             resend,
             online,
         };
-        let reviewed = q.clone();
+        let reviewed = Reviewed::Question(Box::new(q.clone()));
         card.child(Shell::answer_controls(
             &q.question,
             t,
@@ -816,13 +851,14 @@ fn failure<T>(
     )))
 }
 fn section(
-    m: &Machines,
+    shell: &Shell,
     s: &Session,
     p: &Project,
     name: &str,
     t: Theme,
     cx: &Context<Shell>,
 ) -> Div {
+    let m = &shell.machines;
     let source = format!("{name} · {}", p.name);
     let mut list = stack().flex_none();
     let sections = &p.sections;
@@ -836,6 +872,7 @@ fn section(
         }
     }
     match s.prefs.page.tab {
+        Tab::Steps => return shell.far_steps(s, p, name, t, cx),
         Tab::Questions => {
             let data = &sections.questions;
             list = list.children(failure(s, p, name, "Questions", data));
@@ -848,6 +885,7 @@ fn section(
                     machine: machine.clone(),
                     project: p.key.clone(),
                     id: q.question.header.id.clone(),
+                    step: false,
                 };
                 if !crate::questions::waiting(&q.question)
                     && m.answers.find(&key).is_none()
