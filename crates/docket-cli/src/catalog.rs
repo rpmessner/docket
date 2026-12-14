@@ -176,7 +176,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--unmarked",
                 "",
-                "Waiting for Go, newest first. Includes childless ready epics."
+                "Undecided work, ready first. Includes epics without open children."
             ),
             (
                 "--go",

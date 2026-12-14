@@ -131,7 +131,7 @@ fn overdue(since: jiff::Timestamp, now: jiff::Timestamp, minutes: Option<u64>) -
 
 fn unclaimed_since(repo: &docket_core::Repository, id: &str, startup: bool) -> jiff::Timestamp {
     if startup
-        && let Some(mark) = repo.go_source(id).and_then(|t| t.go.as_ref())
+        && let Some(mark) = repo.go_source(id).and_then(docket_core::Ticket::own_go)
         && let Ok(at) = mark.at.parse()
     {
         return at;
@@ -293,7 +293,7 @@ impl Shell {
                 let entry = receipts
                     .ids
                     .entry(id.clone())
-                    .or_insert_with(|| Entry::new(ticket.status, &batch, startup, catch_up));
+                    .or_insert_with(|| Entry::new(ticket.status(), &batch, startup, catch_up));
                 // Keep startup baselines, but defer a new paste until the first PR read.
                 if model.unreadable_steps.contains(root)
                     || model.unreadable_questions.contains(root)
@@ -310,8 +310,8 @@ impl Shell {
                     Notice::Observe
                 });
                 // A pre-existing stale claim can be approved. A new claim consumes the wake.
-                if ticket.status == docket_core::Status::InProgress
-                    && entry.initial_status != ticket.status
+                if ticket.status() == docket_core::Status::InProgress
+                    && entry.initial_status != ticket.status()
                 {
                     entry.advance(Notice::Withdraw);
                     entry.apply(Response::Retire);

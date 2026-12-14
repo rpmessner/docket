@@ -352,8 +352,8 @@ Screen states and their words:
 
     `ready` means unblocked, not approved. `ready --go` keeps only ready tickets the owner approved,
     sorted by priority then natural ID. A marked epic approves all descendants, including future
-    children. A child cannot opt out. Clearing a direct mark leaves inherited approval in force.
-    `ls --json` and `show` report the direct mark only. The drawer names an inherited source;
+    children, except while parked (decision 36). Clearing a direct mark leaves inherited approval in force.
+    `ls --json` and `show` report `go` for a direct mark or `go_from` for the granting epic. The drawer names an inherited source;
     board cards and Timeline rows show effective approval, not readiness.
 
     The optional JSON field is `"go":{"by":"owner","at":"2026-12-13T01:02:03Z"}`. Both keys
@@ -546,6 +546,27 @@ Screen states and their words:
     its two-line resume reply in Herdr. Normal exits leave decision 35 unchanged.
     Prepend the running executable’s directory to the launcher’s PATH. Clear a failed
     Focus message on the next successful observation or action for that repo.
+
+36. (owner, docket-dnc.37.21) An open ticket has one decision. At load, Backlog (last parking
+    date and reason, if recorded) takes precedence over a direct Go, then Go from the nearest
+    marked epic. Without any of these the ticket is Undecided. The file format doesn't change.
+
+    | Owner action | Result |
+    | --- | --- |
+    | Park | Backlog. Clear the direct mark. Inherited Go does not apply while parked. |
+    | Mark go | Grant direct Go, even when blocked or building. On Backlog, direct `go` refuses with “Bring it back first”. The Backlog button reopens and grants Go under one lock. |
+    | Bring back | Reopen without a direct grant. Inherit from an approved epic or return to Undecided. |
+
+    `check` warns about a stored direct mark on a parked ticket. The owner removes it with
+    `docket go ID --clear --owner` before editing. Never dispatch a parked ticket. Undo cannot
+    park over a later mark or restore a revoked mark. Use owner triage, not `update --status
+    deferred`, to park directly marked work.
+
+    Go and `ready --unmarked` list all Undecided tickets except epics with open children.
+    List Ready first, then Not ready yet, newest first in each group with natural ID ties.
+    Show blocker titles or Building. Each decision row offers Mark go and Backlog. The badge
+    counts these rows, not receipts or approved work. Mark all go previews and marks only
+    ready rows. Approval never overrides dependencies, live builds or pickup rules.
 
 ## Acceptance checks
 

@@ -76,24 +76,25 @@ impl Repository {
         })
     }
 
-    pub(super) fn join_store(&mut self, dir: &Path) -> Result<(), RepositoryError> {
+    pub(super) fn join_store(
+        &mut self,
+        dir: &Path,
+        marks: &mut std::collections::BTreeMap<String, GoMark>,
+    ) -> Result<(), RepositoryError> {
         directory(dir)?;
         let migrated = dir.join("migrated");
         let has_migrations = directory(&migrated)?;
-        for ticket in self.tickets.values_mut() {
-            if let Some(mark) = &ticket.go {
-                let path = migrated.join(&ticket.id);
-                self.legacy.insert(ticket.id.clone(), mark.clone());
-                if has_migrations
-                    && (path.is_symlink() || path.try_exists().map_err(|e| io(&path, e))?)
-                {
-                    let at = read(&path)?;
-                    if !at.ends_with('Z') || at.parse::<jiff::Timestamp>().is_err() {
-                        return Err(invalid(&path, "expected a UTC migration timestamp"));
-                    }
-                    if at == mark.at {
-                        ticket.go = None;
-                    }
+        for (id, mark) in &self.legacy {
+            let path = migrated.join(id);
+            if has_migrations
+                && (path.is_symlink() || path.try_exists().map_err(|e| io(&path, e))?)
+            {
+                let at = read(&path)?;
+                if !at.ends_with('Z') || at.parse::<jiff::Timestamp>().is_err() {
+                    return Err(invalid(&path, "expected a UTC migration timestamp"));
+                }
+                if at == mark.at {
+                    marks.remove(id);
                 }
             }
         }
@@ -108,11 +109,9 @@ impl Repository {
         }
         self.read_holds(&dir.join("hold"))?;
         if !self.holds.records.is_empty() {
-            self.holds.approvals.extend(
-                self.tickets
-                    .values()
-                    .filter_map(|t| t.go.as_ref().map(|m| m.at.clone())),
-            );
+            self.holds
+                .approvals
+                .extend(marks.values().map(|m| m.at.clone()));
         }
         let go = dir.join("go");
         if !directory(&go)? {
@@ -142,8 +141,10 @@ impl Repository {
             }
             match self.tickets.get_mut(id) {
                 None => self.unknown.push(id.to_owned()),
-                Some(t) if t.status == Status::Closed => self.stale.push(id.to_owned()),
-                Some(t) => t.go = Some(mark),
+                Some(t) if t.status() == Status::Closed => self.stale.push(id.to_owned()),
+                Some(_) => {
+                    marks.insert(id.to_owned(), mark);
+                }
             }
         }
         Ok(())
@@ -191,7 +192,7 @@ impl Repository {
             let mut files = Vec::new();
             for (id, mark) in &repo.legacy {
                 let path = dir.join("go").join(id);
-                if repo.get(id).is_some_and(|t| t.go.is_some())
+                if repo.get(id).is_some_and(|t| t.own_go().is_some())
                     && !path.try_exists().map_err(|e| io(&path, e))?
                 {
                     save(&path, &encode(&path, mark)?)?;
@@ -227,7 +228,7 @@ impl Repository {
             }
             ticket.set_go(enabled, role).map_err(|e| io(&root, e))?;
             let path = dir.join("go").join(id);
-            if let Some(mark) = &ticket.go {
+            if let Some(mark) = ticket.own_go() {
                 save(&path, &encode(&path, mark)?)?;
             }
             if let Some(old) = repo.legacy.get(id) {
@@ -235,7 +236,9 @@ impl Repository {
             }
             if !enabled {
                 remove(&path)?;
+                repo.conflicts.remove(id);
             }
+            repo.resolve_inheritance();
             *self = repo;
             Ok(())
         })

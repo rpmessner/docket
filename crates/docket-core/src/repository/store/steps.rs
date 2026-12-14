@@ -229,7 +229,7 @@ impl Steps {
         Repository::with_store(&self.root, |store| {
             let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
             if let Some(id) = ticket
-                && repo.get(id).is_none_or(|t| t.status == Status::Closed)
+                && repo.get(id).is_none_or(|t| t.status() == Status::Closed)
             {
                 return Err(invalid(&self.root, "expected an open ticket"));
             }

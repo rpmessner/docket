@@ -269,6 +269,9 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
             if let Err(e) = warn_missing_steering(&repo, &mut warnings) {
                 errors.push(ticket_error(root, e));
             }
+            for id in &repo.conflicts {
+                warnings.push(format!("Backlog ticket {id} has a Go mark; owner can run docket go {id} --clear --owner"));
+            }
             for id in repo.stale_go() {
                 warnings.push(format!("stale go mark on closed ticket {id}; owner can run docket check --clean-go --owner"));
             }
