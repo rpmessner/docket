@@ -21,11 +21,18 @@ mod tests {
     #[test]
     fn every_command_has_both_help_routes() {
         let root = help(&["help"]);
-        assert_eq!(root, help(&[]));
+        let missing = run(&[]);
+        assert_eq!(missing.status.code(), Some(2));
+        assert!(
+            String::from_utf8(missing.stderr)
+                .unwrap()
+                .contains("docket repo add --owner")
+        );
         assert_eq!(root, help(&["--help"]));
         assert!(root.lines().all(|line| line.len() <= 80));
         for path in [
             "init",
+            "repo add",
             "show",
             "ls",
             "ages",

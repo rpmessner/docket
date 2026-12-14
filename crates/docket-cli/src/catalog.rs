@@ -320,12 +320,31 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Write,
         "repo",
-        "Request a place in the owner's window.",
-        "request | status | withdraw",
+        "Add a checkout or request a place in the window.",
+        "add --owner | request | status | withdraw",
         "Run in the checkout. Only the owner can add it.",
         &[],
-        ["repo request", "repo status", "repo withdraw"],
-        "Request status."
+        [
+            "repo add --owner",
+            "repo request",
+            "repo status",
+            "repo withdraw"
+        ],
+        "Setup report or request status."
+    ),
+    command!(
+        Write,
+        "repo add",
+        "Add this checkout to the local config (owner only).",
+        "--owner",
+        "Create missing config and run docket check. Agents use docket repo request.",
+        &[(
+            "--owner",
+            "",
+            "Required. Only the owner may add a checkout."
+        )],
+        ["repo add --owner", "repo add --owner --json"],
+        "Checkout, config path, whether added and check report."
     ),
     command!(
         Write,

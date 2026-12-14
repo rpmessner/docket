@@ -87,15 +87,17 @@ impl Limits {
             } else {
                 builds.remove("global");
             }
-            Ok(())
+            Ok(true)
         })
+        .map(|(limits, _)| limits)
     }
 }
 
+// A false result leaves even the original TOML formatting and mtime untouched.
 pub(crate) fn edit_config(
     path: &Path,
-    edit: impl FnOnce(&mut DocumentMut) -> io::Result<()>,
-) -> io::Result<Limits> {
+    edit: impl FnOnce(&mut DocumentMut) -> io::Result<bool>,
+) -> io::Result<(Limits, bool)> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("missing config directory"))?;
@@ -111,9 +113,12 @@ pub(crate) fn edit_config(
     }
     let text = source(path)?;
     let mut doc = text.parse::<DocumentMut>().map_err(io::Error::other)?;
-    edit(&mut doc)?;
+    let changed = edit(&mut doc)?;
     let updated = doc.to_string();
     let settings = toml::from_str::<Settings>(&updated).map_err(io::Error::other)?;
+    if !changed {
+        return Ok((settings.builds, false));
+    }
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(updated.as_bytes())?;
     tmp.as_file().sync_all()?;
@@ -121,7 +126,7 @@ pub(crate) fn edit_config(
         return Err(io::Error::other("config changed; retry"));
     }
     tmp.persist(path).map_err(|e| e.error)?;
-    Ok(settings.builds)
+    Ok((settings.builds, true))
 }
 
 fn source(path: &Path) -> io::Result<String> {
