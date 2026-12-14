@@ -55,6 +55,12 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   all unfinished project rows with a summary of finished projects. Graph opens the first
   graph directly. On Graph, **Mark N go** on the map covers ready, undecided
   tickets across all epics, even those hidden by a filter. Hover or Tab to preview the IDs.
+  On Graph, **Needs** names the first outside blocker, even on an Active tile. Click **+N** for
+  all blocking tickets or open the graph to see them above the chain. A local link
+  highlights the blocking tile or opens its graph if the filter hides it. Escape or
+  **Back to …** retraces the link. Switch to Board to see the highlighted tile or the
+  focused epic’s lanes, then back to Graph to retrace the link. For **Needs repo · epic**,
+  switch projects yourself.
   Only active tiles pulse. In a graph, a running ticket has a slow ring and a dot travels
   along each edge to what it unblocks.
 - **List**: search and filter tickets, including closed work.
@@ -100,9 +106,20 @@ docket triage --backlog --json
 docket triage app-1 bring-back --owner
 ```
 
-Repo buttons show nonzero counts for Questions, Your steps, Pull requests and Go in that order.
-Click a count to open that tab, even when Decisions is hidden. New questions and pull
-requests also raise desktop notifications while the window is open.
+Open the project picker at the top right. Type part of a name, use ↑ and ↓ to move,
+then press Enter to choose or Escape to cancel. **Pin** puts a project at the top of the
+list. With up to five projects you also get the original buttons. With more, the first
+two pinned projects (four at 860 pixels or wider) have shortcut buttons. Other pins
+stay at the top of the picker. Pins are saved with window state, not in the repos.
+
+Project counts omit zeros and show Questions, Your steps, Pull requests and Go in that
+order. Click a count on an original button to open that tab, even when Decisions is hidden.
+New questions and pull requests also raise desktop notifications while the window is open.
+
+Choose **All projects** to see Questions and Pull requests across projects, oldest first.
+Open a row to answer, approve or send back in the project named there. The ticket pane
+still shows the last project you chose. Choose a project to change it or to see that
+project’s Your steps, Go and Answered tabs.
 
 ## Merge approval on the Pull requests screen
 
@@ -300,25 +317,34 @@ including paths written with `~` or a symlink. Without a matching entry, Docket 
 no Herdr notices, even to the original asker or a labeled coordinator. The CLI still
 saves answers and prints `not a configured repo: no notice sent`.
 
-Open one top-level Herdr agent session in the repo’s **main checkout**, not a linked
-worktree. Start with `docket capacity --json`. `next` lists the first IDs from
+Start one **global coordinator** in the header. It runs outside all repos with
+`role=global-coordinator`. Use **Focus** there to visit it. If it ends by hang-up,
+choose **Resume** or **Start a new one**. A missing global coordinator doesn't stop
+repo coordinators from working.
+
+For a repo, use **Start coordinator** in its status line. The session runs in the
+**main checkout** with `role=coordinator`. Start with `docket capacity --json`. `next` lists the first IDs from
 `docket ready --go --unclaimed` that fit the free slots. `excluded` counts otherwise ready
 approvals by reason: `held`, `waiting_on_you` or `building`. If Herdr is unavailable,
 `next` is empty and `excluded` is null. Wait before starting work.
-No terminal address or label is needed. Run `docket coordinator --json` to see which
-terminal the window will notify and why.
 
-The status line names the coordinator. Hover over the repo to see why Docket chose it.
-The window looks first for `role=coordinator` in the main checkout, then for a single
-foreground agent with no parent terminal or `ticket` label. If neither rule finds a
-match, it checks the per-repo address, then the global one, against live Herdr sessions.
-If several sessions qualify or none can receive notices, open **Go** and choose
-**Use this one**. This moves the coordinator label in Herdr.
+Click **Coordinator: name** to focus only that repo's coordinator. **Covered by global**
+means notices go to the global terminal and say the repo has no coordinator. Start still
+launches a repo session. An unlabelled agent isn't automatically chosen. To use an existing
+agent, open **Go** and click **Use this one**. Only that choice changes labels.
 
-Click **Coordinator: name** in the status line to bring that terminal to the front in Herdr.
-**(global)** means the repo sends notices to your global coordinator. Click **Start one for
-repo** to give the repo its own coordinator. When there’s no coordinator, click **Start
-coordinator** here or in **Go**. Docket checks Herdr again before starting anything.
+For one release, `coordinator` and `[coordinators]` remain deprecated fallbacks when
+the corresponding label is absent. Label separate sessions, then remove the old address
+settings. Never assign both roles to one address.
+
+`docket coordinator --json` keeps the checkout paths at the top level and adds `global`.
+Only `own` and `repo_config` expose a repo `address`. `covered` carries `global_address`
+for notifications only. The old `agent` source is gone. The global source is `global`,
+`global_config`, `missing`, `ended`, `offline` or `conflict`. For example:
+
+```json
+{"global":{"source":"global","address":"t1"},"/code/site":{"source":"covered","global_address":"t1"},"/code/app":{"source":"own","address":"t7"}}
+```
 
 If the last labeled coordinator ended by hang-up, the status line says **Coordinator ended**
 and how long ago. A global fallback still receives notices. Click **Resume coordinator** to
@@ -351,12 +377,16 @@ that child `PATH` is the running Docket, ahead of any version manager shims.
 
   Docket checks the **new** address in Herdr.
 - **`--focus --fresh REPO`** starts a new session instead of resuming the last one.
-- **`--focus --expect ADDRESS REPO`** focuses only the indicated coordinator. For a global
-  fallback, `ADDRESS` is the global session and `REPO` is still the selected checkout.
+- **`--focus --expect ADDRESS REPO`** focuses only the indicated repo coordinator.
   Never start a terminal in this form. On success, print exactly one line, `repo: focused ADDRESS`
   or `repo: already running at ADDRESS`, with the requested address and exit 0. If the address
   is gone, no longer the coordinator, or Herdr is unavailable, exit nonzero and explain why
   on the first line of stderr.
+
+- Global actions use `--global --focus`, `--global --focus --fresh` or
+  `--global --focus --expect ADDRESS`, with **no repo argument**. Use the same replies
+  with `global:` in place of `repo:`. Start must confirm `role=global-coordinator`.
+  Refuse with one stderr line and exit 1. Combining `--global` and a repo is usage error 2.
 
 Launchers must reject unknown options before doing anything. Docket treats an option error
 (exit 2 or a diagnostic naming `--expect` or `--fresh`) as an outdated launcher. It never retries Focus
@@ -456,12 +486,8 @@ The owner can also edit `~/.config/docket/config.toml` directly, even after decl
 
 ```toml
 repos = ["~/code/app", "~/code/site"]
-coordinator = "t1"                 # optional fallback for listed repos
 notifications = true               # desktop notifications; false turns them off
 owner_name = "Alex"                # optional; used in window copy only
-
-[coordinators]                     # optional per-repo fallbacks
-"~/code/site" = "t7"
 
 [builds]
 global = 3
@@ -482,6 +508,9 @@ docket ui shot graph.png
 # With Board or Graph open (use @none for No project on Board):
 docket ui send graph map active
 docket ui send graph focus app-1
+# Graph only: use a local blocking ticket from ui state's graph_blockers["app-1"]:
+docket ui send graph follow app-1 app-2.1
+docket ui send graph back
 docket ui send graph map  # return without changing the filter
 docket ui events --summary --follow
 ```
@@ -489,6 +518,10 @@ docket ui events --summary --follow
 `docket ui send split 60` gives Tickets 60% of the width, subject to the pane minimums.
 Use a whole percentage from 1 to 99 or `docket ui send split reset` for the default.
 `ui state` reports the requested share as `split_basis_points` (6000 for 60%).
+
+`docket ui send all-projects` combines decision queues. `docket ui send repo NAME`
+returns to a single project. In `ui state`, `all_projects` reports the scope and
+`repo` still identifies the ticket project.
 
 `docket ui send pulls` and `docket ui send questions` target Decisions without changing Tickets.
 `docket ui state` reports both views in `tickets` and `decisions`, plus the active `screen` and

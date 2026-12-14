@@ -16,7 +16,20 @@ fn capture(s: &mut Session, width: u32, view: &str) {
 
 #[test]
 fn decision_places_survive_reload_and_hidden_panes() {
+    if !wake::isolated_case(
+        "pane_pulls",
+        "input_tests::pane_pulls::decision_places_survive_reload_and_hidden_panes",
+    ) {
+        return;
+    }
+    let bin = std::env::temp_dir();
+    fs::File::create_new(bin.join("global")).expect("record global coverage");
+    // A resting agent receives just the safe pointer. Working agents get the approval verb.
+    fs::File::create_new(bin.join("resting")).expect("resting global");
     for width in [520_u16, 658, 1198] {
+        if width == 658 {
+            fs::remove_file(bin.join("resting")).unwrap();
+        }
         let mut s = Session::sized(f32::from(width), 480.);
         let (store, id) = s.ask(None);
         let config = s.dir.path().join("config.toml");
@@ -93,6 +106,27 @@ fn decision_places_survive_reload_and_hidden_panes() {
         assert!(!s.visible("Approve"));
         capture(&mut s, width.into(), "receipt");
     }
+    assert_covered_approvals(
+        &fs::read_to_string(bin.join("messages")).expect("recorded approvals"),
+    );
+}
+
+fn assert_covered_approvals(recorded: &str) {
+    assert_eq!(recorded.lines().count(), 3, "{recorded}");
+    assert_eq!(
+        recorded
+            .matches("] answered. This repo has no coordinator.")
+            .count(),
+        1,
+        "{recorded}"
+    );
+    assert_eq!(
+        recorded
+            .matches("] answered accept. This repo has no coordinator.")
+            .count(),
+        2,
+        "{recorded}"
+    );
 }
 
 #[test]

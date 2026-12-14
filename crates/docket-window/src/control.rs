@@ -113,6 +113,19 @@ impl Shell {
             })
             .collect()
     }
+    fn current_selection(&self, graph_selection: Option<&str>) -> Option<String> {
+        if self.current() == State::Go {
+            None
+        } else if self.current().pulls() {
+            self.desk.pull.clone()
+        } else if self.current() == self.desk.decision {
+            self.desk.question.clone()
+        } else if self.screen.graph() {
+            graph_selection.map(str::to_owned)
+        } else {
+            self.selected.clone()
+        }
+    }
     pub(super) fn state(&self) -> WindowState {
         let graph = self.screen.graph();
         let overview =
@@ -135,6 +148,7 @@ impl Shell {
             history_position: self.history.position,
             screen: self.screen_name(self.current()),
             layout: format!("{:?}", self.desk.layout),
+            all_projects: self.all_projects(),
             split_basis_points: self.divider.share,
             tickets: format!("{:?}", self.finder()),
             ticket_selection: self.ticket_id().map(str::to_owned),
@@ -156,17 +170,7 @@ impl Shell {
                 .as_ref()
                 .and_then(|m| m.repos.get(self.repo))
                 .map(|r| model::name(&r.root)),
-            selection: if self.current() == State::Go {
-                None
-            } else if self.current().pulls() {
-                self.desk.pull.clone()
-            } else if self.current() == self.desk.decision {
-                self.desk.question.clone()
-            } else if graph {
-                selection.map(str::to_owned)
-            } else {
-                self.selected.clone()
-            },
+            selection: self.current_selection(selection),
             question_exits: self.inbox.phases(),
             coordinators: self
                 .model
@@ -204,6 +208,12 @@ impl Shell {
             graph_mode: overview.then(|| if self.graph.on_map() { "map" } else { "focus" }.into()),
             graph_filter: overview.then(|| self.graph.map.filter().to_ascii_lowercase()),
             map_scroll: overview.then(|| self.graph.map.offset()),
+            graph_blockers: if graph {
+                self.graph.graph_blockers()
+            } else {
+                std::collections::BTreeMap::new()
+            },
+            graph_highlight: overview.then(|| self.graph.highlighted_epic()).flatten(),
             zoom: (graph && !self.graph.on_map()).then_some(zoom),
             pan: (graph && !self.graph.on_map()).then_some(pan),
             scroll: self.scroll_state(),
@@ -565,6 +575,7 @@ impl Shell {
     fn check_pane(&self, action: &Action) -> Result<(), String> {
         let decision = match action {
             Action::Repo(_)
+            | Action::AllProjects
             | Action::Tickets
             | Action::Decisions
             | Action::Focus
@@ -590,6 +601,8 @@ impl Shell {
             | Action::Backlog => false,
             Action::EpicMap(_)
             | Action::FocusEpic(_)
+            | Action::FollowBlocker { .. }
+            | Action::GraphBack
             | Action::Select(_)
             | Action::Go(_)
             | Action::Ungo(_)
@@ -626,6 +639,10 @@ impl Shell {
             Action::Decisions => return self.pane(crate::desk::Event::Decisions),
             Action::EpicMap(filter) => return self.epic_map(filter.as_deref(), None),
             Action::FocusEpic(id) => return self.epic_map(None, Some(&id)),
+            Action::FollowBlocker { epic, ticket } => {
+                return self.follow_graph_blocker(&epic, &ticket);
+            }
+            Action::GraphBack => return self.graph_back(),
             Action::List => (Event::ShowList, None),
             Action::Select(url) if self.selectable_pull(&url) => {
                 return self.decision_transition(Event::Pick, Some(url));
@@ -677,6 +694,7 @@ impl Shell {
                 (Event::Toggle, Some(id))
             }
             Action::Select(id) => (Event::Pick, Some(id)),
+            Action::AllProjects => return self.show_all(),
             Action::Repo(name) => {
                 let mut hits = self
                     .model

@@ -4,7 +4,7 @@ pub use dashboard::dashboard;
 mod layout;
 mod summary;
 pub use crate::herdr::live_tickets;
-pub use summary::{EpicGroup, Summary};
+pub use summary::{EpicGroup, OutsideBlocker, Summary};
 
 use crate::{Repository, Status, Ticket, TicketType};
 use serde::Serialize;

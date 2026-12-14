@@ -47,7 +47,10 @@ impl Shell {
             }))
     }
     fn badges(&self, t: Theme, b: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
-        let b = t.counted_inline(b, self.waiting_count(self.repo), t.accent);
+        let b = t.counted_inline(b, self.queue_count(false), t.accent);
+        if self.all_projects() {
+            return t.counted_inline(b, self.queue_count(true), t.colors[0]);
+        }
         let b = t.counted_inline(b, self.step_badge(self.repo), t.colors[2]);
         let b = t.counted_inline(
             b,
@@ -114,7 +117,7 @@ impl Shell {
                 "Questions",
                 Event::ShowQuestions,
                 !answered && matches!(self.desk.decision, State::Questions | State::Evidence),
-                self.waiting_count(self.repo),
+                self.queue_count(false),
                 t.accent,
             ),
             (
@@ -128,7 +131,7 @@ impl Shell {
                 "Pull requests",
                 Event::ShowPulls,
                 self.desk.decision.pulls(),
-                self.pull_count(self.repo).unwrap_or_default(),
+                self.queue_count(true),
                 t.colors[0],
             ),
             (
@@ -140,7 +143,13 @@ impl Shell {
             ),
         ]
         .into_iter()
-        .filter(|(_, event, ..)| !self.watched() || *event == Event::ShowPulls)
+        .filter(|(_, event, ..)| {
+            if self.all_projects() {
+                matches!(event, Event::ShowPulls | Event::ShowQuestions)
+            } else {
+                !self.watched() || *event == Event::ShowPulls
+            }
+        })
         .map(|(label, event, active, count, color)| super::strip::Item {
             label,
             event: Some(event),
@@ -149,7 +158,7 @@ impl Shell {
             color,
         })
         .collect();
-        if !self.watched() {
+        if !self.watched() && !self.all_projects() {
             items.push(super::strip::Item {
                 label: "Answered",
                 event: None,
@@ -160,14 +169,44 @@ impl Shell {
         }
         items
     }
-    fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
+    fn combined_body(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         let body = stack().flex_1().min_h_0();
-        let Some(repo) = self
-            .model
-            .as_ref()
-            .and_then(|m| m.repos.get(self.repo))
-            .filter(|r| r.lists_pulls())
-        else {
+        if self.desk.decision == State::Pulls {
+            return Some(
+                body.child(
+                    div()
+                        .id("combined-pulls")
+                        .track_scroll(&self.scroll.pulls)
+                        .min_h_0()
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .child(self.combined_pulls(t, cx)),
+                ),
+            );
+        }
+        if self.desk.decision == State::Questions {
+            return Some(
+                body.child(
+                    div()
+                        .id("combined-questions")
+                        .track_scroll(&self.scroll.questions)
+                        .min_h_0()
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .child(self.question_cards(t, cx)),
+                ),
+            );
+        }
+        None
+    }
+    fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
+        if self.all_projects()
+            && let Some(body) = self.combined_body(t, cx)
+        {
+            return body;
+        }
+        let body = stack().flex_1().min_h_0();
+        let Some(repo) = self.decision_checkout().filter(|r| r.lists_pulls()) else {
             return body
                 .children(self.outage_heading(t, cx))
                 .children(self.outage(t));
@@ -299,6 +338,20 @@ impl Shell {
                     } else {
                         p.flex_1()
                     }
+                })
+                .when(self.all_projects(), |p| {
+                    p.child(
+                        div()
+                            .px_3()
+                            .pt_1()
+                            .truncate()
+                            .text_color(rgb(t.muted))
+                            .child(format!(
+                                "Tickets · {}",
+                                self.checkout_root()
+                                    .map_or_else(String::new, crate::model::name)
+                            )),
+                    )
                 })
                 .child(self.ticket_tabs(t, cx));
             if let Some(repo) = self.repo() {

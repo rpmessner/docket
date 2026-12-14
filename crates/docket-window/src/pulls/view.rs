@@ -70,6 +70,74 @@ impl Shell {
         header
     }
 
+    pub(crate) fn combined_pulls(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let mut items = Vec::new();
+        let mut list = div().flex().flex_col().gap_2().p_3();
+        for repo in self
+            .model
+            .iter()
+            .flat_map(|m| &m.repos)
+            .filter(|r| r.lists_pulls())
+        {
+            let Some(cache) = self.pulls.listings.get(&repo.root) else {
+                continue;
+            };
+            if let Some(reason) = cache.error {
+                list = list.child(div().text_color(rgb(t.colors[0])).child(format!(
+                    "{} · Stale · {reason}",
+                    crate::model::name(&repo.root)
+                )));
+            }
+            for p in cache.rows.iter().flatten() {
+                items.push((repo, p, cache));
+            }
+        }
+        items.sort_by_key(|(repo, p, _)| (&p.created_at, &repo.root, p.number));
+        list = list.child(format!("{} waiting · Oldest first", self.queue_count(true)));
+        for (i, (repo, p, cache)) in items.into_iter().enumerate() {
+            let root = repo.root.clone();
+            let name = crate::model::name(&root);
+            let url = p.url.clone();
+            let status = match p.decision(cache.approved(&url, self.checkout_questions(&root))) {
+                State::Approved => "Approved",
+                State::Mergeable => "Ready",
+                State::Draft => "Draft",
+                State::Failing => "Checks failed",
+                State::Conflicts => "Conflicts",
+                State::Pending => "Pending",
+                State::SentBack => "Sent back",
+            };
+            list = list.child(
+                div()
+                    .id(("combined-pull", i))
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(t.surface))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(t.border)))
+                    .map(crate::hit!(format!("Pull {name} #{}", p.number)))
+                    .child(
+                        div()
+                            .text_color(rgb(t.accent))
+                            .child(format!("{name} · #{} · {status}", p.number)),
+                    )
+                    .child(p.title.clone())
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.all_projects() && s.desk.decision == crate::State::Pulls {
+                            s.set_row(crate::scope::Row::Pull(root.clone(), url.clone()));
+                            if !s.selectable_pull(&url)
+                                || s.decision_transition(crate::Event::Pick, Some(url.clone()))
+                                    .is_err()
+                            {
+                                s.set_row(crate::scope::Row::List);
+                            }
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        list
+    }
     pub(crate) fn pull_cards(&self, repo: &Checkout, t: Theme, cx: &Context<Self>) -> Div {
         let cache = self.pulls.listings.get(&repo.root);
         let busy = cache.is_some_and(super::Cache::busy);
@@ -179,6 +247,13 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
+            .when(self.all_projects(), |d| {
+                d.child(
+                    div()
+                        .text_color(rgb(t.accent))
+                        .child(crate::model::name(&repo.root)),
+                )
+            })
             .child(self.pull_row(repo, p, t, cx, true).flex_none());
         let blocks = &self.pulls.description.blocks;
         if blocks.is_empty() {
@@ -304,6 +379,17 @@ impl Shell {
         controls
     }
 
+    fn review_question(&mut self, root: &std::path::Path, id: &str, cx: &mut Context<Self>) {
+        if self.decision_root() != Some(root) {
+            return;
+        }
+        if self.all_projects() {
+            self.navigate(crate::Event::ShowQuestions, cx);
+            self.set_row(crate::scope::Row::Question(root.to_owned(), id.to_owned()));
+        } else {
+            self.activate(crate::Event::ShowQuestions, Some(id.to_owned()), cx);
+        }
+    }
     fn pull_row(
         &self,
         repo: &Checkout,
@@ -330,7 +416,7 @@ impl Shell {
             .justify_end()
             .flex_wrap()
             .gap_2();
-        let questions = self.repo_questions(self.repo);
+        let questions = self.checkout_questions(&repo.root);
         let receipt = self.pulls.receipts.get(&p.url);
         let approved = self
             .pulls
@@ -371,11 +457,12 @@ impl Shell {
         {
             let label = "Review in Questions";
             let id = q.header.id.clone();
+            let root = repo.root.clone();
             row = row.child(
                 t.button(("review", p.number), label.into(), false)
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         cx.stop_propagation();
-                        shell.activate(crate::Event::ShowQuestions, Some(id.clone()), cx);
+                        shell.review_question(&root, &id, cx);
                     })),
             );
         } else {
@@ -392,7 +479,10 @@ impl Shell {
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         cx.stop_propagation();
                         shell.pull_click(&format!("Approve #{}", pull.number));
-                        if watched == shell.watched() {
+                        if shell
+                            .decision_checkout()
+                            .is_some_and(|r| watched == r.watched())
+                        {
                             shell.approve(&root, &pull, card.clone(), cx);
                         }
                     })),

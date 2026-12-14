@@ -8,7 +8,12 @@ mod send_back;
 
 // Run against a recording hc without touching the parent test runner's PATH.
 fn isolated(test: &str) -> bool {
+    isolated_case(test, &format!("input_tests::wake::{test}"))
+}
+
+pub(super) fn isolated_case(test: &str, case: &str) -> bool {
     if env::var_os("DOCKET_WAKE_TEST").is_some() {
+        super::isolate_herdr();
         let first = env::split_paths(&env::var_os("PATH").expect("path"))
             .next()
             .expect("bin");
@@ -16,10 +21,38 @@ fn isolated(test: &str) -> bool {
         assert!(first.join("hc").is_file());
         return true;
     }
-    let bin = tempfile::tempdir().expect("bin");
+    // Keep the renamed runner on its own filesystem: copying a running test
+    // binary into /tmp can race parallel child spawns with ETXTBSY.
+    let bin = if test == "coordinator_controls" {
+        tempfile::tempdir_in(env::current_exe().unwrap().parent().unwrap())
+    } else {
+        tempfile::tempdir()
+    }
+    .expect("bin");
+    recording_herdr(bin.path());
+    run_isolated(test, case, &bin)
+}
+
+fn recording_herdr(bin: &Path) {
     stub(
-        bin.path(),
-        r#"if test -f "$TMPDIR/ended"; then
+        bin,
+        r#"if test -f "$TMPDIR/global-ended"; then
+  case "$*" in
+    'ls --all --label role=global-coordinator --json') echo '{"terminals":[{"address":"t90","state":"finished"}]}'; exit 0 ;;
+    'get t90 --json') echo '{"address":"t90","state":"finished","labels":{"role":"global-coordinator"},"exit_code":143,"finished_ms":1000}'; exit 0 ;;
+  esac
+fi
+if test -f "$TMPDIR/global"; then
+  role=global-coordinator
+  state=working
+  test ! -f "$TMPDIR/resting" || state=done
+  test ! -f "$TMPDIR/both" || role=coordinator,global-coordinator
+  case "$1" in
+    ls) if test -f "$TMPDIR/several"; then echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t98","state":"live"}]}'; exit 0; fi ;;
+    get) echo '{"cwd":"'"$TMPDIR"'","labels":{"role":"'"$role"'"},"address":"'"$2"'","status":{"app":"pi","state":"'"$state"'"},"foreground":{"name":"pi"},"state":"live"}'; exit 0 ;;
+  esac
+fi
+if test -f "$TMPDIR/ended"; then
   read -r repo < "$TMPDIR/ended"
   read -r ended_ms < "$TMPDIR/ended-ms"
   case "$*" in
@@ -32,12 +65,12 @@ fn isolated(test: &str) -> bool {
 fi
 case "$1" in
 ls) if test -f "$TMPDIR/parallel"; then echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/two"; then echo '{"terminals":[{"address":"t42","state":"live"},{"address":"t43","state":"live"}]}'; elif test -f "$TMPDIR/root"; then echo '{"terminals":[{"address":"t99","state":"finished"},{"address":"t42","state":"live"}]}'; elif test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/offline"; then exit 1; else echo '{"terminals":[{"address":"t99","state":"live"}]}'; fi ;;
-label) echo "$*" >> "$TMPDIR/labels"; test "$3" != role= || touch "$TMPDIR/unlabelled-$2"; exec "$0" get "$2" --json ;;
+label) echo "$*" >> "$TMPDIR/labels"; if test "$3" = role=; then touch "$TMPDIR/unlabelled-$2"; else touch "$TMPDIR/selected-$2"; fi; exec "$0" get "$2" --json ;;
 get) if test -f "$TMPDIR/root"; then
   test "$2" = t42 || test "$2" = t43 || exit 11
   read -r root < "$TMPDIR/root"
   labels='{"role":"coordinator"}'
-  test ! -f "$TMPDIR/unlabelled-$2" || labels='{}'
+  test ! -f "$TMPDIR/unlabelled-$2" || test -f "$TMPDIR/selected-$2" || labels='{}'
   echo '{"address":"'"$2"'","state":"live","labels":'"$labels"',"foreground":{"cwd":"'"$root"'","name":"pi"},"status":{"app":"pi","state":"done"}}'
   exit 0
 fi
@@ -51,13 +84,16 @@ echo '{"cwd":"'"$TMPDIR"'","labels":{},"address":"t99","name":"lead","status":{"
 send) if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
 esac"#,
     );
-    fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc");
+    fs::rename(bin.join("gh"), bin.join("hc")).expect("hc");
+}
+
+fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
     let mut executable = env::current_exe().expect("runner");
     if test == "coordinator_controls" {
         let dir = bin.path().join("running docket");
         fs::create_dir(&dir).unwrap();
         let docket = dir.join("docket");
-        fs::copy(executable, &docket).unwrap();
+        fs::hard_link(&executable, &docket).unwrap();
         executable = docket;
         stub(bin.path(), "exit 1");
         fs::rename(bin.path().join("gh"), bin.path().join("docket")).unwrap();
@@ -75,7 +111,7 @@ esac"#,
         runner.envs(super::scratch_homes(bin.path()));
     }
     let output = runner
-        .args(["--exact", &format!("input_tests::wake::{test}")])
+        .args(["--exact", case])
         .env("DOCKET_WAKE_TEST", "1")
         .env(
             "STATUS",
@@ -1005,6 +1041,159 @@ fn board_finished_and_unassigned() {
     assert!(s.visible("View all"));
 }
 
+#[test]
+fn board_after_graph_link() {
+    if !isolated("board_after_graph_link") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = map_fixture(width, 5);
+        s.hit("needs-test-2-test-1.1");
+        s.hit("Board");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
+        assert!(s.visible("tile-test-1"));
+        assert!(!s.visible("needs-test-2-test-1.1"));
+        assert!(!s.visible("graph-back"));
+        s.graph();
+        s.hit("graph-back");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
+        s.hit("Cross-blocked");
+        s.hit("needs-test-2-test-1.1");
+        s.hit("Board");
+        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+        assert!(s.visible("test-1.1"));
+        assert!(!s.visible("test-2.1"));
+        s.graph();
+        s.list_key("escape");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
+        s.hit("needs-test-2-test-1.1");
+        s.hit("Board");
+        s.list_key("escape");
+        assert!(s.visible("tile-test-2"));
+        s.graph();
+        assert!(!s.visible("graph-back"));
+        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
+    }
+}
+
+#[test]
+fn epic_links() {
+    if !isolated("epic_links") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = map_fixture(width, 5);
+        s.hit("needs-test-2-test-1.1");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
+        s.list_key("escape");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
+        add_map_blockers(&mut s);
+        s.hit("Cross-blocked");
+        assert!(!s.visible("needs-test-2-port-1"));
+        s.hit("more-test-2");
+        s.hit("needs-test-2-port-1");
+        assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+        assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+        assert!(
+            s.state().graph_blockers["test-2"]
+                .iter()
+                .any(|b| b.repo.as_deref() == Some("beta"))
+        );
+        s.hit("needs-test-2-test-1.1");
+        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+        s.hit("graph-back");
+        assert!(s.visible("needs-test-2-port-1"));
+        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
+        s.hit("Active");
+        s.hit("needs-test-5-test-2.1");
+        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        s.hit("needs-test-2-test-1.1");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
+        s.hit("graph-back");
+        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        s.list_key("escape");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-5"));
+        assert_eq!(s.state().graph_filter.as_deref(), Some("active"));
+        for (filter, tile) in [("Idle", "tile-test-3"), ("Finished", "tile-test-4")] {
+            s.hit(filter);
+            s.hit(tile);
+            for _ in 0..5 {
+                if s.visible("needs-test-2-test-1.1") {
+                    break;
+                }
+                s.hit("←");
+            }
+            s.hit("needs-test-2-test-1.1");
+            assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+            s.list_key("escape");
+            assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+            s.hit("Epic map");
+            assert_eq!(s.state().graph_filter, Some(filter.to_ascii_lowercase()));
+            assert!(s.visible(tile));
+        }
+    }
+}
+
+#[test]
+fn scrolled_epic_links() {
+    use gpui::{MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px};
+    if !isolated("scrolled_epic_links") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = map_fixture(width, 20);
+        let position = point(px(150.), px(400.));
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-1200.))),
+            ..Default::default()
+        }));
+        s.draw();
+        let offset = s.state().map_scroll.expect("scroll");
+        assert!(offset < 0.);
+        s.hit("needs-test-2-test-1.1");
+        s.draw();
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
+        assert!(s.state().map_scroll.expect("revealed") > offset);
+        assert!(s.bounds("tile-test-1").center().y > px(210.));
+        s.list_key("escape");
+        assert_eq!(s.state().map_scroll, Some(offset));
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
+    }
+}
+
+fn add_map_blockers(s: &mut Session) {
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    for (root, id, parent, blocker) in [
+        (&beta, "port-1", "null", "[]"),
+        (&alpha, "test-2.2", "test-2", "[\"port-1\"]"),
+        (&alpha, "test-5.2", "test-5", "[\"test-2.1\"]"),
+    ] {
+        let text = include_str!("../../../docket-core/tests/fixtures/canonical.ticket")
+            .replace("test-1", id)
+            .replace("parent: null", &format!("parent: {parent}"))
+            .replace("blocked_by: []", &format!("blocked_by: {blocker}"));
+        fs::File::create_new(root.join(format!("tickets/{id}.md")))
+            .expect("new")
+            .write_all(text.as_bytes())
+            .expect("write");
+    }
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "repos = ['{}', '{}']",
+        alpha.display(),
+        beta.display()
+    )
+    .expect("config");
+    install(s, Model::read(config.path()));
+}
+
 fn map_fixture(width: f32, count: usize) -> Session {
     let mut s = board_fixture(width, count);
     s.graph();
@@ -1390,10 +1579,10 @@ fi"#,
         reload(&mut s, Some("t99"));
         let resume = s.bounds("Resume coordinator");
         let fresh = s.bounds("Start a new one");
-        let focus = s.bounds("lead (global)");
+        let focus = s.bounds("global-focus");
         assert_eq!(resume.origin.y, fresh.origin.y);
-        assert_eq!(resume.origin.y, focus.origin.y);
-        assert!(focus.right() < s.bounds("build indicator").left());
+        assert!(focus.origin.y < resume.origin.y);
+        assert!(fresh.right() < s.bounds("build indicator").left());
         s.shell.update(&mut s.app, |shell, _| {
             let text = shell.connection_text(&root, true).unwrap();
             assert!(
@@ -1402,7 +1591,7 @@ fi"#,
         });
         watch_shot(&mut s, &format!("ended-global-{width}"));
         assert_eq!(rx.try_recv().unwrap(), "alpha: coordinator ended");
-        s.hit("lead (global)");
+        assert!(!s.visible("lead (global)"));
         s.hit("Resume coordinator");
         s.bounds("Coordinator: t42");
         fs::remove_file(bin.join("root")).unwrap();
@@ -1418,7 +1607,7 @@ fi"#,
         assert_eq!(
             fs::read_to_string(bin.join("calls")).unwrap(),
             format!(
-                "--focus\n--expect\nt99\n{0}\n--focus\n{0}\n--focus\n--fresh\n{0}\n--focus\n--fresh\n{0}\n",
+                "--focus\n{0}\n--focus\n--fresh\n{0}\n--focus\n--fresh\n{0}\n",
                 root.display()
             )
         );
@@ -1428,6 +1617,89 @@ fi"#,
         s.bounds("Resume coordinator");
         assert_eq!(rx.try_recv().unwrap(), "alpha: coordinator ended");
         for file in ["calls", "other", "ended", "ended-ms"] {
+            fs::remove_file(bin.join(file)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn global_unsupported() {
+    if !isolated("global_unsupported") {
+        return;
+    }
+    let bin = env::temp_dir();
+    stub(&bin, "echo usage >&2; echo unknown --global >&2; exit 2");
+    fs::rename(bin.join("gh"), bin.join("coordinator-start")).unwrap();
+    let mut s = Session::sized(658., 689.);
+    stub(s.dir.path(), "echo '[]'");
+    reload(&mut s, None);
+    s.hit("global-start");
+    s.bounds("Update coordinator-start to manage the global coordinator.");
+    s.bounds("Start coordinator");
+}
+
+#[test]
+fn global_controls() {
+    if !isolated("global_controls") {
+        return;
+    }
+    let bin = env::temp_dir();
+    stub(
+        &bin,
+        r#"echo "$*" >> "$TMPDIR/calls"
+case "$*" in
+'--global --focus --expect t99') echo 'global: focused t99' ;;
+'--global --focus'|'--global --focus --fresh')
+ touch "$TMPDIR/global"
+ if test -f "$TMPDIR/global-ended" && test "$#" = 2; then
+   echo 'global: last coordinator t90 ended by hang-up at noon'
+   echo 'global: resumed t90 at t99'
+ else echo 'global: started at t99'; fi ;;
+*) exit 2 ;;
+esac"#,
+    );
+    fs::rename(bin.join("gh"), bin.join("coordinator-start")).unwrap();
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 689.);
+        stub(s.dir.path(), "echo '[]'");
+        reload(&mut s, None);
+        s.bounds("No global coordinator");
+        s.hit("global-start");
+        s.bounds("Global coordinator: t99");
+        s.hit("global-focus");
+        watch_shot(&mut s, &format!("present-{width}"));
+        for (flag, message) in [
+            (
+                "several",
+                "Remove extra role=global-coordinator labels from t98, t99. Keep one.",
+            ),
+            (
+                "both",
+                "t99 has both roles. Remove role=coordinator or role=global-coordinator.",
+            ),
+        ] {
+            fs::File::create(bin.join(flag)).unwrap();
+            reload(&mut s, None);
+            s.bounds(message);
+            assert!(!s.visible("global-focus"));
+            fs::remove_file(bin.join(flag)).unwrap();
+        }
+        fs::File::create(bin.join("global-ended")).unwrap();
+        for action in ["global-resume", "global-fresh"] {
+            fs::remove_file(bin.join("global")).unwrap();
+            reload(&mut s, None);
+            s.bounds("Global coordinator ended");
+            if action == "global-resume" {
+                watch_shot(&mut s, &format!("global-ended-{width}"));
+            }
+            s.hit(action);
+            s.bounds("Global coordinator: t99");
+        }
+        assert_eq!(
+            fs::read_to_string(bin.join("calls")).unwrap(),
+            "--global --focus\n--global --focus --expect t99\n--global --focus\n--global --focus --fresh\n"
+        );
+        for file in ["calls", "global", "global-ended"] {
             fs::remove_file(bin.join(file)).unwrap();
         }
     }
@@ -1477,14 +1749,15 @@ fi"#,
         fs::remove_file(bin.join("root")).expect("gone");
         reload(&mut s, Some("t99"));
         watch_shot(&mut s, &format!("global-{width}"));
-        s.hit("Coordinator: lead (global)");
-        assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
-        s.hit("Start one for alpha");
+        assert!(!s.visible("Coordinator: lead (global)"));
+        s.bounds("Global coordinator: t99");
+        s.bounds("coordinator is deprecated. Use role=global-coordinator.");
+        s.hit("Start coordinator");
         s.hit("Coordinator: t42");
         assert_eq!(
             fs::read_to_string(bin.join("calls")).expect("calls"),
             format!(
-                "--focus\n{0}\n--focus\n--expect\nt42\n{0}\n--focus\n--expect\nt99\n{0}\n--focus\n{0}\n--focus\n--expect\nt42\n{0}\n",
+                "--focus\n{0}\n--focus\n--expect\nt42\n{0}\n--focus\n{0}\n--focus\n--expect\nt42\n{0}\n",
                 root.display()
             )
         );
@@ -1619,6 +1892,31 @@ echo 'alpha: started at t42'"#,
 }
 
 #[test]
+fn unlabelled_requires_click() {
+    if !isolated("unlabelled_requires_click") {
+        return;
+    }
+    let mut s = Session::sized(658., 689.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    coordinator_at(&root);
+    let bin = env::temp_dir();
+    fs::File::create_new(bin.join("unlabelled-t42")).unwrap();
+    reload(&mut s, None);
+    s.bounds("Start coordinator");
+    assert!(!s.visible("Coordinator: t42"));
+    s.hit("Decisions");
+    s.hit("Go");
+    assert!(!bin.join("labels").exists());
+    s.hit("choose t42");
+    assert_eq!(
+        fs::read_to_string(bin.join("labels")).unwrap(),
+        "label t42 role=coordinator --json\n"
+    );
+    s.bounds("Coordinator: t42");
+}
+
+#[test]
 fn choose_live_session() {
     use docket_core::coordinator::link::State;
     if !isolated("choose_live_session") {
@@ -1660,7 +1958,7 @@ fn choose_live_session() {
     );
     let link = observe();
     assert_eq!(link.route.address(), Some("t43"));
-    assert_eq!(link.state(false), State::Connected);
+    assert_eq!(link.state(false), State::Own);
     assert_eq!(link.state(true), State::Trouble);
 }
 
@@ -2543,7 +2841,8 @@ fn pickup_edges() {
     repo().release(id).unwrap();
     refresh(&mut s);
     refresh(&mut s);
-    let line = "send --json --if working t99 [docket] ready: test-1.1\n";
+    let line =
+        "send --json --if working t99 [docket] ready: test-1.1 This repo has no coordinator.\n";
     assert_eq!(messages(), line);
     s.bounds("unclaimed test-1.1");
     s.bounds("warning alpha");
@@ -2617,7 +2916,7 @@ fn go_tab_wakes_once() {
     assert_eq!(s.state().go_by_repo[&root], 0);
     assert_eq!(
         messages(),
-        "send --json --if working t99 [docket] ready: test-1.1\n"
+        "send --json --if working t99 [docket] ready: test-1.1 This repo has no coordinator.\n"
     );
     s.hit("Undo");
     assert_eq!(s.state().go_by_repo[&root], 1);
@@ -2654,7 +2953,7 @@ fn stale_claim_go() {
     );
     assert_eq!(
         messages(),
-        "send --json --if working t99 [docket] ready: test-1.1\n"
+        "send --json --if working t99 [docket] ready: test-1.1 This repo has no coordinator.\n"
     );
 }
 
@@ -2724,7 +3023,9 @@ fn go_tab_retries_single_and_batch_while_another_checkout_is_open() {
         } else {
             "test-1.1"
         };
-        let expected = format!("refused\nsend --json --if working t99 [docket] ready: {ids}\n");
+        let expected = format!(
+            "refused\nsend --json --if working t99 [docket] ready: {ids} This repo has no coordinator.\n"
+        );
         assert_eq!(messages(), expected);
         s.hit("alpha");
         reload_both(&mut s);
@@ -2749,7 +3050,7 @@ fn busy_then_free() {
     s.wait(8000);
     assert_eq!(
         messages(),
-        "refused\nsend --json --if working t99 [docket] ready: test-1.1\n"
+        "refused\nsend --json --if working t99 [docket] ready: test-1.1 This repo has no coordinator.\n"
     );
     assert!(s.state().coordinator_warnings.is_empty());
 }
@@ -2875,7 +3176,7 @@ fn exhausted_then_success() {
     reload(&mut s, Some("t99"));
     assert!(s.state().coordinator_warnings.is_empty());
     assert_eq!(messages().lines().count(), 5);
-    assert!(messages().ends_with("ready: test-1.2\n"));
+    assert!(messages().ends_with("ready: test-1.2 This repo has no coordinator.\n"));
 }
 
 fn marked() -> Session {
@@ -3025,7 +3326,8 @@ fn queue() {
     s.hit("Mark go");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
-    let line = "send --json --if working t99 [docket] ready: test-1.1\n";
+    let line =
+        "send --json --if working t99 [docket] ready: test-1.1 This repo has no coordinator.\n";
     assert_eq!(messages(), line);
     fs::File::create_new(root.join("tickets/test-2.md"))
         .expect("fixture")

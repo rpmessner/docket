@@ -85,7 +85,6 @@ pub(super) struct RepoView {
     list: gpui::UniformListScrollHandle,
     scroll: crate::control::Scroll,
     desk: Desk,
-    inbox: crate::questions::Inbox,
     pub(super) go: crate::go::Panel,
 }
 
@@ -131,7 +130,7 @@ impl Shell {
         self.set_layout(next.to);
         Ok(())
     }
-    fn uncover(&mut self) -> Result<(), String> {
+    pub(super) fn uncover(&mut self) -> Result<(), String> {
         if self.desk.layout.reading() {
             if self.screen.document() {
                 self.apply_transition(navigation::Event::Back, None)?;
@@ -220,20 +219,22 @@ impl Shell {
         Some(&self.model.as_ref()?.repos.get(self.repo)?.root)
     }
     pub(super) fn question_view(&self, root: &std::path::Path) -> Option<&crate::questions::Inbox> {
-        if self.checkout_root() == Some(root) {
+        if self.inbox_root() == Some(root) {
             return Some(&self.inbox);
         }
-        Some(&self.views.get(root)?.inbox)
+        self.inboxes.get(root)
     }
     pub(super) fn question_view_mut(
         &mut self,
         root: &std::path::Path,
-    ) -> Option<(&mut crate::questions::Inbox, &mut Desk)> {
-        if self.checkout_root() == Some(root) {
-            return Some((&mut self.inbox, &mut self.desk));
+    ) -> Option<(&mut crate::questions::Inbox, Option<&mut Desk>)> {
+        if self.inbox_root() == Some(root) {
+            return Some((&mut self.inbox, Some(&mut self.desk)));
         }
-        let view = self.views.get_mut(root)?;
-        Some((&mut view.inbox, &mut view.desk))
+        Some((
+            self.inboxes.get_mut(root)?,
+            self.views.get_mut(root).map(|view| &mut view.desk),
+        ))
     }
     pub(super) fn change_repo(&mut self, index: usize) {
         self.begin_visit();
@@ -242,6 +243,7 @@ impl Shell {
     }
     pub(super) fn save_view(&mut self) {
         use std::mem::take;
+        self.leave_all();
         let Some(root) = self.checkout_root().map(std::path::Path::to_owned) else {
             return;
         };
@@ -267,6 +269,7 @@ impl Shell {
         let mut scroll = take(&mut self.scroll);
         self.scroll.repos = take(&mut scroll.repos);
         self.scroll.notices = take(&mut scroll.notices);
+        self.inboxes.insert(root.clone(), take(&mut self.inbox));
         self.views.insert(
             root,
             RepoView {
@@ -277,7 +280,6 @@ impl Shell {
                 list: take(&mut self.list_scroll),
                 scroll,
                 desk,
-                inbox: take(&mut self.inbox),
                 go: take(&mut self.go),
             },
         );
@@ -286,6 +288,10 @@ impl Shell {
         let event = navigation::Event::Switch;
         self.viewer = None;
         let root = self.checkout_root().map(std::path::Path::to_owned);
+        self.inbox = root
+            .as_ref()
+            .and_then(|r| self.inboxes.remove(r))
+            .unwrap_or_default();
         if let Some(mut view) = root.and_then(|root| self.views.remove(&root)) {
             view.desk.layout = self.desk.layout;
             view.scroll.repos = std::mem::take(&mut self.scroll.repos);
@@ -297,7 +303,6 @@ impl Shell {
             self.list_scroll = view.list;
             self.scroll = view.scroll;
             self.desk = view.desk;
-            self.inbox = view.inbox;
             self.go = view.go;
             self.refresh_evidence();
         } else {
@@ -319,16 +324,36 @@ impl Shell {
         }
         Ok(())
     }
+    fn route_scope(&mut self, event: navigation::Event, targeted: bool) {
+        use navigation::Event as Nav;
+        if self.all_projects()
+            && matches!(
+                event,
+                Nav::ShowQuestions | Nav::ShowPulls | Nav::ShowSteps | Nav::ShowGo
+            )
+        {
+            if targeted || matches!(event, Nav::ShowSteps | Nav::ShowGo) {
+                self.leave_all();
+            } else {
+                self.set_row(crate::scope::Row::List);
+                self.desk.pull = None;
+                self.desk.preview.clear();
+                self.desk.question = None;
+                self.desk.engaged = None;
+            }
+        }
+    }
     pub(super) fn decision_transition(
         &mut self,
         event: navigation::Event,
         target: Option<String>,
     ) -> Result<(), String> {
         use navigation::{Effect, Event as Nav};
+        self.route_scope(event, target.is_some());
         let from = self.current();
         let previous = self.desk.decision;
         let next = navigation::step(previous, event).map_err(|e| format!("{e:?}"))?;
-        if self.watched() && !next.to.pulls() {
+        if !self.all_projects() && self.watched() && !next.to.pulls() {
             return Err("Watched for pull requests only.".into());
         }
         if !next.effects.contains(&Effect::Respond) {
@@ -374,6 +399,7 @@ impl Shell {
                 self.desk.pull.clone_from(&target);
                 self.scroll.pull_card = gpui::ScrollHandle::default();
             } else if previous.pulls() {
+                self.set_row(crate::scope::Row::List);
                 self.desk.pull = None;
             } else if self.desk.pull.is_some() {
                 self.desk.decision = navigation::step(next.to, Nav::Pick)

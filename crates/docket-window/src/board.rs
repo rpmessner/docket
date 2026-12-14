@@ -81,7 +81,7 @@ impl Shell {
                 .flex_col()
                 .size_full()
                 .child(map.map_bar(t, cx))
-                .child(map.tiles(projects, self.ticket_width(), t, cx))
+                .child(map.tiles(projects, self.ticket_width(), t, cx, |_| None))
         } else {
             t.board(&self.dashboard(repo), self, cx)
         };

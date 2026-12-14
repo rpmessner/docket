@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
@@ -69,8 +70,8 @@ esac
     fn invoke(root: &std::path::Path, who: &str, args: &[&str], ok: bool) -> Vec<u8> {
         let out = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
+            .envs(super::support::sandbox(root))
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
-            .env("XDG_CONFIG_HOME", root)
             .env("HC_TERMINAL_ID", who)
             .args(args)
             .arg("--json")

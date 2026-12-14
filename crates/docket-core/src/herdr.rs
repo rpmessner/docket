@@ -35,7 +35,6 @@ pub(crate) struct Terminal {
     state: State,
     pub(crate) labels: Option<Labels>,
     pub(crate) cwd: Option<PathBuf>,
-    pub(crate) parent: Option<String>,
     pub(crate) status: Option<Status>,
     pub(crate) foreground: Option<Program>,
 }
@@ -170,16 +169,15 @@ fn coordinator_history() -> io::Result<BTreeMap<String, Terminal>> {
     let deadline = Instant::now()
         .checked_add(Duration::from_millis(250))
         .ok_or(io::ErrorKind::TimedOut)?;
-    let listing: Listing = query(
-        &["ls", "--all", "--label", "role=coordinator", "--json"],
-        deadline,
-    )?;
     let mut finished = BTreeMap::new();
-    for entry in listing.terminals {
-        if matches!(entry.state, State::Finished) {
-            let t: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
-            if !t.live() && t.address.as_ref() == Some(&entry.address) {
-                finished.insert(entry.address, t);
+    for label in ["role=coordinator", "role=global-coordinator"] {
+        let listing: Listing = query(&["ls", "--all", "--label", label, "--json"], deadline)?;
+        for entry in listing.terminals {
+            if matches!(entry.state, State::Finished) {
+                let t: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
+                if !t.live() && t.address.as_ref() == Some(&entry.address) {
+                    finished.insert(entry.address, t);
+                }
             }
         }
     }
@@ -227,12 +225,39 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
         .ok_or_else(|| io::ErrorKind::TimedOut.into())
 }
 
+// Integration tests link a non-cfg(test) copy of core. Pin the client once for
+// the entire process, including GPUI's background workers. Never fall back to PATH.
+static FIXTURE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
+/// Restrict this process to one recording client, or disable Herdr entirely.
+/// # Errors
+/// A process cannot change its client after isolation.
+#[doc(hidden)]
+pub fn isolate_client(client: Option<&std::path::Path>) -> io::Result<()> {
+    if FIXTURE
+        .get_or_init(|| client.map(std::path::Path::to_owned))
+        .as_deref()
+        != client
+    {
+        return Err(io::Error::other("Herdr fixture changed"));
+    }
+    Ok(())
+}
+
+fn client() -> io::Result<Command> {
+    match FIXTURE.get() {
+        Some(Some(path)) if path.is_absolute() => Ok(Command::new(path)),
+        None if !cfg!(test) => Ok(Command::new("hc")),
+        _ => Err(io::ErrorKind::PermissionDenied.into()),
+    }
+}
+
 /// Run one `hc` command with a caller-supplied deadline.
 /// # Errors
 /// Returns an error on failed execution, timeout, oversized or invalid JSON.
 pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Result<T> {
     remaining(deadline)?;
-    let mut child = Command::new("hc")
+    let mut child = client()?
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())

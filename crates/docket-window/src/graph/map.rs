@@ -1,5 +1,6 @@
 use super::{Diagram, Shell, Theme, Viewport};
-use crate::overview::{Item, Overview};
+mod links;
+use crate::overview::{Effect, Event, Item, Overview, State};
 use docket_core::graph::EpicGroup;
 use gpui::{Div, div, prelude::*, rgb};
 
@@ -20,8 +21,12 @@ impl Viewport {
         content
             .when_some(self.batch.root.as_ref(), InteractiveElement::track_focus)
             .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
-                if e.keystroke.key == "escape" && !s.graph.on_map() && !s.divider.dragging() {
-                    drop(s.epic_map(None, None));
+                if e.keystroke.key == "escape" && !s.divider.dragging() {
+                    if s.screen.graph() {
+                        drop(s.graph_back());
+                    } else if !s.graph.on_map() {
+                        drop(s.epic_map(None, None));
+                    }
                     cx.notify();
                 } else if e.keystroke.key == "tab" {
                     if e.keystroke.modifiers.shift {
@@ -65,7 +70,21 @@ impl Shell {
         if board {
             g.map.load(g.projects().len(), false);
         }
-        let fit = g.map.navigate(filter, index)?;
+        let (event, group) = g.map.request(filter, index.is_some())?;
+        let index = index.unwrap_or(g.current);
+        self.move_graph(event, index, group, None)
+    }
+
+    fn move_graph(
+        &mut self,
+        event: Event,
+        index: usize,
+        group: Option<EpicGroup>,
+        source: Option<&str>,
+    ) -> Result<(), String> {
+        let board = self.finder() == crate::State::Dashboard;
+        let width = self.ticket_width();
+        let (mode, next) = self.graph.map.navigate(event, group)?;
         if self.screen.document() {
             self.transition(super::Nav::Close, None)?;
         }
@@ -80,17 +99,33 @@ impl Shell {
         g.dismiss_batch();
         g.playback = super::motion::Playback::default();
         if board {
-            g.parked_epic = fit
-                .and_then(|i| g.projects().get(i))
-                .map(|p| p.id().to_owned());
+            g.parked_epic = None;
             self.scroll.board = gpui::ScrollHandle::default();
         }
-        if let Some(index) = fit {
-            if !board {
-                g.current = index;
-                self.selected = g.diagram().map(|d| d.id.clone());
+        for effect in next.effects {
+            match effect {
+                Effect::ClearLinks | Effect::Rewind => (), // Applied by Overview.
+                Effect::Save => g.save_origin(mode, source.ok_or("Missing source epic.")?),
+                Effect::Reveal => {
+                    if let Some(d) = g.diagrams().get(index) {
+                        g.map.scroll_to(g.diagrams(), width, |item| item.id == d.id);
+                        g.map.highlight = Some(d.id.clone());
+                    }
+                }
+                Effect::Restore => {
+                    g.restore_origin(index);
+                    self.selected = g.diagram().map(|d| d.id.clone());
+                }
+                Effect::Fit => {
+                    if board {
+                        g.parked_epic = g.projects().get(index).map(|p| p.id().to_owned());
+                    } else {
+                        g.current = index;
+                        self.selected = g.diagram().map(|d| d.id.clone());
+                    }
+                    g.reset();
+                }
             }
-            g.reset();
         }
         Ok(())
     }
@@ -104,7 +139,7 @@ impl Item for Diagram {
         self.summary.group
     }
     fn content(&self, t: Theme) -> Div {
-        let summary = self.summary;
+        let summary = &self.summary;
         let mut heading = div().flex().items_center().gap_2();
         if summary.group == EpicGroup::Active {
             let opacity = std::time::Duration::from_millis(self.light)

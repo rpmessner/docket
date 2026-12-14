@@ -37,6 +37,7 @@ mod overview;
 mod prose;
 mod pulls;
 mod questions;
+mod scope;
 mod selection;
 mod server;
 mod shot;
@@ -72,7 +73,11 @@ struct Shell {
     wheel: Option<wheel::Burst>,
     source: &'static str,
     started: Instant,
+    // Ticket project in either decision scope.
     repo: usize,
+    scope: scope::Scope,
+    picker: view::Picker,
+    inboxes: std::collections::BTreeMap<PathBuf, questions::Inbox>,
     review: Option<docket_core::onboarding::Request>,
     review_error: Option<String>,
     history: history::History,
@@ -214,8 +219,13 @@ impl Shell {
         }
     }
     fn empty(journal: Option<journal::Journal>) -> Self {
+        #[cfg(test)]
+        input_tests::isolate_herdr();
         Self {
             model: None,
+            scope: scope::Scope::Project,
+            inboxes: std::collections::BTreeMap::default(),
+            picker: view::Picker::load(journal.as_ref()),
             divider: divider::Divider::load(journal.as_ref()),
             selection: selection::Selection::default(),
             desk_focus: None,
@@ -423,10 +433,11 @@ impl Shell {
                     Ok(None) => continue,
                     Err(_) => break,
                 };
-                let (routes, watched_contacts, builds) = cx
+                let (global, routes, watched_contacts, builds) = cx
                     .background_spawn(async move {
                         let snapshot = docket_core::herdr::window_snapshot();
                         (
+                            config.global(&snapshot),
                             config.links(&snapshot),
                             config.watched_contacts(&snapshot),
                             snapshot,
@@ -442,9 +453,11 @@ impl Shell {
                         let changed = shell.set_builds(builds);
                         if let Some(model) = &mut shell.model
                             && (changed
+                                || model.global != global
                                 || model.routes != routes
                                 || model.watched_contacts != watched_contacts)
                         {
+                            model.global = global;
                             model.routes = routes;
                             model.watched_contacts = watched_contacts;
                             shell.wake_ready(cx);

@@ -111,20 +111,17 @@ inspect status:
 In $XDG_CONFIG_HOME/docket/config.toml (default ~/.config/docket/config.toml):
 
     repos = ["~/dev/docket", "~/dev/form-engine"]
-    coordinator = "t1"
     notifications = true
     # owner_name = "Alex"  # Optional window label only. The role stays owner.
 
-    [coordinators]
-    "~/dev/form-engine" = "t66"
-
-Start an independent agent in the main checkout. Run docket capacity --json.
-Check docket coordinator --json: role=coordinator wins, then one top-level
-agent without a ticket label, then optional repo and global addresses.
-If several agents qualify, label one with hc label t7 role=coordinator.
+Check docket coordinator --json. The global key identifies the one
+role=global-coordinator outside the repos. A repo's address identifies
+only its own coordinator (role=coordinator in the main checkout). Covered
+repos have global_address instead, for notices only. Unlabelled agents
+need an explicit owner choice in Go. Address settings are deprecated.
 Answers go to the original live asker first, otherwise the coordinator gets
 a pointer. delivered=false means saved but not delivered. Set notifications = false
-above [coordinators] to silence desktop alerts, not terminal notices.
+at the top level to silence desktop alerts, not terminal notices.
 
 ## Watch and drive the window
 

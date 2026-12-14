@@ -13,7 +13,7 @@ use std::{
 };
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
-const APPEARANCE_TIMEOUT: Duration = Duration::from_secs(15);
+pub(super) const APPEARANCE_TIMEOUT: Duration = Duration::from_secs(15);
 const UPDATE: &str = "This launcher cannot focus: update coordinator-start";
 
 fn run(mut launcher: Command, timeout: Duration) -> Result<std::process::Output, String> {
@@ -83,9 +83,9 @@ fn start_reply(reply: &str) -> Option<&str> {
     (!address.is_empty() && !address.contains(char::is_whitespace)).then_some(address)
 }
 
-fn invoke(
+pub(super) fn invoke(
     command: &Path,
-    root: &Path,
+    root: Option<&Path>,
     expected: Option<&str>,
     fresh: bool,
 ) -> Result<String, String> {
@@ -101,16 +101,24 @@ fn invoke(
         "PATH",
         std::env::join_paths(paths).map_err(|e| e.to_string())?,
     );
+    if root.is_none() {
+        launcher.arg("--global");
+    }
     launcher.arg("--focus");
     if let Some(address) = expected {
         launcher.args(["--expect", address]);
     } else if fresh {
         launcher.arg("--fresh");
     }
-    launcher.arg(root);
+    if let Some(repo) = root {
+        launcher.arg(repo);
+    }
     let output = run(launcher, COMMAND_TIMEOUT)?;
     let stderr = std::str::from_utf8(&output.stderr).unwrap_or("Launcher returned invalid UTF-8");
     if !output.status.success() {
+        if root.is_none() && output.status.code() == Some(2) {
+            return Err("Update coordinator-start to manage the global coordinator.".into());
+        }
         // argparse prints usage *before* the unknown-option diagnostic.
         if fresh && (output.status.code() == Some(2) || stderr.contains("--fresh")) {
             return Err("this launcher cannot start fresh: update coordinator-start".into());
@@ -127,6 +135,9 @@ fn invoke(
         return Err("Herdr app unavailable. Check the terminal in Herdr.".into());
     }
     let reply = std::str::from_utf8(&output.stdout).map_err(|e| e.to_string())?;
+    if root.is_none() && !reply.starts_with("global: ") {
+        return Err("Launcher did not confirm the global coordinator.".into());
+    }
     if let Some(target) = expected {
         return focus_reply(reply, target);
     }
@@ -143,7 +154,10 @@ fn launch(
     command: &Path,
     event: Event,
 ) -> (Option<Link>, Result<(), String>) {
-    let expected = original.route.address().filter(|_| event == Event::Focus);
+    let expected = original
+        .route
+        .own_address()
+        .filter(|_| event == Event::Focus);
     let read = || config.link(root, &docket_core::herdr::window_snapshot());
     let Some(before) = read() else {
         return (None, Err(Route::NotConfigured.to_string()));
@@ -157,7 +171,7 @@ fn launch(
             Err(format!(
                 "Terminal {address} is gone or no longer coordinator."
             ))
-        } else if before.main == original.main && before.route.address().is_some() {
+        } else if before.main == original.main && before.route.own_address().is_some() {
             Ok(())
         } else {
             Err("Sessions changed. No start command ran.".into())
@@ -177,7 +191,7 @@ fn launch(
         );
     }
     let fresh = confirmed.effects.contains(&Effect::LaunchFresh);
-    let address = match invoke(command, root, expected, fresh) {
+    let address = match invoke(command, Some(root), expected, fresh) {
         Ok(a) => a,
         Err(e) => return (read(), Err(e)),
     };
@@ -186,7 +200,7 @@ fn launch(
         let Some(link) = read() else {
             return (None, Err(Route::NotConfigured.to_string()));
         };
-        if link.route.address() == Some(&address)
+        if link.route.own_address() == Some(&address)
             && (expected.is_some() || matches!(link.route, Route::Label { .. }))
         {
             return (Some(link), Ok(()));
@@ -194,7 +208,7 @@ fn launch(
         if link.state(false) == State::Offline {
             return (Some(link), Err("Herdr is offline.".into()));
         }
-        if expected.is_some() && link.state(false) == State::None {
+        if expected.is_some() && link.route.own_address().is_none() {
             return (Some(link), Err(format!("Terminal {address} is gone.")));
         }
         if started.elapsed() >= APPEARANCE_TIMEOUT {

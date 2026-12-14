@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use std::io::{self, Write};
@@ -44,6 +45,7 @@ mod tests {
     }
     fn docket(root: &Path, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_docket"))
+            .envs(super::support::sandbox(root))
             .current_dir(root)
             .env("FOREMAN_CONFIG_DIR", root)
             .args(args)
@@ -358,13 +360,16 @@ mod tests {
         let bin = Path::new(env!("CARGO_BIN_EXE_docket"))
             .parent()
             .expect("bin");
-        let path = std::env::join_paths(std::iter::once(bin.to_owned()).chain(
-            std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
-        ))
-        .expect("PATH");
+        assert!(
+            !bin.join("hc")
+                .try_exists()
+                .expect("no real client beside docket")
+        );
+        let path = std::env::join_paths([bin, Path::new("/usr/bin")]).expect("PATH");
         let commit = || {
             Command::new("git")
                 .current_dir(root)
+                .envs(super::support::sandbox(root))
                 .env("PATH", &path)
                 .env("FOREMAN_CONFIG_DIR", root)
                 .args([
@@ -384,11 +389,20 @@ mod tests {
         let file = root.join("tickets/test-1.md");
         put(&file, ticket.replace("status: open", "status: broken")).expect("invalid status");
         git(root, &["add", "tickets"]);
+        // Exercise the hook and direct check against the same deprecated setting.
+        fs::create_dir(root.join("docket")).expect("scratch config directory");
+        put(root.join("docket/config.toml"), "coordinator = 't77'\n").expect("scratch config");
         let rejected = commit();
         assert!(!rejected.status.success(), "{rejected:?}");
         let check = docket(root, &["check"]);
         assert_eq!(check.status.code(), Some(2));
         assert_eq!(rejected.stderr, check.stdout);
+        assert!(
+            result(&check, 2)
+                .warnings
+                .iter()
+                .any(|w| w.contains("role=global-coordinator"))
+        );
         put(file, ticket).expect("repair");
         git(root, &["add", "tickets"]);
         let accepted = commit();
@@ -549,6 +563,7 @@ mod tests {
         let resolve = |args: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(root)
+                .envs(super::support::sandbox(root))
                 .env("FOREMAN_CONFIG_DIR", root)
                 .env(
                     "GIT_CEILING_DIRECTORIES",

@@ -186,22 +186,37 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
         Job::Read if args.cmd.path == "check" => {
             return check::run(&args);
         }
-        Job::Read if args.cmd.path == "coordinator" => {
-            let config = docket_core::coordinator::Config::read()?;
-            let routes = config.routes(&docket_core::herdr::snapshot());
-            if json {
-                output::json(&routes).map_err(CliError::Stdout)?;
-            } else {
-                for (root, route) in routes {
-                    writeln!(io::stdout().lock(), "{}: {route}", root.display())
-                        .map_err(CliError::Stdout)?;
-                }
-            }
-        }
+        Job::Read if args.cmd.path == "coordinator" => coordinator(json)?,
         Job::Read => read(&args)?,
     }
     Ok(ExitCode::SUCCESS)
 }
+
+fn coordinator(json: bool) -> Result<(), CliError> {
+    let config = docket_core::coordinator::Config::read()?;
+    let snapshot = docket_core::herdr::window_snapshot();
+    let routes = config.routes(&snapshot);
+    if json {
+        #[derive(serde::Serialize)]
+        struct Report {
+            global: docket_core::coordinator::global::Global,
+            #[serde(flatten)]
+            repos: std::collections::BTreeMap<std::path::PathBuf, docket_core::coordinator::Route>,
+        }
+        output::json(&Report {
+            global: config.global(&snapshot),
+            repos: routes,
+        })
+        .map_err(CliError::Stdout)?;
+    } else {
+        for (root, route) in routes {
+            writeln!(io::stdout().lock(), "{}: {route}", root.display())
+                .map_err(CliError::Stdout)?;
+        }
+    }
+    Ok(())
+}
+
 fn read(args: &Args<'_>) -> Result<(), CliError> {
     let root = Repository::discover(&env::current_dir()?)?;
     if args.cmd.path == "repo status" {

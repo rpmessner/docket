@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use std::{fs, io::Write as _, process::Command};
@@ -18,7 +19,7 @@ mod tests {
             let result = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(&root)
                 .env("XDG_DATA_HOME", dir.path().join("data"))
-                .env("XDG_CONFIG_HOME", dir.path().join("config"))
+                .envs(super::support::sandbox(&dir.path().join("config")))
                 .env("XDG_RUNTIME_DIR", dir.path().join("run"))
                 .env("HC_TERMINAL_ID", "t99")
                 .args(args)
@@ -84,8 +85,7 @@ mod tests {
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(root)
                 .env("XDG_DATA_HOME", root)
-                .env("XDG_CONFIG_HOME", root)
-                .env("PATH", "/usr/bin")
+                .envs(super::support::sandbox(root))
                 .env("HC_TERMINAL_ID", "t99")
                 .args(args)
                 .output()

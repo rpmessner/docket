@@ -18,7 +18,11 @@ impl Notice {
             Self::Fix { watched, .. } => *watched,
         }
     }
-    pub(super) fn send(&self, address: String, url: &str) -> Result<(), String> {
+    pub(super) fn send(
+        &self,
+        address: &docket_core::coordinator::Route,
+        url: &str,
+    ) -> Result<(), String> {
         match self {
             Self::Approval(Some(id)) => delivery::coordinator(address, id),
             Self::Approval(None) => delivery::watched_pull(address, url),
@@ -120,8 +124,7 @@ impl Shell {
         let key = p.key();
         if !self.decisions_visible()
             || !self.desk.decision.pulls()
-            || self.checkout_root() != Some(root)
-            || (!self.watched() && self.repo().is_none())
+            || !self.pull_target(root, &p.url)
             || self.pulls.sending.contains_key(&key)
         {
             return;
@@ -150,7 +153,9 @@ impl Shell {
         let record = current.request_fix();
         let root = root.to_owned();
         let number = current.number;
-        let watched = self.watched();
+        let watched = self
+            .decision_checkout()
+            .is_some_and(crate::model::Checkout::watched);
         self.pulls.sending.insert(key.clone(), Receipt::Saving);
         self.pulls.fix_errors.remove(&key);
         cx.notify();

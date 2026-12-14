@@ -205,7 +205,7 @@ impl Viewport {
         {
             self.parked_epic = None;
             self.manual = None;
-            drop(self.map.navigate(None, None));
+            drop(self.map.navigate(crate::overview::Event::Return, None));
         }
         if projects.iter().filter(|p| p.id.is_some()).count() >= 3 {
             self.map.load(projects.len(), self.parked_epic.is_some());
@@ -239,7 +239,7 @@ impl Viewport {
                 self.manual = None;
             }
             if requested.as_deref() == Some(crate::board::UNASSIGNED) {
-                drop(self.map.navigate(None, None));
+                drop(self.map.navigate(crate::overview::Event::Return, None));
             }
             self.map.load(graph.epics.len(), prior.is_some());
             self.current = prior.unwrap_or_default();
@@ -523,13 +523,29 @@ impl Viewport {
             .size_full()
             .child(bar)
             .map(|el| self.map_keys(el, cx))
+            .children(self.back_link(t, cx))
             .child(self.batch_bar(t, diagram, cx))
             .map(|el| {
                 if self.on_map() {
-                    el.child(self.map.tiles(self.diagrams(), shell.ticket_width(), t, cx))
+                    el.child(
+                        self.map
+                            .tiles(self.diagrams(), shell.ticket_width(), t, cx, |d| {
+                                self.needs(d, t, cx)
+                            }),
+                    )
                 } else {
-                    el.child(self.surface(t, diagram, shell, cx))
-                        .child(legend(t))
+                    el.when_some(self.needs(diagram, t, cx), |el, needs| {
+                        el.child(
+                            div()
+                                .id(("focus-needs", self.current))
+                                .px_4()
+                                .max_h(px(112.))
+                                .overflow_y_scroll()
+                                .child(needs),
+                        )
+                    })
+                    .child(self.surface(t, diagram, shell, cx))
+                    .child(legend(t))
                 }
             })
     }

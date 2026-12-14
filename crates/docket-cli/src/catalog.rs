@@ -159,7 +159,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "coordinator",
         "Find the live coordinator for each configured repo.",
         "",
-        "Checks labelled coordinators, then independent agents in the main checkout, then repo and global addresses. Ambiguous matches stop delivery.",
+        "Checks role=coordinator in the checkout and role=global-coordinator for coverage. Addresses in config are deprecated fallbacks. Covered repos have global_address, not address.",
         &[],
         ["coordinator", "coordinator --json"],
         "Checkout paths mapped to source and address or failure details."
@@ -881,7 +881,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ui send",
         "Navigate the running window.",
         "<event> [args...]",
-        "board | list | graph [board epic ID] | questions | timeline | backlog | pulls | repo NAME | select ID | close\nPanes: tickets | decisions | focus (toggle full-width tickets in wide windows).\nSplit: split PERCENT (1-99 for tickets, subject to pane minimums) | split reset.\nOpen ticket: go ID | ungo ID act as the owner. Agents: scratch repos only.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, owner only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nBoard or Graph: graph map [all|active|cross-blocked|idle|finished] | graph focus ID (use @none for No project on Board).\nGraph only: next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
+        "board | list | graph [board epic ID] | questions | timeline | backlog | pulls | repo NAME | all-projects | select ID | close\nPanes: tickets | decisions | focus (toggle full-width tickets in wide windows).\nSplit: split PERCENT (1-99 for tickets, subject to pane minimums) | split reset.\nOpen ticket: go ID | ungo ID act as the owner. Agents: scratch repos only.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, owner only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nBoard or Graph: graph map [all|active|cross-blocked|idle|finished] | graph focus ID (use @none for No project on Board).\nGraph only: graph follow EPIC BLOCKER | graph back | next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
         &[],
         [
             "ui send select app-1.2",

@@ -6,13 +6,17 @@ use std::collections::BTreeMap;
 
 docket_fsm::machine! {
     states { Map, Focus }
-    events { Open, Return, Filter }
-    effects { Fit, Rewind }
+    events { Open, Return, Filter, FollowVisible, FollowHidden, BackMap, BackFocus }
+    effects { Fit, Rewind, Save, Reveal, Restore, ClearLinks }
     refusals { AlreadyHere }
     transitions {
-        Map | Focus + Open => Focus / [Fit];
-        Focus + Return => Map / [];
-        Map | Focus + Filter => Map / [Rewind];
+        Map | Focus + Open => Focus / [ClearLinks, Fit];
+        Focus + Return => Map / [ClearLinks];
+        Map | Focus + FollowVisible => Map / [Save, Reveal];
+        Map | Focus + FollowHidden => Focus / [Save, Fit];
+        Map | Focus + BackMap => Map / [Restore];
+        Map | Focus + BackFocus => Focus / [Restore];
+        Map | Focus + Filter => Map / [ClearLinks, Rewind];
     }
     refuse { Map + Return => AlreadyHere; }
 }
@@ -25,11 +29,22 @@ const FILTERS: [(&str, Option<EpicGroup>); 5] = [
     ("Finished", Some(EpicGroup::Finished)),
 ];
 
+pub(crate) struct Origin {
+    pub mode: State,
+    pub id: String,
+    pub offset: gpui::Point<gpui::Pixels>,
+    pub expanded: Option<String>,
+    pub camera: Option<crate::graph::Camera>,
+}
+
 #[derive(Default)]
 pub(crate) struct Overview {
     mode: Option<State>,
-    filter: Option<EpicGroup>,
-    scroll: ScrollHandle,
+    pub filter: Option<EpicGroup>,
+    pub scroll: ScrollHandle,
+    pub expanded: Option<String>,
+    pub highlight: Option<String>,
+    pub history: Vec<Origin>,
     requested: gpui::Pixels,
     tiles: BTreeMap<String, FocusHandle>,
 }
@@ -92,14 +107,12 @@ impl Overview {
         self.scroll.offset().y.into()
     }
 
-    // Resolve the target before touching the reader or the stored position.
-    pub(crate) fn navigate(
-        &mut self,
+    pub(crate) fn request(
+        &self,
         filter: Option<&str>,
-        index: Option<usize>,
-    ) -> Result<Option<usize>, String> {
-        let mode = self.mode.ok_or("No epics to show.")?;
-        let (event, group) = if index.is_some() {
+        open: bool,
+    ) -> Result<(Event, Option<EpicGroup>), String> {
+        Ok(if open {
             (Event::Open, self.filter)
         } else if let Some(name) = filter {
             let (_, group) = FILTERS
@@ -109,21 +122,27 @@ impl Overview {
             (Event::Filter, group)
         } else {
             (Event::Return, self.filter)
-        };
+        })
+    }
+    pub(crate) fn navigate(
+        &mut self,
+        event: Event,
+        group: Option<EpicGroup>,
+    ) -> Result<(State, Step), String> {
+        let mode = self.mode.ok_or("No epics to show.")?;
         let next = step(mode, event).map_err(|_already| "Already on the epic map.")?;
         self.mode = Some(next.to);
-        let mut fit = None;
-        for effect in next.effects {
-            match effect {
-                Effect::Fit => fit = index,
-                Effect::Rewind => {
-                    self.filter = group;
-                    self.requested = gpui::Pixels::default();
-                    self.scroll.set_offset(gpui::Point::default());
-                }
-            }
+        if next.effects.contains(&Effect::ClearLinks) {
+            self.history.clear();
+            self.highlight = None;
         }
-        Ok(fit)
+        if next.effects.contains(&Effect::Rewind) {
+            self.expanded = None;
+            self.filter = group;
+            self.requested = gpui::Pixels::default();
+            self.scroll.set_offset(gpui::Point::default());
+        }
+        Ok((mode, next))
     }
     fn groups<'a, I: Item>(
         &self,
@@ -136,14 +155,16 @@ impl Overview {
         })
     }
     pub(crate) fn reveal_tile(&self, items: &[impl Item], window: &gpui::Window, width: u32) {
+        self.scroll_to(items, width, |d| {
+            self.tiles.get(d.id()).is_some_and(|h| h.is_focused(window))
+        });
+    }
+    pub(crate) fn scroll_to<I: Item>(&self, items: &[I], width: u32, matches: impl Fn(&I) -> bool) {
         let mut row = 0_usize;
         for (_, items) in self.groups(items) {
             row = row.saturating_add(1);
             for chunk in items.chunks(columns(width)) {
-                if chunk
-                    .iter()
-                    .any(|d| self.tiles.get(d.id()).is_some_and(|h| h.is_focused(window)))
-                {
+                if chunk.iter().any(|d| matches(d)) {
                     self.scroll.scroll_to_item(row);
                     return;
                 }
@@ -189,12 +210,13 @@ impl Overview {
         }
         row
     }
-    pub(crate) fn tiles(
+    pub(crate) fn tiles<I: Item>(
         &self,
-        items: &[impl Item],
+        items: &[I],
         width: u32,
         t: Theme,
         cx: &Context<Shell>,
+        links: impl Fn(&I) -> Option<Div>,
     ) -> Div {
         let columns = columns(width);
         let mut list = div()
@@ -227,7 +249,10 @@ impl Overview {
                     .gap_2()
                     .flex_none();
                 for d in chunk {
-                    line = line.child(self.tile(*d, t, cx));
+                    line = line.child(
+                        self.tile(*d, t, cx)
+                            .when_some(links(d), |tile, needs| tile.gap_1().child(needs)),
+                    );
                 }
                 list = list.child(line);
             }
@@ -252,7 +277,11 @@ impl Overview {
             })
             .rounded_md()
             .border_1()
-            .border_color(rgb(t.border))
+            .border_color(rgb(if self.highlight.as_ref() == Some(&id) {
+                t.accent
+            } else {
+                t.border
+            }))
             .bg(rgb(t.surface))
             .cursor_pointer()
             .text_sm()
@@ -293,11 +322,22 @@ mod tests {
         for row in TABLE {
             for &from in row.from {
                 let next = step(from, row.event);
-                match row.event {
-                    Event::Open => assert_eq!(next.expect("focus").to, State::Focus),
-                    Event::Return => assert_eq!(next.is_ok(), from == State::Focus),
-                    Event::Filter => assert_eq!(next.expect("filter").to, State::Map),
-                }
+                let (target, effects): (_, &[Effect]) = match row.event {
+                    Event::Open => (State::Focus, &[Effect::ClearLinks, Effect::Fit]),
+                    Event::Return if from == State::Map => {
+                        assert_eq!(next, Err(Refused::AlreadyHere));
+                        continue;
+                    }
+                    Event::Return => (State::Map, &[Effect::ClearLinks]),
+                    Event::Filter => (State::Map, &[Effect::ClearLinks, Effect::Rewind]),
+                    Event::FollowVisible => (State::Map, &[Effect::Save, Effect::Reveal]),
+                    Event::FollowHidden => (State::Focus, &[Effect::Save, Effect::Fit]),
+                    Event::BackMap => (State::Map, &[Effect::Restore]),
+                    Event::BackFocus => (State::Focus, &[Effect::Restore]),
+                };
+                let next = next.expect("transition");
+                assert_eq!(next.to, target);
+                assert_eq!(next.effects, effects);
             }
         }
     }
