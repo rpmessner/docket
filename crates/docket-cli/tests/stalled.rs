@@ -19,6 +19,7 @@ mod tests {
     #[derive(Deserialize)]
     struct Value {
         kind: String,
+        why: Option<String>,
         root: Option<String>,
         id: Option<String>,
         terminal: Option<String>,
@@ -324,6 +325,12 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
                 "blocked_by"
             };
             assert_eq!(row.accounted.kind, expected, "{states} {}", row.id);
+            if row.id == LONE {
+                assert_eq!(
+                    row.accounted.why.as_deref(),
+                    Some("Nothing is working on this")
+                );
+            }
         }
         let ready: Vec<Ready> =
             serde_json::from_str(&run(root, &["ready", "--go", "--json"])).unwrap();

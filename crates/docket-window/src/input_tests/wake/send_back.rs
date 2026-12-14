@@ -134,6 +134,39 @@ fn refresh(s: &mut Session, listing: &str) {
 }
 
 #[test]
+fn approval_moves() {
+    if !isolated("send_back::approval_moves") {
+        return;
+    }
+    let head = crate::pulls::tests::HEAD;
+    let moved = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    for width in [658., 1198.] {
+        let mut s = open(width, SAMPLE);
+        let (store, _) = s.ask(None);
+        s.hit("Approve");
+        s.draw();
+        assert!(!s.visible("Approve"));
+        let listing = SAMPLE.replace(head, moved);
+        stub(
+            s.dir.path(),
+            &format!("if [ \"$1\" = api ]; then echo 3; else echo '{listing}'; fi"),
+        );
+        s.hit("Refresh");
+        s.draw();
+        assert!(s.visible("Approved at an earlier version · 3 new commits"));
+        assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 1);
+        watch_shot(&mut s, &format!("earlier-{width}"));
+        s.hit("Approve");
+        s.draw();
+        assert!(!s.visible("Approve"));
+        let records = store.list().expect("questions");
+        for oid in [head, moved] {
+            assert!(records.iter().any(|q| q.approves(URL, oid, false)));
+        }
+    }
+}
+
+#[test]
 fn approved_then_failing() {
     if !isolated("send_back::approved_then_failing") {
         return;
@@ -143,7 +176,11 @@ fn approved_then_failing() {
     s.hit("Approve");
     s.draw();
     let before = store.list().expect("questions");
-    assert!(before.iter().any(|q| q.approves(URL)));
+    assert!(
+        before
+            .iter()
+            .any(|q| q.approves(URL, crate::pulls::tests::HEAD, false))
+    );
     refresh(&mut s, &SAMPLE.replace("SUCCESS", "FAILURE"));
     assert!(!s.visible("Approve"));
     assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 1);

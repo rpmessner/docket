@@ -126,7 +126,6 @@ impl Shell {
             .flex_none()
             .items_center()
             .gap_2()
-            .px_2()
             .py_2()
             .bg(rgb(t.surface))
             .border_b_1()

@@ -77,12 +77,16 @@ conflicts are fixed at integration, not avoided by running one at a time.
 ## After the owner approves a pull request
 
 The owner approves on the window's Pull requests tab. That arrives as a notice naming a question;
-`docket question show <id> --json` must show it answered accept for exactly this pull request. Never
-ask for approval, and never file a question about a pull request.
+`docket question show <id> --json` must show an answered confirm with `answer: "accept"` and the
+exact URL in evidence. Compare the **last** history entry's `head` to `headRefOid` from
+`gh pr view <url> --json headRefOid,state`. Require OPEN and an exact full commit match. A missing
+head, a failed lookup or any change (even merging the base cleanly) stops the merge. After an update,
+wait for a fresh Approve on the tab. Never ask for approval or file a question about a pull request.
 
 1. In the integration worktree: fetch; confirm it matches the remote integration branch and is an
    ancestor of the pull request's head.
-2. Merge with `gh pr merge <url> --merge`, as a command on its own.
+2. Merge with `gh pr merge <url> --merge --match-head-commit <approved-sha>`, alone, with literal
+   values. If the branch moves between lookup and merge, stop. Never retry with a substituted SHA.
 3. Fetch, fast-forward the integration worktree, confirm it equals the remote.
 4. Install: `cargo install --path crates/docket-cli --locked` from the integration worktree.
 5. Relaunch the owner's window so it runs the new build: end the running `docket ui` on his docket
@@ -95,6 +99,12 @@ ask for approval, and never file a question about a pull request.
 9. For a ticket left open for a trial, finish in the main checkout with
    `docket hold <id> --waits-on owner --reason 'Open Filters and choose Saved. You should see your last search.'`
    Replace the example with what to do and what to expect. Never use a bare hold or status note.
+   For a command to copy, use `docket step create --copy` with no hold.
+   If a question or step is open on the ticket, it already accounts for the wait. To record why,
+   use `--waits-on <question-id|step-id>` instead of `owner`. Pickup shows `hold.ask_text`;
+   answering, completing or withdrawing the ask ends the hold on refresh.
+   Check `docket hold --list --json` for `other_open_ask`. Verify the named ask covers the
+   work before releasing a duplicate with `docket release <ticket-id>`.
    Check `docket ready --go --json` for `waiting_on_you` and the instruction. Read the step outcome
    before closing: verify success or follow up on the owner's reason.
 

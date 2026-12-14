@@ -51,8 +51,10 @@ struct Catalog {
 }
 impl Catalog {
     fn load(local: &Path, roots: &[PathBuf]) -> Self {
+        Self::configured(roots, BTreeSet::from([local.to_owned()]))
+    }
+    fn configured(roots: &[PathBuf], mut seen: BTreeSet<PathBuf>) -> Self {
         let mut catalog = Self::default();
-        let mut seen = BTreeSet::from([local.to_owned()]);
         for path in roots {
             let root = docket_platform::expand_home(path.clone());
             if !seen.insert(root.clone()) {
@@ -151,6 +153,13 @@ impl Catalog {
     }
 }
 impl Repository {
+    pub(super) fn configured_ask_root(id: &str, roots: &[PathBuf]) -> Option<PathBuf> {
+        let catalog = Catalog::configured(roots, BTreeSet::new());
+        let Ok(repo) = catalog.target(id) else {
+            return None;
+        };
+        Some(repo.root.clone())
+    }
     pub(super) fn configured_target(
         &self,
         id: &str,

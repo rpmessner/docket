@@ -13,6 +13,160 @@ fn capture(session: &mut Session, width: u16, name: &str) {
     }
 }
 
+fn example_step() -> docket_core::steps::OwnerStep {
+    use docket_core::steps::{OwnerStep, State};
+    OwnerStep {
+        id: "app-s-1".into(),
+        repo: "app".into(),
+        ticket: Some("app-1".into()),
+        instruction: "Check the exported file".into(),
+        then: "Publish the report".into(),
+        copy: Some("open report.pdf".into()),
+        evidence: vec![],
+        result: None,
+        asked_by: "t42".into(),
+        created: "2026-12-14T14:00:00Z".into(),
+        state: State::Open,
+        reason: None,
+        resolved: None,
+        remote_id: None,
+    }
+}
+#[test]
+fn far_steps() {
+    use docket_core::remote::Outcome;
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 720.);
+        let mut step = example_step();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.fixture("list", vec![]);
+        });
+        s.draw();
+        s.hit("work_mac");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.step_fixture(None, None);
+        });
+        s.draw();
+        s.hit("Your steps");
+        assert!(s.visible("Choose a project on work_mac"));
+        s.hit("Project picker");
+        s.hit("Choose alpha");
+        assert!(s.visible("Update docket on work_mac to see steps"));
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.step_fixture(Some(&step), None);
+        });
+        s.draw();
+        assert!(s.visible("Done"));
+        s.hit("Cannot do");
+        assert!(!s.visible("Send reason"));
+        let reason = "No access to the export";
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.draft_text(cx, Some(reason))
+        });
+        s.draw();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.fixture("offline", vec![]);
+        });
+        s.draw();
+        assert!(s.visible("Draft kept here") && !s.visible("Send reason"));
+        assert_eq!(
+            s.shell
+                .update(&mut s.app, |shell, cx| shell.machines.draft_text(cx, None)),
+            reason
+        );
+        capture(&mut s, width, "step-draft");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.step_fixture(Some(&step), None);
+        });
+        s.draw();
+        s.hit("Send reason");
+        assert!(s.visible("Sent"));
+        capture(&mut s, width, "step-sent");
+        let request = s.shell.update(&mut s.app, |shell, _| {
+            let request = shell.machines.intent();
+            shell.machines.restart_answers(s.dir.path());
+            request
+        });
+        assert!(request.contains("step_cannot_do") && request.contains(reason));
+        s.draw();
+        assert!(s.visible("Sent, not confirmed") && !s.visible("Send again"));
+        s.shell.update(&mut s.app, |shell, _| {
+            shell
+                .machines
+                .step_fixture(Some(&step), Some(Outcome::Absent));
+        });
+        s.draw();
+        capture(&mut s, width, "step-unconfirmed");
+        s.hit("Send again");
+        s.shell.update(&mut s.app, |shell, _| {
+            assert_eq!(shell.machines.intent(), request);
+            shell.machines.fixture("offline", vec![]);
+            shell.machines.step_fixture(
+                Some(&step),
+                Some(Outcome::Refused {
+                    reason: "Check the step.".into(),
+                }),
+            );
+        });
+        s.draw();
+        assert!(s.visible("Refused · Check the step."));
+        capture(&mut s, width, "step-refused");
+        s.hit("Review step");
+        step.instruction = "Check both pages of the exported file".into();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.step_fixture(Some(&step), None);
+        });
+        s.draw();
+        assert!(s.visible("Previously reviewed") && !s.visible("Send reason"));
+        capture(&mut s, width, "step-changed");
+        s.hit("Review step");
+        s.hit("Cancel");
+        s.hit("Add result");
+        finish_step(s, width, step);
+    }
+}
+fn finish_step(mut s: Session, width: u16, mut step: docket_core::steps::OwnerStep) {
+    use docket_core::remote::{self, Notice, Outcome};
+    let result = "Both pages look good.";
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.machines.draft_text(cx, Some(result))
+    });
+    s.draw();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.restart_answers(s.dir.path());
+    });
+    s.draw();
+    s.hit("Done & send");
+    let at = "2026-12-14T15:00:03Z";
+    s.shell.update(&mut s.app, |shell, _| {
+        let req = shell.machines.intent();
+        assert!(req.contains("step_done") && req.contains(result));
+        shell.machines.fixture("offline", vec![]);
+        step.resolved = Some(at.into());
+        step.result = Some(result.into());
+        step.state = docket_core::steps::State::Done;
+        shell.machines.step_fixture(
+            Some(&step),
+            Some(Outcome::Confirmed {
+                at: at.into(),
+                version: remote::step_version(&step).unwrap(),
+                notice: Notice::Delivered,
+            }),
+        );
+    });
+    s.draw();
+    assert!(s.visible("history app-s-1") && !s.visible("Done"));
+    assert!(s.visible(&format!(
+            "Confirmed · {} · Notice delivered",
+            at.parse::<jiff::Timestamp>()
+                .unwrap()
+                .to_zoned(jiff::tz::TimeZone::system())
+                .strftime("%F %H:%M")
+        )));
+    capture(&mut s, width, "step-confirmed");
+}
 #[test]
 fn far_answers() {
     use docket_core::remote::Outcome;
@@ -139,7 +293,14 @@ fn finish_answer(
     });
     s.draw();
     assert!(
-        s.visible("Confirmed · 2026-12-14T15:00:03Z · Notice not delivered") && s.visible("Resend")
+        s.visible(&format!(
+            "Confirmed · {} · Notice not delivered",
+            "2026-12-14T15:00:03Z"
+                .parse::<jiff::Timestamp>()
+                .unwrap()
+                .to_zoned(jiff::tz::TimeZone::system())
+                .strftime("%F %H:%M")
+        )) && s.visible("Resend")
     );
     capture(&mut s, width, "confirmed");
 }
@@ -241,6 +402,7 @@ fn machine_switch() {
         assert!(s.visible(&q.header.title));
         assert!(s.visible("work_mac · alpha"));
         capture(&mut s, width, "questions");
+        assert!(s.visible("Your steps"));
         s.hit("Pull requests");
         s.draw();
         assert!(s.visible("#42   Keep the selected project"));

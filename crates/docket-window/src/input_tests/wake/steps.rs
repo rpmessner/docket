@@ -36,6 +36,54 @@ fn type_reason(s: &mut Session, text: &str) {
     s.draw();
 }
 #[test]
+fn linked_trial() {
+    if !isolated("steps::linked_trial") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = Session::sized(width, 1600.);
+        super::trial_fixture(&mut s, true);
+        s.hit("Backlog tab");
+        s.hit("waiting steps alpha");
+        capture(&mut s, width, "linked");
+        let rows = Steps::open(&s.dir.path().join("alpha"))
+            .unwrap()
+            .list()
+            .unwrap();
+        let trials = rows
+            .iter()
+            .filter(|r| r.ticket.as_deref() == Some("test-6"))
+            .collect::<Vec<_>>();
+        s.reveal("Go", "›");
+        s.hit("Go");
+        s.bounds("waiting on you test-6");
+        capture(&mut s, width, "linked-go");
+        let root = s.dir.path().join("alpha");
+        s.shell.update(&mut s.app, |shell, _| {
+            assert_eq!(
+                shell.pickup_by_repo()[&root]["test-6"].reason.as_ref(),
+                Some(&trials[0].instruction)
+            );
+        });
+        s.text_at(&trials[0].instruction, 0);
+        assert_eq!(trials.len(), 1);
+        s.hit("View step test-6");
+        s.hit(&format!("Done {}", trials[0].id));
+        s.draw();
+        s.shell.update(&mut s.app, |shell, _| {
+            assert!(
+                !shell
+                    .model
+                    .as_ref()
+                    .unwrap()
+                    .holds
+                    .values()
+                    .any(|rows| rows.contains_key("test-6"))
+            );
+        });
+    }
+}
+#[test]
 fn owner_trial() {
     if !isolated("steps::owner_trial") {
         return;

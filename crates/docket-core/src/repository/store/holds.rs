@@ -4,7 +4,7 @@ use super::{
 use crate::{
     TicketType, graph,
     pickup::{
-        Hold,
+        Hold, ask_id,
         retention::{Effect, Event, State, observe},
     },
 };
@@ -18,12 +18,18 @@ fn line(text: &str) -> bool {
     !text.trim().is_empty() && !text.contains(char::is_control)
 }
 
+mod asks;
+use asks::Asks;
+
 impl Hold {
     fn valid(&self, id: &str) -> bool {
-        line(&self.reason)
+        self.ask_text.is_none()
+            && line(&self.reason)
             && line(&self.by)
             && self.waits_on != id
-            && (matches!(self.waits_on.as_str(), "owner" | "rescope") || valid_id(&self.waits_on))
+            && (matches!(self.waits_on.as_str(), "owner" | "rescope")
+                || valid_id(&self.waits_on)
+                || ask_id(&self.waits_on))
             && [&self.at, &self.approved_at]
                 .iter()
                 .all(|s| s.ends_with('Z') && s.parse::<jiff::Timestamp>().is_ok())
@@ -104,6 +110,45 @@ impl Repository {
         self.configured_target(id, roots)
     }
 
+    fn resolve(&self, hold: &mut Hold, roots: &[PathBuf]) -> Option<(PathBuf, Status)> {
+        let id = &hold.waits_on;
+        if valid_id(id) {
+            return self.target(id, roots);
+        }
+        if !ask_id(id) {
+            return None;
+        }
+        let root = Self::configured_ask_root(id, roots)?;
+        let Ok(repo) = Self::load(&root) else {
+            return None;
+        };
+        let Ok(store) = Asks::open(&root) else {
+            return None;
+        };
+        let (status, text) = store.lookup(&repo, id)?;
+        hold.ask_text = Some(text);
+        Some((root, status))
+    }
+
+    /// # Errors
+    /// Returns unreadable ask stores rather than reporting a false negative.
+    pub fn other_open_asks(
+        &self,
+        holds: &BTreeMap<String, Hold>,
+    ) -> Result<BTreeMap<String, String>, RepositoryError> {
+        let mut others = BTreeMap::new();
+        if !holds.is_empty() {
+            for (ticket, ask) in Asks::open(&self.root)?.open_ids(self)? {
+                if holds.get(&ticket).is_some_and(|h| h.waits_on != ask)
+                    && !ask.contains("-s-hold-")
+                {
+                    others.entry(ticket).or_insert(ask);
+                }
+            }
+        }
+        Ok(others)
+    }
+
     /// # Errors
     /// Requires ready approval, an identified session and an open wait target.
     pub fn hold(
@@ -122,17 +167,60 @@ impl Repository {
                 "expected an open ticket in a configured repo",
             ));
         }
+        let ask_error = || {
+            invalid(
+                &self.root,
+                "expected an open question or step in a configured repo",
+            )
+        };
+        let mut external = None;
+        let asks = if waits_on == "owner" {
+            Some(Asks::open(&self.root)?)
+        } else if ask_id(waits_on) {
+            let root = Self::configured_ask_root(waits_on, roots).ok_or_else(ask_error)?;
+            let store = Asks::open(&root)?;
+            if root == Self::main_checkout(&self.root)? {
+                Some(store)
+            } else {
+                external = store.lookup(&Self::load(&root)?, waits_on);
+                None
+            }
+        } else {
+            None
+        };
         Self::with_store(&self.root, |dir| {
             let current = Self::load_snapshot(&self.root, None, Some(dir))?;
             let approved_at = current
                 .ready_approval(id)
                 .ok_or_else(|| invalid(dir, "hold requires a ready approved ticket"))?;
-            let hold = Hold {
+            let mut ask_text = None;
+            if waits_on == "owner" {
+                if let Some(store) = asks {
+                    store.check_owner(&current, id, reason)?;
+                }
+            } else if ask_id(waits_on) {
+                let Some((Status::Open, text)) = asks
+                    .and_then(|store| store.lookup(&current, waits_on))
+                    .or(external)
+                else {
+                    return Err(ask_error());
+                };
+                if waits_on
+                    .split_once("-s-hold-")
+                    .and_then(|(_, tail)| tail.rsplit_once('-'))
+                    .is_some_and(|(ticket, _)| ticket == id)
+                {
+                    return Err(ask_error());
+                }
+                ask_text = Some(text);
+            }
+            let mut hold = Hold {
                 reason: reason.trim().into(),
                 waits_on: waits_on.into(),
                 by: by.into(),
                 at: jiff::Timestamp::now().to_string(),
                 approved_at: approved_at.into(),
+                ask_text: None,
             };
             if !hold.valid(id) {
                 return Err(invalid(
@@ -145,6 +233,7 @@ impl Repository {
                 &path,
                 &serde_json::to_string(&hold).map_err(|e| invalid(&path, e.to_string()))?,
             )?;
+            hold.ask_text = ask_text;
             Ok(hold)
         })
     }
@@ -178,7 +267,7 @@ impl Repository {
         let Some(ticket) = self.get(id) else {
             return Event::Keep;
         };
-        if valid_id(&hold.waits_on) && target.is_none() {
+        if (valid_id(&hold.waits_on) || ask_id(&hold.waits_on)) && target.is_none() {
             return Event::Keep;
         }
         if ticket.status() == Status::Closed {
@@ -198,14 +287,13 @@ impl Repository {
         self.holds
             .records
             .iter()
-            .filter(|(id, hold)| {
-                let target = valid_id(&hold.waits_on)
-                    .then(|| self.target(&hold.waits_on, roots))
-                    .flatten();
-                self.go_source(id).is_some()
-                    && self.evidence(id, hold, target.map(|(_, status)| status)) == Event::Keep
+            .filter_map(|(id, hold)| {
+                self.go_source(id)?;
+                let mut row = hold.clone();
+                let target = self.resolve(&mut row, roots);
+                (self.evidence(id, hold, target.map(|(_, status)| status)) == Event::Keep)
+                    .then(|| (id.clone(), row))
             })
-            .map(|(id, hold)| (id.clone(), hold.clone()))
             .collect()
     }
 
@@ -220,12 +308,11 @@ impl Repository {
         let mut active = BTreeMap::new();
         let mut pending = Vec::new();
         for (id, hold) in &self.holds.records {
+            let mut row = hold.clone();
+            let target = self.resolve(&mut row, roots);
             if self.go_source(id).is_some() {
-                active.insert(id.clone(), hold.clone());
+                active.insert(id.clone(), row);
             }
-            let target = valid_id(&hold.waits_on)
-                .then(|| self.target(&hold.waits_on, roots))
-                .flatten();
             let evidence = self.evidence(id, hold, target.as_ref().map(|(_, status)| *status));
             let first = observe(State::First, evidence);
             if !first.effects.contains(&Effect::Recheck) {
@@ -239,23 +326,42 @@ impl Repository {
                 let Ok(repo) = Self::load(&root) else {
                     continue;
                 };
-                let Some(ticket) = repo.get(&hold.waits_on) else {
-                    continue;
-                };
-                Some(ticket.status())
+                if ask_id(&hold.waits_on) {
+                    let Ok(store) = Asks::open(&root) else {
+                        continue;
+                    };
+                    let Some((status, _)) = store.lookup(&repo, &hold.waits_on) else {
+                        continue;
+                    };
+                    Some(status)
+                } else {
+                    let Some(ticket) = repo.get(&hold.waits_on) else {
+                        continue;
+                    };
+                    Some(ticket.status())
+                }
             } else {
                 None
             };
-            pending.push((id, hold, first.to, external));
+            let asks = (external.is_none() && ask_id(&hold.waits_on))
+                .then(|| Asks::open(&self.root))
+                .transpose()?;
+            pending.push((id, hold, first.to, external, asks));
         }
         if !pending.is_empty() && Self::is_main_checkout(&self.root)? {
             Self::with_store(&self.root, |dir| {
                 let current = Self::load_snapshot(&self.root, None, Some(dir))?;
-                for (id, hold, first, external) in pending {
+                for (id, hold, first, external, asks) in pending {
                     if current.holds.records.get(id) != Some(hold) {
                         continue;
                     }
-                    let local = current.get(&hold.waits_on).map(crate::Ticket::status);
+                    let local = if let Some(store) = asks {
+                        store
+                            .lookup(&current, &hold.waits_on)
+                            .map(|(status, _)| status)
+                    } else {
+                        current.get(&hold.waits_on).map(crate::Ticket::status)
+                    };
                     if external.is_some() && local.is_some() {
                         continue; // the same id now resolves to another checkout
                     }

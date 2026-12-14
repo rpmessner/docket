@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 use std::io;
 
 /// A normal-urgency desktop notice. The caller deduplicates by key; it is
@@ -28,11 +29,4 @@ pub fn notify(notice: &Notification) -> io::Result<()> {
         .show()
         .map(drop)
         .map_err(io::Error::other)
-}
-
-/// # Errors
-/// Desktop notifications are not implemented on this platform yet.
-#[cfg(not(target_os = "linux"))]
-pub fn notify(_: &Notification) -> io::Result<()> {
-    Err(io::ErrorKind::Unsupported.into())
 }

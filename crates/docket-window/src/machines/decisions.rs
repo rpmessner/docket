@@ -3,7 +3,7 @@ use super::{
     action::{self, Effect, Event, State},
     transport,
 };
-use crate::{editor::Editor, theme::Theme};
+use crate::{editor::Editor, steps::Field, theme::Theme};
 use docket_core::remote::Args;
 use docket_core::{
     herdr::Far,
@@ -25,12 +25,34 @@ pub(super) struct Target {
     pub machine: Identity,
     pub project: String,
     pub id: String,
+    #[serde(default)]
+    pub step: bool,
+}
+
+// Untagged so existing question drafts retain their original on-disk shape.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum Reviewed {
+    Step {
+        version: String,
+        step: Box<docket_core::steps::OwnerStep>,
+    },
+    Question(Box<Card>),
+}
+impl Reviewed {
+    pub(super) fn version(&self) -> &str {
+        match self {
+            Self::Question(q) => &q.version,
+            Self::Step { version, .. } => version,
+        }
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Decision {
     pub target: Target,
     pub store: String,
-    pub reviewed: Card,
+    pub reviewed: Reviewed,
+    pub field: Option<Field>,
     #[serde(with = "action::Phase")]
     pub phase: State,
     pub text: String,
@@ -39,11 +61,12 @@ pub(super) struct Decision {
     pub result: Option<Outcome>,
 }
 impl Decision {
-    fn draft(target: Target, store: String, reviewed: Card) -> Self {
+    fn draft(target: Target, store: String, reviewed: Reviewed) -> Self {
         Self {
             target,
             store,
             reviewed,
+            field: None,
             phase: State::Draft,
             text: String::new(),
             marked: BTreeSet::new(),
@@ -71,6 +94,7 @@ impl Decision {
                 Effect::Clear => {
                     self.request = None;
                     self.text.clear();
+                    self.field = None;
                     self.marked.clear();
                 }
                 Effect::Save | Effect::Send | Effect::Retire => next = Some(*effect),
@@ -118,7 +142,7 @@ impl Decision {
             .data
             .as_ref()
             .filter(|d| s.state == Link::Connected && d.store == self.store)?;
-        let comparison = s.matches_version(&self.target, &self.reviewed.version);
+        let comparison = s.matches_version(&self.target, self.reviewed.version());
         if self.phase == State::Draft && comparison == Some(false) {
             return self.transition(Event::Stale);
         }
@@ -157,6 +181,27 @@ impl Decision {
             Response::Reopen => ("reopen", Args::Empty {}),
             Response::Resend => ("resend_notice", Args::Empty {}),
         };
+        self.submit(op, args)
+    }
+    fn submit_step(&mut self) -> Option<Effect> {
+        match self.field {
+            None => self.submit("step_done", Args::Empty {}),
+            Some(_) if self.text.trim().is_empty() => None,
+            Some(Field::Reason) => self.submit(
+                "step_cannot_do",
+                Args::Reason {
+                    reason: self.text.clone(),
+                },
+            ),
+            Some(Field::Result) => self.submit(
+                "step_done",
+                Args::Result {
+                    result: self.text.clone(),
+                },
+            ),
+        }
+    }
+    fn submit(&mut self, op: &str, args: Args) -> Option<Effect> {
         let Ok(id) = remote::random_id() else {
             return None;
         };
@@ -166,7 +211,7 @@ impl Decision {
             id,
             project: self.target.project.clone(),
             target: self.target.id.clone(),
-            version: self.reviewed.version.clone(),
+            version: self.reviewed.version().into(),
             op: op.into(),
             args,
         });
@@ -180,6 +225,18 @@ impl Session {
         let Some(p) = data.projects.iter().find(|p| p.key == key.project) else {
             return Some(false);
         };
+        if key.step {
+            if p.sections.steps.error.is_some() {
+                return None;
+            }
+            return Some(
+                p.sections
+                    .step_versions
+                    .as_ref()?
+                    .get(&key.id)
+                    .is_some_and(|v| v == version),
+            );
+        }
         let section = &p.sections.questions;
         if section.error.is_some() {
             return None;
@@ -291,6 +348,7 @@ impl Machines {
 #[derive(Clone)]
 pub(super) enum Click {
     Reply(Response),
+    Complete,
     Retry,
     Review,
 }
@@ -303,6 +361,21 @@ impl Shell {
         let Some(data) = m.sessions.get(&key).and_then(|s| s.data.as_ref()) else {
             return;
         };
+        let active: Vec<_> = m
+            .answers
+            .rows
+            .iter()
+            .filter(|d| {
+                d.target.machine == key
+                    && d.field.is_some()
+                    && d.phase == State::Draft
+                    && !m.answers.has_editor(&d.target, d.reviewed.version())
+            })
+            .cloned()
+            .collect();
+        for draft in active {
+            m.answers.editor(draft, t, cx);
+        }
         for p in &data.projects {
             for q in p
                 .sections
@@ -316,60 +389,138 @@ impl Shell {
                     machine: key.clone(),
                     project: p.key.clone(),
                     id: q.question.header.id.clone(),
+                    step: false,
                 };
-                if m.answers
-                    .editors
-                    .get(&target)
-                    .is_some_and(|(v, _)| v == &q.version)
-                {
+                if m.answers.has_editor(&target, &q.version) {
                     continue;
                 }
-                let draft = Decision::draft(target.clone(), data.store.clone(), q.clone());
-                let text = m
-                    .answers
-                    .find(&target)
-                    .map_or_else(String::new, |d| d.text.clone());
-                let editor = cx.new(|cx| Editor::draft(t, text, cx));
-                cx.observe(&editor, move |shell, editor, cx| {
-                    let a = &mut shell.machines.answers;
-                    let mut d = a
-                        .find(&draft.target)
-                        .cloned()
-                        .unwrap_or_else(|| draft.clone());
-                    if d.phase == State::Confirmed {
-                        d = draft.clone();
-                    }
-                    if d.phase != State::Draft
-                        || d.reviewed.version != draft.reviewed.version
-                        || d.text == editor.read(cx).text
-                    {
-                        return;
-                    }
-                    d.text.clone_from(&editor.read(cx).text);
-                    if d.transition(Event::Edit) == Some(Effect::Save) {
-                        a.replace(d);
-                        a.save();
-                        cx.notify();
-                    }
-                })
-                .detach();
-                m.answers
-                    .editors
-                    .insert(target, (q.version.clone(), editor));
+                let draft = Decision::draft(
+                    target,
+                    data.store.clone(),
+                    Reviewed::Question(Box::new(q.clone())),
+                );
+                m.answers.editor(draft, t, cx);
             }
         }
+    }
+}
+impl Answers {
+    fn has_editor(&self, target: &Target, version: &str) -> bool {
+        self.editors.get(target).is_some_and(|(v, _)| v == version)
+    }
+    fn editor(&mut self, draft: Decision, t: Theme, cx: &mut Context<Shell>) {
+        let target = draft.target.clone();
+        let version = draft.reviewed.version().to_owned();
+        let text = self
+            .find(&target)
+            .map_or_else(String::new, |d| d.text.clone());
+        let editor = cx.new(|cx| {
+            if draft.field == Some(Field::Reason) {
+                Editor::reason_draft(t, text, cx)
+            } else {
+                Editor::draft(t, text, cx)
+            }
+        });
+        cx.observe(&editor, move |shell, editor, cx| {
+            let a = &mut shell.machines.answers;
+            let mut d = a
+                .find(&draft.target)
+                .cloned()
+                .unwrap_or_else(|| draft.clone());
+            if a.editors
+                .get(&draft.target)
+                .is_none_or(|(_, current)| *current != editor)
+            {
+                return;
+            }
+            if d.phase == State::Confirmed {
+                d = draft.clone();
+            }
+            if d.phase != State::Draft
+                || d.reviewed.version() != draft.reviewed.version()
+                || d.text == editor.read(cx).text
+            {
+                return;
+            }
+            d.text.clone_from(&editor.read(cx).text);
+            if d.transition(Event::Edit) == Some(Effect::Save) {
+                a.replace(d);
+                a.save();
+                cx.notify();
+            }
+        })
+        .detach();
+        self.editors.insert(target, (version, editor));
+    }
+}
+impl Shell {
+    pub(super) fn edit_far_step(
+        &mut self,
+        key: &Target,
+        reviewed: &Reviewed,
+        field: Option<Field>,
+        t: Theme,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let m = &mut self.machines;
+        let Some(session) = m
+            .sessions
+            .get(&key.machine)
+            .filter(|_| m.current() == Some(&key.machine))
+        else {
+            return;
+        };
+        let Some(data) = &session.data else { return };
+        let a = &mut m.answers;
+        if a.find(key).is_some_and(|d| {
+            d.phase != State::Draft
+                || d.store != data.store
+                || d.reviewed.version() != reviewed.version()
+        }) {
+            return;
+        }
+        let mut d = a
+            .find(key)
+            .cloned()
+            .unwrap_or_else(|| Decision::draft(key.clone(), data.store.clone(), reviewed.clone()));
+        let previous = field.is_none().then(|| d.clone());
+        let event = if field.is_some() {
+            Event::Edit
+        } else {
+            Event::Cancel
+        };
+        if d.transition(event) != Some(Effect::Save) {
+            return;
+        }
+        d.field = field;
+        a.editors.remove(key);
+        a.rows.retain(|old| old.target != *key);
+        if field.is_some() {
+            a.replace(d.clone());
+            a.editor(d, t, cx);
+            if let Some((_, editor)) = a.editors.get(key) {
+                editor.read(cx).focus.clone().focus(window, cx);
+            }
+        }
+        if !a.save()
+            && let Some(previous) = previous
+        {
+            a.replace(previous);
+        }
+        cx.notify();
     }
     pub(super) fn far_click(
         &mut self,
         key: &Target,
-        q: &Card,
+        q: &Reviewed,
         click: Click,
         cx: &mut Context<Self>,
     ) {
         let m = &mut self.machines;
         let Some(s) = m
             .session()
-            .filter(|s| m.current() == Some(&key.machine) && s.fresh(key, &q.version))
+            .filter(|s| m.current() == Some(&key.machine) && s.fresh(key, q.version()))
         else {
             return;
         };
@@ -399,17 +550,22 @@ impl Shell {
                 d.marked.clear();
                 effect
             }
-            Click::Retry if d.reviewed.version == q.version => d.transition(Event::Retry),
+            Click::Retry if d.reviewed.version() == q.version() => d.transition(Event::Retry),
+            Click::Complete
+                if key.step && d.phase == State::Draft && d.reviewed.version() == q.version() =>
+            {
+                d.submit_step()
+            }
             Click::Reply(response) => {
                 if d.phase == State::Confirmed {
                     d = fresh();
                 }
-                if d.phase != State::Draft || d.reviewed.version != q.version {
+                if d.phase != State::Draft || d.reviewed.version() != q.version() {
                     return;
                 }
                 d.respond(response)
             }
-            Click::Retry => None,
+            Click::Complete | Click::Retry => None,
         };
         let Some(effect) = effect else {
             return;

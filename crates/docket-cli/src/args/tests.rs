@@ -1,0 +1,96 @@
+use super::{Job, Request, parse};
+use crate::catalog::COMMANDS;
+
+#[test]
+fn catalog_routes_keep_their_jobs() {
+    use Job::{Documents, Questions, Read, Window, Write};
+    let cases = [
+        (Read, "pull show URL"),
+        (Read, "pull sent-back"),
+        (Read, "coordinator"),
+        (Read, "stalled"),
+        (Read, "capacity"),
+        (Read, "ready"),
+        (Read, "ready --unmarked"),
+        (Read, "ls"),
+        (Read, "ages"),
+        (Read, "show ID"),
+        (Read, "tree"),
+        (Read, "graph"),
+        (Read, "check"),
+        (Read, "check --clean-closed ID"),
+        (Read, "check --clean-go --owner"),
+        (Write, "repo request"),
+        (Read, "repo status"),
+        (Write, "repo withdraw"),
+        (Write, "init"),
+        (Write, "new title"),
+        (Write, "update ID"),
+        (Write, "note ID text"),
+        (Write, "close ID --reason done"),
+        (Write, "reopen ID"),
+        (Write, "build-limit 2 --owner"),
+        (Write, "park-unmarked"),
+        (Write, "park --owner"),
+        (Write, "unpark --owner"),
+        (Write, "triage ID park --owner"),
+        (Write, "hold ID --reason wait"),
+        (Write, "release ID"),
+        (Write, "copy-records"),
+        (Write, "go ID --owner"),
+        (Write, "go ID --clear --owner"),
+        (Write, "go --migrate --owner"),
+        (Write, "stage ID review"),
+        (Write, "dep add ID OTHER"),
+        (Write, "dep rm ID OTHER"),
+        (Write, "step create task --then verify"),
+        (Write, "step list"),
+        (Write, "step show ID"),
+        (Write, "step withdraw ID"),
+        (Write, "step done ID --owner"),
+        (Write, "step cannot-do ID --reason busy --owner"),
+        (Documents, "doc path brief ID"),
+        (
+            Questions,
+            "question new --ticket ID --kind text --title test --ask why",
+        ),
+        (Questions, "question ls"),
+        (Questions, "question show ID"),
+        (Questions, "question answer ID --owner --text yes"),
+        (Questions, "question evidence ID file"),
+        (Questions, "question withdraw ID"),
+        (Questions, "question reopen ID --owner"),
+        (Questions, "question wait ID"),
+        (Window, "ui"),
+        (Window, "ui install-launcher"),
+        (Window, "ui state"),
+        (Window, "ui shot file"),
+        (Window, "ui events"),
+        (Window, "ui send board"),
+    ];
+    let mut covered = std::collections::BTreeSet::new();
+    for (job, line) in cases {
+        let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
+        let request = parse(&input).expect(line);
+        assert!(
+            matches!(&request, Request::Run(args) if args.cmd.job == job),
+            "{line}"
+        );
+        if let Request::Run(args) = request {
+            covered.insert(args.cmd.path);
+        }
+    }
+    for cmd in COMMANDS {
+        let input: Vec<_> = format!("help {}", cmd.path)
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        assert!(matches!(parse(&input), Ok(Request::Help(Some(c))) if std::ptr::eq(cmd, c)));
+        if !matches!(
+            cmd.path,
+            "pull" | "repo" | "dep" | "doc" | "step" | "question"
+        ) {
+            assert!(covered.contains(cmd.path), "{}", cmd.path);
+        }
+    }
+}

@@ -294,7 +294,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "check",
         "Validate tickets and document paths.",
-        "[--all] [--clean-closed ID | --clean-go --owner]",
+        "[--all]",
         "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
         &[
             (
@@ -314,7 +314,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             ),
             ("--owner", "", "Required for --clean-go.")
         ],
-        ["check", "check --all", "check --clean-closed app-1"],
+        ["check", "check --all"],
         "Terminal: confirmation or diagnostics on stderr. Pipe: JSON report."
     ),
     command!(
@@ -507,21 +507,25 @@ pub(crate) static COMMANDS: &[Command] = &[
             ("--reason", "TEXT", "Optional one-line reason for park."),
             ("--owner", "", "Required for edits.")
         ],
-        ["triage --list", "triage app-1 still-wanted --owner"],
+        [
+            "triage --list",
+            "triage app-1 park --owner",
+            "triage app-1 still-wanted --owner"
+        ],
         "JSON array of age facts or Backlog entries, or the edited ticket as JSON."
     ),
     command!(
         Write,
         "hold",
         "Record why approved work is waiting.",
-        "<id> --reason <text> [--waits-on owner|<ticket-id>] | --list",
-        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.",
+        "<id> --reason <text> [--waits-on owner|<ticket-id>|<question-id>|<step-id>] | --list",
+        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
         &[
             ("--reason", "TEXT", "What needs to happen."),
             (
                 "--waits-on",
                 "TARGET",
-                "owner or a ticket in a configured repo."
+                "owner or an open ticket, question or step in a configured repo."
             ),
             ("--list", "", "Show active holds.")
         ],
@@ -543,7 +547,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "copy-records",
         "Copy legacy questions and steps to the shared store.",
         "",
-        "Reads the main checkout. Keeps existing local records and checkout files\nunchanged. For Go use go --migrate --owner.",
+        "Reads the main checkout. Keeps existing local records and checkout files\nunchanged. See docket help migration for Go marks.",
         &[],
         ["copy-records", "copy-records --json"],
         "Copied paths, as a JSON array when piped."
@@ -551,16 +555,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Write,
         "go",
-        "Approve or clear work (owner only).",
-        "(<id> [--clear] | --migrate) --owner",
-        "Run in the main checkout. Agents must never set or clear go marks. Go brings a ticket out of Backlog.\nAn epic approves descendants unless parked. Removing the last approval parks work.\nClosing in the main checkout removes the direct mark.\nUse only after switching the repo to docket check.",
+        "Give or remove approval (owner only).",
+        "<id> [--clear] --owner",
+        "Run in the main checkout. Agents must never set or clear Go marks.\nGo brings a ticket out of Backlog. An approved epic also approves its\ndescendants unless parked. Removing the last approval parks the ticket.\nClosing in the main checkout removes the direct mark.",
         &[
             (
                 "--migrate",
                 "",
                 "Copy legacy marks to Git's common directory and list ticket files to clean."
             ),
-            ("--clear", "", "Remove the direct mark."),
+            ("--clear", "", "Remove direct approval from this ticket."),
             (
                 "--owner",
                 "",

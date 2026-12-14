@@ -1,10 +1,11 @@
 docket_fsm::machine! {
     states { Draft,Sent,Unknown,Retryable,Retiring,Changed,Refused,Confirmed }
-    events { Edit,Submit,Lost,Found,Denied,Stale,Absent,Missing,Retry,Review }
+    events { Edit,Submit,Lost,Found,Denied,Stale,Absent,Missing,Retry,Review,Cancel }
     effects { Save,Send,Clear,Retire }
     refusals { Obsolete }
     transitions {
         Draft + Edit => Draft / [Save];
+        Draft + Cancel => Draft / [Clear,Save];
         Draft + Submit => Sent / [Save,Send];
         Draft + Lost => Draft / [Save];
         Sent | Unknown | Retryable | Retiring + Lost => Unknown / [Save];
@@ -17,6 +18,7 @@ docket_fsm::machine! {
         Changed | Refused + Review => Draft / [Save];
     }
     refuse {
+        Sent | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + Cancel => Obsolete;
         Sent | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + Edit => Obsolete;
         Sent | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + Submit => Obsolete;
         Changed | Refused | Confirmed + Lost => Obsolete;
@@ -48,13 +50,15 @@ mod tests {
     use super::{Effect, Event, State, TABLE, step};
     #[test]
     fn only_owner_clicks_send_and_retry_needs_a_checked_absence() {
-        use Event::{Absent, Denied, Edit, Found, Lost, Missing, Retry, Review, Stale, Submit};
+        use Event::{
+            Absent, Cancel, Denied, Edit, Found, Lost, Missing, Retry, Review, Stale, Submit,
+        };
         use State::{Changed, Confirmed, Draft, Refused, Retiring, Retryable, Sent, Unknown};
         for state in [
             Draft, Sent, Unknown, Retryable, Retiring, Changed, Refused, Confirmed,
         ] {
             for event in [
-                Edit, Submit, Lost, Found, Denied, Stale, Absent, Missing, Retry, Review,
+                Edit, Submit, Lost, Found, Denied, Stale, Absent, Missing, Retry, Review, Cancel,
             ] {
                 let result = step(state, event);
                 let rows: Vec<_> = TABLE
@@ -67,6 +71,9 @@ mod tests {
                     result.is_ok_and(|s| s.effects.contains(&Effect::Send)),
                     matches!((state, event), (Draft, Submit) | (Retryable, Retry))
                 );
+                if event == Cancel {
+                    assert_eq!(result.is_ok(), state == Draft);
+                }
                 if state == Confirmed {
                     assert!(result.is_err());
                 }

@@ -34,10 +34,10 @@ impl Filter {
     fn label(self) -> &'static str {
         match self {
             Self::Decisions => "No merges",
-            Self::Choice => "Choice",
-            Self::Confirm => "Confirm",
-            Self::Text => "Text",
-            Self::Merge => "Merge",
+            Self::Choice => "Multiple choice",
+            Self::Confirm => "Approvals",
+            Self::Text => "Written answers",
+            Self::Merge => "Merge approvals",
             Self::All => "All",
         }
     }
@@ -108,7 +108,11 @@ fn line() -> Div {
     div().flex().items_center().gap_2().min_w_0()
 }
 fn kind(q: &Question) -> Filter {
-    if q.header.pull.as_ref().is_some_and(|url| q.approves(url)) {
+    if q.header
+        .pull
+        .as_ref()
+        .is_some_and(|url| q.accepted_pull(url))
+    {
         return Filter::Merge;
     }
     match q.header.kind {
@@ -146,7 +150,7 @@ fn stamp(q: &Question) -> Option<Timestamp> {
     };
     Some(at)
 }
-fn date(at: Timestamp, now: &Zoned, detail: bool) -> String {
+pub(super) fn date(at: Timestamp, now: &Zoned, detail: bool) -> String {
     let local = at.to_zoned(now.time_zone().clone());
     let pattern = if detail {
         "%F %H:%M"
@@ -216,7 +220,8 @@ impl Shell {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .p_3()
+            .px_4()
+            .py_3()
             .gap_2()
             .text_sm();
         if self.desk.answers == State::Detail
@@ -299,7 +304,7 @@ impl Shell {
         )
     }
     fn answer_filters(&self, count: usize, t: Theme, cx: &Context<Self>) -> Div {
-        let mut controls = line().flex_wrap();
+        let mut controls = line().flex_wrap().gap_1();
         for filter in [
             Filter::Decisions,
             Filter::Choice,
@@ -311,20 +316,8 @@ impl Shell {
             let active = self.inbox.answers.filter == filter;
             let label = filter.label();
             controls = controls.child(
-                div()
-                    .id(label)
-                    .map(crate::hit!(label))
-                    .cursor_pointer()
-                    .py_1()
-                    .border_b_2()
-                    .border_color(rgb(if active { t.accent } else { t.background }))
-                    .text_color(rgb(if active { t.accent } else { t.foreground }))
-                    .hover(|d| d.bg(rgb(t.surface)))
-                    .child(if active {
-                        format!("{label} ({count})")
-                    } else {
-                        label.to_owned()
-                    })
+                t.filter(label, active)
+                    .when(active, |d| d.flex().gap_1().child(format!("({count})")))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.inbox.answers.filter != filter {
                             s.inbox.answers.filter = filter;
@@ -395,7 +388,7 @@ impl Shell {
                 s.activate(crate::Event::ShowQuestions, Some(key.clone()), cx);
             }))
             .child(meta(0, if wide_date { 72. } else { 38. }, when))
-            .when(roomy, |d| d.child(meta(1, 46., kind(q).label().into())))
+            .when(roomy, |d| d.child(meta(1, 104., kind(q).label().into())))
             .child(
                 div()
                     .flex_1()

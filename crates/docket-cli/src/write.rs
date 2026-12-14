@@ -132,6 +132,32 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     Repository::init(root, prefix)?;
     output::initialized(prefix, args.json).map_err(CliError::Stdout)
 }
+fn list_holds(
+    repo: &Repository,
+    holds: &BTreeMap<String, docket_core::pickup::Hold>,
+) -> Result<(), CliError> {
+    #[derive(serde::Serialize)]
+    struct Listed<'a> {
+        #[serde(flatten)]
+        hold: &'a docket_core::pickup::Hold,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        other_open_ask: Option<&'a String>,
+    }
+    let others = repo.other_open_asks(holds)?;
+    let rows: BTreeMap<_, _> = holds
+        .iter()
+        .map(|(id, hold)| {
+            (
+                id,
+                Listed {
+                    hold,
+                    other_open_ask: others.get(id),
+                },
+            )
+        })
+        .collect();
+    output::json(&rows).map_err(CliError::Stdout)
+}
 fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     let options = args.options;
     if matches!(args.cmd.path, "hold" | "release") {
@@ -141,7 +167,7 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
                 return Err(usage("use hold --list without a ticket or reason").into());
             }
             let holds = repo.active_holds(&docket_core::coordinator::Config::read()?.repos)?;
-            return output::json(&holds).map_err(CliError::Stdout);
+            return list_holds(&repo, &holds);
         }
         let [id] = args.words.as_slice() else {
             return Err(usage("give one ticket id").into());
