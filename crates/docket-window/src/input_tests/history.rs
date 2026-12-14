@@ -41,6 +41,7 @@ fn map_graph_and_reader_are_distinct_visits() {
     s.hit("test-1.1");
     s.side_over(Back, "brief.md");
     assert_eq!(s.state().screen, "Graph");
+    assert_eq!(s.state().ticket_selection, None);
     s.side_over(Forward, "Questions");
     assert_eq!(s.state().screen, "GraphReading");
     s.side(Back);

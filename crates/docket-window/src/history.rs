@@ -208,6 +208,15 @@ impl Shell {
         if !checkout.lists_pulls() {
             return None;
         }
+        if let Some(board) = &p.board
+            && p.finder == Screen::Dashboard
+        {
+            use crate::overview::Item;
+            let projects = crate::board::projects(checkout.readable()?, self.live.as_ref());
+            if !projects.iter().any(|project| project.id() == board) {
+                return None;
+            }
+        }
         if let Some(epic) = &p.epic {
             let repo = checkout.readable()?;
             if repo.get(epic)?.ticket_type != docket_core::TicketType::Epic

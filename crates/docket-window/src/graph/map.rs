@@ -18,6 +18,8 @@ impl Viewport {
         self.parked_epic.as_deref().filter(|_| !self.on_map())
     }
     pub(crate) fn restore_map(&mut self, map: &Overview, board: Option<&str>, epic: Option<&str>) {
+        // The reader, if any, is restored separately. Don't depend on a tab reset.
+        self.selected = None;
         self.map = map.snapshot();
         self.parked_epic = board.map(str::to_owned);
         if let Some(index) = self
