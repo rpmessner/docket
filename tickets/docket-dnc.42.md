@@ -2,7 +2,7 @@
 id: docket-dnc.42
 title: "docket stalled: list Go tickets that nothing is moving"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "docket stalled command, Stalled group on the Go tab, count on the status line and in ui state; fixture of the 2026-12-14 state lists all seven; gate exit 0 after merging the integration branch"
 ---
 
 ## Why
