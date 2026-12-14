@@ -1,7 +1,9 @@
 mod panes;
+mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
 use docket_core::{Repository, graph};
 use gpui::{Div, Window, div, prelude::*, px, rgb};
+pub(super) use strip::Strip;
 
 fn row() -> Div {
     div().flex().items_center().gap_2()
