@@ -41,9 +41,13 @@ impl Limits {
         live: Option<&[String]>,
     ) -> Capacity {
         let running = live.map(<[String]>::len);
-        let repo_running = prefix.zip(live).map(|(key, ids)| {
-            ids.iter()
-                .filter(|id| id.split_once('-').is_some_and(|(p, _)| p == key))
+        let repo_running = prefix.zip(live).map(|(key, labels)| {
+            labels
+                .iter()
+                .filter(|label| {
+                    crate::herdr::ticket_ids(label)
+                        .any(|id| id.split_once('-').is_some_and(|(p, _)| p == key))
+                })
                 .count()
         });
         let remaining = [self.global.zip(running), repo_limit.zip(repo_running)]

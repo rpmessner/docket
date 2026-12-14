@@ -91,7 +91,25 @@ pub struct Snapshot {
 /// Returns an error on missing, failed, malformed or slow `hc` replies.
 /// Pass `None` to `build` in that case to fall back to ticket status.
 pub fn live_tickets() -> io::Result<BTreeSet<String>> {
-    live_builds().map(|ids| ids.into_iter().collect())
+    live_builds().map(|labels| building_ids(&labels))
+}
+
+/// IDs in launch order. The first valid ID represents the terminal in summaries.
+pub fn ticket_ids(label: &str) -> impl Iterator<Item = &str> {
+    label
+        .split(',')
+        .map(str::trim)
+        .filter(|id| crate::valid_id(id))
+}
+
+/// Membership for ticket lookups, not a count of running terminals.
+#[must_use]
+pub fn building_ids(labels: &[String]) -> BTreeSet<String> {
+    labels
+        .iter()
+        .flat_map(|label| ticket_ids(label))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// One ticket label per live terminal, including repeated IDs.
@@ -117,8 +135,10 @@ pub fn snapshot() -> io::Result<Snapshot> {
             let terminal: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
             if terminal.live() {
                 let labels = terminal.labels.as_ref().ok_or(io::ErrorKind::InvalidData)?;
-                if let Some(id) = &labels.ticket {
-                    result.builds.push(id.clone());
+                if let Some(label) = &labels.ticket
+                    && ticket_ids(label).next().is_some()
+                {
+                    result.builds.push(label.clone());
                 }
                 if terminal
                     .address
