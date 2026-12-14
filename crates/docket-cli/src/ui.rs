@@ -51,6 +51,11 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["graph", "map"] => Action::EpicMap(None),
         ["graph", "map", filter] => Action::EpicMap(Some((*filter).into())),
         ["graph", "focus", id] => Action::FocusEpic((*id).into()),
+        ["graph", "follow", epic, ticket] => Action::FollowBlocker {
+            epic: (*epic).into(),
+            ticket: (*ticket).into(),
+        },
+        ["graph", "back"] => Action::GraphBack,
         ["graph", id] => Action::Graph(Some((*id).into())),
         ["questions"] => Action::Questions,
         ["timeline"] => Action::Timeline,

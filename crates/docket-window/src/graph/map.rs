@@ -1,17 +1,22 @@
 use super::{Diagram, Shell, Theme, Viewport};
+mod links;
 use docket_core::graph::EpicGroup;
 use gpui::{Div, FocusHandle, ScrollHandle, div, prelude::*, rgb};
 use std::collections::BTreeMap;
 
 docket_fsm::machine! {
     states { Map, Focus }
-    events { Open, Return, Filter }
-    effects { Fit, Rewind }
+    events { Open, Return, Filter, FollowVisible, FollowHidden, BackMap, BackFocus }
+    effects { Fit, Rewind, Save, Reveal, Restore, ClearLinks }
     refusals { AlreadyHere }
     transitions {
-        Map | Focus + Open => Focus / [Fit];
-        Focus + Return => Map / [];
-        Map | Focus + Filter => Map / [Rewind];
+        Map | Focus + Open => Focus / [ClearLinks, Fit];
+        Focus + Return => Map / [ClearLinks];
+        Map | Focus + FollowVisible => Map / [Save, Reveal];
+        Map | Focus + FollowHidden => Focus / [Save, Fit];
+        Map | Focus + BackMap => Map / [Restore];
+        Map | Focus + BackFocus => Focus / [Restore];
+        Map | Focus + Filter => Map / [ClearLinks, Rewind];
     }
     refuse { Map + Return => AlreadyHere; }
 }
@@ -30,6 +35,9 @@ pub(super) struct Overview {
     filter: Option<EpicGroup>,
     scroll: ScrollHandle,
     tiles: BTreeMap<String, FocusHandle>,
+    expanded: Option<String>,
+    highlight: Option<String>,
+    history: Vec<links::Origin>,
 }
 
 fn columns(width: u32) -> usize {
@@ -90,16 +98,19 @@ impl Viewport {
         })
     }
     pub(super) fn reveal_tile(&self, window: &gpui::Window, width: u32) {
+        self.scroll_to(width, |d| {
+            self.map
+                .tiles
+                .get(&d.id)
+                .is_some_and(|h| h.is_focused(window))
+        });
+    }
+    fn scroll_to(&self, width: u32, matches: impl Fn(&Diagram) -> bool) {
         let mut row = 0_usize;
         for (_, items) in self.groups() {
             row = row.saturating_add(1);
             for chunk in items.chunks(columns(width)) {
-                if chunk.iter().any(|d| {
-                    self.map
-                        .tiles
-                        .get(&d.id)
-                        .is_some_and(|h| h.is_focused(window))
-                }) {
+                if chunk.iter().any(|d| matches(d)) {
                     self.map.scroll.scroll_to_item(row);
                     return;
                 }
@@ -139,7 +150,6 @@ impl Shell {
             return Err("Open Graph first.".into());
         }
         let g = &self.graph;
-        let mode = g.map.mode.ok_or("No epics to show.")?;
         let (event, index, group) = if let Some(id) = epic {
             let index = g
                 .diagrams()
@@ -156,7 +166,19 @@ impl Shell {
         } else {
             (Event::Return, g.current, g.map.filter)
         };
+        self.move_graph(event, index, group, None)
+    }
+
+    fn move_graph(
+        &mut self,
+        event: Event,
+        index: usize,
+        group: Option<EpicGroup>,
+        source: Option<&str>,
+    ) -> Result<(), String> {
+        let mode = self.graph.map.mode.ok_or("No epics to show.")?;
         let next = step(mode, event).map_err(|_already| "Already on the epic map.")?;
+        let width = self.ticket_width();
         // The map control is also visible alongside a ticket or its document.
         // Validate first so a refused request leaves the reader untouched.
         if self.screen == crate::State::GraphDocument {
@@ -172,12 +194,30 @@ impl Shell {
         g.map.mode = Some(next.to);
         for effect in next.effects {
             match effect {
+                Effect::ClearLinks => {
+                    g.map.history.clear();
+                    g.map.highlight = None;
+                }
+                Effect::Save => {
+                    g.save_origin(mode, source.ok_or("Missing source epic.")?);
+                }
+                Effect::Reveal => {
+                    if let Some(d) = g.diagrams().get(index) {
+                        g.scroll_to(width, |item| item.id == d.id);
+                        g.map.highlight = Some(d.id.clone());
+                    }
+                }
+                Effect::Restore => {
+                    g.restore_origin(index);
+                    self.selected = g.diagram().map(|d| d.id.clone());
+                }
                 Effect::Fit => {
                     g.current = index;
                     self.selected = g.diagram().map(|d| d.id.clone());
                     g.reset();
                 }
                 Effect::Rewind => {
+                    g.map.expanded = None;
                     g.map.filter = group;
                     g.map.scroll.set_offset(gpui::Point::default());
                 }
@@ -252,7 +292,7 @@ impl Viewport {
     fn tile(&self, d: &Diagram, t: Theme, cx: &Context<Shell>) -> impl IntoElement + use<> {
         let id = d.id.clone();
         let key = id.clone();
-        let summary = d.summary;
+        let summary = &d.summary;
         let mut tile = div()
             .id(gpui::SharedString::from(id.clone()))
             .flex()
@@ -269,7 +309,11 @@ impl Viewport {
             })
             .rounded_md()
             .border_1()
-            .border_color(rgb(t.border))
+            .border_color(rgb(if self.map.highlight.as_ref() == Some(&id) {
+                t.accent
+            } else {
+                t.border
+            }))
             .bg(rgb(t.surface))
             .cursor_pointer()
             .text_sm()
@@ -323,7 +367,7 @@ impl Viewport {
                     .child(format!("{} Go", summary.go)),
             );
         }
-        tile
+        tile.when_some(self.needs(d, t, cx), ParentElement::child)
     }
 }
 
@@ -336,11 +380,22 @@ mod tests {
         for row in TABLE {
             for &from in row.from {
                 let next = step(from, row.event);
-                match row.event {
-                    Event::Open => assert_eq!(next.expect("focus").to, State::Focus),
-                    Event::Return => assert_eq!(next.is_ok(), from == State::Focus),
-                    Event::Filter => assert_eq!(next.expect("filter").to, State::Map),
-                }
+                let (target, effects): (_, &[Effect]) = match row.event {
+                    Event::Open => (State::Focus, &[Effect::ClearLinks, Effect::Fit]),
+                    Event::Return if from == State::Map => {
+                        assert_eq!(next, Err(Refused::AlreadyHere));
+                        continue;
+                    }
+                    Event::Return => (State::Map, &[Effect::ClearLinks]),
+                    Event::Filter => (State::Map, &[Effect::ClearLinks, Effect::Rewind]),
+                    Event::FollowVisible => (State::Map, &[Effect::Save, Effect::Reveal]),
+                    Event::FollowHidden => (State::Focus, &[Effect::Save, Effect::Fit]),
+                    Event::BackMap => (State::Map, &[Effect::Restore]),
+                    Event::BackFocus => (State::Focus, &[Effect::Restore]),
+                };
+                let next = next.expect("transition");
+                assert_eq!(next.to, target);
+                assert_eq!(next.effects, effects);
             }
         }
     }

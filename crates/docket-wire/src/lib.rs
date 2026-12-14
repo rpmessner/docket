@@ -20,6 +20,8 @@ pub enum Action {
     Graph(Option<String>),
     EpicMap(Option<String>),
     FocusEpic(String),
+    FollowBlocker { epic: String, ticket: String },
+    GraphBack,
     Questions,
     Timeline,
     Backlog,
@@ -163,10 +165,23 @@ pub struct WindowState {
     pub graph_mode: Option<String>,
     pub graph_filter: Option<String>,
     pub map_scroll: Option<f32>,
+    #[serde(default)]
+    pub graph_blockers: std::collections::BTreeMap<String, Vec<GraphBlocker>>,
+    #[serde(default)]
+    pub graph_highlight: Option<String>,
     pub zoom: Option<i64>,
     pub pan: Option<[i64; 2]>,
     pub scroll: Scroll,
     pub size: [f32; 2],
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct GraphBlocker {
+    pub ticket: String,
+    pub title: Option<String>,
+    pub epic: Option<String>,
+    pub epic_title: Option<String>,
+    pub repo: Option<String>,
+    pub resolved: bool,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Pickup {

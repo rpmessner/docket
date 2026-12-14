@@ -192,7 +192,7 @@ fn go_lights_follow_direct_and_inherited_approval() {
         let repo = Repository::load(dir.path()).expect("repo");
         let mut viewport = Viewport::default();
         viewport.prepare(&repo, None, &mut None);
-        let summary = viewport.diagram().expect("epic").summary;
+        let summary = &viewport.diagram().expect("epic").summary;
         assert_eq!((summary.go, summary.ready, summary.total), (1, 1, 1));
         let card = viewport
             .diagram()

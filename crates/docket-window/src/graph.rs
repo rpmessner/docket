@@ -502,8 +502,8 @@ impl Viewport {
             .child(bar)
             .when_some(self.batch.root.as_ref(), InteractiveElement::track_focus)
             .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
-                if e.keystroke.key == "escape" && !s.graph.on_map() && !s.divider.dragging() {
-                    drop(s.epic_map(None, None));
+                if e.keystroke.key == "escape" && !s.divider.dragging() {
+                    drop(s.graph_back());
                     cx.notify();
                 } else if e.keystroke.key == "tab" {
                     if e.keystroke.modifiers.shift {
@@ -515,13 +515,24 @@ impl Viewport {
                     cx.notify();
                 }
             }))
+            .children(self.back_link(t, cx))
             .child(self.batch_bar(t, diagram, cx))
             .map(|el| {
                 if self.on_map() {
                     el.child(self.tiles(shell.ticket_width(), t, cx))
                 } else {
-                    el.child(self.surface(t, diagram, shell, cx))
-                        .child(legend(t))
+                    el.when_some(self.needs(diagram, t, cx), |el, needs| {
+                        el.child(
+                            div()
+                                .id(("focus-needs", self.current))
+                                .px_4()
+                                .max_h(px(112.))
+                                .overflow_y_scroll()
+                                .child(needs),
+                        )
+                    })
+                    .child(self.surface(t, diagram, shell, cx))
+                    .child(legend(t))
                 }
             })
     }

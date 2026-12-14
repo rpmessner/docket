@@ -52,6 +52,10 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   see its graph. **Epic map** or Escape returns to the same place. With one or two epics,
   Graph opens the first graph directly. **Mark N go** on the map covers ready, undecided
   tickets across all epics, even those hidden by a filter. Hover or Tab to preview the IDs.
+  **Needs** names the first outside blocker, even on an Active tile. Click **+N** for
+  all blocking tickets or open the graph to see them above the chain. A local link
+  highlights the blocking tile or opens its graph if the filter hides it. Escape or
+  **Back to …** retraces the link. For **Needs repo · epic**, switch projects yourself.
   Only active tiles pulse. In a graph, a running ticket has a slow ring and a dot travels
   along each edge to what it unblocks.
 - **List**: search and filter tickets, including closed work.
@@ -490,6 +494,9 @@ docket ui shot graph.png
 # With Graph open:
 docket ui send graph map active
 docket ui send graph focus app-1
+# Use a local blocking ticket from ui state's graph_blockers["app-1"]:
+docket ui send graph follow app-1 app-2.1
+docket ui send graph back
 docket ui send graph map  # return without changing the filter
 docket ui events --summary --follow
 ```
