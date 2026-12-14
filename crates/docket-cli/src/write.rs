@@ -16,6 +16,46 @@ use std::{
 
 type Options<'a> = BTreeMap<&'a str, &'a str>;
 
+// Go records are shared, but only the checkout being edited gets status changes.
+pub(super) fn checkout(args: &Args<'_>, input: &[String]) -> Result<std::path::PathBuf, CliError> {
+    let root = Repository::discover(&std::env::current_dir()?)?;
+    let owner = args.options.contains_key("--owner");
+    let needs_main = match args.cmd.path {
+        "go" | "triage" => owner,
+        "check" => owner && args.options.contains_key("--clean-go"),
+        "park-unmarked" => true,
+        _ => false,
+    };
+    if needs_main {
+        let main = Repository::main_checkout(&root)?;
+        if main != root {
+            let command = input
+                .iter()
+                .map(|arg| shell_word(arg))
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Err(usage(&format!(
+                "Run this in the main checkout ({}): docket {command}",
+                main.display()
+            ))
+            .into());
+        }
+    }
+    Ok(root)
+}
+
+fn shell_word(arg: &str) -> String {
+    if !arg.is_empty()
+        && arg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_./:=-".contains(&b))
+    {
+        arg.to_owned()
+    } else {
+        format!("'{}'", arg.replace('\'', "'\"'\"'"))
+    }
+}
+
 pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     if args.cmd.path == "park-unmarked" {
         return output::json(&Repository::park_unmarked(root)?).map_err(CliError::Stdout);
