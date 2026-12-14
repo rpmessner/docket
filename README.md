@@ -20,6 +20,20 @@ docket check
 The hook setting applies to all worktrees of this clone.
 The existing hook directory keeps its name; its pre-commit hook runs `docket check`.
 
+## Set up repos on a Mac through Herdr
+
+Once `work_mac` is connected and has the `docket` CLI, run [the setup wizard](setup/work-mac.sh)
+from this checkout on the machine you sit at (Bash, Python 3.11+, `shasum` and `hc`):
+
+```sh
+./setup/work-mac.sh
+```
+
+Enter Mac checkout paths such as `~/dev/utils/docket`, then press Enter on a blank line.
+The wizard reads the Mac config into a private temporary folder here. It asks before
+adding repos on the Mac. It never runs `docket init`. To check the existing list
+without changing it, press Enter at the first prompt. Look for three PASS lines per repo.
+
 ## What the window shows
 
 `docket ui` opens one window over every repo in its config. On the left, switch between
