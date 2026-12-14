@@ -650,6 +650,20 @@ Screen states and their words:
     backup: deleting the clone loses its records. Other clones and machines see only any
     surviving legacy files, which may be stale. Cross-machine sync is follow-up work.
 
+45. (docket-dnc.37.9) An epic lists each unresolved outside ticket once, in first-seen
+    order across its open children. Skip local chain edges. Keep decision 41's precedence:
+    Active tiles can also say **Needs**. Show the first epic name (ticket ID if no epic)
+    and **+N** to expand the full list in the tile. Focus shows the list above the chain.
+    Prefix another project's blocker with the repo name. Only local epics with a Graph
+    page are links. The owner switches projects manually.
+
+    From Map or Focus, follow a link to highlight and reveal its tile if the current filter
+    includes it. Otherwise focus its graph. **Back to …** or Escape restores the source
+    view, expanded list, filter and scroll. A new filter starts a new trip at the top.
+    `ui state` adds `graph_blockers` by epic ID and `graph_highlight`. Use
+    `ui send graph follow EPIC BLOCKER` with the waiting epic and blocking ticket IDs,
+    then `ui send graph back` to return.
+
 ## Acceptance checks
 
 1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show
