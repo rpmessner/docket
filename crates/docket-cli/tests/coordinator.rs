@@ -113,6 +113,7 @@ echo '{"address":"'"$2"'","state":"live","parent":'"$parent"',"cwd":"'"$PWD"'","
             Some("label one of them role=coordinator")
         );
         fs::remove_file(hc).expect("remove stub");
+        symlink("/usr/bin/git", root.join("git")).expect("keep git while hc is offline");
         assert_eq!(resolve("offline").source, "unreachable");
     }
 }

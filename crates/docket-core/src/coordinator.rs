@@ -18,6 +18,7 @@ pub struct Config {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum Route {
+    NotConfigured,
     Label {
         address: String,
     },
@@ -46,7 +47,7 @@ impl Route {
             | Self::Agent { address }
             | Self::Repo { address }
             | Self::Global { address } => Some(address),
-            Self::Ambiguous { .. } | Self::Unreachable { .. } => None,
+            Self::NotConfigured | Self::Ambiguous { .. } | Self::Unreachable { .. } => None,
         }
     }
     #[must_use]
@@ -64,7 +65,11 @@ impl Route {
                 ));
             }
             Self::Unreachable { reason } => reason,
-            Self::Label { .. } | Self::Agent { .. } | Self::Repo { .. } | Self::Global { .. } => {
+            Self::NotConfigured
+            | Self::Label { .. }
+            | Self::Agent { .. }
+            | Self::Repo { .. }
+            | Self::Global { .. } => {
                 return None;
             }
         };
@@ -83,6 +88,7 @@ impl Route {
 impl std::fmt::Display for Route {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::NotConfigured => f.write_str("not a configured repo: no notice sent"),
             Self::Label { address } => write!(f, "{address} (role=coordinator)"),
             Self::Agent { address } => write!(f, "{address} (independent agent)"),
             Self::Repo { address } => write!(f, "{address} (repo config)"),
@@ -93,6 +99,12 @@ impl std::fmt::Display for Route {
             Self::Unreachable { reason } => f.write_str(reason),
         }
     }
+}
+
+fn common_dir(root: &Path) -> io::Result<PathBuf> {
+    Repository::common_dir(root)
+        .map_err(io::Error::other)?
+        .canonicalize()
 }
 
 impl Config {
@@ -119,14 +131,23 @@ impl Config {
     }
     #[must_use]
     pub fn resolve(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Route {
+        let Ok(common) = common_dir(root) else {
+            return Route::NotConfigured;
+        };
+        let same_repo =
+            |path: PathBuf| path == root || common_dir(&path).is_ok_and(|dir| dir == common);
+        // The window resolves every listed root on each refresh. Avoid a Git
+        // subprocess for each pair of repos when the path is already listed.
+        let mut roots = self.repos.iter().cloned().map(docket_platform::expand_home);
+        if !roots.clone().any(|path| path == root) && !roots.any(same_repo) {
+            return Route::NotConfigured;
+        }
         let Ok(snapshot) = snapshot else {
             return Route::Unreachable {
                 reason: "Herdr is unavailable",
             };
         };
-        let main = Repository::main_checkout(root)
-            .map_err(io::Error::other)
-            .and_then(|p| p.canonicalize());
+        let main = common.parent().filter(|_| common.ends_with(".git"));
         let mut labelled = Vec::new();
         let mut agents = Vec::new();
         for (address, t) in &snapshot.terminals {
@@ -138,7 +159,7 @@ impl Config {
             if !cwd.is_some_and(|p| {
                 p.is_absolute()
                     && p.canonicalize()
-                        .is_ok_and(|dir| main.as_ref().is_ok_and(|path| path == &dir))
+                        .is_ok_and(|dir| main == Some(dir.as_path()))
             }) {
                 continue;
             }
@@ -189,7 +210,7 @@ impl Config {
         if let Some((_, address)) = self
             .coordinators
             .iter()
-            .find(|(path, _)| docket_platform::expand_home((*path).clone()) == root)
+            .find(|(path, _)| same_repo(docket_platform::expand_home((*path).clone())))
             && reachable(address)
         {
             return Route::Repo {
@@ -204,5 +225,76 @@ impl Config {
         Route::Unreachable {
             reason: "No coordinator is running",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn scope_precedes_live_candidates_and_both_fallbacks() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let root = dir.path();
+        for args in [
+            &["init", "-q"][..],
+            &["init", "-q", "other"],
+            &["worktree", "add", "-q", "--orphan", "-b", "topic", "linked"],
+        ] {
+            assert!(
+                Command::new("git")
+                    .args(args)
+                    .current_dir(root)
+                    .status()
+                    .expect("git")
+                    .success()
+            );
+        }
+        let mut config = Config {
+            repos: vec![root.join("other")],
+            coordinator: Some("t1".into()),
+            coordinators: BTreeMap::from([(root.to_owned(), "t1".into())]),
+        };
+        for (labels, source) in [
+            (
+                r#"{"role":"coordinator"}"#,
+                Route::Label {
+                    address: "t1".into(),
+                },
+            ),
+            (
+                "{}",
+                Route::Agent {
+                    address: "t1".into(),
+                },
+            ),
+            (
+                r#"{"ticket":"test-1"}"#,
+                Route::Repo {
+                    address: "t1".into(),
+                },
+            ),
+        ] {
+            let mut snapshot = Snapshot::default();
+            let mut terminal: crate::herdr::Terminal = serde_json::from_str(
+                r#"{
+                "state":"live", "foreground":{"name":"pi"}, "status":{"app":"pi", "state":"idle"}
+            }"#,
+            )
+            .expect("terminal");
+            terminal.labels = Some(serde_json::from_str(labels).expect("labels"));
+            terminal.cwd = Some(root.to_owned());
+            snapshot.terminals.insert("t1".into(), terminal);
+            let live = Ok(snapshot);
+            assert_eq!(config.resolve(root, &live), Route::NotConfigured);
+            config.repos.push(root.to_owned());
+            assert_eq!(config.resolve(&root.join("linked"), &live), source);
+            config.repos.pop();
+        }
+        assert_eq!(
+            Config::default().resolve(root, &Err(io::Error::other("offline"))),
+            Route::NotConfigured
+        );
     }
 }
