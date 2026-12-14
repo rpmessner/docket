@@ -1,5 +1,7 @@
 //! Host services shared by the command line and the optional desktop window.
 #[cfg(feature = "client")]
+pub mod checkout;
+#[cfg(feature = "client")]
 pub mod control;
 #[cfg(feature = "window")]
 mod desktop;

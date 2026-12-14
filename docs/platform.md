@@ -24,7 +24,7 @@ Only `x86_64-unknown-linux-gnu` was installed. No Apple target was compiled. Two
 
 ## Tool integrations, not platform backends
 
-- window/pulls/forge.rs owns `gh` and checkout remote discovery; core/forge.rs owns URL validation and links; core/herdr.rs:74–79 owns `hc` (terminal address input in core/question/delivery.rs:63). Both need the tool on PATH and its normal session or credentials on either OS.
+- core/forge.rs describes `gh` requests, errors, URL validation and links. The CLI and window use platform/checkout.rs for remote discovery and bounded execution; core/herdr.rs:74–79 owns `hc` (terminal address input in core/question/delivery.rs:63). Both need the tool on PATH and its normal session or credentials on either OS.
 - `hyprctl` is Linux/Hyprland-only. No Rust caller: AGENTS.md:58,65 owns the scratch-window procedure. Replace that procedure for macOS.
 - Portable Git subprocesses: core/repository.rs:86 (root), repository/write.rs:94 (Git directory), config.rs:114 (discovery), check.rs:60,143 (staged paths and hook), ages.rs:102 (history). Keep Git available on PATH.
 
