@@ -83,7 +83,7 @@ class Commands(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 warnings = f'warning: {old} is deprecated; use --owner\n'
                 if 'question' in cmd:
-                    warnings += 'warning: saved but not delivered to coordinator: Herdr is unavailable\n'
+                    warnings += 'not a configured repo: no notice sent\n'
                     self.assertIs(json.loads(result.stdout)['delivered'], False)
                 self.assertEqual(result.stderr, warnings)
                 if 'answer' in cmd:

@@ -613,6 +613,34 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
 }
 
 #[test]
+fn unlisted_repo_has_no_wake_target() {
+    use docket_core::question::delivery::Wake;
+    if !isolated("unlisted_repo_has_no_wake_target") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    let mut model = Model::default();
+    model.routing.coordinator = Some("t99".into());
+    let route = model
+        .routing
+        .resolve(&root, &docket_core::herdr::snapshot());
+    model.routes.insert(root.clone(), route);
+    s.shell.update(&mut s.app, |_, cx| {
+        for wake in [
+            Wake::Ready(vec!["test-1".into()]),
+            Wake::Merged("alpha".into(), 7),
+            Wake::Closed("alpha".into(), 7),
+            Wake::Triage("test-1".into(), None),
+        ] {
+            crate::Shell::wake(&root, model.coordinator(&root), wake, cx);
+        }
+    });
+    s.app.run_until_parked();
+    assert_eq!(messages(), "");
+}
+
+#[test]
 fn resend_uses_new_coordinator() {
     use docket_wire::{Action, Reply, Request, Response};
     if !isolated("resend_uses_new_coordinator") {

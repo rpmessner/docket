@@ -64,6 +64,11 @@ pub fn answer(
     state: State,
     message: &str,
 ) -> (String, Result<(), String>) {
+    use crate::coordinator::Route;
+    let route = route.unwrap_or(&Route::NotConfigured);
+    if matches!(route, Route::NotConfigured) {
+        return ("coordinator".into(), Err(route.to_string()));
+    }
     if let Some(asker) = asker
         && get(&asker.address).is_ok_and(|t| t.name == asker.name && t.agent().is_ok())
     {
@@ -72,11 +77,8 @@ pub fn answer(
             send(asker, id, state, message),
         );
     }
-    let Some(address) = route.and_then(crate::coordinator::Route::address) else {
-        return (
-            "coordinator".into(),
-            Err(route.map_or_else(|| "no coordinator available".into(), ToString::to_string)),
-        );
+    let Some(address) = route.address() else {
+        return ("coordinator".into(), Err(route.to_string()));
     };
     (
         address.to_owned(),

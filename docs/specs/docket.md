@@ -201,6 +201,11 @@ Rules, in the owner's terms:
     checkout. GitHub stays the source of truth. Approve records only an accepted confirm question
     about the pull request in one click, reusing an open or accepted confirmation for its URL.
     An inferred ticket is a hint, never required or created. Approve never reviews or merges on GitHub.
+    All Herdr notices (answers including direct replies in 22b, Go, pull requests and triage)
+    require a match in `repos` by canonical Git common directory. Linked worktrees count.
+    Without a match, including when config is absent, resolution returns `NotConfigured`
+    before checking live agents or addresses. The CLI saves the action, exits successfully
+    and prints `not a configured repo: no notice sent` once on stderr.
     For coordinator notices, prefer the live `role=coordinator` terminal in the main checkout,
     then the sole foreground agent there with no parent or ticket label. Multiple matches at either
     step stop delivery. Otherwise try the checkout path in `[coordinators]`, then top-level
