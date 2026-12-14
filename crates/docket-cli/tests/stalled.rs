@@ -137,6 +137,100 @@ echo '[{"number":7,"body":"Fixes docket-dnc.37.3.","files":[],"title":"Rebuild i
         }
     }
     #[test]
+    fn build_turns_agree_across_commands() {
+        #[derive(Deserialize)]
+        struct Ready {
+            id: String,
+            pickup: String,
+        }
+        #[derive(Deserialize)]
+        struct Capacity {
+            running: usize,
+            repo_running: usize,
+            next: Vec<String>,
+            excluded: std::collections::BTreeMap<String, usize>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        for (states, kind, pickup, running) in [
+            ("done", "turn_ended", Some("turn_ended"), 0),
+            ("idle", "turn_ended", Some("turn_ended"), 0),
+            ("blocked", "build_blocked", Some("build_blocked"), 0),
+            ("error", "build_error", Some("build_error"), 0),
+            ("working", "building", None, 1),
+            ("none", "building", None, 1),
+            ("finished", "stalled", Some("unclaimed"), 0),
+            ("scratch", "stalled", Some("unclaimed"), 0),
+            ("done scratch", "turn_ended", Some("turn_ended"), 0),
+            ("done working", "building", None, 1),
+            ("working working", "building", None, 2),
+        ] {
+            let mut entries = Vec::new();
+            let mut replies = Vec::new();
+            for (i, state) in states.split_whitespace().enumerate() {
+                entries.push(format!(r#"{{"address":"t{i}","state":"live"}}"#));
+                let life = if state == "finished" {
+                    "finished"
+                } else {
+                    "live"
+                };
+                let scratch = if state == "scratch" { "1" } else { "0" };
+                let status = match state {
+                    "none" => "null".into(),
+                    "scratch" | "finished" => r#"{"state":"working"}"#.into(),
+                    _ => format!(r#"{{"state":"{state}"}}"#),
+                };
+                replies.push(format!(r#"t{i}) echo '{{"state":"{life}","labels":{{"ticket":"{ROOT}","scratch":"{scratch}"}},"status":{status}}}' ;;"#));
+            }
+            let script = format!(
+                "#!/bin/sh\ncase \"$2\" in\n--json) echo '{{\"terminals\":[{}]}}' ;;\n{}\nesac\n",
+                entries.join(","),
+                replies.join("\n")
+            );
+            fs::File::create(root.join("hc"))
+                .unwrap()
+                .write_all(script.as_bytes())
+                .unwrap();
+            let report: Report = serde_json::from_str(&run(root, &["stalled", "--json"])).unwrap();
+            for row in report.tickets {
+                let expected = if row.id == ROOT {
+                    kind
+                } else if row.id == LONE || running == 0 {
+                    "stalled"
+                } else {
+                    "blocked_by"
+                };
+                assert_eq!(row.accounted.kind, expected, "{states} {}", row.id);
+            }
+            let ready: Vec<Ready> =
+                serde_json::from_str(&run(root, &["ready", "--go", "--json"])).unwrap();
+            assert_eq!(
+                ready
+                    .iter()
+                    .find(|r| r.id == ROOT)
+                    .map(|r| r.pickup.as_str()),
+                pickup,
+                "{states}"
+            );
+            let capacity: Capacity =
+                serde_json::from_str(&run(root, &["capacity", "--json"])).unwrap();
+            assert_eq!(
+                (capacity.running, capacity.repo_running),
+                (running, running),
+                "{states}"
+            );
+            if kind != "stalled" {
+                assert_eq!(capacity.excluded.get(kind), Some(&1), "{states}");
+            }
+            assert_eq!(
+                capacity.next.iter().any(|id| id == ROOT),
+                pickup == Some("unclaimed")
+            );
+        }
+    }
+
+    #[test]
     fn december_chain_and_lone_ticket() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -155,8 +249,8 @@ echo '[{"number":7,"body":"Fixes docket-dnc.37.3.","files":[],"title":"Rebuild i
             .unwrap();
         assert!(out.status.success(), "{out:?}");
         let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
-        assert!(text.contains("docket-dnc.37.3 Land integration — no build"));
-        assert!(text.contains("docket-dnc.38 Choose an owner — no build"));
+        assert!(text.contains("docket-dnc.37.3 Land integration — build status unknown"));
+        assert!(text.contains("docket-dnc.38 Choose an owner — build status unknown"));
         assert_eq!(
             text.lines()
                 .filter(|line| line.starts_with("  docket-"))

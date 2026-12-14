@@ -79,7 +79,14 @@ impl Shell {
         for row in &mut board.rows {
             for (header, cell) in board.headers.iter().zip(&mut row.cells) {
                 for card in &mut cell.cards {
-                    if review.contains(card.ticket.id.as_str()) {
+                    if header.state != State::Closed
+                        && let Some(build) = self.terminals.get(&card.ticket.id)
+                        && build.turn != docket_core::herdr::Turn::Building
+                    {
+                        let label = docket_core::pickup::Pickup::from(build.turn).label();
+                        card.detail = format!("{} · {label}", card.ticket.id);
+                        card.compact = Some(label.into());
+                    } else if review.contains(card.ticket.id.as_str()) {
                         card.detail = format!("{} · in review", card.ticket.id);
                         card.compact = Some("in review".into());
                         if header.state == State::Ready {

@@ -18,15 +18,33 @@ pub struct Hold {
 #[serde(rename_all = "snake_case")]
 pub enum Pickup {
     Building,
+    TurnEnded,
+    BuildBlocked,
+    BuildError,
     Held,
     WaitingOnYou,
     Unclaimed,
+}
+
+impl From<crate::herdr::Turn> for Pickup {
+    fn from(turn: crate::herdr::Turn) -> Self {
+        use crate::herdr::Turn;
+        match turn {
+            Turn::Building => Self::Building,
+            Turn::Ended => Self::TurnEnded,
+            Turn::Blocked => Self::BuildBlocked,
+            Turn::Error => Self::BuildError,
+        }
+    }
 }
 
 impl Pickup {
     #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
+            Self::TurnEnded => "turn_ended",
+            Self::BuildBlocked => "build_blocked",
+            Self::BuildError => "build_error",
             Self::WaitingOnYou => "waiting_on_you",
             Self::Building | Self::Held | Self::Unclaimed => self.label(),
         }
@@ -35,6 +53,9 @@ impl Pickup {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Building => "building",
+            Self::TurnEnded => "turn ended",
+            Self::BuildBlocked => "build blocked",
+            Self::BuildError => "build error",
             Self::Held => "held",
             Self::WaitingOnYou => "waiting on you",
             Self::Unclaimed => "unclaimed",

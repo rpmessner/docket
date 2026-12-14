@@ -434,6 +434,7 @@ mod tests {
             t.labels = Some(crate::herdr::Labels {
                 role: Some(role.into()),
                 ticket: None,
+                scratch: None,
             });
             t.cwd = cwd.map(Path::to_owned);
             snapshot.terminals.insert(address.into(), t);

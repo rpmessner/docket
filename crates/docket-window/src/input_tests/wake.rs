@@ -77,7 +77,9 @@ fi
 if test "$2" = t55; then
   tickets=test-1.1
   if test -s "$TMPDIR/build"; then read -r tickets < "$TMPDIR/build"; fi
-  echo '{"state":"live","labels":{"ticket":"'"$tickets"'"}}'
+  status=null
+  test ! -f "$TMPDIR/turn-ended" || status='{"state":"done"}'
+  echo '{"state":"live","labels":{"ticket":"'"$tickets"'"},"status":'"$status"'}'
   exit 0
 fi
 echo '{"cwd":"'"$TMPDIR"'","labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
@@ -2464,6 +2466,52 @@ fn go_wording_on_graph_and_reader() {
                 assert!(!s.visible("Mark go"));
             }
         }
+    }
+}
+
+#[test]
+fn ended_turn_on_go_and_board() {
+    if !isolated("ended_turn_on_go_and_board") {
+        return;
+    }
+    fs::File::create(env::temp_dir().join("build")).unwrap();
+    fs::File::create(env::temp_dir().join("turn-ended")).unwrap();
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+            .unwrap();
+        reload(&mut s, Some("t99"));
+        if width < 800. {
+            s.hit("Decisions");
+        }
+        s.hit("Go");
+        let state = s.state();
+        watch_shot(&mut s, &format!("go-{width}"));
+        if width < 800. {
+            s.hit("Tickets");
+        }
+        s.hit("Board");
+        if s.visible("tile-test-1") {
+            s.hit("tile-test-1");
+        }
+        watch_shot(&mut s, &format!("board-{width}"));
+        assert_eq!(state.pickup_by_repo[&root]["test-1.1"].pickup, "turn_ended");
+        assert_eq!(state.stalled_by_repo[&root], 1);
+        let repo = docket_core::Repository::load(&root).unwrap();
+        s.shell
+            .update(&mut s.app, |shell, _| shell.dashboard(&repo))
+            .rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .flat_map(|cell| &cell.cards)
+            .find(|card| {
+                card.ticket.id == "test-1.1" && card.compact.as_deref() == Some("turn ended")
+            })
+            .expect("Board names the ended turn");
     }
 }
 
