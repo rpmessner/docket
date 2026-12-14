@@ -634,8 +634,9 @@ Screen states and their words:
     (null on the map). `ui send graph map [FILTER]` and `ui send graph focus ID` change them.
 
 42. (owner, 2026-12-14, docket-q-8180f93acef67b81) Keep decisions outside the tracked tree.
-    Use `<git common dir>/docket/` alongside Go and holds rather than the user data folder:
-    Git already identifies the clone across worktrees, without a checkout path mapping.
+    The coordinator chose `<git common dir>/docket/` alongside Go and holds rather than
+    the user data folder. Git already identifies the clone across worktrees without a
+    checkout path mapping.
     Keep the ask, evidence, answers and history together in `questions/<id>.md`, and each
     request and outcome together in `steps/<id>.json`. Writers serialize on the main checkout
     lock and publish each complete file atomically. Ticket status and notes stay tracked,
