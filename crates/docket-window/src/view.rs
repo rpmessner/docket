@@ -135,9 +135,15 @@ impl Shell {
     ) -> gpui::Stateful<Div> {
         let label = model::name(&repo.root);
         let active = index == self.repo;
-        let button = if repo.readable().is_some() {
+        let button = if repo.lists_pulls() {
             let mut button = t
                 .button_frame(("repo", index), active)
+                .when(repo.watched() && !active, |b| {
+                    b.bg(rgb(t.background))
+                        .border_1()
+                        .border_color(rgb(t.border))
+                        .text_color(rgb(t.muted))
+                })
                 .relative()
                 .map(crate::hit!(format!("repo frame {label}")))
                 .child(
@@ -151,18 +157,21 @@ impl Shell {
                 .flex_none()
                 .px_2()
                 .gap_0p5()
-                .when(self.coordinator_warning(&repo.root).is_some(), |button| {
-                    button.child(
-                        div()
-                            .relative()
-                            .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
-                            .flex_none()
-                            .px_0p5()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(if active { t.background } else { t.colors[0] }))
-                            .child("!"),
-                    )
-                });
+                .when(
+                    !repo.watched() && self.coordinator_warning(&repo.root).is_some(),
+                    |button| {
+                        button.child(
+                            div()
+                                .relative()
+                                .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
+                                .flex_none()
+                                .px_0p5()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(rgb(if active { t.background } else { t.colors[0] }))
+                                .child("!"),
+                        )
+                    },
+                );
             for (name, event, color, n) in [
                 (
                     "questions",
@@ -178,6 +187,9 @@ impl Shell {
                 ),
                 ("go", Event::ShowGo, t.colors[1], self.go_count(index)),
             ] {
+                if repo.watched() && event != Event::ShowPulls {
+                    continue;
+                }
                 if let Some(count) = count_label(n) {
                     button = button.child(
                         t.dot(count, color)
@@ -366,7 +378,7 @@ impl Render for Shell {
             .child(notices)
             .child(body)
             .children(self.limit_controls(t, cx))
-            .child(self.footer(t, cx))
+            .when(!self.watched(), |root| root.child(self.footer(t, cx)))
             .child(monitor)
     }
 }

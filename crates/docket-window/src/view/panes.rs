@@ -130,6 +130,9 @@ impl Shell {
                 t.colors[1],
             ),
         ] {
+            if self.watched() && event != Event::ShowPulls {
+                continue;
+            }
             tabs = tabs.child(
                 t.counted_inline(
                     tab(t, label, active && !self.desk.layout.reading()),
@@ -143,12 +146,19 @@ impl Shell {
     }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         let body = stack().flex_1().min_h_0();
-        let Some(repo) = self.repo() else {
+        let Some(repo) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.repos.get(self.repo))
+            .filter(|r| r.lists_pulls())
+        else {
             return body
                 .children(self.outage_heading(t, cx))
                 .children(self.outage(t));
         };
-        if self.desk.decision == State::Go {
+        if self.desk.decision == State::Go
+            && let Some(repo) = repo.readable()
+        {
             return self.go_panel(repo, t, cx);
         }
         if self.desk.decision == State::PullReading {
@@ -229,7 +239,7 @@ impl Shell {
     pub(super) fn panes(&self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let layout = self.desk.layout;
         let mut desk = stack().gap_0().flex_1().min_h_0();
-        if layout.narrow() {
+        if layout.narrow() && !self.watched() {
             desk = desk.child(
                 group(t)
                     .child(self.pane_tab(t, Pane::Tickets, "Tickets", cx))
@@ -275,7 +285,7 @@ impl Shell {
         if layout.split() || layout.decisions() {
             let right = pane()
                 .flex_1()
-                .when(layout.split(), Styled::pl_px)
+                .when(self.split_visible(), Styled::pl_px)
                 .child(self.decision_tabs(t, cx))
                 .map(|right| {
                     if layout.reading()
@@ -289,7 +299,7 @@ impl Shell {
                 .children(modal);
             panes = panes.child(right);
         }
-        if layout.split() {
+        if self.split_visible() {
             panes = panes.child(self.divider_view(t, cx));
         }
         desk.child(panes)
