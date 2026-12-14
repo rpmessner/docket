@@ -774,6 +774,14 @@ Screen states and their words:
     changes a label. A covered notice says the repo has no coordinator. Without a
     destination keep the usual undelivered receipt.
 
+    (docket-v4f) If exactly one terminal labeled `role=coordinator` in the checkout
+    cannot receive notices, route them to the reachable global coordinator. The checkout
+    entry in `docket coordinator --json` has `source: covered`, `global_address` and
+    a `warning` string, never `address`. The warning names the terminal and asks to
+    remove its label. Show it in `docket coordinator`, the window's coordinator line
+    and `docket check` for that repo. Without a reachable global, keep `unreachable`.
+    Conflicts and multiple labels still block fallback. Parking takes precedence.
+
     | Repo status | Action |
     | --- | --- |
     | Own | Focus this repo's address only |

@@ -27,6 +27,13 @@ pub(super) fn run(root: &std::path::Path, args: &crate::Args<'_>) -> Result<Exit
         report
             .warnings
             .extend(config.deprecations().into_iter().map(str::to_owned));
+        if config.contains(root)
+            && let Some(warning) = config
+                .resolve(root, &docket_core::herdr::snapshot())
+                .label_warning()
+        {
+            report.warnings.push(warning.to_owned());
+        }
     }
     if Repository::main_checkout(root).is_ok_and(|main| main == root) {
         match docket_platform::window_config()
