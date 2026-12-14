@@ -2,7 +2,7 @@
 id: docket-lpu
 title: "A hold disappears when a sync rewrites its ticket file"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "A transient blocker no longer reads as a revoked approval; holds end only by release, owner step outcome, or a closure seen on two full reads; main checkout only; tests and gate pass."
 ---
 
 From the skills coordinator 2026-12-13: 'docket hold sk-t9u.2 --waits-on sk-t9u.3' vanished without a release while its target was still in progress, right after the main checkout fast-forwarded. Both ticket files were rewritten in place by the merge and sk-t9u.2's merged copy briefly said in_progress. The window then announced the ticket as ready. If a hold is dropped whenever its ticket is seen in_progress (or not ready), a sync can erase it.
