@@ -2,7 +2,7 @@
 id: docket-bgn
 title: "capacity lists held tickets as next to start"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "capacity next uses the same pickup classification as ready --go: only unclaimed approved work; excluded counts by reason; tests and gate pass."
 ---
 
 Reported by the dotfiles and skills coordinators, 2026-12-13; reproduced in skills on the installed build (Split desk at #92): `docket capacity --json` returned next = [sk-nda.8, sk-0x2, sk-9ro.7, sk-nda.9] while `docket hold --list --json` and `docket ready --go --json` showed all four as held. The skills launcher trusts next, so a held ticket could be started without a release.
