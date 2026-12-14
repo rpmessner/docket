@@ -497,6 +497,110 @@ fn coordinator_at(root: &Path) {
 }
 
 #[test]
+fn session_before_start() {
+    if !isolated("session_before_start") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "repos = [{root:?}]\ncoordinator_start = '/bin/false'"
+    )
+    .expect("write");
+    install(&mut s, Model::read(config.path()));
+    coordinator_at(&root);
+    s.hit("Go");
+    s.draw();
+    assert_eq!(s.state().coordinators[&root], "t42 (role=coordinator)");
+    s.app.update(|cx| {
+        assert!(
+            !cx.global::<super::Targets>()
+                .0
+                .contains_key("Start coordinator")
+        );
+    });
+}
+
+#[test]
+fn session_between_render_and_click() {
+    if !isolated("session_between_render_and_click") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let bin = env::temp_dir();
+    stub(&bin, "touch \"$TMPDIR/unexpected\"");
+    let launcher = bin.join("probe");
+    fs::rename(bin.join("gh"), &launcher).expect("launcher");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "repos = [{root:?}]\ncoordinator_start = {launcher:?}"
+    )
+    .expect("config");
+    install(&mut s, Model::read(config.path()));
+    s.hit("Go");
+    s.hit("Mark go");
+    install(&mut s, Model::read(config.path()));
+    coordinator_at(&root);
+    s.hit("Start coordinator");
+    assert!(!bin.join("unexpected").exists());
+    assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
+}
+
+#[test]
+fn start_live_session() {
+    if !isolated("start_live_session") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    let bin = env::temp_dir();
+    stub(
+        &bin,
+        r#"echo "$1" >> "$TMPDIR/launches"
+if test -f "$TMPDIR/fail-start"; then echo 'cannot start probe' >&2; exit 1; fi
+echo "$1" > "$TMPDIR/root"
+echo 'alpha: started at t42'"#,
+    );
+    let launcher = bin.join("launch probe");
+    fs::rename(bin.join("gh"), &launcher).expect("launcher");
+    stub(s.dir.path(), "echo '[]'");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(config, "repos = [{root:?}]\ncoordinator_start = 'wrong'\n[coordinator_starts]\n{root:?} = {launcher:?}").expect("write");
+    let load = || Model::read(config.path());
+    fs::File::create_new(bin.join("offline")).expect("offline");
+    install(&mut s, load());
+    s.hit("Go");
+    s.app.update(|cx| {
+        assert!(
+            !cx.global::<super::Targets>()
+                .0
+                .contains_key("Start coordinator")
+        );
+    });
+    fs::remove_file(bin.join("offline")).expect("online");
+    install(&mut s, load());
+    s.hit("Mark go");
+    install(&mut s, load());
+    fs::File::create_new(bin.join("fail-start")).expect("fail");
+    s.hit("Start coordinator");
+    s.bounds("cannot start probe");
+    fs::remove_file(bin.join("fail-start")).expect("success");
+    s.hit("Start coordinator");
+    install(&mut s, load());
+    assert_eq!(
+        fs::read_to_string(bin.join("launches")).expect("launches"),
+        format!("{0}\n{0}\n", root.display())
+    );
+    assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
+}
+
+#[test]
 fn choose_live_session() {
     use docket_core::coordinator::link::State;
     if !isolated("choose_live_session") {

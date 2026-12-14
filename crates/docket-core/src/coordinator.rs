@@ -14,6 +14,8 @@ pub struct Config {
     pub repos: Vec<PathBuf>,
     pub coordinator: Option<String>,
     pub coordinators: BTreeMap<PathBuf, String>,
+    pub coordinator_start: Option<PathBuf>,
+    pub coordinator_starts: BTreeMap<PathBuf, PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -117,6 +119,17 @@ impl Config {
                 (root, route)
             })
             .collect()
+    }
+    #[must_use]
+    pub fn launcher(&self, root: &Path) -> Option<PathBuf> {
+        self.coordinator_starts
+            .iter()
+            .find(|(p, _)| docket_platform::expand_home((*p).clone()) == root)
+            .map(|(_, p)| p)
+            .or(self.coordinator_start.as_ref())
+            .filter(|p| !p.as_os_str().is_empty())
+            .cloned()
+            .map(docket_platform::expand_home)
     }
     fn repo_hint(&self, root: &Path) -> Option<&String> {
         self.coordinators

@@ -109,7 +109,7 @@ docket capacity --json           # limit, running builds, and the approved ticke
 ```
 
 The window sends the coordinator a one-line notice when a ticket enters the approved queue and
-when a listed pull request merges or closes. docket launches nothing itself, and `--owner` is an
+when a listed pull request merges or closes. Docket never starts an agent automatically. `--owner` is an
 assertion, not authentication: agents are told never to pass it.
 
 ### Hold approved work
@@ -141,11 +141,27 @@ worktree. Start with `docket capacity --json` to see which approved tickets fit.
 No config edit or label is needed. Run `docket coordinator --json` to see which
 terminal the window will notify and why.
 
-The window looks first for `role=coordinator` in that folder, then for a single
-foreground agent with no parent terminal or `ticket` label. If two agents qualify,
-it sends nothing. Pick one with `hc label t7 role=coordinator` (replace `t7` with
-its address). If neither rule finds a session, the window tries the optional
-per-repo address, then the global one. It never saves a discovered address.
+The status line names the coordinator. Hover over the repo to see why Docket chose it.
+The window looks first for `role=coordinator` in the main checkout, then for a single
+foreground agent with no parent terminal or `ticket` label. If neither rule finds a
+match, it checks the per-repo address, then the global one, against live Herdr sessions.
+If several sessions qualify or none can receive notices, open **Go** and choose
+**Use this one**. This moves the coordinator label in Herdr.
+
+When Herdr confirms there’s no agent in the main checkout, **Go → Start coordinator**
+runs your configured executable with the repo path as its only argument, without a shell.
+Set `coordinator_start` at the top of `config.toml` or override it by repo:
+
+```toml
+coordinator_start = "~/bin/coordinator-start"
+
+[coordinator_starts]
+"~/code/site" = "~/bin/site-coordinator"
+```
+
+The launcher should print `repo: started at ADDRESS` or `repo: already running at ADDRESS`
+and exit 0, or explain the failure on stderr and exit 1. Docket waits up to 15 seconds
+for the labelled agent after the command returns. If it fails, check Herdr before trying again.
 
 Keep the window open. When a new coordinator appears, it gets one line listing
 ready Go marks. If notices are waiting, look for `!` on the repo button and the

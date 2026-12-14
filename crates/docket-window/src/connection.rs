@@ -1,3 +1,4 @@
+mod start;
 use crate::{Shell, theme::Theme};
 use docket_core::coordinator::link::{Link, Session, State};
 use gpui::{Div, Window, div, prelude::*, px, rgb};
@@ -10,6 +11,9 @@ use std::{
 #[derive(Default)]
 pub(super) struct Actions {
     choosing: BTreeMap<PathBuf, Result<(), String>>,
+    starts: BTreeMap<PathBuf, start::Request>,
+    visible: Option<PathBuf>,
+    checking: Option<gpui::Task<()>>,
 }
 
 pub(super) struct Tip(pub String, pub Theme);
@@ -50,6 +54,9 @@ impl Shell {
 
     pub(super) fn connection_text(&self, root: &Path, detail: bool) -> Option<String> {
         let link = self.link(root)?;
+        if self.starting(link) {
+            return Some("Starting coordinator…".into());
+        }
         let warning = self.coordinator_warning(root);
         let mut text = match link.state(warning.is_some()) {
             State::Connected | State::Trouble => {
@@ -72,6 +79,44 @@ impl Shell {
         Some(text)
     }
 
+    // Opening Go must not expose a Start button from an earlier poll. Leaving
+    // the tab drops the check, so an old response cannot authorize a new visit.
+    pub(super) fn check_start(&mut self, cx: &Context<Self>) {
+        let visible = self.decisions_visible() && self.desk.decision == crate::State::Go;
+        let root = self.checkout_root().filter(|_| visible).map(Path::to_owned);
+        if self.connections.visible == root {
+            return;
+        }
+        self.connections.visible.clone_from(&root);
+        self.connections.checking = None;
+        let Some(root) = root else { return };
+        let Some(model) = &self.model else { return };
+        if !model.routes.get(&root).is_some_and(Link::can_start)
+            || model.routing.launcher(&root).is_none()
+        {
+            return;
+        }
+        let config = model.routing.clone();
+        self.connections.checking = Some(cx.spawn(async move |this, cx| {
+            let (root, link) = cx
+                .background_spawn(async move {
+                    let link = config.link(&root, &docket_core::herdr::snapshot());
+                    (root, link)
+                })
+                .await;
+            drop(this.update(cx, |shell, cx| {
+                shell.connections.checking = None;
+                if let Some(old) = shell.model.as_mut().and_then(|m| m.routes.get_mut(&root))
+                    && old.can_start()
+                {
+                    *old = link;
+                    shell.wake_ready(false, cx);
+                }
+                cx.notify();
+            }));
+        }));
+    }
+
     pub(super) fn connection_panel(
         &self,
         root: &Path,
@@ -80,6 +125,38 @@ impl Shell {
     ) -> Option<Div> {
         let link = self.link(root)?;
         let mut panel = div().flex().flex_col().flex_none().px_3().py_2().gap_1();
+        if self.starting(link) {
+            return Some(panel.child("Starting coordinator…"));
+        }
+        let error = self
+            .connections
+            .starts
+            .get(&link.main)
+            .and_then(|s| s.error.as_ref());
+        if let Some(reason) = error {
+            panel = panel.child(
+                div()
+                    .text_color(rgb(t.colors[2]))
+                    .map(crate::hit!(reason.clone()))
+                    .child(reason.clone()),
+            );
+        }
+        if link.can_start() {
+            if self.connections.checking.is_some() {
+                return None;
+            }
+            let path = root.to_owned();
+            return Some(if self.model.as_ref()?.routing.launcher(root).is_some() {
+                panel.items_start().child(
+                    t.button("start-coordinator", "Start coordinator".into(), false)
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.start_coordinator(&path, cx);
+                        })),
+                )
+            } else {
+                panel.child("No coordinator start command is configured.")
+            });
+        }
         if let Some(result) = self.connections.choosing.get(root) {
             match result {
                 Ok(()) => return Some(panel.child("Updating Herdr…")),
@@ -89,7 +166,7 @@ impl Shell {
             }
         }
         if link.state(false) != State::Choose {
-            return None;
+            return error.is_some().then_some(panel);
         }
         let mut rows = div()
             .id("coordinator-sessions")

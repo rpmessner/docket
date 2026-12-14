@@ -39,6 +39,7 @@ pub struct Session {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
+    pub main: PathBuf,
     pub route: Route,
     pub sessions: Vec<Session>,
     pub name: Option<String>,
@@ -47,6 +48,11 @@ pub struct Link {
 }
 
 impl Link {
+    #[must_use]
+    pub fn can_start(&self) -> bool {
+        step(self.state(false), Event::Start).is_ok_and(|s| s.effects.contains(&Effect::Launch))
+    }
+
     #[must_use]
     pub fn state(&self, failed: bool) -> State {
         let event = if failed && self.observation == Event::Found {
@@ -111,6 +117,7 @@ impl Config {
         let main = Self::main(root);
         let route = self.resolve_at(root, snapshot, &main);
         let mut link = Link {
+            main: main.as_deref().unwrap_or(root).to_owned(),
             route,
             sessions: Vec::new(),
             name: None,
@@ -198,5 +205,21 @@ impl Config {
             set(other, "role=")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_verified_absence_allows_start() {
+        for row in TABLE {
+            for &from in row.from {
+                let launches =
+                    step(from, row.event).is_ok_and(|s| s.effects.contains(&Effect::Launch));
+                assert_eq!(launches, from == State::None && row.event == Event::Start);
+            }
+        }
     }
 }

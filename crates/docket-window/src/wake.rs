@@ -16,6 +16,16 @@ pub(super) struct Receipts {
     ids: BTreeMap<String, Entry>,
     unclaimed: BTreeMap<String, jiff::Timestamp>,
 }
+impl Receipts {
+    fn sync(&mut self, address: Option<&str>, queue: &std::collections::BTreeSet<String>) {
+        if address.is_some() && self.address.as_deref() != address {
+            self.address = address.map(str::to_owned);
+            self.ids.clear();
+        }
+        self.ids.retain(|id, _| queue.contains(id));
+        self.unclaimed.retain(|id, _| queue.contains(id));
+    }
+}
 mod receipt;
 use receipt::{Effect as Action, Event as Response, State as Receipt};
 
@@ -174,14 +184,16 @@ impl Shell {
         self.wakes
             .retain(|root, _| model.repos.iter().any(|r| &r.root == root));
         for (root, queue) in &model.queue {
+            if model
+                .routes
+                .get(root)
+                .is_some_and(|link| self.starting(link))
+            {
+                continue;
+            }
             let address = model.coordinator(root);
             let receipts = self.wakes.entry(root.clone()).or_default();
-            if address.is_some() && receipts.address.as_deref() != address {
-                receipts.address = address.map(str::to_owned);
-                receipts.ids.clear();
-            }
-            receipts.ids.retain(|id, _| queue.contains(id));
-            receipts.unclaimed.retain(|id, _| queue.contains(id));
+            receipts.sync(address, queue);
             let Some(repo) = model
                 .repos
                 .iter()
