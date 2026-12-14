@@ -191,10 +191,15 @@ docket hold --list --json
 docket release app-2
 ```
 
-Holds live in the shared Git folder under `docket/hold/`. They never clear Go. They expire
-when the ticket loses ready approval or the ticket it awaits closes in a configured repo.
-Existing `--waits-on owner` holds appear in Your steps. Resolving one saves its outcome
-and releases that hold. Use `step create` for new owner requests.
+Holds live in the shared Git folder under `docket/hold/`. Release removes a hold immediately
+without clearing Go. Existing `--waits-on owner` holds appear in Your steps. In the main
+checkout, Done or Cannot do saves the outcome and immediately releases that exact hold.
+Use `step create` for new owner requests.
+
+Otherwise the main checkout removes a hold only after two full reads agree:
+the held ticket closed, the ticket it awaits closed, or the owner revoked the original Go.
+A blocked or temporarily missing ticket keeps its hold. A held `in_progress` ticket shows
+as building. If it returns to open without closing, the hold applies again.
 The window skips held work, open linked steps and questions, and open pull requests whose branch names
 include the ticket ID. It sends one ready notice when the last such wait ends.
 

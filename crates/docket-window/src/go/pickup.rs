@@ -42,6 +42,7 @@ impl Model {
             .get(root)
             .and_then(|qs| open_question(qs, id));
         let pull = pulls.branch_pull(root, id);
+        let building = docket_core::pickup::building(ticket, hold, building);
         let target = hold.map(|h| h.waits_on.as_str());
         let step = self.steps.get(root).and_then(|rows| {
             rows.iter()
