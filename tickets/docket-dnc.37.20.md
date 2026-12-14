@@ -2,7 +2,7 @@
 id: docket-dnc.37.20
 title: "Start or focus a repo's coordinator from the window"
 type: feature
-status: open
+status: closed
 priority: 1
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Status line starts or focuses a repo's coordinator through the launcher, default launcher from PATH, global fallback named with a start for the repo's own; one state table, rendered tests and gate pass. Focus on a fallback or unlabelled coordinator needs skills sk-nda.18."
 ---
 
 Owner, 2026-12-13: 'I remember asking for a way to launch the coordinator in Herdr or focus it when it already exists.' Today: the shell command coord <repo> does both. In the window, Start coordinator exists (docket-ds5) but only on the Go tab, only when the owner has set coordinator_start in his config (he has not), and there is no way to jump to a coordinator that is running.
