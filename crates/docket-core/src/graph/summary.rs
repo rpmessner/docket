@@ -42,66 +42,86 @@ fn group(done: bool, building: bool, ready: usize, go: usize, outside: bool) -> 
     }
 }
 
-impl Epic<'_> {
-    fn outside_blockers(&self, repo: &Repository) -> Vec<OutsideBlocker> {
-        let mut seen = BTreeSet::new();
-        let mut blockers = Vec::new();
-        for node in self.nodes.iter().filter(|n| n.state != State::Closed) {
-            for id in &node.ticket.blocked_by {
-                if !seen.insert(id) || id == self.id {
-                    continue;
-                }
-                let resolved = repo.blocker_closed(node.ticket, id);
-                if resolved {
-                    continue;
-                }
-                let (title, epic, project) = if let Some(t) = repo.get(id) {
-                    if t.parent.as_deref() == Some(self.id) {
-                        continue;
-                    }
-                    (
-                        Some(t.title.clone()),
-                        t.blocking_epic(repo)
-                            .map(|e| (e.id.clone(), e.title.clone())),
-                        None,
-                    )
-                } else if let Some(edge) = node.ticket.foreign_blockers.get(id) {
-                    let name = edge
-                        .repo
-                        .as_deref()
-                        .and_then(std::path::Path::file_name)
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("unresolved");
-                    (edge.title.clone(), edge.epic.clone(), Some(name.to_owned()))
-                } else {
-                    continue;
-                };
-                let (epic, epic_title) = epic.unzip();
-                blockers.push(OutsideBlocker {
-                    ticket: id.clone(),
-                    title,
-                    epic,
-                    epic_title,
-                    repo: project,
-                    resolved,
-                });
+fn outside_blockers<'a>(
+    repo: &Repository,
+    source: Option<&str>,
+    children: impl Iterator<Item = &'a crate::Ticket>,
+) -> Vec<OutsideBlocker> {
+    let mut seen = BTreeSet::new();
+    let mut blockers = Vec::new();
+    for ticket in children {
+        for id in &ticket.blocked_by {
+            if !seen.insert(id) || Some(id.as_str()) == source {
+                continue;
             }
+            let resolved = repo.blocker_closed(ticket, id);
+            if resolved {
+                continue;
+            }
+            let (title, epic, project) = if let Some(t) = repo.get(id) {
+                if t.parent.as_deref() == source
+                    && (source.is_some() || t.ticket_type != crate::TicketType::Epic)
+                {
+                    continue;
+                }
+                (
+                    Some(t.title.clone()),
+                    t.blocking_epic(repo)
+                        .map(|e| (e.id.clone(), e.title.clone())),
+                    None,
+                )
+            } else if let Some(edge) = ticket.foreign_blockers.get(id) {
+                let name = edge
+                    .repo
+                    .as_deref()
+                    .and_then(std::path::Path::file_name)
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("unresolved");
+                (edge.title.clone(), edge.epic.clone(), Some(name.to_owned()))
+            } else {
+                continue;
+            };
+            let (epic, epic_title) = epic.unzip();
+            blockers.push(OutsideBlocker {
+                ticket: id.clone(),
+                title,
+                epic,
+                epic_title,
+                repo: project,
+                resolved,
+            });
         }
-        blockers
     }
+    blockers
+}
 
+impl Epic<'_> {
     #[must_use]
     pub fn summary(&self, repo: &Repository) -> Summary {
-        let total = self.nodes.len();
-        let count = |state| self.nodes.iter().filter(|n| n.state == state).count();
+        Summary::of(
+            repo,
+            Some(self.id),
+            &self.nodes.iter().map(|n| (n.ticket, n.state)),
+        )
+    }
+}
+
+impl Summary {
+    pub(super) fn of<'a>(
+        repo: &Repository,
+        epic: Option<&str>,
+        children: &(impl ExactSizeIterator<Item = (&'a crate::Ticket, State)> + Clone),
+    ) -> Self {
+        let total = children.len();
+        let count = |state| children.clone().filter(|(_, s)| *s == state).count();
         let closed = count(State::Closed);
         let ready = count(State::Ready);
-        let remaining = || self.nodes.iter().filter(|n| n.state != State::Closed);
+        let remaining = || children.clone().filter(|(_, s)| *s != State::Closed);
         let go = remaining()
-            .filter(|n| matches!(n.ticket.decision(), Decision::Go(_)))
+            .filter(|(t, _)| matches!(t.decision(), Decision::Go(_)))
             .count();
-        let blockers = self.outside_blockers(repo);
-        Summary {
+        let blockers = outside_blockers(repo, epic, remaining().map(|(ticket, _)| ticket));
+        Self {
             group: group(
                 closed == total,
                 count(State::Building) > 0,

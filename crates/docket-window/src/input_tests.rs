@@ -1849,6 +1849,9 @@ fn right_reader_keeps_each_finder_in_place_and_restores_questions() {
         let (_, id) = s.ask(None);
         s.hit("question badge");
         s.hit(tab);
+        if tab == "Board" {
+            s.hit("tile-test-1");
+        }
         s.shell.update(&mut s.app, |shell, _| {
             shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
         });

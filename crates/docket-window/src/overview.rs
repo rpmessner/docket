@@ -1,0 +1,344 @@
+//! One return position, filter and keyboard grid for both ticket maps.
+use crate::{Shell, theme::Theme};
+use docket_core::graph::EpicGroup;
+use gpui::{Div, FocusHandle, ScrollHandle, div, prelude::*, rgb};
+use std::collections::BTreeMap;
+
+docket_fsm::machine! {
+    states { Map, Focus }
+    events { Open, Return, Filter, FollowVisible, FollowHidden, BackMap, BackFocus }
+    effects { Fit, Rewind, Save, Reveal, Restore, ClearLinks }
+    refusals { AlreadyHere }
+    transitions {
+        Map | Focus + Open => Focus / [ClearLinks, Fit];
+        Focus + Return => Map / [ClearLinks];
+        Map | Focus + FollowVisible => Map / [Save, Reveal];
+        Map | Focus + FollowHidden => Focus / [Save, Fit];
+        Map | Focus + BackMap => Map / [Restore];
+        Map | Focus + BackFocus => Focus / [Restore];
+        Map | Focus + Filter => Map / [ClearLinks, Rewind];
+    }
+    refuse { Map + Return => AlreadyHere; }
+}
+
+const FILTERS: [(&str, Option<EpicGroup>); 5] = [
+    ("All", None),
+    ("Active", Some(EpicGroup::Active)),
+    ("Cross-blocked", Some(EpicGroup::CrossBlocked)),
+    ("Idle", Some(EpicGroup::Idle)),
+    ("Finished", Some(EpicGroup::Finished)),
+];
+
+pub(crate) struct Origin {
+    pub mode: State,
+    pub id: String,
+    pub offset: gpui::Point<gpui::Pixels>,
+    pub expanded: Option<String>,
+    pub camera: Option<crate::graph::Camera>,
+}
+
+#[derive(Default)]
+pub(crate) struct Overview {
+    mode: Option<State>,
+    pub filter: Option<EpicGroup>,
+    pub scroll: ScrollHandle,
+    pub expanded: Option<String>,
+    pub highlight: Option<String>,
+    pub history: Vec<Origin>,
+    requested: gpui::Pixels,
+    tiles: BTreeMap<String, FocusHandle>,
+}
+
+pub(crate) trait Item {
+    fn id(&self) -> &str;
+    fn group(&self) -> EpicGroup;
+    fn content(&self, t: Theme) -> Div;
+}
+
+fn columns(width: u32) -> usize {
+    match width {
+        0..=499 => 1,
+        500..=749 => 2,
+        750..=999 => 3,
+        _ => 4,
+    }
+}
+
+impl Overview {
+    pub(crate) fn at_map() -> Self {
+        Self {
+            mode: Some(State::Map),
+            ..Self::default()
+        }
+    }
+    pub(crate) fn load(&mut self, count: usize, requested: bool) {
+        if self.mode.is_none() && count > 0 {
+            self.mode = Some(if requested || count <= 2 {
+                State::Focus
+            } else {
+                State::Map
+            });
+        }
+    }
+    pub(crate) fn includes(&self, group: EpicGroup) -> bool {
+        self.filter.is_none_or(|f| f == group)
+    }
+    pub(crate) fn on_map(&self) -> bool {
+        self.mode == Some(State::Map)
+    }
+    pub(crate) fn filter(&self) -> &'static str {
+        FILTERS
+            .into_iter()
+            .find(|(_, group)| *group == self.filter)
+            .map_or("All", |(name, _)| name)
+    }
+    // The two grids can have different heights. GPUI clamps at the bottom;
+    // carry the requested position across that clamp until the owner scrolls.
+    pub(crate) fn transfer_scroll(&mut self) {
+        let mut offset = self.scroll.offset();
+        if offset.y.abs() == self.scroll.max_offset().y && self.requested < offset.y {
+            offset.y = self.requested;
+            self.scroll.set_offset(offset);
+        } else {
+            self.requested = offset.y;
+        }
+    }
+    pub(crate) fn offset(&self) -> f32 {
+        self.scroll.offset().y.into()
+    }
+
+    pub(crate) fn request(
+        &self,
+        filter: Option<&str>,
+        open: bool,
+    ) -> Result<(Event, Option<EpicGroup>), String> {
+        Ok(if open {
+            (Event::Open, self.filter)
+        } else if let Some(name) = filter {
+            let (_, group) = FILTERS
+                .into_iter()
+                .find(|(label, _)| label.eq_ignore_ascii_case(name))
+                .ok_or("Unknown epic filter.")?;
+            (Event::Filter, group)
+        } else {
+            (Event::Return, self.filter)
+        })
+    }
+    pub(crate) fn navigate(
+        &mut self,
+        event: Event,
+        group: Option<EpicGroup>,
+    ) -> Result<(State, Step), String> {
+        let mode = self.mode.ok_or("No epics to show.")?;
+        let next = step(mode, event).map_err(|_already| "Already on the epic map.")?;
+        self.mode = Some(next.to);
+        if next.effects.contains(&Effect::ClearLinks) {
+            self.history.clear();
+            self.highlight = None;
+        }
+        if next.effects.contains(&Effect::Rewind) {
+            self.expanded = None;
+            self.filter = group;
+            self.requested = gpui::Pixels::default();
+            self.scroll.set_offset(gpui::Point::default());
+        }
+        Ok((mode, next))
+    }
+    fn groups<'a, I: Item>(
+        &self,
+        items: &'a [I],
+    ) -> impl Iterator<Item = (&'static str, Vec<&'a I>)> {
+        FILTERS.into_iter().filter_map(|(name, group)| {
+            let group = group.filter(|g| self.includes(*g))?;
+            let items: Vec<_> = items.iter().filter(|d| d.group() == group).collect();
+            (!items.is_empty()).then_some((name, items))
+        })
+    }
+    pub(crate) fn reveal_tile(&self, items: &[impl Item], window: &gpui::Window, width: u32) {
+        self.scroll_to(items, width, |d| {
+            self.tiles.get(d.id()).is_some_and(|h| h.is_focused(window))
+        });
+    }
+    pub(crate) fn scroll_to<I: Item>(&self, items: &[I], width: u32, matches: impl Fn(&I) -> bool) {
+        let mut row = 0_usize;
+        for (_, items) in self.groups(items) {
+            row = row.saturating_add(1);
+            for chunk in items.chunks(columns(width)) {
+                if chunk.iter().any(|d| matches(d)) {
+                    self.scroll.scroll_to_item(row);
+                    return;
+                }
+                row = row.saturating_add(1);
+            }
+        }
+    }
+    pub(crate) fn prepare_tiles(
+        &mut self,
+        items: &[impl Item],
+        root: Option<&FocusHandle>,
+        window: &mut gpui::Window,
+        cx: &mut Context<Shell>,
+    ) {
+        if self.on_map() {
+            for d in items {
+                self.tiles
+                    .entry(d.id().to_owned())
+                    .or_insert_with(|| cx.focus_handle().tab_stop(true));
+            }
+        } else if self.tiles.values().any(|h| h.is_focused(window))
+            && let Some(root) = root
+        {
+            root.focus(window, cx);
+        }
+    }
+    pub(crate) fn map_bar(&self, t: Theme, cx: &Context<Shell>) -> Div {
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .text_sm()
+            .px_4()
+            .py_2()
+            .flex_none();
+        for (label, group) in FILTERS {
+            row = row.child(t.filter(label, self.filter == group).on_click(cx.listener(
+                move |s, _, _, cx| {
+                    drop(s.epic_map(Some(label), None));
+                    cx.notify();
+                },
+            )));
+        }
+        row
+    }
+    pub(crate) fn tiles<I: Item>(
+        &self,
+        items: &[I],
+        width: u32,
+        t: Theme,
+        cx: &Context<Shell>,
+        links: impl Fn(&I) -> Option<Div>,
+    ) -> Div {
+        let columns = columns(width);
+        let mut list = div()
+            .id("epic-map")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .px_4()
+            .pb_4()
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll();
+        let mut groups = self.groups(items).peekable();
+        if groups.peek().is_none() {
+            list = list.child("No matching epics. Choose All to see every epic.");
+        }
+        for (name, items) in groups {
+            list = list.child(
+                div()
+                    .flex_none()
+                    .text_sm()
+                    .text_color(rgb(t.muted))
+                    .child(format!("{name} · {}", items.len())),
+            );
+            for chunk in items.chunks(columns) {
+                let mut line = div()
+                    .grid()
+                    .grid_cols(u16::try_from(columns).unwrap_or(1))
+                    .gap_2()
+                    .flex_none();
+                for d in chunk {
+                    line = line.child(
+                        self.tile(*d, t, cx)
+                            .when_some(links(d), |tile, needs| tile.gap_1().child(needs)),
+                    );
+                }
+                list = list.child(line);
+            }
+        }
+        div().flex().flex_col().flex_1().min_h_0().child(list)
+    }
+    fn tile(&self, d: &impl Item, t: Theme, cx: &Context<Shell>) -> gpui::Stateful<Div> {
+        let id = d.id().to_owned();
+        let key = id.clone();
+        div()
+            .id(gpui::SharedString::from(id.clone()))
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .px_3()
+            .map(|el| {
+                if d.group() == EpicGroup::Finished {
+                    el.py_1()
+                } else {
+                    el.py_2()
+                }
+            })
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(if self.highlight.as_ref() == Some(&id) {
+                t.accent
+            } else {
+                t.border
+            }))
+            .bg(rgb(t.surface))
+            .cursor_pointer()
+            .text_sm()
+            .map(crate::hit!(format!("tile-{id}")))
+            .hover(|s| s.border_color(rgb(t.accent)))
+            .when_some(self.tiles.get(&id), InteractiveElement::track_focus)
+            .focus(|s| s.border_color(rgb(t.accent)))
+            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
+                if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.is_held {
+                    drop(s.epic_map(None, Some(&key)));
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                drop(s.epic_map(None, Some(&id)));
+                cx.notify();
+            }))
+            .child(d.content(t))
+    }
+}
+
+impl Theme {
+    pub(crate) fn map_return(self, cx: &Context<Shell>) -> gpui::Stateful<Div> {
+        self.button("epic-map-return", "Epic map".into(), false)
+            .on_click(cx.listener(|s, _, _, cx| {
+                drop(s.epic_map(None, None));
+                cx.notify();
+            }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn map_transitions() {
+        for row in TABLE {
+            for &from in row.from {
+                let next = step(from, row.event);
+                let (target, effects): (_, &[Effect]) = match row.event {
+                    Event::Open => (State::Focus, &[Effect::ClearLinks, Effect::Fit]),
+                    Event::Return if from == State::Map => {
+                        assert_eq!(next, Err(Refused::AlreadyHere));
+                        continue;
+                    }
+                    Event::Return => (State::Map, &[Effect::ClearLinks]),
+                    Event::Filter => (State::Map, &[Effect::ClearLinks, Effect::Rewind]),
+                    Event::FollowVisible => (State::Map, &[Effect::Save, Effect::Reveal]),
+                    Event::FollowHidden => (State::Focus, &[Effect::Save, Effect::Fit]),
+                    Event::BackMap => (State::Map, &[Effect::Restore]),
+                    Event::BackFocus => (State::Focus, &[Effect::Restore]),
+                };
+                let next = next.expect("transition");
+                assert_eq!(next.to, target);
+                assert_eq!(next.effects, effects);
+            }
+        }
+    }
+}

@@ -714,6 +714,27 @@ Screen states and their words:
     `ui send graph follow EPIC BLOCKER` with the waiting epic and blocking ticket IDs,
     then `ui send graph back` to return.
 
+46. (docket-dnc.37.10) Board and Graph share decision 41's map, filter, scroll and
+    focused epic. Switching between them keeps the epic or map. Leaving for another
+    tab and returning restores it. Reselecting either active tab resets to All at the top.
+    Count Graph pages, not the extra Board tile: three or more open the map; fewer
+    open the existing Board with all unfinished rows and a finished-project summary.
+    Graph still opens the first page for one or two.
+
+    Board tiles use Graph groups and progress, but count only Board cards in Blocked,
+    Ready, Building and Done order. Parked children contribute to progress, not lanes.
+    Finished tiles show name and total. Group tickets outside a project in one **No project**
+    tile by the same rules (`@none` in the control interface). It has no Graph page;
+    switching to Graph there returns to the map. Focus shows just the chosen project's
+    Board, including its lane totals, filters and **View all** links. **Epic map** or
+    Escape returns. Board accepts the same `ui send graph map` and `graph focus` commands
+    and reports `graph_mode`, `graph_filter`, `map_scroll` and `epic` as in decision 41.
+
+    **Needs** and **Back to …** stay on Graph. After following a link, Board shows
+    the highlighted tile or the focused destination's rows. Switching straight back
+    to Graph preserves the trip. Opening a tile, returning to the map or changing
+    the filter on either tab ends the trip.
+
 ## Acceptance checks
 
 1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show

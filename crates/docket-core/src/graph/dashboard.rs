@@ -1,5 +1,5 @@
 //! Read-only board. Counts include hidden completions and finished projects.
-use super::{Repository, State, Ticket};
+use super::{Repository, State, Summary, Ticket};
 use crate::{Status, TicketType};
 use std::{
     cmp::Reverse,
@@ -92,6 +92,99 @@ fn detail(
 
 #[must_use]
 pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> Dashboard<'a> {
+    project_board(repo, live, Scope::All)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope<'a> {
+    All,
+    Project(Option<&'a str>),
+}
+
+#[derive(Debug)]
+pub struct Project {
+    pub id: Option<String>,
+    pub title: String,
+    pub summary: Summary,
+    pub counts: [usize; 4],
+}
+
+fn parent<'a>(repo: &Repository, ticket: &'a Ticket) -> Option<&'a str> {
+    ticket.parent.as_deref().filter(|id| {
+        repo.get(id)
+            .is_some_and(|t| t.ticket_type == TicketType::Epic && !t.is_backlogged())
+    })
+}
+
+/// Group like Graph, including pages with only parked children. Lane counts
+/// include only Board cards. Don't load documents or lay out edges for tiles.
+#[must_use]
+pub fn projects(repo: &Repository, live: Option<&BTreeSet<String>>) -> Vec<Project> {
+    let tickets = repo.list(None, None);
+    let mut groups = BTreeMap::<Option<&str>, Vec<_>>::new();
+    for &ticket in &tickets {
+        let epic = ticket.parent.as_deref().filter(|id| {
+            repo.get(id)
+                .is_some_and(|t| t.ticket_type == TicketType::Epic)
+        });
+        let card = !ticket.is_backlogged() && ticket.ticket_type != TicketType::Epic;
+        let state = super::state(repo, ticket, live);
+        if epic.is_some() {
+            groups.entry(epic).or_default().push((ticket, state));
+        }
+        if card && parent(repo, ticket).is_none() {
+            groups.entry(None).or_default().push((ticket, state));
+        }
+    }
+    tickets
+        .into_iter()
+        .filter(|t| t.ticket_type == TicketType::Epic)
+        .map(Some)
+        .chain([None])
+        .filter_map(|epic| {
+            let id = epic.map(|t| t.id.as_str());
+            let kids = groups.remove(&id)?;
+            let summary = Summary::of(repo, id, &kids.iter().copied());
+            let counts = headers().map(|h| {
+                kids.iter()
+                    .filter(|(t, s)| {
+                        *s == h.state
+                            && t.ticket_type != TicketType::Epic
+                            && !t.is_backlogged()
+                            && parent(repo, t) == id
+                    })
+                    .count()
+            });
+            Some(Project {
+                id: id.map(str::to_owned),
+                title: epic.map_or("No project", |t| t.title.as_str()).to_owned(),
+                summary,
+                counts,
+            })
+        })
+        .collect()
+}
+
+fn headers() -> [Header; 4] {
+    [
+        (State::Blocked, "Blocked"),
+        (State::Ready, "Ready"),
+        (State::Building, "Building"),
+        (State::Closed, "Done"),
+    ]
+    .map(|(state, title)| Header {
+        state,
+        title,
+        count: 0,
+    })
+}
+
+#[must_use]
+pub fn project_board<'a>(
+    repo: &'a Repository,
+    live: Option<&BTreeSet<String>>,
+    scope: Scope<'_>,
+) -> Dashboard<'a> {
     let mut tickets = repo.list(None, None);
     tickets.retain(|t| !t.is_backlogged());
     let counts = super::unblock_counts(&tickets);
@@ -100,10 +193,10 @@ pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> D
         if ticket.ticket_type == TicketType::Epic {
             continue;
         }
-        let parent = ticket.parent.as_deref().filter(|id| {
-            repo.get(id)
-                .is_some_and(|t| t.ticket_type == TicketType::Epic && !t.is_backlogged())
-        });
+        let parent = parent(repo, ticket);
+        if matches!(scope, Scope::Project(id) if id != parent) {
+            continue;
+        }
         let [blocked, ready, building, done] = groups.entry(parent).or_default();
         let state = super::state(repo, ticket, live);
         let cell = match state {
@@ -128,17 +221,7 @@ pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> D
             unblocks,
         });
     }
-    let mut headers = [
-        (State::Blocked, "Blocked"),
-        (State::Ready, "Ready"),
-        (State::Building, "Building"),
-        (State::Closed, "Done"),
-    ]
-    .map(|(state, title)| Header {
-        state,
-        title,
-        count: 0,
-    });
+    let mut headers = headers();
     let mut rows = Vec::new();
     let mut finished = Vec::new();
     let mut epics: Vec<_> = tickets
@@ -162,7 +245,7 @@ pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> D
             }
         }
         let [_, ready, _, done] = &mut cells;
-        if done.count == total {
+        if scope == Scope::All && done.count == total {
             finished.push(format!("{title} ({total})"));
             continue;
         }
