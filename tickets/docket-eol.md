@@ -2,7 +2,7 @@
 id: docket-eol
 title: "Guided Mac-side setup for the remote window (docket config, repos, checks)"
 type: task
-status: in_progress
+status: open
 priority: 2
 parent: null
 blocked_by: []
@@ -27,3 +27,6 @@ Which Mac-side steps he meant.
 ## Acceptance
 - [ ] The owner ran the script on the Mac and the far docket answers ready and question listings through Herdr
 - [ ] Nothing private about the Mac is in a tracked file
+
+## Notes
+- 2026-12-14 user: 2026-12-14: script built and in a pull request; status reset to open by the coordinator (build ended). Stays open until the owner has run setup/work-mac.sh against work_mac and the far checks pass.

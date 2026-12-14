@@ -2,7 +2,7 @@
 id: docket-r1l
 title: "Launcher entry: docket appears in the Omarchy app menu and can be reopened from it"
 type: task
-status: in_progress
+status: open
 priority: 2
 parent: null
 blocked_by: []
