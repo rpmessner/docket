@@ -87,25 +87,133 @@ mod tests {
         serde_json::from_slice(&output.stdout).expect("JSON")
     }
     const URL: &str = "https://github.com/demo/alpha/pull/7";
-    fn ask_pull(repo: &Repo) -> String {
-        let out = repo
-            .cmd(&[
+    #[test]
+    fn pull_approval_requests_belong_on_the_pull_requests_tab() {
+        let repo = Repo::new();
+        for args in [
+            vec![
                 "new",
-                "--pull",
+                "--ticket",
+                "test-1",
+                "--kind",
+                "confirm",
+                "--title",
+                "Merge GW2 pull request 1?",
+                "--ask",
+                "Ready?",
+                "--evidence",
+                "test-1",
+                "--evidence",
+                "https://github.com/rpmessner/GW2AccountInfo/pull/1",
+            ],
+            vec![
+                "new",
+                "--ticket",
+                "test-1",
+                "--kind",
+                "text",
+                "--title",
+                "See (https://github.com/demo/app/pull/7).",
+                "--ask",
+                "APPROVE?",
+            ],
+            vec![
+                "new",
+                "--ticket",
+                "test-1",
+                "--kind",
+                "confirm",
+                "--title",
+                "Land?",
+                "--ask",
+                "Ready for [this](https://github.com/demo/app/pull/7/files)?",
+            ],
+            vec![
+                "new",
+                "--ticket",
+                "test-1",
+                "--kind",
+                "confirm",
+                "--title",
+                "Release",
+                "--ask",
+                "Ship it?",
+                "--evidence",
                 URL,
+            ],
+            vec![
+                "new", "--pull", URL, "--kind", "confirm", "--title", "Ready?", "--ask", "Proceed?",
+            ],
+            vec!["new", "--pull"],
+            vec!["new", "--pull=https://github.com/demo/app/pull/7"],
+            vec![
+                "new",
                 "--kind",
                 "confirm",
                 "--title",
                 "Merge?",
+                "--evidence",
+                "https://github.com/demo/pull/pull/7",
+            ],
+            vec![
+                "new",
+                "--kind",
+                "confirm",
+                "--title",
+                "Merge GW2 pull request 1?",
+                "--evidence",
+                "https://github.com/rpmessner/GW2AccountInfo/pull/1",
+            ],
+        ] {
+            let out = repo.cmd(&args).output().expect("new");
+            assert_eq!(out.status.code(), Some(2), "{out:?}");
+            let error = std::str::from_utf8(&out.stderr).expect("stderr");
+            for phrase in [
+                "Pull requests tab",
+                "owner in chat",
+                "repo to be added",
+                "do not file a question",
+            ] {
+                assert!(error.contains(phrase), "{args:?}: {error}");
+            }
+            assert_eq!(out.stdout, b"");
+        }
+        assert!(!repo.cwd.join("questions").exists());
+    }
+    #[test]
+    fn ticket_questions_can_cite_pulls_or_discuss_branch_merges() {
+        let repo = Repo::new();
+        for (title, ask, evidence) in [
+            ("Publish the fix", "How should we publish it?", URL),
+            ("Merged changes", "Which shipment for the island?", URL),
+            ("Merge branches?", "Merge main into staging?", "test-1"),
+            ("Approve?", "Ship?", "https://example.org/demo/app/pull/7"),
+        ] {
+            let q = repo.ok(&[
+                "new",
+                "--ticket",
+                "test-1",
+                "--kind",
+                "choice",
+                "--title",
+                title,
                 "--ask",
-                "Ship?",
-                "--recommend",
-                "yes",
-            ])
-            .output()
-            .expect("new");
-        let q = success(&out);
-        assert_eq!(out.stderr, b"");
+                ask,
+                "--option",
+                "Now",
+                "--option",
+                "Later",
+                "--evidence",
+                evidence,
+            ]);
+            assert_eq!(q.evidence, [evidence]);
+        }
+    }
+    fn window_approval(repo: &Repo) -> String {
+        let q = docket_core::question::Questions::open(&repo.cwd)
+            .expect("store")
+            .approve_pull(URL.into())
+            .expect("Approve");
         assert_eq!(q.evidence, [URL]);
         q.header.id
     }
@@ -135,9 +243,11 @@ mod tests {
     #[test]
     fn pull_json_and_check_need_no_ticket() {
         let repo = Repo::new();
-        let id = ask_pull(&repo);
+        let id = window_approval(&repo);
         let out = repo.cmd(&["show", &id, "--json"]).output().expect("show");
-        assert_eq!(success(&out).header.pull.as_deref(), Some(URL));
+        let q = success(&out);
+        assert_eq!(q.header.pull.as_deref(), Some(URL));
+        assert!(q.approves(URL));
         assert!(
             std::str::from_utf8(&out.stdout)
                 .expect("json")
@@ -158,7 +268,7 @@ mod tests {
     #[test]
     fn merge_hook_input_matches_only_the_accepted_url() {
         let repo = Repo::new();
-        let id = ask_pull(&repo);
+        let id = window_approval(&repo);
         let bin = Path::new(env!("CARGO_BIN_EXE_docket"))
             .parent()
             .expect("bin");
@@ -199,6 +309,8 @@ mod tests {
             }
             assert_eq!(out.status.code(), Some(i32::from(!accepted)));
         };
+        check(URL, true);
+        repo.ok(&["reopen", &id, "--owner"]);
         check(URL, false);
         repo.ok(&["answer", &id, "--owner", "--accept"]);
         check(URL, true);
