@@ -1,9 +1,19 @@
 docket_fsm::machine! {
-    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Evidence, Timeline, TimelineReading, TimelineDocument, Pulls, PullReading, Go, GoReading, List, ListReading, ListDocument, Backlog, BacklogReading, BacklogDocument }
-    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowTimeline, ShowBacklog, ShowPulls, ShowGo, ShowList, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark, Go, Ungo }
+    states { Dashboard, Reading, Document, Graph, GraphReading, GraphDocument, Questions, Steps, Evidence, Timeline, TimelineReading, TimelineDocument, Pulls, PullReading, Go, GoReading, List, ListReading, ListDocument, Backlog, BacklogReading, BacklogDocument }
+    events { Home, Pick, Close, OpenDocument, Back, ShowGraph, ShowQuestions, ShowSteps, ShowTimeline, ShowBacklog, ShowPulls, ShowGo, ShowList, Switch, Next, Previous, ZoomIn, ZoomOut, Reset, Toggle, Inspect, Accept, Choose, Write, AskEvidence, Defer, Reopen, Resend, Mark, Go, Ungo }
     effects { Clear, Select, ReadDocument, Return, Respond, Preview, WriteGo }
     refusals { NoTicket, NoDocument, NotOnGraph, NotOnQuestions }
     transitions {
+        Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Steps | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls | PullReading | List | ListReading | ListDocument | Go | GoReading | Backlog | BacklogReading | BacklogDocument + ShowSteps => Steps / [Clear];
+        Steps + Switch => Steps / [Clear];
+        Steps + Home => Dashboard / [Clear];
+        Steps + ShowGraph => Graph / [Clear];
+        Steps + ShowQuestions => Questions / [Clear];
+        Steps + ShowTimeline => Timeline / [Clear];
+        Steps + ShowBacklog => Backlog / [Clear];
+        Steps + ShowPulls => Pulls / [Clear];
+        Steps + ShowGo => Go / [Clear];
+        Steps + ShowList => List / [Clear];
         Dashboard | Reading | Document | Graph | GraphReading | GraphDocument | Questions | Evidence | Timeline | TimelineReading | TimelineDocument | Pulls | PullReading | List | ListReading | ListDocument | Go | GoReading | Backlog | BacklogReading | BacklogDocument + ShowBacklog => Backlog / [Clear];
         Backlog | BacklogReading | BacklogDocument + Home => Dashboard / [Clear];
         Backlog | BacklogReading | BacklogDocument + ShowGraph => Graph / [Clear];
@@ -117,6 +127,27 @@ docket_fsm::machine! {
         GraphDocument + ZoomOut => GraphDocument;
     }
     refuse {
+        Steps + Pick => NoTicket;
+        Steps + Close => NoTicket;
+        Steps + OpenDocument => NoTicket;
+        Steps + Back => NoDocument;
+        Steps + Next => NotOnGraph;
+        Steps + Previous => NotOnGraph;
+        Steps + ZoomIn => NotOnGraph;
+        Steps + ZoomOut => NotOnGraph;
+        Steps + Reset => NotOnGraph;
+        Steps + Toggle => NotOnGraph;
+        Steps + Inspect => NotOnQuestions;
+        Steps + Accept => NotOnQuestions;
+        Steps + Choose => NotOnQuestions;
+        Steps + Write => NotOnQuestions;
+        Steps + AskEvidence => NotOnQuestions;
+        Steps + Defer => NotOnQuestions;
+        Steps + Reopen => NotOnQuestions;
+        Steps + Resend => NotOnQuestions;
+        Steps + Mark => NotOnQuestions;
+        Steps + Go => NoTicket;
+        Steps + Ungo => NoTicket;
         Backlog + Close => NoTicket;
         Backlog | BacklogDocument + OpenDocument => NoTicket;
         Backlog | BacklogDocument + Go => NoTicket;
@@ -370,6 +401,7 @@ mod tests {
                     ),
                     Event::Home
                     | Event::ShowQuestions
+                    | Event::ShowSteps
                     | Event::ShowList
                     | Event::ShowBacklog
                     | Event::ShowTimeline

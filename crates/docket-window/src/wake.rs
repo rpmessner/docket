@@ -1,6 +1,9 @@
 //! Keep a window-local receipt per ready ID and destination. Never persist a route.
 use crate::{Shell, model};
-use docket_core::question::delivery::{DeliveryError, Wake};
+use docket_core::{
+    pickup::Pickup,
+    question::delivery::{DeliveryError, Wake},
+};
 use gpui::{AppContext, Context};
 use std::{
     collections::BTreeMap,
@@ -26,7 +29,7 @@ impl Receipts {
         self.unclaimed.retain(|id, _| queue.contains(id));
     }
 }
-mod receipt;
+pub(super) mod receipt;
 use receipt::{Effect as Action, Event as Response, State as Receipt};
 
 #[derive(Clone)]
@@ -49,7 +52,15 @@ impl Entry {
     }
 }
 
-const BACKOFF: &[u64] = &[1, 2, 4];
+pub(super) const BACKOFF: &[u64] = &[1, 2, 4];
+pub(super) fn response(result: &Result<(), DeliveryError>, retry: bool) -> Response {
+    match result {
+        Ok(()) => Response::Success,
+        Err(DeliveryError::Refused(_)) if retry => Response::Refused,
+        Err(DeliveryError::Uncertain(_)) => Response::Ambiguous,
+        Err(_) => Response::Failure,
+    }
+}
 
 docket_fsm::machine! {
     states { Absent, Seen }
@@ -218,10 +229,7 @@ impl Shell {
                 let Some(ticket) = repo.get(id) else { continue };
                 let building = docket_core::graph::building(ticket, self.live.as_ref());
                 let row = model.pickup(&self.pulls, root, ticket, building);
-                if matches!(
-                    row.state,
-                    docket_core::pickup::Pickup::Held | docket_core::pickup::Pickup::WaitingOnYou
-                ) {
+                if matches!(row.state, Pickup::Held | Pickup::WaitingOnYou) {
                     receipts.ids.remove(id);
                     receipts.unclaimed.remove(id);
                     continue;
@@ -250,7 +258,8 @@ impl Shell {
                     delivered: None,
                 });
                 // Keep startup baselines, but defer a new paste until the first PR read.
-                if model.unreadable_questions.contains(root)
+                if model.unreadable_steps.contains(root)
+                    || model.unreadable_questions.contains(root)
                     || (!self.pulls.settled(root) && address.is_some())
                 {
                     // A failed read is not a release. Re-arm refused batches for
@@ -348,12 +357,7 @@ impl Shell {
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
-                let event = match &result {
-                    Ok(()) => Response::Success,
-                    Err(DeliveryError::Refused(_)) if !delays.is_empty() => Response::Refused,
-                    Err(DeliveryError::Uncertain(_)) => Response::Ambiguous,
-                    Err(_) => Response::Failure,
-                };
+                let event = response(&result, !delays.is_empty());
                 let reason = result.err().map(DeliveryError::reason);
                 if let Wake::Ready(batch) = notice
                     && address.is_some()

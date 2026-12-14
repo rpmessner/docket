@@ -1,4 +1,5 @@
 mod store;
+pub use store::steps;
 mod write;
 pub use write::{GoReceipt, Triage, TriageReceipt};
 

@@ -136,7 +136,10 @@ fn options<'a>(
                 if cmd.path == "question new" && key == "--pull" {
                     return Err(help::error(current, &crate::question::PULL_REFUSAL));
                 }
-                let key = if arg == "--ryan" && cmd.flags.iter().any(|f| f.0 == "--owner") {
+                let key = if arg == "--ryan"
+                    && !cmd.path.starts_with("step ")
+                    && cmd.flags.iter().any(|f| f.0 == "--owner")
+                {
                     if !warned {
                         writeln!(
                             io::stderr().lock(),

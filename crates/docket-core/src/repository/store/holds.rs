@@ -52,7 +52,7 @@ impl Repository {
         self.holds.keys().filter(|id| self.get(id).is_none())
     }
 
-    fn approval(&self, id: &str) -> Option<&str> {
+    pub(super) fn approval(&self, id: &str) -> Option<&str> {
         let ticket = self.get(id)?;
         if ticket.ticket_type == TicketType::Epic
             || graph::state(self, ticket, Some(&BTreeSet::new())) != graph::State::Ready

@@ -1,7 +1,7 @@
 use super::*;
 use gpui::{Pixels, Point};
 impl Session {
-    fn text_at(&mut self, text: &str, index: usize) -> Point<Pixels> {
+    pub(super) fn text_at(&mut self, text: &str, index: usize) -> Point<Pixels> {
         self.app.update(|cx| {
             let targets = &cx.global::<TextTargets>().0;
             let layout = targets
@@ -13,7 +13,7 @@ impl Session {
             p
         })
     }
-    fn select_text(&mut self, start: Point<Pixels>, end: Point<Pixels>) {
+    pub(super) fn select_text(&mut self, start: Point<Pixels>, end: Point<Pixels>) {
         self.press(start.x.into(), start.y.into());
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position: end,
@@ -44,7 +44,7 @@ impl Session {
         self.select_text(start, end);
         assert_eq!(self.copied().as_deref(), Some(prefix));
     }
-    fn copied(&mut self) -> Option<String> {
+    pub(super) fn copied(&mut self) -> Option<String> {
         self.app
             .update(|cx| docket_platform::copy_text(cx, "unchanged"));
         self.list_key("ctrl-c");

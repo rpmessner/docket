@@ -93,7 +93,7 @@ impl Session {
         shell.model = self.shell.update(&mut self.app, |s, _| s.model.take());
         Self::with_shell(shell, self.dir, width, 720.)
     }
-    fn drag_to(&mut self, x: f32) {
+    pub(super) fn drag_to(&mut self, x: f32) {
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position: point(px(x), px(350.)),
             pressed_button: Some(MouseButton::Left),

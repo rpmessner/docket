@@ -9,6 +9,9 @@ use std::{collections::BTreeMap, ops::Range};
 fn distance(a: Pixels, b: Pixels) -> u32 {
     u32::from(a).abs_diff(u32::from(b))
 }
+fn dragged(origin: Point<Pixels>, p: Point<Pixels>) -> bool {
+    distance(origin.x, p.x) > 4 || distance(origin.y, p.y) > 4
+}
 mod element;
 
 docket_fsm::machine! {
@@ -44,6 +47,7 @@ pub(super) enum Pane {
     PullCard,
     Pulls,
     Questions,
+    Steps,
     Preview,
 }
 
@@ -95,6 +99,7 @@ impl Block {
 pub(super) struct Selection {
     state: State,
     span: Option<Span>,
+    click_origin: Option<Point<Pixels>>,
     color: u32,
     blocks: BTreeMap<Pane, BTreeMap<usize, Block>>,
 }
@@ -103,6 +108,7 @@ impl Default for Selection {
         Self {
             state: State::Idle,
             span: None,
+            click_origin: None,
             color: 0,
             blocks: BTreeMap::default(),
         }
@@ -129,6 +135,16 @@ impl Selection {
             state: self.state,
             span: self.span.clone(),
             ..Self::default()
+        }
+    }
+    // GPUI can emit a click after dragging out of a button and back onto it.
+    pub(super) fn is_click(&self, event: &gpui::ClickEvent) -> bool {
+        match event {
+            gpui::ClickEvent::Mouse(e) => {
+                self.click_origin == Some(e.down.position)
+                    && !dragged(e.down.position, e.up.position)
+            }
+            gpui::ClickEvent::Keyboard(_) | gpui::ClickEvent::Touch(_) => true,
         }
     }
     pub(super) fn active(&self, pane: Pane) -> bool {
@@ -347,10 +363,7 @@ impl Selection {
             && (s.pointer != p)
         {
             s.pointer = p;
-            if self.state == State::Dragging
-                || distance(s.origin.x, p.x) > 4
-                || distance(s.origin.y, p.y) > 4
-            {
+            if self.state == State::Dragging || dragged(s.origin, p) {
                 self.apply(Event::Move);
             }
         }
@@ -383,6 +396,7 @@ impl Shell {
         if e.button != MouseButton::Left || self.divider.dragging() {
             return;
         }
+        self.selection.click_origin = Some(e.position);
         let span = self.selection.press(e, w);
         if self.selection.span.is_some() {
             cx.notify();
@@ -400,6 +414,13 @@ impl Shell {
         }
     }
     pub(super) fn text_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self
+            .selection
+            .click_origin
+            .is_some_and(|from| dragged(from, e.position))
+        {
+            self.selection.click_origin = None;
+        }
         if !matches!(self.selection.state, State::Pressed | State::Dragging) {
             return;
         }
@@ -465,6 +486,7 @@ impl Shell {
                 &self.scroll.answer
             }
             Pane::Questions => &self.scroll.questions,
+            Pane::Steps => &self.steps.scroll,
             Pane::Answers => &self.inbox.answers.scroll.0.borrow().base_handle,
             Pane::Preview => &self.scroll.preview,
             Pane::Board => &self.scroll.board,
