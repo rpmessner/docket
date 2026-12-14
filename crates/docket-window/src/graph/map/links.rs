@@ -45,6 +45,9 @@ impl Shell {
             return Err("Open Graph first.".into());
         }
         let Some(origin) = g.map.history.last() else {
+            if g.on_map() && g.many_epics() {
+                return self.move_graph(Event::GraphTab, g.current, g.map.filter, None);
+            }
             return self.epic_map(None, None);
         };
         let index = g.diagrams().iter().position(|d| d.id == origin.id);
