@@ -89,8 +89,16 @@ requests also raise desktop notifications while the window is open.
 ## Merge approval on the Pull requests screen
 
 Open the pull request with “What to try” steps in the body, then stop. The owner
-clicks **Approve** on the **Pull requests** screen. Do not run `docket question new --pull`
-or file a question for a merge. The window records a `confirm` question with the
+clicks **Approve** on the **Pull requests** tab. If the repo isn't listed, name the
+pull request to the owner in chat or ask for the repo to be added. Do not file a
+question for a merge.
+
+`docket question new` requires `--ticket` and refuses `--pull`. You can cite a
+GitHub pull request as evidence for another decision. If its URL appears in the
+title, ask or evidence, the command refuses questions with the whole word
+`merge`, `approve`, `land` or `ship` in the title or ask, regardless of case.
+
+The window records a `confirm` question with the
 pull request URL in `pull` and `evidence`. The owner's `accept` answer satisfies
 the merge-approval hook.
 
@@ -141,9 +149,14 @@ offline: `docket ready --go --json` includes `pickup`, any `hold`, and `pulls_ch
 
 ### Start a coordinator
 
+List the repo in [`repos`](#configure) first. That entry covers its linked worktrees,
+including paths written with `~` or a symlink. Without a matching entry, Docket sends
+no Herdr notices, even to the original asker or a labeled coordinator. The CLI still
+saves answers and prints `not a configured repo: no notice sent`.
+
 Open one top-level Herdr agent session in the repo’s **main checkout**, not a linked
 worktree. Start with `docket capacity --json` to see which approved tickets fit.
-No config edit or label is needed. Run `docket coordinator --json` to see which
+No terminal address or label is needed. Run `docket coordinator --json` to see which
 terminal the window will notify and why.
 
 The window looks first for `role=coordinator` in that folder, then for a single
@@ -196,7 +209,7 @@ longer controls capacity. Verify with `docket ready --go` and `docket capacity -
 
 ```toml
 repos = ["~/code/app", "~/code/site"]
-coordinator = "t1"                 # optional global fallback
+coordinator = "t1"                 # optional fallback for listed repos
 notifications = true               # desktop notifications; false turns them off
 owner_name = "Alex"                # optional; used in window copy only
 

@@ -231,8 +231,7 @@ impl Shell {
                 indices.len(),
                 cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
                     range
-                        .filter_map(|i| rows.get(*indices.get(i)?))
-                        .map(|row| s.list_row(row, t, cx))
+                        .filter_map(|i| Some(s.list_row(i, rows.get(*indices.get(i)?)?, t, cx)))
                         .collect()
                 }),
             )
@@ -242,7 +241,21 @@ impl Shell {
         );
         view
     }
-    fn list_row(&self, r: &Row, t: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn list_row(
+        &self,
+        index: usize,
+        r: &Row,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        // Six text cells per virtual row, independent of the visible range.
+        let cell = |column, text| {
+            crate::selection::Pane::List.list_cell(
+                cx,
+                index.saturating_mul(6).saturating_add(column),
+                text,
+            )
+        };
         let id = r.id.clone();
         let epic = if r.is_epic {
             "Epic"
@@ -255,6 +268,10 @@ impl Shell {
         div()
             .id(gpui::SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                crate::selection::Pane::List.padding(cx),
+            )
             .flex()
             .items_center()
             .gap_3()
@@ -273,13 +290,13 @@ impl Shell {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().child(r.title.clone()))
+                    .child(div().truncate().child(cell(0, r.title.clone())))
                     .child(
                         div()
                             .truncate()
                             .text_xs()
                             .text_color(rgb(t.muted))
-                            .child(format!("{id}  ·  {epic}")),
+                            .child(cell(1, format!("{id}  ·  {epic}"))),
                     ),
             )
             .child(
@@ -288,7 +305,8 @@ impl Shell {
                     .flex_none()
                     .w(px(72.))
                     .text_color(rgb(t.color(r.state)))
-                    .child(
+                    .child(cell(
+                        2,
                         if self
                             .repo()
                             .and_then(|repo| repo.get(&id))
@@ -297,22 +315,26 @@ impl Shell {
                             "Backlog"
                         } else {
                             label(r.state)
-                        },
-                    ),
+                        }
+                        .to_owned(),
+                    )),
             )
-            .child(format!("P{}", r.priority))
+            .child(cell(3, format!("P{}", r.priority)))
             .child(
                 div()
                     .flex_none()
                     .w(px(128.))
                     .text_xs()
                     .text_color(rgb(t.muted))
-                    .child(div().child(format!("Age {}d", r.age)))
-                    .child(div().child(if r.changed == 0 {
-                        "Changed today".into()
-                    } else {
-                        format!("Changed {}d ago", r.changed)
-                    })),
+                    .child(div().child(cell(4, format!("Age {}d", r.age))))
+                    .child(div().child(cell(
+                        5,
+                        if r.changed == 0 {
+                            "Changed today".into()
+                        } else {
+                            format!("Changed {}d ago", r.changed)
+                        },
+                    ))),
             )
             .on_click(cx.listener(move |s, _, _, cx| s.activate(Event::Pick, Some(id.clone()), cx)))
     }

@@ -87,25 +87,133 @@ mod tests {
         serde_json::from_slice(&output.stdout).expect("JSON")
     }
     const URL: &str = "https://github.com/demo/alpha/pull/7";
-    fn ask_pull(repo: &Repo) -> String {
-        let out = repo
-            .cmd(&[
+    #[test]
+    fn pull_approval_requests_belong_on_the_pull_requests_tab() {
+        let repo = Repo::new();
+        for args in [
+            vec![
                 "new",
-                "--pull",
+                "--ticket",
+                "test-1",
+                "--kind",
+                "confirm",
+                "--title",
+                "Merge GW2 pull request 1?",
+                "--ask",
+                "Ready?",
+                "--evidence",
+                "test-1",
+                "--evidence",
+                "https://github.com/rpmessner/GW2AccountInfo/pull/1",
+            ],
+            vec![
+                "new",
+                "--ticket",
+                "test-1",
+                "--kind",
+                "text",
+                "--title",
+                "See (https://github.com/demo/app/pull/7).",
+                "--ask",
+                "APPROVE?",
+            ],
+            vec![
+                "new",
+                "--ticket",
+                "test-1",
+                "--kind",
+                "confirm",
+                "--title",
+                "Land?",
+                "--ask",
+                "Ready for [this](https://github.com/demo/app/pull/7/files)?",
+            ],
+            vec![
+                "new",
+                "--ticket",
+                "test-1",
+                "--kind",
+                "confirm",
+                "--title",
+                "Release",
+                "--ask",
+                "Ship it?",
+                "--evidence",
                 URL,
+            ],
+            vec![
+                "new", "--pull", URL, "--kind", "confirm", "--title", "Ready?", "--ask", "Proceed?",
+            ],
+            vec!["new", "--pull"],
+            vec!["new", "--pull=https://github.com/demo/app/pull/7"],
+            vec![
+                "new",
                 "--kind",
                 "confirm",
                 "--title",
                 "Merge?",
+                "--evidence",
+                "https://github.com/demo/pull/pull/7",
+            ],
+            vec![
+                "new",
+                "--kind",
+                "confirm",
+                "--title",
+                "Merge GW2 pull request 1?",
+                "--evidence",
+                "https://github.com/rpmessner/GW2AccountInfo/pull/1",
+            ],
+        ] {
+            let out = repo.cmd(&args).output().expect("new");
+            assert_eq!(out.status.code(), Some(2), "{out:?}");
+            let error = std::str::from_utf8(&out.stderr).expect("stderr");
+            for phrase in [
+                "Pull requests tab",
+                "owner in chat",
+                "repo to be added",
+                "do not file a question",
+            ] {
+                assert!(error.contains(phrase), "{args:?}: {error}");
+            }
+            assert_eq!(out.stdout, b"");
+        }
+        assert!(!repo.cwd.join("questions").exists());
+    }
+    #[test]
+    fn ticket_questions_can_cite_pulls_or_discuss_branch_merges() {
+        let repo = Repo::new();
+        for (title, ask, evidence) in [
+            ("Publish the fix", "How should we publish it?", URL),
+            ("Merged changes", "Which shipment for the island?", URL),
+            ("Merge branches?", "Merge main into staging?", "test-1"),
+            ("Approve?", "Ship?", "https://example.org/demo/app/pull/7"),
+        ] {
+            let q = repo.ok(&[
+                "new",
+                "--ticket",
+                "test-1",
+                "--kind",
+                "choice",
+                "--title",
+                title,
                 "--ask",
-                "Ship?",
-                "--recommend",
-                "yes",
-            ])
-            .output()
-            .expect("new");
-        let q = success(&out);
-        assert_eq!(out.stderr, b"");
+                ask,
+                "--option",
+                "Now",
+                "--option",
+                "Later",
+                "--evidence",
+                evidence,
+            ]);
+            assert_eq!(q.evidence, [evidence]);
+        }
+    }
+    fn window_approval(repo: &Repo) -> String {
+        let q = docket_core::question::Questions::open(&repo.cwd)
+            .expect("store")
+            .approve_pull(URL.into())
+            .expect("Approve");
         assert_eq!(q.evidence, [URL]);
         q.header.id
     }
@@ -135,9 +243,11 @@ mod tests {
     #[test]
     fn pull_json_and_check_need_no_ticket() {
         let repo = Repo::new();
-        let id = ask_pull(&repo);
+        let id = window_approval(&repo);
         let out = repo.cmd(&["show", &id, "--json"]).output().expect("show");
-        assert_eq!(success(&out).header.pull.as_deref(), Some(URL));
+        let q = success(&out);
+        assert_eq!(q.header.pull.as_deref(), Some(URL));
+        assert!(q.approves(URL));
         assert!(
             std::str::from_utf8(&out.stdout)
                 .expect("json")
@@ -158,7 +268,7 @@ mod tests {
     #[test]
     fn merge_hook_input_matches_only_the_accepted_url() {
         let repo = Repo::new();
-        let id = ask_pull(&repo);
+        let id = window_approval(&repo);
         let bin = Path::new(env!("CARGO_BIN_EXE_docket"))
             .parent()
             .expect("bin");
@@ -199,6 +309,8 @@ mod tests {
             }
             assert_eq!(out.status.code(), Some(i32::from(!accepted)));
         };
+        check(URL, true);
+        repo.ok(&["reopen", &id, "--owner"]);
         check(URL, false);
         repo.ok(&["answer", &id, "--owner", "--accept"]);
         check(URL, true);
@@ -233,6 +345,81 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
+    fn answer_delivery_requires_a_configured_common_directory() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let repo = Repo::new();
+        let other = Repo::new();
+        let hc = repo.cwd.join("hc");
+        seed(
+            &hc,
+            r#"#!/bin/sh
+case "$1" in
+ ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
+ get) echo '{"address":"'"$2"'","labels":{},"foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"},"state":"live"}' ;;
+ send) echo "$*" >> "$HOME/messages"; echo '{}' ;;
+esac
+"#,
+        );
+        fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).expect("mode");
+        let run = |cwd: &Path, args: &[&str]| {
+            repo.cmd(args)
+                .current_dir(cwd)
+                .env("HOME", &repo.cwd)
+                .env(
+                    "PATH",
+                    std::env::join_paths([repo.cwd.as_path(), Path::new("/usr/bin")])
+                        .expect("path"),
+                )
+                .env("HC_TERMINAL_ID", "t7")
+                .output()
+                .expect("run")
+        };
+        let answer = |cwd: &Path, id: &str, expected: bool| {
+            #[derive(serde::Deserialize)]
+            struct Outcome {
+                delivered: bool,
+            }
+            let out = run(cwd, &["answer", id, "--owner", "--accept"]);
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(
+                serde_json::from_slice::<Outcome>(&out.stdout)
+                    .expect("receipt")
+                    .delivered,
+                expected
+            );
+            let log = repo.cwd.join("messages");
+            if expected {
+                assert!(fs::read_to_string(log).expect("notice").contains(id));
+            } else {
+                assert_eq!(out.stderr, b"not a configured repo: no notice sent\n");
+                assert!(!log.exists());
+            }
+        };
+        let direct = success(&run(
+            &repo.cwd,
+            &[
+                "new", "--ticket", "test-1", "--kind", "confirm", "--title", "Test", "--ask",
+                "ship?",
+            ],
+        ));
+        answer(&repo.cwd, &direct.header.id, false);
+        fs::create_dir(repo.cwd.join("docket")).expect("config");
+        let config = repo.cwd.join("docket/config.toml");
+        seed(
+            &config,
+            &format!("repos = ['{}']\ncoordinator = 't1'", other.cwd.display()),
+        );
+        answer(&repo.cwd, &repo.ask(), false);
+        fs::remove_file(&config).expect("replace config");
+        symlink(&repo.cwd, repo.cwd.join("alias")).expect("alias");
+        seed(&config, "repos = ['~/alias']\ncoordinator = 't1'");
+        answer(&repo.cwd, &repo.ask(), true);
+        repo.git(&["worktree", "add", "-q", "--orphan", "-b", "topic", "linked"]);
+        answer(&repo.cwd.join("linked"), &repo.ask(), true);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn answer_prefers_same_asker_then_falls_back_without_private_text() {
         use std::os::unix::fs::PermissionsExt;
         #[derive(serde::Deserialize)]
@@ -253,7 +440,10 @@ esac
         );
         fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).expect("mode");
         fs::create_dir(repo.cwd.join("docket")).expect("config");
-        seed(&repo.cwd.join("docket/config.toml"), "coordinator = 't8'");
+        seed(
+            &repo.cwd.join("docket/config.toml"),
+            &format!("repos = ['{}']\ncoordinator = 't8'", repo.cwd.display()),
+        );
         let run = |args: &[&str], name: &str| {
             repo.cmd(args)
                 .env(
@@ -312,6 +502,11 @@ esac
     fn sends_only_after_publication_and_notifies_on_reopen() {
         use std::os::unix::fs::PermissionsExt;
         let repo = Repo::new();
+        fs::create_dir(repo.cwd.join("docket")).expect("config");
+        seed(
+            &repo.cwd.join("docket/config.toml"),
+            &format!("repos = ['{}']", repo.cwd.display()),
+        );
         let hc = repo.cwd.join("hc");
         seed(
             &hc,

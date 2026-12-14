@@ -1,5 +1,5 @@
 //! The two question tabs share the existing question/evidence navigation and actions.
-use crate::{Shell, editor::Editor, theme::Theme};
+use crate::{Shell, editor::Editor, selection::Pane, theme::Theme};
 use docket_core::question::{Action, Kind, Question, State as Status, pull_identity};
 use gpui::{
     Div, Entity, KeyDownEvent, Pixels, Point, SharedString, UniformListScrollHandle, Window, div,
@@ -62,7 +62,7 @@ pub(super) struct Panel {
     filter: Filter,
     query: String,
     pub editor: Option<Entity<Editor>>,
-    scroll: UniformListScrollHandle,
+    pub scroll: UniformListScrollHandle,
 }
 impl Panel {
     pub(super) fn position(&self) -> Position {
@@ -232,7 +232,9 @@ impl Shell {
                             t.button("history-back", "Back to list".into(), false)
                                 .on_click(cx.listener(|s, _, _, cx| s.back_to_answers(cx))),
                         )
-                        .when_some(stamp(q), |d, at| d.child(date(at, &Zoned::now(), true))),
+                        .when_some(stamp(q), |d, at| {
+                            d.child(Pane::Questions.plain(cx, date(at, &Zoned::now(), true)))
+                        }),
                 )
                 .child(
                     div()
@@ -284,8 +286,10 @@ impl Shell {
                 items.len(),
                 cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
                     range
-                        .filter_map(|i| s.questions().get(*items.get(i)?))
-                        .map(|q| s.answer_row(q, &now, wide_date, t, cx))
+                        .filter_map(|i| {
+                            let q = s.questions().get(*items.get(i)?)?;
+                            Some(s.answer_row(i, q, &now, wide_date, t, cx))
+                        })
                         .collect()
                 }),
             )
@@ -354,6 +358,7 @@ impl Shell {
     }
     fn answer_row(
         &self,
+        index: usize,
         q: &Question,
         now: &Zoned,
         wide_date: bool,
@@ -364,17 +369,22 @@ impl Shell {
         let width = u32::from(self.size.width);
         let roomy = !self.desk.layout.split() || width.saturating_sub(self.ticket_width()) >= 500;
         let when = stamp(q).map_or_else(|| "—".into(), |at| date(at, now, false));
-        let meta = |width, text: String| {
+        // Reserve the kind column even when hidden so virtual rows keep stable offsets.
+        let cell = |column, text| {
+            Pane::Answers.list_cell(cx, index.saturating_mul(5).saturating_add(column), text)
+        };
+        let meta = |column, width, text: String| {
             div()
                 .text_xs()
                 .text_color(rgb(t.muted))
                 .w(px(width))
                 .truncate()
-                .child(text)
+                .child(cell(column, text))
         };
         line()
             .id(SharedString::from(key.clone()))
             .map(crate::hit!(format!("answer {key}")))
+            .on_mouse_down(gpui::MouseButton::Left, Pane::Answers.padding(cx))
             .w_full()
             .h(px(36.))
             .cursor_pointer()
@@ -384,18 +394,24 @@ impl Shell {
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.activate(crate::Event::ShowQuestions, Some(key.clone()), cx);
             }))
-            .child(meta(if wide_date { 72. } else { 38. }, when))
-            .when(roomy, |d| d.child(meta(46., kind(q).label().into())))
+            .child(meta(0, if wide_date { 72. } else { 38. }, when))
+            .when(roomy, |d| d.child(meta(1, 46., kind(q).label().into())))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_color(rgb(t.accent))
-                    .child(q.header.title.clone()),
+                    .child(cell(2, q.header.title.clone())),
             )
-            .child(div().flex_1().min_w_0().truncate().child(summary(q)))
-            .child(meta(if roomy { 108. } else { 62. }, subject(q)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(cell(3, summary(q))),
+            )
+            .child(meta(4, if roomy { 108. } else { 62. }, subject(q)))
             .child("›")
     }
 }

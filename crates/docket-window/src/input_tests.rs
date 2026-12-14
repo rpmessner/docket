@@ -11,9 +11,13 @@ mod answered;
 mod divider;
 mod history;
 mod list;
+mod selection;
 
 #[derive(Default)]
 pub(super) struct Targets(std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>>);
+#[derive(Default)]
+pub(super) struct TextTargets(pub std::collections::BTreeMap<String, gpui::TextLayout>);
+impl gpui::Global for TextTargets {}
 impl gpui::Global for Targets {}
 pub(super) fn target(name: impl Into<String>) -> impl gpui::IntoElement {
     use gpui::Styled;
