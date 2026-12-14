@@ -7,6 +7,7 @@ mod tests {
     use std::{fs, io::Write, path::Path, process::Command};
     use tempfile::TempDir;
 
+    const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     fn put(path: &Path, text: &str) {
         fs::File::create(path)
             .expect("file")
@@ -52,9 +53,14 @@ mod tests {
     fn pull_approval_is_published_once_and_reopening_revokes_it() {
         let (_dir, store) = fixture();
         let url = "https://github.com/demo/alpha/pull/7";
-        let approve = || store.approve_pull(url.into());
+        let approve = || store.approve_pull(url.into(), HEAD);
         let q = approve().expect("publish");
-        assert!(store.show(&q.header.id).expect("read").approves(url));
+        assert!(
+            store
+                .show(&q.header.id)
+                .expect("read")
+                .approves(url, HEAD, false)
+        );
         assert!(approve().is_err());
         store.respond(&q, Action::Reopen).expect("reopen");
         assert!(approve().is_err());
@@ -79,10 +85,10 @@ mod tests {
             Ok(ticket)
         })
         .expect("close");
-        assert!(store.approve_pull(other.into()).is_err());
-        let accepted = store.accept_pull(&card, other).expect("reuse");
+        assert!(store.approve_pull(other.into(), HEAD).is_err());
+        let accepted = store.accept_pull(&card, other, HEAD).expect("reuse");
         assert_eq!(accepted.header.id, card.header.id);
-        assert!(accepted.approves(other));
+        assert!(accepted.approves(other, HEAD, false));
         assert_eq!(store.list().expect("questions"), [accepted]);
     }
 

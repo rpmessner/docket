@@ -38,7 +38,7 @@ pub(crate) enum Trigger {
 pub(super) struct Cache {
     pub(super) remote: Remote,
     pub(super) watched: bool,
-    pub(super) approvals: std::collections::BTreeSet<String>,
+    pub(super) approvals: std::collections::BTreeMap<String, Option<String>>,
     state: State,
     started: Instant,
     read: Option<Instant>,
@@ -52,7 +52,7 @@ impl Cache {
         Self {
             remote: Remote::Missing,
             watched: false,
-            approvals: std::collections::BTreeSet::new(),
+            approvals: std::collections::BTreeMap::new(),
             state: State::Idle,
             started: now,
             read: None,
@@ -73,11 +73,13 @@ impl Cache {
             };
         }
     }
-    pub(super) fn approved(&self, url: &str, questions: &[super::Question]) -> bool {
+    pub(super) fn approved(&self, p: &Pull, questions: &[super::Question]) -> bool {
         if self.watched {
-            self.approvals.contains(url)
+            self.approvals.get(&p.url).and_then(Option::as_ref) == Some(&p.head_ref_oid)
         } else {
-            questions.iter().any(|q| q.approves(url))
+            questions
+                .iter()
+                .any(|q| q.approves(&p.url, &p.head_ref_oid, false))
         }
     }
     pub(super) fn discard(&mut self, now: Instant) -> bool {

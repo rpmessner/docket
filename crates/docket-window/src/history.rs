@@ -290,7 +290,7 @@ impl Shell {
         {
             self.pulls
                 .waiting(&self.model.as_ref()?.repos.get(decision)?.root, questions)?
-                .find(|(u, _, _)| u == url)?;
+                .find(|(u, _, _, _)| u == url)?;
         }
         Some(Destination {
             index,

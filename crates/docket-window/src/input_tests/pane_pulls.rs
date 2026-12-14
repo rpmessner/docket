@@ -96,13 +96,11 @@ fn decision_places_survive_reload_and_hidden_panes() {
         s.hit("Close");
         s.hit("Approve");
         s.draw();
-        assert!(
-            store
-                .list()
-                .expect("questions")
-                .iter()
-                .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
-        );
+        assert!(store.list().expect("questions").iter().any(|q| q.approves(
+            "https://github.com/demo/alpha/pull/7",
+            HEAD,
+            false
+        )));
         assert!(!s.visible("Approve"));
         capture(&mut s, width.into(), "receipt");
     }

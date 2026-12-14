@@ -113,12 +113,17 @@ impl Questions {
     /// # Errors
     /// Refuses unknown tickets, invalid drafts, lock conflicts or publication errors.
     pub fn create(&self, draft: Draft) -> Result<Question, RepositoryError> {
-        Repository::with_write_lock(&self.root, || self.insert(draft, false))
+        Repository::with_write_lock(&self.root, || self.insert(draft, None))
     }
     /// Accept the displayed confirmation, including a legacy ticket question.
     /// # Errors
     /// Refuses a stale card, ambiguous pull request or failed publication.
-    pub fn accept_pull(&self, card: &Question, url: &str) -> Result<Question, RepositoryError> {
+    pub fn accept_pull(
+        &self,
+        card: &Question,
+        url: &str,
+        head: &str,
+    ) -> Result<Question, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
             if !card.can_accept_pull(url) {
                 return Err(invalid(
@@ -131,6 +136,7 @@ impl Questions {
                 Action::Accept,
                 Some(crate::Role::Owner),
                 Some(card),
+                Some(head),
             )
             .map(|change| change.question)
         })
@@ -140,12 +146,12 @@ impl Questions {
     /// # Errors
     /// Refuses duplicates, invalid URLs and publication failures. Existing
     /// confirmations must instead go through `accept_pull` with the displayed card.
-    pub fn approve_pull(&self, url: String) -> Result<Question, RepositoryError> {
+    pub fn approve_pull(&self, url: String, head: &str) -> Result<Question, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
             if self
                 .list()?
                 .iter()
-                .any(|q| q.approves(&url) || q.open_confirmation(&url))
+                .any(|q| q.approves(&url, head, false) || q.open_confirmation(&url))
             {
                 return Err(invalid(
                     &self.root,
@@ -164,11 +170,11 @@ impl Questions {
                     ask: "Merge this pull request?".into(),
                     evidence: Vec::new(),
                 },
-                true,
+                Some(head),
             )
         })
     }
-    fn insert(&self, draft: Draft, accept: bool) -> Result<Question, RepositoryError> {
+    fn insert(&self, draft: Draft, head: Option<&str>) -> Result<Question, RepositoryError> {
         if let Some(id) = &draft.ticket
             && (!id.starts_with(&format!("{}-", self.prefix))
                 || Repository::load(&self.root)?.get(id).is_none())
@@ -179,9 +185,10 @@ impl Questions {
         let random = getrandom::u64().map_err(|e| invalid(&dir, e.to_string()))?;
         let id = format!("{}-q-{random:016x}", self.prefix);
         let mut q = Question::create(id, draft).map_err(|e| io(&dir, e))?;
-        if accept {
+        if let Some(head) = head {
             q.apply(Action::Accept, Some(crate::Role::Owner))
                 .map_err(|e| io(&dir, e))?;
+            q.bind_head(head).map_err(|e| io(&dir, e))?;
         }
         self.save(&q, None)?;
         Ok(q)
@@ -217,7 +224,7 @@ impl Questions {
         expected: Option<&Question>,
     ) -> Result<Change, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
-            self.publish_locked(id, action, role, expected)
+            self.publish_locked(id, action, role, expected, None)
         })
     }
     pub(crate) fn remote_change(
@@ -253,6 +260,7 @@ impl Questions {
         action: Action,
         role: Option<crate::Role>,
         expected: Option<&Question>,
+        head: Option<&str>,
     ) -> Result<Change, RepositoryError> {
         let (question, original) = self.read(id)?;
         if expected.is_some_and(|card| card != &question) {
@@ -261,7 +269,13 @@ impl Questions {
                 "question changed; read it again before responding",
             ));
         }
-        let change = self.prepare(question, action, role)?;
+        let mut change = self.prepare(question, action, role)?;
+        if let Some(head) = head {
+            change
+                .question
+                .bind_head(head)
+                .map_err(|e| io(&self.root, e))?;
+        }
         self.save(&change.question, Some(&original))?;
         Ok(change)
     }

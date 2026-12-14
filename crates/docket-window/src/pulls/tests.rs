@@ -5,6 +5,7 @@ use super::{
 use std::{fs, os::unix::fs::PermissionsExt};
 
 // gh 2.106 pr list, sanitized and reduced to the fields we consume.
+pub(crate) const HEAD: &str = "abcdef1234567890abcdef1234567890abcdef12";
 pub(crate) const SAMPLE: &str = r#"[{"number":7,"body":"","files":[],"title":"Rebuild index","headRefName":"feat/test-1.1-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Tests","detailsUrl":"https://example.org/tests","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
 
 #[test]
@@ -46,9 +47,10 @@ fn changing_remote_drops_rows_but_keeps_one_reader() {
     assert!(!cache.finish(parse(SAMPLE.as_bytes()), now));
     assert!(cache.request(Trigger::Manual, now));
     assert!(!cache.request(Trigger::Approved, now));
-    cache
-        .approvals
-        .insert("https://github.com/demo/alpha/pull/7".into());
+    cache.approvals.insert(
+        "https://github.com/demo/alpha/pull/7".into(),
+        Some(HEAD.into()),
+    );
     cache.retarget(&alpha, false);
     assert!(cache.approvals.is_empty());
     assert!(cache.rows.is_none());

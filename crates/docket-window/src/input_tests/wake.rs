@@ -497,13 +497,34 @@ fn watched_approval() {
     }
     assert_eq!(messages().lines().count(), 1);
     assert_eq!(tree(&root), before);
+    watched_head_change(&mut s, &root);
+    assert_eq!(tree(&root), before);
+}
+
+fn watched_head_change(s: &mut Session, root: &Path) {
     let url = "https://github.com/demo/gamma/pull/7";
     assert!(
         docket_core::pull::Approval::read(url)
             .expect("verify")
             .is_some()
     );
-    assert!(docket_core::pull::Approval::publish(&root, url).is_err());
+    let head = crate::pulls::tests::HEAD;
+    assert!(docket_core::pull::Approval::publish(root, url, head).is_err());
+    let moved = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    stub(s.dir.path(), &watch_listing(false).replace(head, moved));
+    s.hit("Refresh");
+    s.draw();
+    assert_eq!(s.state().pulls_by_repo[root], 1);
+    assert!(s.visible("Approved at an earlier version · changed since you approved"));
+    s.hit("Approve");
+    s.draw();
+    assert_eq!(s.state().pulls_by_repo[root], 0);
+    for oid in [head, moved] {
+        let approval = docket_core::pull::Approval::for_display(url, oid)
+            .expect("read")
+            .expect("receipt");
+        assert_eq!(approval.head.as_deref(), Some(oid));
+    }
 }
 fn messages() -> String {
     let path = env::temp_dir().join("messages");

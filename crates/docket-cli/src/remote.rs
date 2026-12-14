@@ -219,8 +219,12 @@ fn pulls(
             return Err("Unexpected GitHub pull URL");
         }
         p.approved = match kind {
-            Kind::Repos => questions.map(|cards| cards.iter().any(|q| q.approves(&p.url))),
-            Kind::Watch => Approval::read(&p.url).map_or(None, |a| Some(a.is_some())),
+            Kind::Repos => {
+                questions.map(|cards| cards.iter().any(|q| q.approves(&p.url, &p.oid, false)))
+            }
+            Kind::Watch => Approval::for_display(&p.url, &p.oid).map_or(None, |a| {
+                Some(a.is_some_and(|r| r.head.as_ref() == Some(&p.oid)))
+            }),
         };
     }
     Ok(rows)

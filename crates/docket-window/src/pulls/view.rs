@@ -47,6 +47,14 @@ fn pull_summary(title: Div, meta: Div) -> Div {
         .child(title)
         .child(meta)
 }
+fn earlier_receipt(t: Theme, label: String) -> Div {
+    div()
+        .text_sm()
+        .text_color(rgb(t.accent))
+        .map(crate::hit!(label.clone()))
+        .child(label)
+}
+
 fn approval_receipt(t: Theme, receipt: Option<&Receipt>) -> Div {
     let message = match receipt {
         Some(Receipt::Telling(target)) => format!("Approved ✓ · telling {target}…"),
@@ -140,7 +148,8 @@ impl Shell {
             let root = repo.root.clone();
             let name = crate::model::name(&root);
             let url = p.url.clone();
-            let status = match p.decision(cache.approved(&url, self.checkout_questions(&root))) {
+            let questions = self.checkout_questions(&root);
+            let status = match p.decision(cache.approved(p, questions)) {
                 State::Approved => "Approved",
                 State::Mergeable => "Ready",
                 State::Draft => "Draft",
@@ -163,6 +172,9 @@ impl Shell {
                         p.number
                     )))
                     .child(p.title.clone())
+                    .when_some(cache.stale(p, questions), |row, earlier| {
+                        row.child(self.pulls.earlier_label(&earlier))
+                    })
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.all_projects() && s.desk.decision == crate::State::Pulls {
                             s.set_row(crate::scope::Row::Pull(root.clone(), url.clone()));
@@ -476,11 +488,8 @@ impl Shell {
             .gap_2();
         let questions = self.checkout_questions(&repo.root);
         let receipt = self.pulls.receipts.get(&p.url);
-        let approved = self
-            .pulls
-            .listings
-            .get(&repo.root)
-            .is_some_and(|cache| cache.approved(&p.url, questions));
+        let cache = self.pulls.listings.get(&repo.root);
+        let approved = cache.is_some_and(|c| c.approved(p, questions));
         let card = questions.iter().find(|q| q.open_confirmation(&p.url));
         let mut block = pull_block(
             t,
@@ -488,6 +497,9 @@ impl Shell {
             format!("Local · {}", crate::model::name(&repo.root)),
         )
         .child(Self::pull_content(cx, pane, p, color, status, t, expanded));
+        if let Some(earlier) = cache.and_then(|c| c.stale(p, questions)) {
+            block = block.child(earlier_receipt(t, self.pulls.earlier_label(&earlier)));
+        }
         if let Some(id) = repo.readable().and_then(|r| p.ticket_hint(r)) {
             row = row
                 .child(
