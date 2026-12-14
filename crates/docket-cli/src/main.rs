@@ -166,6 +166,14 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
 }
 fn read(args: &Args<'_>) -> Result<(), CliError> {
     let root = Repository::discover(&env::current_dir()?)?;
+    if args.cmd.path == "repo status" {
+        use docket_core::onboarding::{State, status};
+        let state = status(&root)?;
+        let next = (state == Some(State::Declined))
+            .then_some("The owner can still add this repo by hand.");
+        let label = state.map_or_else(|| "none".to_owned(), |s| format!("{s:?}"));
+        return output::repo_status(&label, next, args.json).map_err(CliError::Stdout);
+    }
     let repository = Repository::load(&root)?;
     let id = args.words.first().copied();
     let status = args.options.get("--status").copied();

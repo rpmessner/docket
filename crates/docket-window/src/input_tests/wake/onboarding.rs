@@ -45,7 +45,16 @@ fn first_repo_needs_the_same_request_at_click_time() {
     submit(&alpha, false).unwrap();
     let model = Model::read(&config);
     assert_eq!(model.repos.len(), 0);
+    let requester = model.requests.first().unwrap().requester.clone();
     install(&mut s, model);
+    let state = s.state();
+    assert_eq!(state.requests.len(), 1);
+    let review = state.requests.first().unwrap();
+    assert_eq!(review.path, alpha);
+    assert_eq!(review.prefix, "test");
+    assert_eq!(review.tickets, 2);
+    assert_eq!(review.requester, requester);
+    assert_eq!(review.state, "Requested");
     s.hit("Review alpha");
     submit(&alpha, true).unwrap();
     submit(&beta, false).unwrap();
@@ -56,6 +65,7 @@ fn first_repo_needs_the_same_request_at_click_time() {
     s.hit("Add");
     reload_on_change(&mut s, &config);
     assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    assert!(s.state().requests.is_empty());
     assert_eq!(
         docket_core::coordinator::Config::read().unwrap().repos,
         [beta]
