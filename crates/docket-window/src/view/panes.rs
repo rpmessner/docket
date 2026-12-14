@@ -1,6 +1,5 @@
 use super::{Event, Shell, State, Theme, row, stack};
 use crate::desk::{Event as Pane, State as Layout};
-use crate::steps::Variant;
 use gpui::{Div, Window, div, prelude::*, rgb};
 
 fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful<Div> {
@@ -48,7 +47,7 @@ impl Shell {
             }))
     }
     fn badges(&self, t: Theme, b: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
-        let b = t.counted_inline(b, self.inbox_count(self.repo), t.accent);
+        let b = t.counted_inline(b, self.waiting_count(self.repo), t.accent);
         let b = t.counted_inline(b, self.step_badge(self.repo), t.colors[2]);
         let b = t.counted_inline(
             b,
@@ -108,19 +107,33 @@ impl Shell {
         tabs
     }
     fn decision_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let mut tabs = group(t);
+        // At the divider minimum all four labels and badges share 300px.
+        let width = u32::from(self.size.width);
+        let compact = if self.desk.layout.split() {
+            width.saturating_sub(self.ticket_width())
+        } else {
+            width
+        } < 390;
+        let mut tabs = group(t).when(compact, |d| {
+            d.px_1()
+                .gap_0p5()
+                .justify_between()
+                .text_size(gpui::px(12.))
+        });
         for (label, event, active, count, color) in [
             (
-                if self.steps.variant == Variant::Inbox {
-                    "Inbox"
-                } else {
-                    "Questions"
-                },
+                "Questions",
                 Event::ShowQuestions,
-                matches!(self.desk.decision, State::Questions | State::Evidence)
-                    && !(self.steps.separate() && self.steps.selected),
-                self.inbox_count(self.repo),
+                matches!(self.desk.decision, State::Questions | State::Evidence),
+                self.waiting_count(self.repo),
                 t.accent,
+            ),
+            (
+                "Your steps",
+                Event::ShowSteps,
+                self.desk.decision == State::Steps,
+                self.step_badge(self.repo),
+                t.colors[2],
             ),
             (
                 "Pull requests",
@@ -138,32 +151,14 @@ impl Shell {
             ),
         ] {
             tabs = tabs.child(
-                t.counted_inline(
-                    tab(t, label, active && !self.desk.layout.reading()),
-                    count,
-                    color,
-                )
-                .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
+                tab(t, label, active && !self.desk.layout.reading())
+                    .when(compact, |d| d.px_0().gap_0())
+                    .when_some(super::count_label(count), |d, n| {
+                        d.child(t.dot(n, color).when(compact, |dot| dot.size(gpui::px(18.))))
+                    })
+                    .map(crate::hit!(format!("tab {label} {count}")))
+                    .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );
-            if event == Event::ShowQuestions && self.steps.separate() {
-                tabs = tabs.child(
-                    t.counted_inline(
-                        tab(
-                            t,
-                            "Your steps",
-                            self.steps.selected
-                                && self.desk.decision == State::Questions
-                                && !self.desk.layout.reading(),
-                        ),
-                        self.step_badge(self.repo),
-                        t.colors[2],
-                    )
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.navigate(Event::ShowQuestions, cx);
-                        s.steps.selected = true;
-                    })),
-                );
-            }
         }
         tabs
     }
@@ -234,39 +229,11 @@ impl Shell {
                         .children(self.preview_view(t, cx)),
                 );
         }
-        self.inbox_body(body, t, cx)
-    }
-    fn inbox_body(&self, mut body: Div, t: Theme, cx: &Context<Self>) -> Div {
-        if self.steps.variant == Variant::Inbox {
-            let mut filters = group(t);
-            for (label, selected, n) in [
-                (
-                    "Your steps",
-                    true,
-                    self.inbox_count(self.repo)
-                        .saturating_sub(self.waiting_count(self.repo)),
-                ),
-                ("Questions", false, self.waiting_count(self.repo)),
-            ] {
-                filters = filters.child(
-                    t.button(
-                        label,
-                        format!("{label} · {n}"),
-                        self.steps.selected == selected,
-                    )
-                    .map(crate::hit!(label))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.steps.selected = selected;
-                        cx.notify();
-                    })),
-                );
-            }
-            body = body.child(filters);
-        }
-        if self.steps.selected && matches!(self.steps.variant, Variant::Inbox | Variant::Tab) {
+        if self.desk.decision == State::Steps {
             return body.child(
                 div()
                     .id("steps")
+                    .track_scroll(&self.steps.scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -280,9 +247,6 @@ impl Shell {
                 .min_h_0()
                 .flex_1()
                 .overflow_y_scroll()
-                .when(self.steps.variant == Variant::Section, |d| {
-                    d.child(self.step_list(t, cx))
-                })
                 .child(self.question_cards(t, cx)),
         )
     }

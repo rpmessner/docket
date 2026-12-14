@@ -168,11 +168,11 @@ impl Shell {
                     "questions",
                     Event::ShowQuestions,
                     t.accent,
-                    self.inbox_count(index),
+                    self.waiting_count(index),
                 ),
                 (
                     "steps",
-                    Event::ShowQuestions,
+                    Event::ShowSteps,
                     t.colors[2],
                     self.step_badge(index),
                 ),
@@ -188,6 +188,7 @@ impl Shell {
                     button = button.child(
                         t.dot(count, color)
                             .id((name, index))
+                            .map(crate::hit!(format!("repo {index} {name} {n}")))
                             .map(crate::hit!(format!(
                                 "waiting {name} {}",
                                 model::name(&repo.root)
@@ -207,7 +208,6 @@ impl Shell {
                                     s.desk.pull = None;
                                 }
                                 s.navigate(event, cx);
-                                s.steps.selected = name == "steps";
                             })),
                     );
                 }

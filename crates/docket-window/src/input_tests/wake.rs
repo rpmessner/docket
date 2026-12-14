@@ -30,7 +30,7 @@ esac"#,
     );
     fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc");
     let mut runner = Command::new(env::current_exe().expect("runner"));
-    if test == "owner_step_variants" {
+    if test.starts_with("steps::") {
         runner.env_clear().env("HOME", bin.path());
         if let Some(dir) = env::var_os("DOCKET_STEP_SHOTS") {
             runner.env("DOCKET_STEP_SHOTS", dir);
@@ -990,6 +990,7 @@ fn step_fixture(s: &mut Session) {
         ("test-3", "Retire the old drive", "deferred"),
         ("test-4", "Check the theme in daylight", "deferred"),
         ("test-5", "Move settings to the new layout", "open"),
+        ("test-6", "Verify the new display", "open"),
     ] {
         let text = template
             .replace("test-1", id)
@@ -1056,9 +1057,16 @@ fn step_fixture(s: &mut Session) {
             store.create(ticket, what, then, copy, "t99").unwrap();
         }
     }
-    let config = s.dir.path().join("config.toml");
+    let mut repo = docket_core::Repository::load(&alpha).unwrap();
+    repo.edit_go("test-6", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    repo.hold("test-6", "Connect the second monitor.", "owner", "t99", &[])
+        .unwrap();
+    let config = docket_platform::window_config().unwrap();
+    assert!(config.starts_with(env::temp_dir()));
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
     writeln!(
-        fs::File::create_new(&config).unwrap(),
+        fs::File::create(&config).unwrap(),
         "repos = [{alpha:?},{beta:?}]\ncoordinator = 't99'"
     )
     .unwrap();
@@ -1068,71 +1076,7 @@ fn step_fixture(s: &mut Session) {
     s.draw();
     s.draw();
 }
-#[test]
-fn owner_step_variants() {
-    use crate::steps::Variant;
-    if !isolated("owner_step_variants") {
-        return;
-    }
-    for width in [658., 1198.] {
-        let mut s = Session::sized(width, 920.);
-        step_fixture(&mut s);
-        s.hit("Backlog tab");
-        if width < 860. {
-            s.hit("Decisions");
-        }
-        for (variant, name) in [
-            (Variant::Tab, "tab"),
-            (Variant::Section, "section"),
-            (Variant::Inbox, "inbox"),
-        ] {
-            s.shell.update(&mut s.app, |shell, cx| {
-                shell.steps.variant = variant;
-                assert_eq!(shell.waiting_count(0), 1);
-                assert_eq!(shell.pull_count(0), Some(1));
-                assert!(shell.go_count(0) > 0);
-                assert_eq!(shell.inbox_count(0).saturating_add(shell.step_badge(0)), 6);
-                assert_eq!(shell.inbox_count(1).saturating_add(shell.step_badge(1)), 3);
-                cx.notify();
-            });
-            s.draw();
-            s.hit(if variant == Variant::Inbox {
-                "Inbox"
-            } else {
-                "Questions"
-            });
-            if variant != Variant::Section {
-                s.hit("Your steps");
-            }
-            s.bounds("Done");
-            s.bounds("Copy");
-            s.bounds("Cannot do");
-            if let Some(dir) = env::var_os("DOCKET_STEP_SHOTS") {
-                let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-                fs::File::create_new(Path::new(&dir).join(format!("steps-{name}-{width}.png")))
-                    .unwrap()
-                    .write_all(&png)
-                    .unwrap();
-            }
-        }
-        s.hit("Cannot do");
-        s.bounds("Send reason");
-        s.hit("Cancel");
-        s.hit("Done");
-        s.draw();
-        let records = docket_core::steps::Steps::open(&s.dir.path().join("alpha"))
-            .unwrap()
-            .list()
-            .unwrap();
-        assert_eq!(
-            records
-                .iter()
-                .filter(|s| s.state == docket_core::steps::State::Done)
-                .count(),
-            1
-        );
-    }
-}
+mod steps;
 
 #[test]
 fn pickup_rows() {

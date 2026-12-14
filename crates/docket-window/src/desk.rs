@@ -307,14 +307,19 @@ impl Shell {
         }
         self.uncover()?;
         if self.decision_image()
-            && matches!(event, Nav::ShowQuestions | Nav::ShowPulls | Nav::ShowGo)
+            && matches!(
+                event,
+                Nav::ShowQuestions | Nav::ShowSteps | Nav::ShowPulls | Nav::ShowGo
+            )
         {
             self.viewer = None;
             self.desk.image_question = None;
         }
         self.layout(Event::Decisions);
         self.desk.decision = next.to;
-        self.steps.selected = false;
+        if event == Nav::ShowSteps {
+            self.steps.focus(target.clone());
+        }
         // Switching tabs resumes the other tab's selection; reselecting Pull requests returns to its list.
         if next.to.pulls() {
             self.pulls.navigate(event);
@@ -340,7 +345,7 @@ impl Shell {
             && (previous.pulls()
                 || matches!(
                     previous,
-                    navigation::State::Go | navigation::State::GoReading
+                    navigation::State::Go | navigation::State::GoReading | navigation::State::Steps
                 ))
         {
             if self.desk.preview.is_open() {
@@ -348,7 +353,7 @@ impl Shell {
                     .map_err(|e| format!("{e:?}"))?
                     .to;
             }
-        } else if next.to != navigation::State::Go {
+        } else if !matches!(next.to, navigation::State::Go | navigation::State::Steps) {
             if next.effects.contains(&Effect::Clear) || next.effects.contains(&Effect::Preview) {
                 self.desk.engaged = None;
                 self.desk.question.clone_from(&target);

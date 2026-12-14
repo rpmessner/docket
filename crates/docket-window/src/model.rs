@@ -212,8 +212,7 @@ impl Model {
                 .is_some_and(|h| h.values().any(|hold| hold.waits_on == "owner"))
         {
             match docket_core::steps::Steps::open(&repo.root).and_then(|s| s.list()) {
-                Ok(mut records) => {
-                    records.retain(|r| r.state == docket_core::steps::State::Open);
+                Ok(records) => {
                     self.steps.insert(repo.root.clone(), records);
                 }
                 Err(e) => {

@@ -1,0 +1,169 @@
+use super::{Session, isolated, messages, step_fixture};
+use docket_core::steps::{State, Steps};
+use gpui::EntityInputHandler;
+use std::{env, fs, io::Write, path::Path};
+
+fn capture(s: &mut Session, width: f32, name: &str) {
+    if let Some(dir) = env::var_os("DOCKET_STEP_SHOTS") {
+        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+        fs::File::create_new(Path::new(&dir).join(format!("steps-final-{name}-{width}.png")))
+            .unwrap()
+            .write_all(&png)
+            .unwrap();
+    }
+}
+fn open(width: f32) -> (Session, Steps) {
+    let mut s = Session::sized(width, 1000.);
+    step_fixture(&mut s);
+    let store = Steps::open(&s.dir.path().join("alpha")).unwrap();
+    s.hit("Backlog tab");
+    s.hit("waiting steps alpha");
+    assert_eq!(s.state().decisions, "Steps");
+    (s, store)
+}
+fn type_reason(s: &mut Session, text: &str) {
+    let field = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.steps.editor.clone().unwrap());
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            field.update(cx, |input, cx| {
+                assert!(input.focus.is_focused(w));
+                input.replace_text_in_range(None, text, w, cx);
+            });
+        })
+        .unwrap();
+    s.draw();
+}
+#[test]
+fn clicks() {
+    if !isolated("steps::clicks") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let (mut s, store) = open(width);
+        let rows = store.list().unwrap();
+        let first = &rows[0].id;
+        let second = &rows[1].id;
+        assert_eq!(rows.len(), 6);
+        s.bounds("tab Your steps 6");
+        s.bounds("repo 0 steps 6");
+        s.bounds("repo 1 steps 3");
+        s.bounds("tab Questions 1");
+        s.bounds("tab Pull requests 1");
+        capture(&mut s, width, "list");
+        s.hit(&format!("Copy {first}"));
+        s.bounds("Copied");
+        assert_eq!(
+            s.app
+                .update(|cx| docket_platform::paste_item(cx).and_then(|i| i.text())),
+            rows[0].copy
+        );
+        s.wait(1600);
+        s.draw();
+        s.bounds(&format!("Copy {first}"));
+        s.hit(&format!("Cannot do {second}"));
+        type_reason(&mut s, "Not yet");
+        s.hit("Cancel");
+        assert_eq!(store.list().unwrap(), rows);
+        s.hit(&format!("Cannot do {second}"));
+        type_reason(&mut s, "The display is in storage.");
+        capture(&mut s, width, "reason");
+        s.hit("Send reason");
+        s.draw();
+        s.bounds("Delivered");
+        let saved = store.list().unwrap();
+        assert_eq!(saved[1].state, State::CannotDo);
+        assert_eq!(
+            saved[1].reason.as_deref(),
+            Some("The display is in storage.")
+        );
+        s.bounds("tab Your steps 5");
+        s.bounds("repo 0 steps 5");
+        s.hit(&format!("Done {first}"));
+        s.draw();
+        s.bounds("Delivered");
+        assert_eq!(store.list().unwrap()[0].state, State::Done);
+        s.hit("Go");
+        s.bounds("waiting on you test-6");
+        s.hit("View step test-6");
+        let hold = &rows[5].id;
+        assert!(
+            s.bounds(&format!("Done {hold}")).origin.y
+                < s.bounds(&format!("Done {}", rows[2].id)).origin.y
+        );
+        for i in [5, 2, 3, 4] {
+            s.hit(&format!("Done {}", rows[i].id));
+            s.draw();
+        }
+        s.bounds("tab Your steps 0");
+        s.bounds("Nothing needs you here.");
+        s.hit("Questions");
+        s.hit("Your steps");
+        capture(&mut s, width, "empty");
+        s.hit("Show done (6)");
+        s.bounds(&format!("history {second}"));
+        capture(&mut s, width, "done");
+        s.hit("Hide done (6)");
+        assert!(store.list().unwrap().iter().all(|s| s.state != State::Open));
+        assert_eq!(
+            messages()
+                .lines()
+                .filter(|line| line.contains(first))
+                .count(),
+            1
+        );
+    }
+}
+#[test]
+fn compact_tabs() {
+    if !isolated("steps::compact_tabs") {
+        return;
+    }
+    let (mut s, _) = open(860.);
+    let top = s.bounds("Questions").origin.y;
+    for label in ["Your steps", "Pull requests", "Go"] {
+        assert_eq!(s.bounds(label).origin.y, top, "{label}");
+        assert!(s.bounds(label).right() <= gpui::px(860.));
+    }
+}
+#[test]
+fn receipts() {
+    if !isolated("steps::receipts") {
+        return;
+    }
+    let (mut s, store) = open(658.);
+    let rows = store.list().unwrap();
+    let busy = env::temp_dir().join("busy");
+    fs::File::create_new(&busy).unwrap();
+    s.hit(&format!("Done {}", rows[0].id));
+    s.draw();
+    s.bounds("Retrying");
+    fs::remove_file(&busy).unwrap();
+    s.wait(1100);
+    s.draw();
+    s.bounds("Delivered");
+    fs::File::create_new(&busy).unwrap();
+    s.hit(&format!("Done {}", rows[1].id));
+    s.draw();
+    s.bounds("Retrying");
+    for delay in [1100, 2100, 4100] {
+        s.wait(delay);
+        s.draw();
+    }
+    s.bounds("Failed");
+    assert_eq!(store.list().unwrap()[1].state, State::Done);
+    fs::remove_file(busy).unwrap();
+    fs::File::create_new(env::temp_dir().join("fail")).unwrap();
+    s.hit(&format!("Done {}", rows[2].id));
+    s.draw();
+    s.bounds("Delivery uncertain");
+    s.wait(10000);
+    assert_eq!(
+        messages()
+            .lines()
+            .filter(|line| line.contains(&rows[2].id))
+            .count(),
+        1
+    );
+}

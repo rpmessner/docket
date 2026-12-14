@@ -86,23 +86,16 @@ impl Shell {
         }
         let date = today();
         let mut sections = Vec::new();
-        for (owner, heading) in [(true, "Approved, waiting on you"), (false, "Approved")] {
-            let mut items = approved
-                .iter()
-                .filter(|row| row.owner_step == owner)
-                .peekable();
-            if items.peek().is_none() {
-                continue;
-            }
+        if !approved.is_empty() {
             sections.push(
                 div()
                     .px_3()
                     .pt_3()
                     .pb_1()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(heading),
+                    .child("Approved"),
             );
-            for row in items {
+            for row in &approved {
                 sections.push(Self::approved_row(row, t, cx));
             }
         }
@@ -155,6 +148,20 @@ impl Shell {
             )
             .child(title)
             .when_some(row.reason.clone(), ParentElement::child)
+            .when_some(row.owner_step.clone(), |c, step| {
+                c.child(
+                    div()
+                        .id(SharedString::from(format!("open-{step}")))
+                        .map(crate::hit!(format!("View step {}", row.ticket.id)))
+                        .cursor_pointer()
+                        .text_color(rgb(t.accent))
+                        .hover(Styled::underline)
+                        .child("View step →")
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.activate(Event::ShowSteps, Some(step.clone()), cx);
+                        })),
+                )
+            })
             .when_some(row.warning.clone(), |c, text| {
                 c.child(div().text_color(rgb(t.colors[0])).child(text))
             })

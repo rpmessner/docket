@@ -11,7 +11,7 @@ use std::{
 pub(crate) struct Approved<'a> {
     pub ticket: &'a Ticket,
     pub state: Pickup,
-    pub owner_step: bool,
+    pub owner_step: Option<String>,
     pub reason: Option<String>,
     pub warning: Option<String>,
     pulls_checked: bool,
@@ -43,10 +43,13 @@ impl Model {
             .and_then(|qs| open_question(qs, id));
         let pull = pulls.branch_pull(root, id);
         let target = hold.map(|h| h.waits_on.as_str());
-        let step = self
-            .steps
-            .get(root)
-            .and_then(|rows| rows.iter().find(|s| s.ticket.as_ref() == Some(id)));
+        let step = self.steps.get(root).and_then(|rows| {
+            rows.iter()
+                .filter(|s| {
+                    s.state == docket_core::steps::State::Open && s.ticket.as_ref() == Some(id)
+                })
+                .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created))
+        });
         let state = classify(
             building,
             target,
@@ -64,7 +67,9 @@ impl Model {
         Approved {
             ticket,
             state,
-            owner_step: !building && target == Some("owner"),
+            owner_step: step
+                .filter(|_| state == Pickup::WaitingOnYou)
+                .map(|s| s.id.clone()),
             reason,
             warning: None,
             pulls_checked: pulls.checked(root),

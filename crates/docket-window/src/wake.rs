@@ -16,7 +16,7 @@ pub(super) struct Receipts {
     ids: BTreeMap<String, Entry>,
     unclaimed: BTreeMap<String, jiff::Timestamp>,
 }
-mod receipt;
+pub(super) mod receipt;
 use receipt::{Effect as Action, Event as Response, State as Receipt};
 
 #[derive(Clone)]
@@ -39,7 +39,15 @@ impl Entry {
     }
 }
 
-const BACKOFF: &[u64] = &[1, 2, 4];
+pub(super) const BACKOFF: &[u64] = &[1, 2, 4];
+pub(super) fn response(result: &Result<(), DeliveryError>, retry: bool) -> Response {
+    match result {
+        Ok(()) => Response::Success,
+        Err(DeliveryError::Refused(_)) if retry => Response::Refused,
+        Err(DeliveryError::Uncertain(_)) => Response::Ambiguous,
+        Err(_) => Response::Failure,
+    }
+}
 
 docket_fsm::machine! {
     states { Absent, Seen }
@@ -304,12 +312,7 @@ impl Shell {
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
-                let event = match &result {
-                    Ok(()) => Response::Success,
-                    Err(DeliveryError::Refused(_)) if !delays.is_empty() => Response::Refused,
-                    Err(DeliveryError::Uncertain(_)) => Response::Ambiguous,
-                    Err(_) => Response::Failure,
-                };
+                let event = response(&result, !delays.is_empty());
                 let reason = result.err().map(DeliveryError::reason);
                 if let Wake::Ready(batch) = notice
                     && address.is_some()

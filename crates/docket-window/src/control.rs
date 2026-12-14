@@ -49,6 +49,7 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         Event::Close => "Close",
         Event::ShowGraph => "Graph",
         Event::ShowQuestions => "Questions",
+        Event::ShowSteps => "Your steps",
         Event::ShowTimeline => "Timeline",
         Event::ShowBacklog => "Backlog",
         Event::ShowList => "List",
@@ -262,7 +263,7 @@ impl Shell {
     ) -> Result<(), String> {
         if matches!(
             event,
-            Event::ShowQuestions | Event::ShowPulls | Event::ShowGo
+            Event::ShowQuestions | Event::ShowSteps | Event::ShowPulls | Event::ShowGo
         ) {
             return self.decision_transition(event, target);
         }

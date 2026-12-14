@@ -237,6 +237,7 @@ impl Shell {
             | Screen::GraphReading
             | Screen::GraphDocument
             | Screen::Questions
+            | Screen::Steps
             | Screen::Evidence
             | Screen::TimelineReading
             | Screen::TimelineDocument
@@ -265,6 +266,8 @@ impl Shell {
             Nav::ShowPulls
         } else if matches!(p.decision, Screen::Go | Screen::GoReading) {
             Nav::ShowGo
+        } else if p.decision == Screen::Steps {
+            Nav::ShowSteps
         } else {
             Nav::ShowQuestions
         };
