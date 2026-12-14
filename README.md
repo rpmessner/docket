@@ -85,7 +85,7 @@ requests also raise desktop notifications while the window is open.
 
 Open the pull request with “What to try” steps in the body, then stop. The owner
 clicks **Approve** on the **Pull requests** screen. Do not run `docket question new --pull`
-or file a question for a merge. The window records a `confirm` question with the
+or file a question for a merge. For entries in `repos`, the window records a `confirm` question with the
 pull request URL in `pull` and `evidence`. The owner's `accept` answer satisfies
 the merge-approval hook.
 
@@ -94,6 +94,32 @@ For terminals in `done` or `error`, the notice says `answered.` without the answ
 Run `docket question show <id> --json` before merging. Merge only if `kind` is
 `confirm`, `status` is `answered`, `answer` is `accept` and `pull` exactly matches
 the pull request URL.
+
+### Watch pull requests without tickets
+
+Add this top-level line to `~/.config/docket/config.toml`, before any `[table]`:
+
+```toml
+watch = ["~/dev/games/gw2", "~/dev/games/wow-addons/we_go_next_dev"]
+```
+
+Each path needs a Git checkout with a GitHub remote and an authenticated `gh`.
+Don't run `docket init`. Select an outlined repo button to see just its pull requests.
+The badge counts requests waiting for approval. Returning to a ticket repo restores
+its split. If both lists name the same Git repository, `repos` wins.
+
+**Approve** writes no question or checkout files. The window saves one record at
+`$XDG_DATA_HOME/docket/pulls/OWNER/REPO/NUMBER.json` (default `~/.local/share/docket/pulls/…`)
+and notifies the coordinator if reachable. The notice alone is not approval.
+From the same user account, verify the exact URL before merging:
+
+```sh
+docket pull show https://github.com/OWNER/REPO/pull/NUMBER --json
+```
+
+Require `approved: true`, the exact `pull`, `by: "owner"`, `source: "window"` and
+an `at` timestamp. A missing record returns `approved: false`. On error, stop.
+This command never replaces question verification for ticket repos.
 
 ## Keeping work moving
 
@@ -136,7 +162,8 @@ offline: `docket ready --go --json` includes `pickup`, any `hold`, and `pulls_ch
 
 ### Start a coordinator
 
-List the repo in [`repos`](#configure) first. That entry covers its linked worktrees,
+List the repo in [`repos`](#configure) first (or `watch` for pull notices only).
+That entry covers its linked worktrees,
 including paths written with `~` or a symlink. Without a matching entry, Docket sends
 no Herdr notices, even to the original asker or a labeled coordinator. The CLI still
 saves answers and prints `not a configured repo: no notice sent`.

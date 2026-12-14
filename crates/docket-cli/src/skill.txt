@@ -47,7 +47,12 @@ Open the pull request with “What to try” steps in the body, then stop. It ap
 on the Pull requests screen. Only the owner clicks Approve there.
 Do not run `docket question new --pull` or file any question for a merge.
 
-Approve records a confirm question with the pull request URL as `pull` and in
+For `watch`-only repos, Approve writes a local record, never a question. Run
+`docket pull show <url> --json` before merging. Require approved=true, by=owner,
+source=window, a timestamp at and an exact pull URL. On error or missing approval,
+stop. Never substitute this command for question verification in `repos`.
+
+For `repos`, Approve records a confirm question with the pull request URL as `pull` and in
 `evidence`. The owner's `accept` answer satisfies the merge-approval hook.
 The window sends the repo's coordinator this notice:
 
