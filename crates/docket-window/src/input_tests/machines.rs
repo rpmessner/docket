@@ -58,6 +58,19 @@ fn far_coordinators() {
             capture(&mut s, width, label);
         }
         s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.coordinator_fixture(
+                Presence::Live {
+                    address: "t7".into(),
+                },
+                None,
+            );
+            shell.machines.change_before_focus();
+        });
+        s.draw();
+        s.hit("Focus");
+        assert!(s.visible("Could not focus coordinator. Check Herdr."));
+        s.shell.update(&mut s.app, |shell, _| {
+            assert_eq!(shell.machines.recorded_focus(), Vec::<String>::new());
             shell.machines.coordinator_fixture(Presence::Choose, None);
         });
         s.draw();

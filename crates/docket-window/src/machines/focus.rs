@@ -37,14 +37,27 @@ impl Machines {
             .sessions
             .get(&key.machine)
             .is_some_and(|s| s.navigation.get(group) == Some(&State::Sent));
-        focusing || self.answers.rows.iter().any(|d| {
-            d.target.machine==key.machine && d.pending() && matches!(&d.reviewed,Reviewed::Coordinator{group:g,..} if g==group || d.target==*key)
-        })
+        focusing
+            || self.answers.rows.iter().any(|d| {
+                let Reviewed::Coordinator { group: other, .. } = &d.reviewed else {
+                    return false;
+                };
+                d.target.machine == key.machine
+                    && d.pending()
+                    && (other == group || d.target == *key)
+            })
     }
     fn focused(&mut self, key: &Identity, group: &str, ok: bool) {
         if let Some(s) = self.sessions.get_mut(key)
             && let Some(phase) = s.navigation.get_mut(group)
-            && let Ok(result) = action::step(*phase, if ok { Event::Found } else { Event::Denied })
+            && let Ok(result) = action::step(
+                *phase,
+                if ok {
+                    Event::Focused
+                } else {
+                    Event::FocusFailed
+                },
+            )
         {
             *phase = result.to;
             if !ok {
@@ -88,6 +101,10 @@ impl Shell {
         let Some(expected) = qualified(&machine, data, &project, &store, &version) else {
             return;
         };
+        let verify = move |route: &Machine, observed: &Overview| {
+            let address = qualified(route, observed, &project, &store, &version)?;
+            (address == expected).then(|| show(&address))
+        };
         let Ok(action) = action::step(State::Draft, Event::Focus) else {
             return;
         };
@@ -98,14 +115,11 @@ impl Shell {
         cx.notify();
         #[cfg(test)]
         if cfg!(test) {
-            let address = qualified(&machine, data, &project, &store, &version);
-            let ok = address.as_ref() == Some(&expected) && !s.focus_failure;
-            if let Some(address) = address {
-                s.focus_calls.extend(
-                    show(&address)
-                        .get_args()
-                        .map(|a| a.to_string_lossy().into_owned()),
-                );
+            let command = verify(&machine, s.focus_observed.as_ref().unwrap_or(data));
+            let ok = command.is_some() && !s.focus_failure;
+            if let Some(command) = command {
+                s.focus_calls
+                    .extend(command.get_args().map(|a| a.to_string_lossy().into_owned()));
             }
             m.focused(&key.machine, &group, ok);
             return;
@@ -117,19 +131,15 @@ impl Shell {
                     let Ok(data) = super::transport::fetch(&machine, &[]) else {
                         return false;
                     };
-                    let Some(address) = qualified(&machine, &data, &project, &store, &version)
-                    else {
+                    let Some(command) = verify(&machine, &data) else {
                         return false;
                     };
-                    if address != expected {
-                        return false;
-                    }
                     docket_platform::checkout::run(
                         std::path::Path::new("."),
                         None,
                         std::time::Duration::from_secs(5),
                         65_536,
-                        show(&address),
+                        command,
                     )
                     .is_ok_and(|o| o.status.success())
                 })

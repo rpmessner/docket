@@ -121,6 +121,16 @@ impl Machines {
         s.finish(s.generation, Ok(data));
         assert!(self.reconcile(&key).is_empty());
     }
+    pub(crate) fn change_before_focus(&mut self) {
+        let session = self.session_mut().unwrap();
+        let mut next = session.data.clone().unwrap();
+        let project = next.projects.first_mut().unwrap();
+        project.coordinator.as_mut().unwrap().presence = remote::Presence::Live {
+            address: "t9".into(),
+        };
+        session.focus_failure = false;
+        session.focus_observed = Some(next);
+    }
     pub(crate) fn recorded_focus(&mut self) -> Vec<String> {
         let session = self.session_mut().unwrap();
         session.focus_failure = true;

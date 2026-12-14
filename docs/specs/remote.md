@@ -298,8 +298,9 @@ shortened examples. Generate a random 128-bit ID for each new intent.
 `target` is the reviewed row or group key. `version` covers all reviewed inputs,
 not the snapshot time. `args` is an object. Empty means `{}`. The following is
 the complete proposed window vocabulary, not a public agent interface.
-Only the first three rows ship now. `docket remote act --owner --json` requires
-that exact owner assertion and a configured `repos` checkout. For example:
+The first three rows and the two coordinator rows ship now. `docket remote act
+--owner --json` requires that exact owner assertion and, except for the global
+coordinator, a configured `repos` checkout. For example:
 
 ```json
 {"v":1,"store":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","project":"/projects/demo","target":"app-q-0123456789abcdef","version":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","op":"answer","args":{"write":"Use the second option."}}

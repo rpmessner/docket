@@ -46,6 +46,8 @@ struct Session {
     #[cfg(test)]
     focus_calls: Vec<String>,
     #[cfg(test)]
+    focus_observed: Option<Overview>,
+    #[cfg(test)]
     focus_failure: bool,
     prefs: Preferences,
     scroll: ScrollHandle,
@@ -66,6 +68,8 @@ impl Session {
             navigation: BTreeMap::new(),
             #[cfg(test)]
             focus_calls: vec![],
+            #[cfg(test)]
+            focus_observed: None,
             #[cfg(test)]
             focus_failure: false,
             prefs,

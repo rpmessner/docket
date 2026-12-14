@@ -1,10 +1,12 @@
 docket_fsm::machine! {
     states { Draft,Sent,Unknown,Retryable,Retiring,Changed,Refused,Confirmed }
-    events { Edit,Submit,Lost,Found,Denied,Stale,Absent,Missing,Retry,Review,Cancel,Focus }
+    events { Edit,Submit,Lost,Found,Denied,Stale,Absent,Missing,Retry,Review,Cancel,Focus,Focused,FocusFailed }
     effects { Save,Send,Clear,Retire,Navigate }
     refusals { Obsolete }
     transitions {
         Draft + Focus => Sent / [Navigate];
+        Sent + Focused => Confirmed;
+        Sent + FocusFailed => Refused;
         Draft + Edit => Draft / [Save];
         Draft + Cancel => Draft / [Clear,Save];
         Draft + Submit => Sent / [Save,Send];
@@ -20,6 +22,8 @@ docket_fsm::machine! {
     }
     refuse {
         Sent | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + Focus => Obsolete;
+        Draft | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + Focused => Obsolete;
+        Draft | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + FocusFailed => Obsolete;
         Sent | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + Cancel => Obsolete;
         Sent | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + Edit => Obsolete;
         Sent | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + Submit => Obsolete;
@@ -53,15 +57,28 @@ mod tests {
     #[test]
     fn only_owner_clicks_send_and_retry_needs_a_checked_absence() {
         use Event::{
-            Absent, Cancel, Denied, Edit, Focus, Found, Lost, Missing, Retry, Review, Stale, Submit,
+            Absent, Cancel, Denied, Edit, Focus, FocusFailed, Focused, Found, Lost, Missing, Retry,
+            Review, Stale, Submit,
         };
         use State::{Changed, Confirmed, Draft, Refused, Retiring, Retryable, Sent, Unknown};
         for state in [
             Draft, Sent, Unknown, Retryable, Retiring, Changed, Refused, Confirmed,
         ] {
             for event in [
-                Edit, Submit, Lost, Found, Denied, Stale, Absent, Missing, Retry, Review, Cancel,
+                Edit,
+                Submit,
+                Lost,
+                Found,
+                Denied,
+                Stale,
+                Absent,
+                Missing,
+                Retry,
+                Review,
+                Cancel,
                 Focus,
+                Focused,
+                FocusFailed,
             ] {
                 let result = step(state, event);
                 let rows: Vec<_> = TABLE
@@ -85,6 +102,11 @@ mod tests {
                     assert!(result.is_err());
                 }
             }
+        }
+        for (event, to) in [(Focused, Confirmed), (FocusFailed, Refused)] {
+            let result = step(Sent, event).unwrap();
+            assert_eq!(result.to, to);
+            assert_eq!(result.effects, &[]);
         }
         assert_eq!(step(Sent, Lost).unwrap().to, Unknown);
         assert_eq!(step(Unknown, Absent).unwrap().to, Retryable);
