@@ -52,7 +52,7 @@ fn answer_filter_clicks() {
             .unwrap()
             .question;
         let merge = store
-            .approve_pull("https://github.com/demo/alpha/pull/932".into())
+            .approve_pull("https://github.com/demo/alpha/pull/932".into(), HEAD)
             .unwrap();
         let mut choice = answer.clone();
         choice.header.kind = docket_core::question::Kind::Choice;
