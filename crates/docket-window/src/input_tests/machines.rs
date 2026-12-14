@@ -35,7 +35,7 @@ fn machine_switch() {
         });
         s.draw();
         assert!(s.visible("work_mac  2"));
-        assert!(s.visible("Read only in this slice"));
+        assert!(s.visible("Read only for now"));
         assert!(s.visible("Recommendation: Yes"));
         assert!(s.visible("Evidence"));
         assert!(!s.visible("Accept"));
@@ -58,7 +58,7 @@ fn machine_switch() {
         s.hit("Pull requests");
         s.draw();
         assert!(s.visible("#42   Keep the selected project"));
-        assert!(s.visible("Read only in this slice"));
+        assert!(s.visible("Read only for now"));
         assert!(!s.visible("Approve"));
         capture(&mut s, width, "pulls");
         s.hit("Go");

@@ -35,8 +35,8 @@ impl Theme {
         div()
             .text_sm()
             .text_color(rgb(self.muted))
-            .map(crate::hit!("Read only in this slice"))
-            .child("Read only in this slice")
+            .map(crate::hit!("Read only for now"))
+            .child("Read only for now")
     }
     fn dot(self, label: String, color: u32) -> Div {
         div()
