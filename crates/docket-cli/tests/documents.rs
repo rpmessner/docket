@@ -186,7 +186,7 @@ mod tests {
             "prefix='ex'\n[docs]\nlegacy=['old']",
         )
         .expect("rules");
-        stage(root, &["old/archive/page.md"]);
+        stage(root, &["old/archive/page.md", "docs/source.md"]);
         git(
             root,
             &[
@@ -200,24 +200,42 @@ mod tests {
             ],
         );
         put(root.join("old/archive/page.md"), "edited").expect("edit");
-        let existing = result(&docket(root, &["check", "--all"]), 0);
-        assert_eq!(existing.valid, Some(true));
-        assert_eq!(existing.legacy_skipped, Some(1));
-        assert_eq!(existing.warnings, Vec::<String>::new());
-        stage(root, &["old/new.html"]);
-        let staged = result(&docket(root, &["check"]), 0);
-        assert_eq!(staged.legacy_skipped, Some(1));
-        assert!(
-            staged
-                .warnings
-                .iter()
-                .any(|w| w.contains("docket doc path"))
-        );
+        let modes = [&["check", "--all"][..], &["check"][..]];
+        for args in modes {
+            let existing = result(&docket(root, args), 0);
+            assert_eq!(existing.valid, Some(true));
+            assert_eq!(existing.legacy_skipped, Some(1));
+            assert_eq!(existing.warnings, Vec::<String>::new());
+        }
         stage(root, &["older/outside.md"]);
         let mixed = result(&docket(root, &["check", "--all"]), 2);
-        assert_eq!(mixed.legacy_skipped, Some(2));
+        assert_eq!(mixed.legacy_skipped, Some(1));
         assert_eq!(mixed.errors.len(), 1);
         assert!(mixed.errors.iter().any(|e| e.file == "older/outside.md"));
+        stage(root, &["old/new.html"]);
+        put(root.join("old/untracked.md"), "").expect("untracked");
+        git(root, &["mv", "old/archive/page.md", "old/moved.md"]);
+        git(root, &["mv", "docs/source.md", "old/incoming.md"]);
+        for args in modes {
+            let rejected = result(&docket(root, args), 2);
+            assert_eq!(rejected.legacy_skipped, None);
+            assert_eq!(rejected.errors.len(), 5);
+            for file in [
+                "old/new.html",
+                "old/untracked.md",
+                "old/moved.md",
+                "old/incoming.md",
+            ] {
+                assert!(
+                    rejected.errors.iter().any(|e| e.file == file
+                        && e.reason.contains("new files are refused")
+                        && e.command
+                            .as_deref()
+                            .is_some_and(|cmd| cmd.starts_with("docket doc path "))),
+                    "{file} {args:?}"
+                );
+            }
+        }
     }
     #[test]
     fn checks_only_added_documents() {
@@ -258,6 +276,7 @@ mod tests {
         assert!(clean.errors.is_empty());
         let bad = [
             "ex-a.2-report.md",
+            "old/new.html",
             "docs/adr/001-test.md",
             "docs/specs/Bad.md",
             "notes/2023-02-29-audit-repo.md",

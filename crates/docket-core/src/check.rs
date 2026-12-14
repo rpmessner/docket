@@ -1,7 +1,7 @@
-//! Check tickets and either staged document additions or the working tree.
+//! Check tickets, legacy folders and either staged document additions or the working tree.
 use crate::{Repository, RepositoryError, config::Config, layout};
 use serde::Serialize;
-use std::{fs, num::NonZeroUsize, path::Path, process::Command};
+use std::{collections::BTreeMap, fs, num::NonZeroUsize, path::Path, process::Command};
 
 #[derive(Debug, Serialize)]
 pub struct Finding {
@@ -13,7 +13,7 @@ pub struct Finding {
 #[derive(Debug, Serialize)]
 pub struct Report {
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub foreign_blockers: std::collections::BTreeMap<String, crate::ForeignBlocker>,
+    pub foreign_blockers: BTreeMap<String, crate::ForeignBlocker>,
     pub valid: bool,
     pub errors: Vec<Finding>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -37,30 +37,19 @@ fn ticket_error(root: &Path, error: RepositoryError) -> Finding {
         command: None,
     }
 }
-fn document_paths(root: &Path, all: bool) -> Result<Vec<String>, String> {
-    let (verb, args) = if all {
-        (
-            "ls-files",
-            [
-                "--cached",
-                "--others",
-                "--exclude-standard",
-                "--deduplicate",
-                "-z",
-            ],
-        )
-    } else {
-        (
-            "diff",
-            [
-                "--cached",
-                "--name-only",
-                "-z",
-                "--no-renames",
-                "--diff-filter=A",
-            ],
-        )
-    };
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Indexed,
+    Added,
+    Untracked,
+}
+
+fn git_documents(
+    root: &Path,
+    verb: &str,
+    args: &[&str],
+    include: impl Fn(&str) -> bool,
+) -> Result<BTreeMap<String, Origin>, String> {
     let out = Command::new("git")
         .current_dir(root)
         .arg(verb)
@@ -73,31 +62,86 @@ fn document_paths(root: &Path, all: bool) -> Result<Vec<String>, String> {
     Ok(out
         .stdout
         .split(|b| *b == 0)
-        .filter(|s| {
-            let mut parts = s.rsplitn(2, |b| *b == b'.');
-            parts.next().is_some_and(|ext| {
-                ext.eq_ignore_ascii_case(b"md") || ext.eq_ignore_ascii_case(b"html")
-            }) && parts
-                .next()
-                .is_some_and(|stem| !stem.is_empty() && !stem.ends_with(b"/"))
-        })
-        .filter_map(|bytes| {
-            let Ok(path) = std::str::from_utf8(bytes) else {
-                return Some(format!("invalid UTF-8 document path: {bytes:?}"));
+        .filter_map(|entry| {
+            // ls-files -t prefixes each path with a status letter and a space.
+            let (bytes, origin) = match entry {
+                [b'?', b' ', rest @ ..] if verb == "ls-files" => (rest, Origin::Untracked),
+                [_, b' ', rest @ ..] if verb == "ls-files" => (rest, Origin::Indexed),
+                _ => (entry, Origin::Added),
             };
+            let mut parts = bytes.rsplitn(2, |b| *b == b'.');
+            parts
+                .next()
+                .is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case(b"md") || ext.eq_ignore_ascii_case(b"html")
+                })
+                .then_some(())?;
+            let stem = parts.next()?;
+            if stem.is_empty() || stem.ends_with(b"/") {
+                return None;
+            }
+            let Ok(path) = std::str::from_utf8(bytes) else {
+                let invalid = format!("invalid UTF-8 document path: {bytes:?}");
+                return include(&invalid).then_some((invalid, origin));
+            };
+            if !include(path) {
+                return None;
+            }
             // The index still lists unstaged deletions. Keep dangling symlinks.
-            if all
+            if origin == Origin::Indexed
                 && let Err(e) = fs::symlink_metadata(root.join(path))
                 && e.kind() == std::io::ErrorKind::NotFound
             {
                 return None;
             }
-            Some(path.to_owned())
+            Some((path.to_owned(), origin))
         })
         .collect())
 }
+fn legacy_folder<'a>(config: &'a Config, file: &str) -> Option<&'a String> {
+    config
+        .docs
+        .legacy
+        .iter()
+        .find(|dir| Path::new(file).starts_with(dir))
+}
+
+fn document_paths(
+    root: &Path,
+    all: bool,
+    config: &Config,
+) -> Result<BTreeMap<String, Origin>, String> {
+    let legacy = !config.docs.legacy.is_empty();
+    let mut paths = BTreeMap::new();
+    if all || legacy {
+        paths = git_documents(
+            root,
+            "ls-files",
+            &["-t", "--cached", "--others", "--exclude-standard", "-z"],
+            |file| all || legacy_folder(config, file).is_some(),
+        )?;
+    }
+    if !all || legacy {
+        // Index membership alone cannot distinguish HEAD paths from staged additions.
+        let added = git_documents(
+            root,
+            "diff",
+            &[
+                "--cached",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                "--diff-filter=A",
+            ],
+            |file| !all || paths.contains_key(file),
+        )?;
+        paths.extend(added);
+    }
+    Ok(paths)
+}
+
 fn documents(
-    paths: Vec<String>,
+    paths: BTreeMap<String, Origin>,
     config: &Config,
     prefix: Option<&str>,
     errors: &mut Vec<Finding>,
@@ -114,24 +158,24 @@ fn documents(
         }
     };
     let mut skipped = 0_usize;
-    for file in paths {
+    for (file, origin) in paths {
         let parts = file.split('/').collect::<Vec<_>>();
         if layout::allowed(&parts) || allow.is_match(&file) {
             continue;
         }
-        if config
-            .docs
-            .legacy
-            .iter()
-            .any(|dir| Path::new(&file).starts_with(dir))
-        {
-            skipped = skipped.saturating_add(1);
-            continue;
-        }
+        let reason = if let Some(dir) = legacy_folder(config, &file) {
+            if origin == Origin::Indexed {
+                skipped = skipped.saturating_add(1);
+                continue;
+            }
+            format!("{dir} is a legacy folder: existing files can be edited, new files are refused")
+        } else {
+            "not a document layout path".into()
+        };
         errors.push(Finding {
             command: Some(layout::suggest(&parts, prefix)),
             file,
-            reason: "not a document layout path".into(),
+            reason,
         });
     }
     NonZeroUsize::new(skipped)
@@ -209,7 +253,7 @@ fn warn_missing_steering(
 fn validate(root: &Path, all: bool, claims: bool) -> Report {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
-    let mut foreign_blockers = std::collections::BTreeMap::new();
+    let mut foreign_blockers = BTreeMap::new();
     let repo = match Repository::load(root) {
         Ok(repo) => {
             for ticket in repo.list(None, None) {
@@ -302,15 +346,19 @@ fn check_documents(
     errors: &mut Vec<Finding>,
     warnings: &mut Vec<String>,
 ) -> Option<NonZeroUsize> {
-    let mut legacy_skipped = None;
-    match document_paths(root, all) {
-        Ok(paths) => {
-            if let Some(repo) = repo {
-                legacy_skipped = documents(paths, &repo.config, repo.prefix(), errors);
-            } else if let Ok(config) = Config::load(root) {
-                legacy_skipped = documents(paths, &config, config.prefix.as_deref(), errors);
-            }
-        }
+    let fallback;
+    let (config, prefix) = if let Some(repo) = repo {
+        (&repo.config, repo.prefix())
+    } else {
+        let Ok(config) = Config::load(root) else {
+            // Repository::load already reported the failure.
+            return None;
+        };
+        fallback = config;
+        (&fallback, fallback.prefix.as_deref())
+    };
+    match document_paths(root, all, config) {
+        Ok(paths) => return documents(paths, config, prefix, errors),
         Err(reason) if all => errors.push(Finding {
             file: ".".into(),
             reason,
@@ -318,8 +366,5 @@ fn check_documents(
         }),
         Err(reason) => warnings.push(format!("document layout check skipped: {reason}")),
     }
-    if !all && legacy_skipped.is_some() {
-        warnings.push("New documents staged in legacy folders. Use `docket doc path` to choose their location.".into());
-    }
-    legacy_skipped
+    None
 }

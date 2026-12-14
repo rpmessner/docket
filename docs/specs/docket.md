@@ -114,10 +114,18 @@ read, or whose view disagrees with its command line.
     report, review, loop, plan, pr, evidence), `notes/<date>-<kind>-<slug>.md`, `docs/specs/`, `docs/adr/`,
     plus the new `questions/`. `docket doc path` hands out paths; `docket check` refuses a newly added
     Markdown or HTML document anywhere else, with the same exemptions foreman has.
-    Plain `check` checks staged additions; `check --all` scans tracked and non-ignored untracked files on disk.
-    Both accept `[docs] allow` patterns and count otherwise misplaced files under `[docs] legacy` folders
-    as skipped, not errors. Existing files may stay and be edited. Use `docket doc path` for new files;
-    plain `check` warns about staged legacy additions.
+    Plain `check` checks staged additions and legacy folders; `check --all` scans tracked and non-ignored
+    untracked files on disk. Standard layout and `[docs] allow` exemptions apply first. For other Markdown
+    and HTML files under `[docs] legacy` folders, both commands use these rules:
+
+    | Path in a legacy folder | `check` | `check --all` |
+    | --- | --- | --- |
+    | Tracked in HEAD, even if edited | Count as legacy | Count as legacy |
+    | Staged addition | Error | Error |
+    | Untracked, not ignored | Error | Error |
+    | Renamed within or into the folder | Error at new path | Error at new path |
+
+    Errors suggest a `docket doc path` command for the new document.
 15. (user) A ticket's documents are whatever sits in its build folder; the window lists them on the ticket.
 
 ### Questions
