@@ -140,10 +140,17 @@ Project counts omit zeros and show Questions, Your steps, Pull requests and Go i
 order. Click a count on an original button to open that tab, even when Decisions is hidden.
 New questions and pull requests also raise desktop notifications while the window is open.
 
-Choose **All projects** to see Questions and Pull requests across projects, oldest first.
-Open a row to answer, approve or send back in the project named there. The ticket pane
-still shows the last project you chose. Choose a project to change it or to see that
+Choose **All projects** to see every project in both panes. On the right, Questions and
+Pull requests are listed across projects, oldest first; open a row to answer, approve or
+send back in the project named there. On the left, Board, List, Timeline and Backlog are
+grouped by project, and Graph shows each project's epics as tiles. A ticket action acts in
+that ticket's own project. Choose a project to return to its saved view and to see that
 project’s Your steps, Go and Answered tabs.
+
+The mouse Back and Forward buttons, and Alt+Left and Alt+Right, move through the places
+you have been like a browser: project, tab, map filter, focused epic, ticket, question
+or document. Each visit restores its own scroll, zoom and search. Going back never
+repeats an action.
 
 ## Merge approval on the Pull requests screen
 
