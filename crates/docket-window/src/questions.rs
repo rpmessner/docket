@@ -5,6 +5,7 @@ use gpui::{AppContext, Context, Entity};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 mod cards;
+use crate::answered_prototype as prototype;
 mod feedback;
 
 #[derive(Clone)]
@@ -29,6 +30,7 @@ pub(super) struct Inbox {
     start: Option<(String, Duration)>,
     highlight: Option<Instant>,
     snapshot: bool,
+    pub(crate) history: prototype::History,
 }
 impl Inbox {
     pub(super) fn exiting(&self, id: &str) -> bool {
@@ -48,6 +50,7 @@ impl Inbox {
             exits: std::mem::take(&mut self.exits),
             highlight: self.highlight,
             snapshot: true,
+            history: self.history.snapshot(),
             marked: self.marked.clone(),
             notices: self.notices.clone(),
             error: self.error.clone(),
@@ -105,7 +108,7 @@ impl Shell {
             }))
             .count()
     }
-    fn questions(&self) -> &[Question] {
+    pub(crate) fn questions(&self) -> &[Question] {
         self.repo_questions(self.repo)
     }
     pub(super) fn repo_questions(&self, index: usize) -> &[Question] {
@@ -126,6 +129,7 @@ impl Shell {
         if !self.questions_visible() {
             return;
         }
+        self.inbox.history.prepare(t, cx);
         let ids: Vec<_> = self
             .questions()
             .iter()

@@ -127,7 +127,11 @@ impl Shell {
     pub(crate) fn question_cards(&self, t: Theme, cx: &Context<Self>) -> Div {
         let (open, count) = self.waiting_cards();
         let title = if count == 0 && self.inbox.highlight.is_none() {
-            "Nothing is waiting on you. Answered questions are kept below.".to_owned()
+            if self.inbox.history.tab() {
+                "Nothing is waiting on you. See Answered for past decisions.".to_owned()
+            } else {
+                "Nothing is waiting on you. Answered questions are kept below.".to_owned()
+            }
         } else {
             format!("Waiting on you · {count}")
         };
@@ -149,6 +153,9 @@ impl Shell {
             (Status::Answered, "Answered"),
             (Status::Withdrawn, "Withdrawn"),
         ] {
+            if status == Status::Answered && self.inbox.history.tab() {
+                continue;
+            }
             let mut items = self
                 .questions()
                 .iter()
@@ -283,7 +290,7 @@ impl Shell {
                 .child(item(id.clone())),
         )
     }
-    fn question_card(
+    pub(crate) fn question_card(
         &self,
         q: &Question,
         t: Theme,

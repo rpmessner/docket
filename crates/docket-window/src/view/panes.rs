@@ -107,11 +107,13 @@ impl Shell {
     }
     fn decision_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = group(t);
+        let history = &self.inbox.history;
+        let answered = history.selected() && self.desk.decision == State::Questions;
         for (label, event, active, count, color) in [
             (
                 "Questions",
                 Event::ShowQuestions,
-                matches!(self.desk.decision, State::Questions | State::Evidence),
+                !answered && matches!(self.desk.decision, State::Questions | State::Evidence),
                 self.waiting_count(self.repo),
                 t.accent,
             ),
@@ -136,7 +138,20 @@ impl Shell {
                     count,
                     color,
                 )
-                .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.inbox.history.select(false);
+                    s.navigate(event, cx);
+                })),
+            );
+        }
+        if history.tab() {
+            tabs = tabs.child(
+                tab(t, "Answered", answered)
+                    .child(format!("({})", self.answered_count()))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.inbox.history.select(true);
+                        s.navigate(Event::ShowQuestions, cx);
+                    })),
             );
         }
         tabs
@@ -207,6 +222,9 @@ impl Shell {
                         .overflow_y_scroll()
                         .children(self.preview_view(t, cx)),
                 );
+        }
+        if let Some(prototype) = self.history_prototype(t, cx) {
+            return prototype;
         }
         body.child(
             div()
