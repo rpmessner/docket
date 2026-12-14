@@ -4,6 +4,15 @@ use crate::overview::{Effect, Event, Item, Overview, State};
 use docket_core::graph::EpicGroup;
 use gpui::{Div, div, prelude::*, rgb};
 
+// The map can hide the graph Escape will reopen. Board's No project
+// tile also hides a real epic, which the next Graph click must resume.
+pub(crate) struct MapPosition {
+    map: Overview,
+    current: Option<String>,
+    parked: Option<String>,
+    board_only: bool,
+}
+
 impl Viewport {
     pub(crate) fn at_map() -> Self {
         Self {
@@ -35,6 +44,28 @@ impl Viewport {
             Some(crate::board::UNASSIGNED)
         } else {
             self.parked_epic.as_deref()
+        }
+    }
+    pub(crate) fn map_position(&self) -> MapPosition {
+        MapPosition {
+            map: self.map.snapshot(),
+            current: self.current_epic(),
+            parked: self.parked_epic.clone(),
+            board_only: self.board_only,
+        }
+    }
+    pub(crate) fn restore_map(&mut self, position: &MapPosition) {
+        // The reader, if any, is restored separately. Don't depend on a tab reset.
+        self.selected = None;
+        self.map = position.map.snapshot();
+        self.parked_epic.clone_from(&position.parked);
+        self.board_only = position.board_only;
+        if let Some(index) = self
+            .diagrams()
+            .iter()
+            .position(|d| Some(&d.id) == position.current.as_ref())
+        {
+            self.current = index;
         }
     }
     pub(crate) fn map_keys(&self, content: Div, cx: &Context<Shell>) -> Div {
@@ -152,6 +183,7 @@ impl Shell {
     ) -> Result<(), String> {
         let board = self.finder() == crate::State::Dashboard;
         let width = self.ticket_width();
+        self.begin_visit();
         let (mode, next) = self.graph.map.navigate(event, group)?;
         if self.screen.document() {
             self.transition(super::Nav::Close, None)?;

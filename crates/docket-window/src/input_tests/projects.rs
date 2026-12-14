@@ -160,6 +160,81 @@ fn grouped_backlog_writes_to_the_row_checkout() {
     }
 }
 
+fn waiting_projects(width: f32) -> Session {
+    let mut s = projects(width, 8);
+    s.ask(None);
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().expect("model");
+        let sample = model
+            .questions
+            .remove(&s.dir.path().join("alpha"))
+            .expect("question");
+        model.repos.drain(..2);
+        for (name, count) in [("project-03", 1), ("project-05", 3), ("project-06", 2)] {
+            model.questions.insert(
+                s.dir.path().join(name),
+                sample.iter().cycle().take(count).cloned().collect(),
+            );
+        }
+        cx.notify();
+    });
+    s.draw();
+    s
+}
+
+#[test]
+fn wide_project_badges() {
+    let mut s = waiting_projects(1198.);
+    capture(&mut s, "1198-badges");
+    let mut left = px(0.);
+    for (name, count) in [("project-05", 3), ("project-06", 2), ("project-03", 1)] {
+        let button = s.bounds(name);
+        assert!(button.origin.x >= left);
+        assert!(button.contains(&s.bounds(&format!("{name} badge {count}")).center()));
+        left = button.right();
+    }
+    assert!(left <= s.bounds("Project picker").origin.x);
+    for name in ["project-05", "project-06", "project-03"] {
+        s.hit(name);
+        s.draw();
+        assert_eq!(s.state().repo.as_deref(), Some(name));
+        assert!(!s.visible(name));
+    }
+}
+
+#[test]
+fn narrow_project_badges() {
+    let mut s = waiting_projects(658.);
+    capture(&mut s, "658-badges");
+    let more = "+2 more need you";
+    let top = s.bounds("project-05");
+    assert!(top.contains(&s.bounds("project-05 badge 3").center()));
+    assert!(top.origin.x >= px(0.) && top.right() <= s.bounds(more).origin.x);
+    assert!(!s.visible("project-06") && !s.visible("project-03"));
+    let global = s.bounds("Global coordinator: Herdr offline");
+    assert!(s.bounds("Project picker").right() <= global.origin.x && global.right() <= px(658.));
+    assert!(s.bounds(more).right() <= s.bounds("Project picker").origin.x);
+    s.hit(more);
+    s.draw();
+    capture(&mut s, "658-overflow");
+    assert!(s.bounds("Choose project-06").bottom() <= s.bounds("Choose project-03").origin.y);
+    assert!(s.bounds("Choose project-03").bottom() <= s.bounds("All projects").origin.y);
+    s.list_key("enter");
+    assert_eq!(s.state().repo.as_deref(), Some("project-06"));
+}
+
+#[test]
+fn quiet_pin_precedes_waiting_projects() {
+    let mut s = waiting_projects(1198.);
+    s.hit("Project picker");
+    s.draw();
+    s.hit("Pin project-04");
+    s.list_key("escape");
+    assert!(s.bounds("project-04").right() <= s.bounds("project-05").origin.x);
+    s.hit("project-04");
+    assert_eq!(s.state().repo.as_deref(), Some("project-04"));
+}
+
 #[test]
 fn twenty_projects() {
     for (width, label) in [(658., "658"), (1198., "1198")] {

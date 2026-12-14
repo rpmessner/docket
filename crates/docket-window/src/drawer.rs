@@ -148,15 +148,16 @@ impl Shell {
     }
 
     pub(super) fn go_marker(repo: &Repository, id: &str, t: Theme) -> Option<Div> {
-        repo.go_source(id)?;
+        let label = crate::go::wording(repo.get(id)?).label?;
         Some(
             div()
-                .flex_none()
+                .min_w_0()
+                .truncate()
                 .px_1()
                 .text_xs()
                 .font_weight(FontWeight::BOLD)
                 .text_color(rgb(t.accent))
-                .child("Go"),
+                .child(label),
         )
     }
 
@@ -189,22 +190,10 @@ impl Shell {
             && ticket.status() != Status::Closed
             && !ticket.is_backlogged()
         {
-            let id = ticket.id.clone();
-            let marked = ticket.own_go().is_some();
-            let (event, label) = if marked {
-                (Event::Ungo, "Go · clear")
-            } else {
-                (Event::Go, "Mark go")
-            };
-            bar = bar.child(
-                t.button("go", label.to_owned(), marked)
-                    .flex_none()
-                    .when(!marked, |button| button.bg(rgb(t.background)))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.evidence.error = s.pointer_transition(event, Some(id.clone())).err();
-                        cx.notify();
-                    })),
-            );
+            let go = crate::go::wording(ticket);
+            if !go.secondary() {
+                bar = bar.child(Self::go_button(t, ticket, &go, cx));
+            }
         }
         bar = bar.child(
             t.button("close", "Close".into(), false)
@@ -289,18 +278,39 @@ impl Shell {
         self.evidence.launch(cx);
         cx.notify();
     }
-    fn inherited_go(
+    fn go_button(
         t: Theme,
-        repo: &Repository,
         ticket: &Ticket,
+        go: &crate::go::Wording,
         cx: &Context<Self>,
-    ) -> Option<Div> {
-        let source = repo.go_source(&ticket.id)?;
-        (source.id != ticket.id).then(|| {
-            div()
-                .text_color(rgb(t.accent))
-                .child(crate::selection::Pane::Reader.plain(cx, format!("Go via {}", source.id)))
-        })
+    ) -> gpui::Stateful<Div> {
+        let id = ticket.id.clone();
+        let event = go.event;
+        t.button("go", go.action.into(), event == Event::Ungo)
+            .flex_none()
+            .when(event == Event::Go, |button| button.bg(rgb(t.background)))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.evidence.error = s.pointer_transition(event, Some(id.clone())).err();
+                cx.notify();
+            }))
+    }
+
+    fn go_status(t: Theme, ticket: &Ticket, cx: &Context<Self>) -> Option<Div> {
+        let go = crate::go::wording(ticket);
+        let label = go.label.as_ref()?;
+        let status = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_color(rgb(t.accent))
+            .map(crate::hit!(format!("reader {label}")))
+            .child(crate::selection::Pane::Reader.plain(cx, label.clone()));
+        Some(
+            status.when(go.secondary() && ticket.status() != Status::Closed, |row| {
+                row.child(Self::go_button(t, ticket, &go, cx).text_xs())
+            }),
+        )
     }
 
     fn claim_status(&self, ticket: &Ticket) -> String {
@@ -326,7 +336,7 @@ impl Shell {
                 ticket.ticket_type.as_str(),
                 ticket.priority
             )));
-            body = body.children(Self::inherited_go(t, repo, ticket, cx));
+            body = body.children(Self::go_status(t, ticket, cx));
             if !ticket.labels.is_empty() {
                 body = body.child(text(ticket.labels.join(" · ")));
             }

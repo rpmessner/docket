@@ -68,6 +68,7 @@ impl Shell {
         cx.notify();
     }
     pub(crate) fn view_all(&mut self, epic: Option<&str>, state: State, cx: &mut Context<Self>) {
+        self.begin_visit();
         self.edit_filters(|f| f.preset(epic, state));
         self.search = None;
         self.list_scroll = gpui::UniformListScrollHandle::default();
@@ -354,7 +355,8 @@ impl Shell {
                             .text_xs()
                             .text_color(rgb(t.muted))
                             .child(cell(1, format!("{id}  ·  {epic}"))),
-                    ),
+                    )
+                    .children(repo.and_then(|r| Self::go_marker(r, &id, t))),
             )
             .child(
                 div()

@@ -11,6 +11,40 @@ use gpui::Context;
 use std::{collections::BTreeSet, time::Instant};
 pub(super) use view::epic;
 
+pub(super) struct Wording {
+    pub label: Option<String>,
+    pub action: &'static str,
+    pub event: crate::Event,
+}
+
+impl Wording {
+    pub(super) fn secondary(&self) -> bool {
+        self.label.is_some() && self.event == crate::Event::Go
+    }
+}
+
+// Core has already resolved direct marks, nearest epic and Backlog precedence.
+pub(super) fn wording(ticket: &docket_core::Ticket) -> Wording {
+    use docket_core::{Approval, Decision};
+    match ticket.decision() {
+        Decision::Go(Approval::Own { .. }) => Wording {
+            label: Some("Go".into()),
+            action: "Remove go",
+            event: crate::Event::Ungo,
+        },
+        Decision::Go(Approval::Inherited { go_from }) => Wording {
+            label: Some(format!("Go via {go_from}")),
+            action: "Keep Go if the epic loses it",
+            event: crate::Event::Go,
+        },
+        Decision::Undecided | Decision::Backlog { .. } => Wording {
+            label: None,
+            action: "Mark go",
+            event: crate::Event::Go,
+        },
+    }
+}
+
 docket_fsm::machine! {
     states { Idle, Writing, Done, Failed }
     events { Start, Saved, Cleared, Error }

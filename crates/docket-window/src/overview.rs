@@ -32,6 +32,7 @@ const FILTERS: [(&str, Option<EpicGroup>); 5] = [
     ("Finished", Some(EpicGroup::Finished)),
 ];
 
+#[derive(Clone)]
 pub(crate) struct Origin {
     pub mode: State,
     pub id: String,
@@ -80,6 +81,22 @@ fn columns(width: u32) -> usize {
 }
 
 impl Overview {
+    // Freeze the scroll position, not the live handle or rendered focus grid.
+    pub(crate) fn snapshot(&self) -> Self {
+        let scroll = ScrollHandle::default();
+        scroll.set_offset(self.scroll.offset());
+        Self {
+            mode: self.mode,
+            board_mode: self.board_mode,
+            filter: self.filter,
+            scroll,
+            requested: self.requested,
+            expanded: self.expanded.clone(),
+            highlight: self.highlight.clone(),
+            history: self.history.clone(),
+            tiles: BTreeMap::new(),
+        }
+    }
     pub(crate) fn at_map() -> Self {
         Self {
             mode: Some(State::Map),

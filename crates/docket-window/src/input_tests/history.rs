@@ -3,7 +3,10 @@ use gpui::NavigationDirection::{self, Back, Forward};
 
 impl Session {
     pub(super) fn side(&mut self, direction: NavigationDirection) {
-        let position = self.bounds("Board").center();
+        self.side_over(direction, "Board");
+    }
+    fn side_over(&mut self, direction: NavigationDirection, region: &str) {
+        let position = self.bounds(region).center();
         let button = MouseButton::Navigate(direction);
         self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
             position,
@@ -19,6 +22,102 @@ impl Session {
         }));
         self.draw();
     }
+}
+
+#[test]
+fn map_graph_and_reader_are_distinct_visits() {
+    let mut s = Session::open();
+    s.graph();
+    s.hit("Epic map");
+    s.hit("Active");
+    let map = s.state();
+    s.hit("tile-test-1");
+    s.side_over(Back, "test-1.1");
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    assert_eq!(s.state().graph_filter, map.graph_filter);
+    assert_eq!(s.state().history_position, map.history_position);
+    s.side_over(Forward, "tile-test-1");
+    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+    s.hit("test-1.1");
+    s.side_over(Back, "brief.md");
+    assert_eq!(s.state().screen, "Graph");
+    assert_eq!(s.state().ticket_selection, None);
+    s.side_over(Forward, "Questions");
+    assert_eq!(s.state().screen, "GraphReading");
+    s.side(Back);
+    s.side(Back);
+    s.side(Back);
+    assert_eq!(s.state().graph_filter.as_deref(), Some("all"));
+    s.side(Back);
+    assert_eq!(s.state().graph_mode.as_deref(), Some("focus"));
+}
+
+#[test]
+fn projects_and_combined_scope_branch_at_the_current_visit() {
+    let mut s = Session::open();
+    s.hit("List");
+    s.hit("beta");
+    s.side_over(Back, "alpha");
+    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+    assert_eq!(s.state().tickets, "List");
+    s.side_over(Forward, "beta");
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    s.hit("Project picker");
+    s.hit("All projects");
+    s.side(Back);
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    assert!(!s.state().all_projects);
+    s.side(Forward);
+    assert!(s.state().all_projects);
+    s.side(Back);
+    s.hit("Timeline");
+    s.side(Forward);
+    assert!(!s.state().all_projects);
+    assert_eq!(s.state().tickets, "Timeline");
+}
+
+#[test]
+fn combined_question_history_keeps_the_ticket_project() {
+    let mut s = Session::open();
+    s.ask(None);
+    s.hit("beta");
+    s.hit("Project picker");
+    s.hit("All projects");
+    s.hit("Question alpha");
+    assert!(s.visible("Accept"));
+    s.side(Back);
+    assert!(s.state().all_projects);
+    assert!(s.visible("Question alpha"));
+    s.side(Forward);
+    assert!(s.visible("Accept"));
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    s.hit("beta");
+    s.side(Back);
+    assert!(s.state().all_projects);
+    s.side(Forward);
+    assert!(!s.state().all_projects);
+}
+
+#[test]
+fn search_is_frozen_per_visit_and_picker_does_not_block_back() {
+    let mut s = Session::open();
+    s.hit("List");
+    s.type_search("no-match");
+    s.hit("Board");
+    s.hit("List");
+    s.list_key("escape");
+    assert!(s.visible("test-1.1"));
+    assert_eq!(s.state().history_length, 4);
+    s.hit("Project picker");
+    s.side_over(Back, "All projects");
+    assert_eq!(s.state().tickets, "Dashboard");
+    assert!(!s.visible("All projects"));
+    s.side(Back);
+    assert_eq!(s.state().tickets, "List");
+    assert!(!s.visible("test-1.1"));
+    s.side(Forward);
+    s.side(Forward);
+    assert!(s.visible("test-1.1"));
 }
 
 #[test]
@@ -190,7 +289,7 @@ fn go_is_not_a_visit_and_history_does_not_replay_it() {
         1
     );
     s.side(Forward);
-    s.hit("Go · clear");
+    s.hit("Remove go");
     s.side(Back);
     s.side(Forward);
     assert_eq!(

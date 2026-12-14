@@ -887,6 +887,97 @@ fn preview_all(s: &mut Session) {
 }
 
 #[test]
+fn history_restores_map_scroll_and_graph_camera() {
+    use gpui::NavigationDirection::{Back, Forward};
+    if !isolated("history_restores_map_scroll_and_graph_camera") {
+        return;
+    }
+    let mut s = board_fixture(1198., 20);
+    s.hit("Cross-blocked");
+    s.hit("tile-test-2");
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.side(Back);
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    s.side(Forward);
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.graph();
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.hit("Epic map");
+    s.hit("All");
+    let visits = s.state().history_length;
+    let offset = wheel_map(&mut s);
+    let tile = (5..=20)
+        .find(|i| {
+            let y = s.bounds(&format!("tile-test-{i}")).center().y;
+            y > gpui::px(310.) && y < gpui::px(500.)
+        })
+        .expect("visible tile");
+    s.hit(&format!("tile-test-{tile}"));
+    let fit = s.state().zoom;
+    s.wheel(210.);
+    s.draw();
+    let focused = s.state();
+    assert_ne!(focused.zoom, fit);
+    assert_eq!(focused.history_length, visits.saturating_add(1));
+    s.hit("→");
+    let next = s.state().epic;
+    assert_ne!(next, focused.epic);
+    s.side(Back);
+    assert_eq!(s.state().epic, focused.epic);
+    assert_eq!(s.state().zoom, focused.zoom);
+    assert_eq!(s.state().pan, focused.pan);
+    s.side(Back);
+    assert_eq!(s.state().map_scroll, Some(offset));
+    s.side(Forward);
+    assert_eq!(s.state().zoom, focused.zoom);
+    s.side(Forward);
+    assert_eq!(s.state().epic, next);
+}
+
+#[test]
+fn graph_first_history() {
+    use gpui::NavigationDirection::{Back, Forward};
+    if !isolated("graph_first_history") {
+        return;
+    }
+    let mut s = board_fixture(1198., 5);
+    let start = s.state().history_position;
+    s.graph();
+    let first = s.state();
+    assert_eq!(first.history_position, start.saturating_add(1));
+    assert_eq!(first.epic.as_deref(), Some("test-1"));
+    s.graph();
+    assert_eq!(s.state().history_length, first.history_length);
+    s.wheel(210.);
+    s.draw();
+    let zoom = s.state().zoom;
+    assert_ne!(zoom, first.zoom);
+    s.hit("Epic map");
+    let map = s.state();
+    assert_eq!(map.history_position, start.saturating_add(2));
+    s.side(Back);
+    assert_eq!(s.state().epic, first.epic);
+    s.graph();
+    s.side(Forward);
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    s.list_key("escape");
+    assert_eq!(s.state().epic, first.epic);
+    assert_eq!(s.state().history_position, start.saturating_add(3));
+    s.side(Back);
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    s.hit("tile-test-2");
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.side(Back);
+    s.list_key("escape");
+    assert_eq!(s.state().epic, first.epic);
+    assert_eq!(s.state().zoom, zoom);
+    s.side(Forward);
+    assert_eq!(s.state().epic, first.epic);
+    s.hit("Board");
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+}
+
+#[test]
 fn graph_first() {
     if !isolated("graph_first") {
         return;
@@ -1085,6 +1176,10 @@ fn board_finished_and_unassigned() {
     s.hit("tile-@none");
     assert!(s.visible("test-5"));
     assert!(!s.visible("test-1.1"));
+    s.graph();
+    assert_eq!(s.state().epic, last);
+    s.side(gpui::NavigationDirection::Back);
+    assert!(s.visible("test-5"));
     s.graph();
     assert_eq!(s.state().epic, last);
     s.hit("Board");
@@ -2241,6 +2336,65 @@ fn replaced_coordinator() {
             .is_some()
     );
     assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
+}
+
+#[test]
+fn go_wording_on_graph_and_reader() {
+    if !isolated("go_wording_on_graph_and_reader") {
+        return;
+    }
+    for width in [658., 1198.] {
+        for (mark, label, action) in [
+            (
+                Some("test-1"),
+                "Go via test-1",
+                "Keep Go if the epic loses it",
+            ),
+            (Some("test-1.1"), "Go", "Remove go"),
+            (None, "", "Mark go"),
+        ] {
+            let mut s = Session::sized(width, 689.);
+            stub(s.dir.path(), "echo '[]'");
+            let root = s.dir.path().join("alpha");
+            if let Some(id) = mark {
+                docket_core::Repository::load(&root)
+                    .unwrap()
+                    .edit_go(id, true, Some(docket_core::Role::Owner))
+                    .unwrap();
+            }
+            reload(&mut s, Some("t99"));
+            s.graph();
+            for status in ["Go", "Go via test-1"] {
+                assert_eq!(
+                    s.visible(&format!("node test-1.1 {status}")),
+                    label == status
+                );
+            }
+            s.hit("test-1.1");
+            s.draw();
+            for status in ["Go", "Go via test-1"] {
+                assert_eq!(s.visible(&format!("reader {status}")), label == status);
+            }
+            for button in ["Keep Go if the epic loses it", "Remove go", "Mark go"] {
+                assert_eq!(s.visible(button), action == button);
+            }
+            if mark == Some("test-1") {
+                watch_shot(&mut s, &format!("inherited-{width}"));
+                s.hit(action);
+                s.draw();
+                assert!(s.visible("Remove go"));
+                let mut repo = docket_core::Repository::load(&root).unwrap();
+                let owner = Some(docket_core::Role::Owner);
+                repo.edit_go("test-1", false, owner).unwrap();
+                assert_eq!(repo.go_source("test-1.1").unwrap().id, "test-1.1");
+                repo.edit_go("test-1", true, owner).unwrap();
+                s.hit("Remove go");
+                s.draw();
+                assert!(s.visible("reader Go via test-1"));
+                assert!(!s.visible("Mark go"));
+            }
+        }
+    }
 }
 
 #[test]
