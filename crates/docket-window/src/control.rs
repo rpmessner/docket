@@ -91,12 +91,26 @@ impl Shell {
             format!("{state:?}")
         }
     }
+    fn pending_requests(&self) -> Vec<docket_wire::PendingRequest> {
+        self.model
+            .iter()
+            .flat_map(|m| &m.requests)
+            .map(|r| docket_wire::PendingRequest {
+                path: r.root.clone(),
+                prefix: r.prefix.clone(),
+                tickets: r.tickets,
+                requester: r.requester.clone(),
+                state: "Requested".into(),
+            })
+            .collect()
+    }
     pub(super) fn state(&self) -> WindowState {
         let graph = self.screen.graph();
         let (selection, zoom, pan) = self.graph.state();
         let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
         let backlog = self.backlog_ids();
         WindowState {
+            requests: self.pending_requests(),
             backlog_by_repo: backlog.iter().map(|(r, v)| (r.clone(), v.len())).collect(),
             backlog,
             pid: std::process::id(),
