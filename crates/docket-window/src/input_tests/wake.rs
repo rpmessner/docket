@@ -994,7 +994,11 @@ fn pickup_rows() {
         .unwrap();
         install(&mut s, Model::read(&config));
         s.hit("Backlog tab");
-        s.hit("waiting go alpha");
+        // Owner steps are not in the Go count, so there is no count to click.
+        if width < 880. {
+            s.hit("Decisions");
+        }
+        s.hit("Go");
         assert_eq!(s.state().tickets, "Backlog");
         for label in [
             "building test-1.1",
@@ -1061,9 +1065,11 @@ fn pickup_edges() {
     refresh(&mut s);
     refresh(&mut s);
     assert_eq!(messages(), "");
-    s.hit("waiting go alpha");
+    // An owner step has no Mark go button, so it is not in the Go count.
+    s.hit("Decisions");
+    s.hit("Go");
     s.bounds("waiting on you test-1.1");
-    assert_eq!(s.state().go_by_repo[&root], 1);
+    assert_eq!(s.state().go_by_repo[&root], 0);
     repo().release(id).unwrap();
     refresh(&mut s);
     refresh(&mut s);

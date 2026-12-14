@@ -313,7 +313,7 @@ Screen states and their words:
     removes it, not Go. `hold --list --json` shows active holds. On refresh, loss of ready
     approval or a closed target in any configured repo expires the hold. Missing targets do
     not prove closure. Only the main checkout removes expired files or warns about absent
-    source tickets. An owner hold adds one to the Go count and shows its instruction below
+    source tickets. An owner hold shows its instruction below
     “Approved, waiting on you”. Other approved rows follow under “Approved”.
 
     Holds, open linked questions and branch pulls suppress ready notices, including catch-up.

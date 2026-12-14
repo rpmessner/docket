@@ -74,11 +74,8 @@ impl Shell {
         self.model
             .as_ref()
             .and_then(|m| m.repos.get(index)?.readable())
-            .map_or(0, |repo| {
-                repo.waiting_go(self.live.as_ref())
-                    .len()
-                    .saturating_add(self.approved(repo).iter().filter(|r| r.owner_step).count())
-            })
+            // Only tickets the owner can mark: a count here promises a Mark go button.
+            .map_or(0, |repo| repo.waiting_go(self.live.as_ref()).len())
     }
 
     fn go_action(&mut self, action: &Action, cx: &mut Context<Self>) {

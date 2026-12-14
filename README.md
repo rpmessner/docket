@@ -62,7 +62,7 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   claims and epics without open children. Click a title to read it, or **Mark go** to approve.
   Hover **Mark all go** to preview the waiting tickets, then click and confirm. Both approvals
   offer **Undo**. Below that list, **Approved, waiting on you** shows steps a coordinator
-  needs you to take. These count toward Go. **Approved** shows the remaining ready approvals
+  needs you to take. The Go count covers only tickets you can mark; these steps are not in it. **Approved** shows the remaining ready approvals
   and builds: building, held with a reason, waiting on you for a question or pull request,
   or unclaimed.
 
