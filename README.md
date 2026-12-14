@@ -115,6 +115,28 @@ Run `docket question show <id> --json` before merging. Merge only if `kind` is
 `confirm`, `status` is `answered`, `answer` is `accept` and `pull` exactly matches
 the pull request URL.
 
+### Send a pull request back for a fix
+
+If checks fail or the branch conflicts with its base, click **Send back for a fix**.
+Docket saves the head commit and the reasons, then tells the repo’s coordinator.
+It never posts to GitHub, grants approval or revokes an earlier approval.
+
+**Sent back** shows when and who received the notice. If delivery failed or no
+coordinator was available, use **Send again**. A new failing head gets a new
+button. Once the pull request is mergeable, you’ll see **Approve** or the
+existing approval again.
+
+```sh
+docket pull sent-back
+docket pull sent-back https://github.com/OWNER/REPO/pull/NUMBER --json
+```
+
+Both commands list requests newest first. The URL narrows the list to one pull
+request across heads. For both `repos` and `watch`, the record lives at
+`$XDG_DATA_HOME/docket/sent-back/OWNER/REPO/NUMBER/HEAD.json` (default
+`~/.local/share/docket/sent-back/…`). It includes failing check names, results
+and links, the conflicting base if any, the time and the delivery receipt.
+
 ### Watch pull requests without tickets
 
 Add this top-level line to `~/.config/docket/config.toml`, before any `[table]`:
@@ -125,7 +147,7 @@ watch = ["~/dev/games/gw2", "~/dev/games/wow-addons/we_go_next_dev"]
 
 Each path needs a Git checkout with a GitHub remote and an authenticated `gh`.
 Don't run `docket init`. Select an outlined repo button to see just its pull requests.
-The badge counts requests waiting for approval. The status line can name a connected
+The badge counts requests waiting for your action. The status line can name a connected
 coordinator, but you can't start or choose one here. Returning to a ticket repo restores
 its split. If both lists name the same Git repository, `repos` wins.
 
