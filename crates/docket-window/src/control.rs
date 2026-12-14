@@ -391,15 +391,19 @@ impl Shell {
         target: Option<&str>,
     ) -> Result<(), String> {
         let from = self.screen;
-        if event == Event::ShowGraph
-            && target.is_none()
-            && from == State::Graph
-            && !self.graph.on_map()
-        {
-            return Ok(());
-        }
         let result = navigation::step(from, event).map_err(|e| format!("{e:?}"));
         if let Ok(next) = result {
+            if event == Event::ShowGraph
+                && target.is_none()
+                && from == State::Graph
+                && !self.graph.on_map()
+            {
+                // A tab re-click is not a new visit: leave the camera, gesture and reader selection alone.
+                if self.graph.many_epics() {
+                    self.graph.map.graph_tab();
+                }
+                return Ok(());
+            }
             self.route_reader(event, next.to);
             if from.graph() {
                 self.graph.dismiss_batch();

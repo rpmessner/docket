@@ -6,11 +6,13 @@ use std::collections::BTreeMap;
 
 docket_fsm::machine! {
     states { Map, Focus }
-    events { GraphTab, Open, Return, Filter, FollowVisible, FollowHidden, BackMap, BackFocus }
+    events { GraphTab, BoardMap, BoardFocus, Open, Return, Filter, FollowVisible, FollowHidden, BackMap, BackFocus }
     effects { Fit, Rewind, Save, Reveal, Restore, ClearLinks }
     refusals { AlreadyHere }
     transitions {
         Map | Focus + GraphTab => Focus;
+        Map | Focus + BoardMap => Map;
+        Map | Focus + BoardFocus => Focus;
         Map | Focus + Open => Focus / [ClearLinks, Fit];
         Focus + Return => Map / [ClearLinks];
         Map | Focus + FollowVisible => Map / [Save, Reveal];
@@ -105,7 +107,11 @@ impl Overview {
         if let Some(mode) = self.board_mode.take()
             && self.history.is_empty()
         {
-            self.mode = Some(mode);
+            let event = match mode {
+                State::Map => Event::BoardMap,
+                State::Focus => Event::BoardFocus,
+            };
+            drop(self.navigate(event, None));
         }
     }
     pub(crate) fn includes(&self, group: EpicGroup) -> bool {
@@ -368,6 +374,17 @@ mod tests {
         assert!(!overview.on_map());
         overview.leave_graph();
         assert!(overview.on_map());
+        overview.navigate(Event::Open, None).unwrap();
+        overview.graph_tab();
+        overview.navigate(Event::Return, None).unwrap();
+        overview.leave_graph();
+        assert!(!overview.on_map());
+
+        let mut direct = Overview::default();
+        direct.load_graph(3);
+        assert!(!direct.on_map());
+        direct.leave_graph();
+        assert!(direct.on_map());
     }
 
     #[test]
@@ -376,7 +393,8 @@ mod tests {
             for &from in row.from {
                 let next = step(from, row.event);
                 let (target, effects): (_, &[Effect]) = match row.event {
-                    Event::GraphTab => (State::Focus, &[]),
+                    Event::GraphTab | Event::BoardFocus => (State::Focus, &[]),
+                    Event::BoardMap => (State::Map, &[]),
                     Event::Open => (State::Focus, &[Effect::ClearLinks, Effect::Fit]),
                     Event::Return if from == State::Map => {
                         assert_eq!(next, Err(Refused::AlreadyHere));
