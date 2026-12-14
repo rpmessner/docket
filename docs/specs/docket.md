@@ -791,6 +791,11 @@ Scroll, pan, zoom and search text belong to the visit, not separate steps.
 A new visit after Back drops the forward branch. Skip unavailable destinations;
 never repeat a write when travelling.
 
+### Remote machines (docket-4bo)
+
+See [Remote machines in one window](remote.md) for the owner decisions and open
+proposals about switching machines, reading snapshots and acting through Herdr.
+
 ## Acceptance checks
 
 1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show
