@@ -201,6 +201,8 @@ fn timeline_one_day_at_midpoint() {
         s.draw();
     }
     capture(&mut s, 830, "two-days");
+    assert!(!s.visible("◆ Last note"));
+    s.bounds("━ Idle");
     let marker = s.bounds("test-1.1 created").center();
     assert_eq!(marker.x, position.x);
     assert!(s.bounds("test-1.1 track").contains(&marker));
@@ -213,6 +215,11 @@ fn timeline_rows() {
         let mut s = mixed_timeline(window);
         assert_eq!(s.app.update(|cx| s.shell.read(cx).ticket_width()), width);
         capture(&mut s, width, "timeline");
+        for key in ["○ Created", "◆ Last note", "━ Idle"] {
+            s.bounds(key);
+        }
+        assert!(!s.visible("● Last commit"));
+        assert!(!s.visible("▪ Status since"));
         let row = s.bounds("test-1");
         let buttons = s.bounds("test-1 Close as stale");
         let scale = s.bounds("timeline scale");

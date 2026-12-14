@@ -169,7 +169,7 @@ fn waiting(
         why: if terminals_unknown {
             "build status unknown; no other progress observed".into()
         } else {
-            "no build, open question, owner step, hold or pull request".into()
+            "Nothing is working on this".into()
         },
     })
 }

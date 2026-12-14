@@ -499,7 +499,9 @@ impl Shell {
             let root = repo.root.clone();
             let id = &row.ticket.id;
             let target = id.clone();
-            let meta = format!("{id} · Parked {}", row.parked.unwrap_or("date unknown"));
+            let meta = row
+                .parked
+                .map_or_else(|| id.clone(), |date| format!("{id} · Parked {date}"));
             let text = |value: String| crate::selection::Pane::Backlog.plain(cx, value);
             let button = |label, event| Self::row_button(key, id, label, event, t, cx);
             let actions = div().flex().flex_wrap().gap_2().items_center();
