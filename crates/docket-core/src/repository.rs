@@ -69,6 +69,7 @@ pub struct Repository {
     pub(crate) config: crate::config::Config,
     tickets: BTreeMap<String, Ticket>,
     legacy: BTreeMap<String, ticket::GoMark>,
+    kept: BTreeMap<String, ticket::GoMark>,
     pub(crate) conflicts: BTreeSet<String>,
     stale: Vec<String>,
     unknown: Vec<String>,
@@ -262,6 +263,7 @@ impl Repository {
         let mut repository = Self {
             root: root.into(),
             legacy,
+            kept: BTreeMap::new(),
             conflicts: BTreeSet::new(),
             stale: Vec::new(),
             unknown: Vec::new(),

@@ -114,12 +114,29 @@ impl Repository {
                 .approvals
                 .extend(marks.values().map(|m| m.at.clone()));
         }
-        let go = dir.join("go");
-        if !directory(&go)? {
+        Self::read_marks(&dir.join("kept"), |id, mark| {
+            self.kept.insert(id.to_owned(), mark);
+        })?;
+        Self::read_marks(&dir.join("go"), |id, mark| {
+            if !self.holds.records.is_empty() {
+                self.holds.approvals.insert(mark.at.clone());
+            }
+            match self.tickets.get(id) {
+                None => self.unknown.push(id.to_owned()),
+                Some(t) if t.status() == Status::Closed => self.stale.push(id.to_owned()),
+                Some(_) => {
+                    marks.insert(id.to_owned(), mark);
+                }
+            }
+        })
+    }
+
+    fn read_marks(dir: &Path, mut accept: impl FnMut(&str, GoMark)) -> Result<(), RepositoryError> {
+        if !directory(dir)? {
             return Ok(());
         }
-        for entry in fs::read_dir(&go).map_err(|e| io(&go, e))? {
-            let path = entry.map_err(|e| io(&go, e))?.path();
+        for entry in fs::read_dir(dir).map_err(|e| io(dir, e))? {
+            let path = entry.map_err(|e| io(dir, e))?.path();
             let id = path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -136,17 +153,7 @@ impl Repository {
             if !mark.at.ends_with('Z') || mark.at.parse::<jiff::Timestamp>().is_err() {
                 return Err(invalid(&path, "expected a UTC go timestamp"));
             }
-            // A missing or closed ticket can hide a mark without revoking it.
-            if !self.holds.records.is_empty() {
-                self.holds.approvals.insert(mark.at.clone());
-            }
-            match self.tickets.get_mut(id) {
-                None => self.unknown.push(id.to_owned()),
-                Some(t) if t.status() == Status::Closed => self.stale.push(id.to_owned()),
-                Some(_) => {
-                    marks.insert(id.to_owned(), mark);
-                }
-            }
+            accept(id, mark);
         }
         Ok(())
     }

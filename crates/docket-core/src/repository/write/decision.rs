@@ -5,14 +5,17 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 docket_fsm::machine! {
     states { Go, Backlog, Unmarked }
-    events { Approved, NoApproval, Deferred }
-    effects { Park, StayParked }
+    events { Approved, NoApproval, Deferred, Review }
+    effects { Park, StayParked, Offer }
     refusals {}
     transitions {
         Go | Backlog | Unmarked + Approved => Go / [];
         Go | Unmarked + NoApproval => Backlog / [Park];
         Backlog + NoApproval => Backlog / [StayParked];
         Go | Backlog | Unmarked + Deferred => Backlog / [];
+        Go + Review => Go / [];
+        Unmarked + Review => Unmarked / [];
+        Backlog + Review => Backlog / [Offer];
     }
     refuse {}
 }
@@ -41,6 +44,31 @@ impl Ticket {
 }
 
 impl Repository {
+    pub(crate) fn kept_date(&self, id: &str) -> Option<&str> {
+        self.kept.get(id)?.at.split_once('T').map(|(date, _)| date)
+    }
+
+    pub(crate) fn needs_decision(&self, ticket: &Ticket) -> bool {
+        let from = match ticket.decision() {
+            Decision::Backlog { .. } => State::Backlog,
+            Decision::Go(_) => State::Go,
+            Decision::Undecided => State::Unmarked,
+        };
+        let Ok(next) = step(from, Event::Review);
+        next.effects.contains(&Effect::Offer)
+            && !self.kept.contains_key(&ticket.id)
+            && !self.conflicts.contains(&ticket.id)
+            && !crate::backlog::decided(ticket)
+    }
+
+    #[must_use]
+    pub fn new_tickets(&self) -> Vec<&Ticket> {
+        self.list(None, None)
+            .into_iter()
+            .filter(|t| self.needs_decision(t))
+            .collect()
+    }
+
     /// Include the edited row and previously approved descendants, never unrelated
     /// legacy rows. The explicit migration instead supplies every unmarked row.
     pub(in crate::repository) fn affected(&self, edited: Option<&str>) -> BTreeMap<String, State> {
@@ -97,6 +125,7 @@ impl Repository {
             let Ok(next) = step(from, event);
             for effect in next.effects {
                 ticket.park(match effect {
+                    Effect::Offer => continue,
                     Effect::Park => reason,
                     Effect::StayParked => {
                         "Still in Backlog: no approved epic. Mark go to bring it back."
@@ -165,6 +194,12 @@ mod tests {
     #[test]
     fn unmarked_is_only_an_input() {
         for from in [State::Go, State::Backlog, State::Unmarked] {
+            let Ok(review) = step(from, Event::Review);
+            assert_eq!(review.to, from);
+            assert_eq!(
+                review.effects.contains(&super::Effect::Offer),
+                from == State::Backlog
+            );
             for event in [Event::Approved, Event::NoApproval, Event::Deferred] {
                 let result = step(from, event);
                 assert!(

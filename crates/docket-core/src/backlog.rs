@@ -1,5 +1,12 @@
 use crate::{Repository, Ticket};
 
+#[derive(Debug)]
+pub struct KeepReceipt {
+    pub(crate) root: std::path::PathBuf,
+    pub(crate) id: String,
+    pub(crate) mark: crate::ticket::GoMark,
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct Parked<'a> {
     #[serde(flatten)]
@@ -30,7 +37,34 @@ impl crate::Decision {
     }
 }
 
+/// A dated owner park or withdrawal of approval is a decision. Filing and
+/// ordinary edits also write docket notes, but never speak for the owner.
+pub(crate) fn decided(ticket: &Ticket) -> bool {
+    crate::ages::notes(&ticket.body).any(|(date, rest)| {
+        if rest.starts_with("owner: ") {
+            return note((date, rest)).is_some();
+        }
+        let Some(reason) = rest.strip_prefix("docket: Backlog: ") else {
+            return false;
+        };
+        matches!(
+            reason,
+            "Go approval undone" | "No Go mark or approved epic (park-unmarked)"
+        ) || reason.starts_with("Go removed from ")
+            || reason.starts_with("Undo removed Go from ")
+            || (reason.starts_with("Epic ") && reason.ends_with(" parked"))
+    })
+}
+
 impl Repository {
+    #[must_use]
+    pub fn decided_backlog(&self) -> Vec<Parked<'_>> {
+        self.backlog()
+            .into_iter()
+            .filter(|row| !self.needs_decision(row.ticket))
+            .collect()
+    }
+
     #[must_use]
     pub fn backlog(&self) -> Vec<Parked<'_>> {
         let mut rows: Vec<_> = self
@@ -40,6 +74,15 @@ impl Repository {
                 let crate::Decision::Backlog { since, reason } = ticket.decision() else {
                     return None;
                 };
+                if let Some(at) = self.kept_date(&ticket.id)
+                    && since.as_deref().is_none_or(|date| date <= at)
+                {
+                    return Some(Parked {
+                        ticket,
+                        parked: Some(at),
+                        reason: Some("Kept in Backlog"),
+                    });
+                }
                 Some(Parked {
                     ticket,
                     parked: since.as_deref(),
