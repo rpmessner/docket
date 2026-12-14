@@ -395,6 +395,52 @@ fn go_tab_reads_and_marks_in_the_selected_checkout() {
     }
 }
 
+#[test]
+fn foreign_blocker_opens_from_go_and_ticket_reader() {
+    for width in [658., 1198.] {
+        let dir = tempfile::tempdir().expect("fixture");
+        let mut model = Model::default();
+        for (name, id, blockers) in [("alpha", "aa-1", "[\"bb-1\"]"), ("beta", "bb-1", "[]")] {
+            let root = dir.path().join(name);
+            fs::create_dir_all(root.join("tickets")).expect("tickets");
+            assert!(
+                std::process::Command::new("git")
+                    .args(["init", "-q"])
+                    .current_dir(&root)
+                    .status()
+                    .expect("git")
+                    .success()
+            );
+            let text = include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+                .replace("test-1", id)
+                .replace("blocked_by: []", &format!("blocked_by: {blockers}"));
+            fs::File::create_new(root.join(format!("tickets/{id}.md")))
+                .expect("fixture")
+                .write_all(text.as_bytes())
+                .expect("write");
+            model.routing.repos.push(root);
+        }
+        for root in model.routing.repos.clone() {
+            model.add_repo(
+                docket_core::Repository::load_with(&root, Some(&model.routing.repos))
+                    .expect("load"),
+            );
+        }
+        let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
+        shell.model = Some(model);
+        let mut s = Session::with_shell(shell, dir, width, 689.);
+        if width < 800. {
+            s.hit("Decisions");
+        }
+        s.hit("Go");
+        s.hit("blocked go aa-1");
+        assert_eq!(s.state().ticket_selection.as_deref(), Some("aa-1"));
+        s.hit("Waiting on bb-1");
+        assert_eq!(s.state().repo.as_deref(), Some("beta"));
+        assert_eq!(s.state().ticket_selection.as_deref(), Some("bb-1"));
+    }
+}
+
 struct Session {
     app: HeadlessAppContext,
     handle: WindowHandle<Shell>,

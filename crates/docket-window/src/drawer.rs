@@ -60,13 +60,11 @@ impl Sections {
         };
         let tickets = repo.list(None, None);
         Self {
-            waiting: open_first(
-                ticket
-                    .blocked_by
-                    .iter()
-                    .filter_map(|id| repo.get(id))
-                    .collect(),
-            ),
+            waiting: {
+                let mut ids = ticket.blocked_by.clone();
+                ids.sort_by_key(|id| repo.blocker_closed(ticket, id));
+                ids
+            },
             unblocks: open_first(
                 tickets
                     .iter()
@@ -339,34 +337,7 @@ impl Shell {
             if self.drawer.question {
                 body = body.children(self.question_link(&ticket.id, t, cx));
             }
-            for (label, ids) in self.drawer.groups() {
-                body = body.child(heading(label, t, cx));
-                if ids.is_empty() {
-                    body = body.child(text("None".into()));
-                }
-                for (index, id) in ids.iter().enumerate() {
-                    if let Some(other) = repo.get(id) {
-                        let target = id.clone();
-                        body = body.child(
-                            div()
-                                .id((label, index))
-                                .map(crate::hit!(format!("{label} {id}")))
-                                .cursor_pointer()
-                                .py_1()
-                                .text_color(rgb(t.accent))
-                                .hover(Styled::underline)
-                                .child(text(format!(
-                                    "{id} · {} · {}",
-                                    other.status.label().replace('_', " "),
-                                    other.title
-                                )))
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.activate(Event::Pick, Some(target.clone()), cx);
-                                })),
-                        );
-                    }
-                }
-            }
+            body = self.relationships(body, t, repo, ticket, cx);
             body = body.child(heading("Documents", t, cx));
             if self.drawer.listing_failed {
                 body =
@@ -374,23 +345,107 @@ impl Shell {
             } else if self.drawer.documents.is_empty() {
                 body = body.child(text("None".into()));
             }
-            for (index, name) in self.drawer.documents.iter().enumerate() {
-                let target = name.clone();
-                body = body.child(
-                    div()
-                        .id(("document", index))
-                        .map(crate::hit!(name.clone()))
-                        .py_1()
-                        .cursor_pointer()
-                        .text_color(rgb(t.accent))
-                        .hover(Styled::underline)
-                        .child(text(name.clone()))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.click_document(&target, cx);
-                        })),
-                );
+            body = self.document_links(body, t, cx);
+        }
+        self.markdown_body(body, t, ticket, cx)
+    }
+    fn foreign_ticket(
+        &self,
+        edge: &docket_core::ForeignBlocker,
+        id: &str,
+    ) -> Option<(usize, &Ticket)> {
+        let root = edge.repo.as_ref()?;
+        let (index, checkout) = self
+            .model
+            .as_ref()?
+            .repos
+            .iter()
+            .enumerate()
+            .find(|(_, r)| &r.root == root)?;
+        Some((index, checkout.readable()?.get(id)?))
+    }
+    pub(super) fn follow_blocker(&mut self, id: &str) -> Result<(), String> {
+        let Some(edge) = self
+            .repo()
+            .and_then(|r| r.get(self.ticket_id()?))
+            .and_then(|t| t.foreign_blockers.get(id))
+        else {
+            return Ok(());
+        };
+        let (index, _) = self
+            .foreign_ticket(edge, id)
+            .ok_or("Blocker unavailable.")?;
+        self.change_repo(index);
+        self.transition(Event::Switch, None)?;
+        self.transition(Event::Home, None)
+    }
+    fn relationships(
+        &self,
+        mut body: Div,
+        t: Theme,
+        repo: &Repository,
+        ticket: &Ticket,
+        cx: &Context<Self>,
+    ) -> Div {
+        let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
+        for (label, ids) in self.drawer.groups() {
+            body = body.child(heading(label, t, cx));
+            if ids.is_empty() {
+                body = body.child(text("None".into()));
+            }
+            for (index, id) in ids.iter().enumerate() {
+                let foreign = ticket.foreign_blockers.get(id);
+                let other = repo
+                    .get(id)
+                    .or_else(|| Some(self.foreign_ticket(foreign?, id)?.1));
+                if let Some(other) = other {
+                    let target = id.clone();
+                    body = body.child(
+                        div()
+                            .id((label, index))
+                            .map(crate::hit!(format!("{label} {id}")))
+                            .cursor_pointer()
+                            .py_1()
+                            .text_color(rgb(t.accent))
+                            .hover(Styled::underline)
+                            .child(text(format!(
+                                "{} · {} · {}",
+                                ticket.blocker_label(id),
+                                other.status.label().replace('_', " "),
+                                other.title
+                            )))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.activate(Event::Pick, Some(target.clone()), cx);
+                            })),
+                    );
+                } else if let Some(edge) = foreign {
+                    body = body.child(text(format!("{} · unavailable", edge.label)));
+                }
             }
         }
+        body
+    }
+    fn document_links(&self, mut body: Div, t: Theme, cx: &Context<Self>) -> Div {
+        let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
+        for (index, name) in self.drawer.documents.iter().enumerate() {
+            let target = name.clone();
+            body = body.child(
+                div()
+                    .id(("document", index))
+                    .map(crate::hit!(name.clone()))
+                    .py_1()
+                    .cursor_pointer()
+                    .text_color(rgb(t.accent))
+                    .hover(Styled::underline)
+                    .child(text(name.clone()))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.click_document(&target, cx);
+                    })),
+            );
+        }
+        body
+    }
+    fn markdown_body(&self, mut body: Div, t: Theme, ticket: &Ticket, cx: &Context<Self>) -> Div {
         body = body.child(div().my_2().border_t_1().border_color(rgb(t.border)));
         if let Some(blocks) = &self.drawer.blocks {
             if blocks.is_empty() {
