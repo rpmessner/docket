@@ -466,7 +466,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "park-unmarked",
         "Move all open tickets without Go to Backlog.",
         "",
-        "Repair legacy tickets in this checkout, including epics. Adds dated notes and never changes Go marks.",
+        "Repair legacy tickets in the main checkout, including epics. Adds dated notes and never changes Go marks.",
         &[],
         ["park-unmarked", "park-unmarked --json"],
         "JSON array of parked ticket IDs."
@@ -476,7 +476,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "triage",
         "List idle tickets or record an owner decision.",
         "--list | --backlog | <id> (still-wanted|park|bring-back|close-stale) --owner",
-        "Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
+        "Run edits in the main checkout. Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
         &[
             ("--list", "", "Longest idle first, Backlog last."),
             ("--backlog", "", "List parked tickets, oldest first."),
@@ -529,7 +529,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "go",
         "Approve or clear work (owner only).",
         "(<id> [--clear] | --migrate) --owner",
-        "Agents must never set or clear go marks. Go brings a ticket out of Backlog.\nAn epic approves descendants unless parked. Removing the last approval parks work.\nClosing in the main checkout removes the direct mark.\nUse only after switching the repo to docket check.",
+        "Run in the main checkout. Agents must never set or clear go marks. Go brings a ticket out of Backlog.\nAn epic approves descendants unless parked. Removing the last approval parks work.\nClosing in the main checkout removes the direct mark.\nUse only after switching the repo to docket check.",
         &[
             (
                 "--migrate",
