@@ -42,6 +42,7 @@ impl Model {
             .get(root)
             .and_then(|qs| open_question(qs, id));
         let pull = pulls.branch_pull(root, id);
+        let building = docket_core::pickup::building(ticket, hold, building);
         let target = hold.map(|h| h.waits_on.as_str());
         let state = classify(building, target, question.is_some(), pull.is_some());
         let reason = if building {

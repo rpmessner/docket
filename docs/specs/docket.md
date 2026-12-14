@@ -348,7 +348,7 @@ Screen states and their words:
 
     | Evidence | Pickup |
     | --- | --- |
-    | Live ticket label (existing `in_progress` fallback without Herdr) | building |
+    | Live ticket label, or `in_progress` with a hold or without Herdr | building |
     | Re-scope or ticket hold | held |
     | Owner hold, linked open owner question or open pull request naming the ticket in its branch | waiting on you |
     | None of these | unclaimed |
@@ -356,10 +356,24 @@ Screen states and their words:
     `docket hold ID --reason TEXT [--waits-on owner|ID]` records a coordinator's statement,
     never approval. The shared `hold/<ticket-id>` file stores the reason, target (`rescope`
     by default), session address, UTC time and effective approval timestamp. `release ID`
-    removes it, not Go. `hold --list --json` shows active holds. On refresh, loss of ready
-    approval or a closed target in any configured repo expires the hold. Missing targets do
-    not prove closure. Only the main checkout removes expired files or warns about absent
-    source tickets. An owner hold shows its instruction below
+    removes it, not Go. `hold --list --json` shows active holds. (docket-lpu)
+
+    | Evidence | Action |
+    | --- | --- |
+    | Agent releases the hold | Remove immediately |
+    | Held ticket closes | Remove after confirmation |
+    | Awaited ticket closes in a configured repo | Remove after confirmation |
+    | Owner wait resolves (reserved for owner steps) | Remove after confirmation |
+    | Owner revokes the Go identified by the stored timestamp | Remove after confirmation |
+    | Anything else, including blocked, missing or unreadable tickets | Keep |
+
+    Only the main checkout cleans up or warns about absent sources. Confirmation means the
+    same cause on two consecutive full reads in one refresh: the initial snapshot and a fresh
+    scan, checking the unchanged hold under the store lock. Each scan reads and validates all
+    ticket files and joins steering. It must find both the held ticket and any ticket it awaits.
+    Re-read external targets in their own checkout before locking the local store. A build
+    hides the hold, not its record: if the ticket returns to open without closing, the hold
+    applies again. An owner hold shows its instruction below
     “Approved, waiting on you”. Other approved rows follow under “Approved”.
 
     Holds, open linked questions and branch pulls suppress ready notices, including catch-up.

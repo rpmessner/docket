@@ -89,6 +89,34 @@ class Commands(unittest.TestCase):
                 self.assertIn('--owner', help_text)
         self.assertNotIn(old, self.run_cli('--skill').stdout)
 
+    def test_hold_survives_sync(self):
+        self.put('test-1')
+        self.put('test-2', status='in_progress')
+        path = self.root / 'tickets/test-1.md'
+        with unittest.mock.patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), HC_TERMINAL_ID='t8'):
+            hc = self.root / 'hc'
+            hc.write_text('''#!/bin/sh
+echo "$@" >> calls
+echo '{"terminals":[]}'
+''')
+            hc.chmod(0o755)
+            os.environ['PATH'] = f'{self.root}:/usr/bin'
+            self.read('go', 'test-1', '--owner')
+            hold = self.read('hold', 'test-1', '--reason', 'Wait', '--waits-on', 'test-2')
+            for rewrite in [{'status': 'in_progress'}, None,
+                            {'status': 'in_progress', 'blocked_by': ['test-2']}]:
+                with self.subTest(rewrite=rewrite):
+                    if rewrite is None:
+                        path.unlink()
+                    else:
+                        self.put('test-1', **rewrite)
+                    rows = self.read('ready', '--go')
+                    if rewrite == {'status': 'in_progress'}:
+                        self.assertEqual(rows[0]['pickup'], 'building')
+                    self.put('test-1')
+                    self.assertEqual(self.read('hold', '--list'), {'test-1': hold})
+                    self.assertFalse(self.read('ready', '--go', '--unclaimed'))
+
     def test_linked_store(self):
         self.put('test-1')
         def git(*args, cwd=self.root):
@@ -113,7 +141,12 @@ class Commands(unittest.TestCase):
             self.assertEqual(self.read('show', 'test-1')['go'], mark['go'])
             self.assertNotIn('go:', (self.root / 'tickets/test-1.md').read_text())
             self.read('go', 'test-1', '--clear', '--owner', cwd=linked)
+            record = self.root / '.git/docket/hold/test-1'
+            for _ in range(2):
+                self.assertFalse(self.read('hold', '--list', cwd=linked))
+                self.assertTrue(record.exists())
             self.assertFalse(self.read('ready', '--go'))
+            self.assertFalse(record.exists())
             self.assertFalse(self.read('hold', '--list'))
             # A competing writer either sees the first timestamp or refuses a stale edit.
             from concurrent.futures import ThreadPoolExecutor

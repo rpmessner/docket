@@ -1,7 +1,13 @@
 use super::{
     Repository, RepositoryError, Status, directory, invalid, io, read, remove, save, valid_id,
 };
-use crate::{TicketType, graph, pickup::Hold};
+use crate::{
+    TicketType, graph,
+    pickup::{
+        Hold,
+        retention::{Effect, Event, State, observe},
+    },
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -43,16 +49,19 @@ impl Repository {
             if !valid_id(id) || !hold.valid(id) {
                 return Err(invalid(&path, "invalid hold"));
             }
-            self.holds.insert(id.to_owned(), hold);
+            self.holds.records.insert(id.to_owned(), hold);
         }
         Ok(())
     }
 
     pub(crate) fn unknown_holds(&self) -> impl Iterator<Item = &String> {
-        self.holds.keys().filter(|id| self.get(id).is_none())
+        self.holds
+            .records
+            .keys()
+            .filter(|id| self.get(id).is_none())
     }
 
-    fn approval(&self, id: &str) -> Option<&str> {
+    fn ready_approval(&self, id: &str) -> Option<&str> {
         let ticket = self.get(id)?;
         if ticket.ticket_type == TicketType::Epic
             || graph::state(self, ticket, Some(&BTreeSet::new())) != graph::State::Ready
@@ -64,9 +73,9 @@ impl Repository {
 
     // Never lock another store while holding our exclusive lock. An absent or
     // unreadable target is not evidence that the awaited ticket closed.
-    fn target(&self, id: &str, roots: &[PathBuf]) -> Option<Status> {
+    fn target(&self, id: &str, roots: &[PathBuf]) -> Option<(PathBuf, Status)> {
         if let Some(ticket) = self.get(id) {
-            return Some(ticket.status);
+            return Some((self.root.clone(), ticket.status));
         }
         roots
             .iter()
@@ -78,7 +87,7 @@ impl Repository {
                 let Ok(repo) = Self::load(&root) else {
                     return None;
                 };
-                Some(repo.get(id)?.status)
+                Some((root, repo.get(id)?.status))
             })
     }
 
@@ -93,7 +102,7 @@ impl Repository {
         roots: &[PathBuf],
     ) -> Result<Hold, RepositoryError> {
         if valid_id(waits_on)
-            && !matches!(self.target(waits_on,roots),Some(status) if status != Status::Closed)
+            && !matches!(self.target(waits_on,roots),Some((_, status)) if status != Status::Closed)
         {
             return Err(invalid(
                 &self.root,
@@ -103,7 +112,7 @@ impl Repository {
         Self::with_store(&self.root, |dir| {
             let current = Self::load_snapshot(&self.root, None, Some(dir))?;
             let approved_at = current
-                .approval(id)
+                .ready_approval(id)
                 .ok_or_else(|| invalid(dir, "hold requires a ready approved ticket"))?;
             let hold = Hold {
                 reason: reason.trim().into(),
@@ -136,12 +145,38 @@ impl Repository {
         Self::with_store(&self.root, |dir| {
             let holds = dir.join("hold");
             directory(&holds)?;
-            remove(&holds.join(id))
+            if observe(State::First, Event::Release)
+                .effects
+                .contains(&Effect::Remove)
+            {
+                remove(&holds.join(id))?;
+            }
+            Ok(())
         })
     }
 
-    /// Only a main checkout can expire shared steering. Recheck the exact
-    /// statement under lock so a replacement hold cannot be deleted.
+    // Readiness is an admission check, not evidence of revocation. A direct
+    // mark can shadow the epic mark this hold was originally made against.
+    fn evidence(&self, id: &str, hold: &Hold, target: Option<Status>) -> Event {
+        let Some(ticket) = self.get(id) else {
+            return Event::Keep;
+        };
+        if valid_id(&hold.waits_on) && target.is_none() {
+            return Event::Keep;
+        }
+        if ticket.status == Status::Closed {
+            Event::SourceClosed
+        } else if target == Some(Status::Closed) {
+            Event::TargetClosed
+        } else if self.holds.approvals.contains(&hold.approved_at) {
+            Event::Keep
+        } else {
+            Event::GoRevoked
+        }
+    }
+
+    /// Both reads scan and validate the entire checkout and join its store.
+    /// Missing participants are inconclusive even if the scan succeeded.
     /// # Errors
     /// Returns store access failures when retiring expired holds.
     pub fn active_holds(
@@ -149,28 +184,52 @@ impl Repository {
         roots: &[PathBuf],
     ) -> Result<BTreeMap<String, Hold>, RepositoryError> {
         let mut active = BTreeMap::new();
-        let mut expired = Vec::new();
-        for (id, hold) in &self.holds {
-            if self.get(id).is_none() {
-                continue;
-            }
-            let closed = valid_id(&hold.waits_on)
-                && self.target(&hold.waits_on, roots) == Some(Status::Closed);
-            if closed || self.approval(id) != Some(&hold.approved_at) {
-                expired.push((id, hold, closed));
-            } else {
+        let mut pending = Vec::new();
+        for (id, hold) in &self.holds.records {
+            if self.go_source(id).is_some() {
                 active.insert(id.clone(), hold.clone());
             }
+            let target = valid_id(&hold.waits_on)
+                .then(|| self.target(&hold.waits_on, roots))
+                .flatten();
+            let evidence = self.evidence(id, hold, target.as_ref().map(|(_, status)| *status));
+            let first = observe(State::First, evidence);
+            if !first.effects.contains(&Effect::Recheck) {
+                continue;
+            }
+            // Re-read the same external checkout before taking our store lock.
+            let external = if let Some((root, _)) = target.filter(|(root, _)| root != &self.root) {
+                if !Self::is_main_checkout(&root)? {
+                    continue;
+                }
+                let Ok(repo) = Self::load(&root) else {
+                    continue;
+                };
+                let Some(ticket) = repo.get(&hold.waits_on) else {
+                    continue;
+                };
+                Some(ticket.status)
+            } else {
+                None
+            };
+            pending.push((id, hold, first.to, external));
         }
-        if !expired.is_empty() && Self::is_main_checkout(&self.root)? {
+        if !pending.is_empty() && Self::is_main_checkout(&self.root)? {
             Self::with_store(&self.root, |dir| {
                 let current = Self::load_snapshot(&self.root, None, Some(dir))?;
-                for (id, hold, closed) in expired {
-                    if current.holds.get(id) == Some(hold)
-                        && current.get(id).is_some()
-                        && (closed || current.approval(id) != Some(&hold.approved_at))
-                    {
+                for (id, hold, first, external) in pending {
+                    if current.holds.records.get(id) != Some(hold) {
+                        continue;
+                    }
+                    let local = current.get(&hold.waits_on).map(|t| t.status);
+                    if external.is_some() && local.is_some() {
+                        continue; // the same id now resolves to another checkout
+                    }
+                    let target = local.or(external);
+                    let second = observe(first, current.evidence(id, hold, target));
+                    if second.effects.contains(&Effect::Remove) {
                         remove(&dir.join("hold").join(id))?;
+                        active.remove(id);
                     }
                 }
                 Ok(())
