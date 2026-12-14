@@ -344,5 +344,7 @@ fn gh_failures_are_bounded_and_redacted() {
 
     stub(root, "exit 4");
     assert_eq!(run(NO_DEADLINE), Some("Sign in with gh auth login"));
+    // Keep the pipes open until the runner kills the stub, even on a busy host.
+    stub(root, "kill -STOP $$");
     assert_eq!(run(Duration::ZERO), Some("GitHub timed out"));
 }
