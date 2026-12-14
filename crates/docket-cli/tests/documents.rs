@@ -409,6 +409,72 @@ mod tests {
         assert!(accepted.status.success(), "{accepted:?}");
     }
     #[test]
+    fn check_warns_only_for_old_unpublished_tickets_in_the_main_checkout() {
+        use std::time::{Duration, SystemTime};
+
+        let repo = fixture();
+        let root = repo.path();
+        let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        let write = |dir: &Path, id: &str, body: &str| {
+            let path = dir.join(format!("tickets/{id}.md"));
+            put(&path, ticket.replace("test-1", id) + body).expect("ticket");
+            path
+        };
+        for id in ["test-1", "test-2", "test-3"] {
+            write(root, id, "");
+        }
+        let old = SystemTime::now()
+            .checked_sub(Duration::from_hours(25))
+            .expect("yesterday");
+        let backdate = |path: std::path::PathBuf| {
+            fs::File::open(path)
+                .expect("ticket")
+                .set_modified(old)
+                .expect("mtime");
+        };
+        backdate(root.join("tickets/test-3.md"));
+        let report = result(&docket(root, &["check", "--json"]), 0);
+        assert_eq!(
+            report.warnings,
+            [
+                "ticket test-3 has been uncommitted for 25 hours; publish it in a records pull request"
+            ]
+        );
+        git(root, &["add", "tickets", "docket.toml"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "base",
+            ],
+        );
+        git(root, &["worktree", "add", "--detach", "linked"]);
+        let linked = root.join("linked");
+        write(root, "test-2", "Fresh edit");
+        backdate(write(root, "test-1", "Old edit"));
+        backdate(write(root, "test-4", "Untracked"));
+        backdate(write(&linked, "test-2", "Linked edit"));
+        for dir in [root, linked.as_path()] {
+            if dir == linked {
+                git(root, &["add", "tickets/test-1.md"]);
+            }
+            let report = result(&docket(dir, &["check", "--json"]), 0);
+            assert_eq!(report.valid, Some(true));
+            assert_eq!(
+                report.warnings,
+                [
+                    "ticket test-1 has been uncommitted for 25 hours; publish it in a records pull request",
+                    "ticket test-4 has been uncommitted for 25 hours; publish it in a records pull request",
+                ]
+            );
+        }
+    }
+    #[test]
     fn validates_tickets_and_warns_only_before_hook_cutover() {
         let repo = fixture();
         let root = repo.path();
