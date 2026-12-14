@@ -2,7 +2,7 @@
 id: docket-idn
 title: "repo request says what happens next and can report its status"
 type: task
-status: open
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "repo request says what happens next; repo status reports none, Requested, Added, Declined or Withdrawn without writing; ui state lists pending requests; tests and gate pass."
 ---
 
 From the first real use, 2026-12-13 (we_go_next_dev): `docket repo request` exits 0 and prints only 'Requested'. The coordinator could not tell what the owner will see or how to check later, and the coordinator of docket could not confirm from `docket ui state` that the window was showing the request.
