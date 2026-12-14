@@ -8,7 +8,15 @@ Build from the checkout with Rust stable, full Xcode and the Metal toolchain. Ch
 
 Run `cargo run --locked -p docket-cli -- ui` with a local checkout listed in `repos` in `$XDG_CONFIG_HOME/docket/config.toml` (default `~/.config/docket/config.toml`). Git is required, Herdr is not. Select the repo and open a ticket in List. Close the window to exit. GPUI asks AppKit to terminate, so window-open failures must be printed before quitting.
 
-The Mac build selects GPUI's native backend without Wayland or notify-rust. It loads a snapshot without a watcher; reopen to see edits. Protected document, evidence and cache reads and desktop notifications return `Unsupported`. Selecting text leaves the clipboard alone; explicit copy and paste still use GPUI. Without an absolute `XDG_RUNTIME_DIR` the control socket reports an error but the window still opens. There is no app bundle or window reuse yet. The [macOS spec](specs/macos.md) tracks the remaining checks.
+The Mac build selects GPUI's native backend without Wayland or notify-rust. It loads a snapshot without a watcher; reopen to see edits. Protected document, evidence and cache reads and desktop notifications return `Unsupported`. Selecting text leaves the clipboard alone; explicit copy and paste still use GPUI. There is no app bundle or window reuse yet. The [macOS spec](specs/macos.md) tracks the remaining checks.
+
+## User directories
+
+Both builds use `docket/` under absolute `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME`, defaulting to `~/.config`, `~/.local/share` and `~/.local/state`. Requests and watched pull approvals stay in data, not temporary storage. The legacy registry still uses `FOREMAN_CONFIG_DIR` or `~/.config/foreman` independently.
+
+Control uses `$XDG_RUNTIME_DIR/docket`. Linux still requires an absolute override. On macOS only, when the variable is absent, both launch paths use `docket` under `/usr/bin/getconf DARWIN_USER_TEMP_DIR`. Apple documents [this per-user temporary directory](https://github.com/apple-oss-distributions/Libc/blob/main/gen/confstr.3) as private (0700). Unlike `TMPDIR`, the lookup does not depend on shell exports. The system may remove idle temporary files.
+
+On macOS, use a short absolute runtime path without `..` or symlinks (system `/var` and `/tmp` aliases are allowed as ancestors). Both the root and its `docket` directory must belong to the effective user and have mode 0700. Docket refuses unsafe paths and reserves room for a ten-digit PID and `.sock` within Darwin's 104-byte socket address field. It never retries an invalid override in another directory.
 
 ## Inventory before the move
 
