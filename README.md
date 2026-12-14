@@ -121,6 +121,10 @@ docket build-limit 3 --owner     # how many builds may run at once (--repo for o
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
 
+Label each Herdr build terminal with the ticket it works on. For two tickets, use
+`hc run --bg --label ticket=app-1,app-2 …` (one label, no spaces). Both tickets show as
+building, but the terminal takes one build slot. `docket capacity` lists the first ID.
+
 The window sends the coordinator a one-line notice when a ticket enters the approved queue and
 when a listed pull request merges or closes. Docket never starts an agent automatically. `--owner` is an
 assertion, not authentication: agents are told never to pass it.

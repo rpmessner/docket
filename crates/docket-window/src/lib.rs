@@ -343,9 +343,9 @@ impl Shell {
     }
     fn set_builds(&mut self, snapshot: io::Result<Vec<String>>) -> bool {
         match snapshot {
-            Ok(ids) if self.builds.as_ref() != Some(&ids) => {
-                self.live = Some(ids.iter().cloned().collect());
-                self.builds = Some(ids);
+            Ok(labels) if self.builds.as_ref() != Some(&labels) => {
+                self.live = Some(docket_core::herdr::building_ids(&labels));
+                self.builds = Some(labels);
             }
             Err(_) if self.live.is_some() => {
                 self.live = None;
