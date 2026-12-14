@@ -209,6 +209,47 @@ mod tests {
     }
 
     #[test]
+    fn trial_leaves_ready_but_stays_in_pickup_until_a_build_runs() {
+        use docket_core::graph::{State, state};
+        let dir = batch_fixture();
+        let load = || Repository::load(dir.path()).unwrap();
+        let id = "test-1";
+        load()
+            .edit_go(id, true, Some(docket_core::Role::Owner))
+            .unwrap();
+        load()
+            .hold(id, "Open Filters. Expect Saved.", "owner", "t1", &[])
+            .unwrap();
+        let repo = load();
+        let ticket = repo.get(id).unwrap();
+        let empty = std::collections::BTreeSet::new();
+        let running = std::collections::BTreeSet::from([id.to_owned()]);
+        for live in [None, Some(&empty), Some(&running)] {
+            let building = live == Some(&running);
+            assert_eq!(
+                state(&repo, ticket, live),
+                if building {
+                    State::Building
+                } else {
+                    State::Blocked
+                }
+            );
+            assert!(
+                !repo
+                    .ready_with_live(None, None, live)
+                    .iter()
+                    .any(|t| t.id == id)
+            );
+            assert_eq!(
+                repo.ready_go_with_live(None, None, live)
+                    .iter()
+                    .any(|t| t.id == id),
+                !building
+            );
+        }
+    }
+
+    #[test]
     fn hold_tracks_the_original_go_even_when_shadowed() {
         use docket_core::Role::Owner;
         let dir = batch_fixture();

@@ -211,6 +211,17 @@ impl Facts {
         )
     }
 }
+fn filter_description(status: Option<&str>, kind: Option<&str>) -> String {
+    [
+        status.map(|s| format!("status={}", if s == "deferred" { "Backlog" } else { s })),
+        kind.map(|k| format!("type={k}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
 pub(crate) fn tickets(
     repo: &Repository,
     status: Option<&str>,
@@ -255,7 +266,8 @@ pub(crate) fn tickets(
                 .iter()
                 .map(|ticket| Ready {
                     ticket,
-                    stale_claim: docket_core::graph::stale_claim(ticket, live),
+                    stale_claim: docket_core::graph::stale_claim(ticket, live)
+                        && repo.owner_hold(&ticket.id, live).is_none(),
                     pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket, false)),
                     hold: facts.holds.get(&ticket.id),
                     pulls_checked: matches!(list, List::Go { .. }).then_some(false),
@@ -265,14 +277,7 @@ pub(crate) fn tickets(
     }
     let mut out = io::stdout().lock();
     if tickets.is_empty() {
-        let filters = [
-            status.map(|s| format!("status={}", if s == "deferred" { "Backlog" } else { s })),
-            kind.map(|k| format!("type={k}")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(", ");
+        let filters = filter_description(status, kind);
         if matches!(list, List::Unmarked) {
             return writeln!(out, "Nothing is waiting for your Go.");
         }
@@ -313,7 +318,9 @@ pub(crate) fn tickets(
     }
     for ticket in tickets {
         summary(&mut out, ticket, "")?;
-        if docket_core::graph::stale_claim(ticket, live) {
+        if let Some(hold) = repo.owner_hold(&ticket.id, live) {
+            writeln!(out, "  waiting on you: {}", hold.reason)?;
+        } else if docket_core::graph::stale_claim(ticket, live) {
             writeln!(out, "  claimed, nothing running")?;
         }
     }

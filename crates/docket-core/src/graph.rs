@@ -71,9 +71,22 @@ pub fn stale_claim(ticket: &Ticket, live: Option<&BTreeSet<String>>) -> bool {
 /// The same work state used for graph nodes, Board cells and List filters.
 #[must_use]
 pub fn state(repo: &Repository, ticket: &Ticket, live: Option<&BTreeSet<String>>) -> State {
+    if repo.owner_hold(&ticket.id, live).is_some() {
+        State::Blocked
+    } else {
+        eligibility(repo, ticket, live)
+    }
+}
+
+// The approved queue includes owner waits so pickup can explain them.
+pub(crate) fn eligibility(
+    repo: &Repository,
+    ticket: &Ticket,
+    live: Option<&BTreeSet<String>>,
+) -> State {
     if ticket.status() == Status::Closed {
         State::Closed
-    } else if building(ticket, live) {
+    } else if building(ticket, live) && repo.owner_hold(&ticket.id, live).is_none() {
         State::Building
     } else if !ticket.is_backlogged()
         && ticket.parent.as_deref().is_none_or(|id| {
