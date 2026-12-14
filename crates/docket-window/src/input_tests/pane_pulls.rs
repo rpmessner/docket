@@ -129,6 +129,117 @@ fn assert_covered_approvals(recorded: &str) {
     );
 }
 
+fn mixed_timeline(window: f32) -> Session {
+    use jiff::ToSpan;
+    use std::fmt::Write as _;
+    let mut s = Session::sized(window, 720.);
+    let root = s.dir.path().join("alpha");
+    let today: jiff::civil::Date = docket_core::status::today().parse().expect("today");
+    for (id, days, title) in [
+        (
+            "test-1",
+            0_i32,
+            "Keep the weather station connected when the network changes",
+        ),
+        ("test-1.1", 1, "Update the weather station instructions"),
+        ("test-2", 10, "Record overnight temperatures"),
+        ("test-3", 40, "Add a rainfall chart to the monthly report"),
+    ] {
+        let mut text = include_str!("../../../docket-core/tests/fixtures/canonical.ticket")
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace(
+                "2026-12-12",
+                &today.checked_sub(days.days()).expect("date").to_string(),
+            );
+        if days == 40 {
+            writeln!(
+                text,
+                "\n## Notes\n- {} owner: still wanted",
+                today.checked_sub(12.days()).expect("note date")
+            )
+            .expect("note");
+        }
+        fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(root.join(format!("tickets/{id}.md")))
+            .expect("ticket")
+            .write_all(text.as_bytes())
+            .expect("write");
+    }
+    s.shell.update(&mut s.app, |shell, _| {
+        let mut model = Model::default();
+        model.add_repo(docket_core::Repository::load(&root).expect("load"));
+        shell.model = Some(model);
+    });
+    s.draw();
+    s.hit("Timeline");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.selected = Some("test-1".into());
+    });
+    s.draw();
+    s
+}
+
+#[test]
+fn timeline_one_day_at_midpoint() {
+    let mut s = mixed_timeline(830.);
+    let position = s.bounds("timeline scale").center();
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    // Zoom 40 → 20 → 10 → 5 → 2 days.
+    for _ in 0..4 {
+        s.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(12.))),
+            ..Default::default()
+        }));
+        s.draw();
+    }
+    capture(&mut s, 830, "two-days");
+    let marker = s.bounds("test-1.1 created").center();
+    assert_eq!(marker.x, position.x);
+    assert!(s.bounds("test-1.1 track").contains(&marker));
+}
+
+#[test]
+fn timeline_rows() {
+    // The wide window's default split gives Tickets 1198 logical pixels.
+    for (width, window) in [(658, 658.), (830, 830.), (1198, 1843.)] {
+        let mut s = mixed_timeline(window);
+        assert_eq!(s.app.update(|cx| s.shell.read(cx).ticket_width()), width);
+        capture(&mut s, width, "timeline");
+        let row = s.bounds("test-1");
+        let buttons = s.bounds("test-1 Close as stale");
+        let scale = s.bounds("timeline scale");
+        assert!(buttons.right() < scale.right());
+        assert!(buttons.top() > s.bounds("test-1 track").bottom());
+        assert!(s.bounds("test-1 title").size.width >= row.size.width - px(60.));
+        let mut rails = Vec::new();
+        for id in ["test-1", "test-1.1", "test-2", "test-3"] {
+            let track = s.bounds(&format!("{id} track"));
+            let rail = s.bounds(&format!("{id} rail"));
+            let marker = s.bounds(&format!("{id} created")).center();
+            assert_eq!(rail.center().x, scale.right());
+            assert_eq!(track.left(), scale.left());
+            assert_eq!(track.right(), scale.right());
+            assert_eq!(marker.y, track.center().y);
+            assert!((track.left()..=track.right()).contains(&marker.x));
+            rails.push(rail);
+        }
+        assert_eq!(s.bounds("test-1 created").center().x, scale.right());
+        assert_eq!(s.bounds("test-3 created").center().x, scale.left());
+        rails.sort_by_key(gpui::Bounds::top);
+        for [upper, lower] in rails.array_windows() {
+            assert_eq!(upper.bottom(), lower.top());
+        }
+    }
+}
+
 #[test]
 fn timeline_scroll_returns_after_changing_ticket_tabs() {
     let mut s = Session::sized(1198., 480.);

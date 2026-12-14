@@ -611,18 +611,20 @@ Screen states and their words:
 
 40. (docket-dnc.37.4) Switching ticket tabs preserves the Graph epic and camera and
     Timeline’s scroll position and date range, including across a reload while hidden.
-    Restore the epic by ID. If it disappeared, fit the first available epic. Selecting
-    an explicit epic still takes precedence. Reselecting the active Graph or Timeline
-    tab still resets that view. Ticket readers still close on a tab change.
+    Restore the epic by ID. If it disappeared, fit the default epic from decision 41.
+    An explicit epic takes precedence. Clicking Graph while its graph is showing leaves
+    the epic and camera alone. Reselecting Timeline resets it. Tab changes close readers.
 
-41. (owner, docket-dnc.37.8) Graph opens on the epic map for three or more Graph pages.
-    One or two pages open on the first page (unfinished first), with arrows for two.
-    An explicit epic opens directly. Click a tile or press Enter or Space to focus its
-    graph across the ticket pane. Escape or **Epic map** returns to the saved filter
-    and scroll position. Changing filters starts at the top. Switching tabs and returning
-    restores Map with its filter and scroll or Focus with its epic and camera, even after
-    a reload while hidden. Reselecting the active Graph tab (decision 40) resets either
-    mode to the top of the map with All selected, even with one or two pages.
+41. (owner, docket-dnc.37.8, docket-dnc.37.24) With three or more Graph pages, clicking
+    Graph opens the last focused epic in this repo. Otherwise use the first unfinished
+    epic in map order (Active, Cross-blocked, Idle), or the first epic if all are finished.
+    **Epic map** or Escape shows the tiles at the saved filter and scroll position.
+    Escape from the map or clicking Graph without choosing a tile restores the same
+    graph and camera. **Needs** trips take precedence on Escape (decision 45).
+    Click a tile or press Enter or Space to fit its graph. Changing filters starts at the top.
+    One or two pages still open on the first page (unfinished first), with arrows for two.
+    For those smaller repos, switching tabs preserves the map when open; clicking Graph
+    again on the map resets it to All at the top.
 
     Count direct children, as in Graph. All closed means **Finished** (name and total only).
     Otherwise any building, ready or Go child means **Active**, even with an outside blocker.
@@ -722,18 +724,19 @@ Screen states and their words:
     `ui send graph follow EPIC BLOCKER` with the waiting epic and blocking ticket IDs,
     then `ui send graph back` to return.
 
-46. (docket-dnc.37.10) Board and Graph share decision 41's map, filter, scroll and
-    focused epic. Switching between them keeps the epic or map. Leaving for another
-    tab and returning restores it. Reselecting either active tab resets to All at the top.
-    Count Graph pages, not the extra Board tile: three or more open the map; fewer
-    open the existing Board with all unfinished rows and a finished-project summary.
-    Graph still opens the first page for one or two.
+46. (docket-dnc.37.10, docket-dnc.37.24) Board and Graph share the focused epic,
+    map filter and map scroll, not the opening view. Count Graph pages, not the extra
+    Board tile: with three or more, Board opens on the map and Graph on a graph.
+    Returning to Board restores its map or focused rows for the shared epic. Clicking
+    Board again resets its map to All at the top. With fewer pages Board still opens
+    with all unfinished rows and a finished-project summary.
 
     Board tiles use Graph groups and progress, but count only Board cards in Blocked,
     Ready, Building and Done order. Parked children contribute to progress, not lanes.
     Finished tiles show name and total. Group tickets outside a project in one **No project**
     tile by the same rules (`@none` in the control interface). It has no Graph page;
-    switching to Graph there returns to the map. Focus shows just the chosen project's
+    switching to Graph there uses decision 41 for three or more pages and the map
+    for fewer. Focus shows just the chosen project's
     Board, including its lane totals, filters and **View all** links. **Epic map** or
     Escape returns. Board accepts the same `ui send graph map` and `graph focus` commands
     and reports `graph_mode`, `graph_filter`, `map_scroll` and `epic` as in decision 41.

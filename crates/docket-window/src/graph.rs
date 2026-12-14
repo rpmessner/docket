@@ -142,6 +142,7 @@ pub(super) struct Viewport {
     anchor: Option<Pos>,
     current: usize,
     parked_epic: Option<String>,
+    board_only: bool,
     origin: Pos,
     frame: Pos,
     pub(super) manual: Option<Camera>,
@@ -164,6 +165,7 @@ impl Default for Viewport {
             anchor: None,
             current: 0,
             parked_epic: None,
+            board_only: false,
             origin: Pos::default(),
             frame: Pos::default(),
             manual: None,
@@ -178,12 +180,22 @@ impl Viewport {
     // The shell reuses its selection for the other finder. Keep the epic by
     // ID, not diagram index: reloads can reorder epics while Graph is hidden.
     pub(super) fn park(&mut self, epic: Option<String>) {
-        // A map keeps its own filter and scroll, not the backing diagram's ID.
-        self.parked_epic = if self.on_map() { None } else { epic };
+        self.parked_epic = if self.on_map() && !self.many_epics() {
+            None
+        } else {
+            epic
+        };
+        self.map.leave_graph();
         self.selected = None;
         self.invalidate();
     }
+    pub(super) fn many_epics(&self) -> bool {
+        self.diagrams().len() >= 3
+    }
     pub(super) fn resume(&mut self) -> Option<String> {
+        if std::mem::take(&mut self.board_only) && !self.on_map() {
+            drop(self.map.navigate(crate::overview::Event::Return, None));
+        }
         self.parked_epic.take()
     }
     pub(super) fn invalidate(&mut self) {
@@ -204,13 +216,14 @@ impl Viewport {
                 .any(|p| p.id.as_deref().unwrap_or(crate::board::UNASSIGNED) == id)
         {
             self.parked_epic = None;
+            self.board_only = false;
             self.manual = None;
             drop(self.map.navigate(crate::overview::Event::Return, None));
         }
-        if projects.iter().filter(|p| p.id.is_some()).count() >= 3 {
-            self.map.load(projects.len(), self.parked_epic.is_some());
-        }
         self.projects = Some(projects);
+        if self.board_has_map() {
+            self.map.load(self.projects().len());
+        }
     }
     // Never re-read documents or run layout on mouse movement. The shell
     // invalidates the projection on repo, file and live-status changes.
@@ -238,12 +251,10 @@ impl Viewport {
                 }
                 self.manual = None;
             }
-            if requested.as_deref() == Some(crate::board::UNASSIGNED) {
+            if graph.epics.len() < 3 && requested.as_deref() == Some(crate::board::UNASSIGNED) {
                 drop(self.map.navigate(crate::overview::Event::Return, None));
             }
-            self.map.load(graph.epics.len(), prior.is_some());
-            self.current = prior.unwrap_or_default();
-            *requested = graph.epics.get(self.current).map(|e| e.id.to_owned());
+            self.map.load_graph(graph.epics.len());
             let ready = repo.unmarked_ready(live);
             self.batch.ready = graph
                 .epics
@@ -252,11 +263,16 @@ impl Viewport {
                 .filter(|node| ready.contains(&node.ticket.id))
                 .map(|node| node.ticket.id.clone())
                 .collect();
-            graph
+            let diagrams: Vec<_> = graph
                 .epics
                 .iter()
                 .map(|epic| Diagram::new(epic, repo))
-                .collect()
+                .collect();
+            self.current = prior.unwrap_or_else(|| {
+                crate::overview::first_epic(diagrams.iter().map(|d| d.summary.group))
+            });
+            *requested = diagrams.get(self.current).map(|d| d.id.clone());
+            diagrams
         }));
         cancelled
     }
