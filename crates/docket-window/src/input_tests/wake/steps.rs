@@ -107,7 +107,10 @@ fn owner_trial() {
         s.hit("waiting on you test-6");
         capture(&mut s, width, "trial-ticket");
         s.text_at(&trial.instruction, 0);
-        s.text_at(&format!("Agent's next step: {}", trial.then), 0);
+        s.app.update(|cx| {
+            let text = &cx.global::<crate::input_tests::TextTargets>().0;
+            assert!(!text.contains_key("Agent's next step: Resume test-6"));
+        });
         let expected = if width > 860. {
             s.hit("Close");
             s.hit(&format!("Done {}", trial.id));
