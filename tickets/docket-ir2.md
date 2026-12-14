@@ -2,7 +2,7 @@
 id: docket-ir2
 title: "Onboarding a repo that is not in the owner's config has no working path"
 type: feature
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "init --adopt, one message for the half state, a warning outside the owner config, docket repo request, and Add or Decline in the window writing the owner config; state table, hostile record tests and gate pass."
 ---
 
 2026-12-13: the we_go_next_dev coordinator onboarded its repo and got stuck on the last step; the owner asked why the repo never appeared. Its account, checked against what I could see:
