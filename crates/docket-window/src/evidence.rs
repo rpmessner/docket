@@ -202,15 +202,30 @@ fn folder(root: &Path, path: &Path) -> Result<Vec<Block>, String> {
 
 impl Shell {
     pub(super) fn evidence_root(&self, decision: bool) -> Option<&Path> {
-        let root = &self.repo()?.root;
         if decision {
-            self.model.as_ref()?.roots.get(root).map(PathBuf::as_path)
+            self.model
+                .as_ref()?
+                .roots
+                .get(self.decision_root()?)
+                .map(PathBuf::as_path)
         } else {
-            Some(root)
+            Some(&self.repo()?.root)
         }
     }
     fn page(&self, name: &str, decision: bool) -> Result<Page, String> {
-        self.page_at(self.repo, name, decision)
+        let index = if decision {
+            self.model
+                .as_ref()
+                .and_then(|m| {
+                    m.repos
+                        .iter()
+                        .position(|r| Some(r.root.as_path()) == self.decision_root())
+                })
+                .ok_or("No decision project")?
+        } else {
+            self.repo
+        };
+        self.page_at(index, name, decision)
     }
     fn page_at(&self, index: usize, name: &str, decision: bool) -> Result<Page, String> {
         let model = self.model.as_ref().ok_or("No repository.")?;
@@ -422,7 +437,13 @@ impl Shell {
             .ok_or("No repository.")?
             .canonicalize()
             .map_err(|e| e.to_string())?;
-        let ticket = self.repo().is_some_and(|repo| repo.get(name).is_some());
+        let repo = if question.is_some() {
+            self.decision_checkout()
+                .and_then(crate::model::Checkout::readable)
+        } else {
+            self.repo()
+        };
+        let ticket = repo.is_some_and(|repo| repo.get(name).is_some());
         let name = if ticket {
             name.to_owned()
         } else {

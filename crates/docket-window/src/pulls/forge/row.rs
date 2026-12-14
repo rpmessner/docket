@@ -17,7 +17,7 @@ pub(in crate::pulls) struct Pull {
     pub(in crate::pulls) sources: std::sync::Arc<Sources>,
     #[serde(skip)]
     pub(in crate::pulls) body: std::sync::Arc<str>,
-    pub(super) created_at: String,
+    pub(in crate::pulls) created_at: String,
     pub(in crate::pulls) is_draft: bool,
     mergeable: String,
     status_check_rollup: Option<Vec<Check>>,

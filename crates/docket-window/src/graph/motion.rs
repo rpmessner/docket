@@ -114,21 +114,29 @@ impl super::Viewport {
         now: Instant,
         cx: &mut gpui::Context<super::Shell>,
     ) {
-        let diagram = match &mut self.diagrams {
-            Some(Ok(diagrams)) => diagrams.get_mut(self.current),
-            None | Some(Err(_)) => None,
-        };
-        let Some(diagram) = diagram.filter(|_| visible) else {
+        let map = self.on_map();
+        let Some(Ok(diagrams)) = self.diagrams.as_mut().filter(|_| visible) else {
             self.playback = Playback::default();
             return;
         };
         let reduced = self.capture_motion.unwrap_or_else(|| cx.reduce_motion());
         let mut active = false;
-        for card in &mut diagram.cards {
-            let closed_at = self.playback.closure(&card.id, card.state, now);
-            card.sample =
-                motion(card.state, card.go, closed_at).sample(&card.id, start, now, reduced);
-            active |= card.sample.animate;
+        if map && self.map.includes(super::graph::EpicGroup::Active) {
+            for d in diagrams
+                .iter_mut()
+                .filter(|d| d.summary.group == super::graph::EpicGroup::Active)
+            {
+                let sample = Motion::Running.sample(&d.id, start, now, reduced);
+                d.light = sample.light;
+                active |= sample.animate;
+            }
+        } else if !map && let Some(diagram) = diagrams.get_mut(self.current) {
+            for card in &mut diagram.cards {
+                let closed_at = self.playback.closure(&card.id, card.state, now);
+                card.sample =
+                    motion(card.state, card.go, closed_at).sample(&card.id, start, now, reduced);
+                active |= card.sample.animate;
+            }
         }
         // A shot borrows the live viewport but runs in a different GPUI app.
         // It can sample motion, never own the next frame.

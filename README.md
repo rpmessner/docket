@@ -28,8 +28,9 @@ You can also choose **Your steps**, **Pull requests**, **Go** or **Answered**. T
 independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
 to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
 **Decisions**. Questions, Pull requests and Answered keep their scroll positions when you switch tabs.
-Returning to Graph restores the epic, zoom and pan. Timeline keeps its scroll position and date range.
-Click the active Graph or Timeline tab again to reset its view.
+Returning to Graph restores the map's filter and scroll position or the focused epic's zoom and pan.
+Click the active Graph tab again to see **All** at the top of the map, even with one or two epics.
+Timeline keeps its scroll position and date range. Click the active Timeline tab again to reset them.
 
 Click a ticket to read it on the right without losing your place in the ticket tab.
 Click another to replace it. **Close** or Escape returns from a document to its ticket,
@@ -46,9 +47,17 @@ Drag the divider, or press **F6** and use **Left** and **Right** to move it 10 p
 The window remembers the share across repos and restarts. It keeps at least 548 pixels
 for Tickets and 300 for Decisions without changing the saved share when the window shrinks.
 
-- **Board** and **Graph**: tickets by status and by dependency. On the Graph a ticket being worked
-  has a slow ring, with a dot travelling along each edge to what it unblocks. Nothing moves when
-  nothing is in progress.
+- **Board** and **Graph**: tickets by status and by dependency. With three or more epics,
+  Graph opens an **Epic map**. Filter by state, then click a tile or use Tab and Enter to
+  see its graph. **Epic map** or Escape returns to the same place. With one or two epics,
+  Graph opens the first graph directly. **Mark N go** on the map covers ready, undecided
+  tickets across all epics, even those hidden by a filter. Hover or Tab to preview the IDs.
+  **Needs** names the first outside blocker, even on an Active tile. Click **+N** for
+  all blocking tickets or open the graph to see them above the chain. A local link
+  highlights the blocking tile or opens its graph if the filter hides it. Escape or
+  **Back to …** retraces the link. For **Needs repo · epic**, switch projects yourself.
+  Only active tiles pulse. In a graph, a running ticket has a slow ring and a dot travels
+  along each edge to what it unblocks.
 - **List**: search and filter tickets, including closed work.
 - **Timeline**: click a row to read a ticket, or hover over it to choose **Still wanted**,
   **Backlog** or **Close as stale** without opening it. Confirm a close in the row. Use **Undo**
@@ -92,9 +101,20 @@ docket triage --backlog --json
 docket triage app-1 bring-back --owner
 ```
 
-Repo buttons show nonzero counts for Questions, Your steps, Pull requests and Go in that order.
-Click a count to open that tab, even when Decisions is hidden. New questions and pull
-requests also raise desktop notifications while the window is open.
+Open the project picker at the top right. Type part of a name, use ↑ and ↓ to move,
+then press Enter to choose or Escape to cancel. **Pin** puts a project at the top of the
+list. With up to five projects you also get the original buttons. With more, the first
+two pinned projects (four at 860 pixels or wider) have shortcut buttons. Other pins
+stay at the top of the picker. Pins are saved with window state, not in the repos.
+
+Project counts omit zeros and show Questions, Your steps, Pull requests and Go in that
+order. Click a count on an original button to open that tab, even when Decisions is hidden.
+New questions and pull requests also raise desktop notifications while the window is open.
+
+Choose **All projects** to see Questions and Pull requests across projects, oldest first.
+Open a row to answer, approve or send back in the project named there. The ticket pane
+still shows the last project you chose. Choose a project to change it or to see that
+project’s Your steps, Go and Answered tabs.
 
 ## Merge approval on the Pull requests screen
 
@@ -480,12 +500,23 @@ Run `docket ui`, then in another shell:
 docket ui state
 docket ui send graph
 docket ui shot graph.png
+# With Graph open:
+docket ui send graph map active
+docket ui send graph focus app-1
+# Use a local blocking ticket from ui state's graph_blockers["app-1"]:
+docket ui send graph follow app-1 app-2.1
+docket ui send graph back
+docket ui send graph map  # return without changing the filter
 docket ui events --summary --follow
 ```
 
 `docket ui send split 60` gives Tickets 60% of the width, subject to the pane minimums.
 Use a whole percentage from 1 to 99 or `docket ui send split reset` for the default.
 `ui state` reports the requested share as `split_basis_points` (6000 for 60%).
+
+`docket ui send all-projects` combines decision queues. `docket ui send repo NAME`
+returns to a single project. In `ui state`, `all_projects` reports the scope and
+`repo` still identifies the ticket project.
 
 `docket ui send pulls` and `docket ui send questions` target Decisions without changing Tickets.
 `docket ui state` reports both views in `tickets` and `decisions`, plus the active `screen` and

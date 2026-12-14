@@ -14,9 +14,19 @@ pub struct ForeignBlocker {
     pub label: String,
     #[serde(skip)]
     pub title: Option<String>,
+    #[serde(skip)]
+    pub epic: Option<(String, String)>,
 }
 
 impl Ticket {
+    pub(crate) fn blocking_epic<'a>(&'a self, repo: &'a Repository) -> Option<&'a Self> {
+        self.parent
+            .as_deref()
+            .and_then(|id| repo.get(id))
+            .filter(|t| t.ticket_type == crate::TicketType::Epic)
+            .or_else(|| (self.ticket_type == crate::TicketType::Epic).then_some(self))
+    }
+
     #[must_use]
     pub fn blocker_label<'a>(&'a self, id: &'a str) -> &'a str {
         self.foreign_blockers.get(id).map_or(id, |edge| &edge.label)
@@ -99,11 +109,17 @@ impl Catalog {
         let label = format!("{name} · {id}");
         let blocker = target.and_then(|r| {
             r.get(id)
+                .map(|t| (r, t))
                 .ok_or_else(|| format!("missing blocker: {id} in {}", r.root.display()))
         });
-        let (status, title, error) = match blocker {
-            Ok(t) => (Some(t.status()), Some(t.title.clone()), None),
-            Err(reason) => (None, None, Some(reason)),
+        let (status, title, epic, error) = match blocker {
+            Ok((r, t)) => (
+                Some(t.status()),
+                Some(t.title.clone()),
+                t.blocking_epic(r).map(|e| (e.id.clone(), e.title.clone())),
+                None,
+            ),
+            Err(reason) => (None, None, None, Some(reason)),
         };
         ForeignBlocker {
             id: id.to_owned(),
@@ -112,6 +128,7 @@ impl Catalog {
             error,
             label,
             title,
+            epic,
         }
     }
     fn cycle(&self, local: &Repository, start: &Ticket) -> bool {

@@ -12,6 +12,7 @@ mod divider;
 mod history;
 mod list;
 mod pane_pulls;
+mod projects;
 mod selection;
 
 pub(super) fn isolate_herdr() {

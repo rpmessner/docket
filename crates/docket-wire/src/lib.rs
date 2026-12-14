@@ -18,6 +18,10 @@ pub enum Action {
     Tickets,
     Decisions,
     Graph(Option<String>),
+    EpicMap(Option<String>),
+    FocusEpic(String),
+    FollowBlocker { epic: String, ticket: String },
+    GraphBack,
     Questions,
     Timeline,
     Backlog,
@@ -29,6 +33,7 @@ pub enum Action {
     ViewerClose,
     Answer(String, Response),
     Repo(String),
+    AllProjects,
     Select(String),
     Go(String),
     Ungo(String),
@@ -129,6 +134,8 @@ pub struct WindowState {
     pub viewer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recorded_open: Option<String>,
+    #[serde(default)]
+    pub all_projects: bool,
     pub repo: Option<String>,
     pub selection: Option<String>,
     #[serde(default)]
@@ -155,10 +162,26 @@ pub struct WindowState {
     #[serde(default)]
     pub pulls: std::collections::BTreeMap<PathBuf, Vec<u64>>,
     pub epic: Option<String>,
+    pub graph_mode: Option<String>,
+    pub graph_filter: Option<String>,
+    pub map_scroll: Option<f32>,
+    #[serde(default)]
+    pub graph_blockers: std::collections::BTreeMap<String, Vec<GraphBlocker>>,
+    #[serde(default)]
+    pub graph_highlight: Option<String>,
     pub zoom: Option<i64>,
     pub pan: Option<[i64; 2]>,
     pub scroll: Scroll,
     pub size: [f32; 2],
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct GraphBlocker {
+    pub ticket: String,
+    pub title: Option<String>,
+    pub epic: Option<String>,
+    pub epic_title: Option<String>,
+    pub repo: Option<String>,
+    pub resolved: bool,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Pickup {

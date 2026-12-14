@@ -28,6 +28,8 @@ impl Line {
     }
 }
 pub(super) struct Diagram {
+    pub summary: graph::Summary,
+    pub light: u64,
     pub id: String,
     pub title: String,
     pub cards: Vec<Card>,
@@ -115,6 +117,8 @@ impl Diagram {
             .max()
             .unwrap_or_default();
         Self {
+            summary: epic.summary(repo),
+            light: 0,
             id: epic.id.to_owned(),
             title: epic.title.to_owned(),
             cards,
