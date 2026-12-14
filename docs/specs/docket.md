@@ -692,6 +692,13 @@ Screen states and their words:
     projects. Above five, show shortcuts for the first two pins below 860 logical
     pixels and the first four otherwise. All pins remain in the scrollable picker.
 
+    (docket-dnc.37.25) Above five projects, show the same counts on shortcuts.
+    After pins, show other projects with work waiting, highest total first, then
+    by name. The picker button already shows the current project. Fit whole
+    shortcuts on one line. If any waiting projects do not fit, reserve one
+    “+N more need you” button. N counts projects, not tasks. It opens the picker
+    with those projects first; the regular picker keeps its usual order.
+
     | Scope | Choose All projects | Choose a project |
     | --- | --- | --- |
     | Project | Save its decision view and show combined queues | Switch projects |

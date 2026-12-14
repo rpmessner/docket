@@ -6,6 +6,8 @@ use std::{
     path::PathBuf,
 };
 
+mod shortcuts;
+
 const FILE: &str = "pinned-projects.json";
 #[derive(Clone, Default)]
 pub(crate) struct Picker {
@@ -14,6 +16,7 @@ pub(crate) struct Picker {
 }
 #[derive(Clone, Default)]
 struct Menu {
+    first: Vec<PathBuf>,
     query: String,
     active: usize,
     scroll: ScrollHandle,
@@ -66,6 +69,16 @@ impl Picker {
                 c.label().to_lowercase(),
             ),
         });
+        if let Some(menu) = self.menu.as_ref().filter(|m| !m.first.is_empty()) {
+            choices.sort_by_cached_key(|choice| match choice {
+                Choice::All => usize::MAX,
+                Choice::Project(root) => menu
+                    .first
+                    .iter()
+                    .position(|r| r == root)
+                    .unwrap_or(usize::MAX),
+            });
+        }
         choices
     }
 }
@@ -159,6 +172,14 @@ impl Shell {
         }
         cx.notify();
     }
+    fn project_counts(&self, i: usize) -> [usize; 4] {
+        [
+            self.waiting_count(i),
+            self.step_badge(i),
+            self.pull_count(i).unwrap_or_default(),
+            self.go_count(i),
+        ]
+    }
     fn project_label(&self, choice: &Choice, t: Theme) -> Div {
         let mut label = row()
             .min_w_0()
@@ -186,12 +207,7 @@ impl Shell {
                 {
                     label = label.child(div().text_color(rgb(t.colors[0])).child("!"));
                 }
-                [
-                    self.waiting_count(i),
-                    self.step_badge(i),
-                    self.pull_count(i).unwrap_or_default(),
-                    self.go_count(i),
-                ]
+                self.project_counts(i)
             }
         };
         for (n, color) in counts
@@ -199,19 +215,34 @@ impl Shell {
             .zip([t.accent, t.colors[2], t.colors[0], t.colors[1]])
         {
             if let Some(text) = super::count_label(n) {
-                label = label.child(t.dot(text, color).flex_none());
+                label = label.child(
+                    t.dot(text, color)
+                        .map(crate::hit!(format!("{} badge {n}", choice.label())))
+                        .flex_none(),
+                );
             }
         }
         label
+    }
+    fn open_picker(&mut self, first: Vec<PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
+        self.picker.menu = Some(Menu {
+            first,
+            ..Menu::default()
+        });
+        if let Some(h) = &self.desk_focus {
+            h.focus(w, cx);
+        }
+        cx.notify();
     }
     pub(super) fn project_header(
         &self,
         header: Div,
         mut switcher: gpui::Stateful<Div>,
         model: &model::Model,
-        t: Theme,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Div {
+        let t = model.theme;
         let Some(repo) = model.repos.get(self.repo) else {
             return header.child(switcher);
         };
@@ -220,52 +251,43 @@ impl Shell {
         } else {
             Choice::Project(repo.root.clone())
         };
-        let button = t
-            .button_frame("project-picker", false)
-            .map(crate::hit!("Project picker"))
-            .flex()
-            .items_center()
-            .flex_none()
-            .gap_2()
-            .max_w(px(300.))
-            .child(self.project_label(&current, t))
-            .child("▾")
-            .on_click(cx.listener(|s, _, w, cx| {
-                s.picker.menu = Some(Menu::default());
-                if let Some(h) = &s.desk_focus {
-                    h.focus(w, cx);
-                }
-                cx.notify();
-            }));
+        let button = |cx: &Context<Self>| {
+            t.button_frame("project-picker", false)
+                .map(crate::hit!("Project picker"))
+                .flex()
+                .items_center()
+                .min_w_0()
+                .gap_2()
+                .max_w(px(300.))
+                .child(self.project_label(&current, t))
+                .child("▾")
+                .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx)))
+        };
         if model.repos.len() <= 5 {
             for (i, r) in model.repos.iter().enumerate() {
                 switcher = switcher.child(self.repo_button(t, i, r, cx));
             }
-            return header.child(div().flex_1()).child(switcher).child(button);
+            return header
+                .child(div().flex_1())
+                .child(switcher)
+                .child(button(cx).flex_none());
         }
-        let mut header = header.child(switcher).child(div().flex_1());
-        if self.picker.pins.is_empty() {
-            return header.child(button);
-        }
-        let limit = if self.size.width < px(860.) { 2 } else { 4 };
-        for choice in self
-            .picker
-            .choices(model, "")
-            .into_iter()
-            .filter(|c| matches!(c,Choice::Project(r) if self.picker.pins.contains(r)))
-            .take(limit)
-        {
-            let label = choice.label();
-            header = header.child(
-                t.button_frame(gpui::SharedString::from(format!("pin-{label}")), false)
-                    .max_w(px(124.))
-                    .truncate()
-                    .map(crate::hit!(label.clone()))
-                    .child(label)
-                    .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&choice, cx))),
+        let fixed = row()
+            .child(button(cx))
+            .children(self.global_control(t, cx))
+            .children(
+                model
+                    .requests
+                    .first()
+                    .map(|request| Self::request_button(t, 0, request, cx)),
             );
-        }
-        header.child(button)
+        // Two 12px gutters and two 8px gaps around the flexible spacer.
+        let available = u32::from(self.size.width)
+            .saturating_sub(40)
+            .saturating_sub(shortcuts::width(fixed, window, cx));
+        let header = header.child(switcher).child(div().flex_1());
+        self.shortcuts(header, model, available, window, cx)
+            .child(button(cx))
     }
     pub(super) fn project_menu(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
         let menu = self.picker.menu.as_ref()?;

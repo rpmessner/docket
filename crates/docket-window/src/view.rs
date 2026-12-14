@@ -367,7 +367,7 @@ impl Render for Shell {
                 switcher = switcher.child(Self::request_button(t, index, request, cx));
             }
             header = self
-                .project_header(header, switcher, model, t, cx)
+                .project_header(header, switcher, model, window, cx)
                 .children(self.global_control(t, cx));
             notices = notices.children(
                 model
