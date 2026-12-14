@@ -17,6 +17,17 @@ impl Viewport {
     pub(crate) fn board_epic(&self) -> Option<&str> {
         self.parked_epic.as_deref().filter(|_| !self.on_map())
     }
+    pub(crate) fn restore_map(&mut self, map: &Overview, board: Option<&str>, epic: Option<&str>) {
+        self.map = map.snapshot();
+        self.parked_epic = board.map(str::to_owned);
+        if let Some(index) = self
+            .diagrams()
+            .iter()
+            .position(|d| Some(d.id.as_str()) == epic)
+        {
+            self.current = index;
+        }
+    }
     pub(crate) fn map_keys(&self, content: Div, cx: &Context<Shell>) -> Div {
         content
             .when_some(self.batch.root.as_ref(), InteractiveElement::track_focus)
@@ -84,6 +95,7 @@ impl Shell {
     ) -> Result<(), String> {
         let board = self.finder() == crate::State::Dashboard;
         let width = self.ticket_width();
+        self.begin_visit();
         let (mode, next) = self.graph.map.navigate(event, group)?;
         if self.screen.document() {
             self.transition(super::Nav::Close, None)?;

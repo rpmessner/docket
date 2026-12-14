@@ -243,7 +243,7 @@ impl Shell {
     }
     pub(super) fn save_view(&mut self) {
         use std::mem::take;
-        self.leave_all();
+        self.restore_scope(None);
         let Some(root) = self.checkout_root().map(std::path::Path::to_owned) else {
             return;
         };

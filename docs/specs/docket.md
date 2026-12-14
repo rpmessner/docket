@@ -743,6 +743,15 @@ Screen states and their words:
     the ticket, gives its age and calls for a records pull request. It changes neither
     `valid` nor the exit code.
 
+**Window history (docket-7um).** Mouse Back and Forward and Alt+Left and Alt+Right
+share one history across both panes. Changing project scope (including All projects),
+tab, epic map filter, focused epic, ticket, question or drawer document adds one
+visit. A single click that changes several of these still adds only one visit.
+Returning to the map is a visit too. Reselecting the same place adds none.
+Scroll, pan, zoom and search text belong to the visit, not separate steps.
+A new visit after Back drops the forward branch. Skip unavailable destinations;
+never repeat a write when travelling.
+
 ## Acceptance checks
 
 1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show

@@ -7,10 +7,12 @@ const LIMIT: usize = 200;
 
 docket_fsm::machine! {
     states { AtTip, Back }
-    events { Visit, GoBack, GoForward, ToTip }
+    events { SamePlace, Visit, GoBack, GoForward, ToTip }
     effects { Truncate, Append, Earlier, Later }
     refusals { NoForward }
     transitions {
+        AtTip + SamePlace => AtTip / [];
+        Back + SamePlace => Back / [];
         AtTip + Visit => AtTip / [Append];
         Back + Visit => AtTip / [Truncate, Append];
         AtTip | Back + GoBack => Back / [Earlier];
@@ -26,6 +28,13 @@ docket_fsm::machine! {
 #[derive(PartialEq)]
 struct Place {
     root: PathBuf,
+    combined: Option<crate::scope::Row>,
+    on_map: bool,
+    filter: Option<docket_core::graph::EpicGroup>,
+    highlight: Option<String>,
+    board: Option<String>,
+    step_page: Option<String>,
+    step_focus: Option<String>,
     finder: Screen,
     layout: desk::State,
     decision: Screen,
@@ -42,6 +51,9 @@ struct Place {
 
 struct Entry {
     place: Place,
+    map: crate::overview::Overview,
+    filters: crate::list::Filters,
+    steps: Point<Pixels>,
     scroll: crate::control::Scroll,
     list: Point<Pixels>,
     answers: crate::answered::Position,
@@ -69,7 +81,15 @@ impl History {
         }
     }
     fn visit(&mut self, before: Entry, after: Entry) {
-        if before.place == after.place {
+        let event = if before.place == after.place {
+            Event::SamePlace
+        } else {
+            Event::Visit
+        };
+        let Ok(next) = step(self.state(), event) else {
+            return;
+        };
+        if next.effects.is_empty() {
             return;
         }
         if let Some(current) = self.entries.get_mut(self.position) {
@@ -77,9 +97,6 @@ impl History {
         } else {
             self.entries.push_back(before);
         }
-        let Ok(next) = step(self.state(), Event::Visit) else {
-            return;
-        };
         if next.effects.contains(&Effect::Truncate) {
             self.entries.truncate(self.position.saturating_add(1));
         }
@@ -97,14 +114,19 @@ struct Destination {
     index: usize,
     page: Evidence,
     preview: Evidence,
+    step_page: Evidence,
 }
 
 impl Shell {
     fn entry(&self) -> Option<Entry> {
-        if self.all_projects() {
-            return None;
-        }
         let place = Place {
+            combined: self.all_projects().then(|| self.combined_row().clone()),
+            on_map: self.graph.on_map(),
+            filter: self.graph.map.filter,
+            highlight: self.graph.highlighted_epic(),
+            board: self.graph.board_epic().map(str::to_owned),
+            step_page: self.desk.step_preview.name().map(str::to_owned),
+            step_focus: self.steps.focus.clone(),
             root: self.checkout_root()?.to_owned(),
             finder: self.finder(),
             // Width is a property of the current window, not a visit.
@@ -112,7 +134,9 @@ impl Shell {
                 .map_or(self.desk.layout, |s| s.to),
             decision: self.desk.decision,
             answers: self.desk.answers,
-            epic: self.screen.graph().then(|| self.selected.clone()).flatten(),
+            epic: (self.screen.graph() && !self.graph.on_map())
+                .then(|| self.selected.clone())
+                .flatten(),
             ticket: self
                 .screen
                 .drawer()
@@ -133,6 +157,9 @@ impl Shell {
         };
         Some(Entry {
             place,
+            map: self.graph.map.snapshot(),
+            filters: self.filters(),
+            steps: self.steps.scroll.offset(),
             scroll: self.scroll.copy(),
             list: self.list_scroll.0.borrow().base_handle.offset(),
             answers: self.inbox.answers.position(),
@@ -162,7 +189,9 @@ impl Shell {
             self.history.entries.push_back(first);
         }
     }
-    fn destination(&self, p: &Place) -> Option<Destination> {
+    fn destination(&self, entry: &Entry) -> Option<Destination> {
+        use crate::scope::Row;
+        let p = &entry.place;
         let index = self
             .model
             .as_ref()?
@@ -170,7 +199,10 @@ impl Shell {
             .iter()
             .position(|r| r.root == p.root)?;
         let checkout = self.model.as_ref()?.repos.get(index)?;
-        if checkout.watched() && (!p.decision.pulls() || !p.layout.decisions()) {
+        if p.combined.is_none()
+            && checkout.watched()
+            && (!p.decision.pulls() || !p.layout.decisions())
+        {
             return None;
         }
         if !checkout.lists_pulls() {
@@ -195,7 +227,7 @@ impl Shell {
                 return None;
             }
             if ticket.status() == docket_core::Status::Closed && p.decision != Screen::GoReading {
-                let filters = self.filters.get(&p.root).cloned().unwrap_or_default();
+                let filters = &entry.filters;
                 if (p.finder.list() && !filters.includes_closed())
                     || (p.finder == Screen::Dashboard
                         && !filters.board.visible(docket_core::graph::State::Closed))
@@ -211,8 +243,21 @@ impl Shell {
                 return None;
             }
         }
-        let questions = self.repo_questions(index);
-        if let Some(id) = p.engaged.as_ref().or(p.question.as_ref())
+        let decision = match &p.combined {
+            Some(Row::Question(root, _) | Row::Pull(root, _)) => self
+                .model
+                .as_ref()?
+                .repos
+                .iter()
+                .position(|r| &r.root == root)?,
+            Some(Row::List) | None => index,
+        };
+        let questions = self.repo_questions(decision);
+        let question = match &p.combined {
+            Some(Row::Question(_, id)) => Some(id),
+            _ => p.engaged.as_ref().or(p.question.as_ref()),
+        };
+        if let Some(id) = question
             && matches!(p.decision, Screen::Questions | Screen::Evidence)
         {
             questions.iter().find(|q| {
@@ -228,25 +273,54 @@ impl Shell {
             && p.decision.pulls()
         {
             self.pulls
-                .waiting(&p.root, questions)?
+                .waiting(&self.model.as_ref()?.repos.get(decision)?.root, questions)?
                 .find(|(u, _, _)| u == url)?;
         }
         Some(Destination {
             index,
             page: self.history_page(index, p.page.as_deref(), false)?,
-            preview: self.history_page(index, p.preview.as_deref(), true)?,
+            preview: self.history_page(decision, p.preview.as_deref(), true)?,
+            step_page: self.history_page(index, p.step_page.as_deref(), true)?,
         })
     }
     fn restore_entry(&mut self, entry: &Entry, dest: Destination) -> Result<(), String> {
-        use desk::Event as Pane;
         self.selection.clear();
         let p = &entry.place;
-        self.leave_all();
         if self.repo != dest.index {
             self.save_view();
             self.repo = dest.index;
             self.apply_transition(Nav::Switch, None)?;
         }
+        self.restore_scope(p.combined.as_ref());
+        self.filters.insert(p.root.clone(), entry.filters.clone());
+        self.search = None;
+        self.restore_finder(p)?;
+        self.graph
+            .restore_map(&entry.map, p.board.as_deref(), p.epic.as_deref());
+        if p.epic.is_some() {
+            self.selected.clone_from(&p.epic);
+        }
+        self.restore_decision(p)?;
+        self.inbox.answers = crate::answered::Panel::restore(&entry.answers);
+        self.desk.preview = dest.preview;
+        self.restore_reader(p)?;
+        self.desk.step_preview = dest.step_page;
+        self.steps.focus.clone_from(&p.step_focus);
+        self.resize_desk();
+        self.evidence = dest.page;
+        self.scroll = entry.scroll.copy();
+        self.list_scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(entry.list);
+        self.go.scroll.set_offset(entry.go);
+        self.steps.scroll.set_offset(entry.steps);
+        self.graph.manual = entry.camera;
+        self.time_view = entry.timeline;
+        Ok(())
+    }
+    fn restore_finder(&mut self, p: &Place) -> Result<(), String> {
         let finder = match p.finder {
             Screen::Backlog => Nav::ShowBacklog,
             Screen::Graph => Nav::ShowGraph,
@@ -274,6 +348,10 @@ impl Shell {
         if !self.watched() {
             self.apply_transition(finder, p.epic.as_deref())?;
         }
+        Ok(())
+    }
+    fn restore_decision(&mut self, p: &Place) -> Result<(), String> {
+        use desk::Event as Pane;
         self.viewer = None;
         self.desk.image_question = None;
         // Rebuild the return destination before covering it with a reader.
@@ -311,11 +389,12 @@ impl Shell {
         }
         self.desk.decision = decision;
         self.desk.answers = p.answers;
-        self.inbox.answers = crate::answered::Panel::restore(&entry.answers);
         self.desk.question.clone_from(&p.question);
         self.desk.engaged.clone_from(&p.engaged);
         self.desk.pull.clone_from(&p.pull);
-        self.desk.preview = dest.preview;
+        Ok(())
+    }
+    fn restore_reader(&mut self, p: &Place) -> Result<(), String> {
         if let Some(ticket) = &p.ticket {
             let select = if p.finder.graph() {
                 Nav::Toggle
@@ -327,17 +406,6 @@ impl Shell {
                 self.apply_transition(Nav::OpenDocument, Some(name))?;
             }
         }
-        self.resize_desk();
-        self.evidence = dest.page;
-        self.scroll = entry.scroll.copy();
-        self.list_scroll
-            .0
-            .borrow()
-            .base_handle
-            .set_offset(entry.list);
-        self.go.scroll.set_offset(entry.go);
-        self.graph.manual = entry.camera;
-        self.time_view = entry.timeline;
         Ok(())
     }
     pub(super) fn back_to_answers(&mut self, cx: &mut Context<Self>) {
@@ -364,9 +432,9 @@ impl Shell {
         let target = match direction {
             NavigationDirection::Back => (0..current)
                 .rev()
-                .find_map(|i| Some((i, self.destination(&history.entries.get(i)?.place)?))),
+                .find_map(|i| Some((i, self.destination(history.entries.get(i)?)?))),
             NavigationDirection::Forward => (current.saturating_add(1)..history.len())
-                .find_map(|i| Some((i, self.destination(&history.entries.get(i)?.place)?))),
+                .find_map(|i| Some((i, self.destination(history.entries.get(i)?)?))),
         };
         if let Some((position, dest)) = target {
             let event = if position < current {
@@ -385,6 +453,7 @@ impl Shell {
                 if let Some(entry) = history.entries.get(position)
                     && self.restore_entry(entry, dest).is_ok()
                 {
+                    self.picker.dismiss();
                     history.position = position;
                     self.record(docket_wire::Detail::Navigation(docket_wire::Transition {
                         state: format!("{from:?}"),
@@ -403,17 +472,6 @@ impl Shell {
             }
         }
         self.history = history;
-    }
-    pub(super) fn history_button(
-        &mut self,
-        e: &gpui::MouseDownEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let gpui::MouseButton::Navigate(direction) = e.button {
-            cx.stop_propagation();
-            self.travel(direction, cx);
-        }
     }
     pub(super) fn history_key(
         &mut self,
@@ -443,6 +501,14 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reselecting_after_back_preserves_the_forward_branch() {
+        let next = step(State::Back, Event::SamePlace).expect("no change");
+        assert_eq!(next.to, State::Back);
+        assert_eq!(next.effects, []);
+        assert!(step(next.to, Event::ToTip).is_ok());
+    }
 
     #[test]
     fn only_a_new_visit_off_the_tip_discards_forward_places() {

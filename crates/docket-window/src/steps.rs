@@ -71,7 +71,7 @@ enum Field {
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) scroll: ScrollHandle,
-    focus: Option<String>,
+    pub(super) focus: Option<String>,
     expanded: BTreeSet<PathBuf>,
     editing: Option<(String, Field)>,
     pub(super) editor: Option<Entity<Editor>>,
