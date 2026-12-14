@@ -2,7 +2,7 @@
 id: docket-pbu
 title: "Notices: no merged notice to the session that merged; no ready notice while a sync moves ticket files"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Ready notices wait for a second full read; merged notices go once to the approval's recipient; answers and step outcomes are immediate; table tests and gate pass."
 ---
 
 From the skills coordinator 2026-12-13; this coordinator sees both daily.
