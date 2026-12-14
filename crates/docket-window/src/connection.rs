@@ -162,6 +162,10 @@ impl Shell {
             State::Offline => warning.unwrap_or_else(|| "Cannot verify sessions in Herdr.".into()),
             State::Uncovered => warning.unwrap_or_else(|| absent(root)),
         };
+        if let Some(message) = link.route.label_warning() {
+            text.push_str(" · ");
+            text.push_str(message);
+        }
         if !link.stale.is_empty() {
             text.push_str(" · Configured address unavailable: ");
             text.push_str(&link.stale.join(", "));

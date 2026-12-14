@@ -462,8 +462,19 @@ for notifications only. The old `agent` source is gone. The global source is `gl
 `global_config`, `missing`, `ended`, `offline` or `conflict`. For example:
 
 ```json
-{"global":{"source":"global","address":"t1"},"/code/site":{"source":"covered","global_address":"t1"},"/code/app":{"source":"own","address":"t7"}}
+{
+  "global": {"source":"global","address":"t1"},
+  "/code/site": {"source":"covered","global_address":"t1"},
+  "/code/app": {"source":"own","address":"t7"},
+  "/code/blog": {"source":"covered","global_address":"t1","warning":"t5 cannot receive notices. Remove its role=coordinator label."}
+}
 ```
+
+For `/code/blog`, the only terminal labeled `role=coordinator` cannot receive notices.
+The global coordinator gets them instead. Only this fallback adds `warning` to the
+checkout's JSON. `docket coordinator`, `docket check` in that repo and the window
+also show the warning. Without a reachable global coordinator, the repo stays
+`unreachable`. Parked repos stay silent.
 
 If the last labeled coordinator ended by hang-up, the status line says **Coordinator ended**
 and how long ago. A global fallback still receives notices. Click **Resume coordinator** to
