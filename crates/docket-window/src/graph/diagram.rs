@@ -12,6 +12,7 @@ pub(super) struct Card {
     pub state: Status,
     pub go: Option<String>,
     pub sample: super::motion::Sample,
+    pub in_review: bool,
     pub unblocks: usize,
     pub origin: Pos,
 }
@@ -40,7 +41,11 @@ fn index(i: usize) -> i64 {
     i64::try_from(i).unwrap_or(i64::MAX)
 }
 impl Diagram {
-    pub(super) fn new(epic: &graph::Epic<'_>, repo: &super::Repository) -> Self {
+    pub(super) fn new(
+        epic: &graph::Epic<'_>,
+        repo: &super::Repository,
+        review: &super::BTreeSet<&str>,
+    ) -> Self {
         let tracks = epic
             .edges
             .iter()
@@ -75,6 +80,7 @@ impl Diagram {
                 state: n.state,
                 go: crate::go::wording(n.ticket).label,
                 sample: super::motion::Sample::default(),
+                in_review: review.contains(n.ticket.id.as_str()),
                 unblocks: n.unblocks,
                 origin: point(x(n.layer), y(n.row)),
             })

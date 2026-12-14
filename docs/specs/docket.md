@@ -352,7 +352,7 @@ Screen states and their words:
     `ls --json` and `show` report `go` for a direct mark or `go_from` for the granting epic.
     The reader, Board, Graph, List, Timeline and Go rows show approval, not readiness:
     **Go** for a direct mark, `Go via <epic>` for inherited approval and no badge otherwise.
-    The reader offers **Remove go** for a direct mark and **Mark go** for undecided work.
+    The reader offers **Remove go** for a direct mark and **Mark go** for parked or legacy unmarked work.
     Beside inherited approval, **Keep Go if the epic loses it** adds a direct mark.
 
     The optional JSON field is `"go":{"by":"owner","at":"2026-12-13T01:02:03Z"}`. Both keys
@@ -521,7 +521,7 @@ Screen states and their words:
     inline. Enter or Park saves the dated owner note; Escape cancels. Parked tickets stay
     out of Ready, Go and Board columns. The fifth ticket tab alone counts them. It lists
     the selected repo’s parked tickets oldest first, with undated legacy entries last.
-    Open a title to read it and Close to return. Bring back reopens; Mark go also grants
+    Open a title to read it and Close to return. Bring back requires an approved epic; Mark go grants
     approval under the same store lock. One Undo checks the ticket bytes and any new mark’s
     timestamp before reversing both. Close as stale uses the same confirmation and guards
     as Timeline. CLI: `triage ID park --owner [--reason TEXT]`, `triage ID bring-back --owner`,
@@ -547,22 +547,38 @@ Screen states and their words:
     Prepend the running executable’s directory to the launcher’s PATH. Clear a failed
     Focus message on the next successful observation or action for that repo.
 
-36. (owner, docket-dnc.37.21) An open ticket has one decision. At load, Backlog (last parking
-    date and reason, if recorded) takes precedence over a direct Go, then Go from the nearest
-    marked epic. Without any of these the ticket is Undecided. The file format doesn't change.
+36. (owner, docket-dnc.45) An open ticket is either Go or in Backlog (`deferred` on disk).
+    Backlog suspends inheritance. Otherwise direct Go wins over Go from the nearest marked
+    epic. Resolve again after each edit in the current checkout. Automatic parking adds a
+    dated `docket: Backlog:` note with the reason; it never grants approval.
 
-    | Owner action | Result |
+    | Action | Result |
     | --- | --- |
+    | Create, reopen, start or move | Keep direct Go or inherit Go if available. Otherwise park. Moving an already parked ticket does not reopen it. |
+    | Clear Go, undo approval, close or change an epic | Recompute inheritance for affected open work. Park any tickets that lose their last approval. |
+    | Still wanted | Record the note. No grant or reopening. |
     | Park | Backlog. Clear the direct mark. Inherited Go does not apply while parked. |
-    | Mark go | Grant direct Go, even when blocked or building. On Backlog, direct `go` refuses with “Bring it back first”. The Backlog button reopens and grants Go under one lock. |
-    | Bring back | Reopen without a direct grant. Inherit from an approved epic or return to Undecided. |
+    | Mark go | Grant direct Go, even when blocked or building. On Backlog, reopen and grant under one lock, including `go ID --owner`. |
+    | Bring back | Inherit Go from an approved epic or stay in Backlog and explain why. |
+
+    Closing in a linked worktree keeps the shared mark. `check` warns that it is stale there.
+    Closing in the main checkout clears it. If the closed file arrives through Git, the owner
+    can clean it there with `check --clean-go --owner`. An explicit owner revocation in a
+    linked checkout still removes the shared mark but edits only that checkout's tickets.
+    This can leave unmarked open work in main, just as importing older files can.
+
+    `check` warns for every such ticket, including epics. The coordinator runs `docket
+    park-unmarked` per repo to park them with dated notes. No automatic migration on read.
+    `check` also names both ends of a closed ticket's still-open blocker edge. Graph and
+    Board label the blocker **in review** without changing readiness or dispatch.
 
     `check` warns about a stored direct mark on a parked ticket. The owner removes it with
     `docket go ID --clear --owner` before editing. Never dispatch a parked ticket. Undo cannot
     park over a later mark or restore a revoked mark. Use owner triage, not `update --status
     deferred`, to park directly marked work.
 
-    Go and `ready --unmarked` list all Undecided tickets except epics with open children.
+    Go's decision list and `ready --unmarked` should be empty after migration. They show
+    legacy unmarked work except epics with open children.
     List Ready first, then Not ready yet, newest first in each group with natural ID ties.
     Show blocker titles or Building. Each decision row offers Mark go and Backlog. The badge
     counts these rows, not receipts or approved work. Mark all go previews and marks only
@@ -604,7 +620,7 @@ Screen states and their words:
     | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason |
     | Otherwise | `stalled`: root cause ID and why |
 
-    Ignore closed blockers. A stalled or undecided blocker stalls its dependants. Name the
+    Ignore closed blockers. A stalled or legacy unmarked blocker stalls its dependants. Name the
     immediate blocker and group by root. Never infer progress from a cycle or unknown edge.
     Report unavailable terminal and pull reads in `skipped`; omit their evidence. JSON lists
     all Go work in `tickets`; human output lists only stalled work and a count. Success exits

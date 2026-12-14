@@ -185,13 +185,13 @@ impl Shell {
                                 Some(seen),
                                 Role::Owner,
                             )
-                            .map(|(_, saved)| Some(saved))
+                            .map(|(ticket, saved)| (Some(saved), ticket.is_backlogged()))
                             .map_err(|e| crate::model::cause(&e))
                         }
                         None => receipt
                             .ok_or("No saved edit.")?
                             .undo(&target, Role::Owner)
-                            .map(|()| None)
+                            .map(|()| (None, false))
                             .map_err(|e| crate::model::cause(&e)),
                     }
                 })
@@ -201,8 +201,8 @@ impl Shell {
                     return;
                 };
                 let outcome = match result {
-                    Ok(Some(_)) => Event::Saved,
-                    Ok(None) => Event::Restored,
+                    Ok((Some(_), _)) => Event::Saved,
+                    Ok((None, _)) => Event::Restored,
                     Err(_) => Event::Error,
                 };
                 let Ok(end) = step(row.state, outcome) else {
@@ -210,10 +210,13 @@ impl Shell {
                 };
                 row.state = end.to;
                 match result {
-                    Ok(saved) => {
+                    Ok((saved, parked)) => {
                         row.receipt = saved;
                         row.message = match edit {
                             Some(Triage::Park) => "Parked in Backlog",
+                            Some(Triage::BringBack) if parked => {
+                                "Still in Backlog: no approved epic. Mark go to bring it back."
+                            }
                             Some(Triage::BringBack) => "Brought back",
                             Some(Triage::MarkGo) => "Marked go",
                             Some(Triage::CloseStale) => "Closed as stale",

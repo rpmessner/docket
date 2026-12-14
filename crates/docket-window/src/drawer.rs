@@ -187,7 +187,6 @@ impl Shell {
         if !self.screen.document()
             && let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id))
             && ticket.status() != Status::Closed
-            && !ticket.is_backlogged()
         {
             let go = crate::go::wording(ticket);
             if !go.secondary() {

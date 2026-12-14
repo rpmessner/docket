@@ -438,6 +438,10 @@ fn go_tab_reads_and_marks_in_the_selected_checkout() {
         s.hit("Questions");
         s.hit("beta");
         assert_eq!(s.state().decisions, "Go");
+        assert_eq!(s.state().backlog_by_repo[&s.dir.path().join("beta")], 1);
+        let mut s = Session::sized(width, 689.);
+        s.hit("waiting go beta");
+        let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
         s.hit("Mark all go");
         assert!(!mark.exists());
         s.hit("Confirm");

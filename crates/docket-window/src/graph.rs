@@ -263,10 +263,11 @@ impl Viewport {
                 .filter(|node| ready.contains(&node.ticket.id))
                 .map(|node| node.ticket.id.clone())
                 .collect();
+            let review = repo.review_edges().map(|(_, id)| id).collect();
             let diagrams: Vec<_> = graph
                 .epics
                 .iter()
-                .map(|epic| Diagram::new(epic, repo))
+                .map(|epic| Diagram::new(epic, repo, &review))
                 .collect();
             self.current = prior.unwrap_or_else(|| {
                 crate::overview::first_epic(diagrams.iter().map(|d| d.summary.group))
@@ -810,6 +811,7 @@ impl Camera {
         let [building, ready, blocked] = t.colors;
         let color = match card.state {
             Status::Building => building,
+            Status::Ready if card.in_review => t.accent,
             Status::Ready => ready,
             Status::Blocked => blocked,
             Status::Closed => t.closed,
@@ -854,6 +856,13 @@ impl Camera {
                     }),
             )
             .child(div().flex_1().min_w_0().truncate().child(card.id.clone()))
+            .when(card.in_review, |s| {
+                s.child(
+                    div()
+                        .map(crate::hit!(format!("node {} in review", card.id)))
+                        .child("in review"),
+                )
+            })
             .when_some(card.go.as_ref(), |s, label| {
                 s.child(
                     div()
@@ -865,7 +874,7 @@ impl Camera {
                 )
             })
             .when(
-                unit(WIDTH) >= px(155.) && !closed && card.unblocks > 0,
+                !card.in_review && unit(WIDTH) >= px(155.) && !closed && card.unblocks > 0,
                 |s| s.child(format!("unblocks {}", card.unblocks)),
             );
         div()

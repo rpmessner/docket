@@ -560,12 +560,20 @@ fn timeline_click(s: &mut Session, id: &str, action: &str) {
     assert_eq!(s.state().ticket_selection, before);
 }
 
+fn approve_epic(root: &Path) {
+    docket_core::Repository::load(root)
+        .unwrap()
+        .edit_go("test-1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+}
+
 #[test]
 fn triage() {
     if !isolated("triage") {
         return;
     }
     let mut s = Session::open();
+    approve_epic(&s.dir.path().join("alpha"));
     fs::OpenOptions::new()
         .append(true)
         .open(s.dir.path().join("alpha/tickets/test-1.md"))
@@ -580,7 +588,10 @@ fn triage() {
     timeline_click(&mut s, "test-1", "Close as stale");
     timeline_click(&mut s, "test-1", "Confirm close");
     timeline_click(&mut s, "test-1", "Dismiss");
-    assert_eq!(messages(), "");
+    assert_eq!(
+        messages(),
+        "send --json --if working t99 [docket] ready: test-1.1\n"
+    );
     assert!(
         fs::read_to_string(s.dir.path().join("alpha/tickets/test-1.md"))
             .expect("parent")
@@ -614,7 +625,10 @@ fn triage() {
         assert_eq!(ticket(), original);
         reload_override(&mut s);
     }
-    assert_eq!(messages().lines().count(), 6);
+    assert_eq!(
+        messages().lines().filter(|l| l.contains("triage:")).count(),
+        6
+    );
     assert_eq!(
         messages()
             .lines()
@@ -632,6 +646,7 @@ fn triage_build_refusal() {
     for live in [false, true] {
         let mut s = Session::open();
         let root = s.dir.path().join("alpha");
+        approve_epic(&root);
         if live {
             fs::File::create_new(env::temp_dir().join("build")).expect("live build");
         } else {
@@ -690,6 +705,7 @@ fn triage_stale_claim() {
 fn triage_stays_in_its_checkout_and_leaves_the_reader_alone() {
     for width in [548., 1198., 1400.] {
         let mut s = Session::sized(width, 689.);
+        approve_epic(&s.dir.path().join("alpha"));
         s.hit("Timeline");
         if width > 860. {
             s.hit("test-1");
@@ -1433,13 +1449,11 @@ fn graph_batch() {
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     for (id, source) in [("test-2", "test-1"), ("test-2.1", "test-1.1")] {
-        docket_core::Repository::write(&root, |repo| {
-            let mut ticket = repo.get(source).expect("template").clone();
-            ticket.id = id.into();
-            ticket.parent = ticket.parent.map(|_| "test-2".into());
-            Ok(ticket)
-        })
-        .expect("fixture");
+        let template = fs::read_to_string(root.join(format!("tickets/{source}.md"))).unwrap();
+        fs::File::create_new(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(template.replace("test-1", "test-2").as_bytes())
+            .unwrap();
     }
     reload_override(&mut s);
     s.hit("Pull requests");
@@ -1491,6 +1505,24 @@ fn graph_batch() {
             .len(),
         0
     );
+    assert_eq!(
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .backlog()
+            .len(),
+        2
+    );
+    // The remaining batch checks need pre-migration rows again.
+    for (id, bytes) in ["test-1", "test-1.1", "test-2", "test-2.1"]
+        .into_iter()
+        .zip(before)
+    {
+        fs::File::create(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(&bytes)
+            .unwrap();
+    }
+    reload_override(&mut s);
     s.click_graph("This epic · Mark 1 go");
     assert_eq!(
         batch_records(&mut s),
@@ -1502,6 +1534,10 @@ fn graph_batch() {
             r#"{"kind":"batch_go","scope":"epic","count":1,"ids":["test-1.1"]}"#,
         ]
     );
+    check_graph_undo_expiry(s, &root);
+}
+
+fn check_graph_undo_expiry(mut s: Session, root: &Path) {
     let can_undo = |s: &mut Session| {
         s.shell.update(&mut s.app, |shell, _| {
             shell.graph.graph_targets.contains_key("Undo")
@@ -1514,7 +1550,7 @@ fn graph_batch() {
     assert!(!can_undo(&mut s), "next mark attempt retires previous undo");
     fs::remove_dir(lock).expect("unlock");
     assert_eq!(
-        docket_core::Repository::load(&root)
+        docket_core::Repository::load(root)
             .expect("repo")
             .ready_go(None, None)
             .len(),
@@ -2244,6 +2280,36 @@ fn replaced_coordinator() {
 }
 
 #[test]
+fn closed_dependant_labels_its_open_blocker_in_review() {
+    if !isolated("closed_dependant_labels_its_open_blocker_in_review") {
+        return;
+    }
+    let mut s = Session::sized(1198., 689.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    docket_core::Repository::write(&root, |repo| {
+        let mut task = repo.new_task("Completed work".into(), Some("test-1".into()))?;
+        task.blocked_by.push("test-1.1".into());
+        task.transition(docket_core::status::Event::Close, "2026-12-14");
+        task.close_reason = Some("Done".into());
+        Ok(task)
+    })
+    .unwrap();
+    reload(&mut s, Some("t99"));
+    s.graph();
+    assert!(s.visible("node test-1.1 in review"));
+    watch_shot(&mut s, "review-graph");
+    s.hit("Board");
+    s.draw();
+    assert!(s.visible("board test-1.1 · in review"));
+    watch_shot(&mut s, "review-board");
+}
+
+#[test]
 fn go_wording_on_graph_and_reader() {
     if !isolated("go_wording_on_graph_and_reader") {
         return;
@@ -2474,7 +2540,8 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
     reload(&mut s, None);
     s.hit("Undo Go");
     assert_eq!(marked(), Vec::<String>::new());
-    assert_eq!(s.state().go_by_repo[&root], 2);
+    assert_eq!(s.state().go_by_repo[&root], 0);
+    assert_eq!(s.state().backlog_by_repo[&root], 3);
 }
 
 #[test]
@@ -2571,6 +2638,8 @@ fn backlog_history_never_parks_or_brings_back() {
     s.hit("Close");
     assert_eq!(fs::read(&ticket).expect("unchanged"), parked);
     assert_eq!(messages(), sent);
+    approve_epic(&root);
+    refresh(&mut s);
     s.hit("Bring back");
     refresh(&mut s);
     let active = fs::read(&ticket).expect("active");
@@ -2649,7 +2718,15 @@ fn backlog_round_trip() {
         assert!(read().get("test-1.1").unwrap().own_go().is_none());
         s.hit("Bring back");
         refresh(&mut s);
-        assert_eq!(s.state().go_by_repo[&root], 1);
+        assert_eq!(s.state().go_by_repo[&root], 0);
+        assert_eq!(s.state().backlog[&root], ["test-1.1"]);
+        assert!(
+            read()
+                .get("test-1.1")
+                .unwrap()
+                .body
+                .contains("Still in Backlog")
+        );
         s.hit("backlog Undo test-1.1");
         refresh(&mut s);
         s.hit("Close as stale");
@@ -3051,7 +3128,8 @@ fn go_tab_wakes_once() {
         "send --json --if working t99 [docket] ready: test-1.1 This repo has no coordinator.\n"
     );
     s.hit("Undo");
-    assert_eq!(s.state().go_by_repo[&root], 1);
+    assert_eq!(s.state().go_by_repo[&root], 0);
+    assert_eq!(s.state().backlog[&root], ["test-1.1"]);
 }
 
 #[test]
@@ -3062,12 +3140,15 @@ fn stale_claim_go() {
     let mut s = Session::open();
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
-    docket_core::Repository::write(&root, |repo| {
-        let mut ticket = repo.get("test-1.1").expect("ticket").clone();
-        ticket.transition(docket_core::status::Event::Start, "");
-        Ok(ticket)
-    })
-    .expect("claim");
+    // Only pre-migration files can have an unapproved active claim.
+    let path = root.join("tickets/test-1.1.md");
+    let text = fs::read_to_string(&path)
+        .unwrap()
+        .replace("status: open", "status: in_progress");
+    fs::File::create(path)
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
     s.shell.update(&mut s.app, |shell, _| {
         shell.live = Some(docket_core::herdr::live_tickets().expect("listing"));
     });
