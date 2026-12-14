@@ -105,11 +105,8 @@ impl Route {
             }
             Self::Conflict { fix } => return Some(fix.clone()),
             Self::Unreachable { reason } => reason,
-            Self::Parked
-            | Self::NotConfigured
-            | Self::Label { .. }
-            | Self::Repo { .. }
-            | Self::Covered { .. } => {
+            Self::Covered { warning, .. } => return warning.clone(),
+            Self::Parked | Self::NotConfigured | Self::Label { .. } | Self::Repo { .. } => {
                 return None;
             }
         };
@@ -478,6 +475,7 @@ mod tests {
         assert_eq!(route.address(), Some("t1"));
         assert_eq!(route.own_address(), None);
         assert!(route.to_string().contains("t5"));
+        assert_eq!(route.warning("demo", 0, 0).as_deref(), route.label_warning());
         config.parked.insert(root.clone());
         assert_eq!(config.resolve(&root, &live), Route::Parked);
     }
