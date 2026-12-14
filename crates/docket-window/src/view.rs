@@ -411,7 +411,15 @@ impl Shell {
                 let pressing = this.clone();
                 window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, w, cx| {
                     if phase == gpui::DispatchPhase::Capture {
-                        pressing.update(cx, |s, cx| s.text_down(e, w, cx));
+                        pressing.update(cx, |s, cx| {
+                            // The picker and divider can occlude the root hitbox.
+                            if let gpui::MouseButton::Navigate(direction) = e.button {
+                                cx.stop_propagation();
+                                s.travel(direction, cx);
+                            } else {
+                                s.text_down(e, w, cx);
+                            }
+                        });
                     }
                 });
                 let releasing = this.clone();
@@ -453,7 +461,6 @@ impl Shell {
             .capture_key_down(cx.listener(Self::divider_key))
             .capture_key_down(cx.listener(Self::answer_key))
             .on_key_down(cx.listener(Self::history_key))
-            .capture_any_mouse_down(cx.listener(Self::history_button))
             .capture_any_mouse_up(cx.listener(|s, e: &gpui::MouseUpEvent, _, cx| {
                 if matches!(e.button, gpui::MouseButton::Navigate(_)) || s.divider.dragging() {
                     return;

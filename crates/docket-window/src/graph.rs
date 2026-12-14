@@ -2,6 +2,7 @@
 pub(super) mod batch;
 mod diagram;
 mod map;
+pub(super) use map::MapPosition;
 mod motion;
 mod paint;
 #[cfg(test)]

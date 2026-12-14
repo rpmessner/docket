@@ -51,6 +51,9 @@ impl Picker {
         });
         Self { pins, menu: None }
     }
+    pub(crate) fn dismiss(&mut self) {
+        self.menu = None;
+    }
     pub(super) fn open(&self) -> bool {
         self.menu.is_some()
     }
@@ -122,7 +125,8 @@ impl Shell {
         }
         cx.notify();
     }
-    pub(super) fn picker_key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn picker_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        self.history_key(e, w, cx);
         cx.stop_propagation();
 
         let Some(model) = &self.model else { return };
