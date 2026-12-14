@@ -362,6 +362,14 @@ impl Repository {
         tickets
     }
 
+    pub(crate) fn approved_work(&self) -> impl Iterator<Item = &Ticket> {
+        self.tickets.values().filter(|t| {
+            t.ticket_type != TicketType::Epic
+                && t.status() != Status::Closed
+                && matches!(t.decision(), Decision::Go(_))
+        })
+    }
+
     #[must_use]
     pub fn waiting_go(&self, live: Option<&BTreeSet<String>>) -> Vec<&Ticket> {
         let parents: BTreeSet<_> = self

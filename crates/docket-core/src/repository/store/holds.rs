@@ -168,6 +168,23 @@ impl Repository {
         }
     }
 
+    /// Observe current holds without retiring expired records in the store.
+    #[must_use]
+    pub fn observed_holds(&self, roots: &[PathBuf]) -> BTreeMap<String, Hold> {
+        self.holds
+            .records
+            .iter()
+            .filter(|(id, hold)| {
+                let target = valid_id(&hold.waits_on)
+                    .then(|| self.target(&hold.waits_on, roots))
+                    .flatten();
+                self.go_source(id).is_some()
+                    && self.evidence(id, hold, target.map(|(_, status)| status)) == Event::Keep
+            })
+            .map(|(id, hold)| (id.clone(), hold.clone()))
+            .collect()
+    }
+
     /// Both reads scan and validate the entire checkout and join its store.
     /// Missing participants are inconclusive even if the scan succeeded.
     /// # Errors

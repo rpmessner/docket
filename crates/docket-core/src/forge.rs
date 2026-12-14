@@ -1,6 +1,84 @@
-//! Pure checkout identity and links shared by questions and the desktop reader.
+//! Pure checkout identity, links and request descriptions. Callers run the commands.
+use std::{
+    io,
+    process::{Command, Output},
+};
+
+pub const MAX_ROWS: usize = 1000;
+pub const LIST_LIMIT: u64 = 16 * 1024 * 1024;
+
+#[must_use]
+pub fn command(args: &[&str]) -> Command {
+    let mut cmd = Command::new("gh");
+    cmd.env_remove("GH_REPO")
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .args(args);
+    cmd
+}
+
+#[must_use]
+pub fn open_pulls(repo: &Repo) -> Command {
+    command(&[
+        "pr",
+        "list",
+        "--repo",
+        &format!("github.com/{}", repo.slug()),
+        "--state",
+        "open",
+        "--limit",
+        &MAX_ROWS.to_string(),
+        "--json",
+        "number,title,url,headRefName,headRefOid,baseRefName,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
+    ])
+}
+
+/// # Errors
+/// Return only sanitized messages, never host stderr.
+pub fn response(result: io::Result<Output>) -> Result<Vec<u8>, &'static str> {
+    const FAILED: &str = "GitHub unavailable or offline";
+    let output = result.map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            "gh not installed"
+        } else if e.kind() == io::ErrorKind::TimedOut {
+            "GitHub timed out"
+        } else if e.kind() == io::ErrorKind::FileTooLarge {
+            "gh response too large"
+        } else {
+            "Could not start gh"
+        }
+    })?;
+    let reason = std::str::from_utf8(&output.stderr).map_err(|_error| FAILED)?;
+    match output.status.code() {
+        Some(0) => Ok(output.stdout),
+        Some(4) => Err("Sign in with gh auth login"),
+        _ if reason.contains("no git remotes")
+            || reason.contains("none of the git remotes")
+            || reason.contains("not a git repository") =>
+        {
+            Err("No GitHub remote")
+        }
+        _ if reason.contains("401") || reason.contains("gh auth login") => {
+            Err("Sign in with gh auth login")
+        }
+        _ => Err(FAILED),
+    }
+}
 const WEB: &str = "https://github.com/";
 const PULL: &str = "/pull/";
+
+/// Extract ticket mentions independently of displayed Markdown.
+#[must_use]
+pub fn mentions(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
+        .filter_map(|word| {
+            let (prefix, tail) = word.split_once('-')?;
+            let code = tail.split('-').next()?.trim_end_matches('.');
+            let id = format!("{prefix}-{}", code.strip_suffix(".md").unwrap_or(code));
+            crate::valid_id(&id).then_some(id)
+        })
+        .collect()
+}
 
 /// Legacy confirmations must also flag noncanonical pull references.
 pub(crate) fn mentions_pull(text: &str) -> bool {
