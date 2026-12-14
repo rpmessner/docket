@@ -1,7 +1,7 @@
 //! Check tickets and either staged document additions or the working tree.
 use crate::{Repository, RepositoryError, config::Config, layout};
 use serde::Serialize;
-use std::{fs, path::Path, process::Command};
+use std::{fs, num::NonZeroUsize, path::Path, process::Command};
 
 #[derive(Debug, Serialize)]
 pub struct Finding {
@@ -16,6 +16,8 @@ pub struct Report {
     pub foreign_blockers: std::collections::BTreeMap<String, crate::ForeignBlocker>,
     pub valid: bool,
     pub errors: Vec<Finding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legacy_skipped: Option<NonZeroUsize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }
@@ -94,7 +96,12 @@ fn document_paths(root: &Path, all: bool) -> Result<Vec<String>, String> {
         })
         .collect())
 }
-fn documents(paths: Vec<String>, config: &Config, prefix: Option<&str>, errors: &mut Vec<Finding>) {
+fn documents(
+    paths: Vec<String>,
+    config: &Config,
+    prefix: Option<&str>,
+    errors: &mut Vec<Finding>,
+) -> Option<NonZeroUsize> {
     let allow = match layout::allowances(&config.docs.allow) {
         Ok(set) => set,
         Err(e) => {
@@ -103,30 +110,31 @@ fn documents(paths: Vec<String>, config: &Config, prefix: Option<&str>, errors: 
                 reason: e.to_string(),
                 command: None,
             });
-            return;
+            return None;
         }
     };
+    let mut skipped = 0_usize;
     for file in paths {
         let parts = file.split('/').collect::<Vec<_>>();
         if layout::allowed(&parts) || allow.is_match(&file) {
             continue;
         }
-        let reason = if let Some(dir) = config
+        if config
             .docs
             .legacy
             .iter()
-            .find(|dir| Path::new(&file).starts_with(dir))
+            .any(|dir| Path::new(&file).starts_with(dir))
         {
-            format!("{dir} is a legacy folder: existing files can be edited, new files are refused")
-        } else {
-            "not a document layout path".into()
-        };
+            skipped = skipped.saturating_add(1);
+            continue;
+        }
         errors.push(Finding {
             command: Some(layout::suggest(&parts, prefix)),
             file,
-            reason,
+            reason: "not a document layout path".into(),
         });
     }
+    NonZeroUsize::new(skipped)
 }
 fn calls_foreman(path: &Path) -> bool {
     fs::read_to_string(path).is_ok_and(|text| {
@@ -277,12 +285,30 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
             warnings.push("foreman check rejects questions/; switch hooks to docket check".into());
         }
     }
+    let legacy_skipped = check_documents(root, all, repo.as_ref(), &mut errors, &mut warnings);
+    Report {
+        legacy_skipped,
+        foreign_blockers,
+        valid: errors.is_empty(),
+        errors,
+        warnings,
+    }
+}
+
+fn check_documents(
+    root: &Path,
+    all: bool,
+    repo: Option<&Repository>,
+    errors: &mut Vec<Finding>,
+    warnings: &mut Vec<String>,
+) -> Option<NonZeroUsize> {
+    let mut legacy_skipped = None;
     match document_paths(root, all) {
         Ok(paths) => {
             if let Some(repo) = repo {
-                documents(paths, &repo.config, repo.prefix(), &mut errors);
+                legacy_skipped = documents(paths, &repo.config, repo.prefix(), errors);
             } else if let Ok(config) = Config::load(root) {
-                documents(paths, &config, config.prefix.as_deref(), &mut errors);
+                legacy_skipped = documents(paths, &config, config.prefix.as_deref(), errors);
             }
         }
         Err(reason) if all => errors.push(Finding {
@@ -292,10 +318,8 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
         }),
         Err(reason) => warnings.push(format!("document layout check skipped: {reason}")),
     }
-    Report {
-        foreign_blockers,
-        valid: errors.is_empty(),
-        errors,
-        warnings,
+    if !all && legacy_skipped.is_some() {
+        warnings.push("New documents staged in legacy folders. Use `docket doc path` to choose their location.".into());
     }
+    legacy_skipped
 }

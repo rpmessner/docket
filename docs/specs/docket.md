@@ -114,6 +114,10 @@ read, or whose view disagrees with its command line.
     report, review, loop, plan, pr, evidence), `notes/<date>-<kind>-<slug>.md`, `docs/specs/`, `docs/adr/`,
     plus the new `questions/`. `docket doc path` hands out paths; `docket check` refuses a newly added
     Markdown or HTML document anywhere else, with the same exemptions foreman has.
+    Plain `check` checks staged additions; `check --all` scans tracked and non-ignored untracked files on disk.
+    Both accept `[docs] allow` patterns and count otherwise misplaced files under `[docs] legacy` folders
+    as skipped, not errors. Existing files may stay and be edited. Use `docket doc path` for new files;
+    plain `check` warns about staged legacy additions.
 15. (user) A ticket's documents are whatever sits in its build folder; the window lists them on the ticket.
 
 ### Questions
