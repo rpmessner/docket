@@ -28,8 +28,9 @@ You can also choose **Your steps**, **Pull requests**, **Go** or **Answered**. T
 independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
 to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
 **Decisions**. Questions, Pull requests and Answered keep their scroll positions when you switch tabs.
-Returning to Graph restores the epic, zoom and pan. Timeline keeps its scroll position and date range.
-Click the active Graph or Timeline tab again to reset its view.
+Returning to Graph restores the map's filter and scroll position or the focused epic's zoom and pan.
+Click the active Graph tab again to see **All** at the top of the map, even with one or two epics.
+Timeline keeps its scroll position and date range. Click the active Timeline tab again to reset them.
 
 Click a ticket to read it on the right without losing your place in the ticket tab.
 Click another to replace it. **Close** or Escape returns from a document to its ticket,
@@ -46,9 +47,13 @@ Drag the divider, or press **F6** and use **Left** and **Right** to move it 10 p
 The window remembers the share across repos and restarts. It keeps at least 548 pixels
 for Tickets and 300 for Decisions without changing the saved share when the window shrinks.
 
-- **Board** and **Graph**: tickets by status and by dependency. On the Graph a ticket being worked
-  has a slow ring, with a dot travelling along each edge to what it unblocks. Nothing moves when
-  nothing is in progress.
+- **Board** and **Graph**: tickets by status and by dependency. With three or more epics,
+  Graph opens an **Epic map**. Filter by state, then click a tile or use Tab and Enter to
+  see its graph. **Epic map** or Escape returns to the same place. With one or two epics,
+  Graph opens the first graph directly. **Mark N go** on the map covers ready, undecided
+  tickets across all epics, even those hidden by a filter. Hover or Tab to preview the IDs.
+  Only active tiles pulse. In a graph, a running ticket has a slow ring and a dot travels
+  along each edge to what it unblocks.
 - **List**: search and filter tickets, including closed work.
 - **Timeline**: click a row to read a ticket, or hover over it to choose **Still wanted**,
   **Backlog** or **Close as stale** without opening it. Confirm a close in the row. Use **Undo**
@@ -471,6 +476,10 @@ Run `docket ui`, then in another shell:
 docket ui state
 docket ui send graph
 docket ui shot graph.png
+# With Graph open:
+docket ui send graph map active
+docket ui send graph focus app-1
+docket ui send graph map  # return without changing the filter
 docket ui events --summary --follow
 ```
 

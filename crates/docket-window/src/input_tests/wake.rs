@@ -851,6 +851,181 @@ fn preview_all(s: &mut Session) {
 }
 
 #[test]
+fn epic_map() {
+    if !isolated("epic_map") {
+        return;
+    }
+    for width in [1198., 658., 480.] {
+        for count in [1, 2] {
+            let mut small = map_fixture(width, count);
+            assert_eq!(small.state().graph_mode.as_deref(), Some("focus"));
+            assert_eq!(small.state().epic.as_deref(), Some("test-1"));
+            small.hit("Epic map");
+            small.hit(&format!("tile-test-{count}"));
+            assert_eq!(small.state().epic, Some(format!("test-{count}")));
+            small.list_key("escape");
+            assert_eq!(small.state().graph_mode.as_deref(), Some("map"));
+            small.hit("Active");
+            resume_graph(&mut small);
+            small.graph();
+            assert_reset(&mut small);
+        }
+        let mut s = map_fixture(width, 20);
+        let root = s.dir.path().join("alpha");
+        check_map(&mut s);
+        s.click_graph("Mark 17 go");
+        verify_map_batch(&root, &mut s);
+        scroll_map(&mut s);
+    }
+}
+
+fn map_fixture(width: f32, count: usize) -> Session {
+    let mut s = Session::sized(width, 600.);
+    stub(s.dir.path(), "echo '[]'");
+    let tickets = s.dir.path().join("alpha/tickets");
+    let template = fs::read_to_string(tickets.join("test-1.md")).expect("epic");
+    for i in 2..=count {
+        let id = format!("test-{i}");
+        let epic = template.replace("test-1", &id);
+        fs::File::create_new(tickets.join(format!("{id}.md")))
+            .expect("new epic")
+            .write_all(epic.as_bytes())
+            .expect("epic");
+        let task = epic
+            .replace("type: epic", "type: task")
+            .replace(&id, &format!("{id}.1"))
+            .replace("parent: null", &format!("parent: {id}"));
+        let task = match i {
+            2 => task.replace("blocked_by: []", "blocked_by: [\"test-1.1\"]"),
+            3 => task.replace("status: open", "status: deferred"),
+            4 => task
+                .replace("status: open", "status: closed")
+                .replace("closed: null", "closed: 2026-12-13")
+                .replace("close_reason: null", "close_reason: Done"),
+            _ => task,
+        };
+        fs::File::create_new(tickets.join(format!("{id}.1.md")))
+            .expect("new task")
+            .write_all(task.as_bytes())
+            .expect("task");
+    }
+    reload_override(&mut s);
+    s.graph();
+    s
+}
+
+fn resume_graph(s: &mut Session) {
+    let before = s.state();
+    s.hit("Board");
+    reload_override(s);
+    s.graph();
+    let after = s.state();
+    assert_eq!(after.graph_mode, before.graph_mode);
+    assert_eq!(after.graph_filter, before.graph_filter);
+    assert_eq!(after.map_scroll, before.map_scroll);
+    assert_eq!(
+        (after.epic, after.zoom, after.pan),
+        (before.epic, before.zoom, before.pan)
+    );
+}
+
+fn assert_reset(s: &mut Session) {
+    let state = s.state();
+    assert_eq!(state.graph_mode.as_deref(), Some("map"));
+    assert_eq!(state.graph_filter.as_deref(), Some("all"));
+    assert_eq!(state.map_scroll, Some(0.));
+    assert_eq!(state.epic, None);
+}
+
+fn check_map(s: &mut Session) {
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    for i in 1..=20 {
+        assert!(s.visible(&format!("tile-test-{i}")), "{i}");
+    }
+    for (label, id) in [
+        ("Cross-blocked", 2),
+        ("Idle", 3),
+        ("Finished", 4),
+        ("All", 1),
+        ("Active", 1),
+    ] {
+        s.hit(label);
+        assert_eq!(s.state().graph_filter, Some(label.to_ascii_lowercase()));
+        assert!(s.visible(&format!("tile-test-{id}")));
+        assert_eq!(
+            s.shell
+                .update(&mut s.app, |shell, _| shell.graph.frame_pending()),
+            matches!(label, "All" | "Active")
+        );
+        assert_eq!(
+            s.visible("tile-test-2"),
+            matches!(label, "All" | "Cross-blocked")
+        );
+    }
+}
+fn verify_map_batch(root: &Path, s: &mut Session) {
+    assert_eq!(
+        docket_core::Repository::load(root)
+            .expect("marked")
+            .ready_go(None, None)
+            .len(),
+        17
+    );
+    s.click_graph("Undo");
+    assert_eq!(
+        docket_core::Repository::load(root)
+            .expect("undone")
+            .ready_go(None, None)
+            .len(),
+        0
+    );
+}
+fn scroll_map(s: &mut Session) {
+    use gpui::{MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px};
+    let position = point(px(150.), px(400.));
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.dispatch(PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-160.))),
+        ..Default::default()
+    }));
+    s.draw();
+    let offset = s.state().map_scroll.expect("offset");
+    assert!(offset < 0.);
+    resume_graph(s);
+    let tile = (5..=20)
+        .find(|i| {
+            let y = s.bounds(&format!("tile-test-{i}")).center().y;
+            y > px(310.) && y < px(500.)
+        })
+        .expect("visible");
+    s.hit(&format!("tile-test-{tile}"));
+    assert_eq!(s.state().epic, Some(format!("test-{tile}")));
+    let fit = s.state().zoom;
+    s.wheel(210.);
+    s.draw();
+    assert_ne!(fit, s.state().zoom);
+    resume_graph(s);
+    reload_override(s);
+    s.hit("Epic map");
+    assert_eq!(s.state().graph_filter.as_deref(), Some("active"));
+    assert_eq!(s.state().map_scroll, Some(offset));
+    resume_graph(s);
+    s.list_key("tab");
+    s.list_key("tab");
+    s.list_key("enter");
+    assert_eq!(s.state().graph_mode.as_deref(), Some("focus"));
+    s.graph();
+    assert_reset(s);
+    s.hit("Idle");
+    s.graph();
+    assert_reset(s);
+}
+
+#[test]
 fn graph_batch() {
     if !isolated("graph_batch") {
         return;

@@ -18,6 +18,8 @@ pub enum Action {
     Tickets,
     Decisions,
     Graph(Option<String>),
+    EpicMap(Option<String>),
+    FocusEpic(String),
     Questions,
     Timeline,
     Backlog,
@@ -155,6 +157,9 @@ pub struct WindowState {
     #[serde(default)]
     pub pulls: std::collections::BTreeMap<PathBuf, Vec<u64>>,
     pub epic: Option<String>,
+    pub graph_mode: Option<String>,
+    pub graph_filter: Option<String>,
+    pub map_scroll: Option<f32>,
     pub zoom: Option<i64>,
     pub pan: Option<[i64; 2]>,
     pub scroll: Scroll,

@@ -615,6 +615,24 @@ Screen states and their words:
     an explicit epic still takes precedence. Reselecting the active Graph or Timeline
     tab still resets that view. Ticket readers still close on a tab change.
 
+41. (owner, docket-dnc.37.8) Graph opens on the epic map for three or more Graph pages.
+    One or two pages open on the first page (unfinished first), with arrows for two.
+    An explicit epic opens directly. Click a tile or press Enter or Space to focus its
+    graph across the ticket pane. Escape or **Epic map** returns to the saved filter
+    and scroll position. Changing filters starts at the top. Switching tabs and returning
+    restores Map with its filter and scroll or Focus with its epic and camera, even after
+    a reload while hidden. Reselecting the active Graph tab (decision 40) resets either
+    mode to the top of the map with All selected, even with one or two pages.
+
+    Count direct children, as in Graph. All closed means **Finished** (name and total only).
+    Otherwise any building, ready or Go child means **Active**, even with an outside blocker.
+    Count Go once per open child, direct or inherited (decision 36). Of the rest, an open
+    child waiting on an unresolved ticket in another epic means **Cross-blocked**;
+    otherwise **Idle**. Only Active dots pulse, respecting reduced motion. The map's
+    preview, Mark go and Undo cover all Graph pages regardless of the filter.
+    `ui state` reports `graph_mode`, `graph_filter`, `map_scroll` and the focused `epic`
+    (null on the map). `ui send graph map [FILTER]` and `ui send graph focus ID` change them.
+
 42. (owner, 2026-12-14, docket-q-8180f93acef67b81) Keep decisions outside the tracked tree.
     Use `<git common dir>/docket/` alongside Go and holds rather than the user data folder:
     Git already identifies the clone across worktrees, without a checkout path mapping.
