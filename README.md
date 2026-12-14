@@ -278,7 +278,12 @@ assertion, not authentication: agents are told never to pass it.
 
 ### Find stalled work
 
-Run `docket stalled` in the checkout. It lists approved tickets with no live labelled build,
+A build can finish its turn without closing its terminal. Go and Board show **turn ended**,
+**build blocked** or **build error** instead of Building. Check the terminal before dispatching
+again. These builds need attention but don't consume slots. Scratch terminals (`scratch=1`)
+never count as builds.
+
+Run `docket stalled` in the checkout. It lists those builds and approved tickets with no running build,
 open question or owner step, active hold, or open pull request naming the ticket in its
 branch, title or body. A stalled blocker stalls the whole chain. The report groups those
 tickets under the cause. Waiting for a Backlog ticket counts as accounted for; waiting for
@@ -290,7 +295,7 @@ can make work look stalled. Exit 0 means the read succeeded, even if tickets sta
 arguments and failed reads exit 2.
 
 ```sh
-docket stalled --json | jq '.tickets[] | select(.accounted.kind == "stalled")'
+docket stalled --json | jq '.tickets[] | select(.accounted.kind | IN("stalled", "turn_ended", "build_blocked", "build_error"))'
 ```
 
 `docket ui state` reports `stalled` (rows with `id`, `title`, `why`, `root`) and

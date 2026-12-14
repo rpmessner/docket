@@ -100,10 +100,12 @@ read, or whose view disagrees with its command line.
     when setup is missing say `run docket init --adopt`.
 11. (user) `docket graph --json [<epic>]` gives, per epic: nodes with state, layer, row, unlock count and
     documents; edges with their waypoints. Node states are `closed`, `building`, `ready`, `blocked`.
-12. (agent call) `building` means a live Herdr terminal carries the label `ticket=<id>`, which the
-    rewritten `dispatch` skill sets on every build (`hc ls` reports labels); if `hc` is not
-    installed or not running, it falls back to ticket status `in_progress`. docket never fails because
-    Herdr is absent.
+12. (docket-cl2) Read `ticket=<id>` and native status from `hc get` for live terminals.
+    Ignore finished terminals and `scratch=1`, even with a ticket label. Only `working` or
+    a terminal without a recognised status counts as building. Count each running terminal
+    once for capacity. For each ticket prefer building, then error, blocked, then done/idle;
+    break ties by terminal address. If Herdr is unavailable, liveness and capacity are unknown;
+    graph views fall back to `in_progress`.
 13. (agent call) Repos are found in two ways: the current directory's repo for every command, and a
     user config file listing repo paths for the window and for `--all`. No registry service. Each
     cut-over repo carries a small tracked `docket.toml` with its id prefix and its document allowances
@@ -437,7 +439,11 @@ Screen states and their words:
 
     | Evidence | Pickup |
     | --- | --- |
-    | Live ticket label, or `in_progress` with a hold or without Herdr | building |
+    | Running build (12) | building |
+    | Live build reporting `done` or `idle` | `turn_ended` |
+    | Live build reporting `blocked` | `build_blocked` |
+    | Live build reporting `error` | `build_error` |
+    | `in_progress` with a hold or without Herdr | building |
     | Re-scope or ticket hold | held |
     | Owner hold, linked open owner step or question, or open pull request naming the ticket in its branch | waiting on you |
     | None of these | unclaimed |
@@ -484,7 +490,9 @@ Screen states and their words:
     `ready --go --json` keeps ready semantics (no running builds), adds `pickup` and any
     active `hold`, and reports `pulls_checked: false`. `capacity.next` takes only unclaimed
     `ready --go` IDs, in order, up to the free slots. `excluded` counts otherwise ready
-    approvals by pickup (`held`, `waiting_on_you`, `building`), independent of slot limits.
+    approvals by pickup (`held`, `waiting_on_you`, `building`, plus `turn_ended`,
+    `build_blocked`, `build_error` when nonzero), independent of slot limits. The latter
+    three need coordinator attention, not a second dispatch. Show their labels on Board cards.
     Without Herdr, `next` is empty and `excluded` is null. The CLI never calls GitHub. Its
     `--unclaimed` filter therefore cannot rule out a pull request. Only the window uses
     the existing pull listing, including already-approved pulls still open on GitHub.
@@ -617,13 +625,15 @@ Screen states and their words:
 
     | Evidence | `accounted.kind` and fields |
     | --- | --- |
-    | Live Herdr ticket label | `building`: terminal |
+    | Running build (12) | `building`: terminal |
+    | Live build with ended turn, block or error | `turn_ended`, `build_blocked` or `build_error`: terminal |
     | Open question or owner step | `asked`: id |
     | Active hold | `held`: reason |
     | Open pull naming the ID in head branch, title or body | `in_review`: pull number |
     | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason |
     | Otherwise | `stalled`: root cause ID and why |
 
+    `turn_ended`, `build_blocked` and `build_error` count as stalled, not accounted for.
     Ignore closed blockers. A stalled or legacy unmarked blocker stalls its dependants. Name the
     immediate blocker and group by root. Never infer progress from a cycle or unknown edge.
     Report unavailable terminal and pull reads in `skipped`; omit their evidence. JSON lists
