@@ -193,6 +193,7 @@ mod tests {
             assert!(!mark.exists());
             assert_eq!(repo.file("test-1"), linked.file("test-1"));
         }
+        repo.ok(&["build-limit", "1", "--owner"]);
         assert!(!repo.ok(&["check"]).contains("warnings"));
     }
 
