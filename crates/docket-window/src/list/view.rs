@@ -297,7 +297,8 @@ impl Shell {
                             .text_xs()
                             .text_color(rgb(t.muted))
                             .child(cell(1, format!("{id}  ·  {epic}"))),
-                    ),
+                    )
+                    .children(self.go_marker(&id, t)),
             )
             .child(
                 div()
