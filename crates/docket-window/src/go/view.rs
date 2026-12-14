@@ -98,6 +98,14 @@ fn column() -> Div {
 }
 
 impl Shell {
+    pub(crate) fn go_heading(name: &'static str) -> Div {
+        div()
+            .px_3()
+            .pt_3()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .map(crate::hit!(name))
+            .child(name)
+    }
     pub(crate) fn go_panel(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
         let mut rows = repo.waiting_go(self.live.as_ref());
         let ready =
@@ -148,13 +156,7 @@ impl Shell {
         let date = today();
         let mut sections = Vec::new();
         let split = rows.partition_point(|r| ready(r));
-        let heading = |name: &'static str| {
-            div()
-                .px_3()
-                .pt_3()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(name)
-        };
+        let heading = Self::go_heading;
         let mut decisions = rows.iter().enumerate().map(|(index, ticket)| {
             let age = match days_ago(&date, &ticket.created) {
                 Some(0) => "today".into(),
@@ -168,7 +170,7 @@ impl Shell {
         }
         sections.extend(decisions.by_ref().take(split));
         if !stalled.is_empty() {
-            sections.push(heading("Stalled").map(crate::hit!("Stalled")));
+            sections.push(heading("Stalled"));
             sections.extend(
                 stalled
                     .into_iter()
@@ -176,7 +178,7 @@ impl Shell {
             );
         }
         if split < rows.len() {
-            sections.push(heading("Not ready yet").map(crate::hit!("Not ready yet")));
+            sections.push(heading("Not ready yet"));
             sections.extend(decisions);
         }
         if !approved.is_empty() {

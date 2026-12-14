@@ -20,7 +20,7 @@ fn age(time: Option<SystemTime>) -> String {
     time.map(|t| t.elapsed().unwrap_or(std::time::Duration::ZERO))
         .map_or_else(
             || "No snapshot yet".into(),
-            |d| format!("{} s old", d.as_secs()),
+            |d| format!("read {} ago", crate::view::elapsed_label(d.as_secs())),
         )
 }
 fn counts(p: &Project) -> [Option<usize>; 4] {
@@ -44,17 +44,46 @@ fn counts(p: &Project) -> [Option<usize>; 4] {
             .map(|v| v.iter().filter(|r| r.approved_by.is_none()).count()),
     ]
 }
-fn badge(p: &Project) -> String {
-    let mut text = p.name.clone();
-    for (label, count) in ["Q", "Steps", "PR", "Go"].into_iter().zip(counts(p)) {
-        if let Some(n) = count.filter(|v| *v > 0) {
-            use std::fmt::Write;
-            if write!(text, "  {label} {n}").is_err() {
-                break;
-            }
+fn project_counts(s: &Session, key: Option<&str>) -> [usize; 4] {
+    let mut totals = [0_usize; 4];
+    for p in s
+        .data
+        .iter()
+        .flat_map(|data| &data.projects)
+        .filter(|p| key.is_none_or(|key| p.key == key))
+    {
+        for (sum, count) in totals.iter_mut().zip(counts(p)) {
+            *sum = sum.saturating_add(count.unwrap_or_default());
         }
     }
-    text
+    if key.is_none() {
+        totals[1] = 0;
+        totals[3] = 0;
+    }
+    totals
+}
+fn picker_button(s: &Session, t: Theme) -> gpui::Stateful<Div> {
+    let key = s.prefs.page.project.as_deref();
+    let label = s
+        .data
+        .iter()
+        .flat_map(|d| &d.projects)
+        .find(|p| Some(p.key.as_str()) == key)
+        .map_or("All projects", |p| p.name.as_str());
+    t.button_frame("far-project", false)
+        .map(crate::hit!("Project picker"))
+        .flex()
+        .items_center()
+        .min_w_0()
+        .gap_2()
+        .max_w(px(300.))
+        .child(Shell::project_badges(
+            label,
+            project_counts(s, key),
+            false,
+            t,
+        ))
+        .child("▾")
 }
 fn tally(counts: impl Iterator<Item = Option<usize>>) -> String {
     let mut partial = false;
@@ -190,7 +219,7 @@ impl Shell {
             .chain(
                 s.projects()
                     .into_iter()
-                    .map(|p| (badge(p), Some(p.key.clone()))),
+                    .map(|p| (p.name.clone(), Some(p.key.clone()))),
             )
             .filter(|(name, _)| name.to_lowercase().contains(&query))
             .collect();
@@ -267,7 +296,14 @@ impl Shell {
                 tab: s.prefs.page.tab.clone(),
             };
             let mut choice = row().child(
-                t.button(("project", i), label, i == self.machines.cursor)
+                t.button_frame(("project", i), i == self.machines.cursor)
+                    .map(crate::hit!(format!("Choose {label}")))
+                    .child(Shell::project_badges(
+                        &label,
+                        project_counts(s, key.as_deref()),
+                        false,
+                        t,
+                    ))
                     .on_click(
                         cx.listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
                     ),
@@ -297,15 +333,12 @@ impl Shell {
     fn machine_shortcuts(
         &self,
         mut header: Div,
-        label: &str,
+        s: &Session,
         t: Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         use crate::view::header_width;
-        let Some(s) = self.machines.session() else {
-            return header;
-        };
         let mut projects = s.projects();
         let direct = projects.len() <= 5;
         let limit = if self.size.width < px(860.) { 2 } else { 4 };
@@ -322,8 +355,9 @@ impl Shell {
             .map(|p| &p.key)
             .collect();
         projects.retain(|p| {
-            Some(&p.key) != s.prefs.page.project.as_ref()
-                && (direct || pins.contains(&&p.key) || waiting(p) > 0)
+            direct
+                || (Some(&p.key) != s.prefs.page.project.as_ref()
+                    && (pins.contains(&&p.key) || waiting(p) > 0))
         });
         if !direct {
             projects.sort_by_key(|p| {
@@ -334,11 +368,9 @@ impl Shell {
                 }
             });
         }
-        let fixed = row().child(self.machine_bar(t, cx)).child(t.button(
-            "measure-project",
-            format!("{label}  ▾"),
-            false,
-        ));
+        let fixed = row()
+            .child(self.machine_bar(t, cx))
+            .child(picker_button(s, t));
         let mut remaining = u32::from(self.size.width)
             .saturating_sub(header_width(fixed, window, cx))
             .saturating_sub(32);
@@ -349,7 +381,24 @@ impl Shell {
             .collect();
         let more = |n| t.button("far-more", format!("+{n} more need you"), false);
         for (i, p) in projects.iter().enumerate() {
-            let button = || t.button(("quick-project", i), badge(p), false).flex_none();
+            let button = || {
+                t.button_frame(
+                    ("quick-project", i),
+                    Some(&p.key) == s.prefs.page.project.as_ref(),
+                )
+                .map(crate::hit!(p.name.clone()))
+                .flex()
+                .items_center()
+                .flex_none()
+                .px_2()
+                .max_w(px(180.))
+                .child(Shell::project_badges(
+                    &p.name,
+                    counts(p).map(Option::unwrap_or_default),
+                    false,
+                    t,
+                ))
+            };
             let width = header_width(row().child(button()), window, cx).saturating_add(8);
             let after = hidden.len().saturating_sub(usize::from(waiting(p) > 0));
             let reserve = if after == 0 {
@@ -407,25 +456,19 @@ impl Shell {
             .border_color(rgb(t.border))
             .child(self.machine_bar(t, cx));
         let session = self.machines.session();
-        let selected = session.and_then(|s| s.prefs.page.project.as_ref());
-        let projects = session.map_or_else(Vec::new, Session::projects);
-        let project = projects.iter().find(|p| Some(&p.key) == selected);
-        if !projects.is_empty() {
-            let label = project.map_or_else(|| "All projects".into(), |p| badge(p));
-            header = self.machine_shortcuts(header, &label, t, window, cx);
-            header = header.child(
-                t.button("far-project", format!("{label}  ▾"), false)
-                    .map(crate::hit!("Project picker"))
-                    .min_w_0()
-                    .truncate()
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.machines.menu = !shell.machines.menu;
-                        shell.machines.first.clear();
-                        shell.machines.filter.clear();
-                        shell.machines.cursor = 0;
-                        cx.notify();
-                    })),
-            );
+        if let Some(s) = session
+            && s.data
+                .as_ref()
+                .is_some_and(|data| !data.projects.is_empty())
+        {
+            header = self.machine_shortcuts(header.child(div().flex_1()), s, t, window, cx);
+            header = header.child(picker_button(s, t).on_click(cx.listener(|shell, _, _, cx| {
+                shell.machines.menu = !shell.machines.menu;
+                shell.machines.first.clear();
+                shell.machines.filter.clear();
+                shell.machines.cursor = 0;
+                cx.notify();
+            })));
         }
         let state = session.map_or(State::Offline, |s| s.state);
         let retry = if state == State::Connected {
@@ -437,7 +480,7 @@ impl Shell {
         root = root.child(header).child(
             row()
                 .px_3()
-                .child(line(format!("Read only · {status}")).flex_1())
+                .child(line(status).flex_1().text_color(rgb(t.muted)))
                 .when(state != State::Refreshing, |d| {
                     d.child(t.button("retry", retry.into(), false).on_click(cx.listener(
                         |shell, _, _, cx| {
@@ -457,7 +500,7 @@ impl Shell {
         let Some(data) = &s.data else {
             return root;
         };
-        if projects.is_empty() {
+        if data.projects.is_empty() {
             let text = match data.config {
                 Config::Missing => format!("Set up docket on {name} in the checkout."),
                 Config::Error => format!(
@@ -474,20 +517,23 @@ impl Shell {
         let selected = s.prefs.page.project.as_ref();
         let projects = s.projects();
         let project = projects.iter().find(|p| Some(&p.key) == selected);
-        let mut tabs = row().px_3();
-        for (id, tab, title) in [
-            ("questions", Tab::Questions, "Questions"),
-            ("go", Tab::Go, "Go"),
-            ("pulls", Tab::Pulls, "Pull requests"),
+        let [questions, _, pulls, go] = project_counts(s, selected.map(String::as_str));
+        let mut tabs = crate::view::panes::group(t);
+        for (tab, title, count, color) in [
+            (Tab::Questions, "Questions", questions, t.accent),
+            (Tab::Pulls, "Pull requests", pulls, t.colors[0]),
+            (Tab::Go, "Go", go, t.colors[1]),
         ] {
             let active = s.prefs.page.tab == tab;
             let page = Page {
                 project: selected.cloned(),
                 tab,
             };
-            tabs = tabs.child(t.button(id, title.into(), active).on_click(
-                cx.listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
-            ));
+            tabs = tabs.child(
+                crate::view::panes::decision_tab(t, title, active, count, color).on_click(
+                    cx.listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
+                ),
+            );
         }
         root = root.child(tabs);
         let mut list = stack()
@@ -515,35 +561,49 @@ impl Shell {
         let session = self.machines.session();
         let received = session.and_then(|s| s.received);
         let age = age(received);
+        let last = if received.is_some() {
+            format!("Showing what was {age}.")
+        } else {
+            "No snapshot yet.".into()
+        };
         match session.map_or(State::Offline, |s| s.state) {
             State::Offline => {
                 let since = session.and_then(|s| s.lost).or(self.machines.unknown_since);
-                let reason = self.machines.routes.iter().find(|m| m.name == name).map_or(
-                    "Unavailable",
-                    |m| match m.state.as_str() {
-                        "needs_login" => "Sign in with Herdr",
-                        "connected" => "Checking Herdr",
-                        other => other,
-                    },
-                );
+                let reason = match self
+                    .machines
+                    .routes
+                    .iter()
+                    .find(|m| m.name == name)
+                    .map(|m| m.state.as_str())
+                {
+                    Some("needs_login") => " Sign in with Herdr.",
+                    Some("Herdr unavailable") => " Check Herdr.",
+                    None => " Check the machine name in Herdr.",
+                    _ => "",
+                };
                 let loss = since.map_or(0, |t| t.elapsed().map_or(0, |d| d.as_secs()));
-                format!("Not connected to {name} since {loss} s ago · {reason} · {age}")
+                let duration = if loss == 0 {
+                    String::new()
+                } else {
+                    format!(" for {}", crate::view::elapsed_label(loss))
+                };
+                format!("Not connected to {name}{duration}.{reason} {last}")
             }
             State::Refreshing if received.is_none() => format!("Reading {name}…"),
             State::Refreshing => format!("Refreshing {name} · {age}"),
-            State::Connected => format!("Connected to {name} · {age}"),
+            State::Connected => format!("{name} · {age}"),
             State::Stale => {
                 let reason = match session.and_then(|s| s.problem) {
                     Some(Problem::Failed(reason)) => reason,
                     _ => "Refresh overdue",
                 };
-                format!("Stale · {age} · {reason}")
+                format!("{reason}. {last}")
             }
             State::Missing => {
                 if session.is_some_and(|s| s.problem == Some(Problem::Missing)) {
-                    format!("Install docket on {name} · {age}")
+                    format!("Install docket on {name}. {last}")
                 } else {
-                    format!("Update docket on {name} · {age}")
+                    format!("Update docket on {name}. {last}")
                 }
             }
         }
@@ -572,29 +632,13 @@ fn failure<T>(
         "Couldn't read {label} on {name}: {error}. {age}. Retry."
     )))
 }
-fn pull_card(t: Theme, source: &str, name: &str, pull: &docket_core::remote::Pull) -> Div {
-    let status = match pull.approved {
-        Some(true) => "Approved",
-        Some(false) => "Not approved",
-        None => "Approval unknown",
-    };
-    let draft = if pull.draft { "Draft · " } else { "" };
-    card(
-        t,
-        source,
-        format!("GitHub · #{} · {}", pull.number, pull.title),
-    )
-    .child(format!(
-        "{draft}{status} on {name} · {} → {}",
-        pull.head, pull.base
-    ))
-    .child(pull.url.clone())
-    .child(pull.body.clone())
-}
 fn section(s: &Session, p: &Project, name: &str, t: Theme) -> Div {
     let source = format!("{name} · {}", p.name);
-    let mut list = stack().flex_none().child(line(source.clone()));
+    let mut list = stack().flex_none();
     let sections = &p.sections;
+    if s.prefs.page.project.is_none() && s.data.as_ref().is_some_and(|d| d.projects.len() > 1) {
+        list = list.child(line(p.name.clone()).font_weight(gpui::FontWeight::SEMIBOLD));
+    }
     if p.kind == Kind::Watch {
         list = list.child("Watch only · GitHub pull requests");
         if s.prefs.page.tab != Tab::Pulls {
@@ -613,24 +657,7 @@ fn section(s: &Session, p: &Project, name: &str, t: Theme) -> Div {
                 .filter(|q| crate::questions::waiting(q))
             {
                 empty = false;
-                let mut item = card(t, &source, q.header.title.clone())
-                    .child(format!(
-                        "{} · {:?} · {}",
-                        q.header.id,
-                        q.header.status,
-                        q.header.ticket.as_deref().unwrap_or_default()
-                    ))
-                    .child(q.ask.clone());
-                for opt in &q.header.options {
-                    item = item.child(format!("• {opt}"));
-                }
-                if let Some(r) = &q.header.recommendation {
-                    item = item.child(format!("Recommended: {r}"));
-                }
-                for e in &q.evidence {
-                    item = item.child(format!("Evidence: {e}"));
-                }
-                list = list.child(item);
+                list = list.child(Shell::read_only_question(q, &source, t));
             }
             if empty && data.error.is_none() {
                 list = list.child(line(format!("No questions waiting for you on {name}.")));
@@ -645,14 +672,18 @@ fn section(s: &Session, p: &Project, name: &str, t: Theme) -> Div {
                 )));
             }
             for pull in data.rows.iter().flatten() {
-                list = list.child(pull_card(t, &source, name, pull));
+                list = list.child(Shell::read_only_pull(t, &source, name, pull));
             }
         }
         Tab::Go => {
             let data = &sections.go;
             list = list.children(failure(s, p, name, "Go", data));
             for approved in [false, true] {
-                list = list.child(if approved { "Approved" } else { "Go decisions" });
+                list = list.child(Shell::go_heading(if approved {
+                    "Approved"
+                } else {
+                    "Go decisions"
+                }));
                 let mut empty = true;
                 for work in data
                     .rows
@@ -675,7 +706,14 @@ fn section(s: &Session, p: &Project, name: &str, t: Theme) -> Div {
                     list = list.child(item);
                 }
                 if empty && data.error.is_none() {
-                    list=list.child(line(if approved{format!("No approved work on {name}. Go marks stay on each machine.")}else{format!("No tickets need a Go decision on {name}. Questions are on the Questions tab.")}));
+                    let message = if approved {
+                        format!("No approved work on {name}. Go marks stay on each machine.")
+                    } else {
+                        format!(
+                            "No tickets need a Go decision on {name}. Questions are on the Questions tab."
+                        )
+                    };
+                    list = list.child(line(message).px_3().text_color(rgb(t.muted)));
                 }
             }
         }

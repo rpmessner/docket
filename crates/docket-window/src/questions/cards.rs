@@ -47,6 +47,35 @@ fn row() -> Div {
 fn label(text: &'static str, t: Theme) -> Div {
     div().text_xs().text_color(rgb(t.muted)).child(text)
 }
+fn question_frame(t: Theme) -> Div {
+    stack()
+        .p_4()
+        .rounded_md()
+        .bg(rgb(t.surface))
+        .border_1()
+        .border_color(rgb(t.border))
+}
+fn title_line(title: impl IntoElement) -> Div {
+    div()
+        .text_size(px(17.))
+        .font_weight(FontWeight::BOLD)
+        .child(title)
+}
+fn recommendation(t: Theme, text: impl IntoElement) -> Div {
+    div().text_color(rgb(t.colors[1])).child(text)
+}
+fn evidence_group(t: Theme) -> Div {
+    stack().gap_1().child(label("Evidence", t))
+}
+fn meta_items() -> Div {
+    row().gap_x_3().gap_y_1()
+}
+fn asker(q: &Question) -> &str {
+    q.header
+        .asked_by
+        .as_ref()
+        .map_or("No terminal", |a| a.name.as_deref().unwrap_or(&a.address))
+}
 fn answer(a: &Action) -> String {
     match a {
         Action::Accept => "Accepted".into(),
@@ -332,17 +361,14 @@ impl Shell {
                 .truncate()
                 .child(Questions.plain(cx, text))
         };
-        let mut items = row().gap_x_3().gap_y_1();
+        let mut items = meta_items();
         if waiting(q) && exit.is_none() {
             items = items.child(item(format!(
                 "For {}",
                 self.owner_name().unwrap_or("the owner")
             )));
         }
-        let asker = h
-            .asked_by
-            .as_ref()
-            .map_or("No terminal", |a| a.name.as_deref().unwrap_or(&a.address));
+        let asker = asker(q);
         let mut meta = stack().gap_1().text_xs().text_color(rgb(t.muted));
         if let Some(url) = &h.pull
             && let Some((repo, number)) = docket_core::question::pull_identity(url)
@@ -391,6 +417,51 @@ impl Shell {
         self.layout(crate::desk::Event::Decisions);
         cx.notify();
     }
+    // Plain references only: the interactive ask renderer resolves links in the active checkout.
+    pub(crate) fn read_only_question(q: &Question, source: &str, t: Theme) -> Div {
+        let h = &q.header;
+        let meta = meta_items()
+            .text_xs()
+            .text_color(rgb(t.muted))
+            .child(
+                div()
+                    .map(crate::hit!(source.to_owned()))
+                    .child(source.to_owned()),
+            )
+            .child("For the owner")
+            .children(h.ticket.clone())
+            .children(h.pull.clone())
+            .child(asker(q).to_owned())
+            .child(h.status.as_str())
+            .child(h.id.clone());
+        let mut card = question_frame(t)
+            .flex_none()
+            .child(meta)
+            .child(title_line(h.title.clone()).map(crate::hit!(h.title.clone())))
+            .child(q.ask.clone());
+        for option in &h.options {
+            card = card.child(format!("• {option}"));
+        }
+        if let Some(rec) = &h.recommendation {
+            let text = format!("Recommendation: {rec}");
+            card = card.child(recommendation(
+                t,
+                div().map(crate::hit!(text.clone())).child(text),
+            ));
+        }
+        if !q.evidence.is_empty() {
+            let mut evidence = evidence_group(t).map(crate::hit!("Evidence"));
+            for (i, name) in q.evidence.iter().enumerate() {
+                evidence = evidence.child(
+                    div()
+                        .text_color(rgb(t.accent))
+                        .child(format!("{}. {name}", i.saturating_add(1))),
+                );
+            }
+            card = card.child(evidence);
+        }
+        card.child(t.read_only_note())
+    }
     pub(crate) fn question_card(
         &self,
         q: &Question,
@@ -401,7 +472,7 @@ impl Shell {
         let id = &h.id;
         let exit = self.inbox.exits.get(id);
         let key = id.clone();
-        let mut card = stack()
+        let mut card = question_frame(t)
             .id(SharedString::from(id.clone()))
             .on_mouse_down(
                 MouseButton::Left,
@@ -411,10 +482,6 @@ impl Shell {
                     }
                 }),
             )
-            .p_4()
-            .rounded_md()
-            .bg(rgb(t.surface))
-            .border_1()
             .when(exit.is_some(), Styled::h_full)
             .border_color(rgb(if exit.is_some() {
                 t.colors[1]
@@ -424,12 +491,7 @@ impl Shell {
                 t.border
             }))
             .child(self.question_meta(q, t, cx))
-            .child(
-                div()
-                    .text_size(px(17.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(Questions.plain(cx, h.title.clone())),
-            )
+            .child(title_line(Questions.plain(cx, h.title.clone())))
             .child(if exit.is_some() {
                 Questions.plain(cx, q.ask.clone())
             } else {
@@ -439,14 +501,13 @@ impl Shell {
                     .into_any_element()
             });
         if let Some(rec) = &h.recommendation {
-            card = card.child(
-                div()
-                    .text_color(rgb(t.colors[1]))
-                    .child(Questions.plain(cx, format!("Recommendation: {rec}"))),
-            );
+            card = card.child(recommendation(
+                t,
+                Questions.plain(cx, format!("Recommendation: {rec}")),
+            ));
         }
         if !q.evidence.is_empty() {
-            let mut evidence = stack().gap_1().child(label("Evidence", t));
+            let mut evidence = evidence_group(t);
             for (n, name) in q.evidence.iter().enumerate() {
                 let key = id.clone();
                 evidence = evidence.child(

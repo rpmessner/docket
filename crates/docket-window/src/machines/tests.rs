@@ -50,6 +50,11 @@ impl Machines {
         let mut machine = route("core");
         if mode == "offline" {
             machine.state = "unreachable".into();
+            let loss = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .saturating_sub(Duration::from_secs(12));
+            machine.since_ms = Some(u64::try_from(loss.as_millis()).unwrap());
         }
         let jobs = self.observe(Some(vec![machine]));
         if matches!(mode, "list" | "offline") {

@@ -21,27 +21,52 @@ fn machine_switch() {
         let mut q = store.show(&id).unwrap();
         q.header.title = "Restore the selected project?".into();
         q.ask = "Should the next window open on the last project you visited?".into();
-        s.shell.update(&mut s.app, |shell, _| {
+        crate::pulls::tests::stub(s.dir.path(), "echo '[]'");
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.start_pulls(cx);
             shell.machines.fixture("list", vec![]);
         });
         s.draw();
         assert!(s.visible("Local machine"));
+        assert!(s.visible("Local  3"));
         s.hit("work_mac");
         s.shell.update(&mut s.app, |shell, _| {
             shell.machines.fixture("connected", vec![q.clone()]);
         });
         s.draw();
         assert!(s.visible("work_mac  2"));
+        assert!(s.visible("Read only in this slice"));
+        assert!(s.visible("Recommendation: Yes"));
+        assert!(s.visible("Evidence"));
+        assert!(!s.visible("Accept"));
+        assert!(
+            s.bounds("Questions")
+                .contains(&s.bounds("Questions badge 1").center())
+        );
+        assert!(
+            s.bounds("Pull requests")
+                .contains(&s.bounds("Pull requests badge 1").center())
+        );
+        assert!(s.bounds("Project picker").right() >= gpui::px(f32::from(width) - 16.));
+        assert!(
+            s.bounds("alpha")
+                .contains(&s.bounds("alpha badge 1").center())
+        );
         assert!(s.visible(&q.header.title));
         assert!(s.visible("work_mac · alpha"));
         capture(&mut s, width, "questions");
         s.hit("Pull requests");
-        assert!(s.visible("GitHub · #42 · Keep the selected project"));
+        s.draw();
+        assert!(s.visible("#42   Keep the selected project"));
+        assert!(s.visible("Read only in this slice"));
+        assert!(!s.visible("Approve"));
         capture(&mut s, width, "pulls");
         s.hit("Go");
         s.hit("Project picker");
         capture(&mut s, width, "picker");
-        s.hit("alpha  Q 1  PR 1");
+        s.hit("Choose alpha");
+        s.draw();
+        assert!(s.visible("Go decisions") && s.visible("Approved"));
         assert!(s.visible(
             "No tickets need a Go decision on work_mac. Questions are on the Questions tab."
         ));
@@ -53,8 +78,8 @@ fn machine_switch() {
         s.hit("work_mac");
         assert_eq!(s.state().screen, "Go");
         for (mode, status) in [
-            ("stale", "Stale · 9"),
-            ("offline", "Not connected to work_mac since"),
+            ("stale", "Read timed out"),
+            ("offline", "Not connected to work_mac for"),
             ("missing", "Install docket on work_mac"),
             ("old", "Update docket on work_mac"),
         ] {
@@ -65,7 +90,7 @@ fn machine_switch() {
                 cx.global::<super::Targets>()
                     .0
                     .keys()
-                    .any(|text| text.contains(status) && text.contains("s old"))
+                    .any(|text| text.contains(status) && text.contains("read 1 min ago"))
             }));
             assert!(s.visible("Retry"));
             assert!(s.visible("work_mac  2"));

@@ -1,4 +1,4 @@
-mod panes;
+pub(crate) mod panes;
 mod picker;
 pub(super) use picker::{Picker, width as header_width};
 mod requests;
@@ -23,7 +23,21 @@ fn count_label(count: usize) -> Option<String> {
     }
 }
 
+pub(crate) fn elapsed_label(seconds: u64) -> String {
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else {
+        format!("{} min", seconds / 60)
+    }
+}
 impl Theme {
+    pub(crate) fn read_only_note(self) -> Div {
+        div()
+            .text_sm()
+            .text_color(rgb(self.muted))
+            .map(crate::hit!("Read only in this slice"))
+            .child("Read only in this slice")
+    }
     fn dot(self, label: String, color: u32) -> Div {
         div()
             .flex_none()
@@ -61,7 +75,11 @@ impl Theme {
             .map(crate::hit!(label.clone()))
             .child(label)
     }
-    fn button_frame(self, id: impl Into<gpui::ElementId>, active: bool) -> gpui::Stateful<Div> {
+    pub(crate) fn button_frame(
+        self,
+        id: impl Into<gpui::ElementId>,
+        active: bool,
+    ) -> gpui::Stateful<Div> {
         div()
             .id(id)
             .rounded_md()

@@ -92,11 +92,7 @@ impl Cache {
     }
     pub(super) fn age(&self, now: Instant) -> Option<String> {
         let seconds = now.saturating_duration_since(self.read?).as_secs();
-        Some(if seconds < 60 {
-            format!("read {seconds}s ago")
-        } else {
-            format!("read {} min ago", seconds / 60)
-        })
+        Some(format!("read {} ago", crate::view::elapsed_label(seconds)))
     }
     fn advance(&mut self, event: Event, now: Instant) -> bool {
         let Ok(next) = step(self.state, event) else {
