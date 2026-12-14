@@ -462,6 +462,10 @@ for closed tickets. Only the main checkout warns about entries for missing ticke
 a linked worktree may predate them. Run `docket check --clean-go --owner` in the main
 checkout to remove both kinds.
 
+From any worktree, `docket check` also warns about new or edited ticket files left uncommitted
+in the main checkout for more than 24 hours since their last edit. The coordinator publishes
+these edits in a records pull request.
+
 **Upgrading:** Before removing any `go:` lines, have the owner run `docket go --migrate --owner`
 in each main checkout with the new binary. It copies the marks and lists files to clean in a PR,
 without editing them. Older branches still read legacy fields, but a cleared migrated mark stays
