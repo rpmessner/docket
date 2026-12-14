@@ -133,7 +133,10 @@ fn options<'a>(
                 let (key, inline) = arg
                     .split_once('=')
                     .map_or((arg, None), |(k, v)| (k, Some(v)));
-                let key = if arg == "--ryan" && cmd.flags.iter().any(|f| f.0 == "--owner") {
+                let key = if arg == "--ryan"
+                    && !cmd.path.starts_with("step ")
+                    && cmd.flags.iter().any(|f| f.0 == "--owner")
+                {
                     if !warned {
                         writeln!(
                             io::stderr().lock(),

@@ -39,28 +39,59 @@ esac
         fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).unwrap();
     }
     #[test]
+    fn blocked_ticket_and_owner_flag_boundaries() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str], ok: bool| invoke(root, "t42", args, ok);
+        run(&["init", "--prefix", "app"], true);
+        let task = |title: &str| {
+            serde_json::from_slice::<Ticket>(&run(&["new", title], true))
+                .unwrap()
+                .id
+        };
+        let id = task("Blocked");
+        let other = task("Blocker");
+        run(&["dep", "add", &id, &other], true);
+        let create = [
+            "step",
+            "create",
+            "Connect display",
+            "--then",
+            "Check layout",
+            "--ticket",
+            &id,
+        ];
+        let s = serde_json::from_slice::<Item>(&run(&create, true)).unwrap();
+        run(&["step", "withdraw", &s.id, "--owner"], false);
+        run(&["step", "cannot-do", &s.id, "--reason", "Busy"], false);
+        run(&["step", "done", &s.id, "--ryan"], false);
+        assert!(!root.join("messages").exists());
+    }
+    fn invoke(root: &std::path::Path, who: &str, args: &[&str], ok: bool) -> Vec<u8> {
+        let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("XDG_CONFIG_HOME", root)
+            .env("HC_TERMINAL_ID", who)
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            ok,
+            "{args:?} {}",
+            String::from_utf8(out.stderr).unwrap()
+        );
+        out.stdout
+    }
+    #[test]
     fn owner_steps() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         setup(root);
-        let call = |who: &str, args: &[&str], ok: bool| {
-            let out = Command::new(env!("CARGO_BIN_EXE_docket"))
-                .current_dir(root)
-                .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
-                .env("XDG_CONFIG_HOME", root)
-                .env("HC_TERMINAL_ID", who)
-                .args(args)
-                .arg("--json")
-                .output()
-                .unwrap();
-            assert_eq!(
-                out.status.success(),
-                ok,
-                "{args:?} {}",
-                String::from_utf8(out.stderr).unwrap()
-            );
-            out.stdout
-        };
+        let call = |who: &str, args: &[&str], ok: bool| invoke(root, who, args, ok);
         let run = |args: &[&str]| call("t42", args, true);
         let item = |args: &[&str]| serde_json::from_slice::<Item>(&run(args)).unwrap();
         run(&["init", "--prefix", "app"]);

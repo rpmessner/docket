@@ -204,8 +204,12 @@ impl Model {
                 return;
             }
         }
-        if repo.root.join("docket.toml").is_file()
-            || self.holds.get(&repo.root).is_some_and(|h| !h.is_empty())
+        let main = self.roots.get(&repo.root).unwrap_or(&repo.root);
+        if !matches!(main.join("steps").try_exists(), Ok(false))
+            || self
+                .holds
+                .get(&repo.root)
+                .is_some_and(|h| h.values().any(|hold| hold.waits_on == "owner"))
         {
             match docket_core::steps::Steps::open(&repo.root).and_then(|s| s.list()) {
                 Ok(mut records) => {
