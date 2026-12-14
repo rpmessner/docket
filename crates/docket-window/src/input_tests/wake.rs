@@ -2644,6 +2644,7 @@ fn stalled_go_group_and_status_follow_the_same_observation() {
         assert!(s.bounds("Stalled").bottom() < s.bounds("Not ready yet").top());
         s.bounds("3 stalled");
         watch_shot(&mut s, &format!("stalled-{width}"));
+        s.text_at("Nothing is working on this", 0);
         for id in ["test-1.2", "test-1.4"] {
             repo.hold(id, "Revisit scope", "rescope", "t99", &[])
                 .unwrap();
@@ -2878,6 +2879,50 @@ fn backlog_history_never_parks_or_brings_back() {
     assert_eq!(s.state().ticket_selection, None);
     assert_eq!(fs::read(&ticket).expect("still active"), active);
     assert_eq!(messages(), sent);
+}
+
+#[test]
+fn backlog_dates_only_when_recorded() {
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        let root = s.dir.path().join("alpha");
+        // An older deferred ticket can conflict with a local Go mark.
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+            .unwrap();
+        let first = root.join("tickets/test-1.1.md");
+        let deferred = fs::read_to_string(&first)
+            .unwrap()
+            .replace("status: open", "status: deferred");
+        fs::File::create(first)
+            .unwrap()
+            .write_all(deferred.as_bytes())
+            .unwrap();
+        let dated = deferred
+            .replace("test-1.1", "test-1.2")
+            .replace("Read me", "Check invoices");
+        fs::File::create_new(root.join("tickets/test-1.2.md"))
+            .unwrap()
+            .write_all(
+                format!("{dated}\n## Notes\n- 2026-12-13 owner: Backlog: Wait for feedback\n")
+                    .as_bytes(),
+            )
+            .unwrap();
+        let mut model = Model::default();
+        model.add_repo(docket_core::Repository::load(&root).unwrap());
+        install(&mut s, model);
+        s.hit("Backlog tab");
+        watch_shot(&mut s, &format!("backlog-{width}"));
+        s.text_at("test-1.2 · Parked 2026-12-13", 0);
+        s.text_at("test-1.1", 0);
+        assert!(s.app.update(|cx| {
+            !cx.global::<super::TextTargets>()
+                .0
+                .keys()
+                .any(|text| text.contains("date unknown"))
+        }));
+    }
 }
 
 #[test]
