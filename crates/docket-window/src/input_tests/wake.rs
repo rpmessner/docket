@@ -568,6 +568,32 @@ fn approve_epic(root: &Path) {
 }
 
 #[test]
+fn new_decision_batch() {
+    if !isolated("new_decision_batch") {
+        return;
+    }
+    let mut s = Session::open();
+    reload_override(&mut s);
+    let root = s.dir.path().join("alpha");
+    for title in ["Remember folder", "Remember tab"] {
+        docket_core::Repository::write(&root, |repo| repo.new_task(title.into(), None)).unwrap();
+    }
+    reload_override(&mut s);
+    reload_override(&mut s);
+    let ids = docket_core::Repository::load(&root)
+        .unwrap()
+        .new_tickets()
+        .iter()
+        .map(|t| t.id.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(
+        messages(),
+        format!("send --json --if working t99 [docket] needs your decision in Go: {ids}\n")
+    );
+}
+
+#[test]
 fn triage() {
     if !isolated("triage") {
         return;
@@ -1400,7 +1426,10 @@ fn board_fixture(width: f32, count: usize) -> Session {
             .replace("parent: null", &format!("parent: {id}"));
         let task = match i {
             2 => task.replace("blocked_by: []", "blocked_by: [\"test-1.1\"]"),
-            3 => task.replace("status: open", "status: deferred"),
+            3 => {
+                task.replace("status: open", "status: deferred")
+                    + "\n## Notes\n- 2026-12-13 owner: Backlog\n"
+            }
             4 => task
                 .replace("status: open", "status: closed")
                 .replace("closed: null", "closed: 2026-12-13")

@@ -134,7 +134,13 @@ impl Shell {
         approved.retain(|row| !ids.contains(&row.ticket.id));
         let mut blocked = approved_foreign_waits(repo);
         blocked.retain(|(ticket, _)| !ids.contains(&ticket.id));
-        if rows.is_empty() && approved.is_empty() && blocked.is_empty() && stalled.is_empty() {
+        let new = repo.new_tickets();
+        if new.is_empty()
+            && rows.is_empty()
+            && approved.is_empty()
+            && blocked.is_empty()
+            && stalled.is_empty()
+        {
             let marked = repo
                 .list(None, None)
                 .iter()
@@ -165,7 +171,11 @@ impl Shell {
             };
             self.go_row(repo, ticket, index, &age, t, cx)
         });
-        if split > 0 && (split < rows.len() || !stalled.is_empty()) {
+        if !new.is_empty() {
+            sections.push(heading("New, needs your decision"));
+            sections.extend(new.iter().map(|ticket| Self::new_row(repo, ticket, t, cx)));
+        }
+        if split > 0 && (!new.is_empty() || split < rows.len() || !stalled.is_empty()) {
             sections.push(heading("Ready"));
         }
         sections.extend(decisions.by_ref().take(split));
@@ -402,17 +412,8 @@ impl Shell {
         if let Some(receipt) = &self.go.receipt
             && self.go.inline.is_none()
         {
-            let count = receipt.ids().len();
-            let label = if count == 1 {
-                receipt.ids().next().cloned().unwrap_or_default()
-            } else {
-                count.to_string()
-            };
-            bar = bar.child(
-                line()
-                    .child(format!("Marked {label} go"))
-                    .child(Self::go_undo(t, cx)),
-            );
+            let label = receipt.message();
+            bar = bar.child(line().child(label).child(Self::go_undo(t, cx)));
         }
         bar.when_some(self.go.error.clone(), |bar, message| {
             bar.child(div().text_color(rgb(t.colors[2])).child(message))
@@ -422,6 +423,24 @@ impl Shell {
         t.button("undo-waiting", "Undo".into(), false)
             .map(crate::hit!("Undo Go"))
             .on_click(cx.listener(|s, _, _, cx| s.go_action(&Action::Undo, cx)))
+    }
+    pub(super) fn go_title(ticket: &Ticket, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let id = &ticket.id;
+        let target = id.clone();
+        div()
+            .id(SharedString::from(format!("go-read-{id}")))
+            .map(crate::hit!(format!("read go {id}")))
+            .cursor_pointer()
+            .text_color(rgb(t.accent))
+            .hover(Styled::underline)
+            .child(GoText.plain(cx, ticket.title.clone()))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.decision_transition(Event::Pick, Some(target.clone()))
+                    .is_ok()
+                {
+                    cx.notify();
+                }
+            }))
     }
     fn go_row(
         &self,
@@ -453,21 +472,7 @@ impl Shell {
                 )
                 .child(Self::park_button(id, (&repo.root, Go), t, cx));
         }
-        let target = id.clone();
-        let title = div()
-            .id(SharedString::from(format!("go-read-{id}")))
-            .map(crate::hit!(format!("read go {id}")))
-            .cursor_pointer()
-            .text_color(rgb(t.accent))
-            .hover(Styled::underline)
-            .child(GoText.plain(cx, ticket.title.clone()))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if s.decision_transition(Event::Pick, Some(target.clone()))
-                    .is_ok()
-                {
-                    cx.notify();
-                }
-            }));
+        let title = Self::go_title(ticket, t, cx);
         let meta = line()
             .text_xs()
             .text_color(rgb(t.muted))
