@@ -79,6 +79,7 @@ pub fn parse(text: &str) -> Result<Ticket, ParseError> {
         None
     };
     let ticket = Ticket {
+        foreign_blockers: BTreeMap::new(),
         id: id(&fields, "id")?,
         title: string(&fields, "title")?,
         ticket_type,

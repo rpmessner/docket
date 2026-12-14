@@ -81,7 +81,7 @@ pub fn state(repo: &Repository, ticket: &Ticket, live: Option<&BTreeSet<String>>
         && ticket
             .blocked_by
             .iter()
-            .all(|id| repo.get(id).is_some_and(|t| t.status == Status::Closed))
+            .all(|id| repo.blocker_closed(ticket, id))
     {
         State::Ready
     } else {

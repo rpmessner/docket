@@ -1,0 +1,210 @@
+//! Resolve plan edges without importing foreign tickets into local lists or steering.
+use super::{
+    BTreeMap, BTreeSet, Path, PathBuf, Repository, RepositoryError, Serialize, Status, Ticket, fs,
+    io,
+};
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ForeignBlocker {
+    pub repo: Option<PathBuf>,
+    pub status: Option<Status>,
+    pub error: Option<String>,
+    #[serde(skip)]
+    pub label: String,
+}
+
+impl Ticket {
+    #[must_use]
+    pub fn blocker_label<'a>(&'a self, id: &'a str) -> &'a str {
+        self.foreign_blockers.get(id).map_or(id, |edge| &edge.label)
+    }
+}
+
+// A foreign read never follows more edges or waits for another writer under our lock.
+fn read(root: &Path) -> Result<Repository, RepositoryError> {
+    if !root.join(".git").try_exists().map_err(|e| io(root, e))? {
+        return Repository::local_snapshot(root, None, None);
+    }
+    let common = Repository::common_dir(root)?;
+    let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
+    lock.try_lock_shared().map_err(|e| io(&common, e.into()))?;
+    Repository::local_snapshot(root, None, Some(&common.join("docket")))
+}
+
+#[derive(Default)]
+struct Catalog {
+    repos: Vec<Repository>,
+    failures: Vec<(PathBuf, Option<String>, String)>,
+}
+impl Catalog {
+    fn load(local: &Path, roots: &[PathBuf]) -> Self {
+        let mut catalog = Self::default();
+        let mut seen = BTreeSet::from([local.to_owned()]);
+        for path in roots {
+            let root = docket_platform::expand_home(path.clone());
+            if !seen.insert(root.clone()) {
+                continue;
+            }
+            match read(&root) {
+                Ok(repo) => catalog.repos.push(repo),
+                Err(error) => {
+                    let prefix = match crate::config::Config::load(&root) {
+                        Ok(config) => config.prefix,
+                        Err(_unreadable) => None,
+                    };
+                    catalog.failures.push((root, prefix, error.to_string()));
+                }
+            }
+        }
+        catalog
+    }
+    fn target(&self, id: &str) -> Result<&Repository, String> {
+        let prefix = id.split_once('-').map(|(p, _)| p);
+        let mut matches = self
+            .repos
+            .iter()
+            .filter(|r| r.prefix() == prefix || r.get(id).is_some());
+        let found = matches.next();
+        if matches.next().is_some() {
+            return Err(format!(
+                "ambiguous blocker prefix for {id}; configure unique prefixes"
+            ));
+        }
+        if let Some((path, _, reason)) = self
+            .failures
+            .iter()
+            .find(|(_, p, _)| p.as_deref() == prefix || (p.is_none() && found.is_none()))
+        {
+            return Err(format!(
+                "unreadable repo {} for blocker {id}: {reason}",
+                path.display()
+            ));
+        }
+        found.ok_or_else(|| format!("blocker {id}: repo not configured"))
+    }
+    fn edge(&self, id: &str) -> ForeignBlocker {
+        let target = self.target(id);
+        let repo = match &target {
+            Ok(r) => Some(r.root.clone()),
+            Err(_unresolved) => None,
+        };
+        let name = repo
+            .as_deref()
+            .and_then(Path::file_name)
+            .and_then(|s| s.to_str())
+            .unwrap_or("unresolved");
+        let label = format!("{name} · {id}");
+        let status = target.and_then(|r| {
+            r.get(id)
+                .map(|t| t.status)
+                .ok_or_else(|| format!("missing blocker: {id} in {}", r.root.display()))
+        });
+        let (status, error) = match status {
+            Ok(s) => (Some(s), None),
+            Err(reason) => (None, Some(reason)),
+        };
+        ForeignBlocker {
+            repo,
+            status,
+            error,
+            label,
+        }
+    }
+    fn cycle(&self, local: &Repository, start: &Ticket) -> bool {
+        let mut pending: Vec<_> = start.blocked_by.iter().collect();
+        let mut seen = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if id == &start.id {
+                return true;
+            }
+            if seen.insert(id)
+                && let Some(next) = local.get(id).or_else(|| match self.target(id) {
+                    Ok(r) => r.get(id),
+                    Err(_unresolved) => None,
+                })
+            {
+                pending.extend(&next.blocked_by);
+            }
+        }
+        false
+    }
+}
+impl Repository {
+    pub(super) fn configured_target(
+        &self,
+        id: &str,
+        roots: &[PathBuf],
+    ) -> Option<(PathBuf, Status)> {
+        let catalog = Catalog::load(&self.root, roots);
+        let Ok(repo) = catalog.target(id) else {
+            return None;
+        };
+        Some((repo.root.clone(), repo.get(id)?.status))
+    }
+    pub(super) fn foreign(&self, id: &str) -> bool {
+        crate::valid_id(id)
+            && self
+                .prefix()
+                .is_some_and(|p| id.split_once('-').is_some_and(|(prefix, _)| prefix != p))
+    }
+    pub(super) fn resolve_blockers(&mut self) {
+        self.resolve_with(None);
+    }
+    /// Join dependencies using the same configured roots as the window's other views.
+    pub fn resolve_with(&mut self, roots: Option<&[PathBuf]>) {
+        self.dependency_errors.clear();
+        let mut catalog = None;
+        for ticket in self.tickets.values_mut() {
+            ticket.foreign_blockers.clear();
+        }
+        let mut edges = BTreeMap::new();
+        for ticket in self.tickets.values() {
+            for id in &ticket.blocked_by {
+                if self.get(id).is_some() {
+                    continue;
+                }
+                let sources = catalog.get_or_insert_with(|| {
+                    if let Some(paths) = roots {
+                        return Catalog::load(&self.root, paths);
+                    }
+                    match crate::coordinator::Config::read() {
+                        Ok(config) => Catalog::load(&self.root, &config.repos),
+                        Err(error) => Catalog {
+                            repos: Vec::new(),
+                            failures: vec![(PathBuf::from("config.toml"), None, error.to_string())],
+                        },
+                    }
+                });
+                let edge = sources.edge(id);
+                if let Some(error) = &edge.error {
+                    self.dependency_errors
+                        .push((ticket.id.clone(), error.clone()));
+                }
+                edges.insert((ticket.id.clone(), id.clone()), edge);
+            }
+            if let Some(sources) = &catalog
+                && ticket.blocked_by.iter().any(|id| self.get(id).is_none())
+                && sources.cycle(self, ticket)
+            {
+                self.dependency_errors.push((
+                    ticket.id.clone(),
+                    format!("blocked_by cycle through {}", ticket.id),
+                ));
+            }
+        }
+        for ((waiting, id), edge) in edges {
+            if let Some(t) = self.tickets.get_mut(&waiting) {
+                t.foreign_blockers.insert(id, edge);
+            }
+        }
+    }
+    #[must_use]
+    pub fn blocker_closed(&self, ticket: &Ticket, id: &str) -> bool {
+        matches!(
+            self.get(id)
+                .map(|t| t.status)
+                .or_else(|| ticket.foreign_blockers.get(id)?.status),
+            Some(Status::Closed)
+        )
+    }
+}

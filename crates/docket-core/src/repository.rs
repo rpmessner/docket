@@ -1,3 +1,5 @@
+mod blockers;
+pub use blockers::ForeignBlocker;
 mod store;
 pub use store::steps;
 mod write;
@@ -65,6 +67,7 @@ pub struct Repository {
     holds: BTreeMap<String, crate::pickup::Hold>,
     hashes: BTreeMap<String, String>,
     pub repo_limit: Option<u32>,
+    pub(crate) dependency_errors: Vec<(String, String)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -133,6 +136,16 @@ impl Repository {
     }
 
     fn load_snapshot(
+        root: &Path,
+        sources: Option<&mut BTreeMap<PathBuf, String>>,
+        store: Option<&Path>,
+    ) -> Result<Self, RepositoryError> {
+        let mut repo = Self::local_snapshot(root, sources, store)?;
+        repo.resolve_blockers();
+        Ok(repo)
+    }
+
+    fn local_snapshot(
         root: &Path,
         mut sources: Option<&mut BTreeMap<PathBuf, String>>,
         store: Option<&Path>,
@@ -205,6 +218,7 @@ impl Repository {
             holds: BTreeMap::new(),
             hashes,
             repo_limit: None,
+            dependency_errors: Vec::new(),
             config: crate::config::Config::load(root)?,
             tickets,
         };
@@ -374,7 +388,7 @@ impl Repository {
                 return Err(invalid(&path, format!("missing parent: {parent}")));
             }
             for blocker in &ticket.blocked_by {
-                if !self.tickets.contains_key(blocker) {
+                if !self.tickets.contains_key(blocker) && !self.foreign(blocker) {
                     return Err(invalid(&path, format!("missing blocker: {blocker}")));
                 }
             }
