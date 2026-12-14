@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
-    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    use std::{fs, io::Write, os::unix::fs::PermissionsExt, process::Command};
     #[derive(Deserialize)]
     struct Item {
         id: String,
@@ -13,7 +13,6 @@ mod tests {
         id: String,
     }
     fn setup(root: &std::path::Path) {
-        use std::io::Write;
         assert!(
             Command::new("git")
                 .current_dir(root)
@@ -84,6 +83,32 @@ esac
             String::from_utf8(out.stderr).unwrap()
         );
         out.stdout
+    }
+    #[test]
+    fn unconfigured_repo_keeps_outcome_without_pasting() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let step = serde_json::from_slice::<Item>(&run(&[
+            "step",
+            "create",
+            "Attach drive",
+            "--then",
+            "Verify",
+        ]))
+        .unwrap();
+        writeln!(
+            fs::File::create(root.join("docket/config.toml")).unwrap(),
+            "coordinator = 't8'"
+        )
+        .unwrap();
+        let result =
+            serde_json::from_slice::<Item>(&run(&["step", "done", &step.id, "--owner"])).unwrap();
+        assert_eq!(result.delivered, Some(false));
+        assert_eq!(result.state, "done");
+        assert!(!root.join("messages").exists());
     }
     #[test]
     fn owner_steps() {

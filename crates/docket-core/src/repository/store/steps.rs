@@ -1,5 +1,6 @@
 //! Durable owner requests and a read-through view of active owner holds.
 use super::{Repository, RepositoryError, Role, Status, directory, invalid, io, read, remove};
+use crate::question::delivery::DeliveryError;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -134,6 +135,28 @@ fn decode(path: &Path, prefix: &str) -> Result<OwnerStep, RepositoryError> {
     Ok(record)
 }
 
+/// A pointer to an already published owner outcome, never the private response.
+#[derive(Debug)]
+pub struct Notice {
+    root: PathBuf,
+    id: String,
+    state: State,
+}
+impl Notice {
+    /// Recheck configured repository scope and destination on every attempt.
+    /// # Errors
+    /// Only a proven refusal is retryable. Never repeat an ambiguous paste.
+    pub fn attempt(&self) -> Result<(), DeliveryError> {
+        let config = crate::coordinator::Config::read()
+            .map_err(|_error| DeliveryError::Invalid("cannot read coordinator config".into()))?;
+        let route = config.resolve(&self.root, &crate::herdr::snapshot());
+        let address = route
+            .address()
+            .ok_or_else(|| DeliveryError::Invalid(route.to_string()))?;
+        crate::question::delivery::owner_step(address, &self.id, self.state)
+    }
+}
+
 #[derive(Debug)]
 pub struct Steps {
     root: PathBuf,
@@ -239,6 +262,32 @@ impl Steps {
         action: Action<'_>,
         role: Option<Role>,
     ) -> Result<Receipt, RepositoryError> {
+        let (record, notice) = self.publish(id, action, role, None)?;
+        let result = notice.map(|n| n.attempt());
+        Ok(Receipt {
+            record,
+            delivered: result.as_ref().map(Result::is_ok),
+            warning: result.and_then(Result::err).map(DeliveryError::reason),
+        })
+    }
+    /// Publish the exact row reviewed in the window. Delivery runs after the write lock drops.
+    /// # Errors
+    /// Refuses stale rows, invalid transitions and publication failures.
+    pub fn respond(
+        &self,
+        reviewed: &OwnerStep,
+        action: Action<'_>,
+        role: Role,
+    ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
+        self.publish(&reviewed.id, action, Some(role), Some(reviewed))
+    }
+    fn publish(
+        &self,
+        id: &str,
+        action: Action<'_>,
+        role: Option<Role>,
+        reviewed: Option<&OwnerStep>,
+    ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
         let (record, notify) = Repository::with_store(&self.root, |store| {
             let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
             let old = self
@@ -246,6 +295,9 @@ impl Steps {
                 .into_iter()
                 .find(|s| s.id == id)
                 .ok_or_else(|| invalid(&self.root, "unknown step"))?;
+            if reviewed.is_some_and(|seen| seen != &old) {
+                return Err(invalid(&self.root, "step changed; review it again"));
+            }
             let event = match action {
                 Action::Withdraw(who) if who == old.asked_by => Event::Withdraw,
                 Action::Withdraw(_) => Event::NotAsker,
@@ -279,19 +331,12 @@ impl Steps {
             }
             Ok((record, next.effects.contains(&Effect::Notify)))
         })?;
-        let result = notify.then(|| self.notify(&record));
-        Ok(Receipt {
-            record,
-            delivered: result.as_ref().map(Result::is_ok),
-            warning: result.and_then(Result::err),
-        })
-    }
-    fn notify(&self, record: &OwnerStep) -> Result<(), String> {
-        let config = crate::coordinator::Config::read()
-            .map_err(|_error| "cannot read coordinator config")?;
-        let route = config.resolve(&self.root, &crate::herdr::snapshot());
-        let address = route.address().ok_or_else(|| route.to_string())?;
-        crate::question::delivery::owner_step(address, &record.id, record.state)
+        let notice = notify.then(|| Notice {
+            root: self.root.clone(),
+            id: record.id.clone(),
+            state: record.state,
+        });
+        Ok((record, notice))
     }
 }
 
