@@ -2,7 +2,7 @@
 id: docket-dnc.37.17
 title: "Answered questions: a history you can scan, after a design pass"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Answered tab built on the owner's pick (docket-q-69e2c2b49ea2d6da); merged in pull request 85."
 ---
 
 Owner request 2026-12-13: 'the answered list is starting to get long and unwieldy, maybe a better way to scan through old questions with a design pass'.

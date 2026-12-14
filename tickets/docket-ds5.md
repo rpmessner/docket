@@ -2,7 +2,7 @@
 id: docket-ds5
 title: "The window always knows its coordinator, and offers to start one only when none exists"
 type: feature
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "The window derives a connection state per repo from a live Herdr read, shows the coordinator, offers Use this one when several sessions qualify and Start only when Herdr is readable and no agent session exists; merged in pull request 86. First real launch remains the owner's."
 ---
 
 Owner request 2026-12-13: when docket cannot reach a coordinator there should be a way to launch one from inside docket; and docket must never pretend a running coordinator does not exist (foreman did: connections broke easily and it lost sight of a live session). 'Work with Herdr as tightly as you can to ensure that either we connect the Herdr agent with docket, and only show a launch coordinator button if one really does not exist.'
