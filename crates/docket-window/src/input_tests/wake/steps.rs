@@ -249,6 +249,15 @@ fn clicks() {
         s.bounds("tab Questions 1");
         s.bounds("tab Pull requests 1");
         capture(&mut s, width, "list");
+        s.app.update(|cx| {
+            let text = &cx.global::<crate::input_tests::TextTargets>().0;
+            assert!(text.contains_key("Agent's next step: I'll publish the palette."));
+            assert!(
+                !text
+                    .keys()
+                    .any(|line| line.starts_with("Agent's next step: Resume test-"))
+            );
+        });
         let top = s.bounds("Questions").origin.y;
         for label in ["Your steps", "Pull requests", "Go", "Answered"] {
             s.reveal(label, "›");

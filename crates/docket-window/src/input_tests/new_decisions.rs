@@ -32,7 +32,8 @@ fn new_backlog_decisions() {
             .write_all(&png)
             .unwrap();
         }
-        assert!(s.visible("New, needs your decision"));
+        assert!(s.bounds("Keep in Backlog").bottom() < s.bounds("Mark all go").top());
+        assert!(s.bounds("read go test-1.1").bottom() < s.bounds("Mark go").top());
         assert!(s.visible("repo 1 needs you 2"));
         assert_eq!(s.state().backlog_by_repo[&root], 0);
         assert_eq!(s.state().go_by_repo[&root], 2);

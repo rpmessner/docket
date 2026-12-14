@@ -112,7 +112,7 @@ impl Shell {
         let mut rows = repo.waiting_go(self.live.as_ref());
         let ready =
             |ticket: &Ticket| graph::state(repo, ticket, self.live.as_ref()) == State::Ready;
-        let ids = rows
+        let ready_ids: BTreeSet<_> = rows
             .iter()
             .take_while(|r| ready(r))
             .map(|r| r.id.clone())
@@ -129,7 +129,7 @@ impl Shell {
             .min_h_0()
             .text_sm()
             .children(self.connection_panel(&repo.root, t, cx))
-            .child(self.go_bar(t, ids, cx))
+            .children(self.go_feedback(t, cx))
             .children(self.epic_message(repo, t, cx))
             .children(self.park_message((&repo.root, Go), t, cx));
         let stalled = self.stalled(repo);
@@ -163,6 +163,9 @@ impl Shell {
         });
         if split > 0 && (!sections.is_empty() || split < rows.len() || !stalled.is_empty()) {
             sections.push(heading("Ready"));
+        }
+        if !ready_ids.is_empty() {
+            sections.push(self.go_bar(t, ready_ids, cx));
         }
         sections.extend(decisions.by_ref().take(split));
         if !stalled.is_empty() {
@@ -472,15 +475,29 @@ impl Shell {
                     .child(ids.into_iter().collect::<Vec<_>>().join(" · ")),
             );
         }
-        if let Some(receipt) = &self.go.receipt
-            && self.go.inline.is_none()
-        {
-            let label = receipt.message();
-            bar = bar.child(line().child(label).child(Self::go_undo(t, cx)));
+        bar
+    }
+    fn go_feedback(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        let receipt = self
+            .go
+            .receipt
+            .as_ref()
+            .filter(|_| self.go.inline.is_none());
+        if receipt.is_none() && self.go.error.is_none() {
+            return None;
         }
-        bar.when_some(self.go.error.clone(), |bar, message| {
-            bar.child(div().text_color(rgb(t.foreground)).child(message))
-        })
+        Some(
+            column()
+                .flex_none()
+                .px_3()
+                .pt_2()
+                .when_some(receipt, |bar, saved| {
+                    bar.child(line().child(saved.message()).child(Self::go_undo(t, cx)))
+                })
+                .when_some(self.go.error.clone(), |bar, message| {
+                    bar.child(div().text_color(rgb(t.foreground)).child(message))
+                }),
+        )
     }
     fn go_undo(t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
         t.button("undo-waiting", "Undo".into(), false)
@@ -518,7 +535,7 @@ impl Shell {
         let go = super::wording(ticket);
         let done = go.label.is_some();
         let state = graph::state(repo, ticket, self.live.as_ref());
-        let mut actions = line().flex_none();
+        let mut actions = div().flex().flex_wrap().gap_2();
         if let Some(label) = go.label {
             actions = actions.child(label).child(Self::go_undo(t, cx));
         } else {
@@ -548,7 +565,6 @@ impl Shell {
                 )
             });
         let detail = column()
-            .flex_1()
             .child(meta)
             .child(title)
             .when_some(wait_line(repo, ticket, state), |c, wait| {
@@ -574,18 +590,12 @@ impl Shell {
                     .text_color(rgb(t.muted))
                     .child(GoText.plain(cx, why(&ticket.body))),
             );
-        let width = u32::from(self.size.width);
-        let narrow = self.desk.layout.split() && width.saturating_sub(self.ticket_width()) < 400;
-        let row = div()
-            .flex()
-            .gap_2()
+        let row = column()
             .p_3()
             .when(
                 !done && state == State::Ready && !matches!(self.go.preview, Preview::Off),
                 |r| r.border_l_2().border_color(rgb(t.foreground)),
             )
-            .when(narrow, Styled::flex_col)
-            .when(!narrow, Styled::items_center)
             .child(detail)
             .child(actions);
         column()
