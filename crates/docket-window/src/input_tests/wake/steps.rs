@@ -36,6 +36,72 @@ fn type_reason(s: &mut Session, text: &str) {
     s.draw();
 }
 #[test]
+fn links_and_results() {
+    if !isolated("steps::links_and_results") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let (mut s, store) = open(width);
+        let root = s.dir.path().join("alpha");
+        for name in ["backup.md", "checks.md", "summary.md"] {
+            writeln!(fs::File::create_new(root.join(name)).unwrap(), "# First backup\n\nConnect the drive. Run the backup and copy the final summary line.").unwrap();
+        }
+        let step = store.create_with_evidence(
+            Some("test-2"),
+            "Run the first backup yourself. Follow backup.md, check summary.md, then send the coordinator the summary line.",
+            "I'll verify the archive.", None, "t99",
+            vec!["backup.md".into(), "checks.md".into()],
+        ).unwrap();
+        super::install(
+            &mut s,
+            crate::Model::read(&docket_platform::window_config().unwrap()),
+        );
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.steps.focus(Some(step.id.clone()));
+        });
+        s.draw();
+        capture(&mut s, width, "links");
+        for target in ["backup.md", "summary.md", "test-2"] {
+            s.hit(&format!("{} link {target}", step.id));
+            s.bounds("preview text");
+            s.bounds(&format!("Step document {target}"));
+            if target == "backup.md" {
+                capture(&mut s, width, "document");
+            }
+            s.hit("Back to steps");
+        }
+        s.hit(&format!("Add result {}", step.id));
+        type_reason(&mut s, "Backup complete\n42 files copied");
+        capture(&mut s, width, "result");
+        s.hit("Done & send");
+        s.draw();
+        let rows = store.list().unwrap();
+        assert_eq!(
+            rows.iter()
+                .find(|r| r.id == step.id)
+                .unwrap()
+                .result
+                .as_deref(),
+            Some("Backup complete\n42 files copied")
+        );
+        assert!(messages().contains("42 files copied"));
+        for row in rows.iter().filter(|r| r.state == State::Open) {
+            if let Some(ticket) = &row.ticket
+                && ticket == "test-6"
+            {
+                s.hit(&format!("{} link test-6", row.id));
+                s.bounds("Step document test-6");
+                s.hit("Back to steps");
+            }
+            s.hit(&format!("Done {}", row.id));
+            s.draw();
+        }
+        s.hit("Show done (7)");
+        s.bounds(&format!("Result {}", step.id));
+        capture(&mut s, width, "history");
+    }
+}
+#[test]
 fn outcome_precedes_settled_ready_notice() {
     if !isolated("steps::outcome_precedes_settled_ready_notice") {
         return;

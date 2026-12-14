@@ -342,16 +342,25 @@ Screen states and their words:
     tab and the repo button only when positive. Watch-only repos show Pull requests at full
     width, with no Your steps tab or step count. Copy takes the optional command or path as text and briefly
     says Copied. Done and Cannot do (one-line reason, cancelable) use the owner path.
-    Show done (n) discloses one row per resolved step with outcome and local date.
+    Keep the ticket ID at the top right as instructions wrap. It opens the ticket, including
+    for an owner hold. Show explicit evidence and existing repo-relative files recognized by
+    the question path rule as links. Use the document view beside the step, or in place of
+    the list below 860px with Back to steps. Never launch an external opener for step links.
+    Done stays one click. Add result opens a cancelable field for a line or short paste;
+    Done & send saves the result and completes the step. Show done (n) discloses one row
+    per resolved step with outcome, optional result and local date.
     Cannot do shows the muted reason after the instruction, wrapping if needed. Instructions,
     Then lines, commands and history are selectable; dragging never submits a response.
     An empty list says “Nothing needs you here.”
 
-    Coordinators use `docket step create INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT]`,
+    `step show --json` includes `evidence` (a list of repo-relative paths or ticket IDs) and
+    `result` (optional text, Done only). Missing fields on older records mean `[]` and `null`.
+    Coordinators use `docket step create INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]...`,
     `docket step list [--all] --json`, `docket step show ID` and, from the asking terminal,
-    `docket step withdraw ID`. Only the owner uses `docket step done ID --owner` or
+    `docket step withdraw ID`. Only the owner uses `docket step done ID --owner [--result TEXT]` or
     `docket step cannot-do ID --reason TEXT --owner`. Resolve the configured repo's coordinator
-    for each notice attempt. Send only the ID and outcome pointer. The window's receipt table
+    for each notice attempt. Send the ID and outcome pointer, plus the result only on a
+    guarded send. Never send a Cannot do reason. The window's receipt table
     retries confirmed refusals, never uncertain sends. Failed delivery cannot undo a save.
 
     Exception for 22c: a watched approval is a durable audit record, not live steering or a

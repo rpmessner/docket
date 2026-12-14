@@ -353,18 +353,17 @@ impl Shell {
             for (n, name) in q.evidence.iter().enumerate() {
                 let key = id.clone();
                 evidence = evidence.child(
-                    div()
-                        .id(("evidence", n))
-                        .map(crate::hit!("evidence"))
-                        .child(Questions.plain(cx, format!("{}. {name}", n.saturating_add(1))))
-                        .when(exit.is_none(), |item| {
-                            item.cursor_pointer()
-                                .text_color(rgb(t.accent))
-                                .hover(Styled::underline)
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.click_question(&key, Command::Inspect(n), cx);
-                                }))
-                        }),
+                    crate::evidence::link(
+                        ("evidence", n),
+                        Questions.plain(cx, format!("{}. {name}", n.saturating_add(1))),
+                        t,
+                        cx,
+                        exit.is_none(),
+                        move |s, cx| {
+                            s.click_question(&key, Command::Inspect(n), cx);
+                        },
+                    )
+                    .map(crate::hit!("evidence")),
                 );
             }
             card = card.child(evidence);

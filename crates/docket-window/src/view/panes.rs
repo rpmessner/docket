@@ -73,7 +73,7 @@ impl Shell {
             ("Backlog", Event::ShowBacklog, self.screen.backlog()),
         ] {
             tabs = tabs.child(
-                tab(t, label, active)
+                tab(t, label, active && !self.desk.step_preview.is_open())
                     .when(event == Event::ShowBacklog, |b| {
                         // A plain count: parked work is not asking for attention.
                         let parked = self.repo().map_or(0, |r| r.backlog().len());
@@ -250,6 +250,9 @@ impl Shell {
                 );
         }
         if self.desk.decision == State::Steps {
+            if self.desk.layout.narrow() && self.desk.step_preview.is_open() {
+                return body.child(self.step_document(t, cx));
+            }
             return body.child(
                 div()
                     .id("steps")
@@ -314,11 +317,18 @@ impl Shell {
                 })
                 .child(self.ticket_tabs(t, cx));
             if let Some(repo) = self.repo() {
-                left = left.child(if self.finder_visible() {
-                    self.body(t, repo, cx)
-                } else {
-                    self.ticket_reading(t, repo, cx)
-                });
+                left = left.child(
+                    if self.decisions_visible()
+                        && self.desk.decision == State::Steps
+                        && self.desk.step_preview.is_open()
+                    {
+                        self.step_document(t, cx)
+                    } else if self.finder_visible() {
+                        self.body(t, repo, cx)
+                    } else {
+                        self.ticket_reading(t, repo, cx)
+                    },
+                );
             } else {
                 left = left.children(self.outage(t));
             }

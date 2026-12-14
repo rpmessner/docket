@@ -22,6 +22,12 @@ fn show(row: &OwnerStep) -> io::Result<()> {
     if let Some(text) = &row.copy {
         writeln!(out, "Copy: {text}")?;
     }
+    for item in &row.evidence {
+        writeln!(out, "Evidence: {item}")?;
+    }
+    if let Some(result) = &row.result {
+        writeln!(out, "Result: {result}")?;
+    }
     if let Some(reason) = &row.reason {
         writeln!(out, "Reason: {reason}")?;
     }
@@ -42,12 +48,13 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
             }
             return rows.iter().try_for_each(show).map_err(CliError::Stdout);
         }
-        ("step create", [instruction]) => store.create(
+        ("step create", [instruction]) => store.create_with_evidence(
             option("--ticket"),
             instruction,
             option("--then").ok_or_else(|| usage("missing --then"))?,
             option("--copy"),
             &asker()?,
+            args.step_evidence.clone(),
         )?,
         ("step show", [id]) => store
             .list()?
@@ -61,7 +68,7 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
                     who = asker()?;
                     Action::Withdraw(&who)
                 }
-                "step done" => Action::Done,
+                "step done" => Action::Done(option("--result")),
                 "step cannot-do" => {
                     Action::CannotDo(option("--reason").ok_or_else(|| usage("missing --reason"))?)
                 }

@@ -111,6 +111,55 @@ esac
         assert!(!root.join("messages").exists());
     }
     #[test]
+    fn evidence_and_result_round_trip() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let create = [
+            "step",
+            "create",
+            "Check",
+            "--then",
+            "Verify",
+            "--evidence",
+            "guide.md",
+            "--evidence",
+        ];
+        for bad in [
+            "../outside",
+            "/absolute",
+            "https://example.org",
+            "",
+            "two\nlines",
+        ] {
+            invoke(root, "t42", &[&create[..], &[bad]].concat(), false);
+        }
+        let step: Item = serde_json::from_slice(&run(&[&create[..], &["app-1"]].concat())).unwrap();
+        let show = || {
+            serde_json::from_slice::<docket_core::steps::OwnerStep>(&run(&[
+                "step", "show", &step.id,
+            ]))
+            .unwrap()
+        };
+        assert_eq!(show().evidence, ["guide.md", "app-1"]);
+        assert_eq!(show().result, None);
+        let result = "Backup complete\n42 files";
+        run(&["step", "done", &step.id, "--owner", "--result", result]);
+        assert_eq!(show().result.as_deref(), Some(result));
+        assert!(
+            fs::read_to_string(root.join("messages"))
+                .unwrap()
+                .contains(result)
+        );
+        let path = root.join("steps").join(format!("{}.json", step.id));
+        writeln!(fs::File::create(path).unwrap(), r#"{{"id":"{}","repo":"app","instruction":"Check","then":"Verify","asked_by":"t42","created":"2026-01-01T00:00:00Z","state":"open"}}"#, step.id).unwrap();
+        assert_eq!(show().evidence, Vec::<String>::new());
+        assert_eq!(show().result, None);
+        run(&["step", "done", &step.id, "--owner"]);
+    }
+    #[test]
     fn owner_steps() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();

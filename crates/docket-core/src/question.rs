@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 pub mod delivery;
 mod record;
+pub(crate) use record::local_evidence;
 mod store;
 pub use record::{Asker, Draft, Entry, Header, Question, pull_identity};
 pub use store::{Change, Questions};
