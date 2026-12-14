@@ -255,6 +255,46 @@ impl Shell {
         }
         list
     }
+    fn next_action(
+        r: &OwnerStep,
+        pane: crate::selection::Pane,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        div()
+            .text_color(rgb(t.muted))
+            .text_size(px(13.))
+            .child(pane.plain(cx, format!("Agent's next step: {}", r.then)))
+    }
+
+    pub(super) fn trial_card(
+        &self,
+        id: &str,
+        pane: crate::selection::Pane,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let hold = self.repo()?.owner_hold(id, self.live.as_ref())?;
+        let step = self.owner_rows(self.repo).iter().find(|s| {
+            s.ticket.as_deref() == Some(id) && s.created == hold.at && s.state == State::Open
+        })?;
+        let row = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .py_1()
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(pane.plain(cx, step.instruction.clone())),
+            )
+            .child(Self::next_action(step, pane, t, cx))
+            .when_some(self.steps.errors.get(&step.id), |d, error| {
+                d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
+            });
+        Some(self.step_actions(step, row, t, cx))
+    }
+
     fn step_row(&self, r: &OwnerStep, t: Theme, cx: &Context<Self>) -> Div {
         let link = |name: String| {
             let target = name.clone();
@@ -303,12 +343,7 @@ impl Shell {
                         d.child(div().flex_none().text_size(px(12.)).child(link(id)))
                     }),
             )
-            .child(
-                div()
-                    .text_color(rgb(t.muted))
-                    .text_size(px(13.))
-                    .child(StepText.plain(cx, format!("Then: {}", r.then))),
-            )
+            .child(Self::next_action(r, StepText, t, cx))
             .when(!links.is_empty(), |d| {
                 d.child(
                     div()
@@ -554,6 +589,13 @@ impl Shell {
                                 })
                             {
                                 holds.remove(ticket);
+                                if let Some(checkout) =
+                                    model.repos.iter_mut().find(|r| r.root == root)
+                                    && let crate::model::Health::Readable(repo) =
+                                        &mut checkout.health
+                                {
+                                    repo.observe_step_outcome(&record);
+                                }
                             }
                             if let Some(row) = model
                                 .steps

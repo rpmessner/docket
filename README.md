@@ -91,7 +91,7 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
 - **Timeline**: click a row to read a ticket, or hover over it to choose **Still wanted**,
   **Backlog** or **Close as stale** without opening it. Confirm a close in the row. Use **Undo**
   there to reverse a saved change.
-- **Backlog**: parked tickets, oldest first. Click a title to reconsider the ticket, then
+- **Backlog**: tickets you parked or chose to keep, oldest first. Click a title to reconsider the ticket, then
   **Close** to return. **Bring back** reopens it only under an approved epic. **Mark go** reopens and approves it;
   one **Undo** reverses both changes. Confirm **Close as stale** to close it instead.
 - **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
@@ -105,14 +105,18 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.
 
-- **Go**: approved work and any legacy unmarked tickets except epics with open children. Ready work comes first,
-  then **Stalled** shows approved tickets with no visible progress and why. **Not ready yet**
-  names the blockers or says **Building**. The badge counts only legacy unmarked tickets.
+- **Go**: **New, needs your decision** comes first. Click a title to read the ticket.
+  **Approve** reopens it and marks it Go. **Keep in Backlog** leaves it parked and moves
+  it to the Backlog tab. Either choice offers **Undo**. The Go and project badges count
+  new tickets plus legacy unmarked rows. The window sends one notice per batch of arrivals.
+  Below New, **Ready** lists unmarked work you can start. **Stalled** shows approved tickets
+  with no visible progress and why. **Not ready yet** names the blockers or says **Building**.
   Click a title to read it. Choose **Mark go** or **Backlog** on any unmarked row. Approving blocked work
   doesn't start it. **Mark all go** covers ready rows only. Hover to preview, then click and
   confirm. Both approvals offer **Undo**. **Approved** shows builds,
   holds, unclaimed work and tickets waiting on you for a step, question or pull request.
-  **View step** opens the request in Your steps.
+  **View step** opens the request in Your steps. For an owner hold, you can also choose
+  **Done** or **Cannot do** directly in Approved or on the ticket.
 - **Answered**: past answers, newest first. The count includes merge approvals. Choose **Merge**
   to see just those approvals or **All** to include them with other answers. Press **/** to search
   by title, question text, answer, ticket ID or pull request number. **Escape** clears the search.
@@ -254,7 +258,10 @@ docket build-limit 3 --owner     # how many builds may run at once (--repo for o
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
 
-New tickets inherit Go from an approved epic or start in Backlog. Removing the last
+New tickets inherit Go from an approved epic or start in Backlog. Filing with `docket new`
+asks for a decision in Go when there is no approval. No separate question or step is needed.
+Until approved, the ticket stays out of Ready and the build queue. Keep decisions live in
+`<git common dir>/docket/kept/`, shared by the clone’s worktrees. Removing the last
 approval parks affected work with a dated note. Parking clears the ticket's own Go mark
 and suspends inheritance. **Bring back** needs an approved epic. **Mark go** or
 `docket go ID --owner` brings the ticket back with its own approval.
@@ -286,7 +293,8 @@ never count as builds.
 
 Run `docket stalled` in the checkout. It lists those builds and approved tickets with no running build,
 open question or owner step, active hold, or open pull request naming the ticket in its
-branch, title or body. A stalled blocker stalls the whole chain. The report groups those
+branch, title or body. A re-scope hold older than an hour counts as stalled.
+A stalled blocker stalls the whole chain. The report groups those
 tickets under the cause. Waiting for a Backlog ticket counts as accounted for; waiting for
 a legacy unmarked ticket does not. The window shows the nonzero count beside Builds.
 
@@ -332,6 +340,7 @@ If delivery fails or is uncertain, the outcome stays saved. Check `step show ID`
 From a Herdr session, record what needs to happen before a build can start:
 
 ```sh
+docket hold app-1 --waits-on owner --reason 'Open Filters and choose Saved. You should see your last search.'
 docket hold app-2 --reason 'Wait for the new API' --waits-on lib-7
 docket hold app-3 --reason 'Split the import and export tasks'  # re-scope
 docket hold --list --json
@@ -345,8 +354,9 @@ Use `step create` for new owner requests.
 
 Otherwise the main checkout removes a hold only after two full reads agree:
 the held ticket closed, the ticket it awaits closed, or the owner revoked the original Go.
-A blocked or temporarily missing ticket keeps its hold. A held `in_progress` ticket shows
-as building. If it returns to open without closing, the hold applies again.
+A blocked or temporarily missing ticket keeps its hold. An owner hold shows as **waiting on you**
+even on an `in_progress` ticket unless a live build is running. It appears in `ready --go` with
+the instruction in `hold.reason`, not in plain `ready`. Other held claims show as building.
 The window skips held work, open linked steps and questions, and open pull requests whose branch names
 include the ticket ID. It sends one ready notice when the last such wait ends.
 

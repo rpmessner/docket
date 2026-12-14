@@ -61,10 +61,34 @@ impl Repository {
             .filter(|id| self.get(id).is_none())
     }
 
+    /// The same approval and hold snapshot used to project an owner step.
+    /// A live build temporarily hides the request on ticket surfaces.
+    #[must_use]
+    pub fn owner_hold(&self, id: &str, live: Option<&BTreeSet<String>>) -> Option<&Hold> {
+        let hold = self.holds.records.get(id)?;
+        (hold.waits_on == "owner"
+            && !live.is_some_and(|ids| ids.contains(id))
+            && self.go_source(id).is_some()
+            && self.evidence(id, hold, None) == Event::Keep)
+            .then_some(hold)
+    }
+
+    /// Reflect a published outcome in this snapshot only, never a replacement hold.
+    pub fn observe_step_outcome(&mut self, step: &crate::steps::OwnerStep) {
+        if step.state != crate::steps::State::Open
+            && let Some(id) = &step.ticket
+            && self
+                .owner_hold(id, None)
+                .is_some_and(|hold| hold.at == step.created)
+        {
+            self.holds.records.remove(id);
+        }
+    }
+
     fn ready_approval(&self, id: &str) -> Option<&str> {
         let ticket = self.get(id)?;
         if ticket.ticket_type == TicketType::Epic
-            || graph::state(self, ticket, Some(&BTreeSet::new())) != graph::State::Ready
+            || graph::eligibility(self, ticket, Some(&BTreeSet::new())) != graph::State::Ready
         {
             return None;
         }

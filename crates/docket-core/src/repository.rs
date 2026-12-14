@@ -69,6 +69,7 @@ pub struct Repository {
     pub(crate) config: crate::config::Config,
     tickets: BTreeMap<String, Ticket>,
     legacy: BTreeMap<String, ticket::GoMark>,
+    kept: BTreeMap<String, ticket::GoMark>,
     pub(crate) conflicts: BTreeSet<String>,
     stale: Vec<String>,
     unknown: Vec<String>,
@@ -262,6 +263,7 @@ impl Repository {
         let mut repository = Self {
             root: root.into(),
             legacy,
+            kept: BTreeMap::new(),
             conflicts: BTreeSet::new(),
             stale: Vec::new(),
             unknown: Vec::new(),
@@ -458,8 +460,12 @@ impl Repository {
         ticket_type: Option<&str>,
         live: Option<&BTreeSet<String>>,
     ) -> Vec<&Ticket> {
-        let mut tickets = self.ready_with_live(status, ticket_type, live);
-        tickets.retain(|t| self.go_source(&t.id).is_some());
+        let mut tickets = self.list(status, ticket_type);
+        tickets.retain(|t| {
+            t.ticket_type != TicketType::Epic
+                && self.go_source(&t.id).is_some()
+                && crate::graph::eligibility(self, t, live) == crate::graph::State::Ready
+        });
         tickets.sort_by(|a, b| {
             a.priority
                 .cmp(&b.priority)

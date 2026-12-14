@@ -47,8 +47,11 @@ pub struct Evidence<'a> {
     pub pulls: BTreeMap<String, u64>,
 }
 
+// Match dispatch's stale_holds grace period for coordinator re-scoping.
+const RESCOPE_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
+
 impl Evidence<'_> {
-    fn direct(&self, id: &str) -> Option<Accounted> {
+    fn direct(&self, id: &str, now: jiff::Timestamp) -> Option<Accounted> {
         use crate::herdr::Turn;
         let build = self
             .terminals
@@ -81,6 +84,15 @@ impl Evidence<'_> {
             });
         }
         if let Some(hold) = self.holds.and_then(|holds| holds.get(id)) {
+            if hold.waits_on == "rescope"
+                && let Ok(at) = hold.at.parse::<jiff::Timestamp>()
+                && now.duration_since(at) > RESCOPE_GRACE
+            {
+                return Some(Accounted::Stalled {
+                    root: id.into(),
+                    why: format!("held over an hour without a wait target: {}", hold.reason),
+                });
+            }
             return Some(Accounted::Held {
                 reason: hold.reason.clone(),
             });
@@ -165,6 +177,16 @@ fn waiting(
 /// dependencies. A single unaccounted open blocker is enough to stall the row.
 #[must_use]
 pub fn account(repo: &Repository, evidence: &Evidence<'_>) -> BTreeMap<String, Accounted> {
+    account_at(repo, evidence, jiff::Timestamp::now())
+}
+
+/// Use a single observation time for all tickets and their blockers.
+#[must_use]
+pub fn account_at(
+    repo: &Repository,
+    evidence: &Evidence<'_>,
+    now: jiff::Timestamp,
+) -> BTreeMap<String, Accounted> {
     let mut known = BTreeMap::new();
     let mut visiting = BTreeSet::new();
     let mut stack: Vec<_> = repo.approved_work().map(|t| (t, false)).collect();
@@ -181,7 +203,7 @@ pub fn account(repo: &Repository, evidence: &Evidence<'_>) -> BTreeMap<String, A
                 id.clone(),
                 waiting(repo, ticket, &known, evidence.terminals.is_none()),
             );
-        } else if let Some(value) = evidence.direct(id) {
+        } else if let Some(value) = evidence.direct(id, now) {
             known.insert(id.clone(), value);
         } else if visiting.insert(id) {
             stack.push((ticket, true));
@@ -240,7 +262,7 @@ mod tests {
             ("test-3", "t3", "build_error"),
             ("test-4", "t4", "building"),
         ] {
-            let result = evidence.direct(id).unwrap();
+            let result = evidence.direct(id, jiff::Timestamp::UNIX_EPOCH).unwrap();
             let row: Row = serde_json::from_slice(&serde_json::to_vec(&result).unwrap()).unwrap();
             assert_eq!(row.kind, kind);
             assert_eq!(row.terminal, terminal);

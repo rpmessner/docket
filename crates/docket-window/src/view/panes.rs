@@ -98,7 +98,7 @@ impl Shell {
                         let parked = self
                             .ticket_repos()
                             .iter()
-                            .map(|r| r.backlog().len())
+                            .map(|r| r.decided_backlog().len())
                             .fold(0, usize::saturating_add);
                         b.map(crate::hit!("Backlog tab")).when(parked > 0, |b| {
                             b.child(div().text_color(rgb(t.muted)).child(format!("({parked})")))

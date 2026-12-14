@@ -225,6 +225,38 @@ impl Facts {
         )
     }
 }
+fn filter_description(status: Option<&str>, kind: Option<&str>) -> String {
+    [
+        status.map(|s| format!("status={}", if s == "deferred" { "Backlog" } else { s })),
+        kind.map(|k| format!("type={k}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
+// Count by type, independent of the status filter. Open epics are containers.
+fn ready_counts(
+    repo: &Repository,
+    kind: Option<&str>,
+    live: Option<&std::collections::BTreeSet<String>>,
+) -> (usize, usize) {
+    use docket_core::graph::{State, state};
+    let mut blocked = 0_usize;
+    let mut active = 0_usize;
+    for ticket in repo.list(None, kind) {
+        match state(repo, ticket, live) {
+            State::Building => active = active.saturating_add(1),
+            State::Blocked if ticket.ticket_type != TicketType::Epic && !ticket.is_backlogged() => {
+                blocked = blocked.saturating_add(1);
+            }
+            State::Closed | State::Ready | State::Blocked => (),
+        }
+    }
+    (blocked, active)
+}
+
 pub(crate) fn tickets(
     repo: &Repository,
     status: Option<&str>,
@@ -271,7 +303,8 @@ pub(crate) fn tickets(
                 .iter()
                 .map(|ticket| Ready {
                     ticket,
-                    stale_claim: docket_core::graph::stale_claim(ticket, live),
+                    stale_claim: docket_core::graph::stale_claim(ticket, live)
+                        && repo.owner_hold(&ticket.id, live).is_none(),
                     pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
                     hold: facts.holds.get(&ticket.id),
                     pulls_checked: matches!(list, List::Go { .. }).then_some(false),
@@ -281,14 +314,7 @@ pub(crate) fn tickets(
     }
     let mut out = io::stdout().lock();
     if tickets.is_empty() {
-        let filters = [
-            status.map(|s| format!("status={}", if s == "deferred" { "Backlog" } else { s })),
-            kind.map(|k| format!("type={k}")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(", ");
+        let filters = filter_description(status, kind);
         if matches!(list, List::Unmarked) {
             return writeln!(out, "Nothing is waiting for your Go.");
         }
@@ -296,22 +322,7 @@ pub(crate) fn tickets(
             return writeln!(out, "No matching approved work is ready.");
         }
         if matches!(list, List::Ready) {
-            // Count by type, independent of the status filter. An open epic is
-            // a container, not blocked work. Reuse the core eligibility rule.
-            let mut blocked = 0_usize;
-            let mut active = 0_usize;
-            for ticket in repo.list(None, kind) {
-                use docket_core::graph::{State, state};
-                match state(repo, ticket, live) {
-                    State::Building => active = active.saturating_add(1),
-                    State::Blocked
-                        if ticket.ticket_type != TicketType::Epic && !ticket.is_backlogged() =>
-                    {
-                        blocked = blocked.saturating_add(1);
-                    }
-                    State::Closed | State::Ready | State::Blocked => (),
-                }
-            }
+            let (blocked, active) = ready_counts(repo, kind, live);
             let scope = if filters.is_empty() {
                 String::new()
             } else {
@@ -329,7 +340,9 @@ pub(crate) fn tickets(
     }
     for ticket in tickets {
         summary(&mut out, ticket, "")?;
-        if docket_core::graph::stale_claim(ticket, live) {
+        if let Some(hold) = repo.owner_hold(&ticket.id, live) {
+            writeln!(out, "  waiting on you: {}", hold.reason)?;
+        } else if docket_core::graph::stale_claim(ticket, live) {
             writeln!(out, "  claimed, nothing running")?;
         }
     }

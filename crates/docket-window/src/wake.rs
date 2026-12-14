@@ -364,7 +364,7 @@ impl Shell {
         let address = address.map(str::to_owned);
         let ids = match &notice {
             Wake::Triage(id, _) => id.clone(),
-            Wake::Ready(ids) => ids.join(" "),
+            Wake::Ready(ids) | Wake::NewTickets(ids) => ids.join(" "),
             Wake::Merged(_, n) | Wake::Closed(_, n) => format!("#{n}"),
         };
         let root = root.to_owned();
@@ -382,7 +382,9 @@ impl Shell {
                         Wake::Merged(..) | Wake::Closed(..) => {
                             config.resolve_pull(&checkout, &snapshot)
                         }
-                        Wake::Ready(_) | Wake::Triage(..) => config.resolve(&checkout, &snapshot),
+                        Wake::Ready(_) | Wake::NewTickets(_) | Wake::Triage(..) => {
+                            config.resolve(&checkout, &snapshot)
+                        }
                     };
                     // Ready receipts belong to a specific destination. A changed route
                     // gets its own catch-up batch on refresh, never this paste as well.

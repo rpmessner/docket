@@ -85,7 +85,8 @@ fn three_projects(width: f32) -> Session {
                 template
                     .replace("test-1", "test-2")
                     .replace("status: open", "status: deferred")
-                    .replace("Read me", "Archive old builds"),
+                    .replace("Read me", "Archive old builds")
+                    + "\n## Notes\n- 2026-12-13 owner: Backlog\n",
             ),
         ] {
             let file = file.replace("test", name);

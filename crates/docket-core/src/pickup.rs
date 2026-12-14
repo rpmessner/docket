@@ -63,10 +63,11 @@ impl Pickup {
     }
 }
 
-/// A held claim stays visibly building even between live label updates.
+/// Owner handoff ends a claim's building fallback, not a live build.
 #[must_use]
 pub fn building(ticket: &crate::Ticket, hold: Option<&Hold>, live: bool) -> bool {
-    live || (hold.is_some() && ticket.status() == crate::Status::InProgress)
+    live || (hold.is_some_and(|h| h.waits_on != "owner")
+        && ticket.status() == crate::Status::InProgress)
 }
 
 #[must_use]

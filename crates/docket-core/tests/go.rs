@@ -209,6 +209,47 @@ mod tests {
     }
 
     #[test]
+    fn trial_leaves_ready_but_stays_in_pickup_until_a_build_runs() {
+        use docket_core::graph::{State, state};
+        let dir = batch_fixture();
+        let load = || Repository::load(dir.path()).unwrap();
+        let id = "test-1";
+        load()
+            .edit_go(id, true, Some(docket_core::Role::Owner))
+            .unwrap();
+        load()
+            .hold(id, "Open Filters. Expect Saved.", "owner", "t1", &[])
+            .unwrap();
+        let repo = load();
+        let ticket = repo.get(id).unwrap();
+        let empty = std::collections::BTreeSet::new();
+        let running = std::collections::BTreeSet::from([id.to_owned()]);
+        for live in [None, Some(&empty), Some(&running)] {
+            let building = live == Some(&running);
+            assert_eq!(
+                state(&repo, ticket, live),
+                if building {
+                    State::Building
+                } else {
+                    State::Blocked
+                }
+            );
+            assert!(
+                !repo
+                    .ready_with_live(None, None, live)
+                    .iter()
+                    .any(|t| t.id == id)
+            );
+            assert_eq!(
+                repo.ready_go_with_live(None, None, live)
+                    .iter()
+                    .any(|t| t.id == id),
+                !building
+            );
+        }
+    }
+
+    #[test]
     fn hold_tracks_the_original_go_even_when_shadowed() {
         use docket_core::Role::Owner;
         let dir = batch_fixture();
@@ -276,6 +317,55 @@ mod tests {
                 ("test-4", None, None)
             ]
         );
+    }
+
+    #[test]
+    fn new_backlog_decisions_survive_reload_and_undo() {
+        use docket_core::Role::Owner;
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).unwrap();
+        for (id, reason) in [
+            (1, "Created without an approved epic"),
+            (2, "Deferred by request"),
+            (4, "Go removed from test-4"),
+        ] {
+            let path = root.join(format!("tickets/test-{id}.md"));
+            let text = fs::read_to_string(&path)
+                .unwrap()
+                .replace("status: open", "status: deferred");
+            writeln!(
+                fs::File::create(path).unwrap(),
+                "{text}\n## Notes\n- 2026-12-14 docket: Backlog: {reason}"
+            )
+            .unwrap();
+        }
+        let new = || {
+            load()
+                .new_tickets()
+                .iter()
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(new(), ["test-1", "test-2"]);
+        let mut repo = load();
+        assert!(!repo.unmarked_ready(None).contains("test-1"));
+        assert!(repo.keep_backlog("test-1", None).is_err());
+        assert!(repo.approve_new("test-1", None).is_err());
+        let mut stale = load();
+        let saved = repo.keep_backlog("test-1", Some(Owner)).unwrap();
+        assert!(stale.approve_new("test-1", Some(Owner)).is_err());
+        assert!(stale.keep_backlog("test-1", Some(Owner)).is_err());
+        assert!(stale.undo_keep(&saved, None).is_err());
+        assert_eq!(new(), ["test-2"]);
+        assert!(load().get("test-1").unwrap().is_backlogged());
+        load().undo_keep(&saved, Some(Owner)).unwrap();
+        assert_eq!(new(), ["test-1", "test-2"]);
+        let undo = load().approve_new("test-1", Some(Owner)).unwrap();
+        assert_eq!(new(), ["test-2"]);
+        assert!(load().ready_go(None, None).iter().any(|t| t.id == "test-1"));
+        undo.undo(root, Owner).unwrap();
+        assert_eq!(new(), ["test-1", "test-2"]);
     }
 
     #[test]

@@ -400,7 +400,7 @@ Screen states and their words:
     Done & send saves the result and completes the step. Show done (n) discloses one row
     per resolved step with outcome, optional result and local date.
     Cannot do shows the muted reason after the instruction, wrapping if needed. Instructions,
-    Then lines, commands and history are selectable; dragging never submits a response.
+    agent next steps, commands and history are selectable; dragging never submits a response.
     An empty list says “Nothing needs you here.”
 
     `step show --json` includes `evidence` (a list of repo-relative paths or ticket IDs) and
@@ -461,6 +461,11 @@ Screen states and their words:
     applies again. A linked checkout may list a hold’s step but cannot resolve it.
     Keep all approved rows under “Approved”. A ticket waiting on a step retains its
     waiting-on-you state and links to that request in Your steps.
+    For an installed trial, use `--waits-on owner` with the action and expected result as the reason.
+    Show that instruction and the same step's Done and Cannot do controls in Approved and the ticket
+    reader. Label the follow-up as the agent's next step. Count owner waits as blocked, not Ready
+    or stale claims, in ticket views. Omit them from plain `ready` but include them in `ready --go`
+    with `pickup: waiting_on_you` and `hold.reason`. Do not change Go or create a second request.
 
     Holds, open linked steps and questions, and branch pulls suppress ready notices, including catch-up.
     Step outcomes, like answers, notify immediately after publication, without waiting for a refresh.
@@ -579,11 +584,24 @@ Screen states and their words:
     park over a later mark or restore a revoked mark. Use owner triage, not `update --status
     deferred`, to park directly marked work.
 
-    Go's decision list and `ready --unmarked` should be empty after migration. They show
-    legacy unmarked work except epics with open children.
-    List Ready first, then Not ready yet, newest first in each group with natural ID ties.
-    Show blocker titles or Building. Each decision row offers Mark go and Backlog. The badge
-    counts these rows, not receipts or approved work. Mark all go previews and marks only
+    (docket-s2p) New is a subset of Backlog, not a third status. Filing without approval
+    requests a decision. Lead Go with **New, needs your decision**, including epics. Show
+    title, ID, type, first line of the reason and an epic’s open descendant count. The title
+    opens the reader. **Approve** uses Mark go. **Keep in Backlog** writes an owner and UTC
+    timestamp to `<git common dir>/docket/kept/<id>` without changing the ticket or granting
+    approval. Offer Undo for either action. Only decided rows appear on the Backlog tab.
+
+    Without a keep record or conflicting Go mark, treat deferred tickets as new unless dated
+    Notes show owner parking (`Backlog`, `Backlog: …`, `deferred`) or docket parking for Go
+    removal, approval undo, parking an epic or `park-unmarked`. Creation, `Deferred by request`
+    and ordinary edit notes do not count. Never migrate on read. Count New and legacy rows
+    together on Go and project badges (44). Notify the owner and coordinator once per project
+    batch of arrivals, not on each refresh. New stays out of `ready --unmarked` and the queue.
+
+    Legacy unmarked work except epics with open children follows New. `ready --unmarked`
+    should be empty after migration. List Ready then Not ready yet, newest first in each group
+    with natural ID ties. Show blocker titles or Building. Each legacy row offers Mark go and
+    Backlog. Do not count receipts or approved work. Mark all go previews and marks only
     ready rows. Approval never overrides dependencies, live builds or pickup rules.
 
 38. (owner, docket-dnc.37.23) A failed check or merge conflict takes precedence over
@@ -618,10 +636,11 @@ Screen states and their words:
     | Evidence for one ticket, in order | `stalled --json` `accounted.kind` and fields | `ready --go --json` `pickup` / window |
     | --- | --- | --- |
     | Running build (12), including a live terminal without status | `building`: terminal | omitted from ready; `building` in capacity and window |
-    | No live build terminal and `in_progress` with a hold or without Herdr | — | `building` fallback when shown |
+    | Owner hold, even on `in_progress` or without Herdr | — | `waiting_on_you` with the instruction, not a stale claim |
+    | No live build terminal and other `in_progress` with a hold or without Herdr | — | `building` fallback when shown |
     | Open question, then open owner step (including an active owner hold) | `asked`: id | `waiting_on_you` (`held` if also held for a ticket or re-scope) |
-    | Active ticket or re-scope hold | `held`: reason | `held` |
-    | Owner hold without a visible step | `held`: reason | `waiting_on_you` |
+    | Re-scope hold without a wait target, strictly older than 60 minutes | `stalled`: ticket ID as root, why includes hold reason | `held` |
+    | Other active hold (including re-scope at exactly 60 minutes) | `held`: reason | `held` |
     | Open pull naming the ID in head branch, title or body | `in_review`: pull number | window: `waiting_on_you` for a branch match; CLI: — |
     | Live build reporting `error` | `build_error`: terminal | `build_error` |
     | Live build reporting `blocked` | `build_blocked`: terminal | `build_blocked` |

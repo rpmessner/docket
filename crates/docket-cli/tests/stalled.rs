@@ -305,6 +305,54 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
     }
 
     #[test]
+    fn aged_rescope_reports_the_reason_and_stalls_dependants() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        run(root, &["hold", ROOT, "--reason", "Check layout"]);
+        report(root, "held");
+        let path = root.join(".git/docket/hold").join(ROOT);
+        let mut hold: docket_core::pickup::Hold =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        hold.at = "2000-01-01T00:00:00Z".into();
+        serde_json::to_writer(fs::File::create(path).unwrap(), &hold).unwrap();
+        report(root, "stalled");
+        assert!(run(root, &["stalled", "--json"]).contains("without a wait target: Check layout"));
+        assert_turn(root, "done", "stalled", Some("held"), 0);
+        assert!(run(root, &["stalled", "--json"]).contains("without a wait target: Check layout"));
+        assert_turn(root, "working", "building", None, 1);
+    }
+
+    #[test]
+    fn trial_is_waiting_not_an_idle_claim() {
+        #[derive(Deserialize)]
+        struct Ready {
+            id: String,
+            pickup: String,
+            hold: Option<docket_core::pickup::Hold>,
+            stale_claim: Option<bool>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        fs::File::create_new(root.join("live")).unwrap();
+        run(root, &["update", LONE, "--status", "in_progress"]);
+        let instruction = "Open Filters. You should see Saved.";
+        run(
+            root,
+            &["hold", LONE, "--waits-on", "owner", "--reason", instruction],
+        );
+        let json = run(root, &["ready", "--go", "--json"]);
+        let rows: Vec<Ready> = serde_json::from_str(&json).unwrap();
+        let row = rows.into_iter().find(|r| r.id == LONE).unwrap();
+        assert_eq!(row.pickup, "waiting_on_you");
+        assert_eq!(row.hold.unwrap().reason, instruction);
+        assert!(row.stale_claim.is_none());
+        assert!(!run(root, &["ready", "--go", "--unclaimed"]).contains(LONE));
+        assert!(!run(root, &["ready", "--json"]).contains(LONE));
+    }
+
+    #[test]
     fn december_chain_and_lone_ticket() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
