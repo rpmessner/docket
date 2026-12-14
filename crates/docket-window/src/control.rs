@@ -82,7 +82,11 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
 }
 impl Shell {
     pub(super) fn repo(&self) -> Option<&docket_core::Repository> {
-        self.model.as_ref()?.repos.get(self.repo)?.readable()
+        self.model
+            .as_ref()?
+            .repos
+            .get(self.ticket_index()?)?
+            .readable()
     }
     fn screen_name(&self, state: State) -> String {
         if state == State::Questions && self.desk.answers != crate::answered::State::Waiting {
@@ -296,7 +300,7 @@ impl Shell {
         let Some(repo) = self
             .model
             .as_ref()
-            .and_then(|m| m.repos.get(self.repo)?.readable())
+            .and_then(|m| m.repos.get(self.ticket_index()?)?.readable())
         else {
             return;
         };
@@ -368,7 +372,9 @@ impl Shell {
         result
     }
     fn route_graph(&mut self, event: Event, target: Option<&str>, to: State) {
-        if event == Event::Switch
+        if self.all_projects() && event == Event::Home {
+            self.graph = graph::Viewport::at_map();
+        } else if event == Event::Switch
             || (event == Event::ShowGraph && target.is_some() && self.graph.board_epic() != target)
         {
             self.graph = graph::Viewport::default();
@@ -464,7 +470,13 @@ impl Shell {
                 self.evidence.clear();
             }
             self.prepare();
-            if event == Event::ShowGraph && self.graph.many_epics() {
+            if event == Event::ShowGraph && self.all_projects() && target.is_none() {
+                drop(
+                    self.graph
+                        .map
+                        .navigate(crate::overview::Event::BoardMap, None),
+                );
+            } else if event == Event::ShowGraph && self.graph.many_epics() {
                 self.graph.map.graph_tab();
             }
             if self.screen.graph() {

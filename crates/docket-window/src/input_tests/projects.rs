@@ -47,6 +47,172 @@ fn control_keeps_the_ticket_project_until_repo_selection() {
     assert_eq!(s.state().repo.as_deref(), Some("beta"));
 }
 
+fn three_projects(width: f32) -> Session {
+    let dir = tempfile::tempdir().expect("scratch");
+    let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
+    let mut model = Model::default();
+    for name in ["gamma", "alpha", "beta"] {
+        let root = dir.path().join(name);
+        let tickets = root.join("tickets");
+        fs::create_dir_all(&tickets).expect("tickets");
+        {
+            assert!(
+                std::process::Command::new("git")
+                    .args(["init", "-q"])
+                    .current_dir(&root)
+                    .status()
+                    .expect("git")
+                    .success()
+            );
+        }
+        let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+        for (file, text) in [
+            (
+                "test-1",
+                template
+                    .replace("type: task", "type: epic")
+                    .replace("Read me", "Prepare release"),
+            ),
+            (
+                "test-1.1",
+                template
+                    .replace("test-1", "test-1.1")
+                    .replace("parent: null", "parent: test-1")
+                    .replace("Read me", "Check release notes"),
+            ),
+            (
+                "test-2",
+                template
+                    .replace("test-1", "test-2")
+                    .replace("status: open", "status: deferred")
+                    .replace("Read me", "Archive old builds"),
+            ),
+        ] {
+            let file = file.replace("test", name);
+            fs::File::create_new(tickets.join(format!("{file}.md")))
+                .expect("new ticket")
+                .write_all(text.replace("test-", &format!("{name}-")).as_bytes())
+                .expect("write");
+        }
+        model.add_repo(docket_core::Repository::load(&root).expect("load"));
+    }
+    shell.model = Some(model);
+    let mut s = Session::with_shell(shell, dir, width, 689.);
+    s.hit("Project picker");
+    s.draw();
+    s.list_key("enter");
+    s.draw();
+    if width < 800. {
+        s.hit("Tickets");
+        s.draw();
+    }
+    s
+}
+
+#[test]
+fn grouped_finders() {
+    for (width, label) in [(658., "658"), (1198., "1198")] {
+        let mut s = three_projects(width);
+        for tab in ["Board", "List", "Timeline", "Backlog tab", "Graph"] {
+            s.hit(tab);
+            s.draw();
+            assert!(s.state().all_projects, "{label} {tab}");
+            capture(&mut s, &format!("{label}-{tab}"));
+            assert!(s.visible("Section alpha"), "{label} {tab}");
+            let first = s.bounds("Section alpha");
+            assert!(
+                first.top() < s.bounds("Section beta").top(),
+                "{label} {tab}"
+            );
+            if tab == "List" {
+                s.shell.update(&mut s.app, |shell, cx| {
+                    shell
+                        .list_scroll
+                        .scroll_to_item(8, gpui::ScrollStrategy::Top);
+                    cx.notify();
+                });
+                s.draw();
+            }
+            assert!(s.visible("Section gamma"), "{label} {tab}");
+        }
+        assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+        s.hit("tile-alpha-1");
+        s.draw();
+        assert_eq!(s.state().epic.as_deref(), Some("alpha-1"));
+        s.side(gpui::NavigationDirection::Back);
+        assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+        s.side(gpui::NavigationDirection::Forward);
+        assert_eq!(s.state().epic.as_deref(), Some("alpha-1"));
+        s.hit("gamma");
+        s.draw();
+        assert!(!s.state().all_projects);
+        assert_eq!(s.state().tickets, "Dashboard");
+    }
+}
+
+#[test]
+fn grouped_board_mixes_lanes_and_epic_tiles() {
+    let mut s = three_projects(1198.);
+    let root = s.dir.path().join("alpha");
+    for n in [3, 4] {
+        for suffix in ["", ".1"] {
+            let source = root.join(format!("tickets/alpha-1{suffix}.md"));
+            let text = fs::read_to_string(source)
+                .expect("template")
+                .replace("alpha-1", &format!("alpha-{n}"));
+            fs::File::create_new(root.join(format!("tickets/alpha-{n}{suffix}.md")))
+                .expect("new")
+                .write_all(text.as_bytes())
+                .expect("ticket");
+        }
+    }
+    s.shell.update(&mut s.app, |shell, cx| {
+        let mut model = Model::default();
+        for name in ["gamma", "alpha", "beta"] {
+            model.add_repo(docket_core::Repository::load(&s.dir.path().join(name)).expect("load"));
+        }
+        shell.model = Some(model);
+        shell.graph.invalidate();
+        cx.notify();
+    });
+    s.draw();
+    assert!(s.visible("beta-1.1"));
+    assert!(!s.visible("alpha-1.1"));
+    s.hit("tile-alpha-1");
+    s.draw();
+    assert!(s.visible("alpha-1.1"));
+    s.hit("Epic map");
+    s.draw();
+    assert!(s.visible("Section beta"));
+}
+
+#[test]
+fn grouped_board_reader_keeps_its_checkout_through_history() {
+    let mut s = three_projects(1198.);
+    s.hit("alpha-1.1");
+    s.draw();
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("alpha-1.1"));
+    s.side(gpui::NavigationDirection::Back);
+    s.side(gpui::NavigationDirection::Forward);
+    s.hit("Mark go");
+    assert!(s.dir.path().join("alpha/.git/docket/go/alpha-1.1").exists());
+    assert!(!s.dir.path().join("gamma/.git/docket/go/alpha-1.1").exists());
+}
+
+#[test]
+fn grouped_backlog_writes_to_the_row_checkout() {
+    let mut s = three_projects(1198.);
+    s.hit("Backlog tab");
+    s.draw();
+    s.hit("backlog Mark go alpha-2");
+    s.draw();
+    for name in ["alpha", "beta", "gamma"] {
+        let repo = docket_core::Repository::load(&s.dir.path().join(name)).expect("load");
+        let ticket = repo.get(&format!("{name}-2")).expect("ticket");
+        assert_eq!(ticket.own_go().is_some(), name == "alpha");
+    }
+}
+
 fn waiting_projects(width: f32) -> Session {
     let mut s = projects(width, 8);
     s.ask(None);

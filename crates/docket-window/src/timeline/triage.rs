@@ -81,10 +81,11 @@ impl Shell {
             self.triage.groups.clear();
             return;
         }
-        if let Some(chart) = self
-            .repo()
-            .and_then(|r| self.model.as_ref()?.timelines.get(&r.root))
-        {
+        let roots: Vec<_> = self.ticket_repos().iter().map(|r| r.root.clone()).collect();
+        for root in roots {
+            let Some(chart) = self.model.as_ref().and_then(|m| m.timelines.get(&root)) else {
+                continue;
+            };
             for row in &chart.rows {
                 self.triage
                     .groups
@@ -110,14 +111,15 @@ impl Shell {
                 .focus(w, cx);
         }
     }
-    fn decision(&self, id: &str) -> Option<&Decision> {
-        self.triage.rows.get(&self.repo()?.root)?.get(id)
-    }
     // A successful close removes the ticket from the open query. Keep its
     // receipt in the same slot until Undo or the end of this window session.
-    pub(super) fn displayed_rows<'a>(&'a self, chart: &'a Timeline) -> Vec<&'a super::Row> {
+    pub(super) fn displayed_rows<'a>(
+        &'a self,
+        root: &std::path::Path,
+        chart: &'a Timeline,
+    ) -> Vec<&'a super::Row> {
         let mut rows: Vec<_> = chart.rows.iter().collect();
-        if let Some(decisions) = self.repo().and_then(|r| self.triage.rows.get(&r.root)) {
+        if let Some(decisions) = self.triage.rows.get(root) {
             for d in decisions.values() {
                 if d.receipt.is_some() && !chart.contains(&d.row.id) {
                     rows.insert(d.index.min(rows.len()), &d.row);
@@ -126,9 +128,10 @@ impl Shell {
         }
         rows
     }
-    fn decide(&mut self, id: &str, event: Event, cx: &mut Context<Self>) {
-        let Some(repo) = self.repo() else { return };
-        let root = repo.root.clone();
+    fn decide(&mut self, root: PathBuf, id: &str, event: Event, cx: &mut Context<Self>) {
+        if !self.ticket_repos().iter().any(|r| r.root == root) {
+            return;
+        }
         let rows = self.triage.rows.entry(root.clone()).or_default();
         if !rows.contains_key(id) {
             let Some((index, row)) = self
@@ -241,14 +244,20 @@ impl super::Row {
     pub(super) fn controls(
         &self,
         shell: &Shell,
+        repo: &Repository,
         t: Theme,
         picked: bool,
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
-        let d = shell.decision(&self.id);
+        let d = shell
+            .triage
+            .rows
+            .get(&repo.root)
+            .and_then(|rows| rows.get(&self.id));
         let state = d.map_or(State::Idle, |d| d.state);
         let button = |label: &'static str, event, width, color| {
             let id = self.id.clone();
+            let root = repo.root.clone();
             div()
                 .id(label)
                 .map(crate::hit!(format!("{id} {label}")))
@@ -271,7 +280,7 @@ impl super::Row {
                 .child(label)
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     cx.stop_propagation();
-                    shell.decide(&id, event, cx);
+                    shell.decide(root.clone(), &id, event, cx);
                 }))
         };
         let bar = div()
@@ -288,7 +297,7 @@ impl super::Row {
                 shell.triage.groups.get(&self.id),
                 InteractiveElement::track_focus,
             );
-        if let Some(field) = shell.timeline_park(&self.id, t, cx) {
+        if let Some(field) = shell.timeline_park(repo, &self.id, t, cx) {
             return bar
                 .w_full()
                 .on_click(|_, _, cx| cx.stop_propagation())
@@ -302,17 +311,14 @@ impl super::Row {
                     |s| s.opacity(0.).group_hover("timeline-row", |s| s.opacity(1.)),
                 )
                 .child(button("Still wanted", Event::Keep, 94., t.foreground))
-                .when(
-                    shell.repo().and_then(|r| r.open_ticket(&self.id)).is_some(),
-                    |b| {
-                        b.child(Shell::park_button(
-                            &self.id,
-                            crate::backlog::Place::Timeline,
-                            t,
-                            cx,
-                        ))
-                    },
-                )
+                .when(repo.open_ticket(&self.id).is_some(), |b| {
+                    b.child(Shell::park_button(
+                        &self.id,
+                        (&repo.root, crate::backlog::Place::Timeline),
+                        t,
+                        cx,
+                    ))
+                })
                 .child(button("Close as stale", Event::Close, 110., warm)),
             State::Confirming => bar
                 .child(button("Cancel", Event::Cancel, 74., t.foreground))

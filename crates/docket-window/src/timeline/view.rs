@@ -24,11 +24,18 @@ impl Shell {
         self.model.as_ref()?.timelines.get(&self.repo()?.root)
     }
     pub(crate) fn timeline_view(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let Some(chart) = self.timeline() else {
+        let groups: Vec<_> = self
+            .ticket_repos()
+            .into_iter()
+            .filter_map(|repo| {
+                let chart = self.model.as_ref()?.timelines.get(&repo.root)?;
+                Some((repo, chart, self.displayed_rows(&repo.root, chart)))
+            })
+            .collect();
+        let Some((_, chart, _)) = groups.iter().max_by_key(|(_, chart, _)| chart.days) else {
             return div().p_4().child("Timeline unavailable.");
         };
-        let rows = self.displayed_rows(chart);
-        if rows.is_empty() {
+        if groups.iter().all(|(_, _, rows)| rows.is_empty()) {
             return div().p_4().child("No open tickets.");
         }
         let width = i32::try_from(self.ticket_width()).unwrap_or(i32::MAX);
@@ -64,13 +71,18 @@ impl Shell {
             .text_xs()
             .text_color(rgb(t.muted))
             .child(legend)
-            .when(rows.iter().any(|row| row.single), |s| {
-                s.child(
-                    div()
-                        .px_4()
-                        .child("¹ One commit: idle since last note or creation"),
-                )
-            })
+            .when(
+                groups
+                    .iter()
+                    .any(|(_, _, rows)| rows.iter().any(|row| row.single)),
+                |s| {
+                    s.child(
+                        div()
+                            .px_4()
+                            .child("¹ One commit: idle since last note or creation"),
+                    )
+                },
+            )
             .child(hints)
             .child(div().pl(pixels(INSET)).child(axis.header(cx)));
         let mut list = div()
@@ -80,8 +92,21 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .px(pixels(GUTTER));
-        for row in rows {
-            list = list.child(row.view(axis, t, self, cx));
+        for (repo, _, rows) in groups {
+            if rows.is_empty() {
+                continue;
+            }
+            list = list.child(
+                div()
+                    .id(SharedString::from(repo.root.to_string_lossy().into_owned()))
+                    .when(self.all_projects(), |d| {
+                        d.child(Self::section(&repo.root, rows.len(), t))
+                    })
+                    .children(
+                        rows.into_iter()
+                            .map(|row| row.view(axis, t, self, repo, cx)),
+                    ),
+            );
         }
         div()
             .flex()
@@ -196,16 +221,18 @@ fn elapsed(idle: Option<i32>, age: i32) -> String {
 }
 
 impl Row {
-    fn status(&self, shell: &Shell, t: Theme) -> (&'static str, u32) {
+    fn status(
+        &self,
+        shell: &Shell,
+        repo: &docket_core::Repository,
+        t: Theme,
+    ) -> (&'static str, u32) {
         use docket_core::{
             TicketType,
             graph::{self, State},
         };
         let [building, ready, blocked] = t.colors;
-        let Some((repo, ticket)) = shell
-            .repo()
-            .and_then(|repo| Some((repo, repo.get(&self.id)?)))
-        else {
+        let Some(ticket) = repo.get(&self.id) else {
             return ("Unavailable", t.muted);
         };
         let live = shell.live.as_ref();
@@ -224,17 +251,20 @@ impl Row {
         axis: Axis,
         t: Theme,
         shell: &Shell,
+        repo: &docket_core::Repository,
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
-        let (label, color) = self.status(shell, t);
-        let picked = shell.selected.as_deref() == Some(&self.id);
+        let (label, color) = self.status(shell, repo, t);
+        let root = repo.root.clone();
+        let picked = shell.selected.as_deref() == Some(&self.id)
+            && shell.repo().is_some_and(|r| r.root == root);
         let id = self.id.clone();
         let marker = if self.single { "¹" } else { "" };
         let meta = format!("{}{marker}", self.id);
         let title = strip()
             .w_full()
             .h(px(24.))
-            .children(shell.go_marker(&self.id, t))
+            .children(Shell::go_marker(repo, &self.id, t))
             .child(
                 div()
                     .map(crate::hit!(format!("{} title", self.id)))
@@ -254,7 +284,7 @@ impl Row {
             strip()
                 .w(px(300.))
                 .justify_end()
-                .child(self.controls(shell, t, picked, cx)),
+                .child(self.controls(shell, repo, t, picked, cx)),
         );
         strip()
             .id(SharedString::from(id.clone()))
@@ -276,7 +306,11 @@ impl Row {
             .bg(rgb(if picked { t.border } else { t.surface }))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(t.border)))
-            .on_click(cx.listener(move |s, _, _, cx| s.activate(Event::Pick, Some(id.clone()), cx)))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.target_project(&root) {
+                    s.activate(Event::Pick, Some(id.clone()), cx);
+                }
+            }))
             .child(title)
             .child(actions)
             .child(self.track(axis, t))

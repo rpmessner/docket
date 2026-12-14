@@ -104,13 +104,20 @@ impl Shell {
             })
             .collect()
     }
-    fn parked_row(&self, place: Place) -> Option<&Decision> {
-        self.backlog.rows.get(&(self.repo()?.root.clone(), place))
+    fn parked_row(&self, place: (&std::path::Path, Place)) -> Option<&Decision> {
+        self.backlog.rows.get(&(place.0.to_owned(), place.1))
     }
-    fn park_event(&mut self, place: Place, id: &str, event: Event, cx: &mut Context<Self>) {
-        let Some(repo) = self.repo() else { return };
-        let root = repo.root.clone();
-        let key = (root, place);
+    fn park_event(
+        &mut self,
+        key: (PathBuf, Place),
+        id: &str,
+        event: Event,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repo) = self.ticket_repos().into_iter().find(|r| r.root == key.0) else {
+            return;
+        };
+        let reviewed = repo.get(id).cloned();
         let row = self
             .backlog
             .rows
@@ -156,7 +163,6 @@ impl Shell {
         } else {
             String::new()
         };
-        let reviewed = self.repo().and_then(|repo| repo.get(id)).cloned();
         Self::write_backlog(key, id.to_owned(), edit, receipt, reason, reviewed, cx);
     }
     fn write_backlog(
@@ -244,11 +250,12 @@ impl Shell {
 
     pub(crate) fn park_button(
         id: &str,
-        place: Place,
+        (root, place): (&std::path::Path, Place),
         t: Theme,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let target = id.to_owned();
+        let root = root.to_owned();
         t.button(
             SharedString::from(format!("park-{id}")),
             "Backlog".into(),
@@ -268,8 +275,8 @@ impl Shell {
         .on_click(cx.listener(move |s, _, w, cx| {
             cx.stop_propagation();
             s.backlog.rows.retain(|_, r| r.state != State::Reason);
-            s.park_event(place, &target, Event::Ask, cx);
-            if s.parked_row(place)
+            s.park_event((root.clone(), place), &target, Event::Ask, cx);
+            if s.parked_row((&root, place))
                 .is_some_and(|r| r.state == State::Reason)
             {
                 let editor = cx.new(|cx| Editor::reason(t, cx));
@@ -288,7 +295,7 @@ impl Shell {
     pub(crate) fn park_field(
         &self,
         id: &str,
-        place: Place,
+        place: (&std::path::Path, Place),
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
@@ -297,6 +304,7 @@ impl Shell {
             return None;
         }
         let target = id.to_owned();
+        let key = (place.0.to_owned(), place.1);
         Some(
             div()
                 .w_full()
@@ -330,12 +338,12 @@ impl Shell {
                         _ => return,
                     };
                     cx.stop_propagation();
-                    s.park_event(place, &target, event, cx);
+                    s.park_event(key.clone(), &target, event, cx);
                 })),
         )
     }
     fn row_button(
-        place: Place,
+        place: (&std::path::Path, Place),
         id: &str,
         label: &'static str,
         event: Event,
@@ -343,6 +351,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let target = id.to_owned();
+        let key = (place.0.to_owned(), place.1);
         t.button(
             SharedString::from(format!("{id}-{label}")),
             label.into(),
@@ -352,17 +361,22 @@ impl Shell {
         .map(crate::hit!(format!("backlog {label} {id}")))
         .on_click(cx.listener(move |s, _, _, cx| {
             cx.stop_propagation();
-            s.park_event(place, &target, event, cx);
+            s.park_event(key.clone(), &target, event, cx);
         }))
     }
-    pub(crate) fn park_message(&self, place: Place, t: Theme, cx: &Context<Self>) -> Option<Div> {
+    pub(crate) fn park_message(
+        &self,
+        place: (&std::path::Path, Place),
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let row = self.parked_row(place)?;
         let mut line = div().flex().items_center().gap_2().text_xs().px_2().py_1();
         match row.state {
             State::Writing => Some(line.child("Saving…")),
             State::Failed | State::Done => {
                 let id = &row.id;
-                let message = if place == Timeline {
+                let message = if place.1 == Timeline {
                     row.message.clone()
                 } else {
                     format!("{id} · {}", row.message)
@@ -379,83 +393,106 @@ impl Shell {
             State::Reason | State::Idle | State::Confirming => None,
         }
     }
-    pub(crate) fn timeline_park(&self, id: &str, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        self.parked_row(Timeline).filter(|r| r.id == id)?;
-        self.park_field(id, Timeline, t, cx)
-            .or_else(|| self.park_message(Timeline, t, cx))
+    pub(crate) fn timeline_park(
+        &self,
+        repo: &Repository,
+        id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let key = (repo.root.as_path(), Timeline);
+        self.parked_row(key).filter(|r| r.id == id)?;
+        self.park_field(id, key, t, cx)
+            .or_else(|| self.park_message(key, t, cx))
     }
-    pub(crate) fn backlog_view(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
-        let rows = repo.backlog();
-        let mut panel = div()
-            .flex()
-            .flex_col()
+    pub(crate) fn backlog_view(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let mut list = div()
+            .id("backlog-list")
+            .track_scroll(&self.scroll.backlog)
             .flex_1()
-            .min_w_0()
-            .text_sm()
-            .children(self.park_message(Backlog, t, cx));
-        if rows.is_empty() {
+            .min_h_0()
+            .overflow_y_scroll();
+        let mut empty = true;
+        for repo in self.ticket_repos() {
+            let count = repo.backlog().len();
+            let message = self.park_message((&repo.root, Backlog), t, cx);
+            if count == 0 && message.is_none() {
+                continue;
+            }
+            empty &= count == 0;
+            list = list.child(
+                div()
+                    .id(SharedString::from(repo.root.to_string_lossy().into_owned()))
+                    .when(self.all_projects(), |d| {
+                        d.child(Self::section(&repo.root, count, t))
+                    })
+                    .children(message)
+                    .child(self.backlog_rows(repo, t, cx)),
+            );
+        }
+        let mut panel = div().flex().flex_col().flex_1().min_w_0().text_sm();
+        if empty {
             panel = panel.child(div().p_3().child(
                 "Nothing is parked here; choose Backlog in Go or Timeline to park a ticket.",
             ));
         }
-        panel.child(
+        panel.child(list)
+    }
+    fn backlog_rows(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
+        let key = (repo.root.as_path(), Backlog);
+        div().children(repo.backlog().into_iter().map(|row| {
+            let root = repo.root.clone();
+            let id = &row.ticket.id;
+            let target = id.clone();
+            let meta = format!("{id} · Parked {}", row.parked.unwrap_or("date unknown"));
+            let text = |value: String| crate::selection::Pane::Backlog.plain(cx, value);
+            let button = |label, event| Self::row_button(key, id, label, event, t, cx);
+            let actions = div().flex().flex_wrap().gap_2().items_center();
+            let actions = if self
+                .parked_row(key)
+                .is_some_and(|r| r.id == *id && r.state == State::Confirming)
+            {
+                actions
+                    .child(button("Cancel", Event::Cancel))
+                    .child(button("Confirm close", Event::Confirm))
+            } else {
+                actions
+                    .child(button("Bring back", Event::BringBack))
+                    .child(button("Mark go", Event::MarkGo))
+                    .child(button("Close as stale", Event::Close))
+            };
             div()
-                .id("backlog-list")
-                .track_scroll(&self.scroll.backlog)
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(rows.into_iter().map(|row| {
-                    let id = &row.ticket.id;
-                    let target = id.clone();
-                    let meta = format!("{id} · Parked {}", row.parked.unwrap_or("date unknown"));
-                    let text = |value: String| crate::selection::Pane::Backlog.plain(cx, value);
-                    let button = |label, event| Self::row_button(Backlog, id, label, event, t, cx);
-                    let actions = div().flex().flex_wrap().gap_2().items_center();
-                    let actions = if self
-                        .parked_row(Backlog)
-                        .is_some_and(|r| r.id == *id && r.state == State::Confirming)
-                    {
-                        actions
-                            .child(button("Cancel", Event::Cancel))
-                            .child(button("Confirm close", Event::Confirm))
-                    } else {
-                        actions
-                            .child(button("Bring back", Event::BringBack))
-                            .child(button("Mark go", Event::MarkGo))
-                            .child(button("Close as stale", Event::Close))
-                    };
+                .flex()
+                .flex_col()
+                .p_3()
+                .gap_1()
+                .border_b_1()
+                .border_color(rgb(t.border))
+                .child(div().text_xs().text_color(rgb(t.muted)).child(text(meta)))
+                .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .p_3()
-                        .gap_1()
-                        .border_b_1()
-                        .border_color(rgb(t.border))
-                        .child(div().text_xs().text_color(rgb(t.muted)).child(text(meta)))
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("read-backlog-{id}")))
-                                .map(crate::hit!(format!("read backlog {id}")))
-                                .cursor_pointer()
-                                .text_color(rgb(t.accent))
-                                .hover(Styled::underline)
-                                .child(text(row.ticket.title.clone()))
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.activate(crate::Event::Pick, Some(target.clone()), cx);
-                                })),
-                        )
-                        .when_some(crate::go::epic(repo, row.ticket), |d, parent| {
-                            d.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(t.muted))
-                                    .child(text(parent.to_owned())),
-                            )
-                        })
-                        .when_some(row.reason, |d, reason| d.child(text(reason.to_owned())))
-                        .child(actions.mt_1())
-                })),
-        )
+                        .id(SharedString::from(format!("read-backlog-{id}")))
+                        .map(crate::hit!(format!("read backlog {id}")))
+                        .cursor_pointer()
+                        .text_color(rgb(t.accent))
+                        .hover(Styled::underline)
+                        .child(text(row.ticket.title.clone()))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if s.target_project(&root) {
+                                s.activate(crate::Event::Pick, Some(target.clone()), cx);
+                            }
+                        })),
+                )
+                .when_some(crate::go::epic(repo, row.ticket), |d, parent| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.muted))
+                            .child(text(parent.to_owned())),
+                    )
+                })
+                .when_some(row.reason, |d, reason| d.child(text(reason.to_owned())))
+                .child(actions.mt_1())
+        }))
     }
 }
