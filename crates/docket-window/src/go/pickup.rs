@@ -45,10 +45,12 @@ impl Model {
         let pull = pulls.branch_pull(root, id);
         let building = docket_core::pickup::building(ticket, hold, building);
         let target = hold.map(|h| h.waits_on.as_str());
+        let linked = target.filter(|id| docket_core::pickup::ask_id(id));
         let step = self.steps.get(root).and_then(|rows| {
             rows.iter()
                 .filter(|s| {
-                    s.state == docket_core::steps::State::Open && s.ticket.as_ref() == Some(id)
+                    s.state == docket_core::steps::State::Open
+                        && linked.map_or(s.ticket.as_ref() == Some(id), |ask| s.id == ask)
                 })
                 .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created))
         });
@@ -62,7 +64,7 @@ impl Model {
         let reason = if state == Pickup::Building {
             None
         } else {
-            hold.map(|h| h.reason.clone())
+            hold.map(|h| h.instruction().to_owned())
                 .or_else(|| step.map(|s| s.instruction.clone()))
                 .or_else(|| question.map(|q| q.header.title.clone()))
                 .or_else(|| pull.map(|n| format!("Pull request #{n}")))
@@ -152,7 +154,13 @@ impl Shell {
                     &repo.root,
                     ticket,
                     graph::building(ticket, self.live.as_ref())
-                        && repo.owner_hold(id, self.live.as_ref()).is_none(),
+                        && repo.owner_hold(id, self.live.as_ref()).is_none()
+                        && !(self.live.is_none()
+                            && model
+                                .holds
+                                .get(&repo.root)
+                                .and_then(|rows| rows.get(id))
+                                .is_some_and(|h| docket_core::pickup::ask_id(&h.waits_on))),
                     self.terminals.get(id),
                 );
                 if row.state == Pickup::Unclaimed {

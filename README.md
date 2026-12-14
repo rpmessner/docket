@@ -357,10 +357,18 @@ docket release app-2
 Holds live in the shared Git folder under `docket/hold/`. Release removes a hold immediately
 without clearing Go. Existing `--waits-on owner` holds appear in Your steps. In the main
 checkout, Done or Cannot do saves the outcome and immediately releases that exact hold.
-Use `step create` for new owner requests.
+The owner sees `--reason` as an instruction. Say what to do and what to expect.
+For a command to copy, use `docket step create --copy` instead, with no hold.
+
+An open question or step already accounts for its ticket. To record why work waits,
+use `--waits-on` with the open question or step ID from a configured repo instead of
+`owner`. This adds no step. `ready --go --json` shows `waiting_on_you`, the ID in
+`hold.waits_on`, the question title or step instruction in `hold.ask_text` and your note
+in `hold.reason`. `hold --list --json` includes `other_open_ask` when another open ask
+exists on the ticket. Check that ID before releasing a duplicate.
 
 Otherwise the main checkout removes a hold only after two full reads agree:
-the held ticket closed, the ticket it awaits closed, or the owner revoked the original Go.
+the held ticket closed, the awaited ticket or ask closed, or the owner revoked the original Go.
 A blocked or temporarily missing ticket keeps its hold. An owner hold shows as **waiting on you**
 even on an `in_progress` ticket unless a live build is running. It appears in `ready --go` with
 the instruction in `hold.reason`, not in plain `ready`. Other held claims show as building.
