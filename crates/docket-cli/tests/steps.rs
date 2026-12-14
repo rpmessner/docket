@@ -415,7 +415,7 @@ esac
         assert!(pickup().contains("waiting_on_you"));
         assert_eq!(item(&["step", "done", legacy, "--owner"]).state, "done");
         assert!(list().is_empty());
-        assert!(pickup().contains("unclaimed"));
+        assert!(pickup().contains("waiting_for_slot"));
         assert_eq!(item(&["step", "show", legacy]).state, "done");
         run(&["update", &id, "--status", "in_progress"]);
         let started = item(&create);

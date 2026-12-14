@@ -164,12 +164,15 @@ struct Ready<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pickup: Option<docket_core::pickup::Pickup>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    why: Option<docket_core::capacity::SlotWait>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     hold: Option<&'a docket_core::pickup::Hold>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pulls_checked: Option<bool>,
 }
 #[derive(Default)]
 pub(super) struct Facts {
+    waits: std::collections::BTreeMap<String, docket_core::capacity::SlotWait>,
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
     questions: Vec<docket_core::question::Question>,
@@ -207,13 +210,30 @@ impl Facts {
             Vec::new()
         };
         Ok(Self {
+            waits: std::collections::BTreeMap::new(),
             terminals,
             holds,
             questions,
             steps,
         })
     }
+    pub(super) fn with_slots(
+        mut self,
+        repo: &Repository,
+        capacity: &docket_core::capacity::Capacity,
+    ) -> Self {
+        self.waits = capacity.slot_waits(repo, |t| {
+            self.base_pickup(t) == docket_core::pickup::Pickup::Unclaimed
+        });
+        self
+    }
     pub(super) fn pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
+        if self.waits.contains_key(&ticket.id) {
+            return docket_core::pickup::Pickup::WaitingForSlot;
+        }
+        self.base_pickup(ticket)
+    }
+    fn base_pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
         let hold = self.holds.get(&ticket.id);
         docket_core::pickup::classify_turn(
             self.terminals.get(&ticket.id).map(|build| build.turn),
@@ -291,7 +311,14 @@ pub(crate) fn tickets(
         List::All => repo.list(status, kind),
     };
     let facts = if matches!(list, List::Go { .. }) {
-        Facts::read(repo, snapshot.as_ref())?
+        let facts = Facts::read(repo, snapshot.as_ref())?;
+        if let Some(observed) = &snapshot {
+            let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
+            let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&observed.builds));
+            facts.with_slots(repo, &capacity)
+        } else {
+            facts
+        }
     } else {
         Facts::default()
     };
@@ -323,6 +350,7 @@ pub(crate) fn tickets(
                     stale_claim: docket_core::graph::stale_claim(ticket, live)
                         && owner_wait(ticket).is_none(),
                     pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
+                    why: facts.waits.get(&ticket.id).copied(),
                     hold: facts.holds.get(&ticket.id),
                     pulls_checked: matches!(list, List::Go { .. }).then_some(false),
                 })

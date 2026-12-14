@@ -2,7 +2,7 @@
 use crate::{Event, Shell, list::mode, overview::Item, theme::Theme};
 use docket_core::graph::{
     EpicGroup, State,
-    dashboard::{Card, Dashboard, Row, Scope, project_board},
+    dashboard::{Card, Dashboard, Row, Scope, project_board_with_waits, projects_with_waits},
 };
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 
@@ -73,7 +73,8 @@ impl Shell {
         repo: &'a docket_core::Repository,
         scope: Scope<'_>,
     ) -> Dashboard<'a> {
-        let mut board = project_board(repo, self.live.as_ref(), scope);
+        let mut board =
+            project_board_with_waits(repo, self.live.as_ref(), scope, &self.slot_waits(repo));
         let review: std::collections::BTreeSet<_> = repo.review_edges().map(|(_, id)| id).collect();
         let mut count = 0_usize;
         for row in &mut board.rows {
@@ -130,15 +131,15 @@ impl Shell {
             return self.grouped_board(t, cx);
         }
         let map = &self.graph.map;
-        let projects = self.graph.projects();
-        let content = if self.graph.on_map() && !projects.is_empty() {
+        let content = if self.graph.on_map() && !self.graph.projects().is_empty() {
+            let projects = projects_with_waits(repo, self.live.as_ref(), &self.slot_waits(repo));
             div()
                 .flex()
                 .flex_col()
                 .size_full()
                 .child(map.map_bar(t, cx))
                 .children(self.epic_message(repo, t, cx))
-                .child(map.tiles(projects, self.ticket_width(), t, cx, |p| {
+                .child(map.tiles(&projects, self.ticket_width(), t, cx, |p| {
                     self.finished_action(repo, p.id(), t, cx)
                 }))
         } else {
@@ -157,7 +158,7 @@ impl Shell {
         let mut done = 0_usize;
         let mode = self.filters().board;
         for repo in self.ticket_repos() {
-            let mut tiles = projects(repo, self.live.as_ref());
+            let mut tiles = projects_with_waits(repo, self.live.as_ref(), &self.slot_waits(repo));
             let pages = tiles.iter().filter(|p| p.id.is_some()).count();
             let section = div().id(SharedString::from(repo.root.to_string_lossy().into_owned()));
             if pages >= 3 {
@@ -551,7 +552,7 @@ impl Theme {
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
         let id = card.ticket.id.clone();
-        let waiting = repo.owner_hold(&id, shell.live.as_ref()).is_some();
+        let waiting = card.waiting;
         let root = repo.root.clone();
         div()
             .id(SharedString::from(id.clone()))

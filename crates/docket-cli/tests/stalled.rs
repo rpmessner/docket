@@ -72,6 +72,7 @@ mod tests {
                 .success()
         );
         run(root, &["init", "--prefix", "docket"]);
+        run(root, &["build-limit", "2", "--owner"]);
         for (name, script) in [
             (
                 "hc",
@@ -214,7 +215,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             ("scratch", "stalled", Some("unclaimed"), 0),
             ("done scratch", "turn_ended", Some("turn_ended"), 0),
             ("done working", "building", None, 1),
-            ("working working", "building", None, 2),
+            ("working working", "building", None, 1),
         ] {
             assert_turn(root, states, kind, pickup, running);
         }
