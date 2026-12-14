@@ -93,9 +93,8 @@ impl Shell {
             .collect()
     }
     pub(super) fn ticket_index(&self) -> Option<usize> {
-        if let Scope::All(all) = &self.scope
-            && let Some(root) = &all.target
-        {
+        if let Scope::All(all) = &self.scope {
+            let root = all.target.as_ref()?;
             return self
                 .model
                 .as_ref()?

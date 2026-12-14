@@ -125,7 +125,9 @@ impl Shell {
             Ok(config) => {
                 model.routing.parked = config.parked;
                 model.refresh_parking();
+                // Discard route polls and config reloads started before the click.
                 self.last_write = Some(std::time::Instant::now());
+                self.installed = self.last_write;
                 self.graph.invalidate();
                 self.refresh_scope();
                 self.refresh_ready(false, cx);

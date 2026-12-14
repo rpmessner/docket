@@ -335,6 +335,15 @@ impl Shell {
             .py_2()
             .border_t_1()
             .border_color(rgb(t.border));
+        if !self.all_projects()
+            && let Some(root) = self.checkout_root().filter(|r| self.parked(r))
+        {
+            return Some(
+                footer
+                    .text_sm()
+                    .child(format!("{} · Parked", model::name(root))),
+            );
+        }
         if self.watched() {
             let text = self.connection_text(self.checkout_root()?, false)?;
             return Some(

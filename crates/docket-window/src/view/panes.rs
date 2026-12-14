@@ -321,6 +321,18 @@ impl Shell {
         )
     }
     fn outage(&self, t: Theme) -> Option<Div> {
+        if self.all_projects()
+            && self
+                .model
+                .as_ref()
+                .is_some_and(|m| !m.parked.is_empty() && m.active_projects().next().is_none())
+        {
+            return Some(
+                div()
+                    .p_4()
+                    .child("All projects are parked. Bring one back in the project picker."),
+            );
+        }
         let repo = self.model.as_ref()?.repos.get(self.repo)?;
         Some(
             stack()

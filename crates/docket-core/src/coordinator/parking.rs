@@ -19,10 +19,21 @@ docket_fsm::machine! {
 impl Config {
     #[must_use]
     pub fn is_parked(&self, root: &Path) -> bool {
-        self.parked.contains(root)
-            || (!self.parked.is_empty()
-                && super::common_dir(root)
-                    .is_ok_and(|dir| dir.parent().is_some_and(|main| self.parked.contains(main))))
+        if self.parked.is_empty() {
+            return false;
+        }
+        if self.parked.contains(root) {
+            return true;
+        }
+        // Normal checkouts need no Git subprocess when refreshing the picker.
+        if root.join(".git").is_dir() {
+            return root
+                .canonicalize()
+                .is_ok_and(|main| self.parked.contains(&main));
+        }
+        super::common_dir(root).is_ok_and(|dir| {
+            dir.ends_with(".git") && dir.parent().is_some_and(|main| self.parked.contains(main))
+        })
     }
 }
 
