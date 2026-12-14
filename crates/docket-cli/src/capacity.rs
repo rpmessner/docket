@@ -38,7 +38,9 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     };
     let builds = snapshot.as_ref().map(|s| s.builds.as_slice());
     let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds);
+    let parked = docket_core::coordinator::Config::read()?.is_parked(&repo.root);
     let status = match capacity.remaining {
+        _ if parked => "parked",
         Some(0) => "limit reached",
         None if builds.is_some() => "no limit configured",
         _ => status,
@@ -50,7 +52,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             .collect()
     });
     let mut next = Vec::new();
-    let excluded = if let Some(observed) = &snapshot {
+    let excluded = if let Some(observed) = snapshot.as_ref().filter(|_| !parked) {
         let facts = output::Facts::read(repo, Some(observed))?;
         let mut counts = Excluded::default();
         // Apply liveness at pickup, not readiness, so otherwise ready builds get counted.
@@ -114,7 +116,11 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
                 "Herdr unavailable. Remaining slots unknown; wait before dispatch."
             )?;
         }
-        writeln!(out, "Next: {}", next.join(", "))
+        if parked {
+            writeln!(out, "Project parked. Do not start new builds.")
+        } else {
+            writeln!(out, "Next: {}", next.join(", "))
+        }
     }
     .map_err(CliError::Stdout)
 }

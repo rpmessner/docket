@@ -1,6 +1,7 @@
 //! Coordinator addresses are observations, never part of the repository record.
 pub mod global;
 pub mod link;
+pub mod parking;
 use crate::{Repository, herdr::Snapshot};
 use global::{Role, role};
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,7 @@ use std::{
 #[serde(default)]
 pub struct Config {
     pub repos: Vec<PathBuf>,
+    pub parked: std::collections::BTreeSet<PathBuf>,
     pub watch: Vec<PathBuf>,
     pub coordinator: Option<String>,
     pub coordinators: BTreeMap<PathBuf, String>,
@@ -24,6 +26,7 @@ pub struct Config {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum Route {
+    Parked,
     NotConfigured,
     #[serde(rename = "own")]
     Label {
@@ -57,6 +60,7 @@ impl Route {
                 global_address: address,
             } => Some(address),
             Self::Conflict { .. }
+            | Self::Parked
             | Self::NotConfigured
             | Self::Ambiguous { .. }
             | Self::Unreachable { .. } => None,
@@ -91,7 +95,11 @@ impl Route {
             }
             Self::Conflict { fix } => return Some(fix.clone()),
             Self::Unreachable { reason } => reason,
-            Self::NotConfigured | Self::Label { .. } | Self::Repo { .. } | Self::Covered { .. } => {
+            Self::Parked
+            | Self::NotConfigured
+            | Self::Label { .. }
+            | Self::Repo { .. }
+            | Self::Covered { .. } => {
                 return None;
             }
         };
@@ -115,6 +123,7 @@ impl Route {
 impl std::fmt::Display for Route {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Parked => f.write_str("Project parked"),
             Self::NotConfigured => f.write_str("this repo is not in the owner's docket config; the window will not show this; run docket repo request"),
             Self::Label { address } => write!(f, "{address} (role=coordinator)"),
             Self::Conflict {fix} => f.write_str(fix),
@@ -289,6 +298,9 @@ impl Config {
         self.resolve_at(&scope, snapshot)
     }
     fn resolve_at(&self, scope: &Scope<'_>, snapshot: &io::Result<Snapshot>) -> Route {
+        if scope.main.as_ref().is_some_and(|p| self.parked.contains(p)) {
+            return Route::Parked;
+        }
         let global = self.global(snapshot);
         let Ok(snapshot) = snapshot else {
             return Route::Unreachable {
@@ -458,6 +470,38 @@ mod tests {
             config.resolve(root, &inside),
             Route::Conflict { .. }
         ));
+    }
+
+    #[test]
+    fn parked_precedes_missing_herdr_and_suppresses_notices() {
+        use crate::question::delivery::{Wake, answer};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let config: Config =
+            toml::from_str(&format!("repos=['{0}']\nparked=['{0}']", root.display())).unwrap();
+        let route = config.resolve(&root, &Err(io::Error::other("offline")));
+        assert_eq!(route.to_string(), "Project parked");
+        assert!(route.warning("demo", 1, 1).is_none());
+        assert!(Wake::Ready(vec!["app-1".into()]).attempt(&route).is_err());
+        assert!(
+            answer(
+                None,
+                Some(&route),
+                "app-1",
+                crate::question::State::Answered,
+                "ok"
+            )
+            .1
+            .is_err()
+        );
     }
 
     #[test]

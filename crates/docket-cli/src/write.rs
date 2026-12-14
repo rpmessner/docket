@@ -17,6 +17,28 @@ use std::{
 type Options<'a> = BTreeMap<&'a str, &'a str>;
 
 pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
+    if matches!(args.cmd.path, "park" | "unpark") {
+        use docket_core::coordinator::parking::{self, Event};
+        if !args.options.contains_key("--owner") {
+            return Err(
+                usage("Only the owner may park or bring back projects. Use --owner.").into(),
+            );
+        }
+        let park = args.cmd.path == "park";
+        parking::change(
+            &docket_platform::window_config()?,
+            root,
+            if park { Event::Park } else { Event::BringBack },
+        )?;
+        return if args.json {
+            output::json(&park)
+        } else if park {
+            writeln!(io::stdout().lock(), "Project parked")
+        } else {
+            writeln!(io::stdout().lock(), "Project active")
+        }
+        .map_err(CliError::Stdout);
+    }
     if args.cmd.path == "park-unmarked" {
         return output::json(&Repository::park_unmarked(root)?).map_err(CliError::Stdout);
     }

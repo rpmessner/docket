@@ -33,6 +33,8 @@ mod tests {
             "capacity",
             "stalled",
             "build-limit",
+            "park",
+            "unpark",
             "tree",
             "graph",
             "check",
