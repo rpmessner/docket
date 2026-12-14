@@ -147,14 +147,14 @@ and don't send. Keep one pending decision per target, including overlapping batc
 | Draft | Edit, switch or lose contact | Draft | Save locally, including choices and text. Never queue an automatic send. |
 | Draft | Owner submits, current version and send allowed | Sent | Assign an ID, persist, disable repeat clicks and issue one command. One-click actions start with a draft of the displayed choice. |
 | Draft | Refresh changes the reviewed record | Changed underneath | Preserve text and show what changed. |
-| Sent | Link loss, deadline, invalid reply or restart before durable confirmation | Not confirmed | Show "Sent, not confirmed". Ask for the ID on the next snapshot. |
+| Sent | Link loss, deadline, pending or invalid reply, or restart before durable confirmation | Not confirmed | Show "Sent, not confirmed". Ask for the ID on the next snapshot. |
 | Sent or Not confirmed | Matching committed result, including late or repeated reply | Confirmed | Show far time and separate notice status. Clear the matching draft. Refresh. |
 | Sent or Not confirmed | Definitive refusal without change | Refused | Show the reason, keep the draft and refresh. |
 | Sent or Not confirmed | Far side rejects a stale version | Changed underneath | Fetch current record and show it beside the draft. |
 | Not confirmed | Lookup pending, unavailable or inconclusive | Not confirmed | Keep checking on refresh. No send. |
 | Not confirmed | Authoritative absence, same reviewed version | Not confirmed | Offer Send again. |
 | Not confirmed | Owner clicks Send again after that check, send allowed | Sent | Send the identical request with the same ID. |
-| Not confirmed | Original fenced out without effect and target changed | Changed underneath | Require review. Never transfer the old click to the new version. |
+| Not confirmed | Authoritative absence, target changed or gone | Not confirmed | Show the change. Ask the far docket to retire the old ID (R12). Block resubmission until it replies. |
 | Changed underneath or Refused | Owner reviews a fresh, eligible target | Draft | Permit editing and a new submission with a new ID. If gone or final, keep text for copying only. |
 | Confirmed | More replies or reconnect | Confirmed | Never reapply. A later record change updates the view, not this receipt. |
 
@@ -167,7 +167,7 @@ writes the answer again. A later Undo or Change answer is a new decision.
 
 R10. (proposal, needs owner; transport facts in docket-4bo.1 and .2) Run
 `hc exec --json --on NAME -i -- docket remote snapshot --json` or replace
-`snapshot` with `act --owner`. Pass separate arguments and one UTF-8 JSON object
+`snapshot` with `act --owner`, `retire` or `notify`. Pass separate arguments and one UTF-8 JSON object
 on stdin. The machine name selects the route. The far docket finds its own config,
 checkouts, Git identity, stores, credentials, tools and locks. No shell text,
 window socket, raw file operations or direct `gh` calls from the sitting window.
@@ -192,7 +192,8 @@ Snapshot request and example reply for a configured machine with no projects:
 unsupported majors before any effect with `{"error":"unsupported","supported":[1]}`.
 Allow extra reply fields, never guess missing required fields or unknown statuses.
 `store` identifies the far installation's receipt history. Pin it after discovery.
-A reset is not proof of absence. Use opaque string IDs and versions, UTC times,
+A reset is not proof of absence. Check the store before reconciling any ID.
+Nested receipts inherit `v` and `store` from the snapshot. Use opaque string IDs and versions, UTC times,
 nonnegative counts and `null` for no configured limit. `config` is `ok`, `missing`
 or `error` with a sibling `reason` on failure. Return explicit lookup results for
 every requested ID. Missing results are unknown.
@@ -226,6 +227,8 @@ back as `cursor` with the same read. Bind pages to the same revision, reject
 expired cursors and discard incomplete sets. Report oversized individual records
 rather than silently cutting them off. A snapshot isn't a transaction across
 GitHub, Git and Herdr. Don't run cleanup or send notices merely to preview data.
+Keep the normal full refresh distinct from a preview. Only a full refresh may
+retire an expired hold under the two-read main-checkout rule in 33a.
 
 R11. (proposal, needs owner) `act` accepts one request like this. IDs below are
 shortened examples. Generate a random 128-bit ID for each new intent.
@@ -241,7 +244,7 @@ the complete proposed window vocabulary, not a public agent interface.
 
 | `op` | `args` and far checks |
 | --- | --- |
-| `answer` | Exactly one of `{"accept":true}`, `{"pick":"key"}`, `{"multi":["key"]}`, `{"write":"text"}`. Validate kind, choices, ask, evidence, history and transition (16–21). Written text isn't acceptance. |
+| `answer` | Exactly one of `{"accept":true}`, `{"pick":["key"]}` for one or more choices, `{"write":"text"}`. Validate kind, choices, ask, evidence, history and transition (16–21). Written text isn't acceptance. |
 | `set_aside`, `need_evidence`, `reopen`, `resend_notice` | Empty. Check current card and legal transition. Resend only a saved notice, never a second answer. |
 | `step_done`, `step_cannot_do` | Optional `result` string for Done, required nonblank `reason` for Cannot do. Require open step and exact hold timestamp. Save before retiring that hold in main (33). |
 | `approve_pull`, `send_back`, `retry_send_back` | `{"url":"…","head":"…"}`. Recheck exact GitHub URL, head, open state, checks, conflicts and existing decision. Use 22c and 38. Retry only the eligible failed or uncertain notice. |
@@ -252,7 +255,7 @@ the complete proposed window vocabulary, not a public agent interface.
 | `set_limit` | `{"limit":2}` or `{"limit":null}` to clear. Check scope and previous setting under the repo or global config lock. Zero is a limit. |
 | `choose_coordinator` | `{"address":"t7"}`. Recheck the offered candidate, role and checkout before relabelling. |
 | `start`, `resume`, `fresh` | Empty. Recheck route, role, history and launcher as in R13. |
-| `add_repo`, `decline_repo` | Empty. Only on the owner's Review click for an existing configured installation. Compare the exact pending request. Add revalidates main checkout, prefix and count. See R14. |
+| `add_repo`, `decline_repo` | Empty. Only on the owner's Review click for an existing configured installation. Compare the exact pending request. Add revalidates main checkout, prefix and count. See R14a. |
 
 `--owner` asserts the role, not identity (32). Never infer authority from a
 machine name, message or receipt. Keep Approve on Pull requests. For `repos`,
@@ -286,8 +289,12 @@ and `original` containing the stored outcome. Never run its effects again.
   evidence. After a crash, if the far side cannot prove publication or rule it
   out, return `pending`. Never rerun a launch, label change, write or notice on
   that basis. An absent lookup can race an arriving command. Same-ID retries
-  compete for one reservation. Before letting the owner replace an absent action
-  on a changed target, retire its ID under that lock so a delayed copy can't win.
+  compete for one reservation.
+- For an absent action whose target changed, `docket remote retire --json` takes
+  `{"v":1,"store":"s1","id":"a1"}`. Under the same ID lock, return any existing
+  outcome. Otherwise persist and return `changed` with reason `retired`. This
+  closes the ID to all later commands without altering the target. A lost reply
+  goes through lookup again. Never retire on an incomplete read.
 - Publish before notifying. Report delivery independently, including uncertain
   delivery. Do not send private refusal reasons. Keep payloads out of logs.
 
@@ -312,11 +319,11 @@ startup. Settle readiness only on consecutive complete reads (33a). For automati
 wakes use a separate bounded `docket remote notify --json` with the R11 envelope
 without `--owner`, `op` of `ready`, `merged` or `closed` and the reviewed IDs
 or URL in `args`. Revalidate readiness or GitHub outcome and far route before
-sending. Preserve 22b, 22c and 33a delivery guards and catch-up. Suppress duplicate
+sending. Use the same ID and result rules as R12. Preserve 22b, 22c and 33a delivery guards and catch-up. Suppress duplicate
 wakes by interval, destination and subject. Never retry uncertain delivery.
 Desktop alerts appear here and respect the selected machine's settings.
 
-R14. (owner, docket-ftn; docket-4bo, docket-mko) Set up each machine on that
+R14. (owner, docket-ftn, docket-q-e4e5f45593b17cce; deferred in docket-mko) Set up each machine on that
 machine. No remote setup script is required. The reverse direction and the
 macOS window are out of scope. Whole-project parking is deferred. Ticket
 Backlog is not project parking. Don't decide parked pull visibility or running
