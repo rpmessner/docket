@@ -10,6 +10,11 @@ Keep ticket files compatible with other readers: no `stage` key or `questions/` 
 Before writing a build document, run `docket doc path <kind> <id> --next`; for a note, run
 `docket doc path note <kind> <slug>`. Use the returned path in the main checkout.
 
+## Coordinating
+
+The coordinator session for this repo follows `docs/coordinator.md`: the integration branch, launching
+and closing out builds, merging after approval, installing and relaunching the window.
+
 ## State machines
 
 Use `docket_fsm::machine!` once per module (see `docket-core/src/status.rs`).

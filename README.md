@@ -28,6 +28,8 @@ You can also choose **Your steps**, **Pull requests**, **Go** or **Answered**. T
 independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
 to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
 **Decisions**. Questions, Pull requests and Answered keep their scroll positions when you switch tabs.
+Returning to Graph restores the epic, zoom and pan. Timeline keeps its scroll position and date range.
+Click the active Graph or Timeline tab again to reset its view.
 
 Click a ticket to read it on the right without losing your place in the ticket tab.
 Click another to replace it. **Close** or Escape returns from a document to its ticket,
@@ -66,8 +68,9 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   a GitHub review. GitHub stays the source of truth.
 
 - **Go**: every undecided ticket except epics with open children. Ready work comes first,
-  then **Not ready yet** names the blockers or says **Building**. The badge counts both groups.
-  Click a title to read it. Choose **Mark go** or **Backlog** on any row. Approving blocked work
+  then **Stalled** shows approved tickets with no visible progress and why. **Not ready yet**
+  names the blockers or says **Building**. The badge counts only undecided tickets.
+  Click a title to read it. Choose **Mark go** or **Backlog** on any undecided row. Approving blocked work
   doesn't start it. **Mark all go** covers ready rows only. Hover to preview, then click and
   confirm. Both approvals offer **Undo**. **Approved** shows builds,
   holds, unclaimed work and tickets waiting on you for a step, question or pull request.
@@ -207,6 +210,26 @@ building, but the terminal takes one build slot. `docket capacity` lists the fir
 The window sends the coordinator a one-line notice when a ticket enters the approved queue and
 when a listed pull request merges or closes. Docket never starts an agent automatically. `--owner` is an
 assertion, not authentication: agents are told never to pass it.
+
+### Find stalled work
+
+Run `docket stalled` in the checkout. It lists approved tickets with no live labelled build,
+open question or owner step, active hold, or open pull request naming the ticket in its
+branch, title or body. A stalled blocker stalls the whole chain. The report groups those
+tickets under the cause. Waiting for a Backlog ticket counts as accounted for; waiting for
+an undecided ticket does not. The window shows the nonzero count beside Builds.
+
+For scripts, `docket stalled --json` returns every open non-epic ticket with direct or inherited
+Go. Check `skipped` for unavailable Herdr or pull request reads before acting. Missing data
+can make work look stalled. Exit 0 means the read succeeded, even if tickets stalled; invalid
+arguments and failed reads exit 2.
+
+```sh
+docket stalled --json | jq '.tickets[] | select(.accounted.kind == "stalled")'
+```
+
+`docket ui state` reports `stalled` (rows with `id`, `title`, `why`, `root`) and
+`stalled_by_repo` (counts), both keyed by checkout path.
 
 ### Ask the owner to do something
 

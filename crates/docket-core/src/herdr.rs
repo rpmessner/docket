@@ -89,6 +89,23 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    #[must_use]
+    pub fn ticket_terminals(&self) -> BTreeMap<String, String> {
+        let mut result = BTreeMap::new();
+        for (address, terminal) in &self.terminals {
+            if terminal.live()
+                && let Some(label) = terminal.labels.as_ref().and_then(|l| l.ticket.as_deref())
+            {
+                for id in ticket_ids(label) {
+                    result
+                        .entry(id.to_owned())
+                        .or_insert_with(|| address.clone());
+                }
+            }
+        }
+        result
+    }
+
     /// Display name of a live terminal, never a routing address.
     #[must_use]
     pub fn terminal_name(&self, address: &str) -> Option<&str> {

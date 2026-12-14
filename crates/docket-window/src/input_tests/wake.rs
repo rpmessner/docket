@@ -1693,6 +1693,66 @@ fn replaced_coordinator() {
 }
 
 #[test]
+fn stalled_go_group_and_status_follow_the_same_observation() {
+    if !isolated("stalled_go_group_and_status_follow_the_same_observation") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        let first = root.join("tickets/test-1.1.md");
+        let template = fs::read_to_string(&first).unwrap();
+        for (id, title, blocker) in [
+            ("test-1.1", "Define invoice fields", ""),
+            ("test-1.2", "Land the integration branch", ""),
+            ("test-1.3", "Refresh the export index", "test-1.2"),
+            ("test-1.4", "Choose an invoice format", ""),
+            ("test-1.5", "Preview invoices", "test-1.1"),
+        ] {
+            fs::File::create(root.join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(
+                    template
+                        .replace("test-1.1", id)
+                        .replace("Read me", title)
+                        .replace("Hello.", "Use the fields shared by both exports.")
+                        .replace("blocked_by: []", &format!("blocked_by: [{blocker}]"))
+                        .as_bytes(),
+                )
+                .unwrap();
+        }
+        let mut repo = docket_core::Repository::load(&root).unwrap();
+        for id in ["test-1.2", "test-1.3", "test-1.4"] {
+            repo.edit_go(id, true, Some(docket_core::Role::Owner))
+                .unwrap();
+        }
+        reload(&mut s, Some("t99"));
+        if width < 800. {
+            s.hit("Decisions");
+        }
+        s.hit("Go");
+        let state = s.state();
+        assert_eq!(state.stalled_by_repo[&root], 3);
+        assert_eq!(
+            state.stalled[&root][1].why,
+            "blocked by test-1.2, which is stalled"
+        );
+        assert_eq!(state.go_by_repo[&root], 2);
+        assert!(s.bounds("Stalled").bottom() < s.bounds("Not ready yet").top());
+        s.bounds("3 stalled");
+        watch_shot(&mut s, &format!("stalled-{width}"));
+        for id in ["test-1.2", "test-1.4"] {
+            repo.hold(id, "Revisit scope", "rescope", "t99", &[])
+                .unwrap();
+        }
+        reload(&mut s, Some("t99"));
+        assert_eq!(s.state().stalled_by_repo[&root], 0);
+        assert!(s.state().stalled[&root].is_empty());
+    }
+}
+
+#[test]
 fn pending_go_clicks() {
     if !isolated("pending_go_clicks") {
         return;

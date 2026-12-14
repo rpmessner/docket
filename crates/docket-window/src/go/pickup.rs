@@ -79,6 +79,41 @@ impl Model {
 }
 
 impl Shell {
+    pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
+        use docket_core::stalled::{Accounted, Evidence, account};
+        let Some(model) = &self.model else {
+            return Vec::new();
+        };
+        let evidence = Evidence {
+            terminals: self.terminals.clone(),
+            questions: model.questions.get(&repo.root).map_or(&[], Vec::as_slice),
+            steps: model.steps.get(&repo.root).map_or(&[], Vec::as_slice),
+            holds: model.holds.get(&repo.root),
+            pulls: self.pulls.ticket_reviews(&repo.root),
+        };
+        let mut rows: Vec<_> = account(repo, &evidence)
+            .into_iter()
+            .filter_map(|(id, value)| {
+                let Accounted::Stalled { root, why } = value else {
+                    return None;
+                };
+                let title = repo.get(&id)?.title.clone();
+                Some(docket_wire::StalledTicket {
+                    id,
+                    title,
+                    why,
+                    root,
+                })
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            a.root
+                .cmp(&b.root)
+                .then_with(|| (a.id != a.root).cmp(&(b.id != b.root)))
+        });
+        rows
+    }
+
     pub(crate) fn pickup_by_repo(
         &self,
     ) -> BTreeMap<PathBuf, BTreeMap<String, docket_wire::Pickup>> {

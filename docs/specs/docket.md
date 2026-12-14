@@ -592,6 +592,32 @@ Screen states and their words:
     records, including failed check names, conclusions and links, conflicting base,
     timestamp and latest delivery result. Retrying updates the same head’s record.
 
+39. (docket-dnc.42) `docket stalled` is a read-only observation of every open non-epic
+    ticket with direct or inherited Go. Use the first match, independently of pickup:
+
+    | Evidence | `accounted.kind` and fields |
+    | --- | --- |
+    | Live Herdr ticket label | `building`: terminal |
+    | Open question or owner step | `asked`: id |
+    | Active hold | `held`: reason |
+    | Open pull naming the ID in head branch, title or body | `in_review`: pull number |
+    | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason |
+    | Otherwise | `stalled`: root cause ID and why |
+
+    Ignore closed blockers. A stalled or undecided blocker stalls its dependants. Name the
+    immediate blocker and group by root. Never infer progress from a cycle or unknown edge.
+    Report unavailable terminal and pull reads in `skipped`; omit their evidence. JSON lists
+    all Go work in `tickets`; human output lists only stalled work and a count. Success exits
+    0 regardless of count. The window uses the same rule with its current observations.
+    Show **Stalled** before **Not ready yet**, without changing Go's badge, batch or controls.
+    Show the nonzero count in the status line. Expose rows and counts by repo in `ui state`.
+
+40. (docket-dnc.37.4) Switching ticket tabs preserves the Graph epic and camera and
+    Timeline’s scroll position and date range, including across a reload while hidden.
+    Restore the epic by ID. If it disappeared, fit the first available epic. Selecting
+    an explicit epic still takes precedence. Reselecting the active Graph or Timeline
+    tab still resets that view. Ticket readers still close on a tab change.
+
 43. (owner, docket-dnc.43) A terminal has at most one coordinator role. The global
     coordinator owns no repo, including Docket. Its absence is a warning, not a block.
 
