@@ -434,7 +434,10 @@ Screen states and their words:
     does not reset the timer.
 
     `ready --go --json` keeps ready semantics (no running builds), adds `pickup` and any
-    active `hold`, and reports `pulls_checked: false`. The CLI never calls GitHub. Its
+    active `hold`, and reports `pulls_checked: false`. `capacity.next` takes only unclaimed
+    `ready --go` IDs, in order, up to the free slots. `excluded` counts otherwise ready
+    approvals by pickup (`held`, `waiting_on_you`, `building`), independent of slot limits.
+    Without Herdr, `next` is empty and `excluded` is null. The CLI never calls GitHub. Its
     `--unclaimed` filter therefore cannot rule out a pull request. Only the window uses
     the existing pull listing, including already-approved pulls still open on GitHub.
 

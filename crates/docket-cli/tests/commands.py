@@ -293,6 +293,51 @@ echo '{"terminals":[]}'
         self.read('update', 'test-1', '--title', 'Changed')
         self.assertNotIn('go:', path.read_text())
 
+    def capacity_fixture(self):
+        hc = self.root / 'hc'
+        hc.write_text('''#!/bin/sh
+echo "$@" >> calls
+echo '{"terminals":[]}'
+''')
+        hc.chmod(0o700)
+        os.environ.update(PATH=f'{self.root}:/usr/bin', XDG_CONFIG_HOME=str(self.root),
+                          XDG_RUNTIME_DIR=str(self.root / 'run'), HC_TERMINAL_ID='t8')
+        (self.root / 'run').mkdir()
+        (self.root / 'docket.toml').write_text('prefix = "test"\n')
+
+    def test_capacity_filters_pickup_before_filling_slots(self):
+        self.capacity_fixture()
+        for ident in ['test-1', 'test-2', 'test-3', 'test-4', 'test-5', 'test-6']:
+            self.put(ident)
+            self.read('go', ident, '--owner')
+        self.read('hold', 'test-1', '--reason', 'Rescope')
+        self.read('hold', 'test-2', '--reason', 'Check', '--waits-on', 'owner')
+        self.read('step', 'create', 'Verify', '--then', 'Ship', '--ticket', 'test-3')
+        self.read('hold', 'test-4', '--reason', 'Review')
+        self.read('update', 'test-4', '--status', 'in_progress')
+        free = self.read('ready', '--go', '--unclaimed')
+        self.assertEqual([t['id'] for t in free], ['test-5', 'test-6'])
+        for slots, expected in [(1, ['test-5']), (0, [])]:
+            self.read('build-limit', str(slots), '--repo', '--owner')
+            result = self.read('capacity', '--json')
+            self.assertEqual(result['next'], expected)
+            self.assertEqual(result['excluded'], dict(held=1, waiting_on_you=2, building=1))
+
+    def test_capacity_respects_foreign_blocker(self):
+        self.capacity_fixture()
+        other = self.root / 'other'
+        subprocess.run(['git', 'init', '-q', str(other)], check=True)
+        (other / 'tickets').mkdir()
+        (other / 'docket.toml').write_text('prefix = "other"\n')
+        (other / 'tickets/other-1.md').write_text(ticket('other-1'))
+        (self.root / 'docket').mkdir()
+        (self.root / 'docket/config.toml').write_text(f'repos = ["{other}"]\n')
+        self.put('test-1', blocked_by=['other-1'])
+        self.read('go', 'test-1', '--owner')
+        self.assertEqual(self.read('capacity')['next'], [])
+        self.read('close', 'other-1', '--reason', 'Done', cwd=other)
+        self.assertEqual(self.read('capacity')['next'], ['test-1'])
+
     def test_capacity_counts_terminals_and_applies_both_limits(self):
         from unittest.mock import patch
         for ident in ['test-1', 'test-2', 'test-3']:
@@ -317,6 +362,7 @@ esac
             self.assertEqual(result['running'], 3)
             self.assertCountEqual(result['ids'], ['test-1', 'test-1', 'other-1'])
             self.assertEqual(result['next'], ['test-3', 'test-2'])
+            self.assertEqual(result['excluded']['building'], 1)
             self.assertEqual([t['id'] for t in self.read('ready', '--go')], result['next'])
             config = self.root / 'docket/config.toml'
             config.parent.mkdir()
@@ -348,6 +394,7 @@ esac
             os.environ['PATH'] = str(self.root)
             result = self.read('capacity')
             self.assertIsNone(result['running'])
+            self.assertIsNone(result['excluded'])
             fallback = self.run_cli('ready', '--go')
             self.assertIn('liveness unknown', fallback.stderr)
             self.assertEqual([t['id'] for t in json.loads(fallback.stdout)], ['test-1', 'test-2'])
