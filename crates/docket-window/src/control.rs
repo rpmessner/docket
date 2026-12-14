@@ -367,12 +367,37 @@ impl Shell {
         );
         result
     }
+    fn route_graph(&mut self, event: Event, target: Option<&str>, to: State) {
+        if event == Event::Switch
+            || (event == Event::ShowGraph && target.is_some() && self.graph.board_epic() != target)
+        {
+            self.graph = graph::Viewport::default();
+        } else if event == Event::Home && self.finder() == State::Dashboard {
+            self.graph.reset_board();
+        } else if event == Event::ShowGraph
+            && self.screen.graph()
+            && !self.graph.many_epics()
+            && self.graph.on_map()
+        {
+            self.graph = graph::Viewport::at_map();
+        } else if self.screen.graph() && !to.graph() {
+            self.graph.park(self.selected.take());
+        }
+    }
+
     pub(super) fn apply_transition(
         &mut self,
         event: Event,
         target: Option<&str>,
     ) -> Result<(), String> {
         let from = self.screen;
+        if event == Event::ShowGraph
+            && target.is_none()
+            && from == State::Graph
+            && !self.graph.on_map()
+        {
+            return Ok(());
+        }
         let result = navigation::step(from, event).map_err(|e| format!("{e:?}"));
         if let Ok(next) = result {
             self.route_reader(event, next.to);
@@ -382,19 +407,7 @@ impl Shell {
             if from.graph() && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut) {
                 self.cancel_gesture();
             }
-            if event == Event::Switch
-                || (event == Event::ShowGraph
-                    && target.is_some()
-                    && self.graph.board_epic() != target)
-            {
-                self.graph = graph::Viewport::default();
-            } else if (event == Event::ShowGraph && from.graph())
-                || (event == Event::Home && self.finder() == State::Dashboard)
-            {
-                self.graph = graph::Viewport::at_map();
-            } else if from.graph() && !next.to.graph() {
-                self.graph.park(self.selected.take());
-            }
+            self.route_graph(event, target, next.to);
             if event == Event::Switch || (event == Event::ShowTimeline && from.timeline()) {
                 self.time_view = crate::timeline::Viewport::default();
                 self.scroll.timeline = ScrollHandle::default();
@@ -432,7 +445,13 @@ impl Shell {
                 self.graph.map.transfer_scroll();
             }
             if event == Event::ShowGraph {
-                self.selected = target.map(str::to_owned).or_else(|| self.graph.resume());
+                self.selected = target.map(str::to_owned).or_else(|| {
+                    if from.graph() {
+                        self.graph.current_epic()
+                    } else {
+                        self.graph.resume()
+                    }
+                });
             }
             if event == Event::Switch {
                 self.restore_view()?;
@@ -441,6 +460,9 @@ impl Shell {
                 self.evidence.clear();
             }
             self.prepare();
+            if event == Event::ShowGraph && self.graph.many_epics() {
+                self.graph.map.graph_tab();
+            }
             if self.screen.graph() {
                 let graph_event = if next.effects.contains(&Effect::Return) {
                     Event::Back

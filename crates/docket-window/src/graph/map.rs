@@ -11,11 +11,31 @@ impl Viewport {
             ..Self::default()
         }
     }
+    pub(crate) fn reset_board(&mut self) {
+        if self.board_has_map() {
+            self.map = Overview::at_map();
+            self.board_only = false;
+        } else {
+            *self = Self::at_map();
+        }
+    }
+    pub(super) fn board_has_map(&self) -> bool {
+        self.projects().iter().filter(|p| p.id.is_some()).count() >= 3
+    }
+    pub(crate) fn current_epic(&self) -> Option<String> {
+        self.diagram().map(|d| d.id.clone())
+    }
     pub(crate) fn on_map(&self) -> bool {
         self.map.on_map()
     }
     pub(crate) fn board_epic(&self) -> Option<&str> {
-        self.parked_epic.as_deref().filter(|_| !self.on_map())
+        if self.on_map() {
+            None
+        } else if self.board_only {
+            Some(crate::board::UNASSIGNED)
+        } else {
+            self.parked_epic.as_deref()
+        }
     }
     pub(crate) fn map_keys(&self, content: Div, cx: &Context<Shell>) -> Div {
         content
@@ -68,7 +88,7 @@ impl Shell {
             })
             .transpose()?;
         if board {
-            g.map.load(g.projects().len(), false);
+            g.map.load(g.projects().len());
         }
         let (event, group) = g.map.request(filter, index.is_some())?;
         let index = index.unwrap_or(g.current);
@@ -99,7 +119,10 @@ impl Shell {
         g.dismiss_batch();
         g.playback = super::motion::Playback::default();
         if board {
-            g.parked_epic = None;
+            g.board_only = false;
+            if !g.board_has_map() {
+                g.parked_epic = None;
+            }
             self.scroll.board = gpui::ScrollHandle::default();
         }
         for effect in next.effects {
@@ -118,7 +141,13 @@ impl Shell {
                 }
                 Effect::Fit => {
                     if board {
-                        g.parked_epic = g.projects().get(index).map(|p| p.id().to_owned());
+                        let id = g.projects().get(index).map(Item::id);
+                        if id == Some(crate::board::UNASSIGNED) && g.board_has_map() {
+                            // No project has no graph. Keep the last real epic and camera.
+                            g.board_only = true;
+                            continue;
+                        }
+                        g.parked_epic = id.map(str::to_owned);
                     } else {
                         g.current = index;
                         self.selected = g.diagram().map(|d| d.id.clone());

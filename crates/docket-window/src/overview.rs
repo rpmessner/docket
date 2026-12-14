@@ -6,10 +6,11 @@ use std::collections::BTreeMap;
 
 docket_fsm::machine! {
     states { Map, Focus }
-    events { Open, Return, Filter, FollowVisible, FollowHidden, BackMap, BackFocus }
+    events { GraphTab, Open, Return, Filter, FollowVisible, FollowHidden, BackMap, BackFocus }
     effects { Fit, Rewind, Save, Reveal, Restore, ClearLinks }
     refusals { AlreadyHere }
     transitions {
+        Map | Focus + GraphTab => Focus;
         Map | Focus + Open => Focus / [ClearLinks, Fit];
         Focus + Return => Map / [ClearLinks];
         Map | Focus + FollowVisible => Map / [Save, Reveal];
@@ -40,6 +41,7 @@ pub(crate) struct Origin {
 #[derive(Default)]
 pub(crate) struct Overview {
     mode: Option<State>,
+    board_mode: Option<State>,
     pub filter: Option<EpicGroup>,
     pub scroll: ScrollHandle,
     pub expanded: Option<String>,
@@ -53,6 +55,17 @@ pub(crate) trait Item {
     fn id(&self) -> &str;
     fn group(&self) -> EpicGroup;
     fn content(&self, t: Theme) -> Div;
+}
+
+// Pick in map order without changing the order of the arrow buttons.
+pub(crate) fn first_epic(groups: impl ExactSizeIterator<Item = EpicGroup>) -> usize {
+    if groups.len() < 3 {
+        return 0;
+    }
+    groups
+        .enumerate()
+        .min_by_key(|(_, group)| FILTERS.iter().position(|(_, g)| *g == Some(*group)))
+        .map_or(0, |(index, _)| index)
 }
 
 fn columns(width: u32) -> usize {
@@ -71,13 +84,28 @@ impl Overview {
             ..Self::default()
         }
     }
-    pub(crate) fn load(&mut self, count: usize, requested: bool) {
+    pub(crate) fn load(&mut self, count: usize) {
         if self.mode.is_none() && count > 0 {
-            self.mode = Some(if requested || count <= 2 {
-                State::Focus
-            } else {
-                State::Map
-            });
+            self.mode = Some(if count <= 2 { State::Focus } else { State::Map });
+        }
+    }
+    pub(crate) fn load_graph(&mut self, count: usize) {
+        if self.mode.is_none() {
+            self.load(count);
+            if count >= 3 {
+                self.graph_tab();
+            }
+        }
+    }
+    pub(crate) fn graph_tab(&mut self) {
+        self.board_mode = self.board_mode.or(self.mode);
+        drop(self.navigate(Event::GraphTab, None));
+    }
+    pub(crate) fn leave_graph(&mut self) {
+        if let Some(mode) = self.board_mode.take()
+            && self.history.is_empty()
+        {
+            self.mode = Some(mode);
         }
     }
     pub(crate) fn includes(&self, group: EpicGroup) -> bool {
@@ -318,11 +346,37 @@ impl Theme {
 mod tests {
     use super::*;
     #[test]
+    fn graph_first_uses_map_order_not_arrow_order() {
+        use EpicGroup::{Active, CrossBlocked, Finished, Idle};
+        assert_eq!(first_epic([Idle, Active].into_iter()), 0);
+        assert_eq!(
+            first_epic([Idle, CrossBlocked, Active, Active].into_iter()),
+            2
+        );
+        assert_eq!(first_epic([Finished, Idle, CrossBlocked].into_iter()), 2);
+        assert_eq!(first_epic([Finished; 3].into_iter()), 0);
+    }
+
+    #[test]
+    fn graph_first_from_board_and_reselection() {
+        let mut overview = Overview::default();
+        overview.load(3);
+        assert!(overview.on_map());
+        overview.graph_tab();
+        assert!(!overview.on_map());
+        overview.graph_tab();
+        assert!(!overview.on_map());
+        overview.leave_graph();
+        assert!(overview.on_map());
+    }
+
+    #[test]
     fn map_transitions() {
         for row in TABLE {
             for &from in row.from {
                 let next = step(from, row.event);
                 let (target, effects): (_, &[Effect]) = match row.event {
+                    Event::GraphTab => (State::Focus, &[]),
                     Event::Open => (State::Focus, &[Effect::ClearLinks, Effect::Fit]),
                     Event::Return if from == State::Map => {
                         assert_eq!(next, Err(Refused::AlreadyHere));
