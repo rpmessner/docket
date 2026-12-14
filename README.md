@@ -254,7 +254,7 @@ docket go app-1 --owner          # approve a ticket, or an epic and everything u
 docket ready --go                # approved, unblocked, not yet started
 docket ready --unmarked --json   # should be empty after migration
 docket park-unmarked             # park legacy unmarked work in the main checkout
-docket ready --go --unclaimed    # no hold, open step or question; check pull requests separately
+docket ready --go --unclaimed    # excludes known slot waits; check capacity and pulls separately
 docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
@@ -284,7 +284,8 @@ to remove the mark.
 
 Label each Herdr build terminal with the ticket it works on. For two tickets, use
 `hc run --bg --label ticket=app-1,app-2 …` (one label, no spaces). Both tickets show as
-building, but the terminal takes one build slot. `docket capacity` lists the first ID.
+building, but the group takes one build slot. `docket capacity` counts each first ID once,
+even if several terminals share it. A repo cap applies if any ID belongs to that repo.
 
 The window sends the coordinator a one-line notice when a ticket enters the approved queue and
 when a listed pull request merges or closes. Docket never starts an agent automatically. `--owner` is an
@@ -298,7 +299,8 @@ hold or pending review takes priority over a stopped turn. Otherwise Go and Boar
 again. These builds need attention but don't consume slots. Scratch terminals (`scratch=1`)
 never count as builds.
 
-Run `docket stalled` in the checkout. It lists those builds and approved tickets with no running build,
+Run `docket stalled` in the checkout. Tickets waiting for a build slot are accounted for.
+It lists stopped builds and otherwise unaccounted approved tickets with no running build,
 open question or owner step, active hold, or open pull request naming the ticket in its
 branch, title or body. A re-scope hold older than an hour counts as stalled.
 A stalled blocker stalls the whole chain. The report groups those
@@ -386,10 +388,41 @@ choose **Resume** or **Start a new one**. A missing global coordinator doesn't s
 repo coordinators from working.
 
 For a repo, use **Start coordinator** in its status line. The session runs in the
-**main checkout** with `role=coordinator`. Start with `docket capacity --json`. `next` lists the first IDs from
-`docket ready --go --unclaimed` that fit the free slots. `excluded` counts otherwise ready
-approvals by reason: `held`, `waiting_on_you` or `building`. If Herdr is unavailable,
+**main checkout** with `role=coordinator`. Start with `docket capacity --json`. `next` lists the IDs that fit, in priority then ticket order. `excluded` counts otherwise ready
+approvals by reason: `held`, `waiting_on_you`, `building` or `waiting_for_slot`, plus
+`turn_ended`, `build_blocked` and `build_error` when nonzero. If Herdr is unavailable,
 `next` is empty and `excluded` is null. Wait before starting work.
+
+The owner chooses the global limit in **Set build limit** at the bottom of the window.
+Zero pauses builds. **Clear** returns to unset, not unlimited. A repo limit can only
+reduce the available slots. Until the owner chooses, `docket check` warns in the main
+checkout and **Go** flags approved work waiting for that choice.
+
+For example, with one ready approval, no global limit, a repo cap of two and no running builds,
+`docket capacity --json` returns:
+
+```json
+{"limit":null,"running":0,"ids":[],"repo_limit":2,"repo_running":0,"remaining":null,"status":"global limit unset","next":[],"excluded":{"held":0,"waiting_on_you":0,"waiting_for_slot":1,"building":0}}
+```
+
+The same ticket in `ready --go --json` and `stalled --json` (selected fields):
+
+```json
+{"id":"demo-1","pickup":"waiting_for_slot","why":"limit_unset"}
+```
+```json
+{"id":"demo-1","accounted":{"kind":"waiting_for_slot","why":"limit_unset"}}
+```
+
+With a global limit, `why` is `limit_reached` when either cap is full or earlier
+approvals take the remaining slots. The tickets in `next` stay `unclaimed` and
+show as stalled unless another observation, such as an open pull, accounts for them.
+Unknown liveness never counts as a slot wait.
+
+`global limit unset` takes precedence even if Herdr is unavailable (`running`, `ids`,
+`repo_running` and `excluded` are then null). With a global limit, `status` is
+`running count unknown` when Herdr is unavailable, `limit reached` at zero slots,
+or `available` with positive `remaining`. Never launch on a null `remaining`.
 
 Click **Coordinator: name** to focus only that repo's coordinator. **Covered by global**
 means notices go to the global terminal and say the repo has no coordinator. Start still

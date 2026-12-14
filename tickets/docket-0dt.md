@@ -2,7 +2,7 @@
 id: docket-0dt
 title: "Build concurrency is nobody's decision: no limit means unlimited, and coordinators invent their own"
 type: task
-status: deferred
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "With no global limit, capacity reports global limit unset with no slots and no next ids; check warns; the window asks the owner to set the limit and says when approved work waits for it; slots count distinct tickets; gate exits 0. Open: install stops new builds everywhere until the owner sets a number; resource rules for the brief template and gate are not part of this."
 ---
 
 ## Why
