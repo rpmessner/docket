@@ -68,6 +68,10 @@ conflicts are fixed at integration, not avoided by running one at a time.
    refuses a linked checkout or a missing or non-closed ticket. Do not pass `--owner`.
    For legacy tickets without Go, review `check`, run `docket park-unmarked` in that repo's
    main checkout, then verify `docket ready --unmarked --json` returns `[]`.
+9. After each close, check the parent in the main checkout. If no open descendants remain,
+   propose closing the epic to the owner **in the same turn**, or file the remaining work.
+   Backlog counts as work. Never close the epic on your own judgment. At epic close, update
+   the README or explain in the close reason why nothing changed for readers.
 
 ## After the owner approves a pull request
 

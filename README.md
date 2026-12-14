@@ -105,7 +105,7 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.
 
-- **Go**: approved work and any legacy unmarked tickets except epics with open children. Ready work comes first,
+- **Go**: finished epics, approved work and legacy unmarked tickets except epics with children. Among decisions, ready work comes first,
   then **Stalled** shows approved tickets with no visible progress and why. **Not ready yet**
   names the blockers or says **Building**. The badge counts only legacy unmarked tickets.
   Click a title to read it. Choose **Mark go** or **Backlog** on any unmarked row. Approving blocked work
@@ -263,6 +263,12 @@ For older repos, run `docket check` and review the tickets without Go. The coord
 can run `docket park-unmarked` once per repo, then commit the changed tickets. This includes
 epics omitted from `ready --unmarked`. A closed ticket with an open blocker also produces
 a warning naming both tickets. Graph and Board label the blocker **in review**.
+
+When you close an epic's last open ticket, `docket close` names the epic on stderr.
+`docket check` repeats the warning in the main checkout. Board, Graph and Go show
+**Finished** with the count. Choose **Close epic** and confirm, or add the remaining work.
+**Undo** reopens the epic without restoring Go. Unless it inherits Go, it returns to Backlog.
+An empty epic isn't finished. Neither is one with parked work or an open sub-epic.
 
 If `docket check` finds
 an old mark on a Backlog ticket, it stays parked. The owner can run `docket go ID --clear --owner`
