@@ -256,8 +256,6 @@ impl Shell {
                 continue;
             }
             let address = model.coordinator(root);
-            let receipts = self.wakes.entry(root.clone()).or_default();
-            let catch_up = receipts.sync(address, queue);
             let Some(repo) = model
                 .repos
                 .iter()
@@ -266,6 +264,9 @@ impl Shell {
             else {
                 continue;
             };
+            let waits = self.slot_waits(repo);
+            let receipts = self.wakes.entry(root.clone()).or_default();
+            let catch_up = receipts.sync(address, queue);
             let batch = Arc::new(());
             let mut ids = Vec::new();
             let mut retries = Vec::new();
@@ -273,7 +274,7 @@ impl Shell {
                 let Some(ticket) = repo.get(id) else { continue };
                 let building = docket_core::graph::building(ticket, self.live.as_ref());
                 let row = model.pickup(&self.pulls, root, ticket, building, self.terminals.get(id));
-                if row.state != Pickup::Unclaimed {
+                if row.state != Pickup::Unclaimed || waits.contains_key(id) {
                     receipts.unclaimed.remove(id);
                     if let Some(entry) = receipts.ids.get_mut(id) {
                         entry.advance(Notice::Withdraw);

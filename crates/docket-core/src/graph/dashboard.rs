@@ -13,6 +13,7 @@ pub struct Card<'a> {
     pub ticket: &'a Ticket,
     pub detail: String,
     pub compact: Option<String>,
+    pub waiting: bool,
     blockers: Vec<&'a str>,
     unblocks: usize,
 }
@@ -122,6 +123,30 @@ fn parent<'a>(repo: &Repository, ticket: &'a Ticket) -> Option<&'a str> {
 /// include only Board cards. Don't load documents or lay out edges for tiles.
 #[must_use]
 pub fn projects(repo: &Repository, live: Option<&BTreeSet<String>>) -> Vec<Project> {
+    projects_with_waits(repo, live, &BTreeMap::new())
+}
+
+type Waits = BTreeMap<String, crate::capacity::SlotWait>;
+
+fn lane(
+    repo: &Repository,
+    ticket: &Ticket,
+    live: Option<&BTreeSet<String>>,
+    waits: &Waits,
+) -> State {
+    if waits.contains_key(&ticket.id) {
+        State::Blocked
+    } else {
+        super::state(repo, ticket, live)
+    }
+}
+
+#[must_use]
+pub fn projects_with_waits(
+    repo: &Repository,
+    live: Option<&BTreeSet<String>>,
+    waits: &Waits,
+) -> Vec<Project> {
     let tickets = repo.list(None, None);
     let mut groups = BTreeMap::<Option<&str>, Vec<_>>::new();
     for &ticket in &tickets {
@@ -130,7 +155,7 @@ pub fn projects(repo: &Repository, live: Option<&BTreeSet<String>>) -> Vec<Proje
                 .is_some_and(|t| t.ticket_type == TicketType::Epic)
         });
         let card = !ticket.is_backlogged() && ticket.ticket_type != TicketType::Epic;
-        let state = super::state(repo, ticket, live);
+        let state = lane(repo, ticket, live, waits);
         if epic.is_some() {
             groups.entry(epic).or_default().push((ticket, state));
         }
@@ -199,6 +224,30 @@ pub fn project_board<'a>(
     live: Option<&BTreeSet<String>>,
     scope: Scope<'_>,
 ) -> Dashboard<'a> {
+    project_board_with_waits(repo, live, scope, &BTreeMap::new())
+}
+
+fn wait_detail(
+    id: &str,
+    owner: bool,
+    slot: Option<&crate::capacity::SlotWait>,
+) -> Option<(String, Option<String>)> {
+    let label = match slot {
+        Some(crate::capacity::SlotWait::LimitUnset) => "Builds: set limit",
+        Some(crate::capacity::SlotWait::LimitReached) => "Waiting for a slot",
+        None if owner => return Some((format!("{id} · Waiting on you"), None)),
+        None => return None,
+    };
+    Some((format!("{id} · {label}"), Some(label.into())))
+}
+
+#[must_use]
+pub fn project_board_with_waits<'a>(
+    repo: &'a Repository,
+    live: Option<&BTreeSet<String>>,
+    scope: Scope<'_>,
+    waits: &Waits,
+) -> Dashboard<'a> {
     let mut tickets = repo.list(None, None);
     tickets.retain(|t| !t.is_backlogged());
     let counts = super::unblock_counts(&tickets);
@@ -212,7 +261,7 @@ pub fn project_board<'a>(
             continue;
         }
         let [blocked, ready, building, done] = groups.entry(parent).or_default();
-        let state = super::state(repo, ticket, live);
+        let state = lane(repo, ticket, live, waits);
         let cell = match state {
             State::Closed => done,
             State::Building => building,
@@ -226,13 +275,13 @@ pub fn project_board<'a>(
             .map(|id| ticket.blocker_label(id))
             .collect();
         let unblocks = counts.get(ticket.id.as_str()).copied().unwrap_or_default();
-        let (detail, compact) = if repo.owner_hold(&ticket.id, live).is_some() {
-            (format!("{} · Waiting on you", ticket.id), None)
-        } else {
-            detail(ticket, state, &blockers, unblocks)
-        };
+        let owner_wait = repo.owner_hold(&ticket.id, live).is_some();
+        let slot_wait = waits.get(&ticket.id);
+        let (detail, compact) = wait_detail(&ticket.id, owner_wait, slot_wait)
+            .unwrap_or_else(|| detail(ticket, state, &blockers, unblocks));
         cell.cards.push(Card {
             ticket,
+            waiting: owner_wait || slot_wait.is_some(),
             detail,
             compact,
             blockers,

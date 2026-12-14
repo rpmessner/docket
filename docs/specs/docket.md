@@ -425,7 +425,14 @@ Screen states and their words:
 
     Publish by atomic rename, clear by deletion. Stage the whole batch before publishing;
     roll back on failure. Undo checks timestamps. The open window watches the store and sends
-    one wake for newly ready approved IDs per batch. `capacity` applies both limits.
+    one wake for newly ready approved IDs per batch. `capacity` counts each distinct first
+    ticket ID once. A grouped build counts against each repo represented by its IDs.
+    The owner sets the global limit in Builds. Zero pauses dispatch; clearing the limit
+    restores the unset state. A repo cap can reduce capacity but never grants slots alone.
+    Without a global limit `capacity --json` reports `status: "global limit unset"`,
+    `limit: null`, `remaining: null` and `next: []` even if Herdr is unavailable.
+    Readiness is unchanged. Main-checkout `check` warns, the window prompts the owner
+    to set the limit, and Go and the Board point waiting work to the Builds control.
     `check` rejects malformed files and warns on stale closed-ticket marks in every checkout.
     Readers skip marks for tickets absent from the checkout. Only the main checkout warns
     about them on `check`: a linked worktree may predate the ticket. `check --clean-go --owner`
@@ -485,9 +492,13 @@ Screen states and their words:
     `ready --go --json` keeps ready semantics (no running builds), adds `pickup` and any
     active `hold`, and reports `pulls_checked: false`. `capacity.next` takes only unclaimed
     `ready --go` IDs, in order, up to the free slots. `excluded` counts otherwise ready
-    approvals by pickup (`held`, `waiting_on_you`, `building`, plus `turn_ended`,
-    `build_blocked`, `build_error` when nonzero), independent of slot limits. The latter
-    three need coordinator attention, not a second dispatch. Show their labels on Board cards.
+    approvals by pickup (`held`, `waiting_on_you`, `building`, `waiting_for_slot`, plus
+    `turn_ended`, `build_blocked`, `build_error` when nonzero). The latter three need
+    coordinator attention, not a second dispatch. Show their labels on Board cards.
+    Rank before filtering by status or type. Only `waiting_for_slot` adds `why` to
+    `ready --go --json`: `limit_unset` without a global limit, otherwise `limit_reached`
+    when the global or repo cap binds, including overflow behind higher-ranked IDs.
+    Slot waits do not trigger unclaimed notices. Board counts them in Blocked.
     Without Herdr, `next` is empty and `excluded` is null. The CLI never calls GitHub. Its
     `--unclaimed` filter therefore cannot rule out a pull request. Only the window uses
     the existing pull listing, including already-approved pulls still open on GitHub.
@@ -652,6 +663,7 @@ Screen states and their words:
     | Live build reporting `error` | `build_error`: terminal | `build_error` |
     | Live build reporting `blocked` | `build_blocked`: terminal | `build_blocked` |
     | Live build reporting `done` or `idle` | `turn_ended`: terminal | `turn_ended` |
+    | Otherwise unclaimed ready approval outside `capacity.next` with known liveness | `waiting_for_slot`: why (`limit_unset` or `limit_reached`) | `waiting_for_slot` with the same `why` in JSON |
     | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason | omitted from ready |
     | Otherwise | `stalled`: root cause ID and why | `unclaimed` if ready |
 
