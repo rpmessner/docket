@@ -27,6 +27,8 @@ pub struct Draft {
 pub struct Entry {
     pub at: String,
     pub action: Action,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -214,7 +216,11 @@ impl Question {
         if let Action::AddEvidence(items) = &action {
             self.evidence.extend_from_slice(items);
         }
-        self.history.push(Entry { at, action });
+        self.history.push(Entry {
+            at,
+            action,
+            remote_id: None,
+        });
         self.header.status = next.to;
         Ok(next)
     }

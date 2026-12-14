@@ -220,6 +220,33 @@ impl Questions {
             self.publish_locked(id, action, role, expected)
         })
     }
+    pub(crate) fn remote_change(
+        &self,
+        request: &crate::remote::Request,
+        action: Option<Action>,
+        mut prepare: impl FnMut(&Change) -> std::io::Result<()>,
+    ) -> Result<Option<Change>, RepositoryError> {
+        use crate::remote::version;
+        Repository::with_write_lock(&self.root, || {
+            let (question, original) = self.read(&request.target)?;
+            if version(&question).map_err(|e| io(&self.root, e))? != request.version {
+                return Ok(None);
+            }
+            let Some(action) = action else {
+                return Ok(Some(Change {
+                    question,
+                    notification: None,
+                }));
+            };
+            let mut change = self.prepare(question, action, Some(crate::Role::Owner))?;
+            if let Some(entry) = change.question.history.last_mut() {
+                entry.remote_id = Some(request.id.clone());
+            }
+            prepare(&change).map_err(|e| io(&self.root, e))?;
+            self.save(&change.question, Some(&original))?;
+            Ok(Some(change))
+        })
+    }
     fn publish_locked(
         &self,
         id: &str,
@@ -227,20 +254,30 @@ impl Questions {
         role: Option<crate::Role>,
         expected: Option<&Question>,
     ) -> Result<Change, RepositoryError> {
-        let (mut question, original) = self.read(id)?;
+        let (question, original) = self.read(id)?;
         if expected.is_some_and(|card| card != &question) {
             return Err(invalid(
                 &self.root,
                 "question changed; read it again before responding",
             ));
         }
+        let change = self.prepare(question, action, role)?;
+        self.save(&change.question, Some(&original))?;
+        Ok(change)
+    }
+    fn prepare(
+        &self,
+        mut question: Question,
+        action: Action,
+        role: Option<crate::Role>,
+    ) -> Result<Change, RepositoryError> {
+        let id = question.header.id.clone();
         let path = self.directory()?.join(format!("{id}.md"));
         let next = question.apply(action, role).map_err(|e| io(&path, e))?;
         let mut notification = None;
         for effect in next.effects {
             match effect {
-                Effect::RecordAnswer | Effect::ClearAnswer => {}
-                Effect::Publish => self.save(&question, Some(&original))?,
+                Effect::RecordAnswer | Effect::ClearAnswer | Effect::Publish => {}
                 Effect::Notify => {
                     let answer = question
                         .header

@@ -52,7 +52,7 @@ pub fn asker() -> Option<Asker> {
 /// # Errors
 /// Returns a receipt-safe failure if the agent is unavailable or delivery fails.
 pub fn coordinator(address: &crate::coordinator::Route, id: &str) -> Result<(), String> {
-    tell(address, id, State::Answered, "answered accept")
+    tell(address, id, State::Answered, "answered accept").map_err(DeliveryError::reason)
 }
 
 /// Notify the coordinator without including any pull title or body.
@@ -141,21 +141,38 @@ pub fn answer(
     state: State,
     message: &str,
 ) -> (String, Result<(), String>) {
+    let (target, result) = answer_result(asker, route, id, state, message);
+    (target, result.map_err(DeliveryError::reason))
+}
+
+pub(crate) fn answer_result(
+    asker: Option<&Asker>,
+    route: Option<&crate::coordinator::Route>,
+    id: &str,
+    state: State,
+    message: &str,
+) -> (String, Result<(), DeliveryError>) {
     use crate::coordinator::Route;
     let route = route.unwrap_or(&Route::NotConfigured);
     if matches!(route, Route::NotConfigured) {
-        return ("coordinator".into(), Err(route.to_string()));
+        return (
+            "coordinator".into(),
+            Err(DeliveryError::Refused(route.to_string())),
+        );
     }
     if let Some(asker) = asker
         && get(&asker.address).is_ok_and(|t| t.name == asker.name && t.agent().is_ok())
     {
         return (
             asker.name.clone().unwrap_or_else(|| asker.address.clone()),
-            send(asker, id, state, message),
+            send_result(asker, id, state, message),
         );
     }
     let Some(address) = route.address() else {
-        return ("coordinator".into(), Err(route.to_string()));
+        return (
+            "coordinator".into(),
+            Err(DeliveryError::Refused(route.to_string())),
+        );
     };
     (address.to_owned(), coordinator_response(route, id, state))
 }
@@ -167,7 +184,7 @@ fn coordinator_response(
     address: &crate::coordinator::Route,
     id: &str,
     state: State,
-) -> Result<(), String> {
+) -> Result<(), DeliveryError> {
     let verb = if state == State::Open {
         "reopened"
     } else {
@@ -181,12 +198,15 @@ fn tell(
     id: &str,
     state: State,
     verb: &str,
-) -> Result<(), String> {
+) -> Result<(), DeliveryError> {
     if !valid_question_id(id) {
-        return Err("invalid question id".into());
+        return Err(DeliveryError::Invalid("invalid question id".into()));
     }
-    let address = route.address().ok_or_else(|| route.to_string())?.to_owned();
-    let name = get(&address)?.name;
+    let address = route
+        .address()
+        .ok_or_else(|| DeliveryError::Refused(route.to_string()))?
+        .to_owned();
+    let name = get(&address).map_err(DeliveryError::Refused)?.name;
     let suffix = route.notice_suffix();
     let line = format!("[docket question {id}] {verb}.{suffix} Run: docket question show {id}");
     let safe = if state == State::Open {
@@ -195,15 +215,18 @@ fn tell(
         state.as_str()
     };
     let pointer = format!("[docket question {id}] {safe}.{suffix} Run: docket question show {id}");
-    guarded(&Asker { name, address }, &line, &pointer).map_err(DeliveryError::reason)
+    guarded(&Asker { name, address }, &line, &pointer)
 }
 
 /// Deliver only after publication. Never retry an ambiguous timeout.
 /// # Errors
 /// Returns a receipt-safe reason for refusal or failed delivery.
 pub fn send(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), String> {
+    send_result(asker, id, state, message).map_err(DeliveryError::reason)
+}
+fn send_result(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), DeliveryError> {
     if !valid_question_id(id) {
-        return Err("invalid question id".into());
+        return Err(DeliveryError::Invalid("invalid question id".into()));
     }
     let verb = if state == State::Open {
         "reopened"
@@ -211,7 +234,7 @@ pub fn send(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), 
         state.as_str()
     };
     let pointer = format!("[docket question {id}] {verb}. Run: docket question show {id}");
-    guarded(asker, message, &pointer).map_err(DeliveryError::reason)
+    guarded(asker, message, &pointer)
 }
 
 /// The only non-question lines allowed on the unguarded resting-agent path.

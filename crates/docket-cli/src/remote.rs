@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-pub(super) fn snapshot() -> io::Result<()> {
+pub(super) fn run(verb: &str) -> io::Result<()> {
     #[derive(serde::Deserialize)]
     struct Version {
         v: u32,
@@ -28,8 +28,8 @@ pub(super) fn snapshot() -> io::Result<()> {
         lookup: Vec<String>,
     }
     let mut bytes = Vec::new();
-    io::stdin().lock().take(4097).read_to_end(&mut bytes)?;
-    if bytes.len() > 4096 {
+    io::stdin().lock().take(1_048_577).read_to_end(&mut bytes)?;
+    if bytes.len() > 1_048_576 {
         return Err(io::Error::other("Request too large"));
     }
     if serde_json::from_slice::<Version>(&bytes)?.v != 1 {
@@ -37,21 +37,36 @@ pub(super) fn snapshot() -> io::Result<()> {
             .lock()
             .write_all(br#"{"error":"unsupported","supported":[1]}"#);
     }
-    let input: Request = serde_json::from_slice(&bytes)?;
-    if input.read != "overview" || !input.lookup.is_empty() {
-        return Err(io::Error::other(
-            "expected an overview without receipt lookups",
-        ));
-    }
-    let bytes = serde_json::to_vec(&overview())?;
+    let mut book = remote::Book::open(&docket_platform::data_dir()?.join("remote"))?;
+    let bytes = match verb {
+        "act" => serde_json::to_vec(&book.act(&serde_json::from_slice(&bytes)?)?)?,
+        "retire" => serde_json::to_vec(&book.retire(&serde_json::from_slice(&bytes)?)?)?,
+        "snapshot" => {
+            let input: Request = serde_json::from_slice(&bytes)?;
+            if input.read != "overview" {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            let receipts = input
+                .lookup
+                .iter()
+                .map(|id| book.lookup(id))
+                .collect::<io::Result<Vec<_>>>()?;
+            let store = book.store.clone();
+            drop(book);
+            serde_json::to_vec(&overview(store, receipts))?
+        }
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    };
     if bytes.len() >= 8_000_000 {
         return Err(io::Error::other("Overview exceeds the Herdr reply limit"));
     }
     io::stdout().lock().write_all(&bytes)
 }
 
-fn overview() -> Overview {
+fn overview(store: String, receipts: Vec<remote::Receipt>) -> Overview {
     let mut result = Overview {
+        store,
+        receipts,
         v: 1,
         as_of: remote::now(),
         config: Config::Ok,
@@ -151,6 +166,17 @@ fn project(
         )
     };
     let pulls = Section::new(pulls(root, kind, questions.rows.as_deref()));
+    let questions = Section::new(
+        questions
+            .rows
+            .ok_or("Check the ticket and question records")
+            .and_then(|rows| {
+                rows.into_iter()
+                    .map(remote::Card::new)
+                    .collect::<io::Result<Vec<_>>>()
+                    .map_err(|_error| "Cannot read question versions")
+            }),
+    );
     Project {
         key: root.to_string_lossy().into_owned(),
         name: root
