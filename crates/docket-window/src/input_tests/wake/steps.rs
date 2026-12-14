@@ -102,6 +102,38 @@ fn links_and_results() {
     }
 }
 #[test]
+fn outcome_precedes_settled_ready_notice() {
+    if !isolated("steps::outcome_precedes_settled_ready_notice") {
+        return;
+    }
+    let (mut s, store) = open(1198.);
+    let id = store.list().unwrap()[0].id.clone();
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go("test-2", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    let config = docket_platform::window_config().unwrap();
+    let refresh = |s: &mut Session| super::install(s, super::Model::read(&config));
+    refresh(&mut s);
+    refresh(&mut s);
+    assert_eq!(messages(), "");
+    s.hit(&format!("Done {id}"));
+    s.draw();
+    let outcome = messages();
+    assert_eq!(outcome.lines().count(), 1);
+    assert!(outcome.contains(&id));
+    refresh(&mut s);
+    assert_eq!(messages(), outcome);
+    refresh(&mut s);
+    refresh(&mut s);
+    assert_eq!(
+        messages(),
+        format!("{outcome}send --json --if working t99 [docket] ready: test-2\n")
+    );
+}
+
+#[test]
 fn clicks() {
     if !isolated("steps::clicks") {
         return;

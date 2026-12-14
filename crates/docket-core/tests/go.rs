@@ -134,6 +134,111 @@ mod tests {
         }
         dir
     }
+    fn rewrite(path: &Path, text: &str) {
+        fs::File::create(path)
+            .expect("replace")
+            .write_all(text.as_bytes())
+            .expect("rewrite");
+    }
+
+    #[test]
+    fn hold_survives_sync() {
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).expect("snapshot");
+        let path = root.join("tickets/test-1.md");
+        let mut repo = load();
+        repo.edit_go("test-1", true, Some(docket_core::Role::Owner))
+            .expect("approve");
+        let hold = repo
+            .hold("test-1", "Wait", "test-5", "t1", &[])
+            .expect("hold");
+        let building = BASE.replace("status: open", "status: in_progress");
+        for text in [
+            Some(building.clone()),
+            None,
+            Some(building.replace("blocked_by: []", "blocked_by: [test-5]")),
+        ] {
+            if let Some(text) = text {
+                rewrite(&path, &text);
+                load().active_holds(&[]).expect("refresh");
+            } else {
+                fs::remove_file(&path).expect("missing");
+                assert!(Repository::load(root).is_err()); // referenced by test-4
+            }
+            rewrite(&path, BASE);
+            assert_eq!(
+                load().active_holds(&[]).expect("refresh").get("test-1"),
+                Some(&hold)
+            );
+        }
+    }
+
+    #[test]
+    fn hold_cleanup_needs_the_same_end_on_both_reads() {
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).expect("snapshot");
+        let mut repo = load();
+        repo.edit_go("test-1", true, Some(docket_core::Role::Owner))
+            .expect("approve");
+        repo.hold("test-1", "Wait", "test-2", "t1", &[])
+            .expect("hold");
+        let record = root.join(".git/docket/hold/test-1");
+        let closed = BASE
+            .replace("status: open", "status: closed")
+            .replace("closed: null", "closed: 2026-12-13");
+        let path = root.join("tickets/test-2.md");
+        rewrite(&path, &closed.replace("test-1", "test-2"));
+        let first = load();
+        rewrite(&path, &BASE.replace("test-1", "test-2"));
+        assert!(
+            first
+                .active_holds(&[])
+                .expect("refresh")
+                .contains_key("test-1")
+        );
+        assert!(record.exists());
+        rewrite(&root.join("tickets/test-1.md"), &closed);
+        first.active_holds(&[]).expect("target then source");
+        assert!(record.exists());
+        assert!(load().active_holds(&[]).expect("refresh").is_empty());
+        assert!(!record.exists());
+    }
+
+    #[test]
+    fn hold_tracks_the_original_go_even_when_shadowed() {
+        use docket_core::Role::Owner;
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).expect("snapshot");
+        load()
+            .edit_go("test-9", true, Some(Owner))
+            .expect("epic go");
+        // test-11 inherits Go once its blocker closes.
+        rewrite(
+            &root.join("tickets/test-1.md"),
+            &BASE
+                .replace("status: open", "status: closed")
+                .replace("closed: null", "closed: 2026-12-13"),
+        );
+        let hold = load()
+            .hold("test-11", "Wait", "owner", "t1", &[])
+            .expect("hold");
+        load()
+            .edit_go("test-11", true, Some(Owner))
+            .expect("direct go");
+        assert_eq!(
+            load().active_holds(&[]).expect("refresh").get("test-11"),
+            Some(&hold)
+        );
+        load()
+            .edit_go("test-9", false, Some(Owner))
+            .expect("clear original");
+        assert!(load().active_holds(&[]).expect("refresh").is_empty());
+        assert!(!root.join(".git/docket/hold/test-11").exists());
+    }
+
     #[test]
     fn backlog_orders_by_last_parking_note_and_ignores_other_sections() {
         let dir = batch_fixture();

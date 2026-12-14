@@ -107,6 +107,13 @@ impl Repository {
             );
         }
         self.read_holds(&dir.join("hold"))?;
+        if !self.holds.records.is_empty() {
+            self.holds.approvals.extend(
+                self.tickets
+                    .values()
+                    .filter_map(|t| t.go.as_ref().map(|m| m.at.clone())),
+            );
+        }
         let go = dir.join("go");
         if !directory(&go)? {
             return Ok(());
@@ -128,6 +135,10 @@ impl Repository {
                 serde_json::from_str(&read(&path)?).map_err(|e| invalid(&path, e.to_string()))?;
             if !mark.at.ends_with('Z') || mark.at.parse::<jiff::Timestamp>().is_err() {
                 return Err(invalid(&path, "expected a UTC go timestamp"));
+            }
+            // A missing or closed ticket can hide a mark without revoking it.
+            if !self.holds.records.is_empty() {
+                self.holds.approvals.insert(mark.at.clone());
             }
             match self.tickets.get_mut(id) {
                 None => self.unknown.push(id.to_owned()),

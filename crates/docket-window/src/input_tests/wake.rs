@@ -49,7 +49,15 @@ esac"#,
         .args(["--exact", &format!("input_tests::wake::{test}")])
         .env("DOCKET_WAKE_TEST", "1")
         .envs(super::scratch_homes(bin.path()))
-        .env("STATUS", if test == "pulls" { "done" } else { "working" })
+        .env(
+            "STATUS",
+            if matches!(test, "pulls" | "approved_merge") {
+                "done"
+            } else {
+                "working"
+            },
+        )
+        .env("HOME", bin.path())
         .env("TMPDIR", bin.path())
         .env(
             "PATH",
@@ -306,6 +314,40 @@ esac"#,
         messages(),
         "send --json t42 [docket] gamma #7 closed without merge\n"
     );
+}
+
+#[test]
+fn watched_merge_stays_with_the_approval_recipient() {
+    if !isolated("watched_merge_stays_with_the_approval_recipient") {
+        return;
+    }
+    let mut s = Session::open();
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let mut config = tempfile::NamedTempFile::new().unwrap();
+    writeln!(
+        config,
+        "watch = [{root:?}]\nnotifications = false\ncoordinator = 't99'"
+    )
+    .unwrap();
+    stub(s.dir.path(), &watch_listing(false));
+    install(&mut s, Model::read(config.path()));
+    s.hit("Approve");
+    s.draw();
+    let approval = messages();
+    assert!(approval.contains("t99") && approval.contains("docket pull show"));
+    coordinator_at(&root);
+    stub(
+        s.dir.path(),
+        r#"case "$2" in
+list) echo '[]' ;;
+view) echo '{"state":"MERGED"}' ;;
+esac"#,
+    );
+    s.wait(120_000);
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+    assert_eq!(messages(), approval);
 }
 
 #[test]
@@ -642,7 +684,7 @@ view) echo "$*" >> "$TMPDIR/checks"; echo '{"state":"MERGED"}' ;;
 esac"#;
     refresh(&mut s, gone);
     refresh(&mut s, gone);
-    assert_eq!(messages(), "send --json t99 [docket] alpha #7 merged\n");
+    assert_eq!(messages(), "");
     refresh(
         &mut s,
         &format!(
@@ -655,7 +697,7 @@ esac"#;
     refresh(&mut s, &gone.replace("MERGED", "CLOSED"));
     assert_eq!(
         messages(),
-        "send --json t99 [docket] alpha #7 merged\nsend --json t99 [docket] alpha #8 closed without merge\n"
+        "send --json t99 [docket] alpha #8 closed without merge\n"
     );
     assert_eq!(
         fs::read_to_string(env::temp_dir().join("checks"))
@@ -665,6 +707,46 @@ esac"#;
         2
     );
 }
+#[test]
+fn approved_merge() {
+    if !isolated("approved_merge") {
+        return;
+    }
+    let mut s = Session::open();
+    let _question = s.ask(None);
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    reload_override(&mut s);
+    s.hit("Pull requests");
+    s.draw();
+    let gone = r#"case "$2" in
+list) echo '[]' ;;
+view) echo '{"state":"MERGED"}' ;;
+esac"#;
+    stub(s.dir.path(), gone);
+    s.hit("Approve");
+    s.draw();
+    let first = messages();
+    assert_eq!(
+        first.matches("[docket] alpha #7 is merged.").count(),
+        1,
+        "{first}"
+    );
+    for body in [&format!("echo '{SAMPLE}'"), gone] {
+        stub(s.dir.path(), body);
+        s.wait(120_000);
+        s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+        s.draw();
+    }
+    let sent = messages();
+    assert_eq!(sent.matches("[docket question").count(), 1, "{sent}");
+    assert_eq!(
+        sent.matches("[docket] alpha #7 is merged.").count(),
+        1,
+        "{sent}"
+    );
+    assert_eq!(sent.lines().count(), 2);
+}
+
 #[test]
 fn epic() {
     if !isolated("epic") {
@@ -695,6 +777,8 @@ fn epic() {
         })
         .expect("add child");
     }
+    reload_override(&mut s);
+    assert_eq!(messages(), "");
     reload_override(&mut s);
     assert_eq!(
         messages(),
@@ -1881,6 +1965,8 @@ fn busy_queue() -> Session {
     s.hit("test-1.1");
     s.hit("Mark go");
     reload(&mut s, Some("t99"));
+    assert_eq!(messages(), "");
+    reload(&mut s, Some("t99"));
     assert_eq!(messages(), "refused\n");
     assert!(s.state().coordinator_warnings.is_empty());
     s
@@ -1924,6 +2010,8 @@ fn go_tab_retries_single_and_batch_while_another_checkout_is_open() {
             s.hit("Mark go");
         }
         s.hit("beta");
+        reload_both(&mut s);
+        assert_eq!(messages(), "");
         reload_both(&mut s);
         assert_eq!(messages(), "refused\n");
         assert!(s.state().coordinator_warnings.is_empty());
@@ -2082,9 +2170,135 @@ fn exhausted_then_success() {
         .edit_go("test-1.2", true, Some(docket_core::Role::Owner))
         .expect("approve child");
     reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
     assert!(s.state().coordinator_warnings.is_empty());
     assert_eq!(messages().lines().count(), 5);
     assert!(messages().ends_with("ready: test-1.2\n"));
+}
+
+fn marked() -> Session {
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    reload(&mut s, Some("t99"));
+    s.hit("test-1.1");
+    s.hit("Mark go");
+    s
+}
+
+#[test]
+fn lone_mark_refreshes_without_more_file_changes() {
+    if !isolated("lone_mark_refreshes_without_more_file_changes") {
+        return;
+    }
+    let mut s = marked();
+    reload(&mut s, Some("t99"));
+    let config = s.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&config).unwrap(),
+        "repos = ['{}/alpha']\ncoordinator='t99'",
+        s.dir.path().display()
+    )
+    .unwrap();
+    s.shell.update(&mut s.app, |shell, cx| {
+        // A partial update must not settle the mark on the same disk snapshot.
+        shell.wake_ready(cx);
+        cx.spawn(async move |this, cx| {
+            let watch = docket_platform::Watch::new().unwrap();
+            crate::Shell::wait_for_refresh(&this, &watch, cx)
+                .await
+                .unwrap();
+            let mut model = Model::read(&config);
+            let builds = model.refresh_routes();
+            this.update(cx, |shell, cx| {
+                shell.set_builds(builds);
+                assert!(shell.install(model, Instant::now(), cx));
+            })
+            .unwrap();
+        })
+        .detach();
+    });
+    s.draw();
+    s.wait(14_000);
+    assert_eq!(messages(), "");
+    s.wait(2_000);
+    assert_eq!(messages().matches("ready: test-1.1").count(), 1);
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages().matches("ready: test-1.1").count(), 1);
+}
+
+#[test]
+fn claimed_before_settling() {
+    if !isolated("claimed_before_settling") {
+        return;
+    }
+    let mut s = marked();
+    reload(&mut s, Some("t99"));
+    fs::File::create_new(env::temp_dir().join("parallel")).unwrap();
+    reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages(), "");
+}
+
+fn close(root: &Path, id: &str) {
+    docket_core::Repository::write(root, |repo| {
+        let mut ticket = repo.get(id).unwrap().clone();
+        ticket.transition(docket_core::status::Event::Close, "2026-12-13");
+        Ok(ticket)
+    })
+    .unwrap();
+}
+
+#[test]
+fn sync_closed() {
+    if !isolated("sync_closed") {
+        return;
+    }
+    let mut s = marked();
+    let root = s.dir.path().join("alpha");
+    let path = root.join("tickets/test-1.1.md");
+    // Git changes tracked files, not the common-dir Go mark.
+    let open = fs::read_to_string(&path).unwrap();
+    let closed = open
+        .replace("status: open", "status: closed")
+        .replace("closed: null", "closed: 2026-12-13");
+    for version in [&closed, &open, &closed, &open, &closed, &closed] {
+        fs::File::create(&path)
+            .unwrap()
+            .write_all(version.as_bytes())
+            .unwrap();
+        reload(&mut s, Some("t99"));
+    }
+    assert_eq!(messages(), "");
+}
+
+#[test]
+fn dependency_closes() {
+    if !isolated("dependency_closes") {
+        return;
+    }
+    let mut s = marked();
+    let root = s.dir.path().join("alpha");
+    fs::File::create_new(root.join("tickets/test-2.md"))
+        .unwrap()
+        .write_all(
+            include_str!("../../../docket-core/tests/fixtures/canonical.ticket")
+                .replace("test-1", "test-2")
+                .as_bytes(),
+        )
+        .unwrap();
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").unwrap().clone();
+        ticket.blocked_by.push("test-2".into());
+        Ok(ticket)
+    })
+    .unwrap();
+    reload(&mut s, Some("t99"));
+    close(&root, "test-2");
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages(), "");
+    reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages().matches("ready: test-1.1").count(), 1);
 }
 
 #[test]

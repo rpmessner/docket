@@ -1,5 +1,6 @@
 //! Durable owner requests and a read-through view of active owner holds.
-use super::{Repository, RepositoryError, Role, Status, directory, invalid, io, read, remove};
+use super::{Repository, RepositoryError, Role, Status, directory, invalid, io, read};
+use crate::pickup::retention::Event as HoldEvent;
 use crate::question::delivery::DeliveryError;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -182,6 +183,8 @@ impl Notice {
 
 #[derive(Debug)]
 pub struct Steps {
+    // document_root redirects linked readers to main; retain the caller for writes.
+    checkout: PathBuf,
     root: PathBuf,
     prefix: String,
 }
@@ -194,7 +197,11 @@ impl Steps {
             .prefix()
             .ok_or_else(|| invalid(&root, "missing prefix"))?
             .to_owned();
-        Ok(Self { root, prefix })
+        Ok(Self {
+            checkout: cwd.into(),
+            root,
+            prefix,
+        })
     }
     /// # Errors
     /// Rejects closed or unknown tickets, invalid fields and publication failures.
@@ -257,8 +264,11 @@ impl Steps {
                 }
             }
         }
-        for (ticket, hold) in &repo.holds {
-            if hold.waits_on != "owner" || repo.approval(ticket) != Some(&hold.approved_at) {
+        for (ticket, hold) in &repo.holds.records {
+            if hold.waits_on != "owner"
+                || repo.go_source(ticket).is_none()
+                || !repo.holds.approvals.contains(&hold.approved_at)
+            {
                 continue;
             }
             let stamp = hold
@@ -367,9 +377,20 @@ impl Steps {
             let dir = self.root.join("steps");
             if next.effects.contains(&Effect::Publish) {
                 let legacy = id.starts_with(&format!("{}-s-hold-", self.prefix));
+                if legacy && !Repository::is_main_checkout(&self.checkout)? {
+                    return Err(invalid(
+                        &self.checkout,
+                        "resolve a hold step in the main checkout",
+                    ));
+                }
                 record.publish(&dir, (!legacy).then_some(&old))?;
                 if legacy && let Some(ticket) = &old.ticket {
-                    remove(&store.join("hold").join(ticket))?;
+                    let end = match record.state {
+                        State::Done | State::CannotDo => HoldEvent::OwnerResolved,
+                        State::Withdrawn => HoldEvent::Release,
+                        State::Open => HoldEvent::Keep,
+                    };
+                    Repository::retire_hold(store, ticket, end)?;
                 }
             }
             Ok((record, next.effects.contains(&Effect::Notify)))
