@@ -43,7 +43,8 @@ Herdr is unavailable: wait and retry. Never change build limits as an agent.
     docket check
 
 Use `docket check --all` before staging documents. Plain `check` validates
-all tickets but only newly staged document paths.
+all tickets, newly staged documents and legacy folders. New documents in
+legacy folders fail both checks even before staging.
 
 Pick an open non-epic from ready (priority 0 first). If none qualify, inspect
 `docket ls --status in_progress` and `docket tree`. Verify the work before

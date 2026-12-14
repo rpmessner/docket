@@ -275,7 +275,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "check",
         "Validate tickets and document paths.",
         "[--all] [--clean-go --owner]",
-        "Checks all working-tree tickets, their links and cycles. By default only\nnewly staged .md and .html paths are checked against the document layout.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
+        "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
         &[
             (
                 "--all",

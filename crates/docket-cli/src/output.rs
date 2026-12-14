@@ -51,6 +51,10 @@ pub(crate) fn check(
             writeln!(err, "  {command}")?;
         }
     }
+    if let Some(count) = report.legacy_skipped {
+        writeln!(io::stdout().lock(), "Legacy documents skipped: {count}")
+            .map_err(crate::CliError::Stdout)?;
+    }
     if report.valid {
         writeln!(io::stdout().lock(), "tickets valid").map_err(crate::CliError::Stdout)?;
     }
