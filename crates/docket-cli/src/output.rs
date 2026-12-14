@@ -277,6 +277,40 @@ fn ready_counts(
     (blocked, active)
 }
 
+/// Says why a listing is empty, in the terms of the list that was asked for.
+fn nothing(
+    out: &mut impl Write,
+    repo: &Repository,
+    status: Option<&str>,
+    kind: Option<&str>,
+    list: List,
+    live: Option<&std::collections::BTreeSet<String>>,
+) -> io::Result<()> {
+    let filters = filter_description(status, kind);
+    if matches!(list, List::Unmarked) {
+        return writeln!(out, "Nothing is waiting for your Go.");
+    }
+    if matches!(list, List::Go { .. }) {
+        return writeln!(out, "No matching approved work is ready.");
+    }
+    if matches!(list, List::Ready) {
+        let (blocked, active) = ready_counts(repo, kind, live);
+        let scope = if filters.is_empty() {
+            String::new()
+        } else {
+            format!(" matching {filters}")
+        };
+        return writeln!(
+            out,
+            "Nothing ready{scope}: {blocked} blocked, {active} in progress."
+        );
+    }
+    if filters.is_empty() {
+        return writeln!(out, "No tickets.");
+    }
+    writeln!(out, "No tickets match {filters}.")
+}
+
 pub(crate) fn tickets(
     repo: &Repository,
     status: Option<&str>,
@@ -359,29 +393,7 @@ pub(crate) fn tickets(
     }
     let mut out = io::stdout().lock();
     if tickets.is_empty() {
-        let filters = filter_description(status, kind);
-        if matches!(list, List::Unmarked) {
-            return writeln!(out, "Nothing is waiting for your Go.");
-        }
-        if matches!(list, List::Go { .. }) {
-            return writeln!(out, "No matching approved work is ready.");
-        }
-        if matches!(list, List::Ready) {
-            let (blocked, active) = ready_counts(repo, kind, live);
-            let scope = if filters.is_empty() {
-                String::new()
-            } else {
-                format!(" matching {filters}")
-            };
-            return writeln!(
-                out,
-                "Nothing ready{scope}: {blocked} blocked, {active} in progress."
-            );
-        }
-        if filters.is_empty() {
-            return writeln!(out, "No tickets.");
-        }
-        return writeln!(out, "No tickets match {filters}.");
+        return nothing(&mut out, repo, status, kind, list, live);
     }
     for ticket in tickets {
         summary(&mut out, ticket, "")?;
