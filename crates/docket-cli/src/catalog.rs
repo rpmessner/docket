@@ -159,7 +159,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "coordinator",
         "Find the live coordinator for each configured repo.",
         "",
-        "Checks labelled coordinators, then independent agents in the main checkout, then repo and global addresses. Ambiguous matches stop delivery.",
+        "Checks role=coordinator in the checkout and role=global-coordinator for coverage. Addresses in config are deprecated fallbacks. Covered repos have global_address, not address.",
         &[],
         ["coordinator", "coordinator --json"],
         "Checkout paths mapped to source and address or failure details."

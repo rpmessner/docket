@@ -9,31 +9,30 @@ use std::{
 };
 
 docket_fsm::machine! {
-    states { Offline, Connected, Global, Choose, Trouble, None, Ended, EndedGlobal, Starting, Focusing }
-    events { Unavailable, Found, Fallback, Candidates, DeliveryProblem, Empty, Hangup, HangupGlobal, Start, Resume, Fresh, Focus, Select }
+    states { Offline, Own, Covered, Choose, Trouble, Uncovered, Ended, Starting, Focusing }
+    events { Unavailable, Found, Fallback, Candidates, DeliveryProblem, Empty, Hangup, Start, Resume, Fresh, Focus, Select }
     effects { Launch, LaunchFresh, FocusTerminal, Label, ClearFocusError }
     refusals { NotEmpty, NotEnded, NotConnected, NotChoosing, Busy }
     transitions {
-        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + Unavailable => Offline;
-        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + Found => Connected / [ClearFocusError];
-        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + Fallback => Global / [ClearFocusError];
-        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + Candidates => Choose / [ClearFocusError];
-        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + DeliveryProblem => Trouble;
-        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + Empty => None / [ClearFocusError];
-        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + Hangup => Ended / [ClearFocusError];
-        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + HangupGlobal => EndedGlobal / [ClearFocusError];
-        None | Global + Start => Starting / [Launch];
-        Ended | EndedGlobal + Resume => Starting / [Launch];
-        Ended | EndedGlobal + Fresh => Starting / [LaunchFresh];
-        Connected | Global | EndedGlobal + Focus => Focusing / [FocusTerminal];
-        Choose + Select => Choose / [Label];
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + Unavailable => Offline;
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + Found => Own / [ClearFocusError];
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + Fallback => Covered / [ClearFocusError];
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + Candidates => Choose / [ClearFocusError];
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + DeliveryProblem => Trouble;
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + Empty => Uncovered / [ClearFocusError];
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + Hangup => Ended / [ClearFocusError];
+        Uncovered | Covered + Start => Starting / [Launch];
+        Ended + Resume => Starting / [Launch];
+        Ended + Fresh => Starting / [LaunchFresh];
+        Own + Focus => Focusing / [FocusTerminal];
+        Choose | Covered | Uncovered | Ended + Select => Choose / [Label];
     }
     refuse {
-        Offline | Connected | Choose | Trouble | Ended | EndedGlobal + Start => NotEmpty;
-        Offline | Connected | Choose | Trouble | None | Global + Resume => NotEnded;
-        Offline | Connected | Choose | Trouble | None | Global + Fresh => NotEnded;
-        Offline | Choose | Trouble | None | Ended + Focus => NotConnected;
-        Offline | Connected | Global | Trouble | None | Ended | EndedGlobal + Select => NotChoosing;
+        Offline | Own | Choose | Trouble | Ended + Start => NotEmpty;
+        Offline | Own | Choose | Trouble | Uncovered | Covered + Resume => NotEnded;
+        Offline | Own | Choose | Trouble | Uncovered | Covered + Fresh => NotEnded;
+        Offline | Choose | Trouble | Uncovered | Covered | Ended + Focus => NotConnected;
+        Offline | Own | Trouble + Select => NotChoosing;
         Starting | Focusing + Resume => Busy;
         Starting | Focusing + Fresh => Busy;
         Starting | Focusing + Start => Busy;
@@ -51,7 +50,7 @@ pub struct Session {
     pub labelled: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Ended {
     pub address: String,
     pub exit: i32,
@@ -105,17 +104,17 @@ impl Link {
 }
 
 pub(super) fn labelled(t: &Terminal) -> bool {
-    t.labels.as_ref().and_then(|l| l.role.as_deref()) == Some("coordinator")
+    super::role(t) == super::Role::Repo
 }
 
 pub(super) fn belongs(t: &Terminal, main: &Path) -> bool {
     let current = t.foreground.as_ref().and_then(|p| p.cwd.as_ref());
     let matches = |p: &PathBuf| {
-        p.is_absolute() && (p == main || p.canonicalize().is_ok_and(|dir| dir == main))
+        p.is_absolute() && (p == main || p.canonicalize().is_ok_and(|dir| dir.starts_with(main)))
     };
     // The launcher binds the label to launch cwd. Don't lose it during a foreground command.
     current.or(t.cwd.as_ref()).is_some_and(matches)
-        || (labelled(t) && t.cwd.as_ref().is_some_and(matches))
+        || (super::role(t) != super::Role::Neither && t.cwd.as_ref().is_some_and(matches))
 }
 
 fn session(address: &str, t: &Terminal) -> Option<Session> {
@@ -173,7 +172,9 @@ impl Config {
                     || t.cwd
                         .as_ref()
                         .is_some_and(|p| p.canonicalize().is_ok_and(|dir| dir == *m))
-            }) && let Some(s) = session(address, t)
+            }) && !matches!(super::role(t), super::Role::Global | super::Role::Conflict)
+                && self.coordinator.as_ref() != Some(address)
+                && let Some(s) = session(address, t)
             {
                 link.sessions.push(s);
             }
@@ -188,26 +189,29 @@ impl Config {
             }
         }
         let verified = main.is_some()
-            && !terminals.values().any(|t| {
-                !t.cwd
-                    .iter()
-                    .chain(t.foreground.iter().filter_map(|p| p.cwd.as_ref()))
-                    .any(|p| p.is_absolute())
-                    && session("", t).is_some()
+            && !terminals.iter().any(|(address, t)| {
+                super::role(t) == super::Role::Repo
+                    && self.coordinator.as_ref() != Some(address)
+                    && !t
+                        .cwd
+                        .iter()
+                        .chain(t.foreground.iter().filter_map(|p| p.cwd.as_ref()))
+                        .any(|p| p.is_absolute())
             });
         link.observation = if let Some(address) = link.route.address() {
             link.name = terminals.get(address).and_then(|t| t.name.clone());
-            if matches!(link.route, Route::Global { .. }) && verified && link.sessions.is_empty() {
-                Event::Fallback
+            if matches!(link.route, Route::Covered { .. }) {
+                if verified {
+                    Event::Fallback
+                } else {
+                    Event::Unavailable
+                }
             } else {
                 Event::Found
             }
-        } else if !link.sessions.is_empty() {
-            if matches!(link.route, Route::Unreachable { .. }) {
-                link.route = Route::Unreachable {
-                    reason: "Choose a coordinator in Go",
-                };
-            }
+        } else if matches!(link.route, Route::Conflict { .. }) {
+            Event::DeliveryProblem
+        } else if link.sessions.iter().any(|s| s.labelled) {
             Event::Candidates
         } else if !verified {
             link.route = Route::Unreachable {
@@ -231,11 +235,7 @@ impl Config {
                 exit,
                 when,
             });
-            link.observation = if link.observation == Event::Fallback {
-                Event::HangupGlobal
-            } else {
-                Event::Hangup
-            };
+            link.observation = Event::Hangup;
         }
         Some(link)
     }
@@ -295,28 +295,23 @@ mod tests {
                             | Event::Empty
                             | Event::Candidates
                             | Event::Hangup
-                            | Event::HangupGlobal
                     )
                 );
                 let launches =
                     step(from, row.event).is_ok_and(|s| s.effects.contains(&Effect::Launch));
                 assert_eq!(
                     launches,
-                    (matches!(from, State::None | State::Global) && row.event == Event::Start)
-                        || (matches!(from, State::Ended | State::EndedGlobal)
-                            && row.event == Event::Resume)
+                    (matches!(from, State::Uncovered | State::Covered)
+                        && row.event == Event::Start)
+                        || (from == State::Ended && row.event == Event::Resume)
                 );
                 assert_eq!(
                     step(from, row.event).is_ok_and(|s| s.effects.contains(&Effect::LaunchFresh)),
-                    matches!(from, State::Ended | State::EndedGlobal) && row.event == Event::Fresh
+                    from == State::Ended && row.event == Event::Fresh
                 );
                 let focuses =
                     step(from, row.event).is_ok_and(|s| s.effects.contains(&Effect::FocusTerminal));
-                assert_eq!(
-                    focuses,
-                    matches!(from, State::Connected | State::Global | State::EndedGlobal)
-                        && row.event == Event::Focus
-                );
+                assert_eq!(focuses, from == State::Own && row.event == Event::Focus);
             }
         }
     }

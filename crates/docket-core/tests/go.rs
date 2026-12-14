@@ -15,6 +15,7 @@ mod tests {
 
     #[test]
     fn strict_mark() {
+        docket_core::herdr::isolate_client(None).expect("no live Herdr");
         let text = marked(MARK);
         assert_eq!(print(&parse(&text).expect("mark")).expect("print"), BASE);
         let dir = tempfile::tempdir().expect("temp");
@@ -87,6 +88,7 @@ mod tests {
     }
 
     fn batch_fixture() -> tempfile::TempDir {
+        docket_core::herdr::isolate_client(None).expect("no live Herdr");
         let dir = tempfile::tempdir().expect("temp");
         let mut git = std::process::Command::new("git");
         for (key, _) in std::env::vars_os() {

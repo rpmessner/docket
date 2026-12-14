@@ -129,7 +129,9 @@ fn outcome_precedes_settled_ready_notice() {
     refresh(&mut s);
     assert_eq!(
         messages(),
-        format!("{outcome}send --json --if working t99 [docket] ready: test-2\n")
+        format!(
+            "{outcome}send --json --if working t99 [docket] ready: test-2 This repo has no coordinator.\n"
+        )
     );
 }
 

@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use std::process::{Command, Output};
@@ -6,6 +7,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("outside a repository");
         Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(dir.path())
+            .envs(super::support::sandbox(dir.path()))
             .args(args)
             .output()
             .expect("docket")
@@ -140,7 +142,7 @@ mod tests {
             .expect("reply");
         });
         let result = Command::new(env!("CARGO_BIN_EXE_docket"))
-            .env("XDG_RUNTIME_DIR", dir.path())
+            .envs(super::support::sandbox(dir.path()))
             .env("DOCKET_WINDOW_PID", "42")
             .args(["ui", "events", "--summary", "--since", "100"])
             .output()
@@ -178,7 +180,7 @@ mod tests {
             &["shot", "board.png"],
         ] {
             let result = Command::new(env!("CARGO_BIN_EXE_docket"))
-                .env("XDG_RUNTIME_DIR", tmp.path())
+                .envs(super::support::sandbox(tmp.path()))
                 .arg("ui")
                 .args(args)
                 .output()
@@ -196,8 +198,10 @@ mod tests {
     fn help_is_quiet_when_the_reader_stops_after_one_line() {
         use std::io::BufRead;
         use std::process::Stdio;
+        let config = tempfile::tempdir().expect("scratch config");
         for args in [&["help"][..], &["ui", "--help"]] {
             let mut child = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .envs(super::support::sandbox(config.path()))
                 .args(args)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -216,6 +220,7 @@ mod tests {
 
     #[test]
     fn closed_stdout_is_success_for_text_but_not_invalid_arguments() {
+        let config = tempfile::tempdir().expect("scratch config");
         // A short page can fit in the pipe before the first reader closes.
         // Close before spawn as well to guarantee a failed write.
         for (args, code) in [
@@ -228,6 +233,7 @@ mod tests {
             let (reader, writer) = std::io::pipe().expect("pipe");
             drop(reader);
             let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .envs(super::support::sandbox(config.path()))
                 .args(args)
                 .stdout(writer)
                 .output()

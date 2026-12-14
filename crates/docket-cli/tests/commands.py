@@ -29,7 +29,9 @@ class Commands(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         from unittest.mock import patch
-        self.enterContext(patch.dict(os.environ, PATH='/usr/bin'))
+        self.assertFalse(Path('/usr/bin/hc').exists(), 'fixture PATH exposes a real hc')
+        self.enterContext(patch.dict(os.environ, PATH='/usr/bin', XDG_RUNTIME_DIR=str(self.root),
+                                     XDG_CONFIG_HOME=str(self.root)))
         subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
         (self.root / "tickets").mkdir()
 

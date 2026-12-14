@@ -366,7 +366,16 @@ impl Render for Shell {
             for (index, request) in model.requests.iter().enumerate() {
                 switcher = switcher.child(Self::request_button(t, index, request, cx));
             }
-            header = self.project_header(header, switcher, model, t, cx);
+            header = self
+                .project_header(header, switcher, model, t, cx)
+                .children(self.global_control(t, cx));
+            notices = notices.children(
+                model
+                    .routing
+                    .deprecations()
+                    .into_iter()
+                    .map(|n| div().map(crate::hit!(n)).px_4().text_sm().child(n)),
+            );
         } else {
             body = div()
                 .flex_1()

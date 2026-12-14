@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
@@ -16,7 +17,7 @@ mod tests {
     fn run(root: &Path, args: &[&str]) -> Vec<u8> {
         let out = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
-            .env("XDG_CONFIG_HOME", root)
+            .envs(super::support::sandbox(root))
             .env("HC_TERMINAL_ID", "t42")
             .args(args)
             .arg("--json")

@@ -262,10 +262,10 @@ Rules, in the owner's terms:
     before checking live agents or addresses. The CLI saves the action, exits successfully
     and prints `this repo is not in the owner's docket config; the window will not show this; run docket repo request`
     once on stderr. The same warning applies to `question new`, `step create` and `hold` (not `--list`).
-    For coordinator notices, prefer the live `role=coordinator` terminal in the main checkout,
-    then the sole foreground agent there with no parent or ticket label. Multiple matches at either
-    step stop delivery. Otherwise try the checkout path in `[coordinators]`, then top-level
-    `coordinator`. Both paths and `repos` expand `~`. Without a coordinator approvals stay local.
+    For coordinator notices, follow decision 43: the checkout's own coordinator first,
+    then global coverage, never an implicit foreground agent. Multiple matches for the
+    requested role stop delivery. Both paths and `repos` expand `~`. Without a coordinator
+    approvals stay local.
     The window catches up a new coordinator with one wake for the ready, approved, unclaimed queue.
     On disappearance from the open list, check the pull outcome. For a merge, send
     `[docket] <repo> #N is merged.` once per URL in this window, only to the current
@@ -525,8 +525,8 @@ Screen states and their words:
     `triage --backlog --json`. Window state exposes ordered IDs in `backlog` and counts in
     `backlog_by_repo`, both keyed by checkout.
 
-35. (owner, docket-dnc.37.20) For repos in `repos`, the status line focuses the resolved
-    coordinator, naming a global fallback as such. After verifying no local session, offer
+35. (owner, docket-dnc.37.20, amended by 43) For repos in `repos`, the status line focuses
+    only the repo's own coordinator. After verifying no local session, offer
     Start there too. Keep Go’s Start when no coordinator exists. Choose, Trouble, Offline
     and watch-only contacts retain their existing behavior. Use one request per main
     checkout. Recheck the route before invoking the configured launcher or `coordinator-start`
@@ -534,7 +534,7 @@ Screen states and their words:
     and must never start a session, even if the address disappears. Show failures beside
     the control and use a fresh Herdr observation to restore available actions. See the
     README for launcher replies and deadlines.
-37. (owner, docket-dnc.37.22) When no local session remains, check the newest finished
+37. (owner, docket-dnc.37.22, amended by 43) When no repo coordinator remains, check the newest finished
     `role=coordinator` at the main checkout. For exit 129 or 143 show **Coordinator ended**
     with relative time, retain any global fallback and notify once per terminal address
     per window. Never notify on an offline observation or when a live replacement exists.
@@ -649,6 +649,34 @@ Screen states and their words:
     A fast-forward cannot overwrite a local answer. The cost is no Git history or automatic
     backup: deleting the clone loses its records. Other clones and machines see only any
     surviving legacy files, which may be stale. Cross-machine sync is follow-up work.
+
+43. (owner, docket-dnc.43) A terminal has at most one coordinator role. The global
+    coordinator owns no repo, including Docket. Its absence is a warning, not a block.
+
+    | Role | Required live label | Responsibility |
+    | --- | --- | --- |
+    | Global (one per window) | `role=global-coordinator`, outside configured repos | For repos without a coordinator, report the gap and merge only owner-approved PRs. Skills enforce that policy, not Docket. |
+    | Repo (zero or one per main checkout) | `role=coordinator` inside the checkout | Receive this repo's notices. |
+
+    For one release only, try `coordinator` or `[coordinators]` for the corresponding
+    missing label. Warn in the window and `check`. Refuse conflicting roles by address.
+    An unlabelled agent is not automatically adopted. Only **Use this one** in Go
+    changes a label. A covered notice says the repo has no coordinator. Without a
+    destination keep the usual undelivered receipt.
+
+    | Repo status | Action |
+    | --- | --- |
+    | Own | Focus this repo's address only |
+    | Covered | No coordinator for REPO · covered by global ADDRESS. Start coordinator for REPO. |
+    | Uncovered | No coordinator running. Start coordinator for REPO. |
+    | Ended | Resume coordinator or Start a new one, even if covered |
+    | Choose / Trouble / Offline | Resolve ambiguity in Go / show failure / wait for observation |
+
+    The independent global control in the header offers Focus in Present, Start in
+    Missing, and Resume or Start a new one in Ended. Several names conflicts and the
+    label to remove. Offline cannot launch. Both machines refuse further clicks while
+    Starting or Focusing. Only global actions pass `--global`, never with a repo path.
+    See README for the launcher and JSON contracts.
 
 44. (docket-dnc.37.5) The picker starts with All projects, then pinned projects,
     then the rest. Each group sorts by name. Filter by name, move with ↑ and ↓,

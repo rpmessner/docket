@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use std::{fs, io::Write as _, path::Path, process::Command};
@@ -37,9 +38,8 @@ mod tests {
         let run = |dir: &Path, args: &[&str], ok: bool| {
             let out = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(dir)
-                .env("XDG_CONFIG_HOME", root)
+                .envs(super::support::sandbox(root))
                 .env("FOREMAN_CONFIG_DIR", root)
-                .env("PATH", "/usr/bin:/bin")
                 .args(args)
                 .arg("--json")
                 .output()
