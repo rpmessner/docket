@@ -93,6 +93,7 @@ impl Repository {
         Self::with_store(&root, |store| {
             let mut sources = BTreeMap::new();
             let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(store))?;
+            let affected = repo.affected(None);
             if waiting {
                 let eligible = repo
                     .waiting_go(live)
@@ -147,6 +148,10 @@ impl Repository {
             Self::load_snapshot(&root, Some(&mut current), Some(store))?;
             if current != sources {
                 return Err(invalid(&root, "tickets changed since read"));
+            }
+            if undo.is_some() {
+                let parked = repo.reconcile(affected, "Go approval undone");
+                repo.save_parking(&parked, &sources)?;
             }
             // Undo moves marks aside until every rename succeeds.
             let mut published = Vec::new();

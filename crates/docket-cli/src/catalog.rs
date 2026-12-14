@@ -196,7 +196,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--unmarked",
                 "",
-                "Undecided work, ready first. Includes epics without open children."
+                "Legacy work without Go or Backlog. Should be empty; see park-unmarked."
             ),
             (
                 "--go",
@@ -305,7 +305,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--clean-go",
                 "",
-                "Delete Go marks for closed tickets or, in the main checkout, missing tickets."
+                "Delete Go marks for closed or missing tickets in the main checkout."
             ),
             ("--owner", "", "Required for --clean-go.")
         ],
@@ -374,7 +374,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "new",
         "Create a ticket.",
         "<title> [options]",
-        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: open task,\npriority 2, other fields empty. A parent gives the child a nested ID.",
+        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nInherits Go from an approved epic; otherwise starts in Backlog.",
         FIELDS,
         [
             "new 'Fix search' --type bug",
@@ -458,10 +458,20 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "park-unmarked",
+        "Move all open tickets without Go to Backlog.",
+        "",
+        "Repair legacy tickets in this checkout, including epics. Adds dated notes and never changes Go marks.",
+        &[],
+        ["park-unmarked"],
+        "JSON array of parked ticket IDs."
+    ),
+    command!(
+        Write,
         "triage",
         "List idle tickets or record an owner decision.",
         "--list | --backlog | <id> (still-wanted|park|bring-back|close-stale) --owner",
-        "Still wanted adds a note. Park adds a dated Backlog note. Bring-back reopens.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
+        "Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
         &[
             ("--list", "", "Longest idle first, Backlog last."),
             ("--backlog", "", "List parked tickets, oldest first."),
@@ -514,7 +524,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "go",
         "Approve or clear work (owner only).",
         "(<id> [--clear] | --migrate) --owner",
-        "Agents must never set or clear go marks. An epic approves all descendants.\nClearing a child cannot override an epic. Closing removes the direct mark.\nUse only after switching the repo to docket check.",
+        "Agents must never set or clear go marks. Go brings a ticket out of Backlog.\nAn epic approves descendants unless parked. Removing the last approval parks work.\nClosing in the main checkout removes the direct mark.\nUse only after switching the repo to docket check.",
         &[
             (
                 "--migrate",

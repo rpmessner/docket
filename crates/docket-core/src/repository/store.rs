@@ -169,10 +169,12 @@ impl Repository {
         owner(root, role)?;
         Self::with_store(root, |dir| {
             let repo = Self::load_snapshot(root, None, Some(dir))?;
-            if repo.has_missing_steering() && !Self::is_main_checkout(root)? {
+            if (repo.has_missing_steering() || !repo.stale.is_empty())
+                && !Self::is_main_checkout(root)?
+            {
                 return Err(invalid(
                     root,
-                    "Run docket check --clean-go --owner in the main checkout to clean Go marks for missing tickets.",
+                    "Run docket check --clean-go --owner in the main checkout to clean Go marks for closed or missing tickets.",
                 ));
             }
             for id in repo.stale.into_iter().chain(repo.unknown) {
@@ -215,8 +217,22 @@ impl Repository {
     ) -> Result<(), RepositoryError> {
         owner(&self.root, role)?;
         let root = self.root.clone();
+        if enabled && self.get(id).is_some_and(crate::Ticket::is_backlogged) {
+            Self::record_triage(
+                &root,
+                id,
+                crate::Triage::MarkGo,
+                "",
+                self.get(id),
+                Role::Owner,
+            )?;
+            *self = Self::load(&root)?;
+            return Ok(());
+        }
         Self::with_store(&root, |dir| {
-            let mut repo = Self::load_snapshot(&root, None, Some(dir))?;
+            let mut sources = std::collections::BTreeMap::new();
+            let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(dir))?;
+            let affected = repo.affected(Some(id));
             let ticket = repo
                 .tickets
                 .get_mut(id)
@@ -232,15 +248,17 @@ impl Repository {
             if let Some(mark) = ticket.own_go() {
                 save(&path, &encode(&path, mark)?)?;
             }
+            if !enabled {
+                let parked = repo.reconcile(affected, &format!("Go removed from {id}"));
+                repo.save_parking(&parked, &sources)?;
+            }
             if let Some(old) = repo.legacy.get(id) {
                 save(&dir.join("migrated").join(id), &old.at)?;
             }
             if !enabled {
                 remove(&path)?;
-                repo.conflicts.remove(id);
             }
-            repo.resolve_inheritance();
-            *self = repo;
+            *self = Self::load_snapshot(&root, None, Some(dir))?;
             Ok(())
         })
     }

@@ -86,7 +86,9 @@ mod tests {
             assert!(guide.contains(&format!("docket {command}")));
         }
         assert!(guide.contains("Only the owner"));
-        repo.ticket(&["new", "Fix search"]);
+        let created = repo.ticket(&["new", "Fix search"]);
+        assert_eq!(created.status, "deferred");
+        repo.ticket(&["go", &created.id, "--owner"]);
         let [ticket]: [Ticket; 1] = repo.json(&["ready"]);
         let id = &ticket.id;
         assert_eq!(repo.ticket(&["show", id]).title, "Fix search");
@@ -266,7 +268,10 @@ echo '{"terminals":[]}'
         assert_eq!(repo.terminal("tree"), "No root tickets.");
         assert_eq!(repo.terminal("ls"), "No tickets.");
         let active = repo.ticket(&["new", "First", "--status", "in_progress"]);
-        repo.ticket(&["new", "Second", "--blocked-by", &active.id]);
+        repo.ticket(&["go", &active.id, "--owner"]);
+        repo.ticket(&["update", &active.id, "--status", "in_progress"]);
+        let blocked = repo.ticket(&["new", "Second", "--blocked-by", &active.id]);
+        repo.ticket(&["go", &blocked.id, "--owner"]);
         repo.ticket(&["new", "Container", "--type", "epic"]);
         assert_eq!(
             repo.terminal("ready"),

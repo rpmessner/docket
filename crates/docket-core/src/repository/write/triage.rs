@@ -66,9 +66,12 @@ impl TriageReceipt {
                     "Ticket changed since triage. Undo would overwrite edits.",
                 ));
             }
-            let original = crate::parse(&self.before).map_err(|source| RepositoryError::Parse {
-                path: self.path.clone(),
-                source,
+            // A legacy inline mark may have been consumed since this receipt.
+            let (mut original, _) = crate::codec::parse_stored(&self.before).map_err(|source| {
+                RepositoryError::Parse {
+                    path: self.path.clone(),
+                    source,
+                }
             })?;
             let mark = store.join("go").join(&original.id);
             if repo.conflicts.contains(&original.id)
@@ -77,15 +80,29 @@ impl TriageReceipt {
             {
                 return Err(invalid(&mark, "Go mark changed. Review the ticket."));
             }
-            repo.tickets.insert(original.id.clone(), original);
+            let id = original.id.clone();
+            let affected = repo.affected(Some(&id));
+            if !original.is_backlogged()
+                && let Some(go) = repo.get(&id).and_then(Ticket::own_go)
+            {
+                original.load_mark(go.clone());
+            }
+            repo.tickets.insert(id.clone(), original);
             repo.validate()?;
+            let parked = repo.reconcile(affected, &format!("Undo removed Go from {id}"));
+            if parked.contains(&id) {
+                return Err(invalid(
+                    &self.path,
+                    "Undo would leave this ticket without Go. Mark go instead.",
+                ));
+            }
             Repository::publish(&self.path, &self.before, true, "read-only ticket", || {
                 let mut current = BTreeMap::new();
                 Repository::load_snapshot(root, Some(&mut current), Some(store))?;
                 if current != sources {
                     return Err(invalid(root, "tickets changed since read"));
                 }
-                Ok(())
+                repo.save_parking(&parked, &sources)
             })?;
             if self.granted.is_some()
                 && let Err(error) = store::remove(&mark)
@@ -141,21 +158,22 @@ impl Repository {
             return Err(invalid(root, "Only parking accepts a one-line reason."));
         }
         Self::with_store(root, |store| {
-            let (mut ticket, receipt) = Self::write_locked(root, store, |repo| {
+            let (ticket, receipt) = Self::write_locked(root, store, |repo| {
                 if reviewed.is_some() && repo.get(id) != reviewed {
                     return Err(io::Error::other(
                         "Ticket changed. Review it before trying again.",
                     ));
                 }
-                repo.triage_edit(id, action, reason.trim())
+                let mut ticket = repo.triage_edit(id, action, reason.trim())?;
+                if action == Triage::MarkGo {
+                    ticket.set_go(true, Some(owner))?;
+                }
+                Ok(ticket)
             })?;
             let mut receipt = receipt.ok_or_else(|| invalid(root, "ticket was not changed"))?;
-            if action == Triage::MarkGo && ticket.own_go().is_none() {
+            if action == Triage::MarkGo {
                 let path = store.join("go").join(id);
-                let mut grant = || -> Result<(), RepositoryError> {
-                    ticket
-                        .set_go(true, Some(owner))
-                        .map_err(|e| failure(root, e))?;
+                let grant = || -> Result<(), RepositoryError> {
                     let mark = ticket
                         .own_go()
                         .ok_or_else(|| invalid(root, "Missing Go mark"))?;
