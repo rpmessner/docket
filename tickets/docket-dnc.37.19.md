@@ -2,7 +2,7 @@
 id: docket-dnc.37.19
 title: "Decisions tabs change size abruptly when the pane gets narrow"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Owner picked a scrolling tab strip; one text size and height at every width, whole tabs only, edge controls carry hidden pending counts; rendered tests and gate pass."
 ---
 
 Owner, 2026-12-13, with a capture of the narrow tab row: 'odd behavior when the tabs pane crosses a width threshold, not a big fan'.
