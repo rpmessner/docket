@@ -133,8 +133,8 @@ impl super::Viewport {
         } else if !map && let Some(diagram) = diagrams.get_mut(self.current) {
             for card in &mut diagram.cards {
                 let closed_at = self.playback.closure(&card.id, card.state, now);
-                card.sample =
-                    motion(card.state, card.go, closed_at).sample(&card.id, start, now, reduced);
+                card.sample = motion(card.state, card.go.is_some(), closed_at)
+                    .sample(&card.id, start, now, reduced);
                 active |= card.sample.animate;
             }
         }
