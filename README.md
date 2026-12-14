@@ -136,9 +136,14 @@ offline: `docket ready --go --json` includes `pickup`, any `hold`, and `pulls_ch
 
 ### Start a coordinator
 
+List the repo in [`repos`](#configure) first. That entry covers its linked worktrees,
+including paths written with `~` or a symlink. Without a matching entry, Docket sends
+no Herdr notices, even to the original asker or a labeled coordinator. The CLI still
+saves answers and prints `not a configured repo: no notice sent`.
+
 Open one top-level Herdr agent session in the repo’s **main checkout**, not a linked
 worktree. Start with `docket capacity --json` to see which approved tickets fit.
-No config edit or label is needed. Run `docket coordinator --json` to see which
+No terminal address or label is needed. Run `docket coordinator --json` to see which
 terminal the window will notify and why.
 
 The status line names the coordinator. Hover over the repo to see why Docket chose it.
@@ -208,7 +213,7 @@ longer controls capacity. Verify with `docket ready --go` and `docket capacity -
 
 ```toml
 repos = ["~/code/app", "~/code/site"]
-coordinator = "t1"                 # optional global fallback
+coordinator = "t1"                 # optional fallback for listed repos
 notifications = true               # desktop notifications; false turns them off
 owner_name = "Alex"                # optional; used in window copy only
 

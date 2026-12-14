@@ -1,5 +1,5 @@
 mod start;
-use crate::{Shell, theme::Theme};
+use crate::{Shell, selection::Pane::Go as GoText, theme::Theme};
 use docket_core::coordinator::link::{Link, Session, State};
 use gpui::{Div, Window, div, prelude::*, px, rgb};
 use std::{
@@ -73,6 +73,18 @@ impl Shell {
         self.model.as_ref()?.routes.get(root)
     }
 
+    // A late observation must never reinsert a checkout removed by a config reload.
+    fn replace_link(&mut self, root: &Path, link: Option<Link>) {
+        let Some(model) = &mut self.model else { return };
+        if let Some(link) = link {
+            if let Some(current) = model.routes.get_mut(root) {
+                *current = link;
+            }
+        } else {
+            model.routes.remove(root);
+        }
+    }
+
     pub(super) fn connection_text(&self, root: &Path, detail: bool) -> Option<String> {
         let link = self.link(root)?;
         if self.starting(link) {
@@ -133,10 +145,8 @@ impl Shell {
                 .await;
             drop(this.update(cx, |shell, cx| {
                 shell.connections.checking = None;
-                if let Some(old) = shell.model.as_mut().and_then(|m| m.routes.get_mut(&root))
-                    && old.can_start()
-                {
-                    *old = link;
+                if shell.link(&root).is_some_and(Link::can_start) {
+                    shell.replace_link(&root, link);
                     shell.wake_ready(false, cx);
                 }
                 cx.notify();
@@ -153,7 +163,7 @@ impl Shell {
         let link = self.link(root)?;
         let mut panel = div().flex().flex_col().flex_none().px_3().py_2().gap_1();
         if self.starting(link) {
-            return Some(panel.child("Starting coordinator…"));
+            return Some(panel.child(GoText.plain(cx, "Starting coordinator…")));
         }
         let error = self
             .connections
@@ -165,7 +175,7 @@ impl Shell {
                 div()
                     .text_color(rgb(t.colors[2]))
                     .map(crate::hit!(reason.clone()))
-                    .child(reason.clone()),
+                    .child(GoText.plain(cx, reason.clone())),
             );
         }
         if link.can_start() {
@@ -174,7 +184,11 @@ impl Shell {
             }
             let path = root.to_owned();
             let sentence = absent(root);
-            panel = panel.child(div().map(crate::hit!(sentence.clone())).child(sentence));
+            panel = panel.child(
+                div()
+                    .map(crate::hit!(sentence.clone()))
+                    .child(GoText.plain(cx, sentence)),
+            );
             let launcher = self.model.as_ref()?.routing.launcher(root);
             return Some(
                 if let Some(program) = launcher
@@ -196,24 +210,38 @@ impl Shell {
                                 .text_xs()
                                 .text_color(rgb(t.muted))
                                 .map(crate::hit!(runs.clone()))
-                                .child(runs),
+                                .child(GoText.plain(cx, runs)),
                         )
                 } else {
-                    panel.child("No coordinator start command is configured.")
+                    panel.child(GoText.plain(cx, "No coordinator start command is configured."))
                 },
             );
         }
         if let Some(result) = self.connections.choosing.get(root) {
             match result {
-                Ok(()) => return Some(panel.child("Updating Herdr…")),
+                Ok(()) => return Some(panel.child(GoText.plain(cx, "Updating Herdr…"))),
                 Err(reason) => {
-                    panel = panel.child(format!("Could not change coordinator: {reason}"));
+                    panel = panel
+                        .child(GoText.plain(cx, format!("Could not change coordinator: {reason}")));
                 }
             }
         }
         if link.state(false) != State::Choose {
             return error.is_some().then_some(panel);
         }
+        Some(
+            panel
+                .child(GoText.plain(cx, "Choose a coordinator"))
+                .child(Self::candidate_rows(root, link, t, cx)),
+        )
+    }
+
+    fn candidate_rows(
+        root: &Path,
+        link: &Link,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let mut rows = div()
             .id("coordinator-sessions")
             .max_h(px(140.))
@@ -228,7 +256,13 @@ impl Shell {
                     .items_center()
                     .gap_2()
                     .py_1()
-                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(GoText.plain(cx, label)),
+                    )
                     .child(
                         t.button(("choose", i), "Use this one".into(), false)
                             .flex_none()
@@ -239,7 +273,7 @@ impl Shell {
                     ),
             );
         }
-        Some(panel.child("Choose a coordinator").child(rows))
+        rows
     }
 
     fn choose(&mut self, root: &Path, selected: Session, cx: &mut Context<Self>) {
@@ -267,9 +301,7 @@ impl Shell {
                         .choosing
                         .insert(root.clone(), Err(e.to_string()));
                 }
-                if let Some(model) = &mut shell.model {
-                    model.routes.insert(root, link);
-                }
+                shell.replace_link(&root, link);
                 shell.wake_ready(false, cx);
                 cx.notify();
             }));

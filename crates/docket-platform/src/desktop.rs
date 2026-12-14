@@ -62,6 +62,15 @@ pub fn paste_item(cx: &gpui::App) -> Option<gpui::ClipboardItem> {
     cx.read_from_clipboard()
 }
 
+pub fn select_text(cx: &gpui::App, text: &str) {
+    cx.write_to_primary(gpui::ClipboardItem::new_string(text.to_owned()));
+}
+
+#[must_use]
+pub fn primary_text(cx: &gpui::App) -> Option<String> {
+    cx.read_from_primary().and_then(|item| item.text())
+}
+
 pub fn copy_text(cx: &gpui::App, text: &str) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
 }

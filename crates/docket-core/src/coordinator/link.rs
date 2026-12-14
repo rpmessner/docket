@@ -105,17 +105,15 @@ impl Config {
             .iter()
             .cloned()
             .map(docket_platform::expand_home)
-            .map(|root| {
-                let link = self.link(&root, snapshot);
-                (root, link)
-            })
+            .filter_map(|root| self.link(&root, snapshot).map(|link| (root, link)))
             .collect()
     }
 
     #[must_use]
-    pub fn link(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Link {
-        let main = Self::main(root);
-        let route = self.resolve_at(root, snapshot, &main);
+    pub fn link(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Option<Link> {
+        let scope = self.scope(root)?;
+        let route = self.resolve_at(&scope, snapshot);
+        let main = scope.main;
         let mut link = Link {
             main: main.as_deref().unwrap_or(root).to_owned(),
             route,
@@ -124,10 +122,12 @@ impl Config {
             stale: Vec::new(),
             observation: Event::Unavailable,
         };
-        let Ok(snapshot) = snapshot else { return link };
+        let Ok(snapshot) = snapshot else {
+            return Some(link);
+        };
         let terminals = &snapshot.terminals;
         for (address, t) in terminals {
-            if main.as_ref().is_ok_and(|m| {
+            if main.as_ref().is_some_and(|m| {
                 belongs(t, m)
                     || t.cwd
                         .as_ref()
@@ -137,7 +137,7 @@ impl Config {
                 link.sessions.push(s);
             }
         }
-        for hint in [self.repo_hint(root), self.coordinator.as_ref()]
+        for hint in [scope.hint, self.coordinator.as_ref()]
             .into_iter()
             .flatten()
         {
@@ -156,7 +156,7 @@ impl Config {
                 };
             }
             Event::Candidates
-        } else if main.is_err()
+        } else if main.is_none()
             || terminals.values().any(|t| {
                 !t.cwd
                     .iter()
@@ -172,13 +172,15 @@ impl Config {
         } else {
             Event::Empty
         };
-        link
+        Some(link)
     }
 
     /// # Errors
     /// Refuse stale choices and stop on the first failed label update.
     pub fn choose(&self, root: &Path, selected: &Session) -> io::Result<()> {
-        let link = self.link(root, &herdr::snapshot());
+        let link = self
+            .link(root, &herdr::snapshot())
+            .ok_or_else(|| io::Error::other("Repo is no longer configured"))?;
         if !step(link.state(false), Event::Select).is_ok_and(|s| s.effects.contains(&Effect::Label))
             || !link.sessions.contains(selected)
         {

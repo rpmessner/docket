@@ -406,6 +406,7 @@ impl Shell {
                     let id = &row.ticket.id;
                     let target = id.clone();
                     let meta = format!("{id} · Parked {}", row.parked.unwrap_or("date unknown"));
+                    let text = |value: String| crate::selection::Pane::Backlog.plain(cx, value);
                     let button = |label, event| Self::row_button(Backlog, id, label, event, t, cx);
                     let actions = div().flex().flex_wrap().gap_2().items_center();
                     let actions = if self
@@ -428,7 +429,7 @@ impl Shell {
                         .gap_1()
                         .border_b_1()
                         .border_color(rgb(t.border))
-                        .child(div().text_xs().text_color(rgb(t.muted)).child(meta))
+                        .child(div().text_xs().text_color(rgb(t.muted)).child(text(meta)))
                         .child(
                             div()
                                 .id(SharedString::from(format!("read-backlog-{id}")))
@@ -436,7 +437,7 @@ impl Shell {
                                 .cursor_pointer()
                                 .text_color(rgb(t.accent))
                                 .hover(Styled::underline)
-                                .child(row.ticket.title.clone())
+                                .child(text(row.ticket.title.clone()))
                                 .on_click(cx.listener(move |s, _, _, cx| {
                                     s.activate(crate::Event::Pick, Some(target.clone()), cx);
                                 })),
@@ -446,10 +447,10 @@ impl Shell {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(t.muted))
-                                    .child(parent.to_owned()),
+                                    .child(text(parent.to_owned())),
                             )
                         })
-                        .when_some(row.reason, |d, reason| d.child(reason.to_owned()))
+                        .when_some(row.reason, |d, reason| d.child(text(reason.to_owned())))
                         .child(actions.mt_1())
                 })),
         )

@@ -85,17 +85,24 @@ fn run(command: &Path, root: &Path, timeout: Duration) -> Result<String, String>
         .ok_or_else(|| "Start command did not report a terminal address. Check Herdr.".into())
 }
 
-fn launch(config: &Config, root: &Path, main: &Path, command: &Path) -> (Link, Result<(), String>) {
+fn launch(
+    config: &Config,
+    root: &Path,
+    main: &Path,
+    command: &Path,
+) -> (Option<Link>, Result<(), String>) {
     let read = || config.link(root, &docket_core::herdr::snapshot());
-    let before = read();
+    let Some(before) = read() else {
+        return (None, Err(Route::NotConfigured.to_string()));
+    };
     // A session that appeared between opening Go and clicking needs the normal
     // catch-up, not a launcher invocation or a second wake on the next poll.
     if before.main == main && before.route.address().is_some() {
-        return (before, Ok(()));
+        return (Some(before), Ok(()));
     }
     if !before.can_start() || before.main != main {
         return (
-            before,
+            Some(before),
             Err("Sessions changed. No start command ran.".into()),
         );
     }
@@ -105,13 +112,15 @@ fn launch(config: &Config, root: &Path, main: &Path, command: &Path) -> (Link, R
     };
     let started = Instant::now();
     loop {
-        let link = read();
+        let Some(link) = read() else {
+            return (None, Err(Route::NotConfigured.to_string()));
+        };
         if matches!(&link.route, Route::Label { address: a } if a == &address) {
-            return (link, Ok(()));
+            return (Some(link), Ok(()));
         }
         if started.elapsed() >= APPEARANCE_TIMEOUT {
             return (
-                link,
+                Some(link),
                 Err(format!(
                     "Herdr did not confirm {address} as coordinator within {} seconds. Check the terminal.",
                     APPEARANCE_TIMEOUT.as_secs()
@@ -173,9 +182,7 @@ impl Shell {
                 if effect == Some(Effect::Explain) {
                     request.error = result.err();
                 }
-                if let Some(current) = shell.model.as_mut().and_then(|m| m.routes.get_mut(&root)) {
-                    *current = link;
-                }
+                shell.replace_link(&root, link);
                 if effect == Some(Effect::CatchUp) {
                     shell.wake_ready(false, cx);
                 }

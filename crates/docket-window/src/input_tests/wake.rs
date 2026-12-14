@@ -589,6 +589,15 @@ echo 'alpha: started at t42'"#,
     install(&mut s, load());
     s.bounds("No coordinator is running for alpha.");
     s.bounds("Runs launch probe");
+    s.check_selectable("No coordinator is running for alpha.", "No coordinator");
+    s.check_selectable("Runs launch probe", "Runs launch");
+    s.app.update(|cx| {
+        assert!(
+            !cx.global::<super::TextTargets>()
+                .0
+                .contains_key("Start coordinator")
+        );
+    });
     fs::File::create_new(bin.join("fail-start")).expect("fail");
     s.hit("Start coordinator");
     s.bounds("cannot start probe");
@@ -617,7 +626,11 @@ fn choose_live_session() {
     let config = s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_ref().expect("model").routing.clone()
     });
-    let observe = || config.link(&root, &docket_core::herdr::snapshot());
+    let observe = || {
+        config
+            .link(&root, &docket_core::herdr::snapshot())
+            .expect("configured")
+    };
     assert_eq!(observe().state(false), State::Choose);
     s.shell.update(&mut s.app, |shell,_| {
         assert_eq!(shell.connection_text(&root,false).as_deref(),Some("Two agent sessions are running for alpha (t42, t43). Choose one in Go. · Configured address unavailable: t999"));
@@ -625,6 +638,14 @@ fn choose_live_session() {
     assert_eq!(observe().stale, ["t999"]);
     s.hit("Decisions");
     s.hit("Go");
+    s.check_selectable("t43 · t43 · pi · age unknown", "t43");
+    s.app.update(|cx| {
+        assert!(
+            !cx.global::<super::TextTargets>()
+                .0
+                .contains_key("Use this one")
+        );
+    });
     s.hit("choose t43");
     assert_eq!(
         fs::read_to_string(env::temp_dir().join("labels")).expect("labels"),
@@ -654,6 +675,10 @@ fn catch_up_once() {
             .get(&root)
             .map(String::as_str),
         Some("No coordinator is running for alpha. 1 Go mark is waiting.")
+    );
+    s.check_selectable(
+        "No coordinator is running for alpha. 1 Go mark is waiting.",
+        "No coordinator",
     );
     let offline = env::temp_dir().join("offline");
     fs::File::create_new(&offline).expect("offline");
@@ -699,14 +724,10 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         model
             .questions
             .insert(beta.clone(), model.questions[&alpha].clone());
-        for root in [&alpha, &beta] {
-            model.routes.insert(
-                root.clone(),
-                model
-                    .routing
-                    .link(root, &Ok(docket_core::herdr::Snapshot::default())),
-            );
-        }
+        model.routing.repos = vec![alpha.clone(), beta.clone()];
+        model.routes = model
+            .routing
+            .links(&Ok(docket_core::herdr::Snapshot::default()));
         shell.deliver_using(cx, |_, _, _, _, _| {
             ("coordinator".into(), Err("offline".into()))
         });
@@ -741,6 +762,42 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
             });
         }
     }
+}
+
+#[test]
+fn unlisted_repo_has_no_wake_target() {
+    use docket_core::question::delivery::Wake;
+    if !isolated("unlisted_repo_has_no_wake_target") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().expect("model");
+        model.routing.repos = vec![s.dir.path().join("beta")];
+        model.routing.coordinator = Some("t99".into());
+        model.routing.coordinator_start = Some("launcher".into());
+        let snapshot = docket_core::herdr::snapshot();
+        assert!(model.routing.link(&root, &snapshot).is_none());
+        model.routes = model.routing.links(&snapshot);
+        assert!(!model.routes.contains_key(&root));
+        for wake in [
+            Wake::Ready(vec!["test-1".into()]),
+            Wake::Merged("alpha".into(), 7),
+            Wake::Closed("alpha".into(), 7),
+            Wake::Triage("test-1".into(), None),
+        ] {
+            crate::Shell::wake(&root, model.coordinator(&root), wake, cx);
+        }
+        assert!(shell.connection_text(&root, false).is_none());
+        assert!(
+            shell
+                .connection_panel(&root, crate::theme::Theme::default(), cx)
+                .is_none()
+        );
+    });
+    s.app.run_until_parked();
+    assert_eq!(messages(), "");
 }
 
 #[test]
