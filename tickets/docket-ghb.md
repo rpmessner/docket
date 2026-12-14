@@ -2,7 +2,7 @@
 id: docket-ghb
 title: "A place for things that need the owner but are not decisions: steps, with Done"
 type: feature
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Owner steps: record, commands and the Your steps tab the owner picked (docket-q-351032bf3c85f255); Done and Cannot do notify once; existing owner holds appear as steps; rendered tests and gate pass."
 ---
 
 Owner, 2026-12-13, to the skills coordinator: does docket need a surface for things that need his input but are not decisions? Coordinators keep such asks in chat because docket has nowhere for them: 'docket hold --waits-on owner' is refused unless the ticket is approved and ready, and a confirm question reads as a decision with accept and decline. Same day he found the Go badge counting such steps with nothing to mark; they now sit uncounted under a heading in the Go tab.
