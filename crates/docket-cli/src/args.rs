@@ -133,6 +133,9 @@ fn options<'a>(
                 let (key, inline) = arg
                     .split_once('=')
                     .map_or((arg, None), |(k, v)| (k, Some(v)));
+                if cmd.path == "question new" && key == "--pull" {
+                    return Err(help::error(current, &crate::question::PULL_REFUSAL));
+                }
                 let key = if arg == "--ryan"
                     && !cmd.path.starts_with("step ")
                     && cmd.flags.iter().any(|f| f.0 == "--owner")

@@ -298,7 +298,11 @@ impl Shell {
             div()
                 .flex()
                 .flex_col()
-                .child(div().text_color(rgb(t.accent)).child(page.name.clone()))
+                .child(
+                    div()
+                        .text_color(rgb(t.accent))
+                        .child(prose.plain(page.name.clone())),
+                )
                 .children(
                     page.blocks
                         .iter()

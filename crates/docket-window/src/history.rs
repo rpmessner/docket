@@ -144,6 +144,9 @@ impl Shell {
     pub(super) fn finish_visit(&mut self) {
         if let Some(before) = self.history.leaving.take() {
             if let Some(after) = self.entry() {
+                if before.place != after.place {
+                    self.selection.clear();
+                }
                 self.history.visit(before, after);
             }
         } else if self.history.entries.is_empty()
@@ -218,6 +221,7 @@ impl Shell {
     }
     fn restore_entry(&mut self, entry: &Entry, dest: Destination) -> Result<(), String> {
         use desk::Event as Pane;
+        self.selection.clear();
         let p = &entry.place;
         if self.repo != dest.index {
             self.save_view();

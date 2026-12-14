@@ -7,6 +7,7 @@ use docket_core::{
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 use std::collections::BTreeSet;
 
+use crate::selection::Pane::Go as GoText;
 fn why(body: &str) -> String {
     let mut lines = body
         .lines()
@@ -127,7 +128,7 @@ impl Shell {
             .cursor_pointer()
             .text_color(rgb(t.accent))
             .hover(Styled::underline)
-            .child(row.ticket.title.clone())
+            .child(GoText.plain(cx, row.ticket.title.clone()))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.decision_transition(Event::Pick, Some(id.clone())).is_ok() {
                     cx.notify();
@@ -144,10 +145,12 @@ impl Shell {
                     } else {
                         t.muted
                     }))
-                    .child(format!("{} · {label}", row.ticket.id)),
+                    .child(GoText.plain(cx, format!("{} · {label}", row.ticket.id))),
             )
             .child(title)
-            .when_some(row.reason.clone(), ParentElement::child)
+            .when_some(row.reason.clone(), |d, reason| {
+                d.child(GoText.plain(cx, reason))
+            })
             .when_some(row.owner_step.clone(), |c, step| {
                 c.child(
                     div()
@@ -163,7 +166,11 @@ impl Shell {
                 )
             })
             .when_some(row.warning.clone(), |c, text| {
-                c.child(div().text_color(rgb(t.colors[0])).child(text))
+                c.child(
+                    div()
+                        .text_color(rgb(t.colors[0]))
+                        .child(GoText.plain(cx, text)),
+                )
             })
     }
 
@@ -273,7 +280,7 @@ impl Shell {
             .cursor_pointer()
             .text_color(rgb(t.accent))
             .hover(Styled::underline)
-            .child(ticket.title.clone())
+            .child(GoText.plain(cx, ticket.title.clone()))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.decision_transition(Event::Pick, Some(target.clone()))
                     .is_ok()
@@ -284,9 +291,13 @@ impl Shell {
         let meta = line()
             .text_xs()
             .text_color(rgb(t.muted))
-            .child(format!("{id} · {age}"))
+            .child(GoText.plain(cx, format!("{id} · {age}")))
             .when(stale_claim(ticket, self.live.as_ref()), |m| {
-                m.child(div().text_color(rgb(t.colors[0])).child("Stale claim"))
+                m.child(
+                    div()
+                        .text_color(rgb(t.colors[0]))
+                        .child(GoText.plain(cx, "Stale claim")),
+                )
             });
         let detail = column()
             .flex_1()
@@ -298,14 +309,14 @@ impl Shell {
                         .truncate()
                         .text_xs()
                         .text_color(rgb(t.muted))
-                        .child(parent.to_owned()),
+                        .child(GoText.plain(cx, parent.to_owned())),
                 )
             })
             .child(
                 div()
                     .truncate()
                     .text_color(rgb(t.muted))
-                    .child(why(&ticket.body)),
+                    .child(GoText.plain(cx, why(&ticket.body))),
             );
         let width = u32::from(self.size.width);
         let narrow = self.desk.layout.split() && width.saturating_sub(self.ticket_width()) < 400;

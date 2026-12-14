@@ -269,7 +269,7 @@ impl Shell {
                 .child(div().flex_1().min_w_0().when_some(warning, |line, text| {
                     line.map(crate::hit!("coordinator warning"))
                         .text_color(rgb(t.colors[2]))
-                        .child(text)
+                        .child(crate::selection::Pane::Status.plain(cx, text))
                 }))
                 .child(indicator.map(crate::hit!("build indicator")));
         }
@@ -291,6 +291,7 @@ impl Render for Shell {
         self.finish_visit();
         self.prepare_graph(start, window, cx);
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
+        self.selection.frame(t.border);
         self.prepare_editors(t, cx);
         self.prepare_search(t, window, cx);
         self.prepare_divider(window, cx);
@@ -304,13 +305,14 @@ impl Render for Shell {
             .max_h(px(120.))
             .overflow_y_scroll();
         if let Some(model) = &self.model {
-            notices = notices.children(
-                model
-                    .notices
-                    .iter()
-                    .chain(&model.question_notices)
-                    .map(|n| div().px_4().py_2().child(n.clone())),
-            );
+            notices = notices.children(model.notices.iter().chain(&model.question_notices).map(
+                |n| {
+                    div()
+                        .px_4()
+                        .py_2()
+                        .child(crate::selection::Pane::Notices.plain(cx, n.clone()))
+                },
+            ));
             if let Some(repo) = model.repos.get(self.repo) {
                 header = header.child(div().flex_1().truncate().child(model::name(&repo.root)));
             }
@@ -328,11 +330,54 @@ impl Render for Shell {
                 .flex_1()
                 .children(model::loading(self.started.elapsed()));
         }
-        let this = cx.entity();
-        let monitor = gpui::canvas(
+        let monitor = Self::monitor(cx.entity(), start);
+        let root = stack().when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus);
+        self.root_keys(root, window, cx)
+            .size_full()
+            .gap_0()
+            .bg(rgb(t.background))
+            .text_color(rgb(t.foreground))
+            .text_size(px(13.))
+            .child(header)
+            .child(notices)
+            .child(body)
+            .children(self.limit_controls(t, cx))
+            .child(self.footer(t, cx))
+            .child(monitor)
+    }
+}
+impl Shell {
+    fn monitor(this: gpui::Entity<Self>, start: std::time::Instant) -> impl IntoElement {
+        gpui::canvas(
             |_, _, _| (),
             move |_, (), window, cx| {
                 this.read(cx).slow("frame", start);
+                this.read(cx).scroll_selection(window, this.downgrade());
+                // A drag can finish over an occluding divider or outside the
+                // root hitbox. Observe both ends at window scope.
+                let pressing = this.clone();
+                window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, w, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        pressing.update(cx, |s, cx| s.text_down(e, w, cx));
+                    }
+                });
+                let releasing = this.clone();
+                window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        releasing.update(cx, |s, cx| {
+                            if s.text_up(e, cx) {
+                                s.handled_release = true;
+                            }
+                        });
+                    }
+                });
+                let moving = this.clone();
+                window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture && !moving.read(cx).divider.dragging()
+                    {
+                        moving.update(cx, |s, cx| s.text_move(e, cx));
+                    }
+                });
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
                         if this.read(cx).divider.dragging() {
@@ -344,8 +389,10 @@ impl Render for Shell {
                 });
             },
         )
-        .absolute();
-        let root = stack().when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus);
+        .absolute()
+    }
+    fn root_keys(&self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let root = root.capture_key_down(cx.listener(Self::text_key));
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))
             .on_key_down(cx.listener(Self::history_key))
@@ -364,17 +411,6 @@ impl Render for Shell {
                     }
                 });
             }))
-            .size_full()
-            .gap_0()
-            .bg(rgb(t.background))
-            .text_color(rgb(t.foreground))
-            .text_size(px(13.))
-            .child(header)
-            .child(notices)
-            .child(body)
-            .children(self.limit_controls(t, cx))
-            .child(self.footer(t, cx))
-            .child(monitor)
     }
 }
 
