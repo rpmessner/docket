@@ -202,6 +202,12 @@ impl Shell {
             graph_mode: graph.then(|| if self.graph.on_map() { "map" } else { "focus" }.into()),
             graph_filter: graph.then(|| self.graph.map_filter().to_ascii_lowercase()),
             map_scroll: graph.then(|| self.graph.map_offset()),
+            graph_blockers: if graph {
+                self.graph.graph_blockers()
+            } else {
+                std::collections::BTreeMap::new()
+            },
+            graph_highlight: graph.then(|| self.graph.highlighted_epic()).flatten(),
             zoom: (graph && !self.graph.on_map()).then_some(zoom),
             pan: (graph && !self.graph.on_map()).then_some(pan),
             scroll: self.scroll_state(),
@@ -574,6 +580,8 @@ impl Shell {
             | Action::Backlog => false,
             Action::EpicMap(_)
             | Action::FocusEpic(_)
+            | Action::FollowBlocker { .. }
+            | Action::GraphBack
             | Action::Select(_)
             | Action::Go(_)
             | Action::Ungo(_)
@@ -610,6 +618,10 @@ impl Shell {
             Action::Decisions => return self.pane(crate::desk::Event::Decisions),
             Action::EpicMap(filter) => return self.epic_map(filter.as_deref(), None),
             Action::FocusEpic(id) => return self.epic_map(None, Some(&id)),
+            Action::FollowBlocker { epic, ticket } => {
+                return self.follow_graph_blocker(&epic, &ticket);
+            }
+            Action::GraphBack => return self.graph_back(),
             Action::List => (Event::ShowList, None),
             Action::Select(url) if self.selectable_pull(&url) => {
                 return self.decision_transition(Event::Pick, Some(url));

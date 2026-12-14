@@ -879,6 +879,124 @@ fn epic_map() {
     }
 }
 
+#[test]
+fn epic_links() {
+    if !isolated("epic_links") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = map_fixture(width, 5);
+        s.hit("needs-test-2-test-1.1");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
+        s.list_key("escape");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
+        add_map_blockers(&mut s);
+        s.hit("Cross-blocked");
+        assert!(!s.visible("needs-test-2-port-1"));
+        s.hit("more-test-2");
+        s.hit("needs-test-2-port-1");
+        assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+        assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+        assert!(
+            s.state().graph_blockers["test-2"]
+                .iter()
+                .any(|b| b.repo.as_deref() == Some("beta"))
+        );
+        s.hit("needs-test-2-test-1.1");
+        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+        s.hit("graph-back");
+        assert!(s.visible("needs-test-2-port-1"));
+        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
+        s.hit("Active");
+        s.hit("needs-test-5-test-2.1");
+        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        s.hit("needs-test-2-test-1.1");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
+        s.hit("graph-back");
+        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        s.list_key("escape");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-5"));
+        assert_eq!(s.state().graph_filter.as_deref(), Some("active"));
+        for (filter, tile) in [("Idle", "tile-test-3"), ("Finished", "tile-test-4")] {
+            s.hit(filter);
+            s.hit(tile);
+            for _ in 0..5 {
+                if s.visible("needs-test-2-test-1.1") {
+                    break;
+                }
+                s.hit("←");
+            }
+            s.hit("needs-test-2-test-1.1");
+            assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+            s.list_key("escape");
+            assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+            s.hit("Epic map");
+            assert_eq!(s.state().graph_filter, Some(filter.to_ascii_lowercase()));
+            assert!(s.visible(tile));
+        }
+    }
+}
+
+#[test]
+fn scrolled_epic_links() {
+    use gpui::{MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px};
+    if !isolated("scrolled_epic_links") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = map_fixture(width, 20);
+        let position = point(px(150.), px(400.));
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-1200.))),
+            ..Default::default()
+        }));
+        s.draw();
+        let offset = s.state().map_scroll.expect("scroll");
+        assert!(offset < 0.);
+        s.hit("needs-test-2-test-1.1");
+        s.draw();
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
+        assert!(s.state().map_scroll.expect("revealed") > offset);
+        assert!(s.bounds("tile-test-1").center().y > px(210.));
+        s.list_key("escape");
+        assert_eq!(s.state().map_scroll, Some(offset));
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
+    }
+}
+
+fn add_map_blockers(s: &mut Session) {
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    for (root, id, parent, blocker) in [
+        (&beta, "port-1", "null", "[]"),
+        (&alpha, "test-2.2", "test-2", "[\"port-1\"]"),
+        (&alpha, "test-5.2", "test-5", "[\"test-2.1\"]"),
+    ] {
+        let text = include_str!("../../../docket-core/tests/fixtures/canonical.ticket")
+            .replace("test-1", id)
+            .replace("parent: null", &format!("parent: {parent}"))
+            .replace("blocked_by: []", &format!("blocked_by: {blocker}"));
+        fs::File::create_new(root.join(format!("tickets/{id}.md")))
+            .expect("new")
+            .write_all(text.as_bytes())
+            .expect("write");
+    }
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "repos = ['{}', '{}']",
+        alpha.display(),
+        beta.display()
+    )
+    .expect("config");
+    install(s, Model::read(config.path()));
+}
+
 fn map_fixture(width: f32, count: usize) -> Session {
     let mut s = Session::sized(width, 600.);
     stub(s.dir.path(), "echo '[]'");
