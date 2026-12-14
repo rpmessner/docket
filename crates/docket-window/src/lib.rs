@@ -213,6 +213,8 @@ impl Shell {
         }
     }
     fn empty(journal: Option<journal::Journal>) -> Self {
+        #[cfg(test)]
+        input_tests::isolate_herdr();
         Self {
             model: None,
             divider: divider::Divider::load(journal.as_ref()),

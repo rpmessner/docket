@@ -14,6 +14,38 @@ mod list;
 mod pane_pulls;
 mod selection;
 
+pub(super) fn isolate_herdr() {
+    use std::env;
+    let recording = env::var_os("DOCKET_WAKE_TEST").is_some()
+        || env::var_os("DOCKET_TEST_PULL_NOTICE").is_some();
+    let client = recording.then(|| {
+        let dir = env::temp_dir();
+        let runtime = dir.join("runtime");
+        assert_eq!(
+            env::var_os("XDG_RUNTIME_DIR").as_deref(),
+            Some(runtime.as_os_str())
+        );
+        let hc = dir.join("hc");
+        assert!(hc.symlink_metadata().expect("recording hc").is_file());
+        assert!(
+            fs::read(&hc)
+                .expect("recording script")
+                .starts_with(b"#!/bin/sh\n")
+        );
+        hc
+    });
+    docket_core::herdr::isolate_client(client.as_deref()).expect("fixed Herdr fixture");
+}
+
+#[test]
+fn ordinary_window_tests_cannot_contact_herdr() {
+    isolate_herdr();
+    assert_eq!(
+        docket_core::herdr::snapshot().expect_err("no hc").kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+}
+
 fn isolated_homes(runner: &mut std::process::Command, dir: &std::path::Path) {
     runner
         .env("XDG_RUNTIME_DIR", dir.join("runtime"))
@@ -22,11 +54,12 @@ fn isolated_homes(runner: &mut std::process::Command, dir: &std::path::Path) {
         .env("XDG_CONFIG_HOME", dir.join("config"));
 }
 
-fn scratch_homes(dir: &std::path::Path) -> [(&'static str, &std::path::Path); 3] {
+fn scratch_homes(dir: &std::path::Path) -> [(&'static str, std::path::PathBuf); 4] {
     [
-        ("XDG_DATA_HOME", dir),
-        ("XDG_CONFIG_HOME", dir),
-        ("XDG_STATE_HOME", dir),
+        ("XDG_RUNTIME_DIR", dir.join("runtime")),
+        ("XDG_DATA_HOME", dir.to_owned()),
+        ("XDG_CONFIG_HOME", dir.to_owned()),
+        ("XDG_STATE_HOME", dir.to_owned()),
     ]
 }
 
@@ -1268,6 +1301,7 @@ esac"#,
                 "input_tests::pull_branch_match_notifies_resting_coordinator_after_publication",
             ])
             .env("DOCKET_TEST_PULL_NOTICE", "1")
+            .envs(scratch_homes(bin.path()))
             .env("TMPDIR", bin.path())
             .env(
                 "PATH",

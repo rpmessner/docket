@@ -8,7 +8,12 @@ mod send_back;
 
 // Run against a recording hc without touching the parent test runner's PATH.
 fn isolated(test: &str) -> bool {
+    isolated_case(test, &format!("input_tests::wake::{test}"))
+}
+
+pub(super) fn isolated_case(test: &str, case: &str) -> bool {
     if env::var_os("DOCKET_WAKE_TEST").is_some() {
+        super::isolate_herdr();
         let first = env::split_paths(&env::var_os("PATH").expect("path"))
             .next()
             .expect("bin");
@@ -25,7 +30,7 @@ fn isolated(test: &str) -> bool {
     }
     .expect("bin");
     recording_herdr(bin.path());
-    run_isolated(test, &bin)
+    run_isolated(test, case, &bin)
 }
 
 fn recording_herdr(bin: &Path) {
@@ -39,10 +44,12 @@ fn recording_herdr(bin: &Path) {
 fi
 if test -f "$TMPDIR/global"; then
   role=global-coordinator
+  state=working
+  test ! -f "$TMPDIR/resting" || state=done
   test ! -f "$TMPDIR/both" || role=coordinator,global-coordinator
   case "$1" in
     ls) if test -f "$TMPDIR/several"; then echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t98","state":"live"}]}'; exit 0; fi ;;
-    get) echo '{"cwd":"'"$TMPDIR"'","labels":{"role":"'"$role"'"},"address":"'"$2"'","status":{"app":"pi","state":"working"},"foreground":{"name":"pi"},"state":"live"}'; exit 0 ;;
+    get) echo '{"cwd":"'"$TMPDIR"'","labels":{"role":"'"$role"'"},"address":"'"$2"'","status":{"app":"pi","state":"'"$state"'"},"foreground":{"name":"pi"},"state":"live"}'; exit 0 ;;
   esac
 fi
 if test -f "$TMPDIR/ended"; then
@@ -80,7 +87,7 @@ esac"#,
     fs::rename(bin.join("gh"), bin.join("hc")).expect("hc");
 }
 
-fn run_isolated(test: &str, bin: &tempfile::TempDir) -> bool {
+fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
     let mut executable = env::current_exe().expect("runner");
     if test == "coordinator_controls" {
         let dir = bin.path().join("running docket");
@@ -104,7 +111,7 @@ fn run_isolated(test: &str, bin: &tempfile::TempDir) -> bool {
         runner.envs(super::scratch_homes(bin.path()));
     }
     let output = runner
-        .args(["--exact", &format!("input_tests::wake::{test}")])
+        .args(["--exact", case])
         .env("DOCKET_WAKE_TEST", "1")
         .env(
             "STATUS",
