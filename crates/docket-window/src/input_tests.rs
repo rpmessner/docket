@@ -7,6 +7,7 @@ use gpui::{
 };
 use std::{fs, io::Write, time::Duration};
 
+mod answered;
 mod divider;
 mod history;
 mod list;

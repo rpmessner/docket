@@ -123,6 +123,29 @@ fn list_id_selects_without_opening() {
     assert_eq!(s.state().screen, "ListReading");
 }
 #[test]
+fn answered_row_drag_copies_without_opening_and_click_opens_selectable_card() {
+    let mut s = Session::sized(1198., 720.);
+    let (_, id) = s.ask(None);
+    s.hit("Accept");
+    s.hit("Answered");
+    let visits = s.state().history_length;
+    let start = s.text_at("Yes", 0);
+    let end = s.text_at("Yes", 3);
+    s.select_text(start, end);
+    assert_eq!(s.copied().as_deref(), Some("Yes"));
+    assert_eq!(s.state().question, None);
+    assert_eq!(s.state().history_length, visits);
+    s.click(start.x.into(), start.y.into());
+    assert_eq!(s.state().question, Some(id));
+    let before = s.state().history_length;
+    let start = s.text_at("Publish?", 0);
+    let end = s.text_at("Publish?", 7);
+    s.select_text(start, end);
+    assert_eq!(s.copied().as_deref(), Some("Publish"));
+    assert_eq!(s.state().history_length, before);
+    s.bounds("Change answer");
+}
+#[test]
 fn copy_question_and_pull_without_visiting() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();

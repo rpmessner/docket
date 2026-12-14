@@ -23,10 +23,10 @@ The existing hook directory keeps its name; its pre-commit hook runs `docket che
 ## What the window shows
 
 `docket ui` opens one window over every repo in its config. On the left, switch between
-**Board**, **List**, **Graph**, **Timeline** and **Backlog**. On the right, choose **Questions**, **Pull requests**
-or **Go**. The panes scroll independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
+**Board**, **List**, **Graph**, **Timeline** and **Backlog**. The right pane starts on **Questions**.
+You can also choose **Pull requests**, **Go** or **Answered**. The panes scroll independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
 to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
-**Decisions**. Questions and Pull requests each keep their place when you switch tabs.
+**Decisions**. Questions, Pull requests and Answered keep their scroll positions when you switch tabs.
 
 Click a ticket to read it on the right without losing your place in the ticket tab.
 Click another to replace it. **Close** or Escape returns from a document to its ticket,
@@ -54,6 +54,11 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   **Close** to return. **Bring back** reopens it. **Mark go** reopens and approves it;
   one **Undo** reverses both changes. Confirm **Close as stale** to close it instead.
 - **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
+- **Answered**: past answers, newest first. The count includes merge approvals. Choose **Merge**
+  to see just those approvals or **All** to include them with other answers. Press **/** to search
+  by title, question text, answer, ticket ID or pull request number. **Escape** clears the search.
+  Open a row to read the full question and evidence. **Change answer** reopens it in Questions.
+  **Back to list** returns to your place.
 - **Pull requests**: open pull requests read from GitHub with `gh`. Click a row in Decisions for its description
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.
@@ -166,8 +171,8 @@ reason beside Builds on the bottom status line. `docket check` and `docket ui st
 
 The CLI and window send answers to the original asking agent first. If that
 terminal is gone or renamed, the coordinator gets a pointer, not the answer text.
-If delivery fails, the answer stays saved. Choose **Resend** in Questions for a
-window answer. The CLI warns on stderr and reports `"delivered": false` in JSON.
+If delivery fails, the answer stays saved. Open the question in **Answered** and choose **Resend**.
+For a question still in **Questions**, choose **Resend** there. The CLI warns on stderr and reports `"delivered": false` in JSON.
 
 ### Troubleshooting a missing Go notice
 

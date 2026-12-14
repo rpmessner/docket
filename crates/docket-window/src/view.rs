@@ -388,6 +388,7 @@ impl Shell {
         let root = root.capture_key_down(cx.listener(Self::text_key));
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))
+            .capture_key_down(cx.listener(Self::answer_key))
             .on_key_down(cx.listener(Self::history_key))
             .capture_any_mouse_down(cx.listener(Self::history_button))
             .capture_any_mouse_up(cx.listener(|s, e: &gpui::MouseUpEvent, _, cx| {

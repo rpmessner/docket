@@ -107,11 +107,13 @@ impl Shell {
     }
     fn decision_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = group(t);
+        let answered = self.desk.answers != crate::answered::State::Waiting
+            && matches!(self.desk.decision, State::Questions | State::Evidence);
         for (label, event, active, count, color) in [
             (
                 "Questions",
                 Event::ShowQuestions,
-                matches!(self.desk.decision, State::Questions | State::Evidence),
+                !answered && matches!(self.desk.decision, State::Questions | State::Evidence),
                 self.waiting_count(self.repo),
                 t.accent,
             ),
@@ -139,7 +141,11 @@ impl Shell {
                 .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );
         }
-        tabs
+        tabs.child(
+            tab(t, "Answered", answered && !self.desk.layout.reading())
+                .child(format!("({})", self.answered_count()))
+                .on_click(cx.listener(|s, _, _, cx| s.show_answers(cx))),
+        )
     }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         let body = stack().flex_1().min_h_0();
@@ -207,6 +213,9 @@ impl Shell {
                         .overflow_y_scroll()
                         .children(self.preview_view(t, cx)),
                 );
+        }
+        if self.desk.answers != crate::answered::State::Waiting {
+            return self.answered_view(t, cx);
         }
         body.child(
             div()
