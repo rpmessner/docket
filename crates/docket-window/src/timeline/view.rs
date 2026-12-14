@@ -239,6 +239,7 @@ impl Row {
         match graph::state(repo, ticket, live) {
             State::Closed => ("Closed", t.closed),
             _ if ticket.is_backlogged() => ("Backlog", t.muted),
+            _ if repo.owner_hold(&self.id, live).is_some() => ("Waiting on you", blocked),
             _ if graph::stale_claim(ticket, live) => ("claimed, nothing running", building),
             _ if ticket.ticket_type == TicketType::Epic => ("Epic", t.accent),
             State::Building => ("Building", building),
@@ -264,7 +265,10 @@ impl Row {
         let title = strip()
             .w_full()
             .h(px(24.))
-            .children(Shell::go_marker(repo, &self.id, t))
+            .when(
+                repo.owner_hold(&self.id, shell.live.as_ref()).is_none(),
+                |d| d.children(Shell::go_marker(repo, &self.id, t)),
+            )
             .child(
                 div()
                     .map(crate::hit!(format!("{} title", self.id)))

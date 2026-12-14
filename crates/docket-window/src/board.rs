@@ -530,6 +530,7 @@ impl Theme {
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
         let id = card.ticket.id.clone();
+        let waiting = repo.owner_hold(&id, shell.live.as_ref()).is_some();
         let root = repo.root.clone();
         div()
             .id(SharedString::from(id.clone()))
@@ -561,7 +562,7 @@ impl Theme {
                     .child(Board.plain(cx, card.ticket.title.clone())),
             )
             .when(
-                docket_core::graph::stale_claim(card.ticket, shell.live.as_ref()),
+                !waiting && docket_core::graph::stale_claim(card.ticket, shell.live.as_ref()),
                 |card| {
                     card.child(
                         div()
@@ -576,7 +577,9 @@ impl Theme {
                     .flex()
                     .items_center()
                     .child(div().flex_1().min_w_0().child(self.metadata(card, cx)))
-                    .children(Shell::go_marker(repo, &card.ticket.id, self))
+                    .when(!waiting, |d| {
+                        d.children(Shell::go_marker(repo, &card.ticket.id, self))
+                    })
                     .children(shell.badge(repo, &card.ticket.id, self, cx)),
             )
     }

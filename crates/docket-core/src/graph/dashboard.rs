@@ -226,7 +226,11 @@ pub fn project_board<'a>(
             .map(|id| ticket.blocker_label(id))
             .collect();
         let unblocks = counts.get(ticket.id.as_str()).copied().unwrap_or_default();
-        let (detail, compact) = detail(ticket, state, &blockers, unblocks);
+        let (detail, compact) = if repo.owner_hold(&ticket.id, live).is_some() {
+            (format!("{} · Waiting on you", ticket.id), None)
+        } else {
+            detail(ticket, state, &blockers, unblocks)
+        };
         cell.cards.push(Card {
             ticket,
             detail,
