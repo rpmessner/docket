@@ -25,7 +25,7 @@ pub(super) fn loading(elapsed: Duration) -> Option<&'static str> {
 // until the next full snapshot so question-only edits never reload tickets.
 #[derive(Default)]
 pub(super) struct QuestionFeed {
-    stores: BTreeMap<PathBuf, (PathBuf, Questions)>,
+    stores: BTreeMap<PathBuf, Questions>,
     pub watch: Option<Watch>,
 }
 #[derive(Default)]
@@ -47,13 +47,15 @@ impl QuestionFeed {
                 .notices
                 .push(format!("Could not watch questions: {e}.")),
         }
-        for (root, (dir, store)) in &self.stores {
-            if let Some(watch) = &self.watch
-                && let Err(e) = watch.directory(dir)
-            {
-                snapshot
-                    .notices
-                    .push(format!("Could not watch {}: {e}.", dir.display()));
+        for (root, store) in &self.stores {
+            for dir in store.watch_paths() {
+                if let Some(watch) = &self.watch
+                    && let Err(e) = watch.directory(&dir)
+                {
+                    snapshot
+                        .notices
+                        .push(format!("Could not watch {}: {e}.", dir.display()));
+                }
             }
             match store.list() {
                 Ok(records) => {
@@ -190,11 +192,11 @@ impl Model {
                 .map(|contact| contact.address.as_str())
         })
     }
-    pub(super) fn refresh_routes(&mut self) -> std::io::Result<Vec<String>> {
+    pub(super) fn refresh_routes(&mut self) -> std::io::Result<docket_core::herdr::Snapshot> {
         let snapshot = docket_core::herdr::window_snapshot();
         self.routes = self.routing.links(&snapshot);
         self.watched_contacts = self.routing.watched_contacts(&snapshot);
-        snapshot.map(|s| s.builds)
+        snapshot
     }
     pub(super) fn add_repo(&mut self, repo: docket_core::Repository) {
         match crate::timeline::Timeline::read(&repo) {
@@ -222,7 +224,7 @@ impl Model {
             }
         }
         let main = self.roots.get(&repo.root).unwrap_or(&repo.root);
-        if !matches!(main.join("steps").try_exists(), Ok(false))
+        if docket_core::steps::Steps::may_have_records(main)
             || self
                 .holds
                 .get(&repo.root)
@@ -269,7 +271,9 @@ impl Model {
         self.observe(&store);
         self.observe(&store.join("go"));
         self.observe(&store.join("hold"));
-        self.observe(&main.join("steps"));
+        for dir in docket_core::steps::Steps::watch_paths(&main) {
+            self.observe(&dir);
+        }
         self.observe(&store.join("migrated"));
         if main != root {
             self.observe(&Repository::git_dir(root)?);
@@ -280,9 +284,7 @@ impl Model {
         let repo = Repository::load_with(root, Some(&self.routing.repos))?;
         if main.join("docket.toml").is_file() {
             let store = Questions::open(root)?;
-            self.feed
-                .stores
-                .insert(root.to_owned(), (main.join("questions"), store));
+            self.feed.stores.insert(root.to_owned(), store);
         }
         for dir in [root.join("builds"), main.join("builds")] {
             if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {

@@ -3,7 +3,7 @@
 In this repo, use `docket` instead of the shared ticket commands. See README.md for setup.
 Run `docket help` for commands and `docket --skill` for the agent workflow.
 Run `docket check` after edits.
-The record (tickets, questions, notes) lives in Git. Live steering (Go marks, repo build limit) lives in `<git common dir>/docket/`.
+Tickets and notes live in Git. Questions, steps, holds, Go marks and the repo build limit live in `<git common dir>/docket/`. Use docket commands, never copy records into branches.
 Derived data (indexes and caches) must be rebuildable and is never the source of truth.
 Keep ticket files compatible with other readers: no `stage` key or `questions/` directory yet.
 

@@ -16,6 +16,7 @@ pub mod pickup;
 pub mod pull;
 pub mod question;
 mod repository;
+pub mod stalled;
 pub mod status;
 mod ticket;
 

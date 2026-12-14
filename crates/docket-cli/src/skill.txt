@@ -30,6 +30,10 @@ requests for merge or closure when they disappear. Startup sets a baseline,
 not a replay. A new coordinator gets the ready Go queue once. Notices can fail. With the window closed,
 CLI edits send nothing. Read `docket ready --go --json` at every wake.
 
+Before going quiet, run `docket stalled`. For automation use
+`docket stalled --json`: filter tickets by accounted.kind == "stalled" and inspect skipped for
+missing terminal or pull request reads. A successful read always exits 0.
+
 Before each go dispatch, coordinators run `docket capacity --json`. Start only
 IDs in `next`, label the terminal `ticket=<id>`, then recheck. For two tickets
 on one terminal use `--label ticket=app-1,app-2` (no spaces). Both count as
@@ -93,8 +97,8 @@ Where the repo permits questions, ask before acting on an unresolved decision:
       --ask 'Ship the fix today?' --recommend yes --evidence app-1
     docket question wait app-q-0123456789abcdef --timeout 300
 
-Use id from question new, not the ticket ID. Questions live in `questions/` in
-the main checkout even from a worktree. The file is authoritative, not a
+Use id from question new, not the ticket ID. Questions and steps live in the
+clone's shared store. Never commit them. Read the record with docket, not a
 terminal notification. Wait continues through open and set_aside. On exit 0
 inspect status:
 

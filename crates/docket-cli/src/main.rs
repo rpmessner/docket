@@ -8,6 +8,7 @@ mod graph;
 mod help;
 mod output;
 mod question;
+mod stalled;
 mod steps;
 mod ui;
 mod write;
@@ -114,6 +115,18 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
         Job::Window => ui::run(&args)?,
         Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,
+        Job::Write if args.cmd.path == "copy-records" => {
+            let copied = Repository::copy_records(&env::current_dir()?)?;
+            if json {
+                output::json(&copied).map_err(CliError::Stdout)?;
+            } else {
+                let mut out = io::stdout().lock();
+                for file in &copied {
+                    writeln!(out, "Copied {file}").map_err(CliError::Stdout)?;
+                }
+                writeln!(out, "Copied {} records.", copied.len()).map_err(CliError::Stdout)?;
+            }
+        }
         Job::Write if args.cmd.path == "triage" => {
             ages::triage(&Repository::discover(&env::current_dir()?)?, &args)?;
         }
@@ -205,6 +218,7 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
     let ticket_type = args.options.get("--type").copied();
     match args.cmd.path {
         "capacity" => return capacity::read(&repository, args.json),
+        "stalled" => return stalled::read(&repository, args.json),
         "show" => {
             let ticket = id
                 .and_then(|id| repository.get(id))

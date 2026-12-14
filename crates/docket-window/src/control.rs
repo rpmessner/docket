@@ -91,6 +91,15 @@ impl Shell {
             format!("{state:?}")
         }
     }
+    fn decision_screen_name(&self) -> String {
+        if !self.desk.layout.reading() {
+            self.screen_name(self.desk.decision)
+        } else if self.screen.document() {
+            "Document".into()
+        } else {
+            "Ticket".into()
+        }
+    }
     fn pending_requests(&self) -> Vec<docket_wire::PendingRequest> {
         self.model
             .iter()
@@ -109,7 +118,13 @@ impl Shell {
         let (selection, zoom, pan) = self.graph.state();
         let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
         let backlog = self.backlog_ids();
+        let stalled: std::collections::BTreeMap<_, _> = repos()
+            .filter_map(|(_, r)| r.readable())
+            .map(|repo| (repo.root.clone(), self.stalled(repo)))
+            .collect();
         WindowState {
+            stalled_by_repo: stalled.iter().map(|(r, v)| (r.clone(), v.len())).collect(),
+            stalled,
             requests: self.pending_requests(),
             backlog_by_repo: backlog.iter().map(|(r, v)| (r.clone(), v.len())).collect(),
             backlog,
@@ -122,16 +137,7 @@ impl Shell {
             split_basis_points: self.divider.share,
             tickets: format!("{:?}", self.finder()),
             ticket_selection: self.ticket_id().map(str::to_owned),
-            decisions: if self.desk.layout.reading() {
-                if self.screen.document() {
-                    "Document"
-                } else {
-                    "Ticket"
-                }
-                .into()
-            } else {
-                self.screen_name(self.desk.decision)
-            },
+            decisions: self.decision_screen_name(),
             close_to: self.reader_return(),
             question: self
                 .desk
@@ -194,8 +200,11 @@ impl Shell {
                 .map(|(index, repo)| (repo.root.clone(), self.waiting_count(index)))
                 .collect(),
             epic: self.epic(),
-            zoom: graph.then_some(zoom),
-            pan: graph.then_some(pan),
+            graph_mode: graph.then(|| if self.graph.on_map() { "map" } else { "focus" }.into()),
+            graph_filter: graph.then(|| self.graph.map_filter().to_ascii_lowercase()),
+            map_scroll: graph.then(|| self.graph.map_offset()),
+            zoom: (graph && !self.graph.on_map()).then_some(zoom),
+            pan: (graph && !self.graph.on_map()).then_some(pan),
             scroll: self.scroll_state(),
             size: [self.size.width.into(), self.size.height.into()],
         }
@@ -214,6 +223,9 @@ impl Shell {
     }
     fn epic(&self) -> Option<String> {
         if self.screen.graph() {
+            if self.graph.on_map() {
+                return None;
+            }
             self.selected.clone()
         } else {
             self.repo()?.get(self.selected.as_deref()?)?.parent.clone()
@@ -352,10 +364,10 @@ impl Shell {
             if from.graph() && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut) {
                 self.cancel_gesture();
             }
-            if event == Event::Switch
-                || (event == Event::ShowGraph && (from.graph() || target.is_some()))
-            {
+            if event == Event::Switch || (event == Event::ShowGraph && target.is_some()) {
                 self.graph = graph::Viewport::default();
+            } else if event == Event::ShowGraph && from.graph() {
+                self.graph = graph::Viewport::at_map();
             } else if from.graph() && !next.to.graph() {
                 self.graph.park(self.selected.take());
             }
@@ -562,7 +574,9 @@ impl Shell {
             | Action::List
             | Action::Timeline
             | Action::Backlog => false,
-            Action::Select(_)
+            Action::EpicMap(_)
+            | Action::FocusEpic(_)
+            | Action::Select(_)
             | Action::Go(_)
             | Action::Ungo(_)
             | Action::Document(_)
@@ -596,6 +610,8 @@ impl Shell {
             Action::Split(percent) => return self.set_split(percent),
             Action::Tickets => return self.pane(crate::desk::Event::Tickets),
             Action::Decisions => return self.pane(crate::desk::Event::Decisions),
+            Action::EpicMap(filter) => return self.epic_map(filter.as_deref(), None),
+            Action::FocusEpic(id) => return self.epic_map(None, Some(&id)),
             Action::List => (Event::ShowList, None),
             Action::Select(url) if self.selectable_pull(&url) => {
                 return self.decision_transition(Event::Pick, Some(url));
@@ -858,6 +874,20 @@ mod tests {
         ));
         assert!(
             matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="GraphReading" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(35))
+        );
+        assert!(
+            matches!(roundtrip(Request::Send(Action::EpicMap(Some("active".into())))), Reply::State(s) if s.screen == "Graph" && s.epic.is_none() && s.graph_mode.as_deref() == Some("map"))
+        );
+        for action in [
+            Action::Select("test-1.1".into()),
+            Action::ZoomIn,
+            Action::FocusEpic("missing".into()),
+            Action::EpicMap(Some("invalid".into())),
+        ] {
+            assert!(matches!(roundtrip(Request::Send(action)), Reply::Error(_)));
+        }
+        assert!(
+            matches!(roundtrip(Request::Send(Action::FocusEpic("test-1".into()))), Reply::State(s) if s.epic.as_deref()==Some("test-1") && s.graph_filter.as_deref()==Some("active"))
         );
         let records = shell.records().expect("records");
         assert!(records.iter().any(|r|matches!(&r.detail,Detail::Navigation(t) if t.event=="Toggle" && t.target.as_deref()==Some("test-1.1"))));

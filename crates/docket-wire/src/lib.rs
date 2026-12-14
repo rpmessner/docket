@@ -18,6 +18,8 @@ pub enum Action {
     Tickets,
     Decisions,
     Graph(Option<String>),
+    EpicMap(Option<String>),
+    FocusEpic(String),
     Questions,
     Timeline,
     Backlog,
@@ -90,7 +92,19 @@ pub struct PendingRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct StalledTicket {
+    pub id: String,
+    pub title: String,
+    pub why: String,
+    pub root: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct WindowState {
+    #[serde(default)]
+    pub stalled: std::collections::BTreeMap<PathBuf, Vec<StalledTicket>>,
+    #[serde(default)]
+    pub stalled_by_repo: std::collections::BTreeMap<PathBuf, usize>,
     pub pid: u32,
     #[serde(default)]
     pub requests: Vec<PendingRequest>,
@@ -146,6 +160,9 @@ pub struct WindowState {
     #[serde(default)]
     pub pulls: std::collections::BTreeMap<PathBuf, Vec<u64>>,
     pub epic: Option<String>,
+    pub graph_mode: Option<String>,
+    pub graph_filter: Option<String>,
+    pub map_scroll: Option<f32>,
     pub zoom: Option<i64>,
     pub pan: Option<[i64; 2]>,
     pub scroll: Scroll,

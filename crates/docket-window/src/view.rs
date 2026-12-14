@@ -301,8 +301,20 @@ impl Shell {
             let status = self
                 .repo()
                 .and_then(|r| self.connection_controls(&r.root, t, cx));
+            let count = self.repo().map_or(0, |repo| self.stalled(repo).len());
             footer = footer
                 .child(div().flex_1().min_w_0().pr_2().children(status))
+                .when(count > 0, |bar| {
+                    let label = format!("{count} stalled");
+                    bar.child(
+                        div()
+                            .flex_none()
+                            .text_sm()
+                            .text_color(rgb(t.colors[0]))
+                            .map(crate::hit!(label.clone()))
+                            .child(label),
+                    )
+                })
                 .child(indicator.map(crate::hit!("build indicator")));
         }
         Some(footer)

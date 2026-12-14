@@ -107,6 +107,7 @@ struct Shell {
     desk_focus: Option<gpui::FocusHandle>,
     divider_focus: Option<gpui::FocusHandle>,
     live: Option<BTreeSet<String>>,
+    terminals: std::collections::BTreeMap<String, String>,
     builds: Option<Vec<String>>,
     limits: builds::State,
     limit_error: Option<(Option<String>, String)>,
@@ -263,6 +264,7 @@ impl Shell {
             desk: desk::Desk::default(),
             strip: view::Strip::default(),
             live: None,
+            terminals: std::collections::BTreeMap::new(),
             builds: None,
             limits: builds::State::Closed,
             limit_error: None,
@@ -397,8 +399,12 @@ impl Shell {
             }
         })
     }
-    fn set_builds(&mut self, snapshot: io::Result<Vec<String>>) -> bool {
-        match snapshot {
+    fn set_builds(&mut self, snapshot: io::Result<docket_core::herdr::Snapshot>) -> bool {
+        match &snapshot {
+            Ok(observed) => self.terminals = observed.ticket_terminals(),
+            Err(_) => self.terminals.clear(),
+        }
+        match snapshot.map(|s| s.builds) {
             Ok(labels) if self.builds.as_ref() != Some(&labels) => {
                 self.live = Some(docket_core::herdr::building_ids(&labels));
                 self.builds = Some(labels);
@@ -430,7 +436,7 @@ impl Shell {
                         (
                             config.links(&snapshot),
                             config.watched_contacts(&snapshot),
-                            snapshot.map(|s| s.builds),
+                            snapshot,
                         )
                     })
                     .await;

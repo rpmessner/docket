@@ -2,6 +2,7 @@ mod blockers;
 pub use blockers::ForeignBlocker;
 mod store;
 pub use store::steps;
+pub(crate) use store::{read as read_record, records::Records};
 mod write;
 pub use write::{GoReceipt, Triage, TriageReceipt};
 
@@ -359,6 +360,14 @@ impl Repository {
                 .then_with(|| natural_cmp(&a.id, &b.id))
         });
         tickets
+    }
+
+    pub(crate) fn approved_work(&self) -> impl Iterator<Item = &Ticket> {
+        self.tickets.values().filter(|t| {
+            t.ticket_type != TicketType::Epic
+                && t.status() != Status::Closed
+                && matches!(t.decision(), Decision::Go(_))
+        })
     }
 
     #[must_use]

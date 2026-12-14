@@ -108,6 +108,20 @@ impl Feed {
             .get(root)
             .is_some_and(|cache| cache.rows.is_some() && cache.error.is_none())
     }
+    pub(super) fn ticket_reviews(&self, root: &Path) -> BTreeMap<String, u64> {
+        let mut reviews = BTreeMap::new();
+        if self.checked(root)
+            && let Some(rows) = self.listings.get(root).and_then(|c| c.rows.as_ref())
+        {
+            for pull in rows {
+                let [branch, title, body, _files] = &pull.sources.ordered;
+                for id in branch.iter().chain(title).chain(body) {
+                    reviews.entry(id.clone()).or_insert(pull.number);
+                }
+            }
+        }
+        reviews
+    }
     pub(super) fn branch_pull(&self, root: &Path, id: &str) -> Option<u64> {
         let rows = self.listings.get(root)?.rows.as_ref()?;
         rows.iter()

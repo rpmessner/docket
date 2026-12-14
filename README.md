@@ -28,8 +28,9 @@ You can also choose **Your steps**, **Pull requests**, **Go** or **Answered**. T
 independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
 to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
 **Decisions**. Questions, Pull requests and Answered keep their scroll positions when you switch tabs.
-Returning to Graph restores the epic, zoom and pan. Timeline keeps its scroll position and date range.
-Click the active Graph or Timeline tab again to reset its view.
+Returning to Graph restores the map's filter and scroll position or the focused epic's zoom and pan.
+Click the active Graph tab again to see **All** at the top of the map, even with one or two epics.
+Timeline keeps its scroll position and date range. Click the active Timeline tab again to reset them.
 
 Click a ticket to read it on the right without losing your place in the ticket tab.
 Click another to replace it. **Close** or Escape returns from a document to its ticket,
@@ -46,9 +47,13 @@ Drag the divider, or press **F6** and use **Left** and **Right** to move it 10 p
 The window remembers the share across repos and restarts. It keeps at least 548 pixels
 for Tickets and 300 for Decisions without changing the saved share when the window shrinks.
 
-- **Board** and **Graph**: tickets by status and by dependency. On the Graph a ticket being worked
-  has a slow ring, with a dot travelling along each edge to what it unblocks. Nothing moves when
-  nothing is in progress.
+- **Board** and **Graph**: tickets by status and by dependency. With three or more epics,
+  Graph opens an **Epic map**. Filter by state, then click a tile or use Tab and Enter to
+  see its graph. **Epic map** or Escape returns to the same place. With one or two epics,
+  Graph opens the first graph directly. **Mark N go** on the map covers ready, undecided
+  tickets across all epics, even those hidden by a filter. Hover or Tab to preview the IDs.
+  Only active tiles pulse. In a graph, a running ticket has a slow ring and a dot travels
+  along each edge to what it unblocks.
 - **List**: search and filter tickets, including closed work.
 - **Timeline**: click a row to read a ticket, or hover over it to choose **Still wanted**,
   **Backlog** or **Close as stale** without opening it. Confirm a close in the row. Use **Undo**
@@ -68,8 +73,9 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   a GitHub review. GitHub stays the source of truth.
 
 - **Go**: every undecided ticket except epics with open children. Ready work comes first,
-  then **Not ready yet** names the blockers or says **Building**. The badge counts both groups.
-  Click a title to read it. Choose **Mark go** or **Backlog** on any row. Approving blocked work
+  then **Stalled** shows approved tickets with no visible progress and why. **Not ready yet**
+  names the blockers or says **Building**. The badge counts only undecided tickets.
+  Click a title to read it. Choose **Mark go** or **Backlog** on any undecided row. Approving blocked work
   doesn't start it. **Mark all go** covers ready rows only. Hover to preview, then click and
   confirm. Both approvals offer **Undo**. **Approved** shows builds,
   holds, unclaimed work and tickets waiting on you for a step, question or pull request.
@@ -221,6 +227,26 @@ The window sends the coordinator a one-line notice when a ticket enters the appr
 when a listed pull request merges or closes. Docket never starts an agent automatically. `--owner` is an
 assertion, not authentication: agents are told never to pass it.
 
+### Find stalled work
+
+Run `docket stalled` in the checkout. It lists approved tickets with no live labelled build,
+open question or owner step, active hold, or open pull request naming the ticket in its
+branch, title or body. A stalled blocker stalls the whole chain. The report groups those
+tickets under the cause. Waiting for a Backlog ticket counts as accounted for; waiting for
+an undecided ticket does not. The window shows the nonzero count beside Builds.
+
+For scripts, `docket stalled --json` returns every open non-epic ticket with direct or inherited
+Go. Check `skipped` for unavailable Herdr or pull request reads before acting. Missing data
+can make work look stalled. Exit 0 means the read succeeded, even if tickets stalled; invalid
+arguments and failed reads exit 2.
+
+```sh
+docket stalled --json | jq '.tickets[] | select(.accounted.kind == "stalled")'
+```
+
+`docket ui state` reports `stalled` (rows with `id`, `title`, `why`, `root`) and
+`stalled_by_repo` (counts), both keyed by checkout path.
+
 ### Ask the owner to do something
 
 Use a step for an action and a question for a decision. From your Herdr terminal, say
@@ -239,9 +265,9 @@ docket step withdraw ID          # only the asking terminal
 docket step list --all --json    # include past outcomes
 ```
 
-Commit `steps/*.json` in the main checkout like question records. The owner can also run
+Steps are shared by worktrees. Do not commit them. The owner can also run
 `docket step done ID --owner` (optionally with `--result '42 files copied'`) or
-`docket step cannot-do ID --reason 'Drive missing' --owner`. Results go into Git and the
+`docket step cannot-do ID --reason 'Drive missing' --owner`. Results go into the local record and the
 coordinator notice, so leave out secrets. An unguarded notice carries only a pointer to the
 record. Decline reasons never go in notices. The window retries only a confirmed refusal.
 If delivery fails or is uncertain, the outcome stays saved. Check `step show ID` before acting.
@@ -376,7 +402,20 @@ before the paste or Herdr explicitly refuses it, the window retries a ready Go
 notice after 1, 2 and 4 seconds. If the paste might have happened, Docket won’t
 repeat it. Ask the coordinator to run `docket capacity --json` to see the queue.
 
-### Where approvals live
+### Where approvals and steps live
+
+Questions, including pull approvals, and owner steps live under `docket/questions/` and
+`docket/steps/` in the Git common directory. All worktrees see the same files. Answering
+or completing a step leaves the checkout clean. Ticket edits such as parking or reopening
+work still need a commit. Docket does not back up these records. Deleting the clone loses
+local decisions, and another machine does not receive them.
+
+**Upgrading questions and steps:** Update the CLI and window together. Run `docket copy-records`
+in each repo, then `docket check`. The command lists the legacy files it copied, skips existing
+local IDs and leaves the checkout untouched. Until copied, old files in the main checkout still
+work. A local record always wins, even if a merge changes its old copy. Old binaries and other
+clones may show stale approvals. Verify decisions with the updated `docket question show ID`
+in the clone where the owner answered.
 
 All worktrees of one clone share Go marks and the repo build limit. Git does not track them.
 A fresh clone or a second machine gets **no marks and no repo limit**. The global limit stays
@@ -448,6 +487,10 @@ Run `docket ui`, then in another shell:
 docket ui state
 docket ui send graph
 docket ui shot graph.png
+# With Graph open:
+docket ui send graph map active
+docket ui send graph focus app-1
+docket ui send graph map  # return without changing the filter
 docket ui events --summary --follow
 ```
 

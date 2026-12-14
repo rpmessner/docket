@@ -5,6 +5,7 @@ use crate::{Role, Status, ticket::GoMark, valid_id};
 use std::{fs, io::ErrorKind, path::Path};
 
 mod holds;
+pub(crate) mod records;
 pub mod steps;
 
 fn directory(path: &Path) -> Result<bool, RepositoryError> {
@@ -16,7 +17,7 @@ fn directory(path: &Path) -> Result<bool, RepositoryError> {
     }
 }
 
-fn read(path: &Path) -> Result<String, RepositoryError> {
+pub(crate) fn read(path: &Path) -> Result<String, RepositoryError> {
     if !fs::symlink_metadata(path)
         .map_err(|e| io(path, e))?
         .is_file()

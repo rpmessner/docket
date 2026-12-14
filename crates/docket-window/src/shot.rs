@@ -38,6 +38,7 @@ impl Shell {
             strip: self.strip.clone(),
             selection: self.selection.snapshot(),
             live: self.live.clone(),
+            terminals: self.terminals.clone(),
             builds: self.builds.clone(),
             wakes: self.wakes.clone(),
             connections: std::mem::take(&mut self.connections),

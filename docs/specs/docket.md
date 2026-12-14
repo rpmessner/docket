@@ -89,8 +89,7 @@ read, or whose view disagrees with its command line.
    stores and shows it and gives it no meaning. Build state is never written into a ticket file.
 9. (agent call) Foreman's checker rejects a file with a `stage` key (probed). So a repo uses `stage` only
    after it has cut over to `docket check`; `docket check` warns if a `stage` key appears in a repo whose
-   hooks still call foreman. The same holds for `questions/`: foreman's layout check refuses the folder,
-   so questions exist only in cut-over repos.
+   hooks still call foreman. Questions require cut-over but no longer create a checkout folder (42).
 10. (user) Commands keep foreman's verb names: `new`, `show`, `ls`, `ready`, `update`, `note`, `close`,
     `reopen`, `dep`, `tree`, `check`, `doc path`. Added: `graph`, `stage`, `question`, `ui`. Output is
     JSON when piped and readable text on a terminal; `--json` forces JSON.
@@ -144,7 +143,7 @@ accepts a request. `watch` alone does not count as a ticket repo.
 
 14. (user) docket owns the document layout foreman enforces today: `builds/<ticket>/` (brief, message,
     report, review, loop, plan, pr, evidence), `notes/<date>-<kind>-<slug>.md`, `docs/specs/`, `docs/adr/`,
-    plus the new `questions/`. `docket doc path` hands out paths; `docket check` refuses a newly added
+    plus legacy `questions/`. `docket doc path` hands out paths; `docket check` refuses a newly added
     Markdown or HTML document anywhere else, with the same exemptions foreman has.
     Plain `check` checks staged additions and legacy folders; `check --all` scans tracked and non-ignored
     untracked files on disk. Standard layout and `[docs] allow` exemptions apply first. For other Markdown
@@ -175,11 +174,8 @@ answer**. Changing the answer reopens the question in Questions. The tab and the
 create a history entry. Typing or changing the filter does not. Keep the list position on reload,
 **Back to list**, and history back and forward.
 
-16. (user) A question is a first-class record, one Markdown file per question in `questions/`, kept
-    forever. Answered questions are history, not deleted. (agent call) Question files live in the main
-    checkout of the repo, never in a build's worktree: every `question` command
-    resolves that path the way `doc path` does. They are tracked in git and committed by the coordinator
-    with its ticket commits, like other text documents; the window only writes the file.
+16. (user) A question is a first-class record, one Markdown file per question. Answered questions
+    remain as history. All worktrees read the same record (42).
 17. (agent call) A question file holds: id, exactly one of `ticket` or `pull`, title, kind, options, the asker's
     recommendation, who asked (the Herdr terminal's name and address as `hc` reports them), status, created and
     answered times, the answer, and in its body the ask in full, an evidence list, and an appended history
@@ -370,14 +366,15 @@ Screen states and their words:
     owner's migration. Reads never migrate files. Optional top-level `owner_name` in the
     window config changes only the displayed name, never the flag or stored role.
 
-33. (owner, 2026-12-13, question docket-q-8c6ff43c6c158169) The record (tickets, questions,
-    notes) is files in Git. Live steering (Go marks and the repo build limit) is files in
-    `<git common dir>/docket/`. Derived data (indexes, caches) may use other storage later,
+33. (owner, 2026-12-13, question docket-q-8c6ff43c6c158169) Tickets and notes
+    live in Git. Decision 42 moves questions and steps out of the tracked tree. Go marks and
+    the repo build limit live in `<git common dir>/docket/`. Derived data (indexes, caches)
+    may use other storage later,
     but must be rebuildable and is never the source of truth.
 
     Owner steps are records: the instruction, next action and outcome must survive the
-    session. Keep `steps/<id>.json` beside questions in the main checkout, not in the
-    steering store or a cache. A request may stand alone or name any non-closed ticket.
+    session. Keep `steps/<id>.json` beside questions in the shared store (42).
+    A request may stand alone or name any non-closed ticket.
     Open → Done or Cannot do (reason required) publishes before notifying the coordinator;
     Open → Withdrawn is for the asker and sends nothing. All three outcomes are final.
     Read each active owner hold as a step keyed by ticket and hold timestamp. On resolution,
@@ -592,11 +589,66 @@ Screen states and their words:
     records, including failed check names, conclusions and links, conflicting base,
     timestamp and latest delivery result. Retrying updates the same head’s record.
 
+39. (docket-dnc.42) `docket stalled` is a read-only observation of every open non-epic
+    ticket with direct or inherited Go. Use the first match, independently of pickup:
+
+    | Evidence | `accounted.kind` and fields |
+    | --- | --- |
+    | Live Herdr ticket label | `building`: terminal |
+    | Open question or owner step | `asked`: id |
+    | Active hold | `held`: reason |
+    | Open pull naming the ID in head branch, title or body | `in_review`: pull number |
+    | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason |
+    | Otherwise | `stalled`: root cause ID and why |
+
+    Ignore closed blockers. A stalled or undecided blocker stalls its dependants. Name the
+    immediate blocker and group by root. Never infer progress from a cycle or unknown edge.
+    Report unavailable terminal and pull reads in `skipped`; omit their evidence. JSON lists
+    all Go work in `tickets`; human output lists only stalled work and a count. Success exits
+    0 regardless of count. The window uses the same rule with its current observations.
+    Show **Stalled** before **Not ready yet**, without changing Go's badge, batch or controls.
+    Show the nonzero count in the status line. Expose rows and counts by repo in `ui state`.
+
 40. (docket-dnc.37.4) Switching ticket tabs preserves the Graph epic and camera and
     Timeline’s scroll position and date range, including across a reload while hidden.
     Restore the epic by ID. If it disappeared, fit the first available epic. Selecting
     an explicit epic still takes precedence. Reselecting the active Graph or Timeline
     tab still resets that view. Ticket readers still close on a tab change.
+
+41. (owner, docket-dnc.37.8) Graph opens on the epic map for three or more Graph pages.
+    One or two pages open on the first page (unfinished first), with arrows for two.
+    An explicit epic opens directly. Click a tile or press Enter or Space to focus its
+    graph across the ticket pane. Escape or **Epic map** returns to the saved filter
+    and scroll position. Changing filters starts at the top. Switching tabs and returning
+    restores Map with its filter and scroll or Focus with its epic and camera, even after
+    a reload while hidden. Reselecting the active Graph tab (decision 40) resets either
+    mode to the top of the map with All selected, even with one or two pages.
+
+    Count direct children, as in Graph. All closed means **Finished** (name and total only).
+    Otherwise any building, ready or Go child means **Active**, even with an outside blocker.
+    Count Go once per open child, direct or inherited (decision 36). Of the rest, an open
+    child waiting on an unresolved ticket in another epic means **Cross-blocked**;
+    otherwise **Idle**. Only Active dots pulse, respecting reduced motion. The map's
+    preview, Mark go and Undo cover all Graph pages regardless of the filter.
+    `ui state` reports `graph_mode`, `graph_filter`, `map_scroll` and the focused `epic`
+    (null on the map). `ui send graph map [FILTER]` and `ui send graph focus ID` change them.
+
+42. (owner, 2026-12-14, docket-q-8180f93acef67b81) Keep decisions outside the tracked tree.
+    Use `<git common dir>/docket/` alongside Go and holds rather than the user data folder:
+    Git already identifies the clone across worktrees, without a checkout path mapping.
+    Keep the ask, evidence, answers and history together in `questions/<id>.md`, and each
+    request and outcome together in `steps/<id>.json`. Writers serialize on the main checkout
+    lock and publish each complete file atomically. Ticket status and notes stay tracked,
+    including reopening a Backlog ticket when marking it Go.
+
+    Read local first by ID. Only absence permits fallback to the main checkout's old file.
+    An unreadable or corrupt local decision is an error, never permission to use an old approval.
+    `docket copy-records` copies missing records without editing either existing copy.
+    `docket check` checks local ticket references against the main checkout. Go migration
+    and suppression remain as in 33. No coordinator commit or records branch is needed.
+    A fast-forward cannot overwrite a local answer. The cost is no Git history or automatic
+    backup: deleting the clone loses its records. Other clones and machines see only any
+    surviving legacy files, which may be stale. Cross-machine sync is follow-up work.
 
 44. (docket-dnc.37.5) The picker starts with All projects, then pinned projects,
     then the rest. Each group sorts by name. Filter by name, move with ↑ and ↓,

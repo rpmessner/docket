@@ -120,9 +120,13 @@ impl Shell {
             .children(self.connection_panel(&repo.root, t, cx))
             .child(self.go_bar(t, ids, cx))
             .children(self.park_message(Go, t, cx));
-        let approved = self.approved(repo);
-        let blocked = approved_foreign_waits(repo);
-        if rows.is_empty() && approved.is_empty() && blocked.is_empty() {
+        let stalled = self.stalled(repo);
+        let ids: BTreeSet<_> = stalled.iter().map(|row| &row.id).collect();
+        let mut approved = self.approved(repo);
+        approved.retain(|row| !ids.contains(&row.ticket.id));
+        let mut blocked = approved_foreign_waits(repo);
+        blocked.retain(|(ticket, _)| !ids.contains(&ticket.id));
+        if rows.is_empty() && approved.is_empty() && blocked.is_empty() && stalled.is_empty() {
             let marked = repo
                 .list(None, None)
                 .iter()
@@ -144,36 +148,39 @@ impl Shell {
         let date = today();
         let mut sections = Vec::new();
         let split = rows.partition_point(|r| ready(r));
-        for (index, ticket) in rows.iter().enumerate() {
-            if index == split || (index == 0 && split < rows.len()) {
-                sections.push(
-                    div()
-                        .px_3()
-                        .pt_3()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(if index == split {
-                            "Not ready yet"
-                        } else {
-                            "Ready"
-                        }),
-                );
-            }
+        let heading = |name: &'static str| {
+            div()
+                .px_3()
+                .pt_3()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(name)
+        };
+        let mut decisions = rows.iter().enumerate().map(|(index, ticket)| {
             let age = match days_ago(&date, &ticket.created) {
                 Some(0) => "today".into(),
                 Some(days) => format!("{days}d"),
                 None => ticket.created.clone(),
             };
-            sections.push(self.go_row(repo, ticket, index, &age, t, cx));
+            self.go_row(repo, ticket, index, &age, t, cx)
+        });
+        if split > 0 && (split < rows.len() || !stalled.is_empty()) {
+            sections.push(heading("Ready"));
+        }
+        sections.extend(decisions.by_ref().take(split));
+        if !stalled.is_empty() {
+            sections.push(heading("Stalled").map(crate::hit!("Stalled")));
+            sections.extend(
+                stalled
+                    .into_iter()
+                    .map(|row| self.stalled_row(repo, row, t, cx)),
+            );
+        }
+        if split < rows.len() {
+            sections.push(heading("Not ready yet").map(crate::hit!("Not ready yet")));
+            sections.extend(decisions);
         }
         if !approved.is_empty() {
-            sections.push(
-                div()
-                    .px_3()
-                    .pt_3()
-                    .pb_1()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Approved"),
-            );
+            sections.push(heading("Approved").pb_1());
             for row in &approved {
                 sections.push(Self::approved_row(row, t, cx));
             }
@@ -188,6 +195,46 @@ impl Shell {
                 .overflow_y_scroll()
                 .children(sections),
         )
+    }
+    fn stalled_row(
+        &self,
+        repo: &Repository,
+        row: docket_wire::StalledTicket,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let id = row.id;
+        let warning = self.pickup_warning(&repo.root, &id);
+        column()
+            .px_3()
+            .py_2()
+            .child(
+                div()
+                    .id(SharedString::from(format!("stalled-{id}")))
+                    .map(crate::hit!(format!("unclaimed {id}")))
+                    .cursor_pointer()
+                    .text_color(rgb(t.accent))
+                    .hover(Styled::underline)
+                    .child(GoText.plain(cx, format!("{id} · {}", row.title)))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.decision_transition(Event::Pick, Some(id.clone())).is_ok() {
+                            cx.notify();
+                        }
+                    })),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(GoText.plain(cx, row.why)),
+            )
+            .when_some(warning, |c, text| {
+                c.child(
+                    div()
+                        .text_color(rgb(t.colors[0]))
+                        .child(GoText.plain(cx, text)),
+                )
+            })
     }
     fn blocked_rows(
         sections: &mut Vec<Div>,
