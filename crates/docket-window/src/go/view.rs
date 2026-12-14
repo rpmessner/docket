@@ -63,6 +63,7 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .text_sm()
+            .children(self.connection_panel(&repo.root, t, cx))
             .child(self.go_bar(t, ids, cx))
             .children(self.park_message(Go, t, cx));
         let approved = self.approved(repo);

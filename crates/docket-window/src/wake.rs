@@ -16,6 +16,16 @@ pub(super) struct Receipts {
     ids: BTreeMap<String, Entry>,
     unclaimed: BTreeMap<String, jiff::Timestamp>,
 }
+impl Receipts {
+    fn sync(&mut self, address: Option<&str>, queue: &std::collections::BTreeSet<String>) {
+        if address.is_some() && self.address.as_deref() != address {
+            self.address = address.map(str::to_owned);
+            self.ids.clear();
+        }
+        self.ids.retain(|id, _| queue.contains(id));
+        self.unclaimed.retain(|id, _| queue.contains(id));
+    }
+}
 mod receipt;
 use receipt::{Effect as Action, Event as Response, State as Receipt};
 
@@ -111,17 +121,26 @@ impl Shell {
         })
     }
 
+    fn failed_wake(&self, root: &Path) -> Option<&Entry> {
+        self.wakes
+            .get(root)?
+            .ids
+            .values()
+            .find(|e| matches!(e.state, Receipt::Failed | Receipt::Uncertain))
+    }
+
+    pub(super) fn delivery_trouble(&self, root: &Path) -> bool {
+        self.failed_wake(root).is_some() || self.failed_answers(root) > 0
+    }
+
     pub(super) fn coordinator_warning(&self, root: &Path) -> Option<String> {
         let model = self.model.as_ref()?;
-        let route = model.routes.get(root)?;
+        let link = model.routes.get(root)?;
+        let route = &link.route;
         let answers = self.failed_answers(root);
         let name = model::name(root);
         if route.address().is_some() {
-            if let Some(entry) = self.wakes.get(root).and_then(|r| {
-                r.ids
-                    .values()
-                    .find(|e| matches!(e.state, Receipt::Failed | Receipt::Uncertain))
-            }) {
+            if let Some(entry) = self.failed_wake(root) {
                 let reason = entry.reason.as_deref().unwrap_or("no reply");
                 return Some(if entry.state == Receipt::Uncertain {
                     format!(
@@ -153,10 +172,11 @@ impl Shell {
                 })
                 .count()
         });
-        if marks == 0 && answers == 0 {
-            return None;
+        let waiting = docket_core::coordinator::Route::waiting(marks, answers)?;
+        if link.state(false) == docket_core::coordinator::link::State::Choose {
+            return Some(crate::connection::choice(&name, link));
         }
-        route.warning(&name, marks, answers)
+        Some(format!("{route} for {name}. {waiting}."))
     }
 
     pub(super) fn wake_ready(&mut self, startup: bool, cx: &Context<Self>) {
@@ -173,14 +193,16 @@ impl Shell {
         self.wakes
             .retain(|root, _| model.repos.iter().any(|r| &r.root == root));
         for (root, queue) in &model.queue {
+            if model
+                .routes
+                .get(root)
+                .is_some_and(|link| self.starting(link))
+            {
+                continue;
+            }
             let address = model.coordinator(root);
             let receipts = self.wakes.entry(root.clone()).or_default();
-            if address.is_some() && receipts.address.as_deref() != address {
-                receipts.address = address.map(str::to_owned);
-                receipts.ids.clear();
-            }
-            receipts.ids.retain(|id, _| queue.contains(id));
-            receipts.unclaimed.retain(|id, _| queue.contains(id));
+            receipts.sync(address, queue);
             let Some(repo) = model
                 .repos
                 .iter()
@@ -293,12 +315,29 @@ impl Shell {
         };
         let root = root.to_owned();
         cx.spawn(async move |this, cx| {
+            let Ok(Some(config)) =
+                this.update(cx, |s, _| s.model.as_ref().map(|m| m.routing.clone()))
+            else {
+                return;
+            };
+            let checkout = root.clone();
             let (notice, address, result) = cx
                 .background_spawn(async move {
-                    let result = address
-                        .clone()
-                        .ok_or_else(|| DeliveryError::Invalid("no reachable coordinator".into()))
-                        .and_then(|a| notice.attempt(a));
+                    let live = config.resolve(&checkout, &docket_core::herdr::snapshot());
+                    // Ready receipts belong to a specific destination. A changed route
+                    // gets its own catch-up batch on refresh, never this paste as well.
+                    let result = match live.address() {
+                        Some(a)
+                            if !matches!(notice, Wake::Ready(_))
+                                || Some(a) == address.as_deref() =>
+                        {
+                            notice.attempt(a.to_owned())
+                        }
+                        _ if address.is_some() => Err(DeliveryError::Refused(
+                            "Coordinator changed or unavailable".into(),
+                        )),
+                        _ => Err(DeliveryError::Invalid("no reachable coordinator".into())),
+                    };
                     (notice, address, result)
                 })
                 .await;
@@ -370,7 +409,7 @@ impl Shell {
             let (routes, builds) = cx
                 .background_spawn(async move {
                     let snapshot = docket_core::herdr::snapshot();
-                    (config.routes(&snapshot), snapshot.map(|s| s.builds))
+                    (config.links(&snapshot), snapshot.map(|s| s.builds))
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {

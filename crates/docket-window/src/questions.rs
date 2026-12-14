@@ -363,14 +363,12 @@ impl Shell {
         let revision = job.revision;
         let root = job.root.clone();
         let repo = Some(crate::model::name(&root));
-        let route = self
-            .model
-            .as_ref()
-            .and_then(|m| m.routes.get(&root))
-            .cloned();
+        let config = self.model.as_ref().map(|m| m.routing.clone());
         cx.spawn(async move |this, cx| {
             let (id, (target, delivered)) = cx
                 .background_spawn(async move {
+                    let route =
+                        config.map(|c| c.resolve(&job.root, &docket_core::herdr::snapshot()));
                     let result = send(
                         job.asker.as_ref(),
                         route.as_ref(),

@@ -38,6 +38,12 @@ impl Session {
         }));
         self.release(position.x.into(), position.y.into());
     }
+    pub(super) fn check_selectable(&mut self, text: &str, prefix: &str) {
+        let start = self.text_at(text, 0);
+        let end = self.text_at(text, prefix.len());
+        self.select_text(start, end);
+        assert_eq!(self.copied().as_deref(), Some(prefix));
+    }
     fn copied(&mut self) -> Option<String> {
         self.app
             .update(|cx| docket_platform::copy_text(cx, "unchanged"));
