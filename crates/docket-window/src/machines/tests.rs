@@ -18,6 +18,8 @@ fn route(id: &str) -> Machine {
 fn snapshot(questions: Vec<Question>) -> Overview {
     Overview {
         v: 1,
+        store: "a".repeat(32),
+        receipts: vec![],
         as_of: remote::now(),
         config: Config::Ok,
         reason: None,
@@ -27,7 +29,10 @@ fn snapshot(questions: Vec<Question>) -> Overview {
             key: "project-a".into(),
             kind: Kind::Repos,
             sections: Sections {
-                questions: Section::new(Ok(questions)),
+                questions: Section::new(Ok(questions
+                    .into_iter()
+                    .map(|q| remote::Card::new(q).unwrap())
+                    .collect())),
                 steps: Section::new(Ok(vec![])),
                 go: Section::new(Ok(vec![])),
                 pulls: Section::new(Ok(vec![Pull {
@@ -46,6 +51,47 @@ fn snapshot(questions: Vec<Question>) -> Overview {
     }
 }
 impl Machines {
+    pub(crate) fn restart_answers(&mut self, dir: &std::path::Path) {
+        self.answers = super::decisions::Answers::default();
+        self.answers.open(dir);
+    }
+    pub(crate) fn draft_text(
+        &mut self,
+        cx: &mut gpui::Context<crate::Shell>,
+        text: Option<&str>,
+    ) -> String {
+        let (_, editor) = self.answers.editors.values().next().unwrap();
+        if let Some(text) = text {
+            editor.update(cx, |e, cx| {
+                e.text = text.into();
+                cx.notify();
+            });
+        }
+        editor.read(cx).text.clone()
+    }
+    pub(crate) fn intent(&self) -> String {
+        serde_json::to_string(self.answers.rows.first().unwrap().request.as_ref().unwrap()).unwrap()
+    }
+    pub(crate) fn lookup_answer(
+        &mut self,
+        q: &Question,
+        outcome: remote::Outcome,
+    ) -> Vec<remote::Request> {
+        let key = self.current().unwrap().clone();
+        let id = self.answers.lookup(&key).first().unwrap().clone();
+        let mut data = snapshot(vec![q.clone()]);
+        data.receipts.push(remote::Receipt {
+            v: 1,
+            id,
+            store: data.store.clone(),
+            outcome,
+        });
+        self.routes = vec![route("core")];
+        let s = self.session_mut().unwrap();
+        s.apply(Event::Refresh, None);
+        s.finish(s.generation, Ok(data));
+        self.reconcile(&key)
+    }
     pub(crate) fn fixture(&mut self, mode: &str, questions: Vec<Question>) {
         let mut machine = route("core");
         if mode == "offline" {
@@ -74,6 +120,7 @@ impl Machines {
             _ => Ok(snapshot(questions)),
         };
         session.finish(session.generation, reply);
+        assert!(self.reconcile(&route("core").key).is_empty());
     }
 }
 #[test]

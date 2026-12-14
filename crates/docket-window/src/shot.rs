@@ -9,7 +9,7 @@ impl Shell {
             .base_handle
             .set_offset(self.list_scroll.0.borrow().base_handle.offset());
         let snapshot = Self {
-            machines: self.machines.clone(),
+            machines: self.machines.snapshot(),
             list_scroll,
             model: self.model.take(),
             started: self.started,

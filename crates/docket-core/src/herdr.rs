@@ -259,38 +259,59 @@ pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Resul
     run(client()?.args(args), deadline, None)
 }
 
-/// The only cross-machine operation available to the dashboard.
-/// # Errors
-/// Refuses invalid names, failed commands, oversize replies and timeouts.
-pub fn overview<T: DeserializeOwned>(name: &str, deadline: Instant) -> io::Result<T> {
-    snapshot_command(&mut client()?, name, deadline)
+#[derive(Clone, Copy, Debug)]
+pub enum Far<'a> {
+    Snapshot(&'a [String]),
+    Act(&'a crate::remote::Request),
+    Retire(&'a crate::remote::Key),
 }
 
-fn snapshot_command<T: DeserializeOwned>(
+/// Only these commands can cross the machine boundary.
+/// # Errors
+/// Refuses invalid names, failed commands, oversize replies and timeouts.
+pub fn far<T: DeserializeOwned>(name: &str, deadline: Instant, op: Far<'_>) -> io::Result<T> {
+    far_command(&mut client()?, name, deadline, op)
+}
+
+fn far_command<T: DeserializeOwned>(
     command: &mut Command,
     name: &str,
     deadline: Instant,
+    op: Far<'_>,
 ) -> io::Result<T> {
     if name.is_empty() || name.starts_with('-') || name.chars().any(char::is_whitespace) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
+    let (args, bytes): (&[&str], _) = match op {
+        Far::Snapshot(ids) => (
+            &["snapshot"],
+            serde_json::to_vec(&crate::remote::Lookup {
+                v: 1,
+                read: "overview",
+                lookup: ids,
+            })?,
+        ),
+        Far::Act(request) => (&["act", "--owner"], serde_json::to_vec(request)?),
+        Far::Retire(key) => (&["retire"], serde_json::to_vec(key)?),
+    };
     run(
-        command.args([
-            "exec",
-            "--on",
-            name,
-            "--json",
-            "--timeout",
-            "15",
-            "-i",
-            "--",
-            "docket",
-            "remote",
-            "snapshot",
-            "--json",
-        ]),
+        command
+            .args([
+                "exec",
+                "--on",
+                name,
+                "--json",
+                "--timeout",
+                "15",
+                "-i",
+                "--",
+                "docket",
+                "remote",
+            ])
+            .args(args)
+            .arg("--json"),
         deadline,
-        Some(br#"{"v":1,"read":"overview","lookup":[]}"#),
+        Some(&bytes),
     )
 }
 
@@ -311,10 +332,26 @@ fn run<T: DeserializeOwned>(
         .stdout(Stdio::piped())
         .spawn()?;
     let result = match (input, child.stdin.take()) {
-        (Some(data), Some(mut pipe)) => pipe.write_all(data).and_then(|()| {
-            drop(pipe);
-            read_reply(&mut child, deadline, 12_000_000)
-        }),
+        (Some(data), Some(mut pipe)) => {
+            // An answer can exceed the pipe buffer. A stalled client must not
+            // keep the card in Sent past the same deadline as the reply.
+            let bytes = data.to_owned();
+            let (tx, rx) = mpsc::channel();
+            thread::Builder::new()
+                .spawn(move || {
+                    drop(tx.send(pipe.write_all(&bytes)));
+                })
+                .and_then(|_writer| {
+                    rx.recv_timeout(remaining(deadline)?)
+                        .map_err(|error| match error {
+                            mpsc::RecvTimeoutError::Timeout => {
+                                io::Error::from(io::ErrorKind::TimedOut)
+                            }
+                            mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
+                        })??;
+                    read_reply(&mut child, deadline, 12_000_000)
+                })
+        }
         (None, _) => read_reply(&mut child, deadline, 1_048_576),
         (Some(_), None) => Err(io::Error::other("missing hc stdin")),
     };
@@ -330,9 +367,9 @@ fn run<T: DeserializeOwned>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Duration, Instant, snapshot_command};
+    use super::{Command, Duration, Far, Instant, far_command};
     #[test]
-    fn far_client_has_only_the_snapshot_verb() {
+    fn far_client_enumerates_only_three_verbs() {
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let hc = dir.path().join("hc");
@@ -340,18 +377,41 @@ mod tests {
             .unwrap()
             .write_all(
                 br#"set -eu
-[ "$*" = 'exec --on work_mac --json --timeout 15 -i -- docket remote snapshot --json' ]
+[ "$*" = "exec --on work_mac --json --timeout 15 -i -- docket remote $VERB --json" ]
 request=$(head -c 4096)
-[ "$request" = '{"v":1,"read":"overview","lookup":[]}' ]
+[ -n "$request" ]
 printf true
 "#,
             )
             .unwrap();
-        let mut fake = Command::new("sh");
-        fake.arg(hc);
+        let request = crate::remote::Request {
+            v: 1,
+            store: "s".into(),
+            id: "a".into(),
+            project: "p".into(),
+            target: "q".into(),
+            version: "v".into(),
+            op: "answer".into(),
+            args: crate::remote::Args::Write {
+                write: "not argv".into(),
+            },
+        };
+        let key = request.key();
         let end = Instant::now().checked_add(Duration::from_secs(3)).unwrap();
-        assert!(snapshot_command::<bool>(&mut fake, "work_mac", end).unwrap());
-        assert!(snapshot_command::<bool>(&mut fake, "--owner", end).is_err());
+        for op in [Far::Snapshot(&[]), Far::Act(&request), Far::Retire(&key)] {
+            let verb = match op {
+                Far::Snapshot(_) => "snapshot",
+                Far::Act(_) => "act --owner",
+                Far::Retire(_) => "retire",
+            };
+            let mut fake = Command::new("sh");
+            fake.arg(&hc).env("VERB", verb);
+            assert!(far_command::<bool>(&mut fake, "work_mac", end, op).unwrap());
+        }
+        assert!(
+            far_command::<bool>(&mut Command::new("sh"), "--owner", end, Far::Snapshot(&[]))
+                .is_err()
+        );
     }
 }
 
