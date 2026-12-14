@@ -248,7 +248,7 @@ impl EntityInputHandler for Editor {
 }
 impl Render for Editor {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = self.theme;
+        let t = self.theme.for_window(w);
         let focus = self.focus.clone();
         let entity = cx.entity();
         let mut text = StyledText::new(format!("{} ", self.text));

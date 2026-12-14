@@ -16,16 +16,17 @@ pub(crate) struct Inputs<'a> {
 struct PullTitle(SharedString, Theme);
 
 impl Render for PullTitle {
-    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        let t = self.1.for_window(window);
         div()
             .map(crate::hit!("full pull title"))
             .max_w(px(360.))
             .p_2()
             .rounded_md()
             .border_1()
-            .border_color(rgb(self.1.border))
-            .bg(rgb(self.1.background))
-            .text_color(rgb(self.1.foreground))
+            .border_color(rgb(t.border))
+            .bg(rgb(t.background))
+            .text_color(rgb(t.foreground))
             .text_sm()
             .child(self.0.clone())
     }

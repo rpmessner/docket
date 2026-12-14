@@ -180,6 +180,7 @@ impl Shell {
         })
         .detach();
         Self::poll_pulls(cx);
+        docket_platform::THEME_SOURCE.observe(window);
         cx.observe_window_activation(window, |shell, window, cx| {
             shell.active = window.is_window_active();
             if shell.active {

@@ -32,15 +32,16 @@ impl Actions {
 
 pub(super) struct Tip(pub String, pub Theme);
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let t = self.1.for_window(window);
         div()
             .max_w(px(400.))
             .p_2()
             .rounded_md()
             .border_1()
-            .border_color(rgb(self.1.border))
-            .bg(rgb(self.1.background))
-            .text_color(rgb(self.1.foreground))
+            .border_color(rgb(t.border))
+            .bg(rgb(t.background))
+            .text_color(rgb(t.foreground))
             .text_sm()
             .child(self.0.clone())
     }

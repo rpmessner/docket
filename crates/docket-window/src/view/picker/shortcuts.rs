@@ -73,7 +73,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let projects = self.ranked(model);
-        let t = model.theme;
+        let t = model.theme.for_window(window);
         let mut remaining = projects.iter().filter(|p| p.count > 0).count();
         let mut used = 0u32;
         let mut shown = 0;
