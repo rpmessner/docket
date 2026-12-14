@@ -3014,7 +3014,8 @@ fn trial_fixture(s: &mut Session, linked: bool) {
     step_questions(s);
     writeln!(
         fs::File::create_new(beta.join("docket.toml")).unwrap(),
-        "prefix='test'"
+        "prefix='{}'",
+        if linked { "beta" } else { "test" }
     )
     .unwrap();
     step_tickets(&alpha);

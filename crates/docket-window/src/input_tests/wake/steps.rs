@@ -58,6 +58,13 @@ fn linked_trial() {
         s.hit("Go");
         s.bounds("waiting on you test-6");
         capture(&mut s, width, "linked-go");
+        let root = s.dir.path().join("alpha");
+        s.shell.update(&mut s.app, |shell, _| {
+            assert_eq!(
+                shell.pickup_by_repo()[&root]["test-6"].reason.as_ref(),
+                Some(&trials[0].instruction)
+            );
+        });
         s.text_at(&trials[0].instruction, 0);
         assert_eq!(trials.len(), 1);
         s.hit("View step test-6");
