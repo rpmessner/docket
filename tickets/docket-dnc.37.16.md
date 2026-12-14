@@ -2,7 +2,7 @@
 id: docket-dnc.37.16
 title: "Select and copy text anywhere it is shown, not only in fields"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Text can be selected and copied in the reading pane, documents, questions, pull requests, cards, rows and notices; a click still opens; real copy and paste verified in an isolated Wayland session; gate passes."
 ---
 
 Owner request 2026-12-13: 'be able to select & copy text from non-buttons, things like cards & document views'.
