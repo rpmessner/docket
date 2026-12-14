@@ -118,6 +118,17 @@ read, or whose view disagrees with its command line.
 
 ### Questions
 
+The Decisions pane opens on **Questions**. Answered cards move to **Answered**. Its plain count in
+parentheses includes merge approvals, which the default filter hides. Filter by kind or press `/`
+to search titles, asks, answers, ticket IDs and pull request numbers. Escape clears the search.
+
+Show the newest answer first. Each row shows the local date (include the year outside the current
+year), title, short answer and ticket ID or pull request number. Show the kind when space permits.
+Lay out only the visible rows. Opening a row shows the full card, including evidence and **Change
+answer**. Changing the answer reopens the question in Questions. The tab and the opened row each
+create a history entry. Typing or changing the filter does not. Keep the list position on reload,
+**Back to list**, and history back and forward.
+
 16. (user) A question is a first-class record, one Markdown file per question in `questions/`, kept
     forever. Answered questions are history, not deleted. (agent call) Question files live in the main
     checkout of the repo, never in a build's worktree: every `question` command
@@ -236,7 +247,9 @@ Screen states and their words:
 | Dashboard | Nothing ready | "Nothing is ready." |
 | Dashboard | Nothing blocked | "Nothing is blocked." |
 | Graph | Repo has no epics | "This repo has no epics. Tickets without a parent are on the Dashboard." |
-| Questions | None waiting | "Nothing is waiting on you. Answered questions are kept below." |
+| Questions | None waiting | "Nothing is waiting on you. See Answered for past decisions." |
+| Answered | No answers | "No answers yet. Questions you answer will appear here." |
+| Answered | No matches | "No matching answers. Clear the search or choose All." |
 | Questions | Answer recorded and sent | "Answered · sent to <asker>" |
 | Questions | Answer recorded, send failed | "Answered · not delivered: <reason>. The answer is saved." |
 | Drawer | Nothing selected | "Pick a ticket to read it here." |
