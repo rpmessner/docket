@@ -142,11 +142,11 @@ mod tests {
         ]);
         repo.ok(&["go", "test-1", "--owner"]);
         let linked = Repo(branch);
-        let clear = linked.run(
+        let revocation = linked.run(
             env!("CARGO_BIN_EXE_docket"),
             &["go", "test-1", "--clear", "--owner"],
         );
-        assert_eq!(clear.status.code(), Some(2));
+        assert_eq!(revocation.status.code(), Some(2));
         assert_eq!(linked.file("test-1"), ORIGINAL);
         assert_eq!(repo.file("test-1"), ORIGINAL);
         assert!(!repo.ok(&["check"]).contains("has no Go"));
