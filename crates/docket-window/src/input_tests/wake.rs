@@ -993,7 +993,9 @@ fn pickup_rows() {
         )
         .unwrap();
         install(&mut s, Model::read(&config));
+        s.hit("Backlog tab");
         s.hit("waiting go alpha");
+        assert_eq!(s.state().tickets, "Backlog");
         for label in [
             "building test-1.1",
             "waiting on you test-2",
@@ -1019,6 +1021,17 @@ fn pickup_rows() {
         }
         s.hit("held test-3");
         assert_eq!(s.state().ticket_selection.as_deref(), Some("test-3"));
+        if width > 1000. {
+            use gpui::NavigationDirection::{Back, Forward};
+            let sent = messages();
+            s.side(Back);
+            assert_eq!(s.state().tickets, "Backlog");
+            assert_eq!(s.state().decisions, "Go");
+            s.bounds("held test-3");
+            s.side(Forward);
+            assert_eq!(s.state().ticket_selection.as_deref(), Some("test-3"));
+            assert_eq!(messages(), sent);
+        }
     }
 }
 
