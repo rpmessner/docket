@@ -45,6 +45,9 @@ pub struct OwnerStep {
     pub instruction: String,
     pub then: String,
     pub copy: Option<String>,
+    #[serde(default)]
+    pub evidence: Vec<String>,
+    pub result: Option<String>,
     pub asked_by: String,
     pub created: String,
     #[serde(with = "StoredState")]
@@ -55,7 +58,7 @@ pub struct OwnerStep {
 
 #[derive(Debug, Clone, Copy)]
 pub enum Action<'a> {
-    Done,
+    Done(Option<&'a str>),
     CannotDo(&'a str),
     Withdraw(&'a str),
 }
@@ -74,6 +77,25 @@ fn line(text: &str) -> bool {
 }
 impl OwnerStep {
     fn validate(&self, root: &Path, prefix: &str) -> Result<(), RepositoryError> {
+        if !self
+            .evidence
+            .iter()
+            .all(|s| line(s) && crate::question::local_evidence(s))
+        {
+            return Err(invalid(
+                root,
+                "expected a repository-relative evidence path or ticket ID",
+            ));
+        }
+        if let Some(text) = &self.result
+            && (self.state != State::Done
+                || text.trim().is_empty()
+                || text
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\t')))
+        {
+            return Err(invalid(root, "only Done accepts a nonempty text result"));
+        }
         let valid = self.repo == prefix
             && self.id.starts_with(&format!("{prefix}-s-"))
             && self
@@ -136,12 +158,13 @@ fn decode(path: &Path, prefix: &str) -> Result<OwnerStep, RepositoryError> {
     Ok(record)
 }
 
-/// A pointer to an already published owner outcome, never the private response.
+/// A published outcome with an optional result, never the private decline reason.
 #[derive(Debug)]
 pub struct Notice {
     root: PathBuf,
     id: String,
     state: State,
+    result: Option<String>,
 }
 impl Notice {
     /// Recheck configured repository scope and destination on every attempt.
@@ -154,7 +177,7 @@ impl Notice {
         let address = route
             .address()
             .ok_or_else(|| DeliveryError::Invalid(route.to_string()))?;
-        crate::question::delivery::owner_step(address, &self.id, self.state)
+        crate::question::delivery::owner_step(address, &self.id, self.state, self.result.as_deref())
     }
 }
 
@@ -190,6 +213,19 @@ impl Steps {
         copy: Option<&str>,
         asker: &str,
     ) -> Result<OwnerStep, RepositoryError> {
+        self.create_with_evidence(ticket, instruction, then, copy, asker, vec![])
+    }
+    /// # Errors
+    /// As for `create`, also rejects non-local evidence.
+    pub fn create_with_evidence(
+        &self,
+        ticket: Option<&str>,
+        instruction: &str,
+        then: &str,
+        copy: Option<&str>,
+        asker: &str,
+        evidence: Vec<String>,
+    ) -> Result<OwnerStep, RepositoryError> {
         Repository::with_store(&self.root, |store| {
             let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
             if let Some(id) = ticket
@@ -205,6 +241,8 @@ impl Steps {
                 instruction: instruction.into(),
                 then: then.into(),
                 copy: copy.map(str::to_owned),
+                evidence,
+                result: None,
                 asked_by: asker.into(),
                 created: jiff::Timestamp::now().to_string(),
                 state: State::Open,
@@ -249,6 +287,8 @@ impl Steps {
                 instruction: hold.reason.clone(),
                 then: format!("Resume {ticket}"),
                 copy: None,
+                evidence: vec![],
+                result: None,
                 asked_by: hold.by.clone(),
                 created: hold.at.clone(),
                 state: State::Open,
@@ -312,7 +352,7 @@ impl Steps {
                 Action::Withdraw(who) if who == old.asked_by => Event::Withdraw,
                 Action::Withdraw(_) => Event::NotAsker,
                 _ if role != Some(Role::Owner) => Event::NotOwner,
-                Action::Done => Event::Complete,
+                Action::Done(_) => Event::Complete,
                 Action::CannotDo(_) => Event::Decline,
             };
             let next = step(old.state, event).map_err(|e| {
@@ -328,6 +368,9 @@ impl Steps {
             let mut record = old.clone();
             record.state = next.to;
             record.resolved = Some(jiff::Timestamp::now().to_string());
+            if let Action::Done(Some(text)) = action {
+                record.result = Some(text.replace("\r\n", "\n"));
+            }
             if let Action::CannotDo(reason) = action {
                 record.reason = Some(reason.into());
             }
@@ -356,6 +399,7 @@ impl Steps {
             root: self.root.clone(),
             id: record.id.clone(),
             state: record.state,
+            result: record.result.clone(),
         });
         Ok((record, notice))
     }
@@ -386,7 +430,7 @@ mod tests {
         let store = Steps::open(root).unwrap();
         let create = || store.create(None, "Check drive", "Run backup", None, "t7");
         let id = create().unwrap().id;
-        assert!(store.change(&id, Action::Done, None).is_err());
+        assert!(store.change(&id, Action::Done(None), None).is_err());
         assert!(store.change(&id, Action::Withdraw("t8"), None).is_err());
         assert!(
             store
@@ -395,7 +439,11 @@ mod tests {
         );
         assert_eq!(store.list().unwrap()[0].state, State::Open);
         store.change(&id, Action::Withdraw("t7"), None).unwrap();
-        assert!(store.change(&id, Action::Done, Some(Role::Owner)).is_err());
+        assert!(
+            store
+                .change(&id, Action::Done(None), Some(Role::Owner))
+                .is_err()
+        );
         fs::rename(root.join("steps"), root.join("other")).unwrap();
         std::os::unix::fs::symlink(root.join("other"), root.join("steps")).unwrap();
         assert!(create().is_err());

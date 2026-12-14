@@ -97,6 +97,7 @@ pub(super) struct Desk {
     pub answers: crate::answered::State,
     pub engaged: Option<String>,
     pub preview: crate::evidence::Evidence,
+    pub step_preview: crate::evidence::Evidence,
     pub image_question: Option<String>,
     covered_image: Option<(crate::viewer::Viewer, Option<String>)>,
     pub pull: Option<String>,
@@ -110,6 +111,7 @@ impl Default for Desk {
             answers: crate::answered::State::Waiting,
             engaged: None,
             preview: crate::evidence::Evidence::default(),
+            step_preview: crate::evidence::Evidence::default(),
             image_question: None,
             covered_image: None,
             pull: None,
@@ -125,6 +127,7 @@ impl Shell {
             .map_err(|_reason| "Use Tickets or Decisions in a narrow window.")?;
         self.begin_visit();
         self.uncover()?;
+        self.desk.step_preview.clear();
         self.set_layout(next.to);
         Ok(())
     }
@@ -139,6 +142,7 @@ impl Shell {
     }
     pub(super) fn route_reader(&mut self, event: navigation::Event, next: navigation::State) {
         use navigation::Event as Nav;
+        self.desk.step_preview.clear();
         let reading = self.desk.layout.reading();
         let from_go = self.desk.decision == navigation::State::GoReading;
         if from_go
@@ -182,7 +186,9 @@ impl Shell {
         navigation::step(self.screen, navigation::Event::Switch).map_or(self.screen, |step| step.to)
     }
     pub(super) fn finder_visible(&self) -> bool {
-        self.tickets_visible() && !(self.desk.layout.narrow() && self.desk.layout.reading())
+        self.tickets_visible()
+            && !self.desk.step_preview.is_open()
+            && !(self.desk.layout.narrow() && self.desk.layout.reading())
     }
     pub(super) fn reader_return(&self) -> Option<String> {
         let layout = self.desk.layout;
@@ -339,6 +345,7 @@ impl Shell {
             self.desk.image_question = None;
         }
         self.layout(Event::Decisions);
+        self.desk.step_preview.clear();
         self.desk.decision = next.to;
         if event == Nav::ShowSteps {
             self.steps.focus(target.clone());

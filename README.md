@@ -56,9 +56,11 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   one **Undo** reverses both changes. Confirm **Close as stale** to close it instead.
 - **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
 - **Your steps**: things only you can do. **Copy** copies a command or path without running it.
-  Choose **Done**, or **Cannot do** and give a one-line reason. The receipt shows whether
-  the coordinator was notified. **Show done** lists outcomes by local date, including
-  why a step couldn't be done. Select text in a request or its history to copy just part of it.
+  Click the ticket ID or an underlined file to read it beside the step. In a narrow window,
+  choose **Back to steps** to return. Choose **Done** for a one-click completion, or **Add result**,
+  paste a short summary and choose **Done & send**. If you can't do it, choose **Cannot do** and
+  give a one-line reason. The receipt shows whether the coordinator was notified. **Show done**
+  lists outcomes, results and reasons by local date. Select text in a request or its history to copy it.
 - **Pull requests**: open pull requests read from GitHub with `gh`. Click a row in Decisions for its description
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.
@@ -181,11 +183,14 @@ assertion, not authentication: agents are told never to pass it.
 
 Use a step for an action and a question for a decision. From your Herdr terminal, say
 what the owner should do and what you'll do next. Link any non-closed ticket or leave
-`--ticket` out. `--copy` is optional. Use the step ID returned by `create`, not a ticket ID.
+`--ticket` out. Repeat `--evidence` for repo-relative paths or ticket IDs. The window also
+links existing file paths it recognizes in the instruction. `--copy` is optional. Use the
+step ID returned by `create`, not a ticket ID.
 
 ```sh
 docket step create 'Attach the drive' --then 'I will run the backup'
 docket step create 'Run the migration in the main checkout' --ticket app-1 --copy 'just migrate' --then 'I will check the result'
+docket step create 'Run the first backup and send the summary' --ticket app-1 --evidence backup/README.md --evidence app-2 --then 'I will verify the archive'
 docket step list --json
 docket step show ID
 docket step withdraw ID          # only the asking terminal
@@ -193,8 +198,10 @@ docket step list --all --json    # include past outcomes
 ```
 
 Commit `steps/*.json` in the main checkout like question records. The owner can also run
-`docket step done ID --owner` or `docket step cannot-do ID --reason 'Drive missing' --owner`.
-The coordinator gets a pointer, not the reason. The window retries only a confirmed refusal.
+`docket step done ID --owner` (optionally with `--result '42 files copied'`) or
+`docket step cannot-do ID --reason 'Drive missing' --owner`. Results go into Git and the
+coordinator notice, so leave out secrets. An unguarded notice carries only a pointer to the
+record. Decline reasons never go in notices. The window retries only a confirmed refusal.
 If delivery fails or is uncertain, the outcome stays saved. Check `step show ID` before acting.
 
 ### Hold approved work

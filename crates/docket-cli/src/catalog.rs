@@ -531,12 +531,17 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "step create",
         "Request an owner action.",
-        "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT]",
+        "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]...",
         "Run from the asking Herdr terminal. Use one line per field.",
         &[
             ("--then", "TEXT", "What you will do next."),
             ("--ticket", "ID", "Any non-closed ticket."),
-            ("--copy", "TEXT", "Command or path to copy.")
+            ("--copy", "TEXT", "Command or path to copy."),
+            (
+                "--evidence",
+                "PATH_OR_ID",
+                "Repo-relative path or ticket ID. Repeatable."
+            )
         ],
         [
             "step create 'Attach drive' --then 'Run backup'",
@@ -584,9 +589,16 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "step done",
         "Mark a step done.",
-        "ID --owner",
+        "ID --owner [--result TEXT]",
         "Owner only. Notifies the coordinator.",
-        &[("--owner", "", "Required. Owner only.")],
+        &[
+            ("--owner", "", "Required. Owner only."),
+            (
+                "--result",
+                "TEXT",
+                "Save and send a result to the coordinator."
+            )
+        ],
         [
             "step done app-s-0123456789abcdef --owner",
             "step done app-s-0123456789abcdef --owner --json"

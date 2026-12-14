@@ -120,6 +120,9 @@ fn evidence(s: &str) -> bool {
     {
         return !url.is_empty() && !url.starts_with('/') && !url.contains(char::is_whitespace);
     }
+    local_evidence(s)
+}
+pub(crate) fn local_evidence(s: &str) -> bool {
     crate::valid_id(s)
         || (!s.contains("://")
             && std::path::Path::new(s)
