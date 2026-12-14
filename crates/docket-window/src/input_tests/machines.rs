@@ -361,6 +361,30 @@ fn a_lost_send_is_retired_only_after_a_complete_changed_read() {
 }
 
 #[test]
+fn command_history_stays_on_the_remote_machine() {
+    let mut s = Session::open();
+    s.app
+        .update(|cx| cx.set_global(docket_platform::KeyMap::Command));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("list", vec![]);
+    });
+    s.draw();
+    s.hit("work_mac");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("connected", vec![]);
+    });
+    s.draw();
+    s.hit("Go");
+    s.list_key("alt-left");
+    assert_eq!(s.state().screen, "Go");
+    s.list_key("cmd-[");
+    assert_eq!(s.state().screen, "Questions");
+    s.list_key("cmd-]");
+    assert_eq!(s.state().screen, "Go");
+    assert_eq!(s.state().machine, "work_mac");
+}
+
+#[test]
 fn machine_switch() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 720.);

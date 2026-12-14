@@ -1,4 +1,5 @@
 use crate::theme::Theme;
+use docket_platform::Shortcut;
 use gpui::{
     Bounds, ElementInputHandler, EntityInputHandler, FocusHandle, KeyDownEvent, MouseButton,
     Pixels, Point, StyledText, TextLayout, UTF16Selection, Window, canvas, div, prelude::*, px,
@@ -113,29 +114,29 @@ impl Editor {
             .map_or(self.text.len(), |c| {
                 self.selection.end.saturating_add(c.len_utf8())
             });
-        match k.key.as_str() {
-            "a" if k.modifiers.control => self.selection = 0..self.text.len(),
-            "v" if k.modifiers.control => {
+        match (docket_platform::shortcut(cx, k), k.key.as_str()) {
+            (Some(Shortcut::SelectAll), _) => self.selection = 0..self.text.len(),
+            (Some(Shortcut::Paste), _) => {
                 if let Some(item) = docket_platform::paste_item(cx) {
                     self.paste(item, w, cx);
                 }
             }
-            "c" | "x" if k.modifiers.control => {
+            (Some(action @ (Shortcut::Copy | Shortcut::Cut)), _) => {
                 if let Some(s) = self
                     .text
                     .get(self.selection.clone())
                     .filter(|s| !s.is_empty())
                 {
                     docket_platform::copy_text(cx, s);
-                    if k.key == "x" {
+                    if action == Shortcut::Cut {
                         self.insert(None, "", cx);
                     }
                 }
             }
-            "enter" if !self.search => {
+            (_, "enter") if !self.search => {
                 self.insert(None, "\n", cx);
             }
-            "backspace" | "delete" => {
+            (_, "backspace" | "delete") => {
                 if self.selection.is_empty() {
                     if k.key == "delete" {
                         self.selection.end = next;
@@ -145,10 +146,10 @@ impl Editor {
                 }
                 self.insert(None, "", cx);
             }
-            "left" => self.selection = prev..prev,
-            "right" => self.selection = next..next,
-            "home" => self.selection = 0..0,
-            "end" => self.selection = self.text.len()..self.text.len(),
+            (_, "left") => self.selection = prev..prev,
+            (_, "right") => self.selection = next..next,
+            (_, "home") => self.selection = 0..0,
+            (_, "end") => self.selection = self.text.len()..self.text.len(),
             _ => return,
         }
         cx.stop_propagation();

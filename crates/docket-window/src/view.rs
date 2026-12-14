@@ -507,7 +507,18 @@ impl Shell {
         )
         .absolute()
     }
+    pub(crate) fn window_key(e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut gpui::App) {
+        match docket_platform::shortcut(cx, &e.keystroke) {
+            Some(docket_platform::Shortcut::Close) => w.remove_window(),
+            Some(docket_platform::Shortcut::Quit) => cx.quit(),
+            _ => return,
+        }
+        cx.stop_propagation();
+        w.prevent_default();
+    }
+
     fn root_keys(&self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let root = root.capture_key_down(Self::window_key);
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
         }
