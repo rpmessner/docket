@@ -6,8 +6,29 @@ const PULL: &str = "/pull/";
 pub(crate) fn mentions_pull(text: &str) -> bool {
     text.contains(PULL)
 }
-pub const PULL_REQUIREMENT: &str =
-    "--pull requires --kind confirm and https://github.com/OWNER/REPO/pull/NUMBER";
+
+/// Recognize links in prose, including Markdown, fragments and pull subpages.
+/// Approval itself still requires an exact canonical `pull_identity`.
+#[must_use]
+pub fn contains_pull_url(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    [WEB, "http://github.com/"].iter().any(|prefix| {
+        text.split(prefix).skip(1).any(|link| {
+            let Some((end, _)) = link.match_indices('/').nth(1) else {
+                return false;
+            };
+            let (repo, path) = link.split_at(end);
+            let Some(rest) = path.strip_prefix(PULL) else {
+                return false;
+            };
+            let number = rest
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap_or_default();
+            valid_slug(repo) && number.parse::<u64>().is_ok_and(|n| n > 0)
+        })
+    })
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Remote {

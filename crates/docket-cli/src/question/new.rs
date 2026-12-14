@@ -2,6 +2,18 @@ use super::herdr::asker;
 use super::{CliError, Questions, display, usage};
 use docket_core::question::{Draft, Kind};
 use std::io::{self, Write};
+
+fn requests_pull_approval(title: Option<&str>, ask: Option<&str>, evidence: &[String]) -> bool {
+    const VERBS: [&str; 4] = ["merge", "approve", "land", "ship"];
+    let wording = title.into_iter().chain(ask);
+    wording.clone().any(|text| {
+        text.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|word| VERBS.iter().any(|verb| word.eq_ignore_ascii_case(verb)))
+    }) && wording
+        .chain(evidence.iter().map(String::as_str))
+        .any(docket_core::forge::contains_pull_url)
+}
+
 fn once<T>(slot: &mut Option<T>, value: T) -> io::Result<()> {
     if slot.replace(value).is_some() {
         return Err(usage("duplicate question option"));
@@ -11,7 +23,6 @@ fn once<T>(slot: &mut Option<T>, value: T) -> io::Result<()> {
 pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<(), CliError> {
     let (mut ticket, mut title, mut kind, mut ask, mut recommendation) =
         (None, None, None, None, None);
-    let mut pull = None;
     let mut options = Vec::new();
     let mut evidence = Vec::new();
     while let [key, value, rest @ ..] = args {
@@ -19,7 +30,6 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
             return Err(usage("expected a nonempty question value").into());
         }
         match key.as_str() {
-            "--pull" => once(&mut pull, value.clone())?,
             "--ticket" => once(&mut ticket, value.clone())?,
             "--title" => once(&mut title, value.clone())?,
             "--ask" => once(&mut ask, value.clone())?,
@@ -43,17 +53,12 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
     if !args.is_empty() {
         return Err(usage("missing question new value").into());
     }
-    if ticket.is_some() == pull.is_some() {
-        return Err(usage("provide exactly one of --ticket or --pull").into());
-    }
-    if let Some(url) = &pull
-        && (kind != Some(Kind::Confirm) || docket_core::forge::pull_identity(url).is_none())
-    {
-        return Err(usage(docket_core::forge::PULL_REQUIREMENT).into());
+    if requests_pull_approval(title.as_deref(), ask.as_deref(), &evidence) {
+        return Err(usage(super::PULL_REFUSAL).into());
     }
     let draft = Draft {
-        ticket,
-        pull,
+        ticket: Some(ticket.ok_or_else(|| usage("missing --ticket"))?),
+        pull: None,
         title: title.ok_or_else(|| usage("missing --title"))?,
         kind: kind.ok_or_else(|| usage("missing --kind"))?,
         ask: ask.ok_or_else(|| usage("missing --ask"))?,
@@ -62,7 +67,7 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
         evidence,
         recommendation,
     };
-    if draft.pull.is_none() && draft.evidence.is_empty() {
+    if draft.evidence.is_empty() {
         writeln!(
             io::stderr().lock(),
             "warning: missing evidence (--evidence)"
