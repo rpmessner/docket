@@ -19,13 +19,7 @@ pub(super) fn capture(s: &mut Session, name: &str) {
     let Some(dir) = std::env::var_os("DOCKET_PICKER_SHOTS") else {
         return;
     };
-    let png = s
-        .shell
-        .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
-    fs::File::create_new(std::path::Path::new(&dir).join(format!("{name}.png")))
-        .expect("new capture")
-        .write_all(&png)
-        .expect("png");
+    s.save_offscreen_fixture(dir, name);
 }
 
 #[test]

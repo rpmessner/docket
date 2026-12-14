@@ -155,13 +155,7 @@ fn tree(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
 
 fn watch_shot(s: &mut Session, name: &str) {
     if let Some(dir) = env::var_os("DOCKET_WATCH_SHOTS") {
-        let png = s
-            .shell
-            .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
-        fs::File::create_new(Path::new(&dir).join(format!("watch-{name}.png")))
-            .expect("file")
-            .write_all(&png)
-            .expect("png");
+        s.save_offscreen_fixture(dir, &format!("watch-{name}"));
     }
 }
 
@@ -1077,11 +1071,7 @@ fn graph_first() {
         reload_override(&mut s);
         s.graph();
         if let Some(dir) = env::var_os("DOCKET_GRAPH_SHOTS") {
-            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-            fs::File::create_new(Path::new(&dir).join(format!("graph-{width}.png")))
-                .unwrap()
-                .write_all(&png)
-                .unwrap();
+            s.save_offscreen_fixture(dir, &format!("graph-{width}"));
         }
         assert_eq!(s.state().epic.as_deref(), Some("test-1"));
         assert!(s.visible("test-1.1") && s.visible("test-1.2"));
@@ -3217,11 +3207,7 @@ fn two_tickets_one_build() {
 
 fn pickup_shot(s: &mut Session, width: f32, view: &str) {
     if let Some(dir) = env::var_os("DOCKET_PICKUP_SHOTS") {
-        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-        fs::File::create_new(Path::new(&dir).join(format!("{view}-{width}.png")))
-            .unwrap()
-            .write_all(&png)
-            .unwrap();
+        s.save_offscreen_fixture(dir, &format!("{view}-{width}"));
     }
 }
 

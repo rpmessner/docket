@@ -11,7 +11,7 @@ categories.workspace = true
 
 [features]
 client = ["dep:tempfile"]
-window = ["client", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:image", "dep:notify-rust", "dep:rustix"]
+window = ["client", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:gpui_platform_apple", "dep:image", "dep:notify-rust", "dep:rustix"]
 
 [dependencies]
 tempfile = { version = "3.27", optional = true }
@@ -28,6 +28,7 @@ notify-rust = { version = "4.19", optional = true }
 # Without font-kit the macOS platform installs a no-op text system and draws no text.
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { version = "0.3", features = ["font-kit"], optional = true }
+gpui_platform_apple = { version = "0.3", features = ["font-kit"], optional = true }
 
 [dev-dependencies]
 tempfile = "3.27"

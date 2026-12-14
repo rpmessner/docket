@@ -1,15 +1,11 @@
 use super::{Session, isolated, messages, step_fixture};
 use docket_core::steps::{State, Steps};
 use gpui::EntityInputHandler;
-use std::{env, fs, io::Write, path::Path};
+use std::{env, fs, io::Write};
 
 fn capture(s: &mut Session, width: f32, name: &str) {
     if let Some(dir) = env::var_os("DOCKET_STEP_SHOTS") {
-        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-        fs::File::create_new(Path::new(&dir).join(format!("steps-final-{name}-{width}.png")))
-            .unwrap()
-            .write_all(&png)
-            .unwrap();
+        s.save_offscreen_fixture(dir, &format!("steps-final-{name}-{width}"));
     }
 }
 fn open(width: f32) -> (Session, Steps) {

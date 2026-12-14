@@ -53,11 +53,7 @@ fn open(width: f32, done: usize) -> Session {
 
 fn capture(s: &mut Session, width: f32, view: &str) {
     if let Some(dir) = std::env::var_os("DOCKET_FINISHED_SHOTS") {
-        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-        fs::File::create_new(std::path::Path::new(&dir).join(format!("{width}-{view}.png")))
-            .unwrap()
-            .write_all(&png)
-            .unwrap();
+        s.save_offscreen_fixture(dir, &format!("{width}-{view}"));
     }
 }
 

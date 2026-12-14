@@ -1286,6 +1286,7 @@ dependencies = [
  "async-io",
  "gpui",
  "gpui_platform",
+ "gpui_platform_apple",
  "image",
  "notify-rust",
  "rustix",

@@ -1,15 +1,8 @@
 use super::Session;
-use std::{fs::File, io::Write, path::Path};
 
 fn capture(session: &mut Session, width: u16, name: &str) {
     if let Some(dir) = std::env::var_os("DOCKET_MACHINE_SHOTS") {
-        let png = session
-            .shell
-            .update(&mut session.app, |s, _| s.shot().expect("capture"));
-        File::create_new(Path::new(&dir).join(format!("{width}-{name}.png")))
-            .unwrap()
-            .write_all(&png)
-            .unwrap();
+        session.save_offscreen_fixture(dir, &format!("{width}-{name}"));
     }
 }
 
