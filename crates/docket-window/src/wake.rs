@@ -236,6 +236,15 @@ impl Shell {
         self.collect_ready(startup, true, None, cx);
     }
 
+    /// No ready notice goes to a parked project or to a coordinator that is still starting.
+    fn silent(&self, model: &model::Model, root: &Path) -> bool {
+        model.parked.contains(root)
+            || model
+                .routes
+                .get(root)
+                .is_some_and(|link| self.starting(link))
+    }
+
     fn collect_ready(
         &mut self,
         startup: bool,
@@ -247,12 +256,7 @@ impl Shell {
         self.wakes
             .retain(|root, _| model.active_projects().any(|(_, r)| &r.root == root));
         for (root, queue) in &model.queue {
-            if model.parked.contains(root)
-                || model
-                    .routes
-                    .get(root)
-                    .is_some_and(|link| self.starting(link))
-            {
+            if self.silent(model, root) {
                 continue;
             }
             let address = model.coordinator(root);
