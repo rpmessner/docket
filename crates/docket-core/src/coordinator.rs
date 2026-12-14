@@ -11,6 +11,7 @@ use std::{
 #[serde(default)]
 pub struct Config {
     pub repos: Vec<PathBuf>,
+    pub watch: Vec<PathBuf>,
     pub coordinator: Option<String>,
     pub coordinators: BTreeMap<PathBuf, String>,
 }
@@ -129,6 +130,36 @@ impl Config {
             })
             .collect()
     }
+    #[must_use]
+    pub fn watched_routes(&self, snapshot: &io::Result<Snapshot>) -> BTreeMap<PathBuf, Route> {
+        if self.watch.is_empty() {
+            return BTreeMap::new();
+        }
+        // This scope is never shared with answers, Go or triage.
+        let mut scoped = self.clone();
+        scoped.repos = std::mem::take(&mut scoped.watch);
+        scoped.routes(snapshot)
+    }
+
+    #[must_use]
+    pub fn watched_roots(&self) -> Vec<PathBuf> {
+        if self.watch.is_empty() {
+            return Vec::new();
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut identity =
+            |root: &PathBuf| seen.insert(common_dir(root).unwrap_or_else(|_| root.clone()));
+        for path in &self.repos {
+            identity(&docket_platform::expand_home(path.clone()));
+        }
+        self.watch
+            .iter()
+            .cloned()
+            .map(docket_platform::expand_home)
+            .filter(identity)
+            .collect()
+    }
+
     #[must_use]
     pub fn resolve(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Route {
         let Ok(common) = common_dir(root) else {
@@ -253,6 +284,7 @@ mod tests {
         }
         let mut config = Config {
             repos: vec![root.join("other")],
+            watch: vec![root.to_owned()],
             coordinator: Some("t1".into()),
             coordinators: BTreeMap::from([(root.to_owned(), "t1".into())]),
         };
@@ -288,6 +320,7 @@ mod tests {
             snapshot.terminals.insert("t1".into(), terminal);
             let live = Ok(snapshot);
             assert_eq!(config.resolve(root, &live), Route::NotConfigured);
+            assert_eq!(config.watched_routes(&live).get(root), Some(&source));
             config.repos.push(root.to_owned());
             assert_eq!(config.resolve(&root.join("linked"), &live), source);
             config.repos.pop();
