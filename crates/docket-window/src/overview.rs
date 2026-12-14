@@ -284,7 +284,7 @@ impl Overview {
                     .flex_none();
                 for d in chunk {
                     line = line.child(
-                        self.tile(*d, t, cx)
+                        self.tile(*d, None, t, cx)
                             .when_some(links(d), |tile, needs| tile.gap_1().child(needs)),
                     );
                 }
@@ -293,9 +293,61 @@ impl Overview {
         }
         div().flex().flex_col().flex_1().min_h_0().child(list)
     }
-    fn tile(&self, d: &impl Item, t: Theme, cx: &Context<Shell>) -> gpui::Stateful<Div> {
+    pub(crate) fn group_tiles(
+        &self,
+        items: &[crate::board::Project],
+        root: &std::path::Path,
+        width: u32,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let mut grid = div().flex().flex_col().gap_2().py_2();
+        let columns = columns(width);
+        for (label, group) in self.groups(items) {
+            grid = grid.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(format!("{label} · {}", group.len())),
+            );
+            for chunk in group.chunks(columns) {
+                grid = grid.child(
+                    div()
+                        .grid()
+                        .grid_cols(u16::try_from(columns).unwrap_or(1))
+                        .gap_2()
+                        .children(chunk.iter().map(|d| {
+                            let mut tile = self.tile(*d, Some(root), t, cx);
+                            for blocker in &d.summary.blockers {
+                                let prefix = blocker
+                                    .repo
+                                    .as_ref()
+                                    .map_or_else(String::new, |name| format!("{name} · "));
+                                tile = tile.child(div().text_xs().text_color(rgb(t.muted)).child(
+                                    format!(
+                                        "Needs {prefix}{}",
+                                        blocker.epic_title.as_ref().unwrap_or(&blocker.ticket)
+                                    ),
+                                ));
+                            }
+                            tile
+                        })),
+                );
+            }
+        }
+        grid
+    }
+    fn tile(
+        &self,
+        d: &impl Item,
+        root: Option<&std::path::Path>,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> gpui::Stateful<Div> {
         let id = d.id().to_owned();
         let key = id.clone();
+        let path = root.map(std::path::Path::to_owned);
+        let click = path.clone();
         div()
             .id(gpui::SharedString::from(id.clone()))
             .flex()
@@ -321,17 +373,21 @@ impl Overview {
             .text_sm()
             .map(crate::hit!(format!("tile-{id}")))
             .hover(|s| s.border_color(rgb(t.accent)))
-            .when_some(self.tiles.get(&id), InteractiveElement::track_focus)
+            .when(root.is_some(), |d| d.focusable().tab_stop(true))
+            .when_some(
+                self.tiles.get(&id).filter(|_| root.is_none()),
+                InteractiveElement::track_focus,
+            )
             .focus(|s| s.border_color(rgb(t.accent)))
             .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
                 if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.is_held {
-                    drop(s.epic_map(None, Some(&key)));
+                    s.open_tile(path.as_deref(), &key);
                     cx.stop_propagation();
                     cx.notify();
                 }
             }))
             .on_click(cx.listener(move |s, _, _, cx| {
-                drop(s.epic_map(None, Some(&id)));
+                s.open_tile(click.as_deref(), &id);
                 cx.notify();
             }))
             .child(d.content(t))

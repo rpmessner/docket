@@ -119,7 +119,7 @@ impl Shell {
             .text_sm()
             .children(self.connection_panel(&repo.root, t, cx))
             .child(self.go_bar(t, ids, cx))
-            .children(self.park_message(Go, t, cx));
+            .children(self.park_message((&repo.root, Go), t, cx));
         let stalled = self.stalled(repo);
         let ids: BTreeSet<_> = stalled.iter().map(|row| &row.id).collect();
         let mut approved = self.approved(repo);
@@ -441,7 +441,7 @@ impl Shell {
                     .map(crate::hit!(format!("mark go {id}")))
                     .on_click(cx.listener(move |s, _, _, cx| s.go_action(&mark, cx))),
                 )
-                .child(Self::park_button(id, Go, t, cx));
+                .child(Self::park_button(id, (&repo.root, Go), t, cx));
         }
         let target = id.clone();
         let title = div()
@@ -514,7 +514,7 @@ impl Shell {
             .border_b_1()
             .border_color(rgb(t.border))
             .child(row)
-            .when_some(self.park_field(id, Go, t, cx), |d, f| {
+            .when_some(self.park_field(id, (&repo.root, Go), t, cx), |d, f| {
                 d.child(f.px_3().pb_2())
             })
     }

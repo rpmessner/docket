@@ -51,18 +51,25 @@ impl Picker {
     pub(super) fn open(&self) -> bool {
         self.menu.is_some()
     }
+    pub(crate) fn ordered<'a>(&self, model: &'a model::Model) -> Vec<&'a model::Checkout> {
+        let mut repos: Vec<_> = model.repos.iter().collect();
+        repos.sort_by_cached_key(|r| {
+            (
+                !self.pins.contains(&r.root),
+                model::name(&r.root).to_lowercase(),
+            )
+        });
+        repos
+    }
     fn choices(&self, model: &model::Model, filter: &str) -> Vec<Choice> {
         let query = filter.to_lowercase();
         let mut choices = vec![Choice::All];
-        choices.extend(model.repos.iter().map(|r| Choice::Project(r.root.clone())));
+        choices.extend(
+            self.ordered(model)
+                .into_iter()
+                .map(|r| Choice::Project(r.root.clone())),
+        );
         choices.retain(|c| c.label().to_lowercase().contains(&query));
-        choices.sort_by_cached_key(|c| match c {
-            Choice::All => (0, String::new()),
-            Choice::Project(root) => (
-                if self.pins.contains(root) { 1 } else { 2 },
-                c.label().to_lowercase(),
-            ),
-        });
         choices
     }
 }

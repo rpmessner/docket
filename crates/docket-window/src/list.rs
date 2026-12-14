@@ -55,6 +55,7 @@ impl Default for Filters {
         }
     }
 }
+#[derive(Clone)]
 struct Row {
     id: String,
     title: String,
@@ -122,28 +123,36 @@ impl Filters {
 }
 impl Shell {
     pub(super) fn filters(&self) -> Filters {
+        if let crate::scope::Scope::All(all) = &self.scope {
+            return all.filters.clone();
+        }
         self.repo()
             .and_then(|repo| self.filters.get(&repo.root))
             .cloned()
             .unwrap_or_default()
     }
     fn edit_filters(&mut self, edit: impl FnOnce(&mut Filters)) {
-        if let Some(root) = self.repo().map(|repo| repo.root.clone()) {
+        if let crate::scope::Scope::All(all) = &mut self.scope {
+            edit(&mut all.filters);
+        } else if let Some(root) = self.repo().map(|repo| repo.root.clone()) {
             edit(self.filters.entry(root).or_default());
         }
     }
     pub(super) fn list_contains(&self, id: &str) -> bool {
-        let rows = self.ticket_rows();
+        let Some(repo) = self.repo() else {
+            return false;
+        };
+        let rows = self.ticket_rows(repo);
         self.filters()
             .select(&rows)
             .into_iter()
             .any(|i| rows.get(i).is_some_and(|r| r.id == id))
     }
-    fn ticket_rows(&self) -> Vec<Row> {
-        let Some(repo) = self.repo() else {
-            return Vec::new();
-        };
-        let timeline = self.timeline();
+    fn ticket_rows(&self, repo: &docket_core::Repository) -> Vec<Row> {
+        let timeline = self
+            .model
+            .as_ref()
+            .and_then(|m| m.timelines.get(&repo.root));
         repo.list(None, None)
             .into_iter()
             .map(|ticket| {

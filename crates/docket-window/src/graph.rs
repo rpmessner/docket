@@ -444,6 +444,9 @@ impl Viewport {
         Some(action)
     }
     pub(super) fn render(&self, t: Theme, shell: &Shell, cx: &Context<Shell>) -> Div {
+        if shell.all_projects() && self.on_map() {
+            return shell.grouped_graph(t, cx);
+        }
         if let Some(Err(error)) = &self.diagrams {
             return div().p_4().child(format!(
                 "Could not draw the graph: {error}. Check the tickets and reopen Graph."

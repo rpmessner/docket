@@ -133,10 +133,11 @@ impl Shell {
         let id = target
             .filter(|id| Some(*id) == self.ticket_id())
             .ok_or("Open that ticket first.")?;
+        let index = self.ticket_index().ok_or("Repository unavailable.")?;
         let checkout = self
             .model
             .as_mut()
-            .and_then(|model| model.repos.get_mut(self.repo))
+            .and_then(|model| model.repos.get_mut(index))
             .ok_or("Repository unavailable.")?;
         let crate::model::Health::Readable(repo) = &mut checkout.health else {
             return Err("Repository unavailable.".into());
@@ -146,8 +147,8 @@ impl Shell {
             .map_err(|e| format!("Go not saved. {}. Try again.", crate::model::cause(&e)))
     }
 
-    pub(super) fn go_marker(&self, id: &str, t: Theme) -> Option<Div> {
-        self.repo()?.go_source(id)?;
+    pub(super) fn go_marker(repo: &Repository, id: &str, t: Theme) -> Option<Div> {
+        repo.go_source(id)?;
         Some(
             div()
                 .flex_none()

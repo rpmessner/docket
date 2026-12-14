@@ -691,14 +691,20 @@ Screen states and their words:
 
     | Scope | Choose All projects | Choose a project |
     | --- | --- | --- |
-    | Project | Save its decision view and show combined queues | Switch projects |
+    | Project | Save both views and combine both panes | Switch projects |
     | All projects | Keep the current view | Restore the saved view, then switch |
 
-    All projects combines Questions and Pull requests only. Each queue sorts by
+    All projects (docket-dnc.37.26) groups tickets by project in picker order.
+    Head each section with its name and count. Omit empty sections. Board shows
+    lanes or, from three epic pages, tiles per project. List and Backlog each use
+    one scrolling list. Timeline shares one date scale. Unlike decision 41, Graph
+    opens on grouped epic tiles. A tile opens that epic’s graph. Ticket actions
+    use the ticket’s checkout, not the last project selected in the picker.
+
+    On the decision side, Questions and Pull requests each sort by
     creation time, oldest first, then checkout path and question ID or pull number.
     Each row names its project. Bind a question to its checkout and ID, a pull to
     its checkout and URL. Use the same receipts and delivery as a project view.
-    The ticket pane keeps the last selected project and names it in its header.
     Reading a decision never switches tickets. Choose a project for Your steps,
     Go and Answered. Switching closes the previous reading without an overlay;
     returning restores the project's tab, card, scroll and unsent answer.

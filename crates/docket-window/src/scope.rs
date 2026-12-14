@@ -1,5 +1,4 @@
-//! Scope is orthogonal to the ticket project (Shell.repo). Only the decision
-//! reader borrows another checkout, by stable path, never by list position.
+//! Shell.repo owns the parked project. Combined readers bind independently to checkout paths.
 use crate::{Shell, desk::Desk, navigation as nav};
 use gpui::ScrollHandle;
 use std::path::{Path, PathBuf};
@@ -42,14 +41,20 @@ fn park_and_restore_only_when_crossing_scopes() {
     }
 }
 
-#[derive(Clone)]
 pub(super) enum Scope {
     Project,
     All(Box<Combined>),
 }
-#[derive(Clone)]
 pub(super) struct Combined {
     desk: Desk,
+    finder: nav::State,
+    selected: Option<String>,
+    graph: crate::graph::Viewport,
+    timeline: crate::timeline::Viewport,
+    list: gpui::UniformListScrollHandle,
+    tickets: [ScrollHandle; 3],
+    target: Option<PathBuf>,
+    pub(super) filters: crate::list::Filters,
     scroll: [ScrollHandle; 4],
     row: Row,
 }
@@ -64,6 +69,38 @@ pub(super) enum Row {
 impl Shell {
     pub(super) fn all_projects(&self) -> bool {
         matches!(self.scope, Scope::All(_))
+    }
+    pub(super) fn ticket_repos(&self) -> Vec<&docket_core::Repository> {
+        if !self.all_projects() {
+            return self.repo().into_iter().collect();
+        }
+        let Some(model) = &self.model else {
+            return Vec::new();
+        };
+        self.picker
+            .ordered(model)
+            .into_iter()
+            .filter_map(crate::model::Checkout::readable)
+            .collect()
+    }
+    pub(super) fn ticket_index(&self) -> Option<usize> {
+        if let Scope::All(all) = &self.scope
+            && let Some(root) = &all.target
+        {
+            return self
+                .model
+                .as_ref()?
+                .repos
+                .iter()
+                .position(|r| &r.root == root);
+        }
+        Some(self.repo)
+    }
+    pub(super) fn target_project(&mut self, root: &Path) -> bool {
+        if let Scope::All(all) = &mut self.scope {
+            all.target = Some(root.to_owned());
+        }
+        self.repo().is_some_and(|r| r.root == root)
     }
     pub(super) fn combined_row(&self) -> &Row {
         match &self.scope {
@@ -116,8 +153,23 @@ impl Shell {
                     use std::mem::take;
                     let desk = take(&mut self.desk);
                     self.desk.layout = desk.layout;
+                    self.search = None;
+                    let finder = self.finder();
+                    self.screen = finder;
                     self.scope = Scope::All(Box::new(Combined {
                         desk,
+                        finder,
+                        selected: self.selected.take(),
+                        graph: std::mem::replace(&mut self.graph, crate::graph::Viewport::at_map()),
+                        timeline: take(&mut self.time_view),
+                        list: take(&mut self.list_scroll),
+                        tickets: [
+                            take(&mut self.scroll.board),
+                            take(&mut self.scroll.timeline),
+                            take(&mut self.scroll.backlog),
+                        ],
+                        target: None,
+                        filters: crate::list::Filters::default(),
                         scroll: [
                             take(&mut self.scroll.questions),
                             take(&mut self.scroll.pulls),
@@ -134,6 +186,15 @@ impl Shell {
                     {
                         saved.desk.layout = self.desk.layout;
                         self.desk = saved.desk;
+                        self.screen = saved.finder;
+                        self.selected = saved.selected;
+                        self.graph = saved.graph;
+                        self.graph.invalidate();
+                        self.time_view = saved.timeline;
+                        self.list_scroll = saved.list;
+                        self.search = None;
+                        [self.scroll.board, self.scroll.timeline, self.scroll.backlog] =
+                            saved.tickets;
                         [
                             self.scroll.questions,
                             self.scroll.pulls,
