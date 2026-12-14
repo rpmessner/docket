@@ -2,7 +2,7 @@
 id: docket-btb
 title: "The global coordinator is told only about configured repos, never a scratch repo"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Notices go only to repos in config and their linked worktrees; an unlisted repo resolves to NotConfigured and nothing is sent by any path; reproduced before and after; gate passes."
 ---
 
 2026-12-13: a build answered a fixture question with the docket command line in a throwaway repo under /tmp. The command read the owner's real config, found no entry for that repo, fell back to the global coordinator address, and delivered '[docket question map-q-...] answered' to the real coordinator terminal: a fake merge approval for a pull request that does not exist. The coordinator's own verification caught it; nothing was merged.
