@@ -1,6 +1,16 @@
 use super::*;
 use std::io::Write;
 
+impl Viewport {
+    pub(crate) fn has_edge(&self, from: &str, to: &str) -> bool {
+        self.diagram().is_some_and(|d| {
+            d.lines
+                .iter()
+                .any(|line| line.from == from && line.to == to)
+        })
+    }
+}
+
 #[test]
 fn pan_is_in_screen_pixels_and_zoom_keeps_the_cursor_fixed() {
     let mut view = Camera::default();

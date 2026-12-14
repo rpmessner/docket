@@ -887,6 +887,61 @@ fn preview_all(s: &mut Session) {
 }
 
 #[test]
+fn graph_first() {
+    if !isolated("graph_first") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let mut s = board_fixture(width, 5);
+        let tickets = s.dir.path().join("alpha/tickets");
+        let first = fs::read_to_string(tickets.join("test-1.1.md")).expect("task");
+        let second = first
+            .replace("test-1.1", "test-1.2")
+            .replace("blocked_by: []", "blocked_by: [\"test-1.1\"]");
+        fs::File::create_new(tickets.join("test-1.2.md"))
+            .unwrap()
+            .write_all(second.as_bytes())
+            .unwrap();
+        reload_override(&mut s);
+        s.graph();
+        if let Some(dir) = env::var_os("DOCKET_GRAPH_SHOTS") {
+            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+            fs::File::create_new(Path::new(&dir).join(format!("graph-{width}.png")))
+                .unwrap()
+                .write_all(&png)
+                .unwrap();
+        }
+        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+        assert!(s.visible("test-1.1") && s.visible("test-1.2"));
+        assert!(s.shell.update(&mut s.app, |shell, _| {
+            shell.graph.has_edge("test-1.1", "test-1.2")
+        }));
+        s.hit("Epic map");
+        s.hit("tile-test-2");
+        let fit = s.state().zoom;
+        s.wheel(210.);
+        s.draw();
+        let before = s.state();
+        assert_eq!(before.epic.as_deref(), Some("test-2"));
+        assert_ne!(before.zoom, fit);
+        s.graph();
+        assert_eq!(s.state().epic, before.epic);
+        assert_eq!(s.state().zoom, before.zoom);
+        s.hit("Epic map");
+        s.list_key("escape");
+        assert_eq!(s.state().epic, before.epic);
+        assert_eq!(s.state().zoom, before.zoom);
+        assert_eq!(s.state().pan, before.pan);
+        s.hit("Epic map");
+        s.hit("Board");
+        assert!(s.visible("tile-test-2"));
+        s.graph();
+        assert_eq!(s.state().epic, before.epic);
+        assert_eq!(s.state().zoom, before.zoom);
+    }
+}
+
+#[test]
 fn epic_map() {
     if !isolated("epic_map") {
         return;
@@ -944,6 +999,7 @@ fn board_map() {
         // All has enough rows for this offset in both tile layouts.
         let offset = wheel_map(&mut s);
         s.graph();
+        s.hit("Epic map");
         assert_eq!(s.state().map_scroll, Some(offset));
         s.hit("Board");
         assert_eq!(s.state().map_scroll, Some(offset));
@@ -952,6 +1008,7 @@ fn board_map() {
         s.hit("Active");
         let offset = wheel_map(&mut s);
         s.graph();
+        s.hit("Epic map");
         s.hit("Board");
         assert_eq!(s.state().map_scroll, Some(offset));
         s.hit("Cross-blocked");
@@ -1019,11 +1076,18 @@ fn board_finished_and_unassigned() {
         )
         .expect("unassigned");
     reload_override(&mut s);
+    s.graph();
+    s.hit("→");
+    let last = s.state().epic;
+    assert_ne!(last.as_deref(), Some("test-1"));
+    s.hit("Board");
     s.hit("Active");
     s.hit("tile-@none");
     assert!(s.visible("test-5"));
     assert!(!s.visible("test-1.1"));
-    s.hit("Epic map");
+    s.graph();
+    assert_eq!(s.state().epic, last);
+    s.hit("Board");
     s.hit("Finished");
     s.hit("tile-test-4");
     assert!(!s.visible("View all"));
@@ -1197,6 +1261,9 @@ fn add_map_blockers(s: &mut Session) {
 fn map_fixture(width: f32, count: usize) -> Session {
     let mut s = board_fixture(width, count);
     s.graph();
+    if count >= 3 {
+        s.hit("Epic map");
+    }
     s
 }
 
@@ -1239,6 +1306,9 @@ fn resume_graph(s: &mut Session) {
     s.hit("Board");
     reload_override(s);
     s.graph();
+    if before.graph_mode.as_deref() == Some("map") && s.state().epic.is_some() {
+        s.hit("Epic map");
+    }
     let after = s.state();
     assert_eq!(after.graph_mode, before.graph_mode);
     assert_eq!(after.graph_filter, before.graph_filter);
@@ -1344,11 +1414,14 @@ fn scroll_map(s: &mut Session) {
     s.list_key("tab");
     s.list_key("enter");
     assert_eq!(s.state().graph_mode.as_deref(), Some("focus"));
+    let epic = s.state().epic;
     s.graph();
-    assert_reset(s);
+    assert_eq!(s.state().epic, epic);
+    s.hit("Epic map");
     s.hit("Idle");
     s.graph();
-    assert_reset(s);
+    assert_eq!(s.state().epic, epic);
+    assert_eq!(s.state().graph_filter.as_deref(), Some("idle"));
 }
 
 #[test]

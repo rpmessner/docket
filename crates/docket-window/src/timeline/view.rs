@@ -12,14 +12,12 @@ fn strip() -> Div {
     div().flex().items_center().flex_none()
 }
 
-const ACTIONS: i32 = 300;
-
-#[derive(Clone, Copy)]
-struct Columns {
-    title: i32,
-    axis: Axis,
-    compact: bool,
-}
+// Leave room for centered date labels. Absolute row offsets start inside
+// the list gutter and status border, before the text padding.
+const GUTTER: i32 = 12;
+const BORDER: i32 = 3;
+const INSET: i32 = 40;
+const LINE: i32 = 41;
 
 impl Shell {
     pub(crate) fn timeline(&self) -> Option<&Timeline> {
@@ -34,23 +32,7 @@ impl Shell {
             return div().p_4().child("No open tickets.");
         }
         let width = i32::try_from(self.ticket_width()).unwrap_or(i32::MAX);
-        // Keep date markers aligned across rows, even as the pointer moves.
-        let compact = width < 880;
-        let available = if compact {
-            width
-        } else {
-            width.saturating_sub(ACTIONS)
-        };
-        let title = available.saturating_mul(2).div_euclid(5).max(226);
-        let track = available
-            .saturating_sub(title)
-            .saturating_sub(if compact { 64 } else { 142 });
-        let axis = chart.axis(track.max(1), self.time_view);
-        let columns = Columns {
-            title,
-            axis,
-            compact,
-        };
+        let axis = chart.axis(width.saturating_sub(2 * INSET).max(1), self.time_view);
         let [warm, ready, _] = t.colors;
         let mut legend = strip()
             .h(px(34.))
@@ -68,47 +50,38 @@ impl Shell {
         ] {
             legend = legend.child(div().text_color(rgb(color)).child(name));
         }
-        let single = div()
-            .text_xs()
+        let mut hints = strip()
+            .px_4()
             .text_color(rgb(t.muted))
-            .child("¹ One commit: idle since last note or creation");
-        let show_zoom = width >= 760 && axis.total > 1;
-        let stacked = width < if show_zoom { 1040 } else { 780 };
-        if show_zoom {
-            legend = legend
-                .child(div().flex_1())
-                .child("Wheel on dates to zoom · Drag to pan");
+            .text_xs()
+            .child("Longest idle first")
+            .child(div().flex_1());
+        if axis.total > 1 {
+            hints = hints.child("Wheel on dates to zoom · Drag to pan");
         }
-        legend = if stacked {
-            div().child(legend).child(single.px_4().pb_1())
-        } else {
-            legend.child(single)
-        };
-        let header = strip()
-            .h(px(32.))
-            .pl(px(22.))
-            .text_color(rgb(t.muted))
+        let header = div()
+            .flex_none()
             .text_xs()
-            .child(
-                div()
-                    .w(pixels(title))
-                    .truncate()
-                    .child("Ticket · longest idle first"),
-            )
-            .child(axis.header(cx))
-            .when(!compact, |s| {
-                s.child(div().flex_1().pr_5().text_right().child("Idle / Age"))
-                    .child(div().w(pixels(ACTIONS)).child("Triage"))
-            });
+            .text_color(rgb(t.muted))
+            .child(legend)
+            .when(rows.iter().any(|row| row.single), |s| {
+                s.child(
+                    div()
+                        .px_4()
+                        .child("¹ One commit: idle since last note or creation"),
+                )
+            })
+            .child(hints)
+            .child(div().pl(pixels(INSET)).child(axis.header(cx)));
         let mut list = div()
             .id(("timeline", self.repo))
             .track_scroll(&self.scroll.timeline)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px(px(12.));
+            .px(pixels(GUTTER));
         for row in rows {
-            list = list.child(row.view(columns, t, self, cx));
+            list = list.child(row.view(axis, t, self, cx));
         }
         div()
             .flex()
@@ -118,7 +91,6 @@ impl Shell {
             .overflow_hidden()
             .when_some(self.triage.focus.as_ref(), InteractiveElement::track_focus)
             .on_key_down(cx.listener(super::triage::tab))
-            .child(legend)
             .child(header)
             .child(list)
     }
@@ -128,6 +100,7 @@ impl Axis {
         use crate::graph::Event as Pointer;
         let x = |v: Pixels| i32::try_from(u32::from(v)).unwrap_or(i32::MAX);
         let mut track = div()
+            .map(crate::hit!("timeline scale"))
             .cursor(gpui::CursorStyle::OpenHand)
             .on_scroll(cx.listener(move |shell, e: &ScrollEvent, _, cx| {
                 let dy = e.delta.pixel_delta(px(20.)).y;
@@ -173,7 +146,13 @@ impl Axis {
             .h(px(28.))
             .line_height(px(28.))
             .flex_none();
-        let count = self.days.min(self.width.div_euclid(84)).max(1);
+        // Space ticks by whole days so rounding cannot crowd adjacent labels.
+        let slots = self.width.div_euclid(84).max(1);
+        let step = self
+            .days
+            .saturating_add(slots.saturating_sub(1))
+            .div_euclid(slots);
+        let count = self.days.div_euclid(step.max(1)).max(1);
         for i in 0..=count {
             let days = self
                 .days
@@ -198,6 +177,24 @@ impl Axis {
         track
     }
 }
+fn elapsed(idle: Option<i32>, age: i32) -> String {
+    let days = |n| {
+        if n == 1 {
+            "1 day".to_owned()
+        } else {
+            format!("{n} days")
+        }
+    };
+    let age = match age {
+        0 => "created today".to_owned(),
+        _ => format!("{} old", days(age)),
+    };
+    match idle {
+        Some(n) => format!("idle {}, {age}", days(n)),
+        None => age,
+    }
+}
+
 impl Row {
     fn status(&self, shell: &Shell, t: Theme) -> (&'static str, u32) {
         use docket_core::{
@@ -224,105 +221,95 @@ impl Row {
     }
     fn view(
         &self,
-        columns: Columns,
+        axis: Axis,
         t: Theme,
         shell: &Shell,
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
         let (label, color) = self.status(shell, t);
-        let Columns {
-            axis,
-            title,
-            compact,
-        } = columns;
         let picked = shell.selected.as_deref() == Some(&self.id);
         let id = self.id.clone();
         let marker = if self.single { "¹" } else { "" };
         let meta = format!("{}{marker}", self.id);
-        let idle = self.idle.map_or_else(|| "—".into(), |d| format!("{d}d"));
-        let facts = strip()
-            .h(px(if compact { 44. } else { 50. }))
+        let title = strip()
+            .w_full()
+            .h(px(24.))
+            .children(shell.go_marker(&self.id, t))
             .child(
                 div()
-                    .w(pixels(title))
-                    .flex_none()
-                    .pr_5()
-                    .overflow_hidden()
-                    .child(
-                        strip()
-                            .children(shell.go_marker(&self.id, t))
-                            .child(div().min_w_0().truncate().child(self.title.clone())),
-                    )
-                    .child(
-                        strip()
-                            .text_xs()
-                            .text_color(rgb(t.muted))
-                            .child(div().min_w_0().truncate().child(meta))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .whitespace_nowrap()
-                                    .child(format!(" · {label}")),
-                            ),
-                    ),
-            )
-            .child(self.track(axis, t));
-        let prefix = if compact { "Idle / Age  " } else { "" };
-        let actions = strip()
-            .when(compact, Styled::w_full)
-            .when(!compact, Styled::flex_1)
-            .child(
-                div()
+                    .map(crate::hit!(format!("{} title", self.id)))
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_xs()
-                    .when(!compact, Styled::text_right)
-                    .child(format!("{prefix}{idle} / {}d", self.age)),
-            )
-            .child(
-                strip()
-                    .w(pixels(ACTIONS))
-                    .justify_end()
-                    .child(self.controls(shell, t, picked, cx)),
+                    .child(self.title.clone()),
             );
+        let facts = div()
+            .flex_1()
+            .min_w_0()
+            .text_xs()
+            .text_color(rgb(t.muted))
+            .child(div().truncate().child(format!("{meta} · {label}")))
+            .child(div().truncate().child(elapsed(self.idle, self.age)));
+        let actions = strip().w_full().h(px(38.)).child(facts).child(
+            strip()
+                .w(px(300.))
+                .justify_end()
+                .child(self.controls(shell, t, picked, cx)),
+        );
         strip()
             .id(SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
-            .when(compact, |s| s.flex_col().items_start())
+            .flex_col()
+            .items_start()
             .group("timeline-row")
             .when(matches!(label, "Backlog" | "Closed"), |s| {
                 s.text_color(rgb(t.muted))
             })
             .rounded_md()
-            .h(px(if compact { 86. } else { 50. }))
-            .mb(px(4.))
+            .h(pixels(LINE + 56))
+            .justify_between()
+            .pb(px(3.))
             .pl(px(7.))
-            .pr(px(10.))
-            .border_l(px(3.))
+            .pr(px(36.))
+            .border_l(pixels(BORDER))
             .border_color(rgb(color))
             .bg(rgb(if picked { t.border } else { t.surface }))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(t.border)))
             .on_click(cx.listener(move |s, _, _, cx| s.activate(Event::Pick, Some(id.clone()), cx)))
-            .child(facts)
+            .child(title)
             .child(actions)
+            .child(self.track(axis, t))
     }
     fn track(&self, axis: Axis, t: Theme) -> Div {
-        let [warm, ready, _] = t.colors;
-        let mut track = div().relative().flex_none().w(pixels(axis.width)).h_full();
-        let created = axis.x(self.age);
-        if axis.near == 0 {
-            track = track.child(
+        let [warm, _, _] = t.colors;
+        let mut track = div()
+            .absolute()
+            .left(pixels(INSET - GUTTER - BORDER))
+            .top_0()
+            .h_full()
+            .w(pixels(axis.width))
+            .child(
                 div()
                     .absolute()
-                    .left(pixels(axis.width))
-                    .w(px(1.))
-                    .h_full()
+                    .map(crate::hit!(format!("{} track", self.id)))
+                    .top(pixels(LINE - 1))
+                    .h(px(2.))
+                    .w_full()
                     .bg(rgb(t.muted))
-                    .opacity(0.55),
+                    .opacity(0.35),
             );
-        }
+        let created = axis.x(self.age);
+        track = track.child(
+            div()
+                .absolute()
+                .map(crate::hit!(format!("{} rail", self.id)))
+                .left(pixels(axis.width.saturating_sub(1)))
+                .w(px(2.))
+                .h_full()
+                .bg(rgb(t.muted))
+                .opacity(0.55),
+        );
         if let Some(days) = self.idle {
             let x = axis.x(days);
             track = track
@@ -330,7 +317,7 @@ impl Row {
                     div()
                         .absolute()
                         .left(pixels(x.min(created)))
-                        .top(px(24.))
+                        .top(pixels(LINE - 1))
                         .w(pixels(x.max(created).saturating_sub(x.min(created))))
                         .h(px(2.))
                         .bg(rgb(t.muted)),
@@ -339,7 +326,7 @@ impl Row {
                     div()
                         .absolute()
                         .left(pixels(x))
-                        .top(px(23.))
+                        .top(pixels(LINE - 2))
                         .w(pixels(axis.width.saturating_sub(x)))
                         .h(px(4.))
                         .bg(rgb(warm)),
@@ -349,8 +336,9 @@ impl Row {
             track = track.child(
                 div()
                     .absolute()
+                    .map(crate::hit!(format!("{} created", self.id)))
                     .left(pixels(created.saturating_sub(7)))
-                    .top(px(18.))
+                    .top(pixels(LINE - 7))
                     .size(px(14.))
                     .rounded_full()
                     .border_1()
@@ -363,18 +351,33 @@ impl Row {
                 div()
                     .absolute()
                     .left(pixels(axis.x(days).saturating_sub(4)))
-                    .top(px(21.))
+                    .top(pixels(LINE - 4))
                     .size(px(8.))
                     .rounded_full()
                     .bg(rgb(t.accent)),
             );
         }
+        self.annotations(track, axis, t)
+    }
+    fn annotations(&self, mut track: Div, axis: Axis, t: Theme) -> Div {
+        let [warm, ready, _] = t.colors;
+        // Separate coincident events without losing their date on the track.
+        let stem = |days, y, color| {
+            div()
+                .absolute()
+                .left(pixels(axis.x(days).saturating_sub(1)))
+                .top(pixels(y))
+                .w(px(2.))
+                .h(px(8.))
+                .bg(rgb(color))
+        };
         if let Some(days) = self.note.filter(|d| axis.visible(*d)) {
+            track = track.child(stem(days, LINE - 8, warm));
             track = track.child(
                 div()
                     .absolute()
                     .left(pixels(axis.x(days).saturating_sub(8)))
-                    .top(px(1.))
+                    .top(pixels(LINE - 18))
                     .text_xs()
                     .w(px(16.))
                     .text_center()
@@ -383,15 +386,28 @@ impl Row {
             );
         }
         if let Some(days) = self.since.filter(|d| axis.visible(*d)) {
-            track = track.child(
+            track = track.child(stem(days, LINE, ready)).child(
                 div()
                     .absolute()
                     .left(pixels(axis.x(days).saturating_sub(3)))
-                    .top(px(35.))
+                    .top(pixels(LINE + 8))
                     .size(px(6.))
                     .bg(rgb(ready)),
             );
         }
         track
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::elapsed;
+
+    #[test]
+    fn elapsed_omits_unknown_idle() {
+        assert_eq!(elapsed(None, 0), "created today");
+        assert_eq!(elapsed(None, 1), "1 day old");
+        assert_eq!(elapsed(Some(1), 12), "idle 1 day, 12 days old");
+        assert_eq!(elapsed(Some(3), 40), "idle 3 days, 40 days old");
     }
 }
