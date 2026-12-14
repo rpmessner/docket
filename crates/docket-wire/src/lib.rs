@@ -80,8 +80,19 @@ pub enum Reply {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct PendingRequest {
+    pub path: PathBuf,
+    pub prefix: String,
+    pub tickets: usize,
+    pub requester: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct WindowState {
     pub pid: u32,
+    #[serde(default)]
+    pub requests: Vec<PendingRequest>,
     #[serde(default)]
     pub history_length: usize,
     /// Zero-based index in this window's history.

@@ -333,7 +333,12 @@ For a new repo use `docket init --prefix app` instead. Skip init if `docket.toml
 already exists. Adoption writes only `docket.toml`. It needs at least one ticket
 and one common ID prefix. Fix any check failures before requesting access.
 
-In the repo row, click **Review** next to the proposed name. Check the full path:
+Run `docket repo status` in the checkout to see `none`, `Requested`, `Added`,
+`Declined` or `Withdrawn`. Only repos listed in config count as `Added`.
+To confirm the window has a pending request, look for its path in the `requests`
+list from `docket ui state`.
+
+In the repo row, click **Review <name>**. Check the full path:
 the requester, prefix and ticket count come from the request, not a verified identity.
 **Add** saves the path in `repos` and loads it without restarting. **Decline**
 suppresses future requests for that path. **Not now** leaves it pending.

@@ -296,10 +296,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "repo",
         "Request a place in the owner's window.",
-        "request | withdraw",
+        "request | status | withdraw",
         "Run in the checkout. Only the owner can add it.",
         &[],
-        ["repo request", "repo withdraw"],
+        ["repo request", "repo status", "repo withdraw"],
         "Request status."
     ),
     command!(
@@ -310,7 +310,17 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Run docket check first. The owner reviews the path in the window.",
         &[],
         ["repo request", "repo request --json"],
-        "Request status."
+        "Request status and next steps."
+    ),
+    command!(
+        Read,
+        "repo status",
+        "Check this checkout's request without changing it.",
+        "",
+        "Added means the owner lists the repo in config.",
+        &[],
+        ["repo status", "repo status --json"],
+        "none, Requested, Added, Declined or Withdrawn."
     ),
     command!(
         Write,

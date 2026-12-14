@@ -23,12 +23,22 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     let options = args.options;
     if matches!(args.cmd.path, "repo request" | "repo withdraw") {
         let withdraw = args.cmd.path == "repo withdraw";
-        docket_core::onboarding::submit(root, withdraw)?;
-        let status = if withdraw { "Withdrawn" } else { "Requested" };
+        let main = docket_core::onboarding::submit(root, withdraw)?;
+        if !withdraw {
+            let name = main
+                .file_name()
+                .unwrap_or(main.as_os_str())
+                .to_string_lossy();
+            let next = format!(
+                "The owner sees 'Review {name}' in the docket window's repo row. Check with docket repo status."
+            );
+            return output::repo_status("Requested", Some(&next), args.json)
+                .map_err(CliError::Stdout);
+        }
         return if args.json {
-            output::json(&status)
+            output::json(&"Withdrawn")
         } else {
-            writeln!(io::stdout().lock(), "{status}")
+            writeln!(io::stdout().lock(), "Withdrawn")
         }
         .map_err(CliError::Stdout);
     }

@@ -60,6 +60,24 @@ pub(crate) fn check(
     }
     Ok(())
 }
+pub(crate) fn repo_status(status: &str, next: Option<&str>, use_json: bool) -> io::Result<()> {
+    #[derive(Serialize)]
+    struct Report<'a> {
+        status: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next: Option<&'a str>,
+    }
+    if use_json {
+        return json(&Report { status, next });
+    }
+    let mut out = io::stdout().lock();
+    writeln!(out, "{status}")?;
+    if let Some(line) = next {
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn json(value: &impl Serialize) -> io::Result<()> {
     let mut out = io::stdout().lock();
     serde_json::to_writer(&mut out, value)?;
