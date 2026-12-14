@@ -200,7 +200,10 @@ create a history entry. Typing or changing the filter does not. Keep the list po
     send fails, the answer is still recorded, the card says it was not delivered, and `wait` still returns.
 21. (agent call) A recorded approval of a merge question is what allows a merge. The global hook blocks
     `gh pr merge` unless `docket question ls --json` reports an accepted `confirm` question with that
-    exact pull request URL in evidence.
+    exact pull request URL in evidence. The final `accept` history entry's optional `head` must equal
+    the full current GitHub `headRefOid`. No earlier entry counts after reopening. Headless records
+    count only for already merged pulls, never to authorize a merge. Refuse unknown heads; pin the
+    merge to the approved commit. No migration. A generic answer does not bind a head.
 
 Question states:
 
@@ -254,7 +257,12 @@ Rules, in the owner's terms:
     Herdr is retired at cutover.
 22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
     checkout. GitHub stays the source of truth. For `repos`, Approve records an accepted confirm question
-    about the pull request in one click, reusing an open or accepted confirmation for its URL.
+    about the pull request in one click, reusing an open, unambiguous confirmation for its URL.
+    On both `repos` and `watch`, save the displayed head. Any change, even a clean base update,
+    makes the pull wait again, including its badge and notices. Show “Approved at an earlier version”
+    and the number of new commits (GitHub compare `ahead_by` from the last approved head). If the
+    comparison fails say “changed since you approved”; if no head was recorded say the previous
+    commit is unknown. Offer Approve again under the usual check and conflict rules.
     An inferred ticket is a hint, never required or created. Approve never reviews or merges on GitHub.
     Herdr notices require a match by canonical Git common directory. Linked worktrees count.
     Answers (including direct replies in 22b), Go and triage require `repos`. Only pull notices
@@ -289,11 +297,14 @@ Rules, in the owner's terms:
     Show only a resolved coordinator's name in the status line, never Start or Choose controls.
     Preserve the normal split preference.
 
-    Approve publishes once before sending the coordinator a pointer. Unlike decision 21,
+    Watched Approve publishes once per head (`pulls/<owner>/<repo>/<number>/<head>.json`), leaving
+    the old `<number>.json` readable, before sending the coordinator a pointer. Unlike decision 21,
     this is never a question. Read `docket pull show <url> --json` before merging a watched
     pull. Require `approved: true`, `by: "owner"`, `source: "window"`, a timestamp `at`,
     `kind: "confirm"`, `status: "answered"`, `answer: "accept"`, exact `pull` and that URL
-    alone in `evidence`. Missing means `approved: false`; invalid records fail. Neither a
+    alone in `evidence`, and `head` equal to GitHub's current head. `show` reports the latest local
+    receipt, not a live lookup. It is not evidence for the question-based guard. Missing means
+    `approved: false`; invalid records fail. Neither a
     message nor a successful exit alone authorizes merging. This trusts local files, not
     authenticated authorship. It does not change external merge hooks.
 
