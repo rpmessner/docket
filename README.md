@@ -245,7 +245,17 @@ for the command, then 15 seconds for the labelled agent. A timeout does not stop
 command. Check Herdr before trying again.
 
 Keep the window open. When a new coordinator appears, it gets one line listing
-ready Go marks. If notices are waiting, look for `!` on the repo button and the
+ready, unclaimed Go marks. For new work, the window checks again on the next
+full refresh (after about 15 seconds if nothing else changes). It sends one
+notice only if the ticket is still ready, approved and unclaimed. A live build,
+hold, linked open step or question, or matching open pull request suppresses it.
+Step outcomes go out as soon as they’re saved, without waiting for a refresh.
+
+After the window delivers a pull request approval, it tells that coordinator
+once when it sees the merge: `[docket] alpha #7 is merged.` No action is needed.
+The window can’t tell who merged it.
+
+If notices are waiting, look for `!` on the repo button and the
 reason beside Builds on the bottom status line. `docket check` and `docket ui state` also report delivery warnings.
 
 The CLI and window send answers to the original asking agent first. If that
