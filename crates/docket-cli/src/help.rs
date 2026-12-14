@@ -77,7 +77,6 @@ pub(super) fn root() -> io::Result<()> {
     writeln!(
         io::stdout().lock(),
         "{}
-
 Read tickets
   ready, ls, show       Find unblocked work, list tickets or read one ticket.
   ages, tree, graph     See idle time, ticket families or dependencies.
@@ -96,7 +95,7 @@ Builds and capacity
   stalled, coordinator  Find stalled work or its coordinator.
   hold, release         Record why work is waiting or lift a hold.
 Setup
-  init, repo            Run docket init --prefix app, then docket repo request.
+  init, repo            Run docket init --prefix app or manage repo requests.
   check, ui             Validate tickets or use the Docket window.
 
 Run docket help <command> for examples or docket help migration for repairs.

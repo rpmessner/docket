@@ -252,7 +252,6 @@ The owner approves work ahead of time; a coordinating agent picks it up.
 ```sh
 docket go app-1 --owner          # approve a ticket, or an epic and everything under it
 docket ready --go                # approved, unblocked, not yet started
-docket triage app-1 park --owner # move one ticket to Backlog
 docket ready --go --unclaimed    # excludes known slot waits; check capacity and pulls separately
 docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
 docket capacity --json           # limit, running builds, and the approved tickets that fit
@@ -262,7 +261,8 @@ New tickets inherit Go from an approved epic or start in Backlog. Filing with `d
 asks for a decision in Go when there is no approval. No separate question or step is needed.
 Until approved, the ticket stays out of Ready and the build queue. Keep decisions live in
 `<git common dir>/docket/kept/`, shared by the clone’s worktrees. Removing the last
-approval parks affected work with a dated note. Parking clears the ticket's own Go mark
+approval parks affected work with a dated note. To park one ticket, the owner runs
+`docket triage app-1 park --owner`. Parking clears the ticket's own Go mark
 and suspends inheritance. **Bring back** needs an approved epic. **Mark go** or
 `docket go ID --owner` brings the ticket back with its own approval.
 
