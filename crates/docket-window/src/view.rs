@@ -138,6 +138,11 @@ impl Shell {
         let button = if repo.readable().is_some() {
             let mut button = t
                 .button_frame(("repo", index), active)
+                .when_some(self.connection_text(&repo.root, true), |button, text| {
+                    button.tooltip(move |_, cx| {
+                        cx.new(|_| crate::connection::Tip(text.clone(), t)).into()
+                    })
+                })
                 .relative()
                 .map(crate::hit!(format!("repo frame {label}")))
                 .child(
@@ -258,12 +263,26 @@ impl Shell {
             .border_color(rgb(t.border));
         if let Some(indicator) = self.build_indicator(t, cx) {
             let warning = self.repo().and_then(|r| self.coordinator_warning(&r.root));
+            let status = self
+                .repo()
+                .and_then(|r| self.connection_text(&r.root, false));
             footer = footer
-                .child(div().flex_1().min_w_0().when_some(warning, |line, text| {
-                    line.map(crate::hit!("coordinator warning"))
-                        .text_color(rgb(t.colors[2]))
-                        .child(text)
-                }))
+                .child(
+                    stack()
+                        .flex_1()
+                        .min_w_0()
+                        .when_some(status, |line, text| {
+                            line.child(div().text_sm().truncate().child(text))
+                        })
+                        .when_some(warning, |line, text| {
+                            line.child(
+                                div()
+                                    .map(crate::hit!("coordinator warning"))
+                                    .text_color(rgb(t.colors[2]))
+                                    .child(text),
+                            )
+                        }),
+                )
                 .child(indicator.map(crate::hit!("build indicator")));
         }
         footer

@@ -65,7 +65,7 @@ case "$2" in
  t2) cwd=$PWD/linked ;;
  t3) labels='{"ticket":"test-1"}' ;;
  t4) parent='"t1"' ;;
- t5) case "$MODE" in blocked) status=blocked ;; label) labels='{"role":"coordinator"}' ;; repo|global) program=sh ;; esac ;;
+ t5) case "$MODE" in blocked) status=blocked ;; moved) cwd=$PWD/docket; labels='{"role":"coordinator"}' ;; label) labels='{"role":"coordinator"}' ;; repo|global) program=sh ;; esac ;;
  t6) case "$MODE" in label|two) ;; *) echo '{"state":"live","labels":{},"foreground":{"name":"sh","cwd":"'"$cwd"'"}}'; exit 0 ;; esac ;;
 esac
 echo '{"address":"'"$2"'","state":"live","parent":'"$parent"',"cwd":"'"$PWD"'","labels":'"$labels"',"status":{"app":"pi","state":"'"$status"'"},"foreground":{"name":"'"$program"'","cwd":"'"$cwd"'"}}'
@@ -104,6 +104,7 @@ echo '{"address":"'"$2"'","state":"live","parent":'"$parent"',"cwd":"'"$PWD"'","
             assert_eq!(route.address.as_deref(), Some(id));
         }
         assert_eq!(resolve("blocked").source, "unreachable");
+        assert_eq!(resolve("moved").source, "label");
         let both = resolve("two");
         assert_eq!(both.source, "ambiguous");
         assert_eq!(both.address, None);

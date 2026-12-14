@@ -2,6 +2,7 @@
 mod alerts;
 mod board;
 mod builds;
+mod connection;
 mod control;
 // HeadlessAppContext has no TestAppContext::debug_bounds. Observe real painted
 // bounds without adding a hitbox or a layout child to production windows.
@@ -97,6 +98,7 @@ struct Shell {
     limits: builds::State,
     limit_error: Option<(Option<String>, String)>,
     wakes: wake::Ledger,
+    connections: connection::Actions,
     installed: Option<Instant>,
 }
 impl Shell {
@@ -244,6 +246,7 @@ impl Shell {
             limits: builds::State::Closed,
             limit_error: None,
             wakes: wake::Ledger::default(),
+            connections: connection::Actions::default(),
             installed: None,
         }
     }
@@ -352,9 +355,7 @@ impl Shell {
     fn poll(cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_secs(15))
-                    .await;
+                cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
                 let config = match this.update(cx, |shell, _| {
                     shell.model.as_ref().map(|m| m.routing.clone())
@@ -366,7 +367,7 @@ impl Shell {
                 let (routes, builds) = cx
                     .background_spawn(async move {
                         let snapshot = docket_core::herdr::snapshot();
-                        (config.routes(&snapshot), snapshot.map(|s| s.builds))
+                        (config.links(&snapshot), snapshot.map(|s| s.builds))
                     })
                     .await;
                 if this

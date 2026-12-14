@@ -140,7 +140,7 @@ impl Shell {
                 .model
                 .iter()
                 .flat_map(|m| &m.routes)
-                .map(|(root, route)| (root.clone(), route.to_string()))
+                .map(|(root, route)| (root.clone(), route.route.to_string()))
                 .collect(),
             coordinator_warnings: self
                 .model

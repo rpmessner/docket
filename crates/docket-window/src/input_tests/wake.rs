@@ -18,13 +18,16 @@ fn isolated(test: &str) -> bool {
         bin.path(),
         r#"case "$1" in
 ls) if test -f "$TMPDIR/parallel"; then echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/two"; then echo '{"terminals":[{"address":"t42","state":"live"},{"address":"t43","state":"live"}]}'; elif test -f "$TMPDIR/root"; then echo '{"terminals":[{"address":"t99","state":"finished"},{"address":"t42","state":"live"}]}'; elif test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/offline"; then exit 1; else echo '{"terminals":[{"address":"t99","state":"live"}]}'; fi ;;
+label) echo "$*" >> "$TMPDIR/labels"; test "$3" != role= || touch "$TMPDIR/unlabelled-$2"; exec "$0" get "$2" --json ;;
 get) if test -f "$TMPDIR/root"; then
   test "$2" = t42 || test "$2" = t43 || exit 11
   read -r root < "$TMPDIR/root"
-  echo '{"address":"'"$2"'","state":"live","labels":{"role":"coordinator"},"foreground":{"cwd":"'"$root"'","name":"pi"},"status":{"app":"pi","state":"done"}}'
+  labels='{"role":"coordinator"}'
+  test ! -f "$TMPDIR/unlabelled-$2" || labels='{}'
+  echo '{"address":"'"$2"'","state":"live","labels":'"$labels"',"foreground":{"cwd":"'"$root"'","name":"pi"},"status":{"app":"pi","state":"done"}}'
   exit 0
 fi
-if test "$2" = t55; then echo '{"state":"live","labels":{"ticket":"test-1.1"}}'; exit 0; fi; echo '{"labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
+if test "$2" = t55; then echo '{"state":"live","labels":{"ticket":"test-1.1"}}'; exit 0; fi; echo '{"cwd":"'"$TMPDIR"'","labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
 send) if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
 esac"#,
     );
@@ -494,6 +497,37 @@ fn coordinator_at(root: &Path) {
 }
 
 #[test]
+fn choose_live_session() {
+    use docket_core::coordinator::link::State;
+    if !isolated("choose_live_session") {
+        return;
+    }
+    let mut s = Session::sized(658., 689.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    coordinator_at(&root);
+    fs::File::create_new(env::temp_dir().join("two")).expect("two");
+    reload(&mut s, Some("t999"));
+    let config = s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_ref().expect("model").routing.clone()
+    });
+    let observe = || config.link(&root, &docket_core::herdr::snapshot());
+    assert_eq!(observe().state(false), State::Choose);
+    assert_eq!(observe().stale, ["t999"]);
+    s.hit("Decisions");
+    s.hit("Go");
+    s.hit("choose t43");
+    assert_eq!(
+        fs::read_to_string(env::temp_dir().join("labels")).expect("labels"),
+        "label t43 role=coordinator --json\nlabel t42 role= --json\n"
+    );
+    let link = observe();
+    assert_eq!(link.route.address(), Some("t43"));
+    assert_eq!(link.state(false), State::Connected);
+    assert_eq!(link.state(true), State::Trouble);
+}
+
+#[test]
 fn catch_up_once() {
     if !isolated("catch_up_once") {
         return;
@@ -544,7 +578,6 @@ fn catch_up_once() {
 
 #[test]
 fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
-    use docket_core::coordinator::Route;
     use docket_wire::{Action, Reply, Request, Response};
     let mut s = Session::sized(658., 689.);
     let alpha = s.dir.path().join("alpha");
@@ -564,9 +597,9 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         for root in [&alpha, &beta] {
             model.routes.insert(
                 root.clone(),
-                Route::Unreachable {
-                    reason: "No coordinator is running",
-                },
+                model
+                    .routing
+                    .link(root, &Ok(docket_core::herdr::Snapshot::default())),
             );
         }
         shell.deliver_using(cx, |_, _, _, _, _| {

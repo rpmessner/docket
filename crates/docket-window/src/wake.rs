@@ -113,7 +113,8 @@ impl Shell {
 
     pub(super) fn coordinator_warning(&self, root: &Path) -> Option<String> {
         let model = self.model.as_ref()?;
-        let route = model.routes.get(root)?;
+        let link = model.routes.get(root)?;
+        let route = &link.route;
         let answers = self.failed_answers(root);
         let name = model::name(root);
         if route.address().is_some() {
@@ -293,12 +294,29 @@ impl Shell {
         };
         let root = root.to_owned();
         cx.spawn(async move |this, cx| {
+            let Ok(Some(config)) =
+                this.update(cx, |s, _| s.model.as_ref().map(|m| m.routing.clone()))
+            else {
+                return;
+            };
+            let checkout = root.clone();
             let (notice, address, result) = cx
                 .background_spawn(async move {
-                    let result = address
-                        .clone()
-                        .ok_or_else(|| DeliveryError::Invalid("no reachable coordinator".into()))
-                        .and_then(|a| notice.attempt(a));
+                    let live = config.resolve(&checkout, &docket_core::herdr::snapshot());
+                    // Ready receipts belong to a specific destination. A changed route
+                    // gets its own catch-up batch on refresh, never this paste as well.
+                    let result = match live.address() {
+                        Some(a)
+                            if !matches!(notice, Wake::Ready(_))
+                                || Some(a) == address.as_deref() =>
+                        {
+                            notice.attempt(a.to_owned())
+                        }
+                        _ if address.is_some() => Err(DeliveryError::Refused(
+                            "Coordinator changed or unavailable".into(),
+                        )),
+                        _ => Err(DeliveryError::Invalid("no reachable coordinator".into())),
+                    };
                     (notice, address, result)
                 })
                 .await;
@@ -370,7 +388,7 @@ impl Shell {
             let (routes, builds) = cx
                 .background_spawn(async move {
                     let snapshot = docket_core::herdr::snapshot();
-                    (config.routes(&snapshot), snapshot.map(|s| s.builds))
+                    (config.links(&snapshot), snapshot.map(|s| s.builds))
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {

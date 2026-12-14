@@ -1,4 +1,5 @@
 //! Coordinator addresses are observations, never part of the repository record.
+pub mod link;
 use crate::{Repository, herdr::Snapshot};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -117,33 +118,40 @@ impl Config {
             })
             .collect()
     }
+    fn repo_hint(&self, root: &Path) -> Option<&String> {
+        self.coordinators
+            .iter()
+            .find(|(path, _)| docket_platform::expand_home((*path).clone()) == root)
+            .map(|(_, address)| address)
+    }
     #[must_use]
     pub fn resolve(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Route {
+        self.resolve_at(root, snapshot, &Self::main(root))
+    }
+    fn main(root: &Path) -> io::Result<PathBuf> {
+        Repository::main_checkout(root)
+            .map_err(io::Error::other)
+            .and_then(|p| p.canonicalize())
+    }
+    fn resolve_at(
+        &self,
+        root: &Path,
+        snapshot: &io::Result<Snapshot>,
+        main: &io::Result<PathBuf>,
+    ) -> Route {
         let Ok(snapshot) = snapshot else {
             return Route::Unreachable {
                 reason: "Herdr is unavailable",
             };
         };
-        let main = Repository::main_checkout(root)
-            .map_err(io::Error::other)
-            .and_then(|p| p.canonicalize());
         let mut labelled = Vec::new();
         let mut agents = Vec::new();
         for (address, t) in &snapshot.terminals {
-            let cwd = t
-                .foreground
-                .as_ref()
-                .and_then(|p| p.cwd.as_ref())
-                .or(t.cwd.as_ref());
-            if !cwd.is_some_and(|p| {
-                p.is_absolute()
-                    && p.canonicalize()
-                        .is_ok_and(|dir| main.as_ref().is_ok_and(|path| path == &dir))
-            }) {
+            if !main.as_ref().is_ok_and(|path| link::belongs(t, path)) {
                 continue;
             }
             let Some(labels) = &t.labels else { continue };
-            if labels.role.as_deref() == Some("coordinator") {
+            if link::labelled(t) {
                 labelled.push(address.clone());
             } else if labels.ticket.is_none() && t.parent.is_none() && t.foreground_agent().is_ok()
             {
@@ -186,10 +194,7 @@ impl Config {
                 };
             }
         }
-        if let Some((_, address)) = self
-            .coordinators
-            .iter()
-            .find(|(path, _)| docket_platform::expand_home((*path).clone()) == root)
+        if let Some(address) = self.repo_hint(root)
             && reachable(address)
         {
             return Route::Repo {
