@@ -1,9 +1,10 @@
 docket_fsm::machine! {
     states { Draft,Sent,Unknown,Retryable,Retiring,Changed,Refused,Confirmed }
-    events { Edit,Submit,Lost,Found,Denied,Stale,Absent,Missing,Retry,Review,Cancel }
-    effects { Save,Send,Clear,Retire }
+    events { Edit,Submit,Lost,Found,Denied,Stale,Absent,Missing,Retry,Review,Cancel,Focus }
+    effects { Save,Send,Clear,Retire,Navigate }
     refusals { Obsolete }
     transitions {
+        Draft + Focus => Sent / [Navigate];
         Draft + Edit => Draft / [Save];
         Draft + Cancel => Draft / [Clear,Save];
         Draft + Submit => Sent / [Save,Send];
@@ -18,6 +19,7 @@ docket_fsm::machine! {
         Changed | Refused + Review => Draft / [Save];
     }
     refuse {
+        Sent | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + Focus => Obsolete;
         Sent | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + Cancel => Obsolete;
         Sent | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + Edit => Obsolete;
         Sent | Unknown | Retryable | Retiring | Changed | Refused | Confirmed + Submit => Obsolete;
@@ -51,7 +53,7 @@ mod tests {
     #[test]
     fn only_owner_clicks_send_and_retry_needs_a_checked_absence() {
         use Event::{
-            Absent, Cancel, Denied, Edit, Found, Lost, Missing, Retry, Review, Stale, Submit,
+            Absent, Cancel, Denied, Edit, Focus, Found, Lost, Missing, Retry, Review, Stale, Submit,
         };
         use State::{Changed, Confirmed, Draft, Refused, Retiring, Retryable, Sent, Unknown};
         for state in [
@@ -59,6 +61,7 @@ mod tests {
         ] {
             for event in [
                 Edit, Submit, Lost, Found, Denied, Stale, Absent, Missing, Retry, Review, Cancel,
+                Focus,
             ] {
                 let result = step(state, event);
                 let rows: Vec<_> = TABLE
@@ -70,6 +73,10 @@ mod tests {
                 assert_eq!(
                     result.is_ok_and(|s| s.effects.contains(&Effect::Send)),
                     matches!((state, event), (Draft, Submit) | (Retryable, Retry))
+                );
+                assert_eq!(
+                    result.is_ok_and(|s| s.effects.contains(&Effect::Navigate)),
+                    (state, event) == (Draft, Focus)
                 );
                 if event == Cancel {
                     assert_eq!(result.is_ok(), state == Draft);

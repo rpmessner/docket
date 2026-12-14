@@ -389,6 +389,22 @@ when. Set `unclaimed_minutes` at the top of `config.toml` to change the delay. R
 only until the window closes. `docket ui state` includes `pickup_by_repo`. The CLI stays
 offline: `docket ready --go --json` includes `pickup`, any `hold`, and `pulls_checked: false`.
 
+### Coordinators on another machine
+
+Select the machine, then a project. **Start** runs its coordinator there, without
+opening a desktop. **Focus** shows the verified terminal in this Herdr. If Focus
+fails, check Herdr and refresh. It never starts a replacement. To label a running
+agent, use **Go → Use this one**. After a hang-up, choose **Resume coordinator**
+or **Start a new one**. Select all projects for that machine’s global coordinator.
+A covered project names the global coordinator; a parked project stays silent.
+
+Install matching docket versions and a headless launcher on the other machine.
+The default there is `~/.claude/skills/dispatch/scripts/coordinator-start`;
+`coordinator_start` and per-project overrides still apply. It must accept
+`--headless --json [--fresh | --resume-from ADDRESS] REPO` (or `--global`
+instead of `REPO`) and print only `{"address":"t8"}` on success. Docket checks
+the live label and checkout before confirming. It needs no remote desktop.
+
 ### Start a coordinator
 
 List the repo in [`repos`](#configure) first (or `watch` for pull notices only).

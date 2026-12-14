@@ -12,6 +12,7 @@ use docket_core::{
 use gpui::{Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
 use std::time::SystemTime;
 
+mod coordinators;
 mod step_cards;
 fn row() -> Div {
     div().flex().items_center().gap_2()
@@ -529,6 +530,7 @@ impl Shell {
                 Config::Ok => format!("No projects configured on {name}."),
             };
             return root
+                .children(self.machines.coordinator_line(s, None, name, t, cx))
                 .child(line(text).p_3())
                 .child(self.machines.unlisted(s, name, t, cx));
         }
@@ -572,6 +574,12 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .p_3();
+        if let Some(control) = self
+            .machines
+            .coordinator_line(s, project.copied(), name, t, cx)
+        {
+            list = list.child(control);
+        }
         if matches!(s.prefs.page.tab, Tab::Questions | Tab::Steps) {
             list = list.child(self.machines.unlisted(s, name, t, cx));
         }
@@ -730,6 +738,7 @@ impl Machines {
                 continue;
             }
             let card = match &d.reviewed {
+                Reviewed::Coordinator { .. } => continue,
                 Reviewed::Question(q) => Shell::far_question(&q.question, name, t)
                     .child("Last reviewed · Current question unavailable"),
                 Reviewed::Step { step, .. } => card(

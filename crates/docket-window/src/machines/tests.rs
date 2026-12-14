@@ -24,10 +24,12 @@ fn snapshot(questions: Vec<Question>) -> Overview {
         config: Config::Ok,
         reason: None,
         next: (),
+        global: None,
         projects: vec![Project {
             name: "alpha".into(),
             key: "project-a".into(),
             kind: Kind::Repos,
+            coordinator: None,
             sections: Sections {
                 questions: Section::new(Ok(questions
                     .into_iter()
@@ -114,6 +116,51 @@ impl Machines {
             });
         }
         self.routes = vec![route("core")];
+        let s = self.session_mut().unwrap();
+        s.apply(Event::Refresh, None);
+        s.finish(s.generation, Ok(data));
+        assert!(self.reconcile(&key).is_empty());
+    }
+    pub(crate) fn recorded_focus(&mut self) -> Vec<String> {
+        let session = self.session_mut().unwrap();
+        session.focus_failure = true;
+        std::mem::take(&mut session.focus_calls)
+    }
+    pub(crate) fn coordinator_fixture(
+        &mut self,
+        presence: remote::Presence,
+        reply: Option<remote::Outcome>,
+    ) {
+        let key = self.current().unwrap().clone();
+        let mut data = snapshot(vec![]);
+        let candidates = if presence == remote::Presence::Choose {
+            vec![docket_core::coordinator::link::Session {
+                address: "t7".into(),
+                name: "alpha".into(),
+                program: "pi".into(),
+                created_ms: None,
+                labelled: true,
+            }]
+        } else {
+            vec![]
+        };
+        data.projects.first_mut().unwrap().coordinator = Some(remote::Coordinator {
+            version: format!("{presence:?}"),
+            group: "alpha".into(),
+            launch_enabled: true,
+            presence,
+            covered: None,
+            warning: None,
+            candidates,
+        });
+        if let Some(outcome) = reply {
+            data.receipts.push(remote::Receipt {
+                v: 1,
+                id: self.answers.lookup(&key).first().unwrap().clone(),
+                store: data.store.clone(),
+                outcome,
+            });
+        }
         let s = self.session_mut().unwrap();
         s.apply(Event::Refresh, None);
         s.finish(s.generation, Ok(data));

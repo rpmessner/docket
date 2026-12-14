@@ -200,6 +200,12 @@ watch-only checkouts (`kind: watch`, empty ticket sections). A failed section ha
   time of a hold step. An empty map means no steps. A missing map means
   “Update docket on <machine> to see steps”. A remote outcome adds `remote_id`
   to the stored step. Upgrade all readers of the checkout before first use.
+- `global` and each repo’s `coordinator` carry a coordinator observation. Null means
+  no control (parked or watch-only); older readers can omit these fields. The observation
+  includes `status` (missing, offline, trouble, choose, live or ended), `version`,
+  opaque checkout `group`, `launch_enabled`, `candidates`, `covered` and `warning`.
+  A live observation has an `address`, an ended one has `ended` (address, exit and
+  millisecond time), and trouble includes `reason`. Coverage is never a focus target.
 - `go` carries `id`, `title`, `priority`, `blocked_by`, `progress`, nullable `hold`
   and `approved_by` (null for a decision, otherwise the granting ticket ID).
 - `pulls` carries `number`, `title`, `url`, `isDraft`, `headRefName`, `baseRefName`,
@@ -229,7 +235,7 @@ Check the connection separately. Only diagnose missing or old docket from a
 definite missing executable, unsupported command or version response.
 
 **Proposed extensions** (not yet available): detail reads, cursors, global
-controls and `notify`. Future example for a machine with no projects:
+limits and `notify`. Future example for a machine with no projects:
 
 ```json
 {"v":1,"read":"overview","lookup":["a1"]}
@@ -394,6 +400,12 @@ in the confirmed result. Reobserve the role and checkout before focusing the
 qualified address, for example `work_mac/t7`. Focus alone is navigation, never
 a launch. On mismatch show the failure and refresh. Never substitute a local
 terminal or start again after focus fails.
+
+`act --owner` uses `target: "coordinator"`, the project key (null for global),
+and the observation version. `choose_coordinator` takes `{"address":"t7"}`;
+`start`, `resume` and `fresh` take `{}`. A confirmation adds the verified
+`address`. Focus uses a new overview read, not an owner action. It checks the
+machine identity, store, version and address before calling the local Herdr app.
 
 R13b. (accepted as drafted, 2026-12-14) The open window tracks ready intervals and pull
 outcomes per machine. Establish startup baselines once. A reconnect isn't a new
