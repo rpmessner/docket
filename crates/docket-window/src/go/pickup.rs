@@ -1,0 +1,111 @@
+use crate::{Model, Shell, pulls::Feed};
+use docket_core::{
+    Repository, Ticket, graph,
+    pickup::{Pickup, classify, open_question},
+};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+pub(crate) struct Approved<'a> {
+    pub ticket: &'a Ticket,
+    pub state: Pickup,
+    pub owner_step: bool,
+    pub reason: Option<String>,
+    pub warning: Option<String>,
+    pulls_checked: bool,
+}
+impl Approved<'_> {
+    pub(crate) fn wire(self) -> docket_wire::Pickup {
+        docket_wire::Pickup {
+            pickup: self.state.key().into(),
+            reason: self.reason,
+            warning: self.warning,
+            pulls_checked: self.pulls_checked,
+        }
+    }
+}
+
+impl Model {
+    pub(crate) fn pickup<'a>(
+        &self,
+        pulls: &Feed,
+        root: &Path,
+        ticket: &'a Ticket,
+        building: bool,
+    ) -> Approved<'a> {
+        let id = &ticket.id;
+        let hold = self.holds.get(root).and_then(|map| map.get(id));
+        let question = self
+            .questions
+            .get(root)
+            .and_then(|qs| open_question(qs, id));
+        let pull = pulls.branch_pull(root, id);
+        let target = hold.map(|h| h.waits_on.as_str());
+        let state = classify(building, target, question.is_some(), pull.is_some());
+        let reason = if building {
+            None
+        } else {
+            hold.map(|h| h.reason.clone())
+                .or_else(|| question.map(|q| q.header.title.clone()))
+                .or_else(|| pull.map(|n| format!("Pull request #{n}")))
+        };
+        Approved {
+            ticket,
+            state,
+            owner_step: !building && target == Some("owner"),
+            reason,
+            warning: None,
+            pulls_checked: pulls.checked(root),
+        }
+    }
+}
+
+impl Shell {
+    pub(crate) fn pickup_by_repo(
+        &self,
+    ) -> BTreeMap<PathBuf, BTreeMap<String, docket_wire::Pickup>> {
+        self.model
+            .iter()
+            .flat_map(|m| &m.repos)
+            .filter_map(crate::model::Checkout::readable)
+            .map(|repo| {
+                let rows = self
+                    .approved(repo)
+                    .into_iter()
+                    .map(|r| (r.ticket.id.clone(), r.wire()))
+                    .collect();
+                (repo.root.clone(), rows)
+            })
+            .collect()
+    }
+    pub(crate) fn approved<'a>(&self, repo: &'a Repository) -> Vec<Approved<'a>> {
+        let Some(model) = &self.model else {
+            return Vec::new();
+        };
+        let Some(queue) = model.queue.get(&repo.root) else {
+            return Vec::new();
+        };
+        // A new blocker removes a ready edge, not a running build.
+        let running = self.live.iter().flatten().filter(|id| !queue.contains(*id));
+        queue
+            .iter()
+            .chain(running)
+            .filter_map(|id| {
+                let ticket = repo.get(id)?;
+                repo.go_source(id)?;
+                let mut row = model.pickup(
+                    &self.pulls,
+                    &repo.root,
+                    ticket,
+                    graph::building(ticket, self.live.as_ref()),
+                );
+                if row.state == Pickup::Unclaimed {
+                    row.warning = self.pickup_warning(&repo.root, id);
+                }
+                Some(row)
+            })
+            .collect()
+    }
+}

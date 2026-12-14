@@ -4,6 +4,8 @@ use super::{Repository, RepositoryError, invalid, io};
 use crate::{Role, Status, ticket::GoMark, valid_id};
 use std::{fs, io::ErrorKind, path::Path};
 
+mod holds;
+
 fn directory(path: &Path) -> Result<bool, RepositoryError> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => Ok(true),
@@ -103,6 +105,7 @@ impl Repository {
                     .map_err(|e: std::num::ParseIntError| invalid(&limit, e.to_string()))?,
             );
         }
+        self.read_holds(&dir.join("hold"))?;
         let go = dir.join("go");
         if !directory(&go)? {
             return Ok(());

@@ -115,7 +115,7 @@ pub(crate) enum List {
     All,
     Ready,
     Unmarked,
-    Go,
+    Go { unclaimed: bool },
 }
 #[derive(Serialize)]
 struct Ready<'a> {
@@ -123,6 +123,44 @@ struct Ready<'a> {
     ticket: &'a Ticket,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     stale_claim: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pickup: Option<docket_core::pickup::Pickup>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hold: Option<&'a docket_core::pickup::Hold>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pulls_checked: Option<bool>,
+}
+#[derive(Default)]
+struct Facts {
+    holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
+    questions: Vec<docket_core::question::Question>,
+}
+impl Facts {
+    fn read(repo: &Repository) -> io::Result<Self> {
+        let holds = repo
+            .active_holds(&docket_core::coordinator::Config::read()?.repos)
+            .map_err(io::Error::other)?;
+        let questions = if Repository::main_checkout(&repo.root)
+            .map_err(io::Error::other)?
+            .join("docket.toml")
+            .is_file()
+        {
+            docket_core::question::Questions::open(&repo.root)
+                .and_then(|q| q.list())
+                .map_err(io::Error::other)?
+        } else {
+            Vec::new()
+        };
+        Ok(Self { holds, questions })
+    }
+    fn pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
+        docket_core::pickup::classify(
+            false,
+            self.holds.get(&ticket.id).map(|h| h.waits_on.as_str()),
+            docket_core::pickup::open_question(&self.questions, &ticket.id).is_some(),
+            false,
+        )
+    }
 }
 pub(crate) fn tickets(
     repo: &Repository,
@@ -137,7 +175,7 @@ pub(crate) fn tickets(
         live_labels()?
     };
     let live = snapshot.as_ref();
-    let tickets = match list {
+    let mut tickets = match list {
         List::Unmarked => repo
             .waiting_go(live)
             .into_iter()
@@ -146,10 +184,18 @@ pub(crate) fn tickets(
                     && kind.is_none_or(|k| k == ticket.ticket_type.as_str())
             })
             .collect(),
-        List::Go => repo.ready_go_with_live(status, kind, live),
+        List::Go { .. } => repo.ready_go_with_live(status, kind, live),
         List::Ready => repo.ready_with_live(status, kind, live),
         List::All => repo.list(status, kind),
     };
+    let facts = if matches!(list, List::Go { .. }) {
+        Facts::read(repo)?
+    } else {
+        Facts::default()
+    };
+    if matches!(list, List::Go { unclaimed: true }) {
+        tickets.retain(|ticket| facts.pickup(ticket) == docket_core::pickup::Pickup::Unclaimed);
+    }
     if use_json {
         if matches!(list, List::All) {
             return json(&tickets);
@@ -160,6 +206,9 @@ pub(crate) fn tickets(
                 .map(|ticket| Ready {
                     ticket,
                     stale_claim: docket_core::graph::stale_claim(ticket, live),
+                    pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
+                    hold: facts.holds.get(&ticket.id),
+                    pulls_checked: matches!(list, List::Go { .. }).then_some(false),
                 })
                 .collect::<Vec<_>>(),
         );
@@ -177,7 +226,7 @@ pub(crate) fn tickets(
         if matches!(list, List::Unmarked) {
             return writeln!(out, "Nothing is waiting for your Go.");
         }
-        if matches!(list, List::Go) {
+        if matches!(list, List::Go { .. }) {
             return writeln!(out, "No matching approved work is ready.");
         }
         if matches!(list, List::Ready) {

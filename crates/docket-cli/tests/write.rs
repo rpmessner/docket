@@ -153,6 +153,7 @@ mod tests {
             assert_eq!(
                 repo.ok(&["ready", "--go", "--json"]),
                 repo.ok(&["ls", "--json"])
+                    .replace("}]", r#","pickup":"unclaimed","pulls_checked":false}]"#)
             );
         }
         repo.ok(&["go", "test-1", "--clear", "--owner"]);

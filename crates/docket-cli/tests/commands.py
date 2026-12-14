@@ -98,7 +98,11 @@ class Commands(unittest.TestCase):
         with tempfile.TemporaryDirectory() as linked:
             git('worktree', 'add', '-q', '-b', 'other', linked)
             mark = self.read('go', 'test-1', '--owner')
-            self.assertEqual(self.read('ready', '--go', cwd=linked), [mark])
+            self.assertEqual(self.read('ready', '--go', cwd=linked),
+                             [dict(mark, pickup='unclaimed', pulls_checked=False)])
+            with unittest.mock.patch.dict(os.environ, HC_TERMINAL_ID='t8'):
+                hold = self.read('hold', 'test-1', '--reason', 'Split it', cwd=linked)
+            self.assertEqual(self.read('hold', '--list'), {'test-1': hold})
             self.read('build-limit', '--repo', '2', '--owner', cwd=linked)
             self.assertEqual((self.root / '.git/docket/build-limit').read_text().strip(), '2')
             for path in [linked, self.root]:
@@ -110,6 +114,7 @@ class Commands(unittest.TestCase):
             self.assertNotIn('go:', (self.root / 'tickets/test-1.md').read_text())
             self.read('go', 'test-1', '--clear', '--owner', cwd=linked)
             self.assertFalse(self.read('ready', '--go'))
+            self.assertFalse(self.read('hold', '--list'))
             # A competing writer either sees the first timestamp or refuses a stale edit.
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(2) as pool:
@@ -138,6 +143,9 @@ class Commands(unittest.TestCase):
             self.put('test-2')
             # An older branch cannot distinguish deleted tickets from newly filed ones.
             mark = self.read('go', 'test-2', '--owner')
+            with unittest.mock.patch.dict(os.environ, HC_TERMINAL_ID='t8'):
+                self.read('hold', 'test-2', '--reason', 'Split it')
+            self.assertFalse(self.read('hold', '--list', cwd=linked))
             check = self.run_cli('check', cwd=linked)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
             result = json.loads(check.stdout)
@@ -147,7 +155,9 @@ class Commands(unittest.TestCase):
             cleaned = self.run_cli('check', '--clean-go', '--owner', cwd=linked)
             self.assertNotEqual(cleaned.returncode, 0)
             self.assertIn('main checkout', cleaned.stderr)
-            self.assertEqual(self.read('ready', '--go'), [mark])
+            self.read('release', 'test-2')
+            self.assertEqual(self.read('ready', '--go'),
+                             [dict(mark, pickup='unclaimed', pulls_checked=False)])
             self.read('update', 'test-1', '--title', 'Change', cwd=linked)
             hook = self.root / '.git/hooks/pre-commit'
             hook.parent.mkdir(exist_ok=True)

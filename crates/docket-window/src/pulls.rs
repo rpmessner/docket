@@ -96,6 +96,22 @@ impl Feed {
             self.requested = Some(Trigger::Switch);
         }
     }
+    pub(super) fn checked(&self, root: &Path) -> bool {
+        self.listings
+            .get(root)
+            .is_some_and(|cache| cache.rows.is_some() && cache.error.is_none())
+    }
+    pub(super) fn branch_pull(&self, root: &Path, id: &str) -> Option<u64> {
+        let rows = self.listings.get(root)?.rows.as_ref()?;
+        rows.iter()
+            .find(|p| {
+                p.sources
+                    .ordered
+                    .first()
+                    .is_some_and(|ids| ids.iter().any(|s| s == id))
+            })
+            .map(|p| p.number)
+    }
     pub(super) fn settled(&self, root: &Path) -> bool {
         self.listings.get(root).is_some_and(|cache| {
             cache.remote.repo().is_none() || cache.rows.is_some() || cache.error.is_some()
@@ -263,6 +279,7 @@ impl Shell {
                     if cache.finish(result, cx.background_executor().now()) {
                         Self::read_pulls(root, cache, shell.pulls.path.clone(), cx);
                     }
+                    shell.wake_ready(false, cx);
                     shell.check_alerts(cx);
                     cx.notify();
                 }

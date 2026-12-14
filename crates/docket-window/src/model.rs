@@ -9,6 +9,7 @@ use std::{
 #[derive(Deserialize, Default)]
 struct Config {
     owner_name: Option<String>,
+    unclaimed_minutes: Option<u64>,
     #[serde(flatten)]
     routing: docket_core::coordinator::Config,
     #[serde(default)]
@@ -30,6 +31,7 @@ pub(super) struct QuestionFeed {
 #[derive(Default)]
 pub(super) struct QuestionSnapshot {
     pub records: BTreeMap<PathBuf, Vec<Question>>,
+    failed: std::collections::BTreeSet<PathBuf>,
     pub notices: Vec<String>,
 }
 impl QuestionFeed {
@@ -57,9 +59,12 @@ impl QuestionFeed {
                 Ok(records) => {
                     snapshot.records.insert(root.clone(), records);
                 }
-                Err(e) => snapshot
-                    .notices
-                    .push(format!("Could not read questions for {}: {e}", name(root))),
+                Err(e) => {
+                    snapshot.failed.insert(root.clone());
+                    snapshot
+                        .notices
+                        .push(format!("Could not read questions for {}: {e}", name(root)));
+                }
             }
         }
         snapshot
@@ -141,6 +146,8 @@ pub(super) fn io_reason(error: &std::io::Error) -> String {
 #[derive(Default)]
 pub(super) struct Model {
     pub owner_name: Option<String>,
+    pub unclaimed_minutes: Option<u64>,
+    pub holds: BTreeMap<PathBuf, BTreeMap<String, docket_core::pickup::Hold>>,
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
     pub config_path: PathBuf,
@@ -155,6 +162,7 @@ pub(super) struct Model {
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
     pub question_notices: Vec<String>,
+    pub unreadable_questions: std::collections::BTreeSet<PathBuf>,
     pub feed: QuestionFeed,
     pub roots: BTreeMap<PathBuf, PathBuf>,
     pub watch: Option<std::sync::Arc<Watch>>,
@@ -178,6 +186,21 @@ impl Model {
                 "Could not read timeline for {}: {error}",
                 name(&repo.root)
             )),
+        }
+        match repo.active_holds(&self.routing.repos) {
+            Ok(holds) => {
+                self.holds.insert(repo.root.clone(), holds);
+            }
+            Err(error) => {
+                self.repos.push(Checkout {
+                    root: repo.root,
+                    health: Health::Unreadable {
+                        reason: cause(&error),
+                        since: jiff::Zoned::now().to_string(),
+                    },
+                });
+                return;
+            }
         }
         self.queue.insert(
             repo.root.clone(),
@@ -206,6 +229,7 @@ impl Model {
         let store = main.join(".git/docket");
         self.observe(&store);
         self.observe(&store.join("go"));
+        self.observe(&store.join("hold"));
         self.observe(&store.join("migrated"));
         if main != root {
             self.observe(&Repository::git_dir(root)?);
@@ -266,6 +290,7 @@ impl Model {
                 config.clone_into(&mut model.config_path);
                 model.limits = data.builds;
                 model.notifications = data.notifications;
+                model.unclaimed_minutes = data.unclaimed_minutes;
                 for path in model.routing.repos.clone() {
                     let root = docket_platform::expand_home(path);
                     match model.load_checkout(&root) {
@@ -304,6 +329,7 @@ impl Model {
         model
     }
     pub(super) fn set_questions(&mut self, snapshot: QuestionSnapshot) {
+        self.unreadable_questions = snapshot.failed;
         self.questions = snapshot.records;
         self.question_notices = snapshot.notices;
     }

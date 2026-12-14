@@ -19,6 +19,37 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         Repository::init(root, prefix)?;
         return output::initialized(prefix, args.json).map_err(CliError::Stdout);
     }
+    if matches!(args.cmd.path, "hold" | "release") {
+        let repo = Repository::load(root)?;
+        if args.cmd.path == "hold" && options.contains_key("--list") {
+            if !args.words.is_empty() || options.len() != 1 {
+                return Err(usage("use hold --list without a ticket or reason").into());
+            }
+            let holds = repo.active_holds(&docket_core::coordinator::Config::read()?.repos)?;
+            return output::json(&holds).map_err(CliError::Stdout);
+        }
+        let [id] = args.words.as_slice() else {
+            return Err(usage("give one ticket id").into());
+        };
+        if args.cmd.path == "release" {
+            repo.release(id)?;
+            return output::json(id).map_err(CliError::Stdout);
+        }
+        let reason = options
+            .get("--reason")
+            .ok_or_else(|| usage("hold requires --reason"))?;
+        let by = std::env::var("HC_TERMINAL_ID")
+            .map_err(|_missing| usage("run hold in a Herdr terminal"))?;
+        let target = options.get("--waits-on").copied().unwrap_or("rescope");
+        let hold = repo.hold(
+            id,
+            reason,
+            target,
+            &by,
+            &docket_core::coordinator::Config::read()?.repos,
+        )?;
+        return output::json(&hold).map_err(CliError::Stdout);
+    }
     if args.cmd.path == "go" {
         let role = options
             .contains_key("--owner")

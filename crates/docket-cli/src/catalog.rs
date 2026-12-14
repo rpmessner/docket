@@ -170,7 +170,12 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--go",
                 "",
-                "Only owner-approved work, including via an epic. Sort by priority then ID."
+                "Only owner-approved work, including via an epic. Sort by priority then ID. JSON includes pickup. The CLI does not check pull requests; the window does."
+            ),
+            (
+                "--unclaimed",
+                "",
+                "With --go, omit holds and open owner questions. Pull requests are not checked."
             )
         ],
         ["ready", "ready --type bug", "ready --go --json"],
@@ -387,6 +392,34 @@ pub(crate) static COMMANDS: &[Command] = &[
         ],
         ["triage --list", "triage app-1 still-wanted --owner"],
         "JSON array of age facts or Backlog entries, or the edited ticket as JSON."
+    ),
+    command!(
+        Write,
+        "hold",
+        "Record why approved work is waiting.",
+        "<id> --reason <text> [--waits-on owner|<ticket-id>] | --list",
+        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.",
+        &[
+            ("--reason", "TEXT", "What needs to happen."),
+            (
+                "--waits-on",
+                "TARGET",
+                "owner or a ticket in a configured repo."
+            ),
+            ("--list", "", "Show active holds.")
+        ],
+        ["hold app-1 --reason 'Split the task'", "hold --list --json"],
+        "Hold or active holds keyed by ticket ID."
+    ),
+    command!(
+        Write,
+        "release",
+        "Release a hold without clearing Go.",
+        "<id>",
+        "The window can announce the ticket again when it is ready.",
+        &[],
+        ["release app-1", "release app-1 --json"],
+        "Released ticket ID."
     ),
     command!(
         Write,

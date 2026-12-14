@@ -123,6 +123,9 @@ pub struct WindowState {
     #[serde(default)]
     pub go_by_repo: std::collections::BTreeMap<PathBuf, usize>,
     #[serde(default)]
+    pub pickup_by_repo:
+        std::collections::BTreeMap<PathBuf, std::collections::BTreeMap<String, Pickup>>,
+    #[serde(default)]
     pub backlog_by_repo: std::collections::BTreeMap<PathBuf, usize>,
     #[serde(default)]
     pub backlog: std::collections::BTreeMap<PathBuf, Vec<String>>,
@@ -134,6 +137,14 @@ pub struct WindowState {
     pub scroll: Scroll,
     pub size: [f32; 2],
 }
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Pickup {
+    pub pickup: String,
+    pub reason: Option<String>,
+    pub warning: Option<String>,
+    pub pulls_checked: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Scroll {
     pub board: [f32; 2],

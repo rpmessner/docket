@@ -161,6 +161,7 @@ impl Shell {
             pulls_by_repo: repos()
                 .filter_map(|(i, r)| self.pull_count(i).map(|n| (r.root.clone(), n)))
                 .collect(),
+            pickup_by_repo: self.pickup_by_repo(),
             go_by_repo: repos()
                 .map(|(index, repo)| (repo.root.clone(), self.go_count(index)))
                 .collect(),
@@ -170,17 +171,20 @@ impl Shell {
             epic: self.epic(),
             zoom: graph.then_some(zoom),
             pan: graph.then_some(pan),
-            scroll: docket_wire::Scroll {
-                board: xy(self.scroll.board.offset()),
-                questions: xy(self.scroll.questions.offset()),
-                timeline: xy(self.scroll.timeline.offset()),
-                list: xy(self.list_scroll.0.borrow().base_handle.offset()),
-                drawer: xy(self.scroll.drawer.offset()),
-                repos: xy(self.scroll.repos.offset()),
-                notices: xy(self.scroll.notices.offset()),
-                finished: xy(self.scroll.finished.offset()),
-            },
+            scroll: self.scroll_state(),
             size: [self.size.width.into(), self.size.height.into()],
+        }
+    }
+    fn scroll_state(&self) -> docket_wire::Scroll {
+        docket_wire::Scroll {
+            board: xy(self.scroll.board.offset()),
+            questions: xy(self.scroll.questions.offset()),
+            timeline: xy(self.scroll.timeline.offset()),
+            list: xy(self.list_scroll.0.borrow().base_handle.offset()),
+            drawer: xy(self.scroll.drawer.offset()),
+            repos: xy(self.scroll.repos.offset()),
+            notices: xy(self.scroll.notices.offset()),
+            finished: xy(self.scroll.finished.offset()),
         }
     }
     fn epic(&self) -> Option<String> {

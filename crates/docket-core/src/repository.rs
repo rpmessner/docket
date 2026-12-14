@@ -61,6 +61,7 @@ pub struct Repository {
     legacy: BTreeMap<String, ticket::GoMark>,
     stale: Vec<String>,
     unknown: Vec<String>,
+    holds: BTreeMap<String, crate::pickup::Hold>,
     hashes: BTreeMap<String, String>,
     pub repo_limit: Option<u32>,
 }
@@ -200,6 +201,7 @@ impl Repository {
             legacy: BTreeMap::new(),
             stale: Vec::new(),
             unknown: Vec::new(),
+            holds: BTreeMap::new(),
             hashes,
             repo_limit: None,
             config: crate::config::Config::load(root)?,

@@ -179,7 +179,14 @@ fn warn_missing_steering(
     repo: &Repository,
     warnings: &mut Vec<String>,
 ) -> Result<(), RepositoryError> {
-    if repo.has_missing_steering() && Repository::is_main_checkout(&repo.root)? {
+    if (repo.has_missing_steering() || repo.unknown_holds().next().is_some())
+        && Repository::is_main_checkout(&repo.root)?
+    {
+        for id in repo.unknown_holds() {
+            warnings.push(format!(
+                "hold for missing ticket {id}; run docket release {id}"
+            ));
+        }
         for id in repo.unknown_go() {
             warnings.push(format!(
                 "go mark for missing ticket {id}; owner can run docket check --clean-go --owner"
