@@ -119,6 +119,31 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
         }
         Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
         Job::Write => write::run(&Repository::discover(&env::current_dir()?)?, args)?,
+        Job::Read if args.cmd.path == "pull sent-back" => {
+            let records = docket_core::pull::sent_back::list(args.words.first().copied())?;
+            if json {
+                output::json(&records).map_err(CliError::Stdout)?;
+            } else {
+                let mut out = io::stdout().lock();
+                for r in records {
+                    writeln!(out, "{} {} at {} · {:?}", r.at, r.pull, r.head, r.delivery)
+                        .map_err(CliError::Stdout)?;
+                    if let Some(base) = r.conflicts_with {
+                        writeln!(out, "  conflicts with {base:?}").map_err(CliError::Stdout)?;
+                    }
+                    for check in r.checks {
+                        writeln!(
+                            out,
+                            "  {:?}: {:?} {:?}",
+                            check.name,
+                            check.conclusion,
+                            check.link.unwrap_or_default()
+                        )
+                        .map_err(CliError::Stdout)?;
+                    }
+                }
+            }
+        }
         Job::Read if args.cmd.path == "pull show" => {
             #[derive(serde::Serialize)]
             struct Missing<'a> {

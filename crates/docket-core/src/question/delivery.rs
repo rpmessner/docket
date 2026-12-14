@@ -63,8 +63,65 @@ pub fn watched_pull(address: String, url: &str) -> Result<(), String> {
         return Err("Invalid pull URL".into());
     }
     let line = format!("[docket pull] Approved. Verify: docket pull show {url} --json");
+    pull_notice(address, &line)
+}
+
+fn pull_notice(address: String, line: &str) -> Result<(), String> {
     let name = get(&address)?.name;
-    guarded(&Asker { name, address }, &line, &line).map_err(DeliveryError::reason)
+    guarded(&Asker { name, address }, line, line).map_err(DeliveryError::reason)
+}
+
+// Even a done agent can fall back to a shell. Limit forge identifiers to
+// plain text and keep links and the original untrusted names in the record.
+fn identifier(text: &str) -> String {
+    text.chars()
+        .take(120)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || " ._-/".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Notify the coordinator about a published request for a fix.
+/// # Errors
+/// Reject malformed identities and report guarded delivery failures.
+pub fn sent_back(address: String, record: &crate::pull::sent_back::Record) -> Result<(), String> {
+    let url = &record.pull;
+    let (slug, number) = crate::forge::pull_identity(url).ok_or("Invalid pull URL")?;
+    let (_, repo) = slug.split_once('/').ok_or("Invalid repository")?;
+    let sha = record
+        .head
+        .get(..7)
+        .filter(|s| s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .ok_or("Invalid commit")?;
+    let mut reasons = Vec::new();
+    if let Some(base) = &record.conflicts_with {
+        reasons.push(format!("conflicts with {}", identifier(base)));
+    }
+    if !record.checks.is_empty() {
+        let mut names: Vec<_> = record
+            .checks
+            .iter()
+            .take(20)
+            .map(|c| identifier(&c.name))
+            .collect();
+        if record.checks.len() > names.len() {
+            names.push("...".into());
+        }
+        reasons.push(format!("checks failed: {}", names.join(", ")));
+    }
+    let reason = reasons.join(", ");
+    let line = format!(
+        "[docket] {repo} #{number} sent back: {reason} at {sha}. Run: docket pull sent-back {url}"
+    );
+    if line.len() > 4096 {
+        return Err("Send-back notice too long".into());
+    }
+    pull_notice(address, &line)
 }
 
 /// Choose the recipient after publication. Fall back only before attempting a send:

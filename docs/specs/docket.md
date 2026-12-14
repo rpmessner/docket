@@ -568,6 +568,30 @@ Screen states and their words:
     counts these rows, not receipts or approved work. Mark all go previews and marks only
     ready rows. Approval never overrides dependencies, live builds or pickup rules.
 
+38. (owner, docket-dnc.37.23) A failed check or merge conflict takes precedence over
+    earlier approval in the row, without changing the approval. Conflicts win the label.
+    Report both reasons if both apply. Derive the row again on each listing:
+
+    | State | Owner action and result |
+    | --- | --- |
+    | Mergeable | Approve → Approved |
+    | Pending or Draft | Keep the secondary approval action. No send-back. |
+    | Failing or Conflicts | Send back for a fix → SentBack |
+    | SentBack | Show time and delivery. Send again only for an undelivered or unconfirmed notice. |
+    | Approved | Keep the approval receipt unless the pull fails or conflicts. |
+
+    SentBack requires the same pull URL and head and a current failure or conflict.
+    A new failing head needs a new decision. Count only rows awaiting action.
+    Save before notifying the repo’s coordinator through the approval delivery path.
+    The notice gives the repo, number, reason, short head and `docket pull sent-back URL`.
+    No GitHub writes. No question, answer or approval evidence.
+
+    Use the local data directory like watched approvals, in a separate `sent-back/`
+    tree keyed by owner, repo, number and head. This keeps delivery receipts out of
+    both Git and the merge guard. `docket pull sent-back [URL] [--json]` lists the
+    records, including failed check names, conclusions and links, conflicting base,
+    timestamp and latest delivery result. Retrying updates the same head’s record.
+
 ## Acceptance checks
 
 1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show

@@ -4,6 +4,7 @@ use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
 mod onboarding;
+mod send_back;
 
 // Run against a recording hc without touching the parent test runner's PATH.
 fn isolated(test: &str) -> bool {
@@ -78,7 +79,7 @@ esac"#,
         .env("DOCKET_WAKE_TEST", "1")
         .env(
             "STATUS",
-            if matches!(test, "pulls" | "approved_merge") {
+            if matches!(test, "pulls" | "approved_merge" | "send_back::watched") {
                 "done"
             } else {
                 "working"

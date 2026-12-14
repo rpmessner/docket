@@ -127,8 +127,8 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "pull",
-        "Verify local approval for watched pull requests.",
-        "show <url>",
+        "Read local approvals and requests for fixes.",
+        "show <url> | sent-back [url]",
         "Read the owner's decision outside the checkout.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
@@ -143,6 +143,16 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "approved, pull and, if accepted, at, by, source and confirmation evidence."
+    ),
+    command!(
+        Read,
+        "pull sent-back",
+        "List requests for fixes, optionally for one pull request.",
+        "[url]",
+        "Newest first, one record per pull URL and head. Never approval.",
+        &[],
+        ["pull sent-back", "pull sent-back \"$url\" --json"],
+        "Pull URL, head, time, conflicts, failed checks and delivery."
     ),
     command!(
         Read,

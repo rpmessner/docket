@@ -1,4 +1,5 @@
-//! Durable, local owner decisions for pull-only checkouts. Never open a question store.
+//! Durable, local pull decisions. Never open a question store.
+pub mod sent_back;
 use crate::forge::pull_identity;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -66,21 +67,7 @@ impl Approval {
     /// Returns an error for invalid URLs, duplicate decisions or filesystem failures.
     pub fn publish(root: &Path, url: &str) -> io::Result<()> {
         let file = path(url)?;
-        let dir = file
-            .parent()
-            .ok_or_else(|| io::Error::other("No approval directory"))?;
-        let root = root.canonicalize()?;
-        for parent in dir.ancestors() {
-            if parent.try_exists()? {
-                if parent.canonicalize()?.starts_with(&root) {
-                    return Err(io::Error::other(
-                        "Approval directory inside watched checkout",
-                    ));
-                }
-                break;
-            }
-        }
-        fs::create_dir_all(dir)?;
+        let dir = prepare(root, &file)?;
         let mut temp = tempfile::NamedTempFile::new_in(dir)?;
         serde_json::to_writer_pretty(
             &mut temp,
@@ -90,4 +77,23 @@ impl Approval {
         drop(temp.persist_noclobber(&file).map_err(|e| e.error)?);
         fs::File::open(dir)?.sync_all()
     }
+}
+
+fn prepare<'a>(root: &Path, file: &'a Path) -> io::Result<&'a Path> {
+    let dir = file
+        .parent()
+        .ok_or_else(|| io::Error::other("No approval directory"))?;
+    let root = root.canonicalize()?;
+    for parent in dir.ancestors() {
+        if parent.try_exists()? {
+            if parent.canonicalize()?.starts_with(&root) {
+                return Err(io::Error::other(
+                    "Approval directory inside watched checkout",
+                ));
+            }
+            break;
+        }
+    }
+    fs::create_dir_all(dir)?;
+    Ok(dir)
 }
