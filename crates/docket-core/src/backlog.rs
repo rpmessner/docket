@@ -9,7 +9,9 @@ pub struct Parked<'a> {
 }
 
 fn note<'a>((date, rest): (&'a str, &'a str)) -> Option<(&'a str, Option<&'a str>)> {
-    let text = rest.strip_prefix("owner: ")?;
+    let text = rest
+        .strip_prefix("owner: ")
+        .or_else(|| rest.strip_prefix("docket: "))?;
     match text {
         "Backlog" | "deferred" => Some((date, None)),
         _ => Some((date, Some(text.strip_prefix("Backlog: ")?))),

@@ -152,6 +152,10 @@ impl Ticket {
         &self.record.decision
     }
 
+    pub(crate) fn unmarked(&self) -> bool {
+        self.status() != Status::Closed && matches!(self.decision(), Decision::Undecided)
+    }
+
     #[must_use]
     pub const fn is_backlogged(&self) -> bool {
         matches!(self.decision(), Decision::Backlog { .. })

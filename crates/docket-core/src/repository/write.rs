@@ -4,6 +4,7 @@ use super::{Repository, RepositoryError, invalid, io};
 use crate::{Ticket, parse, print};
 
 mod batch;
+mod decision;
 mod triage;
 pub use batch::GoReceipt;
 pub use triage::{Triage, TriageReceipt};
@@ -96,13 +97,18 @@ impl Repository {
     ) -> Result<Ticket, RepositoryError> {
         Self::with_store(root, |dir| {
             Self::write_locked(root, dir, |repo| {
-                let ticket = edit(repo)?;
+                let mut ticket = edit(repo)?;
                 if ticket.is_backlogged() && repo.get(&ticket.id).and_then(Ticket::own_go).is_some()
                 {
                     return Err(std::io::Error::other(format!(
                         "Only the owner can park marked work. Run docket triage {} park --owner",
                         ticket.id
                     )));
+                }
+                if ticket.is_backlogged()
+                    && !repo.get(&ticket.id).is_some_and(Ticket::is_backlogged)
+                {
+                    ticket.park("Deferred by request");
                 }
                 Ok(ticket)
             })
@@ -121,6 +127,22 @@ impl Repository {
         result
     }
 
+    fn checked_text(root: &Path, ticket: &Ticket) -> Result<String, RepositoryError> {
+        let text = print(ticket).map_err(|error| invalid(root, error.to_string()))?;
+        let checked = parse(&text).map_err(|source| RepositoryError::Parse {
+            path: root.into(),
+            source,
+        })?;
+        if checked.id != ticket.id
+            || checked.parent != ticket.parent
+            || checked.discovered_from != ticket.discovered_from
+            || checked.kind.flatten() != ticket.kind.clone().flatten()
+        {
+            return Err(invalid(root, "invalid bare ticket field"));
+        }
+        Ok(text)
+    }
+
     fn write_locked(
         root: &Path,
         store: &Path,
@@ -129,7 +151,7 @@ impl Repository {
         let mut sources = BTreeMap::new();
         let mut repo = Self::load_snapshot(root, Some(&mut sources), Some(store))?;
         let ticket = edit(&repo).map_err(|error| io(root, error))?;
-        if repo.get(&ticket.id) == Some(&ticket) {
+        if !ticket.unmarked() && repo.get(&ticket.id) == Some(&ticket) {
             return Ok((ticket, None));
         }
         let mark = store.join("go").join(&ticket.id);
@@ -153,32 +175,29 @@ impl Repository {
             ));
         }
         let closing = ticket.status() == crate::Status::Closed || repo.stale.contains(&ticket.id);
-        let text = print(&ticket).map_err(|error| invalid(root, error.to_string()))?;
-        let checked = parse(&text).map_err(|source| RepositoryError::Parse {
-            path: root.into(),
-            source,
-        })?;
-        if checked.id != ticket.id
-            || checked.parent != ticket.parent
-            || checked.discovered_from != ticket.discovered_from
-            || checked.kind.flatten() != ticket.kind.clone().flatten()
-        {
-            return Err(invalid(root, "invalid bare ticket field"));
-        }
+        let added = ticket.blocked_by.iter().any(|id| {
+            repo.get(&ticket.id)
+                .is_none_or(|old| !old.blocked_by.contains(id))
+        });
+        let id = ticket.id.clone();
+        let affected = repo.affected(Some(&id));
+        let reason = repo.edit_reason(&ticket);
+        repo.tickets.insert(id.clone(), ticket);
+        repo.validate()?;
+        let mut parked = repo.reconcile(affected, &reason);
+        parked.retain(|other| other != &id);
+        repo.resolve_blockers();
+        let ticket = repo
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| invalid(root, "missing edited ticket"))?;
+        let text = Self::checked_text(root, &ticket)?;
         let dir = root.join("tickets");
         let path = dir.join(format!("{}.md", ticket.id));
         let original = sources.get(&path);
         if original == Some(&text) {
             return Ok((ticket, None));
         }
-        let added = ticket.blocked_by.iter().any(|id| {
-            repo.get(&ticket.id)
-                .is_none_or(|old| !old.blocked_by.contains(id))
-        });
-        repo.tickets.insert(ticket.id.clone(), ticket.clone());
-        repo.validate()?;
-        repo.resolve_inheritance();
-        repo.resolve_blockers();
         if added
             && let Some((_, reason)) = repo
                 .dependency_errors
@@ -187,23 +206,24 @@ impl Repository {
         {
             return Err(invalid(&path, reason.clone()));
         }
-        let ticket = repo
-            .get(&ticket.id)
-            .cloned()
-            .ok_or_else(|| invalid(&path, "missing edited ticket"))?;
+        let mut cascade = decision::Parking::default();
         Self::publish(&path, &text, original.is_some(), "read-only ticket", || {
             let mut current = BTreeMap::new();
             Self::load_snapshot(root, Some(&mut current), Some(store))?;
             if current != sources {
                 return Err(invalid(root, "tickets changed since read"));
             }
+            cascade = repo.save_parking(&parked, &sources)?;
             Ok(())
-        })?;
+        })
+        .map_err(|e| cascade.rollback(e))?;
         let receipt = sources
             .remove(&path)
             .map(|before| TriageReceipt::new(path, before, text));
         if closing {
-            super::store::remove(&mark)?;
+            if Self::is_main_checkout(root)? {
+                super::store::remove(&mark)?;
+            }
         } else if ticket.is_backlogged()
             && let Some(saved) = &receipt
         {
@@ -212,7 +232,7 @@ impl Repository {
             });
             if let Err(error) = consume.and_then(|()| super::store::remove(&mark)) {
                 saved.restore_ticket()?;
-                return Err(error);
+                return Err(cascade.rollback(error));
             }
         }
         Ok((ticket, receipt))

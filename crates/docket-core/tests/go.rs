@@ -326,7 +326,7 @@ mod tests {
             .edit_go("test-1", false, Some(Owner))
             .expect("revoked");
         assert!(receipt.undo(root, Owner).is_err());
-        assert!(load().open_ticket("test-1").is_some());
+        assert!(load().get("test-1").unwrap().is_backlogged());
     }
     #[test]
     fn blocked_siblings_and_conflicting_backlog() {
@@ -360,6 +360,134 @@ mod tests {
     }
 
     #[test]
+    fn open_routes_never_lose_the_decision() {
+        use docket_core::{Role::Owner, Triage, status::Event};
+        for route in [
+            "new",
+            "start",
+            "reopen",
+            "bring",
+            "clear",
+            "clear epic",
+            "close epic",
+            "move",
+            "park epic",
+            "undo epic",
+        ] {
+            let dir = batch_fixture();
+            let root = dir.path();
+            let load = || Repository::load(root).unwrap();
+            let epic = "test-9";
+            let id = "test-9.1";
+            let triage = |id, action| Repository::triage(root, id, action, Owner).unwrap();
+            let mark = |id, on| load().edit_go(id, on, Some(Owner)).unwrap();
+            let change = |id: &str, event| {
+                Repository::write(root, |repo| {
+                    let mut t = repo.get(id).unwrap().clone();
+                    t.transition(event, "2026-12-14");
+                    Ok(t)
+                })
+                .unwrap()
+            };
+            triage(epic, Triage::Park);
+            let receipt = (route != "new").then(|| triage(epic, Triage::MarkGo).1);
+            let task =
+                Repository::write(root, |r| r.new_task("Child".into(), Some(epic.into()))).unwrap();
+            assert_eq!(task.id, id);
+            if route != "new" {
+                assert_eq!(load().go_source(id).unwrap().id, epic);
+            }
+            match route {
+                "new" => (),
+                "start" | "bring" | "reopen" | "clear" => {
+                    mark(id, true);
+                    mark(epic, false);
+                    assert_eq!(load().go_source(id).unwrap().id, id);
+                    if route == "reopen" {
+                        change(id, Event::Close);
+                        change(id, Event::Reopen);
+                    } else {
+                        mark(id, false);
+                        if route == "start" {
+                            change(id, Event::Start);
+                        }
+                        if route == "bring" {
+                            triage(id, Triage::BringBack);
+                        }
+                    }
+                }
+                "clear epic" => mark(epic, false),
+                "close epic" => {
+                    change(epic, Event::Close);
+                }
+                "park epic" => {
+                    triage(epic, Triage::Park);
+                }
+                "undo epic" => receipt.unwrap().undo(root, Owner).unwrap(),
+                _ => {
+                    Repository::write(root, |r| {
+                        let mut t = r.get(id).unwrap().clone();
+                        t.parent = None;
+                        Ok(t)
+                    })
+                    .unwrap();
+                }
+            }
+            let repo = load();
+            let child = repo.get(id).unwrap();
+            assert!(
+                child.is_backlogged() && child.body.contains("Backlog:"),
+                "{route}: {child:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cascade_keeps_fallbacks_and_refuses_an_unwritable_child_before_revoking() {
+        use docket_core::{Role::Owner, TicketType};
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).unwrap();
+        let mark = |id, enabled| load().edit_go(id, enabled, Some(Owner));
+        mark("test-9", true).unwrap();
+        let nested = Repository::write(root, |repo| {
+            let mut epic = repo.new_task("Nested".into(), Some("test-9".into()))?;
+            epic.ticket_type = TicketType::Epic;
+            Ok(epic)
+        })
+        .unwrap();
+        mark(&nested.id, true).unwrap();
+        let leaf = Repository::write(root, |repo| {
+            repo.new_task("Leaf".into(), Some(nested.id.clone()))
+        })
+        .unwrap();
+        assert_eq!(load().go_source(&leaf.id).unwrap().id, nested.id);
+        mark(&nested.id, false).unwrap();
+        assert_eq!(load().go_source(&leaf.id).unwrap().id, "test-9");
+        let path = root.join(format!("tickets/{}.md", leaf.id));
+        let mode = fs::metadata(&path).unwrap().permissions();
+        let mut locked = mode.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&path, locked).unwrap();
+        assert!(mark("test-9", false).is_err());
+        assert_eq!(load().go_source(&leaf.id).unwrap().id, "test-9");
+        assert!(load().get("test-9").unwrap().own_go().is_some());
+        fs::set_permissions(path, mode).unwrap();
+        let store = root.join(".git/docket/go");
+        let mode = fs::metadata(&store).unwrap().permissions();
+        let mut locked = mode.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&store, locked).unwrap();
+        assert!(mark("test-9", false).is_err());
+        fs::set_permissions(store, mode).unwrap();
+        assert_eq!(load().go_source(&leaf.id).unwrap().id, "test-9");
+        mark("test-9", false).unwrap();
+        for id in [&leaf.id, &nested.id] {
+            assert!(load().get(id).unwrap().is_backlogged());
+        }
+    }
+
+    #[test]
     fn park_revokes_direct_go_and_bring_back_does_not_restore_it() {
         use docket_core::{Role::Owner, Triage};
         let dir = batch_fixture();
@@ -369,18 +497,13 @@ mod tests {
         load().edit_go("test-1", true, owner).unwrap();
         Repository::triage(root, "test-1", Triage::Park, Owner).unwrap();
         assert!(!root.join(".git/docket/go/test-1").exists());
-        assert!(
-            load()
-                .edit_go("test-1", true, owner)
-                .unwrap_err()
-                .to_string()
-                .contains("Bring it back first")
-        );
-        Repository::triage(root, "test-1", Triage::BringBack, Owner).unwrap();
-        assert!(load().waiting_go(None).iter().any(|t| t.id == "test-1"));
+        let (ticket, _) = Repository::triage(root, "test-1", Triage::BringBack, Owner).unwrap();
+        assert!(ticket.is_backlogged() && ticket.body.contains("Still in Backlog"));
+        load().edit_go("test-1", true, owner).unwrap();
+        assert!(load().open_ticket("test-1").unwrap().own_go().is_some());
         let (_, receipt) = Repository::triage(root, "test-3", Triage::Park, Owner).unwrap();
-        receipt.undo(root, Owner).unwrap();
-        assert!(load().go_source("test-3").is_none());
+        assert!(receipt.undo(root, Owner).is_err());
+        assert!(load().get("test-3").unwrap().is_backlogged());
         Repository::triage(root, "test-7", Triage::Park, Owner).unwrap();
         assert!(load().go_source("test-7").is_none());
         Repository::triage(root, "test-7", Triage::BringBack, Owner).unwrap();
@@ -564,11 +687,12 @@ mod tests {
         assert!(dir.path().join(".git/docket/go/test-1").is_file());
         assert!(repo.undo_go(&receipt, None).is_err());
         repo.undo_go(&receipt, owner).expect("undo");
-        assert_eq!(load().unmarked_ready(Some(&live)), ids);
+        assert!(load().unmarked_ready(Some(&live)).is_empty());
         assert_eq!(load().ready_go(None, None).len(), 2);
-        let _new = repo
-            .mark_ready(&ids, Some(&live), owner)
-            .expect("mark again");
+        for id in &ids {
+            assert!(repo.get(id).unwrap().is_backlogged());
+            repo.edit_go(id, true, owner).unwrap();
+        }
         assert!(repo.undo_go(&receipt, owner).is_err());
         assert_eq!(load().ready_go(None, None).len(), 4);
     }

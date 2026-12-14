@@ -65,7 +65,39 @@ impl Shell {
         let scope = self.graph.board_epic().map_or(Scope::All, |id| {
             Scope::Project((id != UNASSIGNED).then_some(id))
         });
-        project_board(repo, self.live.as_ref(), scope)
+        self.scoped_dashboard(repo, scope)
+    }
+
+    fn scoped_dashboard<'a>(
+        &self,
+        repo: &'a docket_core::Repository,
+        scope: Scope<'_>,
+    ) -> Dashboard<'a> {
+        let mut board = project_board(repo, self.live.as_ref(), scope);
+        let review: std::collections::BTreeSet<_> = repo.review_edges().map(|(_, id)| id).collect();
+        let mut count = 0_usize;
+        for row in &mut board.rows {
+            for (header, cell) in board.headers.iter().zip(&mut row.cells) {
+                for card in &mut cell.cards {
+                    if review.contains(card.ticket.id.as_str()) {
+                        card.detail = format!("{} · in review", card.ticket.id);
+                        card.compact = Some("in review".into());
+                        if header.state == State::Ready {
+                            count = count.saturating_add(1);
+                        }
+                    }
+                }
+            }
+        }
+        let [_, ready, _, _] = &mut board.headers;
+        if count > 0 {
+            ready.title = if count == ready.count {
+                "In review"
+            } else {
+                "Ready / in review"
+            };
+        }
+        board
     }
     pub(crate) fn board_view(
         &self,
@@ -128,7 +160,7 @@ impl Shell {
                         )),
                 );
             } else {
-                let board = project_board(repo, self.live.as_ref(), Scope::All);
+                let board = self.scoped_dashboard(repo, Scope::All);
                 let [blocked, _, _, closed] = &board.headers;
                 done = done.saturating_add(closed.count);
                 let count = board
@@ -554,6 +586,7 @@ impl Theme {
                     div()
                         .w_full()
                         .truncate()
+                        .map(crate::hit!(format!("board {text}")))
                         .child(shell.update(cx, |_, cx| Board.plain(cx, text)))
                 })
                 .h(px(LINE_HEIGHT)),

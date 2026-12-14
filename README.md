@@ -77,7 +77,7 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   Filter by state, then click a tile or use Tab and Enter to see just that epic.
   **Epic map** or Escape returns to the same place. With one or two epics, Board opens
   all unfinished project rows with a summary of finished projects. Graph opens the first
-  graph directly. On Graph, **Mark N go** on the map covers ready, undecided
+  graph directly. On Graph, **Mark N go** on the map covers ready, legacy unmarked
   tickets across all epics, even those hidden by a filter. Hover or Tab to preview the IDs.
   On Graph, **Needs** names the first outside blocker, even on an Active tile. Click **+N** for
   all blocking tickets or open the graph to see them above the chain. A local link
@@ -92,7 +92,7 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   **Backlog** or **Close as stale** without opening it. Confirm a close in the row. Use **Undo**
   there to reverse a saved change.
 - **Backlog**: parked tickets, oldest first. Click a title to reconsider the ticket, then
-  **Close** to return. **Bring back** reopens it. **Mark go** reopens and approves it;
+  **Close** to return. **Bring back** reopens it only under an approved epic. **Mark go** reopens and approves it;
   one **Undo** reverses both changes. Confirm **Close as stale** to close it instead.
 - **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
 - **Your steps**: things only you can do. **Copy** copies a command or path without running it.
@@ -105,10 +105,10 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.
 
-- **Go**: every undecided ticket except epics with open children. Ready work comes first,
+- **Go**: approved work and any legacy unmarked tickets except epics with open children. Ready work comes first,
   then **Stalled** shows approved tickets with no visible progress and why. **Not ready yet**
-  names the blockers or says **Building**. The badge counts only undecided tickets.
-  Click a title to read it. Choose **Mark go** or **Backlog** on any undecided row. Approving blocked work
+  names the blockers or says **Building**. The badge counts only legacy unmarked tickets.
+  Click a title to read it. Choose **Mark go** or **Backlog** on any unmarked row. Approving blocked work
   doesn't start it. **Mark all go** covers ready rows only. Hover to preview, then click and
   confirm. Both approvals offer **Undo**. **Approved** shows builds,
   holds, unclaimed work and tickets waiting on you for a step, question or pull request.
@@ -240,15 +240,24 @@ The owner approves work ahead of time; a coordinating agent picks it up.
 ```sh
 docket go app-1 --owner          # approve a ticket, or an epic and everything under it
 docket ready --go                # approved, unblocked, not yet started
-docket ready --unmarked --json   # undecided tickets, including blocked and building work
+docket ready --unmarked --json   # should be empty after migration
+docket park-unmarked             # park all legacy unmarked work in this checkout
 docket ready --go --unclaimed    # no hold, open step or question; check pull requests separately
 docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
 
-Parking clears the ticket's own Go mark and suspends inherited approval. **Bring back**
-restores inheritance, not a cleared mark. **Mark go** in Backlog brings the ticket back and
-approves it. On the command line, bring it back before marking it. If `docket check` finds
+New tickets inherit Go from an approved epic or start in Backlog. Removing the last
+approval parks affected work with a dated note. Parking clears the ticket's own Go mark
+and suspends inheritance. **Bring back** needs an approved epic. **Mark go** or
+`docket go ID --owner` brings the ticket back with its own approval.
+
+For older repos, run `docket check` and review the tickets without Go. The coordinator
+can run `docket park-unmarked` once per repo, then commit the changed tickets. This includes
+epics omitted from `ready --unmarked`. A closed ticket with an open blocker also produces
+a warning naming both tickets. Graph and Board label the blocker **in review**.
+
+If `docket check` finds
 an old mark on a Backlog ticket, it stays parked. The owner can run `docket go ID --clear --owner`
 to remove the mark.
 
@@ -266,7 +275,7 @@ Run `docket stalled` in the checkout. It lists approved tickets with no live lab
 open question or owner step, active hold, or open pull request naming the ticket in its
 branch, title or body. A stalled blocker stalls the whole chain. The report groups those
 tickets under the cause. Waiting for a Backlog ticket counts as accounted for; waiting for
-an undecided ticket does not. The window shows the nonzero count beside Builds.
+a legacy unmarked ticket does not. The window shows the nonzero count beside Builds.
 
 For scripts, `docket stalled --json` returns every open non-epic ticket with direct or inherited
 Go. Check `skipped` for unavailable Herdr or pull request reads before acting. Missing data
@@ -467,10 +476,14 @@ All worktrees of one clone share Go marks and the repo build limit. Git does not
 A fresh clone or a second machine gets **no marks and no repo limit**. The global limit stays
 in your user config. To inspect the live files, run `git rev-parse --git-common-dir` and look
 under `docket/go/<ticket-id>` (owner and UTC timestamp) and `docket/build-limit` (a number).
-Closing a ticket clears its Go mark. `docket check` warns about leftover Go marks
-for closed tickets. Only the main checkout warns about entries for missing tickets:
-a linked worktree may predate them. Run `docket check --clean-go --owner` in the main
-checkout to remove both kinds.
+Closing in a linked worktree keeps the mark so the open ticket in main stays approved.
+Closing in the main checkout clears it. Explicit owner revocations affect all worktrees,
+but only park files in the current one. Check other checkouts for unmarked tickets.
+When a closed ticket file arrives in main, the coordinator runs `docket check --clean-closed ID`
+there to clear its leftover Go mark. This is safe to repeat. It refuses a linked checkout or
+a missing or non-closed ticket. `docket check` names this repair for closed tickets. Only main
+warns about marks for missing tickets: a linked checkout may predate them. The broader
+`docket check --clean-go --owner` still removes both kinds in main.
 
 From any worktree, `docket check` also warns about new or edited ticket files left uncommitted
 in the main checkout for more than 24 hours since their last edit. The coordinator publishes

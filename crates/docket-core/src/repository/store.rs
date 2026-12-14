@@ -162,17 +162,44 @@ impl Repository {
         &self.stale
     }
 
+    /// Finish a linked close after the closed ticket file reaches main.
     /// # Errors
-    /// Refuses non-owner cleanup, an unreadable store, or cleaning unknown marks
-    /// from a linked worktree that may simply predate the tickets.
+    /// Refuses any other checkout, missing or non-closed tickets and failed I/O.
+    pub fn clean_closed(root: &Path, id: &str) -> Result<(), RepositoryError> {
+        Self::with_store(root, |dir| {
+            if Self::main_checkout(root)? != root {
+                return Err(invalid(
+                    root,
+                    "Run check --clean-closed in the main checkout.",
+                ));
+            }
+            let repo = Self::local_snapshot(root, None, Some(dir))?;
+            let ticket = repo
+                .get(id)
+                .ok_or_else(|| invalid(root, "ticket not found"))?;
+            if ticket.status() != Status::Closed {
+                return Err(invalid(
+                    root,
+                    format!("{id} is not closed in the main checkout"),
+                ));
+            }
+            remove(&dir.join("go").join(&ticket.id))
+        })
+    }
+
+    /// # Errors
+    /// Refuses non-owner cleanup, an unreadable store, or cleaning closed or
+    /// missing tickets from a linked worktree.
     pub fn clean_go(root: &Path, role: Option<Role>) -> Result<(), RepositoryError> {
         owner(root, role)?;
         Self::with_store(root, |dir| {
             let repo = Self::load_snapshot(root, None, Some(dir))?;
-            if repo.has_missing_steering() && !Self::is_main_checkout(root)? {
+            if (repo.has_missing_steering() || !repo.stale.is_empty())
+                && !Self::is_main_checkout(root)?
+            {
                 return Err(invalid(
                     root,
-                    "Run docket check --clean-go --owner in the main checkout to clean Go marks for missing tickets.",
+                    "Run docket check --clean-go --owner in the main checkout to clean Go marks for closed or missing tickets.",
                 ));
             }
             for id in repo.stale.into_iter().chain(repo.unknown) {
@@ -215,8 +242,22 @@ impl Repository {
     ) -> Result<(), RepositoryError> {
         owner(&self.root, role)?;
         let root = self.root.clone();
+        if enabled && self.get(id).is_some_and(crate::Ticket::is_backlogged) {
+            Self::record_triage(
+                &root,
+                id,
+                crate::Triage::MarkGo,
+                "",
+                self.get(id),
+                Role::Owner,
+            )?;
+            *self = Self::load(&root)?;
+            return Ok(());
+        }
         Self::with_store(&root, |dir| {
-            let mut repo = Self::load_snapshot(&root, None, Some(dir))?;
+            let mut sources = std::collections::BTreeMap::new();
+            let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(dir))?;
+            let affected = repo.affected(Some(id));
             let ticket = repo
                 .tickets
                 .get_mut(id)
@@ -232,15 +273,19 @@ impl Repository {
             if let Some(mark) = ticket.own_go() {
                 save(&path, &encode(&path, mark)?)?;
             }
+            let parked = if enabled {
+                Vec::new()
+            } else {
+                repo.reconcile(affected, &format!("Go removed from {id}"))
+            };
+            let saved = repo.save_parking(&parked, &sources)?;
             if let Some(old) = repo.legacy.get(id) {
-                save(&dir.join("migrated").join(id), &old.at)?;
+                save(&dir.join("migrated").join(id), &old.at).map_err(|e| saved.rollback(e))?;
             }
             if !enabled {
-                remove(&path)?;
-                repo.conflicts.remove(id);
+                remove(&path).map_err(|e| saved.rollback(e))?;
             }
-            repo.resolve_inheritance();
-            *self = repo;
+            *self = Self::load_snapshot(&root, None, Some(dir))?;
             Ok(())
         })
     }

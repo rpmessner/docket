@@ -61,6 +61,111 @@ mod tests {
     }
 
     #[test]
+    fn check_and_repair_legacy_rows_and_warn_on_closed_dependants() {
+        let repo = Repo::new();
+        let check = || repo.ok(&["check", "--json"]);
+        assert!(check().contains("test-1 has no Go; run docket park-unmarked"));
+        assert_eq!(repo.ok(&["park-unmarked"]).trim(), r#"["test-1"]"#);
+        assert!(repo.file("test-1").contains("docket: Backlog:"));
+        assert_eq!(repo.ok(&["park-unmarked"]).trim(), "[]");
+        assert_eq!(repo.ok(&["ready", "--unmarked"]).trim(), "[]");
+        assert!(!check().contains("park-unmarked"));
+        let new = repo.ok(&["new", "Child", "--parent", "test-1"]);
+        assert!(new.contains(r#""status":"deferred""#));
+        for status in ["open", "in_progress"] {
+            assert!(
+                repo.ok(&["update", "test-1.1", "--status", status])
+                    .contains("deferred")
+            );
+        }
+        repo.ok(&["dep", "add", "test-1.1", "test-1"]);
+        repo.ok(&["close", "test-1.1", "--reason", "done"]);
+        assert!(check().contains("closed ticket test-1.1 has open blocker test-1"));
+        assert!(repo.ok(&["reopen", "test-1.1"]).contains("deferred"));
+    }
+
+    #[test]
+    fn linked_close_keeps_main_approved() {
+        let repo = Repo::new();
+        let branch = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let result = repo.run("git", args);
+            assert!(result.status.success(), "{result:?}");
+        };
+        git(&["add", "tickets"]);
+        git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "fixture",
+        ]);
+        git(&[
+            "worktree",
+            "add",
+            "--detach",
+            branch.path().to_str().unwrap(),
+        ]);
+        repo.ok(&["go", "test-1", "--owner"]);
+        let linked = Repo(branch);
+        // Explicit owner revocation changes shared marks, not another checkout's files.
+        linked.ok(&["go", "test-1", "--clear", "--owner"]);
+        assert!(linked.file("test-1").contains("status: deferred"));
+        assert_eq!(repo.file("test-1"), ORIGINAL);
+        assert!(
+            repo.ok(&["check"])
+                .contains("test-1 has no Go; run docket park-unmarked")
+        );
+        linked.ok(&["go", "test-1", "--owner"]);
+        linked.ok(&["close", "test-1", "--reason", "done"]);
+        assert!(linked.ok(&["check"]).contains("stale go mark"));
+        assert!(repo.ok(&["ready", "--go"]).contains("test-1"));
+        assert!(
+            !linked
+                .run(
+                    env!("CARGO_BIN_EXE_docket"),
+                    &["check", "--clean-go", "--owner"]
+                )
+                .status
+                .success()
+        );
+        let clean = ["check", "--clean-closed", "test-1"];
+        let mark = repo.0.path().join(".git/docket/go/test-1");
+        let denied = |checkout: &Repo, args: &[&str]| {
+            let result = checkout.run(env!("CARGO_BIN_EXE_docket"), args);
+            assert!(!result.status.success(), "{args:?}: {result:?}");
+            assert!(mark.is_file());
+        };
+        denied(&repo, &clean);
+        denied(&linked, &clean);
+        assert!(repo.ok(&["ready", "--go"]).contains("test-1"));
+        fs::copy(
+            linked.0.path().join("tickets/test-1.md"),
+            repo.0.path().join("tickets/test-1.md"),
+        )
+        .unwrap();
+        assert!(
+            repo.ok(&["check"])
+                .contains("docket check --clean-closed test-1")
+        );
+        denied(&linked, &clean);
+        denied(&repo, &["check", "--clean-closed", "test-missing"]);
+        denied(
+            &repo,
+            &["check", "--clean-closed", "test-1", "--clean-go", "--owner"],
+        );
+        for _ in 0..2 {
+            let report = repo.ok(&clean);
+            assert!(!report.contains("stale go mark"));
+            assert!(!mark.exists());
+            assert_eq!(repo.file("test-1"), linked.file("test-1"));
+        }
+        assert!(!repo.ok(&["check"]).contains("warnings"));
+    }
+
+    #[test]
     fn triage_undo_preserves_noncanonical_bytes_and_refuses_later_edits() {
         use docket_core::{Repository, Role, Triage};
         let repo = Repo::new();
@@ -72,9 +177,10 @@ mod tests {
             .expect("open")
             .write_all(b"\n\n")
             .expect("seed");
+        repo.ok(&["go", "test-1", "--owner"]);
         let before = repo.file("test-1");
         let (_, receipt) =
-            Repository::triage(root, "test-1", Triage::Park, Role::Owner).expect("triage");
+            Repository::triage(root, "test-1", Triage::StillWanted, Role::Owner).expect("triage");
         receipt.undo(root, Role::Owner).expect("restore");
         assert_eq!(repo.file("test-1"), before);
         let (_, receipt) =
@@ -95,6 +201,7 @@ mod tests {
             .expect("second ticket")
             .write_all(ORIGINAL.replace("test-1", "test-2").as_bytes())
             .expect("seed");
+        repo.ok(&["go", "test-1", "--owner"]);
         repo.ok(&["triage", "test-1", "still-wanted", "--owner"]);
         let first = || {
             let json = repo.ok(&["triage", "--list"]);
@@ -113,7 +220,12 @@ mod tests {
         let backlog = || repo.ok(&["triage", "--backlog", "--json"]);
         assert!(backlog().contains(r#""reason":"Wait for feedback""#));
         assert_eq!(first(), "test-2");
-        repo.ok(&["triage", "test-1", "bring-back", "--owner"]);
+        assert!(
+            repo.ok(&["triage", "test-1", "bring-back", "--owner"])
+                .contains("Still in Backlog")
+        );
+        assert!(backlog().contains("test-1"));
+        repo.ok(&["go", "test-1", "--owner"]);
         assert_eq!(backlog().trim(), "[]");
     }
 
@@ -130,6 +242,7 @@ mod tests {
             );
         }
         assert_eq!(repo.file("test-1"), ORIGINAL);
+        repo.ok(&["go", "test-1", "--owner"]);
         let act = |name| repo.ok(&["triage", "test-1", name, "--owner"]);
         assert!(act("still-wanted").contains("owner: still wanted"));
         assert!(
@@ -146,8 +259,11 @@ mod tests {
     fn cli_shows_one_decision_and_never_parks_over_an_owner_mark() {
         let repo = Repo::new();
         repo.ok(&["update", "test-1", "--type", "epic"]);
-        repo.ok(&["new", "Child", "--parent", "test-1"]);
         repo.ok(&["go", "test-1", "--owner"]);
+        assert!(
+            repo.ok(&["new", "Child", "--parent", "test-1"])
+                .contains(r#""go_from":"test-1""#)
+        );
         let child = || repo.ok(&["show", "test-1.1", "--json"]);
         assert!(child().contains(r#""go_from":"test-1""#));
         repo.ok(&["go", "test-1.1", "--owner"]);
@@ -187,7 +303,7 @@ mod tests {
             );
         }
         repo.ok(&["go", "test-1", "--clear", "--owner"]);
-        assert_eq!(repo.file("test-1"), ORIGINAL);
+        assert!(repo.file("test-1").contains("status: deferred"));
         repo.ok(&["go", "test-1", "--owner"]);
         repo.ok(&["close", "test-1", "--reason", "done"]);
         assert!(!repo.file("test-1").contains("go:"));
@@ -245,14 +361,21 @@ mod tests {
         let closed = pair.compare(&["close", id, "--reason", "done"], id);
         let again = pair.compare(&["close", id, "--reason", "verified"], id);
         assert_eq!(again, closed.replace("done", "verified"));
-        assert_eq!(pair.compare(&["reopen", id], id), ORIGINAL);
-        assert_eq!(pair.compare(&["reopen", id], id), ORIGINAL);
+        for _ in 0..2 {
+            pair.docket.ok(&["reopen", id]);
+            let file = pair.docket.file(id);
+            assert!(
+                file.contains("status: deferred")
+                    && file.contains("closed: null\nclose_reason: null")
+            );
+        }
     }
 
     #[test]
     fn note_appends_inside_first_notes_section() {
         let pair = Pair::new();
         let id = "test-1";
+        pair.docket.ok(&["go", id, "--owner"]);
         let first = pair.compare(&["note", id, "first"], id);
         assert!(first.contains("Hello.\n\n## Notes\n- "));
         assert!(first.ends_with(" user: first\n"));
@@ -269,6 +392,7 @@ mod tests {
         let pair = Pair::new();
         let id = "test-1";
         let child = "test-1.1";
+        pair.docket.ok(&["go", id, "--owner"]);
         pair.compare(&["new", "child", "--parent", id], child);
         let added = pair.compare(&["dep", "add", id, child], id);
         assert!(added.contains(r#"blocked_by: ["test-1.1"]"#));
@@ -379,7 +503,8 @@ mod tests {
         );
         assert!(file.contains("status: deferred\npriority: 0"));
         assert!(file.contains(r#"labels: ["a","z"]"#));
-        assert!(file.ends_with("kind: internal\n---\n\nReplacement\n"));
+        assert!(file.contains("kind: internal\n---\n\nReplacement\n"));
+        assert!(file.ends_with("docket: Backlog: Deferred by request\n"));
         let closed = pair.compare(
             &[
                 "update",
@@ -499,6 +624,7 @@ mod tests {
     #[test]
     fn no_op_preserves_hand_written_header() {
         let repo = Repo::new();
+        repo.ok(&["go", "test-1", "--owner"]);
         let text = ORIGINAL.replace("priority: 2", "priority: 2 # keep");
         fs::File::create(repo.0.path().join("tickets/test-1.md"))
             .expect("ticket")
@@ -516,6 +642,7 @@ mod tests {
     #[test]
     fn stage_is_optional_free_text() {
         let repo = Repo::new();
+        repo.ok(&["go", "test-1", "--owner"]);
         repo.ok(&["stage", "test-1", "Review: \"now\""]);
         assert!(
             repo.ok(&["show", "test-1"])

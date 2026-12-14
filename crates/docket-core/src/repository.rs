@@ -370,6 +370,22 @@ impl Repository {
         })
     }
 
+    /// Closed dependants and their known, still-open blockers (including foreign edges).
+    pub fn review_edges(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.tickets
+            .values()
+            .filter(|t| t.status() == Status::Closed)
+            .flat_map(move |t| {
+                t.blocked_by.iter().filter_map(move |id| {
+                    let status = self
+                        .get(id)
+                        .map(Ticket::status)
+                        .or_else(|| t.foreign_blockers.get(id)?.status)?;
+                    (status != Status::Closed).then_some((t.id.as_str(), id.as_str()))
+                })
+            })
+    }
+
     #[must_use]
     pub fn waiting_go(&self, live: Option<&BTreeSet<String>>) -> Vec<&Ticket> {
         let parents: BTreeSet<_> = self
@@ -382,9 +398,7 @@ impl Repository {
             .tickets
             .values()
             .filter(|t| {
-                (t.ticket_type != TicketType::Epic || !parents.contains(&t.id))
-                    && t.status() != Status::Closed
-                    && matches!(t.decision(), Decision::Undecided)
+                (t.ticket_type != TicketType::Epic || !parents.contains(&t.id)) && t.unmarked()
             })
             .collect();
         rows.sort_by(|a, b| {

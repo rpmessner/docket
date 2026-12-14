@@ -17,6 +17,9 @@ use std::{
 type Options<'a> = BTreeMap<&'a str, &'a str>;
 
 pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
+    if args.cmd.path == "park-unmarked" {
+        return output::json(&Repository::park_unmarked(root)?).map_err(CliError::Stdout);
+    }
     if !matches!(args.cmd.path, "init" | "repo request" | "repo withdraw") {
         return change(root, args);
     }

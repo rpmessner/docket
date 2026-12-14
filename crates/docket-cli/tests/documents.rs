@@ -417,7 +417,14 @@ mod tests {
         let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
         let write = |dir: &Path, id: &str, body: &str| {
             let path = dir.join(format!("tickets/{id}.md"));
-            put(&path, ticket.replace("test-1", id) + body).expect("ticket");
+            put(
+                &path,
+                ticket
+                    .replace("test-1", id)
+                    .replace("status: open", "status: deferred")
+                    + body,
+            )
+            .expect("ticket");
             path
         };
         for id in ["test-1", "test-2", "test-3"] {
@@ -487,7 +494,8 @@ mod tests {
         let repo = fixture();
         let root = repo.path();
         let file = root.join("tickets/test-1.md");
-        let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+            .replace("status: open", "status: deferred");
         put(
             &file,
             ticket.replace("blocked_by: []", "blocked_by: [test-9]"),
@@ -501,7 +509,7 @@ mod tests {
         );
         put(
             &file,
-            ticket.replace("status: open", "status: open\nstage: review"),
+            ticket.replace("status: deferred", "status: deferred\nstage: review"),
         )
         .expect("stage");
         stage(root, &["questions/ex-q1.md"]);

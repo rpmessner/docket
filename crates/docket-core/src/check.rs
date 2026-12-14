@@ -320,11 +320,22 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
                 errors.push(ticket_error(root, e));
             }
             warn_unpublished(root, &mut warnings);
+            for ticket in repo.list(None, None) {
+                if ticket.unmarked() {
+                    warnings.push(format!(
+                        "ticket {} has no Go; run docket park-unmarked",
+                        ticket.id
+                    ));
+                }
+            }
+            for (closed, blocker) in repo.review_edges() {
+                warnings.push(format!("closed ticket {closed} has open blocker {blocker}"));
+            }
             for id in &repo.conflicts {
                 warnings.push(format!("Backlog ticket {id} has a Go mark; owner can run docket go {id} --clear --owner"));
             }
             for id in repo.stale_go() {
-                warnings.push(format!("stale go mark on closed ticket {id}; owner can run docket check --clean-go --owner"));
+                warnings.push(format!("stale go mark on closed ticket {id}; once closed in the main checkout, run docket check --clean-closed {id} there"));
             }
             Some(repo)
         }

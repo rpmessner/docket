@@ -153,6 +153,14 @@ fn grouped_finders() {
 #[test]
 fn grouped_board_mixes_lanes_and_epic_tiles() {
     let mut s = three_projects(1198.);
+    docket_core::Repository::write(&s.dir.path().join("beta"), |repo| {
+        let mut done = repo.new_task("Published".into(), Some("beta-1".into()))?;
+        done.blocked_by.push("beta-1.1".into());
+        done.transition(docket_core::status::Event::Close, "2026-12-14");
+        done.close_reason = Some("Done".into());
+        Ok(done)
+    })
+    .unwrap();
     let root = s.dir.path().join("alpha");
     for n in [3, 4] {
         for suffix in ["", ".1"] {
@@ -177,6 +185,7 @@ fn grouped_board_mixes_lanes_and_epic_tiles() {
     });
     s.draw();
     assert!(s.visible("beta-1.1"));
+    assert!(s.visible("board beta-1.1 · in review"));
     assert!(!s.visible("alpha-1.1"));
     s.hit("tile-alpha-1");
     s.draw();

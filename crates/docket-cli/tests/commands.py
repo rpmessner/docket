@@ -194,7 +194,9 @@ echo '{"terminals":[]}'
             self.assertTrue(any(r.returncode == 0 for r in results))
             for result in results:
                 if result.returncode:
-                    self.assertIn('Ticket changed', result.stderr)
+                    # The linked checkout parked its copy on clear. If main wins,
+                    # that copy now conflicts with the new shared mark.
+                    self.assertRegex(result.stderr, 'Ticket changed|Backlog has a Go mark')
                 else:
                     self.assertEqual(json.loads(result.stdout)['go'], winner)
             with tempfile.TemporaryDirectory() as clone:
@@ -220,7 +222,7 @@ echo '{"terminals":[]}'
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
             result = json.loads(check.stdout)
             self.assertTrue(result['valid'])
-            self.assertFalse(result.get('warnings'))
+            self.assertEqual(result['warnings'], ['ticket test-1 has no Go; run docket park-unmarked'])
             self.assertFalse(self.read('ready', '--go', cwd=linked))
             cleaned = self.run_cli('check', '--clean-go', '--owner', cwd=linked)
             self.assertNotEqual(cleaned.returncode, 0)
@@ -240,7 +242,7 @@ echo '{"terminals":[]}'
             self.assertEqual(self.run_cli('check', cwd=linked).returncode, 2)
 
     def test_obsolete_not_now_is_ignored(self):
-        self.put('test-1')
+        self.put('test-1', status='deferred')
         entry = self.root / '.git/docket/not-now/test-2'
         entry.parent.mkdir(parents=True, exist_ok=True)
         entry.write_text('0' * 64)
@@ -261,8 +263,9 @@ echo '{"terminals":[]}'
         path.rename(path.with_name('test-2'))
         report = self.read('check')
         self.assertTrue(report['valid'])
-        self.assertEqual(len(report['warnings']), 1)
-        self.assertIn('test-2', report['warnings'][0])
+        self.assertEqual(len(report['warnings']), 2)
+        self.assertIn('ticket test-1 has no Go; run docket park-unmarked', report['warnings'])
+        self.assertTrue(any('test-2' in warning for warning in report['warnings']))
         self.read('check', '--clean-go', '--owner')
         self.assertFalse(path.with_name('test-2').exists())
         for invalid in [{}, mark | {'by': 'agent'}, mark | {'at': 'today'}, mark | {'x': 1}]:

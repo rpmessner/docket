@@ -47,6 +47,7 @@ mod tests {
             assert_eq!(out.status.success(), ok, "{args:?}: {out:?}");
             String::from_utf8(out.stdout).expect("json")
         };
+        run(&a, &["go", "aa-1", "--owner"], true);
         let target = b.join("tickets/bb-1.md");
         let original = fs::read_to_string(&target).expect("original");
         for args in [
