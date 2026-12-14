@@ -1,7 +1,9 @@
 //! Native board and shell.
 mod alerts;
+mod answered;
 mod board;
 mod builds;
+mod connection;
 mod control;
 // HeadlessAppContext has no TestAppContext::debug_bounds. Observe real painted
 // bounds without adding a hitbox or a layout child to production windows.
@@ -34,6 +36,7 @@ mod navigation;
 mod prose;
 mod pulls;
 mod questions;
+mod selection;
 mod server;
 mod shot;
 mod theme;
@@ -90,6 +93,7 @@ struct Shell {
     screen: State,
     desk: desk::Desk,
     divider: divider::Divider,
+    selection: selection::Selection,
     desk_focus: Option<gpui::FocusHandle>,
     divider_focus: Option<gpui::FocusHandle>,
     live: Option<BTreeSet<String>>,
@@ -97,6 +101,7 @@ struct Shell {
     limits: builds::State,
     limit_error: Option<(Option<String>, String)>,
     wakes: wake::Ledger,
+    connections: connection::Actions,
     installed: Option<Instant>,
 }
 impl Shell {
@@ -205,6 +210,7 @@ impl Shell {
         Self {
             model: None,
             divider: divider::Divider::load(journal.as_ref()),
+            selection: selection::Selection::default(),
             desk_focus: None,
             divider_focus: None,
             journal,
@@ -244,6 +250,7 @@ impl Shell {
             limits: builds::State::Closed,
             limit_error: None,
             wakes: wake::Ledger::default(),
+            connections: connection::Actions::default(),
             installed: None,
         }
     }
@@ -357,9 +364,7 @@ impl Shell {
     fn poll(cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_secs(15))
-                    .await;
+                cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
                 let config = match this.update(cx, |shell, _| {
                     shell.model.as_ref().map(|m| m.routing.clone())
@@ -368,12 +373,12 @@ impl Shell {
                     Ok(None) => continue,
                     Err(_) => break,
                 };
-                let (routes, watched_routes, builds) = cx
+                let (routes, watched_contacts, builds) = cx
                     .background_spawn(async move {
                         let snapshot = docket_core::herdr::snapshot();
                         (
-                            config.routes(&snapshot),
-                            config.watched_routes(&snapshot),
+                            config.links(&snapshot),
+                            config.watched_contacts(&snapshot),
                             snapshot.map(|s| s.builds),
                         )
                     })
@@ -387,10 +392,10 @@ impl Shell {
                         if let Some(model) = &mut shell.model
                             && (changed
                                 || model.routes != routes
-                                || model.watched_routes != watched_routes)
+                                || model.watched_contacts != watched_contacts)
                         {
                             model.routes = routes;
-                            model.watched_routes = watched_routes;
+                            model.watched_contacts = watched_contacts;
                             shell.wake_ready(false, cx);
                             cx.notify();
                         } else if !shell.wakes.is_empty() {

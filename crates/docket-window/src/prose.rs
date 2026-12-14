@@ -79,6 +79,7 @@ pub(super) struct Prose<'a> {
     body: &'static str,
     source: String,
     remote: bool,
+    pane: crate::selection::Pane,
     question: Option<String>,
     siblings: Arc<[String]>,
 }
@@ -112,12 +113,14 @@ impl<'a> Prose<'a> {
             body,
             source: String::new(),
             remote: false,
+            pane: crate::selection::Pane::Reader,
             question: None,
             siblings: Arc::default(),
         }
     }
     pub(super) fn pull(mut self) -> Self {
         self.remote = true;
+        self.pane = crate::selection::Pane::PullCard;
         self
     }
     pub(super) fn document(mut self, source: &str, blocks: &[Block]) -> Self {
@@ -135,10 +138,14 @@ impl<'a> Prose<'a> {
         self
     }
     pub(super) fn question(mut self, id: Option<String>) -> Self {
+        if id.is_some() {
+            self.pane = crate::selection::Pane::Preview;
+        }
         self.question = id;
         self
     }
     pub(super) fn ask(mut self, q: &Question) -> AnyElement {
+        self.pane = crate::selection::Pane::Questions;
         self.question = Some(q.header.id.clone());
         self.siblings = question_links(q, self.shell.evidence_root(true)).into();
         self.prose(
@@ -234,31 +241,44 @@ impl<'a> Prose<'a> {
                 runs.push(run);
             }
         }
-        let styled = StyledText::new(text).with_runs(runs);
         if links.is_empty() {
-            return styled.into_any_element();
+            return self.styled(text, runs, std::convert::identity);
         }
         let shell = self.cx.weak_entity();
         let siblings = Arc::clone(&self.siblings);
         let question = self.question.clone();
-        InteractiveText::new(gpui::SharedString::from(id), styled)
-            .on_click(ranges, move |i, _, cx| {
-                if let Some(name) = links.get(i)
-                    && let Some(s) = shell.upgrade()
-                {
-                    s.update(cx, |s, cx| {
-                        let result = s.open_target(name, question.as_deref(), &siblings);
-                        if let Some(id) = &question {
-                            s.inbox.error = result.err().map(|e| (id.clone(), e));
-                        } else {
-                            s.evidence.error = result.err();
-                        }
-                        s.evidence.launch(cx);
-                        cx.notify();
-                    });
-                }
-            })
-            .into_any_element()
+        self.styled(text, runs, move |styled| {
+            InteractiveText::new(gpui::SharedString::from(id), styled).on_click(
+                ranges,
+                move |i, _, cx| {
+                    if let Some(name) = links.get(i)
+                        && let Some(s) = shell.upgrade()
+                    {
+                        s.update(cx, |s, cx| {
+                            let result = s.open_target(name, question.as_deref(), &siblings);
+                            if let Some(id) = &question {
+                                s.inbox.error = result.err().map(|e| (id.clone(), e));
+                            } else {
+                                s.evidence.error = result.err();
+                            }
+                            s.evidence.launch(cx);
+                            cx.notify();
+                        });
+                    }
+                },
+            )
+        })
+    }
+    pub(super) fn plain(&self, text: String) -> AnyElement {
+        self.pane.plain(self.cx, text)
+    }
+    fn styled<E: Element>(
+        &self,
+        text: String,
+        runs: Vec<gpui::TextRun>,
+        wrap: impl FnOnce(StyledText) -> E + 'static,
+    ) -> AnyElement {
+        self.pane.styled(self.cx, text.into(), Some(runs), wrap)
     }
     pub(super) fn block(&self, index: usize, block: &Block) -> Div {
         let indent = u8::try_from(block.depth)
@@ -280,7 +300,7 @@ impl<'a> Prose<'a> {
                 div()
                     .flex_none()
                     .text_color(rgb(self.theme.muted))
-                    .child(marker.clone()),
+                    .child(self.plain(marker.clone())),
             );
         }
         let area = div().min_w_0().flex_1();
@@ -327,7 +347,7 @@ impl<'a> Prose<'a> {
                         .bg(rgb(self.theme.background))
                         .p_2()
                         .font_family(self.mono)
-                        .child(StyledText::new(text.to_owned()).with_runs(runs)),
+                        .child(self.styled(text.to_owned(), runs, std::convert::identity)),
                 )
             }
             Kind::Table(rows) => row.child(self.table(area, index, rows)),

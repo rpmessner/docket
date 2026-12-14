@@ -337,11 +337,6 @@ impl Shell {
         let url = p.url.clone();
         let number = p.number;
         let watched = self.watched();
-        let coordinator = self
-            .model
-            .as_ref()
-            .and_then(|m| m.pull_coordinator(&root))
-            .map(str::to_owned);
         self.pulls.receipts.insert(url.clone(), Receipt::Saving);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
@@ -365,7 +360,7 @@ impl Shell {
             drop(this.update(cx, |shell, cx| {
                 cx.notify();
                 match saved {
-                    Ok(question) => shell.published(&root, url, number, question, coordinator, cx),
+                    Ok(question) => shell.published(&root, url, number, question, cx),
                     Err(error) => {
                         shell.pulls.receipts.insert(url, Receipt::Unsaved(error));
                     }
@@ -382,7 +377,6 @@ impl Shell {
         url: String,
         number: u64,
         question: Option<Question>,
-        coordinator: Option<String>,
         cx: &Context<Self>,
     ) {
         self.last_write = Some(Instant::now());
@@ -416,16 +410,42 @@ impl Shell {
         {
             cache.approvals.insert(url.clone());
         }
-        let Some(address) = coordinator else {
-            self.pulls.receipts.insert(url, Receipt::Local);
-            return;
-        };
-        self.pulls
-            .receipts
-            .insert(url.clone(), Receipt::Telling(address.clone()));
+        let Some(model) = &self.model else { return };
+        let config = model.routing.clone();
+        let root = root.to_owned();
         cx.spawn(async move |this, cx| {
+            let watched = id.is_none();
+            let route = cx
+                .background_spawn(async move {
+                    let snapshot = docket_core::herdr::snapshot();
+                    if watched {
+                        config.resolve_pull(&root, &snapshot)
+                    } else {
+                        config.resolve(&root, &snapshot)
+                    }
+                })
+                .await;
+            let Some(address) = route.address().map(str::to_owned) else {
+                drop(this.update(cx, |shell, cx| {
+                    shell.pulls.receipts.insert(url, Receipt::Local);
+                    cx.notify();
+                }));
+                return;
+            };
             let target = address.clone();
             let pull = url.clone();
+            if this
+                .update(cx, |shell, cx| {
+                    shell
+                        .pulls
+                        .receipts
+                        .insert(url.clone(), Receipt::Telling(address.clone()));
+                    cx.notify();
+                })
+                .is_err()
+            {
+                return;
+            }
             let result = cx
                 .background_spawn(async move {
                     match id {

@@ -29,6 +29,7 @@ struct Place {
     finder: Screen,
     layout: desk::State,
     decision: Screen,
+    answers: crate::answered::State,
     epic: Option<String>,
     ticket: Option<String>,
     document: Option<String>,
@@ -43,6 +44,7 @@ struct Entry {
     place: Place,
     scroll: crate::control::Scroll,
     list: Point<Pixels>,
+    answers: crate::answered::Position,
     go: Point<Pixels>,
     camera: Option<crate::graph::Camera>,
     timeline: crate::timeline::Viewport,
@@ -106,6 +108,7 @@ impl Shell {
             layout: desk::step(self.desk.layout, desk::Event::Wide)
                 .map_or(self.desk.layout, |s| s.to),
             decision: self.desk.decision,
+            answers: self.desk.answers,
             epic: self.screen.graph().then(|| self.selected.clone()).flatten(),
             ticket: self
                 .screen
@@ -129,6 +132,7 @@ impl Shell {
             place,
             scroll: self.scroll.copy(),
             list: self.list_scroll.0.borrow().base_handle.offset(),
+            answers: self.inbox.answers.position(),
             go: self.go.scroll.offset(),
             camera: self.graph.manual,
             timeline: self.time_view.resting(),
@@ -144,6 +148,9 @@ impl Shell {
     pub(super) fn finish_visit(&mut self) {
         if let Some(before) = self.history.leaving.take() {
             if let Some(after) = self.entry() {
+                if before.place != after.place {
+                    self.selection.clear();
+                }
                 self.history.visit(before, after);
             }
         } else if self.history.entries.is_empty()
@@ -208,9 +215,14 @@ impl Shell {
         if let Some(id) = p.engaged.as_ref().or(p.question.as_ref())
             && matches!(p.decision, Screen::Questions | Screen::Evidence)
         {
-            questions
-                .iter()
-                .find(|q| q.header.id == *id && crate::questions::waiting(q))?;
+            questions.iter().find(|q| {
+                q.header.id == *id
+                    && if p.answers == crate::answered::State::Detail {
+                        q.header.status == docket_core::question::State::Answered
+                    } else {
+                        crate::questions::waiting(q)
+                    }
+            })?;
         }
         if let Some(url) = &p.pull
             && p.decision.pulls()
@@ -227,6 +239,7 @@ impl Shell {
     }
     fn restore_entry(&mut self, entry: &Entry, dest: Destination) -> Result<(), String> {
         use desk::Event as Pane;
+        self.selection.clear();
         let p = &entry.place;
         if self.repo != dest.index {
             self.save_view();
@@ -293,6 +306,8 @@ impl Shell {
                 .to;
         }
         self.desk.decision = decision;
+        self.desk.answers = p.answers;
+        self.inbox.answers = crate::answered::Panel::restore(&entry.answers);
         self.desk.question.clone_from(&p.question);
         self.desk.engaged.clone_from(&p.engaged);
         self.desk.pull.clone_from(&p.pull);
@@ -322,6 +337,22 @@ impl Shell {
         self.graph.manual = entry.camera;
         self.time_view = entry.timeline;
         Ok(())
+    }
+    pub(super) fn back_to_answers(&mut self, cx: &mut Context<Self>) {
+        let previous = self
+            .history
+            .position
+            .checked_sub(1)
+            .and_then(|i| self.history.entries.get(i));
+        if previous.is_some_and(|e| {
+            e.place.answers == crate::answered::State::List
+                && e.place.decision == Screen::Questions
+                && self.checkout_root() == Some(&e.place.root)
+        }) {
+            self.travel(NavigationDirection::Back, cx);
+        } else {
+            self.show_answers(cx);
+        }
     }
     pub(super) fn travel(&mut self, direction: NavigationDirection, cx: &mut Context<Self>) {
         self.flush_wheel();

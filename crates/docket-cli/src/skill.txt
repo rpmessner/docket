@@ -44,8 +44,12 @@ closing. For new work use `docket new 'Fix search'` and keep the returned id.
 ## Merge approval on the Pull requests screen
 
 Open the pull request with “What to try” steps in the body, then stop. It appears
-on the Pull requests screen. Only the owner clicks Approve there.
-Do not run `docket question new --pull` or file any question for a merge.
+on the Pull requests tab. Only the owner clicks Approve there. If the repo isn't
+listed, name the pull request to the owner in chat or ask for the repo to be added.
+Do not file a question for a merge. `docket question new` refuses `--pull` and
+requires `--ticket`. A GitHub pull request URL in the title, ask or evidence is
+allowed for other decisions unless the title or ask includes the whole word
+merge, approve, land or ship (case-insensitive).
 
 For `watch`-only repos, Approve writes a local record, never a question. Run
 `docket pull show <url> --json` before merging. Require approved=true, by=owner,

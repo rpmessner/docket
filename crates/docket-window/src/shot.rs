@@ -30,9 +30,11 @@ impl Shell {
             screen: self.screen,
             desk: self.desk.clone(),
             divider: self.divider.clone(),
+            selection: self.selection.snapshot(),
             live: self.live.clone(),
             builds: self.builds.clone(),
             wakes: self.wakes.clone(),
+            connections: std::mem::take(&mut self.connections),
             limits: self.limits,
             limit_error: self.limit_error.clone(),
             scroll: self.scroll.copy(),
@@ -45,6 +47,7 @@ impl Shell {
             self.drawer = std::mem::take(&mut snapshot.drawer);
             self.graph = std::mem::take(&mut snapshot.graph);
             self.go = std::mem::take(&mut snapshot.go);
+            self.connections = std::mem::take(&mut snapshot.connections);
         })
     }
 }

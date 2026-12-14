@@ -122,13 +122,13 @@ impl Shell {
 use crate::{Event, theme::Theme};
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 
-fn heading(text: &'static str, t: Theme) -> Div {
+fn heading(text: &'static str, t: Theme, cx: &Context<Shell>) -> Div {
     div()
         .pt_2()
         .text_xs()
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(t.muted))
-        .child(text)
+        .child(crate::selection::Pane::Reader.plain(cx, text))
 }
 impl Shell {
     pub(super) fn write_go(&mut self, target: Option<&str>, enabled: bool) -> Result<(), String> {
@@ -180,7 +180,7 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_color(rgb(t.accent))
-                        .child(id.to_owned()),
+                        .child(crate::selection::Pane::Title.plain(cx, id.to_owned())),
                 );
             }
         }
@@ -250,7 +250,7 @@ impl Shell {
                         .overflow_y_scroll()
                         .text_size(px(18.))
                         .font_weight(FontWeight::BOLD)
-                        .child(ticket.title.clone())
+                        .child(crate::selection::Pane::Title.plain(cx, ticket.title.clone()))
                 }))
             })
             .children(
@@ -289,12 +289,17 @@ impl Shell {
         self.evidence.launch(cx);
         cx.notify();
     }
-    fn inherited_go(t: Theme, repo: &Repository, ticket: &Ticket) -> Option<Div> {
+    fn inherited_go(
+        t: Theme,
+        repo: &Repository,
+        ticket: &Ticket,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let source = repo.go_source(&ticket.id)?;
         (source.id != ticket.id).then(|| {
             div()
                 .text_color(rgb(t.accent))
-                .child(format!("Go via {}", source.id))
+                .child(crate::selection::Pane::Reader.plain(cx, format!("Go via {}", source.id)))
         })
     }
 
@@ -307,36 +312,37 @@ impl Shell {
     }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_col().gap_1().pb_4();
+        let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
         let title = div().text_size(px(18.)).font_weight(FontWeight::BOLD);
         if let Some(name) = &self.document {
-            body = body.child(title.child(name.clone()));
+            body = body.child(title.child(text(name.clone())));
             if self.drawer.blocks.is_none() {
                 return body.child(format!("Could not read builds/{}/{name}. Check that the file exists and is readable text.",ticket.id));
             }
         } else {
-            body = body.child(format!(
+            body = body.child(text(format!(
                 "{} · {} · P{}",
                 self.claim_status(ticket),
                 ticket.ticket_type.as_str(),
                 ticket.priority
-            ));
-            body = body.children(Self::inherited_go(t, repo, ticket));
+            )));
+            body = body.children(Self::inherited_go(t, repo, ticket, cx));
             if !ticket.labels.is_empty() {
-                body = body.child(ticket.labels.join(" · "));
+                body = body.child(text(ticket.labels.join(" · ")));
             }
             let mut dates = format!("Created {}", ticket.created);
             if let Some(date) = &ticket.closed {
                 dates.push_str(" · Closed ");
                 dates.push_str(date);
             }
-            body = body.child(div().text_xs().text_color(rgb(t.muted)).child(dates));
+            body = body.child(div().text_xs().text_color(rgb(t.muted)).child(text(dates)));
             if self.drawer.question {
                 body = body.children(self.question_link(&ticket.id, t, cx));
             }
             for (label, ids) in self.drawer.groups() {
-                body = body.child(heading(label, t));
+                body = body.child(heading(label, t, cx));
                 if ids.is_empty() {
-                    body = body.child("None");
+                    body = body.child(text("None".into()));
                 }
                 for (index, id) in ids.iter().enumerate() {
                     if let Some(other) = repo.get(id) {
@@ -349,11 +355,11 @@ impl Shell {
                                 .py_1()
                                 .text_color(rgb(t.accent))
                                 .hover(Styled::underline)
-                                .child(format!(
+                                .child(text(format!(
                                     "{id} · {} · {}",
                                     other.status.label().replace('_', " "),
                                     other.title
-                                ))
+                                )))
                                 .on_click(cx.listener(move |s, _, _, cx| {
                                     s.activate(Event::Pick, Some(target.clone()), cx);
                                 })),
@@ -361,12 +367,12 @@ impl Shell {
                     }
                 }
             }
-            body = body.child(heading("Documents", t));
+            body = body.child(heading("Documents", t, cx));
             if self.drawer.listing_failed {
                 body =
                     body.child("Could not list documents. Check the build directory permissions.");
             } else if self.drawer.documents.is_empty() {
-                body = body.child("None");
+                body = body.child(text("None".into()));
             }
             for (index, name) in self.drawer.documents.iter().enumerate() {
                 let target = name.clone();
@@ -378,7 +384,7 @@ impl Shell {
                         .cursor_pointer()
                         .text_color(rgb(t.accent))
                         .hover(Styled::underline)
-                        .child(name.clone())
+                        .child(text(name.clone()))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.click_document(&target, cx);
                         })),

@@ -160,8 +160,8 @@ pub(super) struct Model {
     pub config_path: PathBuf,
     pub limits: docket_core::capacity::Limits,
     pub routing: docket_core::coordinator::Config,
-    pub routes: BTreeMap<PathBuf, docket_core::coordinator::Route>,
-    pub watched_routes: BTreeMap<PathBuf, docket_core::coordinator::Route>,
+    pub routes: BTreeMap<PathBuf, docket_core::coordinator::link::Link>,
+    pub watched_contacts: BTreeMap<PathBuf, docket_core::coordinator::PullContact>,
     pub notifications: Option<bool>,
     // Compare disk candidates before checking liveness. A poll failure or an
     // optimistic drawer edit must not manufacture a second Go edge.
@@ -178,18 +178,19 @@ pub(super) struct Model {
 }
 impl Model {
     pub(super) fn coordinator(&self, root: &Path) -> Option<&str> {
-        self.routes.get(root)?.address()
+        self.routes.get(root)?.route.address()
     }
     pub(super) fn pull_coordinator(&self, root: &Path) -> Option<&str> {
-        self.routes
-            .get(root)
-            .or_else(|| self.watched_routes.get(root))?
-            .address()
+        self.coordinator(root).or_else(|| {
+            self.watched_contacts
+                .get(root)
+                .map(|contact| contact.address.as_str())
+        })
     }
     pub(super) fn refresh_routes(&mut self) -> std::io::Result<Vec<String>> {
         let snapshot = docket_core::herdr::snapshot();
-        self.routes = self.routing.routes(&snapshot);
-        self.watched_routes = self.routing.watched_routes(&snapshot);
+        self.routes = self.routing.links(&snapshot);
+        self.watched_contacts = self.routing.watched_contacts(&snapshot);
         snapshot.map(|s| s.builds)
     }
     pub(super) fn add_repo(&mut self, repo: docket_core::Repository) {

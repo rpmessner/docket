@@ -1,5 +1,6 @@
 use super::feedback::{COLLAPSE, State};
 use super::{Action, Command, Kind, Question, Response, Shell, Status, Theme, waiting};
+use crate::selection::Pane::Questions;
 use gpui::{
     Animation, AnimationExt, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px, rgb,
 };
@@ -127,7 +128,7 @@ impl Shell {
     pub(crate) fn question_cards(&self, t: Theme, cx: &Context<Self>) -> Div {
         let (open, count) = self.waiting_cards();
         let title = if count == 0 && self.inbox.highlight.is_none() {
-            "Nothing is waiting on you. Answered questions are kept below.".to_owned()
+            "Nothing is waiting on you. See Answered for past decisions.".to_owned()
         } else {
             format!("Waiting on you · {count}")
         };
@@ -146,7 +147,6 @@ impl Shell {
         }
         for (status, title) in [
             (Status::NeedsEvidence, "Waiting for evidence"),
-            (Status::Answered, "Answered"),
             (Status::Withdrawn, "Withdrawn"),
         ] {
             let mut items = self
@@ -229,7 +229,12 @@ impl Shell {
         let id = &h.id;
         let exit = self.inbox.exits.get(id);
         // Gaps separate whole items without leaving punctuation at line breaks.
-        let item = |text: String| div().max_w_full().truncate().child(text);
+        let item = |text: String| {
+            div()
+                .max_w_full()
+                .truncate()
+                .child(Questions.plain(cx, text))
+        };
         let mut items = row().gap_x_3().gap_y_1();
         if waiting(q) && exit.is_none() {
             items = items.child(item(format!(
@@ -258,7 +263,7 @@ impl Shell {
                     .w_full()
                     .truncate()
                     .text_color(rgb(t.accent))
-                    .child(subject.clone())
+                    .child(Questions.plain(cx, subject.clone()))
                     .tooltip(move |_, cx| cx.new(|_| PullTitle(subject.clone(), t)).into())
                     .when(exit.is_none(), |link| {
                         link.cursor_pointer()
@@ -283,7 +288,13 @@ impl Shell {
                 .child(item(id.clone())),
         )
     }
-    fn question_card(
+    pub(crate) fn engage_question(&mut self, id: String, cx: &mut Context<Self>) {
+        self.begin_visit();
+        self.desk.engaged = Some(id);
+        self.layout(crate::desk::Event::Decisions);
+        cx.notify();
+    }
+    pub(crate) fn question_card(
         &self,
         q: &Question,
         t: Theme,
@@ -298,10 +309,9 @@ impl Shell {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {
-                    s.begin_visit();
-                    s.desk.engaged = Some(key.clone());
-                    s.layout(crate::desk::Event::Decisions);
-                    cx.notify();
+                    if !s.selection.defer_question(&key) {
+                        s.engage_question(key.clone(), cx);
+                    }
                 }),
             )
             .p_4()
@@ -321,10 +331,10 @@ impl Shell {
                 div()
                     .text_size(px(17.))
                     .font_weight(FontWeight::BOLD)
-                    .child(h.title.clone()),
+                    .child(Questions.plain(cx, h.title.clone())),
             )
             .child(if exit.is_some() {
-                q.ask.clone().into_any_element()
+                Questions.plain(cx, q.ask.clone())
             } else {
                 div()
                     .map(crate::hit!("ask text"))
@@ -335,7 +345,7 @@ impl Shell {
             card = card.child(
                 div()
                     .text_color(rgb(t.colors[1]))
-                    .child(format!("Recommendation: {rec}")),
+                    .child(Questions.plain(cx, format!("Recommendation: {rec}"))),
             );
         }
         if !q.evidence.is_empty() {
@@ -346,7 +356,7 @@ impl Shell {
                     div()
                         .id(("evidence", n))
                         .map(crate::hit!("evidence"))
-                        .child(format!("{}. {name}", n.saturating_add(1)))
+                        .child(Questions.plain(cx, format!("{}. {name}", n.saturating_add(1))))
                         .when(exit.is_none(), |item| {
                             item.cursor_pointer()
                                 .text_color(rgb(t.accent))
@@ -363,10 +373,16 @@ impl Shell {
             return card.child(t.recorded(format!("✓  {}", exit.label), false));
         }
         if let Some(error) = self.inbox.card_error(id) {
-            card = card.child(div().text_color(rgb(t.colors[2])).child(error.to_owned()));
+            card = card.child(
+                div()
+                    .text_color(rgb(t.colors[2]))
+                    .child(Questions.plain(cx, error.to_owned())),
+            );
         }
         if let Some(a) = &h.answer {
-            card = card.child(label("Your answer", t)).child(answer(a));
+            card = card
+                .child(label("Your answer", t))
+                .child(Questions.plain(cx, answer(a)));
         }
         card.children(self.delivery_notice(q, t))
             .child(self.responses(q, t, cx))

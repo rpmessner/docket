@@ -118,6 +118,17 @@ read, or whose view disagrees with its command line.
 
 ### Questions
 
+The Decisions pane opens on **Questions**. Answered cards move to **Answered**. Its plain count in
+parentheses includes merge approvals, which the default filter hides. Filter by kind or press `/`
+to search titles, asks, answers, ticket IDs and pull request numbers. Escape clears the search.
+
+Show the newest answer first. Each row shows the local date (include the year outside the current
+year), title, short answer and ticket ID or pull request number. Show the kind when space permits.
+Lay out only the visible rows. Opening a row shows the full card, including evidence and **Change
+answer**. Changing the answer reopens the question in Questions. The tab and the opened row each
+create a history entry. Typing or changing the filter does not. Keep the list position on reload,
+**Back to list**, and history back and forward.
+
 16. (user) A question is a first-class record, one Markdown file per question in `questions/`, kept
     forever. Answered questions are history, not deleted. (agent call) Question files live in the main
     checkout of the repo, never in a build's worktree: every `question` command
@@ -134,7 +145,7 @@ read, or whose view disagrees with its command line.
     request. Only `confirm` may concern a `pull`, a canonical `https://github.com/OWNER/REPO/pull/NUMBER`
     URL. Creation adds it to evidence. A second pull request URL would authorize another merge
     and is refused. Files omit the unused field; JSON returns it as null.
-19. (agent call) Commands: `docket question new` (requires `--ticket` or `--pull`, kind, title and ask; evidence and
+19. (agent call) Commands: `docket question new` (requires `--ticket`, kind, title and ask; refuses `--pull`; evidence and
     recommendation strongly expected and warned about when missing), `ls`, `show`, `answer`, `withdraw`,
     `evidence` (the asker adds evidence, returning a `needs evidence` question to `open`), `reopen`
     (the owner's "change answer"), and `wait <id> [--timeout]`. `wait` returns when the question is
@@ -223,7 +234,9 @@ Rules, in the owner's terms:
     not tickets. Never initialize it, read its ticket or question stores, or write into it.
     Its muted button counts only waiting pulls. Selecting it shows Pull requests full width
     with “Watched for pull requests only.” above the list. No divider, Tickets, Decisions,
-    Go, Backlog, Questions or ticket health warning. Preserve the normal split preference.
+    Go, Backlog, Questions, Answered or ticket health warning. The watch sentence is selectable.
+    Show only a resolved coordinator's name in the status line, never Start or Choose controls.
+    Preserve the normal split preference.
 
     Approve publishes once before sending the coordinator a pointer. Unlike decision 21,
     this is never a question. Read `docket pull show <url> --json` before merging a watched
@@ -263,7 +276,9 @@ Screen states and their words:
 | Dashboard | Nothing ready | "Nothing is ready." |
 | Dashboard | Nothing blocked | "Nothing is blocked." |
 | Graph | Repo has no epics | "This repo has no epics. Tickets without a parent are on the Dashboard." |
-| Questions | None waiting | "Nothing is waiting on you. Answered questions are kept below." |
+| Questions | None waiting | "Nothing is waiting on you. See Answered for past decisions." |
+| Answered | No answers | "No answers yet. Questions you answer will appear here." |
+| Answered | No matches | "No matching answers. Clear the search or choose All." |
 | Questions | Answer recorded and sent | "Answered · sent to <asker>" |
 | Questions | Answer recorded, send failed | "Answered · not delivered: <reason>. The answer is saved." |
 | Drawer | Nothing selected | "Pick a ticket to read it here." |

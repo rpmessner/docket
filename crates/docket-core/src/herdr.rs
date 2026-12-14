@@ -29,6 +29,7 @@ struct Summary {
 pub(crate) struct Terminal {
     pub(crate) address: Option<String>,
     pub(crate) name: Option<String>,
+    pub(crate) created_ms: Option<u64>,
     state: State,
     pub(crate) labels: Option<Labels>,
     pub(crate) cwd: Option<PathBuf>,
