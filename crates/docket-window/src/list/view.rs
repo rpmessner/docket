@@ -268,6 +268,10 @@ impl Shell {
         div()
             .id(gpui::SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                crate::selection::Pane::List.padding(cx),
+            )
             .flex()
             .items_center()
             .gap_3()

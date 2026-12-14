@@ -163,6 +163,29 @@ impl Selection {
     }
 }
 impl Pane {
+    // A row's clickable padding has no text hitbox. Bubble only if no child
+    // handled the press, and snap the anchor to the nearest text edge.
+    pub(super) fn padding(
+        self,
+        cx: &Context<Shell>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+        cx.listener(move |shell, e: &MouseDownEvent, _, _| {
+            let selection = &mut shell.selection;
+            if selection.span.is_none()
+                && let Some(anchor) = selection.nearest(self, e.position)
+            {
+                selection.span = Some(Span {
+                    pane: self,
+                    anchor,
+                    head: anchor,
+                    origin: e.position,
+                    pointer: e.position,
+                    question: None,
+                });
+                selection.apply(Event::Press);
+            }
+        })
+    }
     pub(super) fn plain(
         self,
         cx: &Context<Shell>,
@@ -293,12 +316,17 @@ impl Selection {
         None
     }
     fn extend(&mut self) {
-        let Some(span) = &mut self.span else { return };
-        let Some(items) = self.blocks.get(&span.pane) else {
-            return;
-        };
-        let p = span.pointer;
-        let nearest = items
+        if let Some(s) = &self.span
+            && let Some(head) = self.nearest(s.pane, s.pointer)
+            && let Some(span) = &mut self.span
+        {
+            span.head = head;
+        }
+    }
+    fn nearest(&self, pane: Pane, p: Point<Pixels>) -> Option<Edge> {
+        let nearest = self
+            .blocks
+            .get(&pane)?
             .iter()
             .filter(|(_, b)| b.hit.is_some())
             .min_by_key(|(_, b)| {
@@ -308,12 +336,10 @@ impl Selection {
                     distance(p.x, p.x.clamp(r.left(), r.right())),
                 )
             });
-        if let Some((&block, b)) = nearest {
-            span.head = Edge {
-                block,
-                byte: b.index(p),
-            };
-        }
+        nearest.map(|(&block, b)| Edge {
+            block,
+            byte: b.index(p),
+        })
     }
     fn moved(&mut self, p: Point<Pixels>) {
         if let Some(s) = &mut self.span

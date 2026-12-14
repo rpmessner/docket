@@ -61,6 +61,57 @@ fn board_drag_does_not_open_but_small_motion_does() {
     assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
 }
 #[test]
+fn card_padding_drag_selects_and_a_document_link_drag_does_not_follow_it() {
+    let mut s = Session::sized(1198., 720.);
+    let mut start = s.text_at("Read me", 0);
+    start.x = Pixels::from(f64::from(
+        u32::from(s.bounds("test-1.1").left()).saturating_add(5),
+    ));
+    let end = s.text_at("Read me", 4);
+    s.select_text(start, end);
+    assert_eq!(s.state().screen, "Dashboard");
+    assert_eq!(s.copied().as_deref(), Some("Read"));
+    s.hit("test-1.1");
+    let a = s.text_at("brief.md", 0);
+    let b = s.text_at("brief.md", 5);
+    s.select_text(a, b);
+    assert_eq!(s.state().screen, "Reading");
+    assert_eq!(s.copied().as_deref(), Some("brief"));
+    s.hit("brief.md");
+    assert_eq!(s.state().screen, "Document");
+}
+#[test]
+fn board_id_and_go_selection_yield_to_the_divider() {
+    let mut s = Session::open();
+    let id = s.text_at("test-1.1", 3);
+    s.multi(id, 2, false);
+    assert_eq!(s.copied().as_deref(), Some("test-1.1"));
+    s.hit("waiting go alpha");
+    let title = s.bounds("read go test-1.1");
+    let mut start = title.center();
+    start.x = Pixels::from(f64::from(u32::from(title.left()).saturating_add(1)));
+    s.multi(start, 3, false);
+    assert_eq!(s.copied().as_deref(), Some("Read me"));
+    assert_eq!(s.state().decisions, "Go");
+    s.select_text(point(px(650.), px(350.)), point(px(600.), px(350.)));
+    assert_eq!(s.bounds("Divider").center().x, px(600.));
+    assert_eq!(s.copied().as_deref(), Some("unchanged"));
+}
+#[test]
+fn releasing_over_the_divider_finishes_the_drag() {
+    let mut s = Session::open();
+    let start = s.text_at("Read me", 0);
+    let end = point(px(650.), start.y);
+    s.select_text(start, end);
+    assert_eq!(
+        s.app
+            .update(|cx| docket_platform::primary_text(cx))
+            .as_deref(),
+        Some("Read me")
+    );
+    assert_eq!(s.state().screen, "Dashboard");
+}
+#[test]
 fn list_id_selects_without_opening() {
     let mut s = Session::sized(1198., 720.);
     s.hit("List");
@@ -116,6 +167,39 @@ fn copy_across_document_paragraphs() {
     assert_eq!(s.state().screen, "Reading");
     assert_eq!(s.copied().as_deref(), Some("unchanged"));
     s.side(gpui::NavigationDirection::Forward);
+    assert_eq!(s.state().screen, "Document");
+}
+#[test]
+fn dragging_outside_scrolls_only_the_originating_document() {
+    let mut s = Session::sized(1198., 480.);
+    let body = (0..36)
+        .map(|n| format!("Paragraph {n}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    fs::File::create(s.dir.path().join("alpha/builds/test-1.1/brief.md"))
+        .expect("brief")
+        .write_all(body.as_bytes())
+        .expect("body");
+    s.hit("test-1.1");
+    s.hit("brief.md");
+    let start = s.text_at("Paragraph 0", 0);
+    s.press(start.x.into(), start.y.into());
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: point(px(120.), px(475.)),
+        pressed_button: Some(MouseButton::Left),
+        ..Default::default()
+    }));
+    for _ in 0..8 {
+        s.draw();
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| w.simulate_next_frame(cx))
+            .expect("animation frame");
+    }
+    assert!(s.state().scroll.drawer[1] < 0.);
+    s.release(120., 475.);
+    let copied = s.copied().expect("copy");
+    assert!(copied.starts_with("Paragraph 0\nParagraph 1"), "{copied}");
+    assert!(!copied.contains("Read me"));
     assert_eq!(s.state().screen, "Document");
 }
 #[test]

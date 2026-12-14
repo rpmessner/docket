@@ -122,13 +122,13 @@ impl Shell {
 use crate::{Event, theme::Theme};
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 
-fn heading(text: &'static str, t: Theme) -> Div {
+fn heading(text: &'static str, t: Theme, cx: &Context<Shell>) -> Div {
     div()
         .pt_2()
         .text_xs()
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(t.muted))
-        .child(text)
+        .child(crate::selection::Pane::Reader.plain(cx, text))
 }
 impl Shell {
     pub(super) fn write_go(&mut self, target: Option<&str>, enabled: bool) -> Result<(), String> {
@@ -289,12 +289,17 @@ impl Shell {
         self.evidence.launch(cx);
         cx.notify();
     }
-    fn inherited_go(t: Theme, repo: &Repository, ticket: &Ticket) -> Option<Div> {
+    fn inherited_go(
+        t: Theme,
+        repo: &Repository,
+        ticket: &Ticket,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let source = repo.go_source(&ticket.id)?;
         (source.id != ticket.id).then(|| {
             div()
                 .text_color(rgb(t.accent))
-                .child(format!("Go via {}", source.id))
+                .child(crate::selection::Pane::Reader.plain(cx, format!("Go via {}", source.id)))
         })
     }
 
@@ -321,7 +326,7 @@ impl Shell {
                 ticket.ticket_type.as_str(),
                 ticket.priority
             )));
-            body = body.children(Self::inherited_go(t, repo, ticket));
+            body = body.children(Self::inherited_go(t, repo, ticket, cx));
             if !ticket.labels.is_empty() {
                 body = body.child(text(ticket.labels.join(" · ")));
             }
@@ -335,9 +340,9 @@ impl Shell {
                 body = body.children(self.question_link(&ticket.id, t, cx));
             }
             for (label, ids) in self.drawer.groups() {
-                body = body.child(heading(label, t));
+                body = body.child(heading(label, t, cx));
                 if ids.is_empty() {
-                    body = body.child("None");
+                    body = body.child(text("None".into()));
                 }
                 for (index, id) in ids.iter().enumerate() {
                     if let Some(other) = repo.get(id) {
@@ -350,11 +355,11 @@ impl Shell {
                                 .py_1()
                                 .text_color(rgb(t.accent))
                                 .hover(Styled::underline)
-                                .child(format!(
+                                .child(text(format!(
                                     "{id} · {} · {}",
                                     other.status.label().replace('_', " "),
                                     other.title
-                                ))
+                                )))
                                 .on_click(cx.listener(move |s, _, _, cx| {
                                     s.activate(Event::Pick, Some(target.clone()), cx);
                                 })),
@@ -362,12 +367,12 @@ impl Shell {
                     }
                 }
             }
-            body = body.child(heading("Documents", t));
+            body = body.child(heading("Documents", t, cx));
             if self.drawer.listing_failed {
                 body =
                     body.child("Could not list documents. Check the build directory permissions.");
             } else if self.drawer.documents.is_empty() {
-                body = body.child("None");
+                body = body.child(text("None".into()));
             }
             for (index, name) in self.drawer.documents.iter().enumerate() {
                 let target = name.clone();
@@ -379,7 +384,7 @@ impl Shell {
                         .cursor_pointer()
                         .text_color(rgb(t.accent))
                         .hover(Styled::underline)
-                        .child(name.clone())
+                        .child(text(name.clone()))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.click_document(&target, cx);
                         })),

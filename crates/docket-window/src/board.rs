@@ -281,6 +281,7 @@ impl Theme {
         div()
             .id(SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
+            .on_mouse_down(gpui::MouseButton::Left, Board.padding(cx))
             .rounded_md()
             .bg(rgb(self.surface))
             .when(

@@ -346,6 +346,24 @@ impl Shell {
             move |_, (), window, cx| {
                 this.read(cx).slow("frame", start);
                 this.read(cx).scroll_selection(window, this.downgrade());
+                // A drag can finish over an occluding divider or outside the
+                // root hitbox. Observe both ends at window scope.
+                let pressing = this.clone();
+                window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, w, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        pressing.update(cx, |s, cx| s.text_down(e, w, cx));
+                    }
+                });
+                let releasing = this.clone();
+                window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        releasing.update(cx, |s, cx| {
+                            if s.text_up(e, cx) {
+                                s.handled_release = true;
+                            }
+                        });
+                    }
+                });
                 let moving = this.clone();
                 window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture && !moving.read(cx).divider.dragging()
@@ -367,18 +385,13 @@ impl Shell {
         .absolute()
     }
     fn root_keys(&self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let root = root
-            .capture_key_down(cx.listener(Self::text_key))
-            .capture_any_mouse_down(cx.listener(Self::text_down));
+        let root = root.capture_key_down(cx.listener(Self::text_key));
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))
             .on_key_down(cx.listener(Self::history_key))
             .capture_any_mouse_down(cx.listener(Self::history_button))
             .capture_any_mouse_up(cx.listener(|s, e: &gpui::MouseUpEvent, _, cx| {
                 if matches!(e.button, gpui::MouseButton::Navigate(_)) || s.divider.dragging() {
-                    return;
-                }
-                if s.text_up(e, cx) {
                     return;
                 }
                 s.flush_wheel();
