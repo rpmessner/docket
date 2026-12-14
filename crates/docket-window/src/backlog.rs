@@ -382,7 +382,14 @@ impl Shell {
             .filter(|r| r.id == id)
             .map(|r| r.state);
         let button = |label, event| Self::row_button(place, id, label, event, t, cx);
-        let line = div().flex().flex_wrap().items_center().gap_2().text_xs();
+        // Leave the center of a compact map tile available for opening the epic.
+        let line = div()
+            .flex()
+            .justify_between()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_xs();
         let label = format!("Finished · {count} closed");
         match state {
             Some(State::Writing | State::Done) => None,

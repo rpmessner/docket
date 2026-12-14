@@ -421,10 +421,12 @@ impl Theme {
                     .border_t_1()
                     .border_color(rgb(self.border))
                     .pb_3()
-                    .child(self.project(row, &repo.root, cx))
-                    .children(
-                        row.epic_id
-                            .and_then(|id| shell.finished_action(repo, id, self, cx)),
+                    .child(
+                        self.project(row, &repo.root, cx).when_some(
+                            row.epic_id
+                                .and_then(|id| shell.finished_action(repo, id, self, cx)),
+                            |heading, action| heading.py_1().flex_wrap().child(action),
+                        ),
                     )
                     .when(row.done != row.total || mode.visible(State::Closed), |d| {
                         d.child(cards)
