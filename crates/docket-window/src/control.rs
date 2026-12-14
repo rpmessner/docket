@@ -91,6 +91,15 @@ impl Shell {
             format!("{state:?}")
         }
     }
+    fn decision_screen_name(&self) -> String {
+        if !self.desk.layout.reading() {
+            self.screen_name(self.desk.decision)
+        } else if self.screen.document() {
+            "Document".into()
+        } else {
+            "Ticket".into()
+        }
+    }
     fn pending_requests(&self) -> Vec<docket_wire::PendingRequest> {
         self.model
             .iter()
@@ -127,16 +136,7 @@ impl Shell {
             split_basis_points: self.divider.share,
             tickets: format!("{:?}", self.finder()),
             ticket_selection: self.ticket_id().map(str::to_owned),
-            decisions: if self.desk.layout.reading() {
-                if self.screen.document() {
-                    "Document"
-                } else {
-                    "Ticket"
-                }
-                .into()
-            } else {
-                self.screen_name(self.desk.decision)
-            },
+            decisions: self.decision_screen_name(),
             close_to: self.reader_return(),
             question: self
                 .desk
