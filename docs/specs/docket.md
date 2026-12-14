@@ -127,6 +127,15 @@ Never infer membership from the request file. The config watch reloads the repo.
 | Requested | refuse | Withdrawn | Added | Declined |
 | Added or Declined | refuse | refuse | refuse | refuse |
 
+`docket repo request` prints Requested, then tells the caller the owner sees
+Review <name> in the window's repo row and to check `docket repo status`.
+`docket repo status` reads only: it reports Added if config lists the repo,
+otherwise Requested, Declined, Withdrawn or none (including a stale Added record).
+Withdrawal retains the snapshot as Withdrawn. Declined explains that the owner
+can still add the repo by hand. Both commands return `status` and, when present,
+`next` in JSON. `docket ui state` includes `requests` for pending reviews only,
+with `path`, `prefix`, `tickets`, `requester` and `state` (Requested).
+
 Not now leaves the request pending. The owner can still list a declined path manually.
 A changed request requires a fresh review. No command or window automation action
 accepts a request. `watch` alone does not count as a ticket repo.
