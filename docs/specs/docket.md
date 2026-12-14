@@ -410,7 +410,8 @@ Screen states and their words:
     width, with no Your steps tab or step count. Copy takes the optional command or path as text and briefly
     says Copied. Done and Cannot do (one-line reason, cancelable) use the owner path.
     Keep the ticket ID at the top right as instructions wrap. It opens the ticket, including
-    for an owner hold. Show explicit evidence and existing repo-relative files recognized by
+    for an owner hold. Omit the agent's next step when it only says `Resume <ticket>`
+    for that ticket. Keep explicit follow-up instructions. Show explicit evidence and existing repo-relative files recognized by
     the question path rule as links. Use the document view beside the step, or in place of
     the list below 860px with Back to steps. Never launch an external opener for step links.
     Done stays one click. Add result opens a cancelable field for a line or short paste;
@@ -523,6 +524,8 @@ Screen states and their words:
     approvals by pickup (`held`, `waiting_on_you`, `building`, `waiting_for_slot`, plus
     `turn_ended`, `build_blocked`, `build_error` when nonzero). The latter three need
     coordinator attention, not a second dispatch. Show their labels on Board cards.
+    The Board's Building lane groups claimed work, including **turn ended · awaiting
+    coordinator**, while capacity counts only live turns, so the totals can differ.
     Rank before filtering by status or type. Only `waiting_for_slot` adds `why` to
     `ready --go --json`: `limit_unset` without a global limit, otherwise `limit_reached`
     when the global or repo cap binds, including overflow behind higher-ranked IDs.
@@ -647,8 +650,9 @@ Screen states and their words:
     Legacy unmarked work except epics with children follows these sections. `ready --unmarked`
     should be empty after migration. List Ready then Not ready yet, newest first in each group
     with natural ID ties. Show blocker titles or Building. Each legacy row offers Mark go and
-    Backlog. Do not count receipts or approved work. Mark all go previews and marks only
-    ready rows. Approval never overrides dependencies, live builds or pickup rules.
+    Backlog. Put the actions below the text on both new and legacy rows. Do not count
+    receipts or approved work. Put Mark all go directly above the ready rows it affects,
+    after New and Finished epics. Keep receipts and errors visible outside the scroll area. Approval never overrides dependencies, live builds or pickup rules.
 
 38. (owner, docket-dnc.37.23) A failed check or merge conflict takes precedence over
     earlier approval in the row, without changing the approval. Conflicts win the label.
@@ -866,9 +870,11 @@ Screen states and their words:
 
     Board tiles use Graph groups and progress, but count only Board cards in Blocked,
     Ready, Building and Done order. Parked children contribute to progress, not lanes.
+    Omit empty lane grids and omit the Done count when it differs from closed children.
     Fill the Board bar by the fraction done, not by lane. Keep finished open epics visible
-    for closure (decision 41). Group tickets outside a project in one **No project**
-    tile by the same rules (`@none` in the control interface). It has no Graph page;
+    for closure (decision 41). Under **Outside epics**, group tickets without an active
+    epic in one tile (`@none` in the control interface). Apply the same filters but never
+    count that tile as a finished epic. It has no Graph page;
     switching to Graph there uses decision 41 for three or more pages and the map
     for fewer. Focus shows just the chosen project's
     Board, including its lane totals, filters and **View all** links. **Epic map** or

@@ -2609,16 +2609,12 @@ fn ended_turn_on_go_and_board() {
         assert_eq!(state.pickup_by_repo[&root]["test-1.1"].pickup, "turn_ended");
         assert_eq!(state.stalled_by_repo[&root], 1);
         let repo = docket_core::Repository::load(&root).unwrap();
-        s.shell
-            .update(&mut s.app, |shell, _| shell.dashboard(&repo))
-            .rows
-            .iter()
-            .flat_map(|row| &row.cells)
-            .flat_map(|cell| &cell.cards)
-            .find(|card| {
-                card.ticket.id == "test-1.1" && card.compact.as_deref() == Some("turn ended")
-            })
-            .expect("Board names the ended turn");
+        let board = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.dashboard(&repo));
+        let [_, ready, building, _] = &board.headers;
+        assert_eq!((ready.count, building.count), (0, 1));
+        s.text_at("turn ended · awaiting coordinator", 0);
 
         stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
         s.wait(120_000);

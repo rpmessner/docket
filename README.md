@@ -71,9 +71,25 @@ Drag the divider, or press **F6** and use **Left** and **Right** to move it 10 p
 The window remembers the share across repos and restarts. It keeps at least 548 pixels
 for Tickets and 300 for Decisions without changing the saved share when the window shrinks.
 
+### What needs your attention?
+
+- **What needs a decision?** Choose a project and open **Go** to approve work, **Questions**
+  to answer a question or **Pull requests** to approve a merge. **Your steps** is for things
+  only you can do, such as trying a build.
+- **What's moving?** In **Go**, check **Approved**. Approval lets the coordinator pick up
+  work. **Building** means a build is running.
+- **What's stuck?** Check **Stalled** for the reason a ticket needs the coordinator.
+  In **Approved**, look for a hold, a request waiting on you or a wait for a build slot.
+- **What's finished?** On the **Epic map**, choose **Finished**. When every descendant is
+  closed, an open epic still needs **Close epic**. Review the count and confirm. A full
+  progress bar counts direct children only.
+
+### Ticket and decision tabs
+
 - **Board** and **Graph**: tickets by status and by dependency. With three or more epics,
   both open an **Epic map**. Board tiles show progress and counts for Blocked, Ready,
-  Building and Done. Tickets outside an epic have a **No project** tile on Board.
+  Building and Done. Progress counts direct children, while lane counts cover only cards
+  on the Board. Look under **Outside epics** for tickets without an active epic.
   Filter by state, then click a tile or use Tab and Enter to see just that epic.
   **Epic map** or Escape returns to the same place. With one or two epics, Board opens
   all unfinished project rows with a summary of finished projects. Graph opens the first
@@ -304,8 +320,9 @@ assertion, not authentication: agents are told never to pass it.
 
 A build can finish its turn without closing its terminal. An open question, owner step,
 hold or pending review takes priority over a stopped turn. Otherwise Go and Board show
-**turn ended**, **build blocked** or **build error** instead of Building. Check the terminal before dispatching
-again. These builds need attention but don't consume slots. Scratch terminals (`scratch=1`)
+**turn ended**, **build blocked** or **build error**. The Board keeps claimed work in
+**Building** until the coordinator deals with it. Only running turns use build slots.
+Check the terminal before dispatching again. Scratch terminals (`scratch=1`)
 never count as builds.
 
 Run `docket stalled` in the checkout. Tickets waiting for a build slot are accounted for.
