@@ -199,7 +199,7 @@ fn go_lights_follow_direct_and_inherited_approval() {
             .and_then(|d| d.cards.first())
             .expect("child");
         assert_eq!(
-            motion::motion(card.state, card.go, None),
+            motion::motion(card.state, card.go.is_some(), None),
             motion::Motion::Waiting
         );
     }

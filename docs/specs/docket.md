@@ -349,8 +349,11 @@ Screen states and their words:
     `ready` means unblocked, not approved. `ready --go` keeps only ready tickets the owner approved,
     sorted by priority then natural ID. A marked epic approves all descendants, including future
     children, except while parked (decision 36). Clearing a direct mark leaves inherited approval in force.
-    `ls --json` and `show` report `go` for a direct mark or `go_from` for the granting epic. The drawer names an inherited source;
-    board cards and Timeline rows show effective approval, not readiness.
+    `ls --json` and `show` report `go` for a direct mark or `go_from` for the granting epic.
+    The reader, Board, Graph, List, Timeline and Go rows show approval, not readiness:
+    **Go** for a direct mark, `Go via <epic>` for inherited approval and no badge otherwise.
+    The reader offers **Remove go** for a direct mark and **Mark go** for undecided work.
+    Beside inherited approval, **Keep Go if the epic loses it** adds a direct mark.
 
     The optional JSON field is `"go":{"by":"owner","at":"2026-12-13T01:02:03Z"}`. Both keys
     are required. Closing clears the direct mark. Decision 33 supersedes ticket-file storage.

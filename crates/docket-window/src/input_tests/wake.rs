@@ -2171,6 +2171,65 @@ fn replaced_coordinator() {
 }
 
 #[test]
+fn go_wording_on_graph_and_reader() {
+    if !isolated("go_wording_on_graph_and_reader") {
+        return;
+    }
+    for width in [658., 1198.] {
+        for (mark, label, action) in [
+            (
+                Some("test-1"),
+                "Go via test-1",
+                "Keep Go if the epic loses it",
+            ),
+            (Some("test-1.1"), "Go", "Remove go"),
+            (None, "", "Mark go"),
+        ] {
+            let mut s = Session::sized(width, 689.);
+            stub(s.dir.path(), "echo '[]'");
+            let root = s.dir.path().join("alpha");
+            if let Some(id) = mark {
+                docket_core::Repository::load(&root)
+                    .unwrap()
+                    .edit_go(id, true, Some(docket_core::Role::Owner))
+                    .unwrap();
+            }
+            reload(&mut s, Some("t99"));
+            s.graph();
+            for status in ["Go", "Go via test-1"] {
+                assert_eq!(
+                    s.visible(&format!("node test-1.1 {status}")),
+                    label == status
+                );
+            }
+            s.hit("test-1.1");
+            s.draw();
+            for status in ["Go", "Go via test-1"] {
+                assert_eq!(s.visible(&format!("reader {status}")), label == status);
+            }
+            for button in ["Keep Go if the epic loses it", "Remove go", "Mark go"] {
+                assert_eq!(s.visible(button), action == button);
+            }
+            if mark == Some("test-1") {
+                watch_shot(&mut s, &format!("inherited-{width}"));
+                s.hit(action);
+                s.draw();
+                assert!(s.visible("Remove go"));
+                let mut repo = docket_core::Repository::load(&root).unwrap();
+                let owner = Some(docket_core::Role::Owner);
+                repo.edit_go("test-1", false, owner).unwrap();
+                assert_eq!(repo.go_source("test-1.1").unwrap().id, "test-1.1");
+                repo.edit_go("test-1", true, owner).unwrap();
+                s.hit("Remove go");
+                s.draw();
+                assert!(s.visible("reader Go via test-1"));
+                assert!(!s.visible("Mark go"));
+            }
+        }
+    }
+}
+
+#[test]
 fn stalled_go_group_and_status_follow_the_same_observation() {
     if !isolated("stalled_go_group_and_status_follow_the_same_observation") {
         return;

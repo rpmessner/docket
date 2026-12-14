@@ -205,6 +205,9 @@ impl Shell {
     ) -> Div {
         let id = row.id;
         let warning = self.pickup_warning(&repo.root, &id);
+        let go = repo
+            .get(&id)
+            .and_then(|ticket| super::wording(ticket).label);
         column()
             .px_3()
             .py_2()
@@ -216,6 +219,7 @@ impl Shell {
                     .text_color(rgb(t.accent))
                     .hover(Styled::underline)
                     .child(GoText.plain(cx, format!("{id} · {}", row.title)))
+                    .children(go)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.decision_transition(Event::Pick, Some(id.clone())).is_ok() {
                             cx.notify();
@@ -264,6 +268,7 @@ impl Shell {
                                 .text_color(rgb(t.accent))
                                 .hover(Styled::underline)
                                 .child(GoText.plain(cx, format!("{id} · {}", ticket.title)))
+                                .children(super::wording(ticket).label)
                                 .on_click(cx.listener(move |s, _, _, cx| {
                                     if s.decision_transition(Event::Pick, Some(id.clone())).is_ok()
                                     {
@@ -285,6 +290,7 @@ impl Shell {
     fn approved_row(row: &super::pickup::Approved<'_>, t: Theme, cx: &Context<Self>) -> Div {
         let id = row.ticket.id.clone();
         let label = row.state.label();
+        let go = super::wording(row.ticket).label;
         let title = div()
             .id(SharedString::from(format!("approved-{id}")))
             .map(crate::hit!(format!("{label} {id}")))
@@ -308,7 +314,8 @@ impl Shell {
                     } else {
                         t.muted
                     }))
-                    .child(GoText.plain(cx, format!("{} · {label}", row.ticket.id))),
+                    .child(GoText.plain(cx, format!("{} · {label}", row.ticket.id)))
+                    .children(go),
             )
             .child(title)
             .when_some(row.reason.clone(), |d, reason| {
@@ -424,18 +431,19 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let id = &ticket.id;
-        let done = ticket.own_go().is_some();
+        let go = super::wording(ticket);
+        let done = go.label.is_some();
         let state = graph::state(repo, ticket, self.live.as_ref());
         let mut actions = line().flex_none();
-        if done {
-            actions = actions.child("Marked go").child(Self::go_undo(t, cx));
+        if let Some(label) = go.label {
+            actions = actions.child(label).child(Self::go_undo(t, cx));
         } else {
             let mark = Action::Mark(index, id.clone());
             actions = actions
                 .child(
                     t.button(
                         SharedString::from(format!("mark-{id}")),
-                        "Mark go".into(),
+                        go.action.into(),
                         true,
                     )
                     .map(crate::hit!(format!("mark go {id}")))
