@@ -33,6 +33,7 @@ pub enum Action {
     ViewerClose,
     Answer(String, Response),
     Repo(String),
+    AllProjects,
     Select(String),
     Go(String),
     Ungo(String),
@@ -133,6 +134,8 @@ pub struct WindowState {
     pub viewer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recorded_open: Option<String>,
+    #[serde(default)]
+    pub all_projects: bool,
     pub repo: Option<String>,
     pub selection: Option<String>,
     #[serde(default)]

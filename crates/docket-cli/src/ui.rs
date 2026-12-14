@@ -61,6 +61,7 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["timeline"] => Action::Timeline,
         ["backlog"] => Action::Backlog,
         ["pulls"] => Action::Pulls,
+        ["all-projects"] => Action::AllProjects,
         ["repo", name] => Action::Repo((*name).into()),
         ["select", id] => Action::Select((*id).into()),
         ["go", id] => Action::Go((*id).into()),

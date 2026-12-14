@@ -87,7 +87,7 @@ impl Shell {
             return;
         };
         let token = exit.recorded;
-        let Some(root) = self.checkout_root().map(std::path::Path::to_owned) else {
+        let Some(root) = self.inbox_root().map(std::path::Path::to_owned) else {
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -110,6 +110,8 @@ impl Shell {
                         inbox.highlight = Some(token);
                     }
                     let next = inbox.advance(&id, event);
+                    cx.notify();
+                    let Some(desk) = desk else { return next };
                     if next.is_none() && desk.engaged.as_ref() == Some(&id) {
                         desk.engaged = None;
                     }
@@ -119,7 +121,6 @@ impl Shell {
                     {
                         desk.question = None;
                     }
-                    cx.notify();
                     next
                 }) else {
                     break;

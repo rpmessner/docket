@@ -12,6 +12,7 @@ mod divider;
 mod history;
 mod list;
 mod pane_pulls;
+mod projects;
 mod selection;
 
 fn isolated_homes(runner: &mut std::process::Command, dir: &std::path::Path) {
