@@ -50,10 +50,6 @@ impl Shell {
         let text = label(&capacity);
         Some(
             t.button("builds", text, self.limits == State::Open)
-                .when(
-                    capacity.limit.is_none() && self.limits == State::Closed,
-                    |button| button.text_color(rgb(t.colors[0])),
-                )
                 .min_w_0()
                 .truncate()
                 .on_click(cx.listener(|shell, _, _, cx| {
@@ -173,7 +169,7 @@ impl Shell {
                     div()
                         .px_4()
                         .text_right()
-                        .text_color(rgb(t.colors[2]))
+                        .text_color(rgb(t.foreground))
                         .child(format!("{scope}: {message}")),
                 );
             }

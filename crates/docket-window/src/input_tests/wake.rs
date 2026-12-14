@@ -280,7 +280,7 @@ fn watched_repo_with_an_open_step_shows_only_pulls() {
     assert_pull_only(&mut s);
     s.app.update(|cx| {
         let targets = &cx.global::<super::Targets>().0;
-        for label in ["Your steps", "waiting steps gamma", "Divider"] {
+        for label in ["Your steps", "Divider"] {
             assert!(!targets.contains_key(label), "unexpected {label}");
         }
     });
@@ -2326,7 +2326,7 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         let mark = s.bounds("warning alpha");
         assert!(s.bounds("repo frame alpha").contains(&mark.center()));
         assert!(s.bounds("alpha").right() <= mark.origin.x);
-        assert!(mark.right() <= s.bounds("waiting go alpha").origin.x);
+        assert!(mark.right() <= s.bounds("needs you alpha").origin.x);
         s.hit(repo);
         if repo == "alpha" {
             let warning = s.bounds("coordinator warning");
@@ -2858,7 +2858,7 @@ fn backlog_history_never_parks_or_brings_back() {
         model.add_repo(docket_core::Repository::load(&root).expect("alpha"));
         install(s, model);
     };
-    s.hit("waiting go alpha");
+    s.hit("needs you alpha");
     s.hit("park go test-1.1");
     let editor = s.shell.update(&mut s.app, |shell, _| {
         shell.backlog.editor.clone().expect("reason")
@@ -2984,7 +2984,7 @@ fn backlog_round_trip() {
             }
             install(s, model);
         };
-        s.hit("waiting go alpha");
+        s.hit("needs you alpha");
         s.hit("park go test-1.1");
         s.list_key("escape");
         assert_eq!(s.state().go_by_repo[&root], 1);

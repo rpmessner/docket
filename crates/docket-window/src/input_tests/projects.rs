@@ -315,7 +315,7 @@ fn parked_project_keeps_pulls_but_leaves_badges_and_questions() {
         s.shell.update(&mut s.app, Shell::start_pulls);
         s.draw();
         s.draw();
-        assert!(s.visible("waiting questions alpha"));
+        assert!(s.visible("repo 0 needs you 3"));
         capture(&mut s, &format!("{label}-before"));
         s.hit("Project picker");
         s.draw();
@@ -324,8 +324,8 @@ fn parked_project_keeps_pulls_but_leaves_badges_and_questions() {
         assert!(s.visible("Parked") && s.visible("Bring back alpha"));
         assert!(
             !s.visible("alpha")
-                && !s.visible("alpha badge 1")
-                && !s.visible("All projects badge 1")
+                && !s.visible("alpha badge 3")
+                && !s.visible("All projects badge 2")
         );
         capture(&mut s, &format!("{label}-parked"));
         s.hit("Choose alpha");
@@ -349,8 +349,80 @@ fn parked_project_keeps_pulls_but_leaves_badges_and_questions() {
         s.draw();
         s.hit("Bring back alpha");
         s.draw();
-        assert!(s.visible("waiting questions alpha") && !s.visible("Parked"));
+        assert!(s.visible("needs you alpha") && !s.visible("Parked"));
         assert!(store.show(&id).unwrap().header.answer.is_none());
+    }
+}
+
+#[test]
+fn one_needs_you_count_opens_the_breakdown() {
+    for width in [658., 1198.] {
+        for mode in ["dark", "light"] {
+            let mut s = Session::sized(width, 689.);
+            s.ask(None);
+            let root = s.dir.path().join("alpha");
+            let steps = docket_core::steps::Steps::open(&root).unwrap();
+            steps
+                .create(None, "Check the preview", "Publish it", None, "t99")
+                .unwrap();
+            stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+            s.shell.update(&mut s.app, |shell, cx| {
+                let model = shell.model.as_mut().unwrap();
+                model.steps.insert(root, steps.list().unwrap());
+                if mode == "light" {
+                    model.theme = crate::theme::Theme::parse(
+                        "background='#ffffff'\nforeground='#202030'\nlighter_background='#eeeeff'\nselection='#ddddee'\nlight_foreground='#454555'\naccent='#2154aa'\nyellow='#865000'\nred='#ad2350'\ngreen='#006644'\nblue='#334488'",
+                    );
+                }
+                shell.start_pulls(cx);
+            });
+            s.draw();
+            s.draw();
+            capture(&mut s, &format!("{width}-{mode}"));
+            assert!(
+                !s.visible("alpha badge 4"),
+                "picker repeats the direct count"
+            );
+            s.hit("repo 0 needs you 4");
+            s.draw();
+            capture(&mut s, &format!("{width}-{mode}-details"));
+            assert!(s.visible("Approve"));
+            for label in ["Questions", "Your steps", "Pull requests", "Go"] {
+                assert!(s.visible(&format!("{label} badge 1")), "{label}");
+            }
+            s.hit("beta");
+            s.hit("Project picker");
+            s.draw();
+            assert!(!s.visible("alpha badge 1"));
+            s.hit("alpha badge 4");
+            s.draw();
+            assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+            assert!(s.visible("Approve") && !s.visible("Choose alpha"));
+        }
+    }
+}
+
+#[test]
+fn pull_decisions_do_not_use_ticket_status_colours() {
+    let mut s = Session::sized(658., 689.);
+    s.ask(None);
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, Shell::start_pulls);
+    s.draw();
+    s.draw();
+    s.hit("needs you alpha");
+    s.draw();
+    assert!(s.visible("Approve"));
+    let (png, colors) = s.shell.update(&mut s.app, |shell, _| {
+        (
+            shell.shot().unwrap(),
+            shell.model.as_ref().unwrap().theme.colors,
+        )
+    });
+    let frame = image::load_from_memory(&png).unwrap().into_rgb8();
+    for color in colors {
+        let [_, r, g, b] = color.to_be_bytes();
+        assert!(!frame.pixels().any(|p| p.0 == [r, g, b]), "{color:x}");
     }
 }
 

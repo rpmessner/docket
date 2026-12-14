@@ -547,11 +547,11 @@ impl Shell {
         let project = projects.iter().find(|p| Some(&p.key) == selected);
         let [questions, steps, pulls, go] = project_counts(s, selected.map(String::as_str));
         let mut tabs = crate::view::panes::group(t);
-        for (tab, title, count, color) in [
-            (Tab::Questions, "Questions", questions, t.accent),
-            (Tab::Steps, "Your steps", steps, t.colors[2]),
-            (Tab::Pulls, "Pull requests", pulls, t.colors[0]),
-            (Tab::Go, "Go", go, t.colors[1]),
+        for (tab, title, count) in [
+            (Tab::Questions, "Questions", questions),
+            (Tab::Steps, "Your steps", steps),
+            (Tab::Pulls, "Pull requests", pulls),
+            (Tab::Go, "Go", go),
         ] {
             let active = s.prefs.page.tab == tab;
             let page = Page {
@@ -559,7 +559,7 @@ impl Shell {
                 tab,
             };
             tabs = tabs.child(
-                crate::view::panes::decision_tab(t, title, active, count, color).on_click(
+                crate::view::panes::decision_tab(t, title, active, count).on_click(
                     cx.listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
                 ),
             );

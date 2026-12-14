@@ -134,7 +134,7 @@ impl Shell {
                 continue;
             };
             if let Some(reason) = cache.error {
-                list = list.child(div().text_color(rgb(t.colors[0])).child(format!(
+                list = list.child(div().text_color(rgb(t.foreground)).child(format!(
                     "{} · Stale · {reason}",
                     crate::model::name(&repo.root)
                 )));
@@ -202,7 +202,7 @@ impl Shell {
                 div()
                     .text_sm()
                     .min_w_0()
-                    .text_color(rgb(t.colors[0]))
+                    .text_color(rgb(t.foreground))
                     .child(format!("Stale · {reason}")),
             );
         } else if let Some(count) = self.pull_count(self.repo) {
@@ -328,9 +328,9 @@ impl Shell {
         p: &docket_core::remote::Pull,
     ) -> Div {
         let (status, color) = match p.approved {
-            Some(true) => ("Approved", t.colors[1]),
+            Some(true) => ("Approved", t.muted),
             Some(false) => ("Not approved", t.accent),
-            None => ("Approval unknown", t.colors[2]),
+            None => ("Approval unknown", t.foreground),
         };
         let title = format!("#{}   {}", p.number, p.title);
         let title = pull_title_line(t, true, div().map(crate::hit!(title.clone())).child(title));
@@ -429,7 +429,7 @@ impl Shell {
             );
         }
         if let Some(error) = self.pulls.fix_errors.get(&key) {
-            controls = controls.child(div().text_color(rgb(t.colors[2])).child(error.clone()));
+            controls = controls.child(div().text_color(rgb(t.foreground)).child(error.clone()));
         }
         if let Some(event) = decision::action(state, p.sent_back.as_ref()) {
             let label = if event == Event::Retry {
@@ -470,7 +470,6 @@ impl Shell {
         cx: &Context<Self>,
         expanded: bool,
     ) -> Div {
-        let [gold, green, red] = t.colors;
         let pane = if expanded {
             crate::selection::Pane::PullCard
         } else {
@@ -478,9 +477,8 @@ impl Shell {
         };
         let status = p.status();
         let color = match status.0 {
-            State::Mergeable | State::Approved => green,
-            State::Pending | State::Draft => gold,
-            State::Failing | State::Conflicts | State::SentBack => red,
+            State::Approved | State::Pending | State::Draft => t.muted,
+            State::Mergeable | State::Failing | State::Conflicts | State::SentBack => t.foreground,
         };
         let mut row = div()
             .flex()
@@ -562,7 +560,7 @@ impl Shell {
             && !approved
             && let Some(message) = self.pulls.failure(&p.url)
         {
-            block = block.child(div().text_color(rgb(red)).child(message));
+            block = block.child(div().text_color(rgb(t.foreground)).child(message));
         }
         block
     }

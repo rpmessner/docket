@@ -17,7 +17,8 @@ fn open(width: f32) -> (Session, Steps) {
     step_fixture(&mut s);
     let store = Steps::open(&s.dir.path().join("alpha")).unwrap();
     s.hit("Backlog tab");
-    s.hit("waiting steps alpha");
+    s.hit("needs you alpha");
+    s.hit("Your steps");
     assert_eq!(s.state().decisions, "Steps");
     (s, store)
 }
@@ -44,7 +45,8 @@ fn linked_trial() {
         let mut s = Session::sized(width, 1600.);
         super::trial_fixture(&mut s, true);
         s.hit("Backlog tab");
-        s.hit("waiting steps alpha");
+        s.hit("needs you alpha");
+        s.hit("Your steps");
         capture(&mut s, width, "linked");
         let rows = Steps::open(&s.dir.path().join("alpha"))
             .unwrap()
@@ -242,8 +244,8 @@ fn clicks() {
         let second = &rows[1].id;
         assert_eq!(rows.len(), 6);
         s.bounds("tab Your steps 6");
-        s.bounds("repo 0 steps 6");
-        s.bounds("repo 1 steps 3");
+        s.bounds("repo 0 needs you 11");
+        s.bounds("needs you beta");
         s.bounds("tab Questions 1");
         s.bounds("tab Pull requests 1");
         capture(&mut s, width, "list");
@@ -286,7 +288,7 @@ fn clicks() {
             Some("The display is in storage.")
         );
         s.bounds("tab Your steps 5");
-        s.bounds("repo 0 steps 5");
+        s.bounds("repo 0 needs you 10");
         s.hit(&format!("Done {first}"));
         s.draw();
         s.bounds("Delivered");
