@@ -41,6 +41,7 @@ mod tests {
         git(dir.path(), &["init", "-q"]);
         fs::create_dir(dir.path().join("tickets")).expect("tickets");
         put(dir.path().join("docket.toml"), "prefix='ex'\n").expect("config");
+        result(&docket(dir.path(), &["build-limit", "1", "--owner"]), 0);
         dir
     }
     fn docket(root: &Path, args: &[&str]) -> Output {
@@ -390,7 +391,7 @@ mod tests {
         put(&file, ticket.replace("status: open", "status: broken")).expect("invalid status");
         git(root, &["add", "tickets"]);
         // Exercise the hook and direct check against the same deprecated setting.
-        fs::create_dir(root.join("docket")).expect("scratch config directory");
+        fs::create_dir_all(root.join("docket")).expect("scratch config directory");
         put(root.join("docket/config.toml"), "coordinator = 't77'\n").expect("scratch config");
         let rejected = commit();
         assert!(!rejected.status.success(), "{rejected:?}");

@@ -22,8 +22,7 @@ fn label(capacity: &Capacity) -> String {
     let running = count(capacity.running);
     let mut text = match capacity.limit {
         Some(limit) => format!("Builds {running}/{limit}"),
-        None if capacity.repo_limit.is_some() => format!("Builds {running}"),
-        None => format!("Builds {running} · no limit configured"),
+        None => format!("Set build limit · {running} running"),
     };
     if let Some(limit) = capacity.repo_limit {
         text = format!("{text} · repo {}/{limit}", count(capacity.repo_running));
@@ -51,6 +50,10 @@ impl Shell {
         let text = label(&capacity);
         Some(
             t.button("builds", text, self.limits == State::Open)
+                .when(
+                    capacity.limit.is_none() && self.limits == State::Closed,
+                    |button| button.text_color(rgb(t.colors[0])),
+                )
                 .min_w_0()
                 .truncate()
                 .on_click(cx.listener(|shell, _, _, cx| {
@@ -204,7 +207,7 @@ mod tests {
         let mut settings = Limits::default();
         let unknown = label(&settings.capacity(Some("demo"), None, None));
         assert!(unknown.contains("unknown"));
-        assert!(unknown.contains("no limit configured"));
+        assert!(unknown.starts_with("Set build limit"));
         settings.global = Some(3);
         let full = settings.capacity(
             Some("demo"),

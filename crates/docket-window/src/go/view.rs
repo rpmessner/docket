@@ -135,6 +135,7 @@ impl Shell {
         let stalled = self.stalled(repo);
         let ids: BTreeSet<_> = stalled.iter().map(|row| &row.id).collect();
         let mut approved = self.approved(repo);
+        panel = panel.children(self.limit_notice(repo, &approved, t));
         approved.retain(|row| {
             !ids.contains(&row.ticket.id) && repo.finished_epic(&row.ticket.id).is_none()
         });
@@ -147,23 +148,7 @@ impl Shell {
             && blocked.is_empty()
             && stalled.is_empty()
         {
-            let marked = repo
-                .list(None, None)
-                .iter()
-                .filter(|r| r.own_go().is_some())
-                .count();
-            panel = panel.child(
-                column()
-                    .p_3()
-                    .child("Nothing is waiting for your Go.")
-                    .when(marked > 0, |c| {
-                        c.child(
-                            div()
-                                .text_color(rgb(t.muted))
-                                .child(format!("{marked} already marked")),
-                        )
-                    }),
-            );
+            panel = panel.child(Self::empty_go(repo, t));
         }
         let date = today();
         let split = rows.partition_point(|r| ready(r));
@@ -209,6 +194,53 @@ impl Shell {
                 .children(sections),
         )
     }
+
+    fn empty_go(repo: &Repository, t: Theme) -> Div {
+        let marked = repo
+            .list(None, None)
+            .iter()
+            .filter(|r| r.own_go().is_some())
+            .count();
+        column()
+            .p_3()
+            .child("Nothing is waiting for your Go.")
+            .when(marked > 0, |c| {
+                c.child(
+                    div()
+                        .text_color(rgb(t.muted))
+                        .child(format!("{marked} already marked")),
+                )
+            })
+    }
+
+    fn limit_notice(
+        &self,
+        repo: &Repository,
+        rows: &[super::pickup::Approved<'_>],
+        t: Theme,
+    ) -> Option<Div> {
+        if !rows
+            .iter()
+            .any(|row| row.state == docket_core::pickup::Pickup::WaitingForSlot)
+        {
+            return None;
+        }
+        let capacity = self.model.as_ref()?.limits.capacity(
+            repo.prefix(),
+            repo.repo_limit,
+            self.builds.as_deref(),
+        );
+        capacity.waiting_for_limit().then(|| {
+            let message = "Choose Set build limit below to let approved work start.";
+            div()
+                .px_3()
+                .py_1()
+                .text_color(rgb(t.colors[0]))
+                .map(crate::hit!(message))
+                .child(message)
+        })
+    }
+
     fn new_and_finished_rows(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Vec<Div> {
         let mut rows = Vec::new();
         let new = repo.new_tickets();

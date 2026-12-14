@@ -1,6 +1,8 @@
 use crate::{Model, Shell, pulls::Feed};
 use docket_core::{
-    Repository, Ticket, graph,
+    Repository, Ticket,
+    capacity::SlotWait,
+    graph,
     pickup::{Pickup, classify_turn, open_question},
 };
 use std::{
@@ -81,6 +83,31 @@ impl Model {
 }
 
 impl Shell {
+    pub(crate) fn slot_waits(&self, repo: &Repository) -> BTreeMap<String, SlotWait> {
+        let Some(model) = &self.model else {
+            return BTreeMap::new();
+        };
+        let capacity =
+            model
+                .limits
+                .capacity(repo.prefix(), repo.repo_limit, self.builds.as_deref());
+        // Rank as the CLI does (no pull read), then preserve review precedence.
+        let no_pulls = Feed::default();
+        let mut waits = capacity.slot_waits(repo, |ticket| {
+            let building = graph::building(ticket, self.live.as_ref());
+            let row = model.pickup(
+                &no_pulls,
+                &repo.root,
+                ticket,
+                building,
+                self.terminals.get(&ticket.id),
+            );
+            row.state == Pickup::Unclaimed
+        });
+        waits.retain(|id, _| self.pulls.branch_pull(&repo.root, id).is_none());
+        waits
+    }
+
     pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
         use docket_core::stalled::{Evidence, account};
         let Some(model) = &self.model else {
@@ -88,6 +115,11 @@ impl Shell {
         };
         let evidence = Evidence {
             terminals: self.live.as_ref().map(|_| self.terminals.clone()),
+            capacity: Some(model.limits.capacity(
+                repo.prefix(),
+                repo.repo_limit,
+                self.builds.as_deref(),
+            )),
             questions: model.questions.get(&repo.root).map_or(&[], Vec::as_slice),
             steps: model.steps.get(&repo.root).map_or(&[], Vec::as_slice),
             holds: model.holds.get(&repo.root),
@@ -139,6 +171,7 @@ impl Shell {
         let Some(queue) = model.queue.get(&repo.root) else {
             return Vec::new();
         };
+        let waits = self.slot_waits(repo);
         // A new blocker removes a ready edge, not a live build terminal.
         let running = self.terminals.keys().filter(|id| !queue.contains(*id));
         queue
@@ -155,7 +188,12 @@ impl Shell {
                         && repo.owner_hold(id, self.live.as_ref()).is_none(),
                     self.terminals.get(id),
                 );
-                if row.state == Pickup::Unclaimed {
+                if let Some(why) = waits.get(id) {
+                    row.state = Pickup::WaitingForSlot;
+                    if *why == SlotWait::LimitUnset {
+                        row.reason = Some("Set the build limit in Builds.".into());
+                    }
+                } else if row.state == Pickup::Unclaimed {
                     row.warning = self.pickup_warning(&repo.root, id);
                 }
                 Some(row)
