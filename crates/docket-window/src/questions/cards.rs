@@ -285,7 +285,7 @@ impl Shell {
                     .map(crate::hit!(format!("Question {name}")))
                     .child(
                         div()
-                            .text_color(rgb(t.accent))
+                            .text_color(rgb(t.muted))
                             .child(format!("{name} · {}", q.header.status.as_str())),
                     )
                     .child(q.header.title.clone())
@@ -393,7 +393,11 @@ impl Shell {
                     .map(crate::hit!("pull subject"))
                     .w_full()
                     .truncate()
-                    .text_color(rgb(t.accent))
+                    .text_color(rgb(if exit.is_none() {
+                        t.accent
+                    } else {
+                        t.foreground
+                    }))
                     .child(Questions.plain(cx, subject.clone()))
                     .tooltip(move |_, cx| cx.new(|_| PullTitle(subject.clone(), t)).into())
                     .when(exit.is_none(), |link| {
@@ -462,7 +466,7 @@ impl Shell {
             for (i, name) in q.evidence.iter().enumerate() {
                 evidence = evidence.child(
                     div()
-                        .text_color(rgb(t.accent))
+                        .text_color(rgb(t.foreground))
                         .child(format!("{}. {name}", i.saturating_add(1))),
                 );
             }

@@ -164,7 +164,7 @@ impl Viewport {
                     let count = receipt.ids().len();
                     row = row.child(
                         div()
-                            .text_color(rgb(t.accent))
+                            .text_color(rgb(t.foreground))
                             .child(format!("Marked {count} go")),
                     );
                     "Undo".to_owned()

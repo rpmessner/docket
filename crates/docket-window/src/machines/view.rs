@@ -800,7 +800,7 @@ fn card(t: Theme, source: &str, title: String) -> Div {
         .rounded_md()
         .bg(rgb(t.surface))
         .child(line(source.to_owned()).text_color(rgb(t.muted)))
-        .child(line(title).text_color(rgb(t.accent)))
+        .child(line(title).text_color(rgb(t.foreground)))
 }
 fn failure<T>(
     s: &Session,

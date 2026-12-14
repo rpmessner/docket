@@ -23,7 +23,7 @@ fn pull_block(t: Theme, color: u32, source: String) -> Div {
 fn pull_title_line(t: Theme, expanded: bool, title: impl IntoElement) -> Div {
     div()
         .when(!expanded, Styled::truncate)
-        .text_color(rgb(t.accent))
+        .text_color(rgb(t.foreground))
         .flex()
         .gap_1()
         .child("GitHub ·")
@@ -158,7 +158,7 @@ impl Shell {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(t.border)))
                     .map(crate::hit!(format!("Pull {name} #{}", p.number)))
-                    .child(div().text_color(rgb(t.accent)).child(format!(
+                    .child(div().text_color(rgb(t.muted)).child(format!(
                         "Local · {name} · GitHub · #{} · {status}",
                         p.number
                     )))
@@ -291,7 +291,7 @@ impl Shell {
             .when(self.all_projects(), |d| {
                 d.child(
                     div()
-                        .text_color(rgb(t.accent))
+                        .text_color(rgb(t.foreground))
                         .child(crate::model::name(&repo.root)),
                 )
             })
@@ -316,7 +316,7 @@ impl Shell {
     ) -> Div {
         let (status, color) = match p.approved {
             Some(true) => ("Approved", t.colors[1]),
-            Some(false) => ("Not approved", t.accent),
+            Some(false) => ("Not approved", t.muted),
             None => ("Approval unknown", t.colors[2]),
         };
         let title = format!("#{}   {}", p.number, p.title);

@@ -51,7 +51,7 @@ impl Shell {
         for (name, color) in [
             ("○ Created", t.foreground),
             ("◆ Last note", warm),
-            ("● Last commit", t.accent),
+            ("● Last commit", t.foreground),
             ("▪ Status since", ready),
             ("━ Idle", warm),
         ] {
@@ -241,7 +241,7 @@ impl Row {
             _ if ticket.is_backlogged() => ("Backlog", t.muted),
             _ if repo.owner_hold(&self.id, live).is_some() => ("Waiting on you", blocked),
             _ if graph::stale_claim(ticket, live) => ("claimed, nothing running", building),
-            _ if ticket.ticket_type == TicketType::Epic => ("Epic", t.accent),
+            _ if ticket.ticket_type == TicketType::Epic => ("Epic", t.foreground),
             State::Building => ("Building", building),
             State::Ready => ("Ready", ready),
             State::Blocked => ("Blocked", blocked),
@@ -392,7 +392,7 @@ impl Row {
                     .top(pixels(LINE - 4))
                     .size(px(8.))
                     .rounded_full()
-                    .bg(rgb(t.accent)),
+                    .bg(rgb(t.foreground)),
             );
         }
         self.annotations(track, axis, t)
