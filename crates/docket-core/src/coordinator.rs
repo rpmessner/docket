@@ -71,10 +71,10 @@ impl Route {
     }
     #[must_use]
     pub fn label_warning(&self) -> Option<&str> {
-        match self {
-            Self::Covered { warning, .. } => warning.as_deref(),
-            _ => None,
-        }
+        let Self::Covered { warning, .. } = self else {
+            return None;
+        };
+        warning.as_deref()
     }
     #[must_use]
     pub fn own_address(&self) -> Option<&str> {
@@ -475,7 +475,10 @@ mod tests {
         assert_eq!(route.address(), Some("t1"));
         assert_eq!(route.own_address(), None);
         assert!(route.to_string().contains("t5"));
-        assert_eq!(route.warning("demo", 0, 0).as_deref(), route.label_warning());
+        assert_eq!(
+            route.warning("demo", 0, 0).as_deref(),
+            route.label_warning()
+        );
         config.parked.insert(root.clone());
         assert_eq!(config.resolve(&root, &live), Route::Parked);
     }
