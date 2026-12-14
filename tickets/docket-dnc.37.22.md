@@ -2,7 +2,7 @@
 id: docket-dnc.37.22
 title: "The window says when a repo's coordinator ended, and offers to bring it back"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: ["sk-s2q"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Status line shows Coordinator ended with Resume and Start a new one, keeps the global fallback, notifies once; two-line resume reply parsed; launcher child finds the running docket first on PATH; stale focus error clears; table, rendered tests and gate pass."
 ---
 
 2026-12-13: the We Go Next and GW2 coordinators ended by hang-up 14 seconds apart (exit 129, reason killed). The window silently changed both repos to 'Coordinator: t1 (global)' and their approvals went to the global coordinator; the owner learned it from chat. Skills ticket sk-s2q probes the cause and makes coordinator-start resume the last session by default.
