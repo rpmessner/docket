@@ -1,6 +1,6 @@
 //! Native board and shell.
 mod alerts;
-mod answered_prototype;
+mod answered;
 mod board;
 mod builds;
 mod control;

@@ -127,11 +127,7 @@ impl Shell {
     pub(crate) fn question_cards(&self, t: Theme, cx: &Context<Self>) -> Div {
         let (open, count) = self.waiting_cards();
         let title = if count == 0 && self.inbox.highlight.is_none() {
-            if self.inbox.history.tab() {
-                "Nothing is waiting on you. See Answered for past decisions.".to_owned()
-            } else {
-                "Nothing is waiting on you. Answered questions are kept below.".to_owned()
-            }
+            "Nothing is waiting on you. See Answered for past decisions.".to_owned()
         } else {
             format!("Waiting on you · {count}")
         };
@@ -150,12 +146,8 @@ impl Shell {
         }
         for (status, title) in [
             (Status::NeedsEvidence, "Waiting for evidence"),
-            (Status::Answered, "Answered"),
             (Status::Withdrawn, "Withdrawn"),
         ] {
-            if status == Status::Answered && self.inbox.history.tab() {
-                continue;
-            }
             let mut items = self
                 .questions()
                 .iter()

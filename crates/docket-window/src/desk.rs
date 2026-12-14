@@ -94,6 +94,7 @@ pub(super) struct Desk {
     pub layout: State,
     pub decision: navigation::State,
     pub question: Option<String>,
+    pub answers: crate::answered::State,
     pub engaged: Option<String>,
     pub preview: crate::evidence::Evidence,
     pub image_question: Option<String>,
@@ -106,6 +107,7 @@ impl Default for Desk {
             layout: State::SplitTickets,
             decision: navigation::State::Questions,
             question: None,
+            answers: crate::answered::State::Waiting,
             engaged: None,
             preview: crate::evidence::Evidence::default(),
             image_question: None,
@@ -314,6 +316,24 @@ impl Shell {
         }
         self.layout(Event::Decisions);
         self.desk.decision = next.to;
+        if event == Nav::ShowQuestions {
+            let answered = target.as_ref().filter(|id| {
+                self.questions().iter().any(|q| {
+                    &q.header.id == *id && q.header.status == docket_core::question::State::Answered
+                })
+            });
+            if self.desk.answers != crate::answered::State::Waiting {
+                self.desk.question = None;
+                self.desk.engaged = None;
+                self.desk.preview.clear();
+            }
+            if let Some(id) = answered {
+                self.inbox.finish_receipt(id);
+                self.answer_view(crate::answered::Event::Open);
+            } else {
+                self.answer_view(crate::answered::Event::Questions);
+            }
+        }
         // Switching tabs resumes the other tab's selection; reselecting Pull requests returns to its list.
         if next.to.pulls() {
             self.pulls.navigate(event);
@@ -351,7 +371,10 @@ impl Shell {
             if next.effects.contains(&Effect::Clear) || next.effects.contains(&Effect::Preview) {
                 self.desk.engaged = None;
                 self.desk.question.clone_from(&target);
-                if event == Nav::ShowQuestions && target.is_some() {
+                if event == Nav::ShowQuestions
+                    && target.is_some()
+                    && self.desk.answers == crate::answered::State::Waiting
+                {
                     self.scroll.questions = gpui::ScrollHandle::default();
                 }
             }

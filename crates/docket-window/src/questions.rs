@@ -1,11 +1,10 @@
-use crate::{Effect, Event, Shell, State, editor::Editor, navigation, theme::Theme};
+use crate::{Effect, Event, Shell, State, answered, editor::Editor, navigation, theme::Theme};
 use docket_core::question::{Action, Asker, Kind, Question, Questions, State as Status, delivery};
 use docket_wire::Response;
 use gpui::{AppContext, Context, Entity};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 mod cards;
-use crate::answered_prototype as prototype;
 mod feedback;
 
 #[derive(Clone)]
@@ -30,9 +29,14 @@ pub(super) struct Inbox {
     start: Option<(String, Duration)>,
     highlight: Option<Instant>,
     snapshot: bool,
-    pub(crate) history: prototype::History,
+    pub(super) answers: answered::Panel,
 }
 impl Inbox {
+    pub(super) fn finish_receipt(&mut self, id: &str) {
+        // A click in Answered may beat the waiting card's collapse timer.
+        // The timer checks this map before touching the selected question.
+        self.exits.remove(id);
+    }
     pub(super) fn exiting(&self, id: &str) -> bool {
         self.exits.contains_key(id)
     }
@@ -50,7 +54,7 @@ impl Inbox {
             exits: std::mem::take(&mut self.exits),
             highlight: self.highlight,
             snapshot: true,
-            history: self.history.snapshot(),
+            answers: answered::Panel::restore(&self.answers.position()),
             marked: self.marked.clone(),
             notices: self.notices.clone(),
             error: self.error.clone(),
@@ -129,7 +133,22 @@ impl Shell {
         if !self.questions_visible() {
             return;
         }
-        self.inbox.history.prepare(t, cx);
+        if self.desk.answers == answered::State::Detail
+            && !self.questions().iter().any(|q| {
+                self.desk.question.as_ref() == Some(&q.header.id)
+                    && q.header.status == Status::Answered
+            })
+        {
+            self.answer_view(answered::Event::Answers);
+            self.desk.question = None;
+            self.desk.engaged = None;
+        }
+        if self.desk.answers != answered::State::Waiting {
+            if self.desk.answers == answered::State::List && self.answered_count() > 0 {
+                self.inbox.answers.prepare(t, cx);
+            }
+            return;
+        }
         let ids: Vec<_> = self
             .questions()
             .iter()
@@ -199,7 +218,11 @@ impl Shell {
         if event == Event::Inspect {
             return Ok(());
         }
-        self.decision_transition(event, Some(id.to_owned()))
+        self.decision_transition(event, Some(id.to_owned()))?;
+        if event == Event::Reopen && self.desk.answers == answered::State::Detail {
+            self.decision_transition(Event::ShowQuestions, Some(id.to_owned()))?;
+        }
+        Ok(())
     }
     pub(super) fn failed_answers(&self, root: &std::path::Path) -> usize {
         let Some(inbox) = self.question_view(root) else {
@@ -304,7 +327,11 @@ impl Shell {
         {
             self.alerts.published(card, &change.question);
             let original = std::mem::replace(card, change.question);
-            self.inbox.recorded(original, receipt);
+            if original.header.status != Status::Answered
+                || self.desk.answers != answered::State::Detail
+            {
+                self.inbox.recorded(original, receipt);
+            }
         }
         self.inbox.editors.remove(id);
         self.inbox.marked.remove(id);

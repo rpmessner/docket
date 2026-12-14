@@ -107,8 +107,8 @@ impl Shell {
     }
     fn decision_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = group(t);
-        let history = &self.inbox.history;
-        let answered = history.selected() && self.desk.decision == State::Questions;
+        let answered = self.desk.answers != crate::answered::State::Waiting
+            && matches!(self.desk.decision, State::Questions | State::Evidence);
         for (label, event, active, count, color) in [
             (
                 "Questions",
@@ -138,23 +138,14 @@ impl Shell {
                     count,
                     color,
                 )
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.inbox.history.select(false);
-                    s.navigate(event, cx);
-                })),
+                .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );
         }
-        if history.tab() {
-            tabs = tabs.child(
-                tab(t, "Answered", answered)
-                    .child(format!("({})", self.answered_count()))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.inbox.history.select(true);
-                        s.navigate(Event::ShowQuestions, cx);
-                    })),
-            );
-        }
-        tabs
+        tabs.child(
+            tab(t, "Answered", answered && !self.desk.layout.reading())
+                .child(format!("({})", self.answered_count()))
+                .on_click(cx.listener(|s, _, _, cx| s.show_answers(cx))),
+        )
     }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         let body = stack().flex_1().min_h_0();
@@ -223,8 +214,8 @@ impl Shell {
                         .children(self.preview_view(t, cx)),
                 );
         }
-        if let Some(prototype) = self.history_prototype(t, cx) {
-            return prototype;
+        if self.desk.answers != crate::answered::State::Waiting {
+            return self.answered_view(t, cx);
         }
         body.child(
             div()

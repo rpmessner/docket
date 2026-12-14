@@ -341,6 +341,7 @@ impl Render for Shell {
         let root = stack().when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus);
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))
+            .capture_key_down(cx.listener(Self::answer_key))
             .on_key_down(cx.listener(Self::history_key))
             .capture_any_mouse_down(cx.listener(Self::history_button))
             .capture_any_mouse_up(cx.listener(|s, e: &gpui::MouseUpEvent, _, cx| {
