@@ -55,6 +55,8 @@ pub struct OwnerStep {
     pub state: State,
     pub reason: Option<String>,
     pub resolved: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -269,6 +271,7 @@ impl Steps {
                 state: State::Open,
                 reason: None,
                 resolved: None,
+                remote_id: None,
             };
             let source = Records::Steps.source(&self.root, &record.id)?;
             if source.try_exists().map_err(|e| io(&source, e))? {
@@ -278,7 +281,7 @@ impl Steps {
             Ok(record)
         })
     }
-    fn records(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
+    pub(super) fn records(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
         let mut rows = Vec::new();
         for id in Records::Steps.joined(&self.root)? {
             let path = Records::Steps.source(&self.root, &id)?;
@@ -314,6 +317,7 @@ impl Steps {
                 state: State::Open,
                 reason: None,
                 resolved: None,
+                remote_id: None,
             });
         }
         rows.sort_by(|a, b| (&a.created, &a.id).cmp(&(&b.created, &b.id)));
@@ -332,7 +336,7 @@ impl Steps {
         action: Action<'_>,
         role: Option<Role>,
     ) -> Result<Receipt, RepositoryError> {
-        let (record, notice) = self.publish(id, action, role, None)?;
+        let (record, notice) = self.publish(id, action, role, None, |_| Ok(()))?;
         let result = notice.map(|n| n.attempt());
         Ok(Receipt {
             record,
@@ -349,7 +353,42 @@ impl Steps {
         action: Action<'_>,
         role: Role,
     ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
-        self.publish(&reviewed.id, action, Some(role), Some(reviewed))
+        self.publish(&reviewed.id, action, Some(role), Some(reviewed), |_| Ok(()))
+    }
+    // The outcome file precedes removal of a matching hold. A crash between
+    // those writes cannot be confirmed from the file alone.
+    pub(crate) fn remote_outcome(&self, id: &str) -> Result<Option<OwnerStep>, RepositoryError> {
+        let repo = Repository::load(&self.root)?;
+        Ok(self.records(&repo)?.into_iter().find(|row| {
+            row.id == id
+                && !row.ticket.as_ref().is_some_and(|ticket| {
+                    id.starts_with(&format!("{}-s-hold-", self.prefix))
+                        && repo
+                            .holds
+                            .records
+                            .get(ticket)
+                            .is_some_and(|hold| hold.at == row.created)
+                })
+        }))
+    }
+    pub(crate) fn remote_respond(
+        &self,
+        reviewed: &OwnerStep,
+        action: Action<'_>,
+        id: &str,
+        reserve: impl FnOnce(&OwnerStep) -> std::io::Result<()>,
+    ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
+        self.publish(
+            &reviewed.id,
+            action,
+            Some(Role::Owner),
+            Some(reviewed),
+            |record| {
+                record.remote_id = Some(id.into());
+                record.validate(&self.root, &self.prefix)?;
+                reserve(record).map_err(|e| io(&self.root, e))
+            },
+        )
     }
     fn publish(
         &self,
@@ -357,6 +396,7 @@ impl Steps {
         action: Action<'_>,
         role: Option<Role>,
         reviewed: Option<&OwnerStep>,
+        before_publish: impl FnOnce(&mut OwnerStep) -> Result<(), RepositoryError>,
     ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
         let (record, notify) = Repository::with_store(&self.root, |store| {
             let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
@@ -404,6 +444,7 @@ impl Steps {
                     ));
                 }
                 let source = Records::Steps.source(&self.root, id)?;
+                before_publish(&mut record)?;
                 record.publish(&dir, (!legacy).then_some((&old, &source)))?;
                 if legacy && let Some(ticket) = &old.ticket {
                     let end = match record.state {

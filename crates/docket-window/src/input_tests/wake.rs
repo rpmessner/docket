@@ -497,13 +497,34 @@ fn watched_approval() {
     }
     assert_eq!(messages().lines().count(), 1);
     assert_eq!(tree(&root), before);
+    watched_head_change(&mut s, &root);
+    assert_eq!(tree(&root), before);
+}
+
+fn watched_head_change(s: &mut Session, root: &Path) {
     let url = "https://github.com/demo/gamma/pull/7";
     assert!(
         docket_core::pull::Approval::read(url)
             .expect("verify")
             .is_some()
     );
-    assert!(docket_core::pull::Approval::publish(&root, url).is_err());
+    let head = crate::pulls::tests::HEAD;
+    assert!(docket_core::pull::Approval::publish(root, url, head).is_err());
+    let moved = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    stub(s.dir.path(), &watch_listing(false).replace(head, moved));
+    s.hit("Refresh");
+    s.draw();
+    assert_eq!(s.state().pulls_by_repo[root], 1);
+    assert!(s.visible("Approved at an earlier version · changed since you approved"));
+    s.hit("Approve");
+    s.draw();
+    assert_eq!(s.state().pulls_by_repo[root], 0);
+    for oid in [head, moved] {
+        let approval = docket_core::pull::Approval::for_display(url, oid)
+            .expect("read")
+            .expect("receipt");
+        assert_eq!(approval.head.as_deref(), Some(oid));
+    }
 }
 fn messages() -> String {
     let path = env::temp_dir().join("messages");
@@ -2660,6 +2681,7 @@ fn stalled_go_group_and_status_follow_the_same_observation() {
         assert!(s.bounds("Stalled").bottom() < s.bounds("Not ready yet").top());
         s.bounds("3 stalled");
         watch_shot(&mut s, &format!("stalled-{width}"));
+        s.text_at("Nothing is working on this", 0);
         for id in ["test-1.2", "test-1.4"] {
             repo.hold(id, "Revisit scope", "rescope", "t99", &[])
                 .unwrap();
@@ -2897,6 +2919,50 @@ fn backlog_history_never_parks_or_brings_back() {
 }
 
 #[test]
+fn backlog_dates_only_when_recorded() {
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        let root = s.dir.path().join("alpha");
+        // An older deferred ticket can conflict with a local Go mark.
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+            .unwrap();
+        let first = root.join("tickets/test-1.1.md");
+        let deferred = fs::read_to_string(&first)
+            .unwrap()
+            .replace("status: open", "status: deferred");
+        fs::File::create(first)
+            .unwrap()
+            .write_all(deferred.as_bytes())
+            .unwrap();
+        let dated = deferred
+            .replace("test-1.1", "test-1.2")
+            .replace("Read me", "Check invoices");
+        fs::File::create_new(root.join("tickets/test-1.2.md"))
+            .unwrap()
+            .write_all(
+                format!("{dated}\n## Notes\n- 2026-12-13 owner: Backlog: Wait for feedback\n")
+                    .as_bytes(),
+            )
+            .unwrap();
+        let mut model = Model::default();
+        model.add_repo(docket_core::Repository::load(&root).unwrap());
+        install(&mut s, model);
+        s.hit("Backlog tab");
+        watch_shot(&mut s, &format!("backlog-{width}"));
+        s.text_at("test-1.2 · Parked 2026-12-13", 0);
+        s.text_at("test-1.1", 0);
+        assert!(s.app.update(|cx| {
+            !cx.global::<super::TextTargets>()
+                .0
+                .keys()
+                .any(|text| text.contains("date unknown"))
+        }));
+    }
+}
+
+#[test]
 fn backlog_round_trip() {
     use gpui::EntityInputHandler;
     if !isolated("backlog_round_trip") {
@@ -3048,12 +3114,16 @@ fn step_tickets(alpha: &Path) {
 }
 
 fn step_fixture(s: &mut Session) {
+    trial_fixture(s, false);
+}
+fn trial_fixture(s: &mut Session, linked: bool) {
     let alpha = s.dir.path().join("alpha");
     let beta = s.dir.path().join("beta");
     step_questions(s);
     writeln!(
         fs::File::create_new(beta.join("docket.toml")).unwrap(),
-        "prefix='test'"
+        "prefix='{}'",
+        if linked { "beta" } else { "test" }
     )
     .unwrap();
     step_tickets(&alpha);
@@ -3117,7 +3187,22 @@ fn step_fixture(s: &mut Session) {
     repo.edit_go("test-6", true, Some(docket_core::Role::Owner))
         .unwrap();
     let trial = "Connect the second monitor. You should see the desktop on both screens.";
-    repo.hold("test-6", trial, "owner", "t99", &[]).unwrap();
+    if linked {
+        let step = docket_core::steps::Steps::open(&alpha)
+            .unwrap()
+            .create(Some("test-6"), trial, "Check the layout.", None, "t99")
+            .unwrap();
+        repo.hold(
+            "test-6",
+            "Waiting on the owner's answer",
+            &step.id,
+            "t99",
+            std::slice::from_ref(&alpha),
+        )
+        .unwrap();
+    } else {
+        repo.hold("test-6", trial, "owner", "t99", &[]).unwrap();
+    }
     let config = docket_platform::window_config().unwrap();
     assert!(config.starts_with(env::temp_dir()));
     fs::create_dir_all(config.parent().unwrap()).unwrap();

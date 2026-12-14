@@ -1,0 +1,21 @@
+Migration and repair
+Run these commands in the main checkout. Only the owner may use --owner.
+
+Copy old records
+  docket copy-records
+    Copy questions and steps without replacing existing local records.
+  docket go --migrate --owner
+    Copy Go marks to the shared store and list ticket files to clean up.
+
+Repair legacy tickets
+  docket ready --unmarked
+    List unmarked work except epics. Run docket check to include epics.
+  docket park-unmarked
+    Move all open tickets without Go to Backlog, including epics.
+    Review and commit the ticket changes.
+
+Remove stale Go marks
+  docket check --clean-closed ID
+    Remove one mark after the ticket closes in the main checkout.
+  docket check --clean-go --owner
+    Remove all marks for closed or missing tickets.

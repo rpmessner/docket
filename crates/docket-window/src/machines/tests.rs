@@ -34,6 +34,7 @@ fn snapshot(questions: Vec<Question>) -> Overview {
                     .map(|q| remote::Card::new(q).unwrap())
                     .collect())),
                 steps: Section::new(Ok(vec![])),
+                step_versions: Some(std::collections::BTreeMap::new()),
                 go: Section::new(Ok(vec![])),
                 pulls: Section::new(Ok(vec![Pull {
                     number: 42,
@@ -91,6 +92,32 @@ impl Machines {
         s.apply(Event::Refresh, None);
         s.finish(s.generation, Ok(data));
         self.reconcile(&key)
+    }
+    pub(crate) fn step_fixture(
+        &mut self,
+        step: Option<&docket_core::steps::OwnerStep>,
+        reply: Option<remote::Outcome>,
+    ) {
+        let key = self.current().unwrap().clone();
+        let mut data = snapshot(vec![]);
+        let sections = &mut data.projects.first_mut().unwrap().sections;
+        sections.steps = Section::new(Ok(step.cloned().into_iter().collect()));
+        sections.step_versions = step.map(|r| {
+            std::collections::BTreeMap::from([(r.id.clone(), remote::step_version(r).unwrap())])
+        });
+        if let Some(outcome) = reply {
+            data.receipts.push(remote::Receipt {
+                v: 1,
+                id: self.answers.lookup(&key).first().unwrap().clone(),
+                store: data.store.clone(),
+                outcome,
+            });
+        }
+        self.routes = vec![route("core")];
+        let s = self.session_mut().unwrap();
+        s.apply(Event::Refresh, None);
+        s.finish(s.generation, Ok(data));
+        assert!(self.reconcile(&key).is_empty());
     }
     pub(crate) fn fixture(&mut self, mode: &str, questions: Vec<Question>) {
         let mut machine = route("core");

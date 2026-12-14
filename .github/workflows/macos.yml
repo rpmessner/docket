@@ -1,0 +1,39 @@
+name: macOS build
+
+on:
+  pull_request:
+  push:
+    branches: ['feat/docket-lqi.*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check Rust, Xcode and Metal
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc -Vv
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          if ! xcrun --sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun --sdk macosx metal --version
+          xcrun --sdk macosx --find metallib
+      - name: Build the window and read a ticket
+        run: |
+          cargo build --locked -p docket-cli
+          target/debug/docket show docket-lqi
+      - name: Build the CLI alone and read the same ticket
+        run: |
+          cargo build --locked -p docket-cli --no-default-features --target-dir target/cli
+          target/cli/debug/docket show docket-lqi
+      - name: Compile workspace tests without opening a window
+        run: cargo test --workspace --locked --no-run

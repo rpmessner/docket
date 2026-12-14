@@ -352,7 +352,6 @@ impl Shell {
             .gap_3()
             .w_full()
             .h(px(64.))
-            .px_2()
             .border_b_1()
             .border_color(rgb(t.border))
             .cursor_pointer()

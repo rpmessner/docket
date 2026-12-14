@@ -1,0 +1,211 @@
+use super::{
+    Click, Phase, Project, Reviewed, Session, Shell, Target, Theme, card, failure, feedback, line,
+    row, stack,
+};
+use crate::steps::{Field, history_row};
+use docket_core::steps::{OwnerStep, State};
+use gpui::{Div, SharedString, div, prelude::*};
+
+struct Controls {
+    key: Target,
+    reviewed: Reviewed,
+    online: bool,
+}
+impl Controls {
+    fn send(
+        &self,
+        label: &'static str,
+        click: Click,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> gpui::Stateful<Div> {
+        let key = self.key.clone();
+        let reviewed = self.reviewed.clone();
+        t.button(
+            SharedString::from(format!("{label}-{}", key.id)),
+            label.into(),
+            true,
+        )
+        .map(crate::hit!(label))
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            shell.far_click(&key, &reviewed, click.clone(), cx);
+        }))
+    }
+    fn edit(
+        &self,
+        label: &'static str,
+        field: Option<Field>,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> gpui::Stateful<Div> {
+        let key = self.key.clone();
+        let reviewed = self.reviewed.clone();
+        t.button(
+            SharedString::from(format!("{label}-{}", key.id)),
+            label.into(),
+            false,
+        )
+        .map(crate::hit!(label))
+        .on_click(cx.listener(move |shell, _, w, cx| {
+            shell.edit_far_step(&key, &reviewed, field, t, w, cx);
+        }))
+    }
+    fn render(
+        &self,
+        shell: &Shell,
+        s: &Session,
+        mut body: Div,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let answers = &shell.machines.answers;
+        let Reviewed::Step { step, .. } = &self.reviewed else {
+            return body;
+        };
+        let open = step.state == State::Open;
+        let mut actions = row().flex_wrap().child(div().flex_1());
+        if let Some(d) = answers.find(&self.key) {
+            let same = s.data.as_ref().is_some_and(|data| data.store == d.store);
+            body = feedback(body, d, t, cx, same && open && d.phase == Phase::Draft);
+            if !same {
+                return body
+                    .child("The records on this machine were replaced. Check the step there.");
+            }
+            if self.reviewed.version() != d.reviewed.version()
+                && d.phase != Phase::Confirmed
+                && let Reviewed::Step { step: old, .. } = &d.reviewed
+            {
+                body = body.child(description(old, "Previously reviewed", t, cx));
+            }
+            if !open {
+                return body;
+            }
+            match d.phase {
+                Phase::Retryable if self.online => {
+                    return body.child(actions.child(self.send("Send again", Click::Retry, t, cx)));
+                }
+                Phase::Changed | Phase::Refused if self.online => {
+                    return body.child(actions.child(self.send(
+                        "Review step",
+                        Click::Review,
+                        t,
+                        cx,
+                    )));
+                }
+                Phase::Draft => {
+                    if let Some(field) = d.field {
+                        let editor = answers.editors.get(&self.key).map(|(_, e)| e.clone());
+                        body = body.child(field.input(t, editor, &d.text));
+                        actions = actions.child(self.edit("Cancel", None, t, cx));
+                        if self.online && !d.text.trim().is_empty() {
+                            actions = actions.child(self.send(
+                                field.send_label(),
+                                Click::Complete,
+                                t,
+                                cx,
+                            ));
+                        }
+                        return body.child(actions);
+                    }
+                }
+                Phase::Sent
+                | Phase::Unknown
+                | Phase::Retryable
+                | Phase::Retiring
+                | Phase::Changed
+                | Phase::Refused
+                | Phase::Confirmed => return body,
+            }
+        }
+        if !open {
+            return body;
+        }
+        actions = actions
+            .child(self.edit("Add result", Some(Field::Result), t, cx))
+            .child(self.edit("Cannot do", Some(Field::Reason), t, cx));
+        if self.online {
+            actions = actions.child(self.send("Done", Click::Complete, t, cx));
+        }
+        body.child(actions)
+    }
+}
+fn description(step: &OwnerStep, source: &str, t: Theme, cx: &Context<Shell>) -> Div {
+    let mut body = card(t, source, step.instruction.clone()).child(Shell::next_action(
+        step,
+        crate::selection::Pane::Steps,
+        t,
+        cx,
+    ));
+    for item in step.ticket.iter().chain(&step.evidence) {
+        body = body.child(line(item.clone()));
+    }
+    body
+}
+impl Shell {
+    pub(super) fn far_steps(
+        &self,
+        s: &Session,
+        p: &Project,
+        name: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let data = &p.sections.steps;
+        let mut list = stack().flex_none();
+        if let Some(error) = failure(s, p, name, "Your steps", data) {
+            list = list.child(error);
+        }
+        let Some(versions) = &p.sections.step_versions else {
+            return list.child(line(format!("Update docket on {name} to see steps")));
+        };
+        let Some(machine) = self.machines.current() else {
+            return list;
+        };
+        let source = format!("{name} · {}", p.name);
+        let mut rows: Vec<_> = data.rows.iter().flatten().collect();
+        rows.sort_by_key(|r| (r.state != State::Open, std::cmp::Reverse(&r.resolved)));
+        if data.error.is_none() && rows.first().is_none_or(|r| r.state != State::Open) {
+            list = list.child(line("Nothing needs you here.".into()));
+        }
+        let mut history = false;
+        for step in rows {
+            let Some(version) = versions.get(&step.id) else {
+                continue;
+            };
+            let key = Target {
+                machine: machine.clone(),
+                project: p.key.clone(),
+                id: step.id.clone(),
+                step: true,
+            };
+            let body = if step.state == State::Open {
+                let mut body = description(step, &source, t, cx);
+                if let Some(text) = &step.copy {
+                    body = body.child(self.copy_line(
+                        &format!("far-{}-{}", machine.id, step.id),
+                        text,
+                        t,
+                        cx,
+                    ));
+                }
+                body
+            } else {
+                if !history {
+                    list = list.child(line(format!("History · {source}")));
+                    history = true;
+                }
+                stack().child(history_row(step, t, cx))
+            };
+            let controls = Controls {
+                online: s.fresh(&key, version),
+                key,
+                reviewed: Reviewed::Step {
+                    version: version.clone(),
+                    step: Box::new(step.clone()),
+                },
+            };
+            list = list.child(controls.render(self, s, body, t, cx));
+        }
+        list
+    }
+}

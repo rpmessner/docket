@@ -252,8 +252,6 @@ The owner approves work ahead of time; a coordinating agent picks it up.
 ```sh
 docket go app-1 --owner          # approve a ticket, or an epic and everything under it
 docket ready --go                # approved, unblocked, not yet started
-docket ready --unmarked --json   # should be empty after migration
-docket park-unmarked             # park legacy unmarked work in the main checkout
 docket ready --go --unclaimed    # excludes known slot waits; check capacity and pulls separately
 docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
 docket capacity --json           # limit, running builds, and the approved tickets that fit
@@ -263,11 +261,13 @@ New tickets inherit Go from an approved epic or start in Backlog. Filing with `d
 asks for a decision in Go when there is no approval. No separate question or step is needed.
 Until approved, the ticket stays out of Ready and the build queue. Keep decisions live in
 `<git common dir>/docket/kept/`, shared by the clone’s worktrees. Removing the last
-approval parks affected work with a dated note. Parking clears the ticket's own Go mark
+approval parks affected work with a dated note. To park one ticket, the owner runs
+`docket triage app-1 park --owner`. Parking clears the ticket's own Go mark
 and suspends inheritance. **Bring back** needs an approved epic. **Mark go** or
 `docket go ID --owner` brings the ticket back with its own approval.
 
-For older repos, run `docket check` and review the tickets without Go. The coordinator
+For older repos, see `docket help migration` for upgrades and repairs. Run `docket check`
+and review the tickets without Go. The coordinator
 can run `docket park-unmarked` once per repo, then commit the changed tickets. This includes
 epics omitted from `ready --unmarked`. A closed ticket with an open blocker also produces
 a warning naming both tickets. Graph and Board label the blocker **in review**.
@@ -359,10 +359,18 @@ docket release app-2
 Holds live in the shared Git folder under `docket/hold/`. Release removes a hold immediately
 without clearing Go. Existing `--waits-on owner` holds appear in Your steps. In the main
 checkout, Done or Cannot do saves the outcome and immediately releases that exact hold.
-Use `step create` for new owner requests.
+The owner sees `--reason` as an instruction. Say what to do and what to expect.
+For a command to copy, use `docket step create --copy` instead, with no hold.
+
+An open question or step already accounts for its ticket. To record why work waits,
+use `--waits-on` with the open question or step ID from a configured repo instead of
+`owner`. This adds no step. `ready --go --json` shows `waiting_on_you`, the ID in
+`hold.waits_on`, the question title or step instruction in `hold.ask_text` and your note
+in `hold.reason`. `hold --list --json` includes `other_open_ask` when another open ask
+exists on the ticket. Check that ID before releasing a duplicate.
 
 Otherwise the main checkout removes a hold only after two full reads agree:
-the held ticket closed, the ticket it awaits closed, or the owner revoked the original Go.
+the held ticket closed, the awaited ticket or ask closed, or the owner revoked the original Go.
 A blocked or temporarily missing ticket keeps its hold. An owner hold shows as **waiting on you**
 even on an `in_progress` ticket unless a live build is running. It appears in `ready --go` with
 the instruction in `hold.reason`, not in plain `ready`. Other held claims show as building.

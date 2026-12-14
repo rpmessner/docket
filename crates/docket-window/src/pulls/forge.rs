@@ -133,6 +133,37 @@ pub(super) enum Outcome {
     Closed,
 }
 
+pub(super) fn ahead(
+    root: &Path,
+    path: Option<&OsStr>,
+    url: &str,
+    from: &str,
+    to: &str,
+) -> Option<u64> {
+    let (slug, _) = pull_identity(url)?;
+    let endpoint = format!("repos/{slug}/compare/{from}...{to}?per_page=1");
+    let Ok(bytes) = run(
+        root,
+        path,
+        Duration::from_secs(5),
+        64,
+        &[
+            "api",
+            "--hostname",
+            "github.com",
+            &endpoint,
+            "--jq",
+            ".ahead_by",
+        ],
+    ) else {
+        return None;
+    };
+    let Ok(count) = serde_json::from_slice(&bytes) else {
+        return None;
+    };
+    Some(count)
+}
+
 pub(super) fn outcome(
     root: &Path,
     path: Option<&OsStr>,
