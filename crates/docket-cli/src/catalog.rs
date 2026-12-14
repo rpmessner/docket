@@ -463,7 +463,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "",
         "Repair legacy tickets in this checkout, including epics. Adds dated notes and never changes Go marks.",
         &[],
-        ["park-unmarked"],
+        ["park-unmarked", "park-unmarked --json"],
         "JSON array of parked ticket IDs."
     ),
     command!(

@@ -1073,7 +1073,11 @@ fn epic_map() {
         check_map(&mut s);
         s.click_graph("Mark 17 go");
         verify_map_batch(&root, &mut s);
-        scroll_map(&mut s);
+        // Undo parks the 17 tasks, so the Active map no longer scrolls.
+        assert_eq!(s.state().backlog_by_repo[&root], 18);
+        let mut active = map_fixture(width, 20);
+        active.hit("Active");
+        scroll_map(&mut active);
     }
 }
 
