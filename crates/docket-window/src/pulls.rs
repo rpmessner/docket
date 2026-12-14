@@ -165,7 +165,7 @@ impl Shell {
     fn pull(&self, url: &str) -> Option<&Pull> {
         self.pulls
             .listings
-            .get(self.checkout_root()?)?
+            .get(self.decision_root()?)?
             .rows
             .as_ref()?
             .iter()
@@ -356,12 +356,17 @@ impl Shell {
         .detach();
     }
 
+    fn pull_target(&self, root: &Path, url: &str) -> bool {
+        self.decision_checkout()
+            .is_some_and(|repo| repo.root == root && repo.lists_pulls())
+            && (!self.all_projects()
+                || matches!(self.combined_row(), crate::scope::Row::Pull(_, selected) if selected == url))
+    }
     fn approve(&mut self, root: &Path, p: &Pull, card: Option<Question>, cx: &mut Context<Self>) {
         if !self.decisions_visible()
             || !self.desk.decision.pulls()
             || matches!(self.pulls.receipts.get(&p.url), Some(Receipt::Saving))
-            || self.checkout_root() != Some(root)
-            || (!self.watched() && self.repo().is_none())
+            || !self.pull_target(root, &p.url)
             || !self
                 .pulls
                 .listings
@@ -381,7 +386,9 @@ impl Shell {
         let root = root.to_owned();
         let url = p.url.clone();
         let number = p.number;
-        let watched = self.watched();
+        let watched = self
+            .decision_checkout()
+            .is_some_and(crate::model::Checkout::watched);
         self.pulls.receipts.insert(url.clone(), Receipt::Saving);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();

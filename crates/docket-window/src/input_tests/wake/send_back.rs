@@ -31,6 +31,48 @@ fn open(width: f32, listing: &str) -> Session {
 }
 
 #[test]
+fn combined_send_back() {
+    if !isolated("send_back::combined_send_back") {
+        return;
+    }
+    let mut s = Session::sized(658., 689.);
+    let failed = SAMPLE.replace("SUCCESS", "FAILURE");
+    let beta = failed.replace("alpha", "beta");
+    stub(
+        s.dir.path(),
+        &format!("case \"$PWD\" in */beta) echo '{beta}';; *) echo '{failed}';; esac"),
+    );
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "repos = ['{0}/alpha','{0}/beta']\n[coordinators]\n'{0}/beta' = 't99'",
+        s.dir.path().display()
+    )
+    .expect("config");
+    super::install(&mut s, super::Model::read(config.path()));
+    s.draw();
+    s.hit("Project picker");
+    s.draw();
+    s.hit("All projects");
+    s.draw();
+    s.hit("Pull requests");
+    s.draw();
+    s.hit("Pull beta #7");
+    s.draw();
+    s.hit(BUTTON);
+    s.draw();
+    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+    assert_eq!(list(Some(URL)).expect("alpha").len(), 0);
+    assert_eq!(
+        list(Some(&URL.replace("alpha", "beta")))
+            .expect("beta")
+            .len(),
+        1
+    );
+    assert!(messages().contains("beta #7 sent back"));
+}
+
+#[test]
 fn failing() {
     if !isolated("send_back::failing") {
         return;
