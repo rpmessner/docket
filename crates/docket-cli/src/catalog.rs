@@ -179,7 +179,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "capacity",
         "Check build slots before dispatching go work.",
         "",
-        "Counts live ticket-labelled terminals, including repeated IDs. Missing hc means unknown running count and no next tickets. No limit configured means unlimited.",
+        "Counts each primary ticket once. Without a global build limit or a live Herdr count, no tickets can start. The owner sets the limit in Builds.",
         &[],
         ["capacity", "capacity --json"],
         "Global and repo limits, running counts, IDs, remaining slots and next go IDs."
@@ -206,7 +206,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--unclaimed",
                 "",
-                "With --go, omit holds and open owner questions. Pull requests are not checked."
+                "With --go, omit known builds, holds, owner waits and slot waits. Check capacity and pull requests separately."
             )
         ],
         ["ready", "ready --type bug", "ready --go --json"],
