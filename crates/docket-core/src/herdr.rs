@@ -256,14 +256,68 @@ fn client() -> io::Result<Command> {
 /// # Errors
 /// Returns an error on failed execution, timeout, oversized or invalid JSON.
 pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Result<T> {
+    run(client()?.args(args), deadline, None)
+}
+
+/// The only cross-machine operation available to the dashboard.
+/// # Errors
+/// Refuses invalid names, failed commands, oversize replies and timeouts.
+pub fn overview<T: DeserializeOwned>(name: &str, deadline: Instant) -> io::Result<T> {
+    snapshot_command(&mut client()?, name, deadline)
+}
+
+fn snapshot_command<T: DeserializeOwned>(
+    command: &mut Command,
+    name: &str,
+    deadline: Instant,
+) -> io::Result<T> {
+    if name.is_empty() || name.starts_with('-') || name.chars().any(char::is_whitespace) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    run(
+        command.args([
+            "exec",
+            "--on",
+            name,
+            "--json",
+            "--timeout",
+            "15",
+            "-i",
+            "--",
+            "docket",
+            "remote",
+            "snapshot",
+            "--json",
+        ]),
+        deadline,
+        Some(br#"{"v":1,"read":"overview","lookup":[]}"#),
+    )
+}
+
+fn run<T: DeserializeOwned>(
+    command: &mut Command,
+    deadline: Instant,
+    input: Option<&[u8]>,
+) -> io::Result<T> {
+    use std::io::Write;
     remaining(deadline)?;
-    let mut child = client()?
-        .args(args)
-        .stdin(Stdio::null())
+    let mut child = command
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()?;
-    let result = read_reply(&mut child, deadline);
+    let result = match (input, child.stdin.take()) {
+        (Some(data), Some(mut pipe)) => pipe.write_all(data).and_then(|()| {
+            drop(pipe);
+            read_reply(&mut child, deadline, 12_000_000)
+        }),
+        (None, _) => read_reply(&mut child, deadline, 1_048_576),
+        (Some(_), None) => Err(io::Error::other("missing hc stdin")),
+    };
     if result.is_err() {
         // Always reap the client, including after a timeout or reader failure.
         if child.try_wait()?.is_none() {
@@ -272,6 +326,33 @@ pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Resul
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, Duration, Instant, snapshot_command};
+    #[test]
+    fn far_client_has_only_the_snapshot_verb() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let hc = dir.path().join("hc");
+        std::fs::File::create_new(&hc)
+            .unwrap()
+            .write_all(
+                br#"set -eu
+[ "$*" = 'exec --on work_mac --json --timeout 15 -i -- docket remote snapshot --json' ]
+request=$(head -c 4096)
+[ "$request" = '{"v":1,"read":"overview","lookup":[]}' ]
+printf true
+"#,
+            )
+            .unwrap();
+        let mut fake = Command::new("sh");
+        fake.arg(hc);
+        let end = Instant::now().checked_add(Duration::from_secs(3)).unwrap();
+        assert!(snapshot_command::<bool>(&mut fake, "work_mac", end).unwrap());
+        assert!(snapshot_command::<bool>(&mut fake, "--owner", end).is_err());
+    }
 }
 
 /// A documented refusal before input, unlike an arbitrary nonzero client exit.
@@ -285,8 +366,11 @@ impl std::fmt::Display for Refused {
 }
 impl std::error::Error for Refused {}
 
-fn read_reply<T: DeserializeOwned>(child: &mut Child, deadline: Instant) -> io::Result<T> {
-    const LIMIT: u64 = 1_048_576;
+fn read_reply<T: DeserializeOwned>(
+    child: &mut Child,
+    deadline: Instant,
+    limit: u64,
+) -> io::Result<T> {
     let stdout = child
         .stdout
         .take()
@@ -296,7 +380,7 @@ fn read_reply<T: DeserializeOwned>(child: &mut Child, deadline: Instant) -> io::
     let (sender, receiver) = mpsc::channel();
     thread::Builder::new().spawn(move || {
         let mut bytes = Vec::new();
-        let read = stdout.take(LIMIT).read_to_end(&mut bytes).map(|_| bytes);
+        let read = stdout.take(limit).read_to_end(&mut bytes).map(|_| bytes);
         drop(sender.send(read));
     })?;
     let bytes = receiver
@@ -305,7 +389,7 @@ fn read_reply<T: DeserializeOwned>(child: &mut Child, deadline: Instant) -> io::
             mpsc::RecvTimeoutError::Timeout => io::Error::from(io::ErrorKind::TimedOut),
             mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
         })??;
-    if u64::try_from(bytes.len()).is_ok_and(|size| size >= LIMIT) {
+    if u64::try_from(bytes.len()).is_ok_and(|size| size >= limit) {
         return Err(io::Error::other("hc output too large"));
     }
     loop {
