@@ -185,20 +185,10 @@ fn answering_window() -> io::Result<Option<u32>> {
     docket_wire::write(&socket, &Request::State, &[])?;
     match docket_wire::read::<Reply>(&socket)?.0 {
         Reply::State(state) if state.pid == pid => Ok(Some(pid)),
-        _ => Err(io::Error::other("unexpected window reply")),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Launch, decide};
-
-    #[test]
-    fn only_start_when_no_window_answers() {
-        assert_eq!(decide(Some(42), false), Launch::Reuse(42));
-        assert_eq!(decide(Some(42), true), Launch::Reuse(42));
-        assert_eq!(decide(None, true), Launch::Start);
-        assert_eq!(decide(None, false), Launch::Opening);
+        Reply::Error(message) => Err(io::Error::other(message)),
+        Reply::State(_) | Reply::Shot(_) | Reply::Events(_) => {
+            Err(io::Error::other("unexpected window reply"))
+        }
     }
 }
 
@@ -221,5 +211,18 @@ fn launch() -> Result<(), CliError> {
     #[cfg(not(feature = "window"))]
     {
         Err(usage("ui requires the window feature; rebuild with default features").into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Launch, decide};
+
+    #[test]
+    fn only_start_when_no_window_answers() {
+        assert_eq!(decide(Some(42), false), Launch::Reuse(42));
+        assert_eq!(decide(Some(42), true), Launch::Reuse(42));
+        assert_eq!(decide(None, true), Launch::Start);
+        assert_eq!(decide(None, false), Launch::Opening);
     }
 }
