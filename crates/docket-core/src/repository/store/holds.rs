@@ -77,18 +77,7 @@ impl Repository {
         if let Some(ticket) = self.get(id) {
             return Some((self.root.clone(), ticket.status));
         }
-        roots
-            .iter()
-            .map(|r| docket_platform::expand_home(r.clone()))
-            .find_map(|root| {
-                if root == self.root || !root.join("tickets").join(format!("{id}.md")).is_file() {
-                    return None;
-                }
-                let Ok(repo) = Self::load(&root) else {
-                    return None;
-                };
-                Some((root, repo.get(id)?.status))
-            })
+        self.configured_target(id, roots)
     }
 
     /// # Errors

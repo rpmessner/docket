@@ -15,7 +15,7 @@ mod tests {
                     .as_bytes(),
             )
             .expect("write");
-        let repo = Repository::load(tmp.path()).expect("readable");
-        assert!(repo.ready(None, None).is_empty());
+        let repo = Repository::load_with(tmp.path(), Some(&[])).expect("readable");
+        assert_eq!(repo.ready(None, None).len(), 0);
     }
 }

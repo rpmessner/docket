@@ -6,6 +6,7 @@ use super::{
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ForeignBlocker {
+    pub id: String,
     pub repo: Option<PathBuf>,
     pub status: Option<Status>,
     pub error: Option<String>,
@@ -80,7 +81,7 @@ impl Catalog {
                 path.display()
             ));
         }
-        found.ok_or_else(|| format!("blocker {id}: repo not configured"))
+        found.ok_or_else(|| format!("missing blocker: {id}; repo not configured"))
     }
     fn edge(&self, id: &str) -> ForeignBlocker {
         let target = self.target(id);
@@ -104,6 +105,7 @@ impl Catalog {
             Err(reason) => (None, Some(reason)),
         };
         ForeignBlocker {
+            id: id.to_owned(),
             repo,
             status,
             error,
@@ -142,16 +144,21 @@ impl Repository {
         Some((repo.root.clone(), repo.get(id)?.status))
     }
     pub(super) fn foreign(&self, id: &str) -> bool {
+        let Some((prefix, _)) = id.split_once('-') else {
+            return false;
+        };
         crate::valid_id(id)
-            && self
-                .prefix()
-                .is_some_and(|p| id.split_once('-').is_some_and(|(prefix, _)| prefix != p))
+            && self.prefix() != Some(prefix)
+            && !self
+                .tickets
+                .keys()
+                .any(|local| local.split_once('-').is_some_and(|(p, _)| p == prefix))
     }
     pub(super) fn resolve_blockers(&mut self) {
         self.resolve_with(None);
     }
     /// Join dependencies using the same configured roots as the window's other views.
-    pub fn resolve_with(&mut self, roots: Option<&[PathBuf]>) {
+    pub(super) fn resolve_with(&mut self, roots: Option<&[PathBuf]>) {
         self.dependency_errors.clear();
         let mut catalog = None;
         for ticket in self.tickets.values_mut() {
@@ -182,14 +189,15 @@ impl Repository {
                 }
                 edges.insert((ticket.id.clone(), id.clone()), edge);
             }
-            if let Some(sources) = &catalog
-                && ticket.blocked_by.iter().any(|id| self.get(id).is_none())
-                && sources.cycle(self, ticket)
-            {
-                self.dependency_errors.push((
-                    ticket.id.clone(),
-                    format!("blocked_by cycle through {}", ticket.id),
-                ));
+        }
+        if let Some(sources) = catalog {
+            for ticket in self.tickets.values().filter(|t| !t.blocked_by.is_empty()) {
+                if sources.cycle(self, ticket) {
+                    self.dependency_errors.push((
+                        ticket.id.clone(),
+                        format!("blocked_by cycle through {}", ticket.id),
+                    ));
+                }
             }
         }
         for ((waiting, id), edge) in edges {

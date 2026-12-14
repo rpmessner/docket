@@ -131,14 +131,23 @@ impl Repository {
     /// # Errors
     /// Reports non-regular files, invalid UTF-8/frontmatter, missing edges and cycles.
     pub fn load(root: &Path) -> Result<Self, RepositoryError> {
-        if root.join(".git").try_exists().map_err(|e| io(root, e))? {
+        Self::load_with(root, None)
+    }
+
+    /// Use the caller's configured checkout list, or read it lazily for foreign edges.
+    /// # Errors
+    /// Reports the same local failures as `load`.
+    pub fn load_with(root: &Path, roots: Option<&[PathBuf]>) -> Result<Self, RepositoryError> {
+        let mut repo = if root.join(".git").try_exists().map_err(|e| io(root, e))? {
             let common = Self::common_dir(root)?;
             let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
             lock.lock_shared().map_err(|e| io(&common, e))?;
-            Self::load_snapshot(root, None, Some(&common.join("docket")))
+            Self::local_snapshot(root, None, Some(&common.join("docket")))?
         } else {
-            Self::load_snapshot(root, None, None)
-        }
+            Self::local_snapshot(root, None, None)?
+        };
+        repo.resolve_with(roots);
+        Ok(repo)
     }
 
     fn load_snapshot(
