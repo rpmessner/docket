@@ -36,6 +36,9 @@ mod tests {
             Self(dir)
         }
         fn run(&self, bin: &str, args: &[&str]) -> Output {
+            self.run_in_zone(bin, args, "UTC")
+        }
+        fn run_in_zone(&self, bin: &str, args: &[&str], zone: &str) -> Output {
             let mut command = Command::new(bin);
             if bin == env!("CARGO_BIN_EXE_docket") {
                 command.envs(super::support::sandbox(self.0.path()));
@@ -43,7 +46,7 @@ mod tests {
             command
                 .args(args)
                 .current_dir(self.0.path())
-                .env("TZ", "UTC")
+                .env("TZ", zone)
                 .env("FOREMAN_CONFIG_DIR", self.0.path())
                 .env("XDG_CONFIG_HOME", self.0.path())
                 .env_remove("FOREMAN_ACTOR")
@@ -58,6 +61,39 @@ mod tests {
         fn file(&self, id: &str) -> String {
             fs::read_to_string(self.0.path().join(format!("tickets/{id}.md"))).expect("ticket")
         }
+    }
+
+    #[test]
+    fn note_dates_match_local_date() {
+        let repo = Repo::new();
+        // UTC-10 then UTC+14: different calendar days even if we cross midnight.
+        let [west, east] = ["Pacific/Honolulu", "Pacific/Kiritimati"].map(|zone| {
+            let local_date = || {
+                let output = repo.run_in_zone("/bin/date", &["+%F"], zone);
+                assert!(output.status.success(), "{output:?}");
+                String::from_utf8(output.stdout).expect("date")
+            };
+            let before = local_date();
+            let output = repo.run_in_zone(
+                env!("CARGO_BIN_EXE_docket"),
+                &["note", "test-1", zone],
+                zone,
+            );
+            assert!(output.status.success(), "{output:?}");
+            let after = local_date();
+            let ticket = repo.file("test-1");
+            let suffix = format!(" user: {zone}");
+            let day = ticket
+                .lines()
+                .find_map(|line| line.strip_prefix("- ")?.strip_suffix(&suffix))
+                .expect("saved note");
+            assert!(
+                [before.trim(), after.trim()].contains(&day),
+                "{zone}: {day}"
+            );
+            day.to_owned()
+        });
+        assert_ne!(west, east);
     }
 
     #[test]
