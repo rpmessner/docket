@@ -294,6 +294,20 @@ Screen states and their words:
     save its history before retiring that exact hold under the shared writer lock. Until
     then it retains the old approval and expiry rules. Steps never add to the Go badge.
 
+    (Owner choice docket-q-351032bf3c85f255.) Decisions always shows Questions, Your steps,
+    Pull requests and Go, in that order. Show the open step count on its tab and the repo
+    button only when positive. Copy takes the optional command or path as text and briefly
+    says Copied. Done and Cannot do (one-line reason, cancelable) use the owner path.
+    Show done (n) discloses one line per resolved step with outcome and local date.
+    An empty list says “Nothing needs you here.”
+
+    Coordinators use `docket step create INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT]`,
+    `docket step list [--all] --json`, `docket step show ID` and, from the asking terminal,
+    `docket step withdraw ID`. Only the owner uses `docket step done ID --owner` or
+    `docket step cannot-do ID --reason TEXT --owner`. Resolve the configured repo's coordinator
+    for each notice attempt. Send only the ID and outcome pointer. The window's receipt table
+    retries confirmed refusals, never uncertain sends. Failed delivery cannot undo a save.
+
     Worktrees share `go/<ticket-id>` (the JSON object above) and `build-limit` (a nonnegative
     integer). The global limit stays in user config. Unlike tracked files or a records branch,
     these files need no commit or sync, cannot block a fast-forward and survive ticket merges.
@@ -318,7 +332,7 @@ Screen states and their words:
     | --- | --- |
     | Live ticket label (existing `in_progress` fallback without Herdr) | building |
     | Re-scope or ticket hold | held |
-    | Owner hold, linked open owner question or open pull request naming the ticket in its branch | waiting on you |
+    | Owner hold, linked open owner step or question, or open pull request naming the ticket in its branch | waiting on you |
     | None of these | unclaimed |
 
     `docket hold ID --reason TEXT [--waits-on owner|ID]` records a coordinator's statement,
@@ -327,10 +341,10 @@ Screen states and their words:
     removes it, not Go. `hold --list --json` shows active holds. On refresh, loss of ready
     approval or a closed target in any configured repo expires the hold. Missing targets do
     not prove closure. Only the main checkout removes expired files or warns about absent
-    source tickets. An owner hold shows its instruction below
-    “Approved, waiting on you”. Other approved rows follow under “Approved”.
+    source tickets. Keep all approved rows under “Approved”. A ticket waiting on a step
+    retains its waiting-on-you state and links to that request in Your steps.
 
-    Holds, open linked questions and branch pulls suppress ready notices, including catch-up.
+    Holds, open linked steps and questions, and branch pulls suppress ready notices, including catch-up.
     When the last condition ends the window announces the ready ID once. Preserve startup
     baselines and defer sends while the first pull read is in flight. Wake receipts stay in
     memory. After `unclaimed_minutes` (top level in config.toml, default 10), show `!` and
