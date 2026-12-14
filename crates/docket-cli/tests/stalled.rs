@@ -154,8 +154,9 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
         let root = dir.path();
         fixture(root);
         fs::create_dir_all(root.join("docket")).unwrap();
+        // The shared fixture already set a limit; this test also needs the checkout listed.
         writeln!(
-            fs::File::create_new(root.join("docket/config.toml")).unwrap(),
+            fs::File::create(root.join("docket/config.toml")).unwrap(),
             "repos = ['{}']\n[builds]\nglobal = 3",
             root.display()
         )
