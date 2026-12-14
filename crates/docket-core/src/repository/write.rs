@@ -127,6 +127,22 @@ impl Repository {
         result
     }
 
+    fn checked_text(root: &Path, ticket: &Ticket) -> Result<String, RepositoryError> {
+        let text = print(ticket).map_err(|error| invalid(root, error.to_string()))?;
+        let checked = parse(&text).map_err(|source| RepositoryError::Parse {
+            path: root.into(),
+            source,
+        })?;
+        if checked.id != ticket.id
+            || checked.parent != ticket.parent
+            || checked.discovered_from != ticket.discovered_from
+            || checked.kind.flatten() != ticket.kind.clone().flatten()
+        {
+            return Err(invalid(root, "invalid bare ticket field"));
+        }
+        Ok(text)
+    }
+
     fn write_locked(
         root: &Path,
         store: &Path,
@@ -175,18 +191,7 @@ impl Repository {
             .get(&id)
             .cloned()
             .ok_or_else(|| invalid(root, "missing edited ticket"))?;
-        let text = print(&ticket).map_err(|error| invalid(root, error.to_string()))?;
-        let checked = parse(&text).map_err(|source| RepositoryError::Parse {
-            path: root.into(),
-            source,
-        })?;
-        if checked.id != ticket.id
-            || checked.parent != ticket.parent
-            || checked.discovered_from != ticket.discovered_from
-            || checked.kind.flatten() != ticket.kind.clone().flatten()
-        {
-            return Err(invalid(root, "invalid bare ticket field"));
-        }
+        let text = Self::checked_text(root, &ticket)?;
         let dir = root.join("tickets");
         let path = dir.join(format!("{}.md", ticket.id));
         let original = sources.get(&path);
@@ -201,14 +206,17 @@ impl Repository {
         {
             return Err(invalid(&path, reason.clone()));
         }
+        let mut cascade = decision::Parking::default();
         Self::publish(&path, &text, original.is_some(), "read-only ticket", || {
             let mut current = BTreeMap::new();
             Self::load_snapshot(root, Some(&mut current), Some(store))?;
             if current != sources {
                 return Err(invalid(root, "tickets changed since read"));
             }
-            repo.save_parking(&parked, &sources)
-        })?;
+            cascade = repo.save_parking(&parked, &sources)?;
+            Ok(())
+        })
+        .map_err(|e| cascade.rollback(e))?;
         let receipt = sources
             .remove(&path)
             .map(|before| TriageReceipt::new(path, before, text));
@@ -224,7 +232,7 @@ impl Repository {
             });
             if let Err(error) = consume.and_then(|()| super::store::remove(&mark)) {
                 saved.restore_ticket()?;
-                return Err(error);
+                return Err(cascade.rollback(error));
             }
         }
         Ok((ticket, receipt))

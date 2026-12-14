@@ -96,19 +96,22 @@ impl TriageReceipt {
                     "Undo would leave this ticket without Go. Mark go instead.",
                 ));
             }
+            let mut cascade = super::decision::Parking::default();
             Repository::publish(&self.path, &self.before, true, "read-only ticket", || {
                 let mut current = BTreeMap::new();
                 Repository::load_snapshot(root, Some(&mut current), Some(store))?;
                 if current != sources {
                     return Err(invalid(root, "tickets changed since read"));
                 }
-                repo.save_parking(&parked, &sources)
-            })?;
+                cascade = repo.save_parking(&parked, &sources)?;
+                Ok(())
+            })
+            .map_err(|e| cascade.rollback(e))?;
             if self.granted.is_some()
                 && let Err(error) = store::remove(&mark)
             {
                 self.rollback(&self.before, &self.after)?;
-                return Err(error);
+                return Err(cascade.rollback(error));
             }
             Ok(())
         })

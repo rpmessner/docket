@@ -145,7 +145,7 @@ impl Viewport {
         if self.on_map() {
             let ready: usize = self.diagrams().iter().map(|d| d.summary.ready).sum();
             row = row.child(format!(
-                "All epics · {ready} ready · {} undecided",
+                "All epics · {ready} ready · {} unmarked",
                 self.batch.ready.len()
             ));
         }

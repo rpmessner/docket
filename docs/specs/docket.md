@@ -356,7 +356,8 @@ Screen states and their words:
     Beside inherited approval, **Keep Go if the epic loses it** adds a direct mark.
 
     The optional JSON field is `"go":{"by":"owner","at":"2026-12-13T01:02:03Z"}`. Both keys
-    are required. Closing clears the direct mark. Decision 33 supersedes ticket-file storage.
+    are required. Closing in the main checkout clears the direct mark (decision 36).
+    Decision 33 supersedes ticket-file storage.
 
     The owner toggles the drawer control or runs `docket go ID [--clear] --owner`. Like answering a
     question, this is an assertion, not authentication. The window acts as the owner, including
@@ -426,8 +427,8 @@ Screen states and their words:
     `check` rejects malformed files and warns on stale closed-ticket marks in every checkout.
     Readers skip marks for tickets absent from the checkout. Only the main checkout warns
     about them on `check`: a linked worktree may predate the ticket. `check --clean-go --owner`
-    removes stale marks and, in the main checkout, marks for missing tickets. A linked worktree
-    with missing tickets refuses cleanup before deleting any marks. Legacy fields remain readable;
+    removes stale marks and marks for missing tickets in the main checkout. A linked worktree
+    with either kind refuses cleanup before deleting any marks. Legacy fields remain readable;
     `go --migrate --owner` copies them and lists files for PR cleanup. `migrated/<ticket-id>`
     remembers the consumed timestamp so a clear survives reading an old branch.
 

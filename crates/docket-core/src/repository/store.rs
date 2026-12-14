@@ -248,15 +248,17 @@ impl Repository {
             if let Some(mark) = ticket.own_go() {
                 save(&path, &encode(&path, mark)?)?;
             }
-            if !enabled {
-                let parked = repo.reconcile(affected, &format!("Go removed from {id}"));
-                repo.save_parking(&parked, &sources)?;
-            }
+            let parked = if enabled {
+                Vec::new()
+            } else {
+                repo.reconcile(affected, &format!("Go removed from {id}"))
+            };
+            let saved = repo.save_parking(&parked, &sources)?;
             if let Some(old) = repo.legacy.get(id) {
-                save(&dir.join("migrated").join(id), &old.at)?;
+                save(&dir.join("migrated").join(id), &old.at).map_err(|e| saved.rollback(e))?;
             }
             if !enabled {
-                remove(&path)?;
+                remove(&path).map_err(|e| saved.rollback(e))?;
             }
             *self = Self::load_snapshot(&root, None, Some(dir))?;
             Ok(())

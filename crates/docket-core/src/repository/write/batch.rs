@@ -80,6 +80,29 @@ impl Repository {
             })
     }
 
+    fn check_waiting(
+        &self,
+        repo: &Self,
+        ids: &BTreeSet<String>,
+        live: Option<&BTreeSet<String>>,
+    ) -> Result<(), RepositoryError> {
+        let eligible = repo
+            .waiting_go(live)
+            .into_iter()
+            .map(|t| t.id.clone())
+            .collect();
+        if ids.is_empty()
+            || !ids.is_subset(&eligible)
+            || ids.iter().any(|id| !self.unchanged_row(repo, id, live))
+        {
+            return Err(invalid(
+                &self.root,
+                "Ready work changed. Review the Go list",
+            ));
+        }
+        Ok(())
+    }
+
     fn batch_go(
         &mut self,
         ids: &BTreeSet<String>,
@@ -95,17 +118,7 @@ impl Repository {
             let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(store))?;
             let affected = repo.affected(None);
             if waiting {
-                let eligible = repo
-                    .waiting_go(live)
-                    .into_iter()
-                    .map(|t| t.id.clone())
-                    .collect();
-                if ids.is_empty()
-                    || !ids.is_subset(&eligible)
-                    || ids.iter().any(|id| !self.unchanged_row(&repo, id, live))
-                {
-                    return Err(invalid(&root, "Ready work changed. Review the Go list"));
-                }
+                self.check_waiting(&repo, ids, live)?;
             } else if ids.is_empty()
                 || (undo.is_none() && !ids.is_subset(&repo.unmarked_ready(live)))
             {
@@ -149,10 +162,12 @@ impl Repository {
             if current != sources {
                 return Err(invalid(&root, "tickets changed since read"));
             }
-            if undo.is_some() {
-                let parked = repo.reconcile(affected, "Go approval undone");
-                repo.save_parking(&parked, &sources)?;
-            }
+            let parked = if undo.is_some() {
+                repo.reconcile(affected, "Go approval undone")
+            } else {
+                Vec::new()
+            };
+            let saved = repo.save_parking(&parked, &sources)?;
             // Undo moves marks aside until every rename succeeds.
             let mut published = Vec::new();
             for (path, replacement, backup) in staged {
@@ -178,7 +193,7 @@ impl Repository {
                             ),
                         ));
                     }
-                    return Err(io(&path, error));
+                    return Err(saved.rollback(io(&path, error)));
                 }
                 published.push((backup, path));
             }

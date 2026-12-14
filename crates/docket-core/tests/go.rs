@@ -443,6 +443,51 @@ mod tests {
     }
 
     #[test]
+    fn cascade_keeps_fallbacks_and_refuses_an_unwritable_child_before_revoking() {
+        use docket_core::{Role::Owner, TicketType};
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).unwrap();
+        let mark = |id, enabled| load().edit_go(id, enabled, Some(Owner));
+        mark("test-9", true).unwrap();
+        let nested = Repository::write(root, |repo| {
+            let mut epic = repo.new_task("Nested".into(), Some("test-9".into()))?;
+            epic.ticket_type = TicketType::Epic;
+            Ok(epic)
+        })
+        .unwrap();
+        mark(&nested.id, true).unwrap();
+        let leaf = Repository::write(root, |repo| {
+            repo.new_task("Leaf".into(), Some(nested.id.clone()))
+        })
+        .unwrap();
+        assert_eq!(load().go_source(&leaf.id).unwrap().id, nested.id);
+        mark(&nested.id, false).unwrap();
+        assert_eq!(load().go_source(&leaf.id).unwrap().id, "test-9");
+        let path = root.join(format!("tickets/{}.md", leaf.id));
+        let mode = fs::metadata(&path).unwrap().permissions();
+        let mut locked = mode.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&path, locked).unwrap();
+        assert!(mark("test-9", false).is_err());
+        assert_eq!(load().go_source(&leaf.id).unwrap().id, "test-9");
+        assert!(load().get("test-9").unwrap().own_go().is_some());
+        fs::set_permissions(path, mode).unwrap();
+        let store = root.join(".git/docket/go");
+        let mode = fs::metadata(&store).unwrap().permissions();
+        let mut locked = mode.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&store, locked).unwrap();
+        assert!(mark("test-9", false).is_err());
+        fs::set_permissions(store, mode).unwrap();
+        assert_eq!(load().go_source(&leaf.id).unwrap().id, "test-9");
+        mark("test-9", false).unwrap();
+        for id in [&leaf.id, &nested.id] {
+            assert!(load().get(id).unwrap().is_backlogged());
+        }
+    }
+
+    #[test]
     fn park_revokes_direct_go_and_bring_back_does_not_restore_it() {
         use docket_core::{Role::Owner, Triage};
         let dir = batch_fixture();

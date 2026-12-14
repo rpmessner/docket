@@ -1,6 +1,6 @@
 //! Resolve open work after an edit, before publishing a loss of approval.
-use super::{Repository, RepositoryError, invalid, io};
-use crate::{Decision, Status, Ticket, print, status};
+use super::{Repository, RepositoryError, TriageReceipt, invalid, io};
+use crate::{Decision, Status, Ticket, status};
 use std::{collections::BTreeMap, path::PathBuf};
 
 docket_fsm::machine! {
@@ -15,6 +15,22 @@ docket_fsm::machine! {
         Go | Backlog | Unmarked + Deferred => Backlog / [];
     }
     refuse {}
+}
+
+#[derive(Default)]
+pub(in crate::repository) struct Parking(Vec<TriageReceipt>);
+
+impl Parking {
+    /// Do not undo a concurrent edit while recovering from a failed publication.
+    pub(in crate::repository) fn rollback(&self, cause: RepositoryError) -> RepositoryError {
+        let mut result = cause;
+        for saved in self.0.iter().rev() {
+            if let Err(error) = saved.restore_ticket() {
+                result = error;
+            }
+        }
+        result
+    }
 }
 
 impl Ticket {
@@ -98,25 +114,29 @@ impl Repository {
         &self,
         ids: &[String],
         sources: &BTreeMap<PathBuf, String>,
-    ) -> Result<(), RepositoryError> {
+    ) -> Result<Parking, RepositoryError> {
         let mut staged = Vec::new();
         for id in ids {
             let path = self.root.join("tickets").join(format!("{id}.md"));
             let ticket = self
                 .get(id)
                 .ok_or_else(|| invalid(&path, "missing ticket"))?;
-            let text = print(ticket).map_err(|e| invalid(&path, e.to_string()))?;
+            let text = Self::checked_text(&path, ticket)?;
             let temp = Self::stage(&path, &text, true, "read-only ticket")?;
-            staged.push((path, temp));
+            staged.push((path, temp, text));
         }
-        for (path, temp) in staged {
-            let current = std::fs::read_to_string(&path).map_err(|e| io(&path, e))?;
+        let mut saved = Parking::default();
+        for (path, temp, text) in staged {
+            let current =
+                std::fs::read_to_string(&path).map_err(|e| saved.rollback(io(&path, e)))?;
             if sources.get(&path) != Some(&current) {
-                return Err(invalid(&path, "ticket changed since read"));
+                return Err(saved.rollback(invalid(&path, "ticket changed since read")));
             }
-            temp.persist(&path).map_err(|e| io(&path, e.error))?;
+            temp.persist(&path)
+                .map_err(|e| saved.rollback(io(&path, e.error)))?;
+            saved.0.push(TriageReceipt::new(path, current, text));
         }
-        Ok(())
+        Ok(saved)
     }
 
     /// Park all legacy open tickets without direct or inherited approval.
