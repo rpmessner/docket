@@ -2,7 +2,7 @@
 id: docket-dnc.37.3
 title: "Split desk: a docked Questions pane beside the ticket views"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: ["docket-dnc.37.2"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "Built and live: the split desk (ticket views beside the decision pane, Focus tickets, narrow Tickets and Decisions toggle, grouped navigation) is on the integration branch and in the installed window; five later tickets were built on it and closed. Pull request 67 carries the whole integration branch to main and stays the owner to merge."
 ---
 
 ## What to build

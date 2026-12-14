@@ -634,8 +634,9 @@ Screen states and their words:
     (null on the map). `ui send graph map [FILTER]` and `ui send graph focus ID` change them.
 
 42. (owner, 2026-12-14, docket-q-8180f93acef67b81) Keep decisions outside the tracked tree.
-    Use `<git common dir>/docket/` alongside Go and holds rather than the user data folder:
-    Git already identifies the clone across worktrees, without a checkout path mapping.
+    The coordinator chose `<git common dir>/docket/` alongside Go and holds rather than
+    the user data folder. Git already identifies the clone across worktrees without a
+    checkout path mapping.
     Keep the ask, evidence, answers and history together in `questions/<id>.md`, and each
     request and outcome together in `steps/<id>.json`. Writers serialize on the main checkout
     lock and publish each complete file atomically. Ticket status and notes stay tracked,
@@ -734,6 +735,13 @@ Screen states and their words:
     the highlighted tile or the focused destination's rows. Switching straight back
     to Graph preserves the trip. Opening a tile, returning to the map or changing
     the filter on either tab ends the trip.
+
+47. (docket-rrk, docket-u0k) The coordinator publishes window ticket edits in a records
+    pull request into the integration branch. At every wake, run `docket check`. From any
+    worktree it warns once per ticket in the main checkout whose file differs from HEAD
+    or is new and whose last modification was more than 24 hours ago. The warning names
+    the ticket, gives its age and calls for a records pull request. It changes neither
+    `valid` nor the exit code.
 
 ## Acceptance checks
 

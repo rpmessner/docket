@@ -23,6 +23,12 @@ For the coordinator session of this repo. It records what cannot be read from th
 - The restart record for every build (terminal, worktree, branch, base, model, rounds) is one
   append-only file: `builds/docket-dnc.11/loop.md` in the main checkout.
 
+## At every wake
+
+Run `docket check` in the main checkout. For each uncommitted ticket warning, compare the named
+file with the integration branch. Publish any outstanding edits in a small records pull request
+from a feature branch into the integration branch. Never commit to `main`.
+
 ## Launching a build
 
 1. The ticket has the owner's Go and `docket ready` lists it, or its only open blocker is already on
@@ -45,8 +51,7 @@ conflicts are fixed at integration, not avoided by running one at a time.
 ## Closing out a build
 
 1. Read the report. Merge the integration branch into the build branch if it moved.
-2. Run `bash scripts/gate.sh` yourself and read the result. On a loaded machine the window tests can
-   fail with a busy executable; `RUST_TEST_THREADS=4` avoids it.
+2. Run `bash scripts/gate.sh` yourself and read the result.
 3. Check no protected file changed: lint tables, `guard/`, `scripts/`, `clippy.toml`, `deny.toml`,
    `rustfmt.toml`, `crates/docket-platform/tests/boundary.rs`. A change there needs the owner's approval.
 4. Open the captures and look at them. Text clipped, a second filled button in one row, or a state that

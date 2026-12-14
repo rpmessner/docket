@@ -250,6 +250,53 @@ fn warn_missing_steering(
     Ok(())
 }
 
+fn warn_unpublished(root: &Path, warnings: &mut Vec<String>) {
+    use std::time::{Duration, SystemTime};
+
+    let Ok(main) = Repository::main_checkout(root) else {
+        return;
+    };
+    let tickets = main.join("tickets");
+    if !tickets.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(tickets) else {
+        return;
+    };
+    let now = SystemTime::now();
+    let mut old = BTreeMap::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Some(id) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".md"))
+            && crate::valid_id(id)
+            && let Ok(meta) = entry.metadata()
+            && meta.is_file()
+            && let Ok(modified) = meta.modified()
+            && let Ok(age) = now.duration_since(modified)
+            && age > Duration::from_hours(24)
+        {
+            old.insert(id.to_owned(), (path, age));
+        }
+    }
+    if old.is_empty() {
+        return;
+    }
+    let Some(heads) = crate::ages::ticket_heads(&main) else {
+        return;
+    };
+    for (id, (path, age)) in old {
+        if let Ok(text) = fs::read_to_string(path)
+            && heads.get(&id) != Some(&text)
+        {
+            let hours = age.as_secs() / 3600;
+            warnings.push(format!("ticket {id} has been uncommitted for {hours} hours; publish it in a records pull request"));
+        }
+    }
+}
+
 fn validate(root: &Path, all: bool, claims: bool) -> Report {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -272,6 +319,7 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
             if let Err(e) = warn_missing_steering(&repo, &mut warnings) {
                 errors.push(ticket_error(root, e));
             }
+            warn_unpublished(root, &mut warnings);
             for id in &repo.conflicts {
                 warnings.push(format!("Backlog ticket {id} has a Go mark; owner can run docket go {id} --clear --owner"));
             }
