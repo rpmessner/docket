@@ -20,6 +20,30 @@ docket check
 The hook setting applies to all worktrees of this clone.
 The existing hook directory keeps its name; its pre-commit hook runs `docket check`.
 
+## Open the window
+
+Run `docket ui` or, on Linux, run `docket ui install-launcher` once after installing
+and choose **Docket** in the app menu. The launcher starts `docket ui` from your home
+folder. Run the install command again if you move the binary. It writes
+`$XDG_DATA_HOME/applications/docket.desktop` (normally `~/.local/share/applications/docket.desktop`).
+
+On Linux, launching again reuses the open window. On Hyprland, docket asks `hyprctl`
+to focus it. If focus is unavailable, the command reports that the window is already open.
+
+## Set up repos on a Mac through Herdr
+
+Once `work_mac` is connected and has the `docket` CLI, run [the setup wizard](setup/work-mac.sh)
+from this checkout on the machine you sit at (Bash, Python 3.11+, `shasum` and `hc`):
+
+```sh
+./setup/work-mac.sh
+```
+
+Enter Mac checkout paths such as `~/dev/utils/docket`, then press Enter on a blank line.
+The wizard reads the Mac config into a private temporary folder here. It asks before
+adding repos on the Mac. It never runs `docket init`. To check the existing list
+without changing it, press Enter at the first prompt. Look for three PASS lines per repo.
+
 ## What the window shows
 
 `docket ui` opens one window over every repo in its config. On the left, switch between

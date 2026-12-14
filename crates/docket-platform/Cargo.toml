@@ -10,10 +10,11 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-client = []
+client = ["dep:tempfile"]
 window = ["client", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:image", "dep:notify-rust", "dep:rustix"]
 
 [dependencies]
+tempfile = { version = "3.27", optional = true }
 async-io = { version = "2.6", optional = true }
 gpui = { version = "0.3", optional = true }
 gpui_platform = { version = "0.3", features = ["wayland", "test-support"], optional = true }

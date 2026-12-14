@@ -833,6 +833,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Window,
+        "ui install-launcher",
+        "Add Docket to the Linux app menu.",
+        "",
+        "Install a per-user desktop entry pointing to this binary. Run again if you move it.",
+        &[],
+        ["ui install-launcher", "ui install-launcher --help"],
+        "Prints the desktop entry path on Linux. No --json support."
+    ),
+    command!(
+        Window,
         "ui state",
         "Read the running window.",
         "",
