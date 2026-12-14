@@ -365,7 +365,12 @@ impl Shell {
             .answers
             .rows
             .iter()
-            .filter(|d| d.target.machine == key && d.field.is_some() && d.phase == State::Draft)
+            .filter(|d| {
+                d.target.machine == key
+                    && d.field.is_some()
+                    && d.phase == State::Draft
+                    && !m.answers.has_editor(&d.target, d.reviewed.version())
+            })
             .cloned()
             .collect();
         for draft in active {
@@ -386,6 +391,9 @@ impl Shell {
                     id: q.question.header.id.clone(),
                     step: false,
                 };
+                if m.answers.has_editor(&target, &q.version) {
+                    continue;
+                }
                 let draft = Decision::draft(
                     target,
                     data.store.clone(),
@@ -397,16 +405,12 @@ impl Shell {
     }
 }
 impl Answers {
+    fn has_editor(&self, target: &Target, version: &str) -> bool {
+        self.editors.get(target).is_some_and(|(v, _)| v == version)
+    }
     fn editor(&mut self, draft: Decision, t: Theme, cx: &mut Context<Shell>) {
         let target = draft.target.clone();
         let version = draft.reviewed.version().to_owned();
-        if self
-            .editors
-            .get(&target)
-            .is_some_and(|(v, _)| *v == version)
-        {
-            return;
-        }
         let text = self
             .find(&target)
             .map_or_else(String::new, |d| d.text.clone());
@@ -480,6 +484,7 @@ impl Shell {
             .find(key)
             .cloned()
             .unwrap_or_else(|| Decision::draft(key.clone(), data.store.clone(), reviewed.clone()));
+        let previous = field.is_none().then(|| d.clone());
         let event = if field.is_some() {
             Event::Edit
         } else {
@@ -498,7 +503,11 @@ impl Shell {
                 editor.read(cx).focus.clone().focus(window, cx);
             }
         }
-        a.save();
+        if !a.save()
+            && let Some(previous) = previous
+        {
+            a.replace(previous);
+        }
         cx.notify();
     }
     pub(super) fn far_click(

@@ -505,7 +505,7 @@ impl Shell {
         if self.machines.answers.warning {
             root = root.child(
                 line(
-                    "Couldn’t save answers here. Nothing new was sent. Check local storage.".into(),
+                    "Couldn’t save changes here. Nothing new was sent. Check local storage.".into(),
                 )
                 .p_2(),
             );
@@ -704,7 +704,11 @@ impl Machines {
     fn unlisted(&self, s: &Session, name: &str, t: Theme, cx: &Context<Shell>) -> Div {
         let mut list = stack();
         for d in &self.answers.rows {
-            if d.target.step != (s.prefs.page.tab == Tab::Steps)
+            if (s
+                .data
+                .as_ref()
+                .is_some_and(|data| !data.projects.is_empty())
+                && d.target.step != (s.prefs.page.tab == Tab::Steps))
                 || Some(&d.target.machine) != self.current()
                 || s.data.iter().flat_map(|x| &x.projects).any(|p| {
                     if d.target.step {

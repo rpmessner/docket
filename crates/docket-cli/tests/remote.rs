@@ -175,6 +175,10 @@ mod tests {
         req.id = remote::random_id().unwrap();
         let hold = Path::new(&req.project).join(".git/docket/hold/app-1");
         let prior_hold = hold.exists().then(|| fs::read(&hold).unwrap());
+        let step_path = Path::new(&req.project)
+            .join(".git/docket/steps")
+            .join(format!("{}.json", req.target));
+        let prior_step = step_path.exists().then(|| fs::read(&step_path).unwrap());
         let reply = act(root, &req);
         let Outcome::Confirmed { version, .. } = &reply.outcome else {
             panic!("{reply:?}")
@@ -217,7 +221,7 @@ mod tests {
                 .all(|w| w.hold.is_none())
         );
         assert!(!hold.exists());
-        recover_step(root, &req, version, &hold, prior_hold);
+        recover_step(root, &req, version, &hold, prior_hold, prior_step);
         req.args = Args::Result {
             result: "Changed".into(),
         };
@@ -236,6 +240,7 @@ mod tests {
         version: &str,
         hold: &Path,
         prior: Option<Vec<u8>>,
+        prior_step: Option<Vec<u8>>,
     ) {
         #[derive(serde::Serialize, serde::Deserialize)]
         struct Reservation {
@@ -264,8 +269,34 @@ mod tests {
                 .remove(0)
                 .outcome
         };
+        // Restore the exact pre-publication state with a valid request and proof.
+        let step_path = Path::new(&req.project)
+            .join(".git/docket/steps")
+            .join(format!("{}.json", req.target));
+        let published = fs::read(&step_path).unwrap();
+        fs::remove_file(&step_path).unwrap();
+        if let Some(bytes) = prior_step {
+            File::create_new(&step_path)
+                .unwrap()
+                .write_all(&bytes)
+                .unwrap();
+        }
         if let Some(bytes) = prior {
             File::create_new(hold).unwrap().write_all(&bytes).unwrap();
+        }
+        assert_eq!(lookup(), Outcome::Pending);
+        let Outcome::Duplicate { original } = act(root, req).outcome else {
+            panic!("expected reserved request")
+        };
+        assert_eq!(original.outcome, Outcome::Pending);
+        if step_path.exists() {
+            fs::remove_file(&step_path).unwrap();
+        }
+        File::create_new(&step_path)
+            .unwrap()
+            .write_all(&published)
+            .unwrap();
+        if hold.exists() {
             assert_eq!(lookup(), Outcome::Pending);
             fs::remove_file(hold).unwrap();
         }
