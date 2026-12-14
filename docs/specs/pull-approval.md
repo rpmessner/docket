@@ -1,8 +1,8 @@
 # What should Approve write?
 
-Draft for docket-w6z. I recommend one receipt format, two storage locations and
-one live `docket pull show <url>`. Keeping both formats saves a migration but
-leaves two approval rules to maintain.
+The owner chose B in docket-q-88a102cd1dc3aebb: "One record for every pull request approval".
+Use one receipt format, keep the two storage locations and give both guards one
+live `docket pull show <url>`. These are proposed changes, not installed behavior.
 
 ## What the button does now
 
@@ -27,7 +27,7 @@ history. The old hook cannot enforce this. Don't wait for this decision to fix i
 
 ## Two choices for the same click
 
-| | A. Keep two formats | B. One pull receipt, recommended |
+| | A. Keep two formats, rejected | B. One pull receipt, chosen |
 | --- | --- | --- |
 | Approve in `repos` | Create or reuse a pull confirmation under the Git common directory. Require `pull=URL`, exact URL in evidence, `kind=confirm`, `status=answered`, `answer=accept` and a replayed final owner `accept` with `at` and `head`. Reopening removes permission. | Publish a receipt under `<git common dir>/docket/approvals/`. Linked worktrees share it. No question or generic answer. |
 | Approve in `watch` | Keep `$XDG_DATA_HOME/docket/pulls/OWNER/REPO/N/HEAD.json`. Require the same confirmation fields, `evidence=[URL]`, `approved=true`, `by=owner`, `source=window`, `at` and `head`. | Publish under `$XDG_DATA_HOME/docket/approvals/`. Never touch the watched checkout. |
@@ -59,12 +59,11 @@ Claude or Pi → shared shell hook → resolve literal target and unique configu
 
 The CLI checks the exact open URL and head on GitHub, not a cached row. Core
 validates the local record. Require the same unique configured checkout in hook
-and CLI. Prefer `repos` on overlap. Never fall back to another store. Deny
-watch-only targets unless the owner explicitly extends hook policy.
+and CLI. Prefer `repos` on overlap. Never fall back to another store.
 
-- If enabled, a unique `watch` match takes the same pinned path as `repos`.
-- If disabled, show `approved:false, reason:watch_not_allowed` even with a
-  receipt. Keep the receipt for owner history. Both hooks refuse before merging.
+A unique `watch` match takes the same pinned path as `repos` only after both
+guards pass the same exact-version tests. Until then both refuse watch-only
+targets even with a receipt. Keep the receipt for owner history.
 
 For either format, print `Approved by owner for <head>` or, for example,
 `Not approved: head changed from <old> to <head>`. Report missing, headless,
@@ -103,16 +102,13 @@ machines. B needs R11's two writers replaced before enabling far clicks.
 whole-word `merge`, `approve`, `land` or `ship` in title or ask, ignoring case.
 It steers agents away from duplicate merge asks but can reject legitimate work.
 Neither option needs it for authorization. A requires a pull subject and a
-window-bound head. B ignores questions entirely. Keep the filter to redirect
-merge asks to Pull requests, or remove only the wording check and allow those
-ticket questions without granting permission. Still refuse `--pull` and require
-`--ticket`.
+window-bound head. B ignores questions entirely. Keep the filter, refuse
+`--pull` and require `--ticket`.
 
-## Owner decisions
+## Owner decisions for docket-w6z
 
-1. Should both checkouts write B? I recommend yes if losing question reopen and
-   asking again on open pulls are acceptable. Otherwise keep A behind the same command.
-2. Should the guards accept watched approvals? I recommend yes, only for an explicit
-   unique watch match after both guard paths pass the same tests. Otherwise deny them.
-3. Keep the word filter? I recommend yes to prevent duplicate asks. Remove it only
-   if blocking legitimate questions costs more than the extra asks.
+| Question | Recommendation | Owner answer |
+| --- | --- | --- |
+| One record or two? | B removes question replay from merge approval. | One record, docket-q-88a102cd1dc3aebb. |
+| Accept watched approvals? | Yes, after both paths pass identical exact-version tests. | Yes, on that condition, docket-q-cf8903288794d3be. |
+| Keep the word filter? | Yes, to prevent duplicate asks. | Keep it, docket-q-0aaf023751e6a369. |
