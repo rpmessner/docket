@@ -2,6 +2,45 @@
 mod tests {
     use std::{fs, io::Write, process::Command};
 
+    #[test]
+    fn sent_back_history_is_not_approval() {
+        let data = tempfile::tempdir().expect("data");
+        let run = |args: &[&str]| {
+            let result = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .current_dir(data.path())
+                .env("XDG_DATA_HOME", data.path())
+                .args(args)
+                .arg("--json")
+                .output()
+                .expect("pull");
+            assert!(result.status.success(), "{result:?}");
+            result.stdout
+        };
+        let list = |args: &[&str]| {
+            serde_json::from_slice::<Vec<docket_core::pull::sent_back::Record>>(&run(args))
+                .expect("history")
+        };
+        assert_eq!(list(&["pull", "sent-back"]).len(), 0);
+        let url = "https://github.com/demo/app/pull/42";
+        let dir = data.path().join("docket/sent-back/demo/app/42");
+        fs::create_dir_all(&dir).expect("dir");
+        for head in ["a".repeat(40), "b".repeat(40)] {
+            writeln!(fs::File::create(dir.join(format!("{head}.json"))).expect("file"), r#"{{"pull":"{url}","head":"{head}","at":"2026-12-14T00:00:00Z","conflicts_with":"main","checks":[],"delivery":"local"}}"#).expect("fixture");
+        }
+        let history = list(&["pull", "sent-back", url]);
+        assert_eq!(history.len(), 2);
+        assert_eq!(list(&["pull", "sent-back"]), history);
+        assert_eq!(
+            list(&["pull", "sent-back", "https://github.com/demo/app/pull/420"]).len(),
+            0
+        );
+        assert!(
+            !serde_json::from_slice::<Decision>(&run(&["pull", "show", url]))
+                .expect("decision")
+                .approved
+        );
+    }
+
     #[derive(serde::Deserialize)]
     struct Decision {
         approved: bool,
