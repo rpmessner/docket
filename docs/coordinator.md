@@ -63,11 +63,11 @@ conflicts are fixed at integration, not avoided by running one at a time.
 7. `docket close <id> --reason "<evidence>"` on the build branch, commit, push the branch by name, open
    the pull request into the integration branch with the `pr` skill's body.
 8. Bring the closed ticket and any child files parked by the close back to the main checkout,
-   then end the build's terminal. A linked close keeps the shared Go mark while main still
-   shows the ticket open. `check` warns about the stale mark on the closed side. Once main
-   shows the closure the owner can run `docket check --clean-go --owner` there. Agents never
-   run that cleanup. For legacy tickets without Go, review `check`, run `docket park-unmarked`
-   in that repo's main checkout, then verify `docket ready --unmarked --json` returns `[]`.
+   then run `docket check --clean-closed <id>` in the main checkout before ending the build's
+   terminal. This clears the shared Go mark kept by the linked close. It is safe to repeat and
+   refuses a linked checkout or a missing or non-closed ticket. Do not pass `--owner`.
+   For legacy tickets without Go, review `check`, run `docket park-unmarked` in that repo's
+   main checkout, then verify `docket ready --unmarked --json` returns `[]`.
 
 ## After the owner approves a pull request
 

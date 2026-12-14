@@ -563,8 +563,11 @@ Screen states and their words:
     | Bring back | Inherit Go from an approved epic or stay in Backlog and explain why. |
 
     Closing in a linked worktree keeps the shared mark. `check` warns that it is stale there.
-    Closing in the main checkout clears it. If the closed file arrives through Git, the owner
-    can clean it there with `check --clean-go --owner`. An explicit owner revocation in a
+    Closing in the main checkout clears it. When the coordinator brings the closed file to
+    main, run `docket check --clean-closed ID` there. Under the write and store locks, verify
+    the named ticket is closed, then remove only its stale mark. No owner flag is needed.
+    Repeating succeeds. Refuse a linked checkout, missing ticket or any non-closed status.
+    The broader `check --clean-go --owner` remains owner-only. An explicit owner revocation in a
     linked checkout still removes the shared mark but edits only that checkout's tickets.
     This can leave unmarked open work in main, just as importing older files can.
 

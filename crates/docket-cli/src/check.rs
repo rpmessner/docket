@@ -4,7 +4,14 @@ use std::{env, process::ExitCode};
 
 pub(super) fn run(args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
     let root = Repository::discover(&env::current_dir()?)?;
-    if args.options.contains_key("--clean-go") {
+    if let Some(id) = args.options.get("--clean-closed") {
+        if args.options.contains_key("--clean-go") {
+            return Err(
+                crate::usage("choose either --clean-closed ID or --clean-go --owner").into(),
+            );
+        }
+        Repository::clean_closed(&root, id)?;
+    } else if args.options.contains_key("--clean-go") {
         Repository::clean_go(
             &root,
             args.options

@@ -479,10 +479,11 @@ under `docket/go/<ticket-id>` (owner and UTC timestamp) and `docket/build-limit`
 Closing in a linked worktree keeps the mark so the open ticket in main stays approved.
 Closing in the main checkout clears it. Explicit owner revocations affect all worktrees,
 but only park files in the current one. Check other checkouts for unmarked tickets.
-`docket check` warns about leftover Go marks
-for closed tickets. Only the main checkout warns about entries for missing tickets:
-a linked worktree may predate them. Run `docket check --clean-go --owner` in the main
-checkout to remove both kinds.
+When a closed ticket file arrives in main, the coordinator runs `docket check --clean-closed ID`
+there to clear its leftover Go mark. This is safe to repeat. It refuses a linked checkout or
+a missing or non-closed ticket. `docket check` names this repair for closed tickets. Only main
+warns about marks for missing tickets: a linked checkout may predate them. The broader
+`docket check --clean-go --owner` still removes both kinds in main.
 
 From any worktree, `docket check` also warns about new or edited ticket files left uncommitted
 in the main checkout for more than 24 hours since their last edit. The coordinator publishes

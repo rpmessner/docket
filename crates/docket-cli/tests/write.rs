@@ -131,7 +131,38 @@ mod tests {
                 .status
                 .success()
         );
+        let clean = ["check", "--clean-closed", "test-1"];
+        let mark = repo.0.path().join(".git/docket/go/test-1");
+        let denied = |checkout: &Repo, args: &[&str]| {
+            let result = checkout.run(env!("CARGO_BIN_EXE_docket"), args);
+            assert!(!result.status.success(), "{args:?}: {result:?}");
+            assert!(mark.is_file());
+        };
+        denied(&repo, &clean);
+        denied(&linked, &clean);
         assert!(repo.ok(&["ready", "--go"]).contains("test-1"));
+        fs::copy(
+            linked.0.path().join("tickets/test-1.md"),
+            repo.0.path().join("tickets/test-1.md"),
+        )
+        .unwrap();
+        assert!(
+            repo.ok(&["check"])
+                .contains("docket check --clean-closed test-1")
+        );
+        denied(&linked, &clean);
+        denied(&repo, &["check", "--clean-closed", "test-missing"]);
+        denied(
+            &repo,
+            &["check", "--clean-closed", "test-1", "--clean-go", "--owner"],
+        );
+        for _ in 0..2 {
+            let report = repo.ok(&clean);
+            assert!(!report.contains("stale go mark"));
+            assert!(!mark.exists());
+            assert_eq!(repo.file("test-1"), linked.file("test-1"));
+        }
+        assert!(!repo.ok(&["check"]).contains("warnings"));
     }
 
     #[test]

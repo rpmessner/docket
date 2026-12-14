@@ -162,9 +162,34 @@ impl Repository {
         &self.stale
     }
 
+    /// Finish a linked close after the closed ticket file reaches main.
     /// # Errors
-    /// Refuses non-owner cleanup, an unreadable store, or cleaning unknown marks
-    /// from a linked worktree that may simply predate the tickets.
+    /// Refuses any other checkout, missing or non-closed tickets and failed I/O.
+    pub fn clean_closed(root: &Path, id: &str) -> Result<(), RepositoryError> {
+        Self::with_store(root, |dir| {
+            if Self::main_checkout(root)? != root {
+                return Err(invalid(
+                    root,
+                    "Run check --clean-closed in the main checkout.",
+                ));
+            }
+            let repo = Self::local_snapshot(root, None, Some(dir))?;
+            let ticket = repo
+                .get(id)
+                .ok_or_else(|| invalid(root, "ticket not found"))?;
+            if ticket.status() != Status::Closed {
+                return Err(invalid(
+                    root,
+                    format!("{id} is not closed in the main checkout"),
+                ));
+            }
+            remove(&dir.join("go").join(&ticket.id))
+        })
+    }
+
+    /// # Errors
+    /// Refuses non-owner cleanup, an unreadable store, or cleaning closed or
+    /// missing tickets from a linked worktree.
     pub fn clean_go(root: &Path, role: Option<Role>) -> Result<(), RepositoryError> {
         owner(root, role)?;
         Self::with_store(root, |dir| {
