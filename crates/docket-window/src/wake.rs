@@ -475,15 +475,17 @@ impl Shell {
             };
             let (routes, builds) = cx
                 .background_spawn(async move {
-                    let snapshot = docket_core::herdr::snapshot();
+                    let snapshot = docket_core::herdr::window_snapshot();
                     (config.links(&snapshot), snapshot.map(|s| s.builds))
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
                 if shell.installed.is_none_or(|t| t <= started) {
                     if let Some(model) = &mut shell.model {
+                        shell.connections.observe(&routes);
                         model.routes = routes;
                     }
+                    shell.check_ended(cx);
                     shell.set_builds(builds);
                 }
                 shell.collect_ready(false, false, Some((&token, remaining)), cx);

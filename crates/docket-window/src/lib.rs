@@ -299,6 +299,7 @@ impl Shell {
         if current.is_none() {
             self.save_view();
         }
+        self.connections.observe(&model.routes);
         self.model = Some(model);
         self.start_pulls(cx);
         self.refresh_ready(startup, cx);
@@ -417,7 +418,7 @@ impl Shell {
                 };
                 let (routes, watched_contacts, builds) = cx
                     .background_spawn(async move {
-                        let snapshot = docket_core::herdr::snapshot();
+                        let snapshot = docket_core::herdr::window_snapshot();
                         (
                             config.links(&snapshot),
                             config.watched_contacts(&snapshot),
@@ -430,6 +431,7 @@ impl Shell {
                         if shell.installed.is_some_and(|t| t > started) {
                             return;
                         }
+                        let cleared = shell.connections.observe(&routes);
                         let changed = shell.set_builds(builds);
                         if let Some(model) = &mut shell.model
                             && (changed
@@ -439,9 +441,16 @@ impl Shell {
                             model.routes = routes;
                             model.watched_contacts = watched_contacts;
                             shell.wake_ready(cx);
+                            shell.check_ended(cx);
                             cx.notify();
-                        } else if !shell.wakes.is_empty() {
-                            // The warning threshold can pass without any file or route change.
+                        } else if cleared
+                            || !shell.wakes.is_empty()
+                            || shell
+                                .model
+                                .as_ref()
+                                .is_some_and(|m| m.routes.values().any(|l| l.ended.is_some()))
+                        {
+                            // Warnings and relative times can change without a route change.
                             cx.notify();
                         }
                     })

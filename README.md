@@ -267,6 +267,12 @@ Click **Coordinator: name** in the status line to bring that terminal to the fro
 repo** to give the repo its own coordinator. When there’s no coordinator, click **Start
 coordinator** here or in **Go**. Docket checks Herdr again before starting anything.
 
+If the last labeled coordinator ended by hang-up, the status line says **Coordinator ended**
+and how long ago. A global fallback still receives notices. Click **Resume coordinator** to
+bring the session back, or **Start a new one** to leave it closed. With desktop notifications
+on, the window sends one notice per ended terminal, unless a replacement is already running.
+A normal exit leaves the usual Start control.
+
 Docket looks up `coordinator-start` on `PATH` when you click. To use another executable,
 set `coordinator_start` at the top of `config.toml` or override it by repo:
 
@@ -278,10 +284,20 @@ coordinator_start = "~/bin/coordinator-start"
 ```
 
 Docket passes separate arguments, without a shell. `REPO` is the checkout path.
+The window prepends its executable directory to the launcher's `PATH` so `docket` on
+that child `PATH` is the running Docket, ahead of any version manager shims.
 
 - `coordinator-start REPO` starts or reuses a coordinator. The window passes **`--focus REPO`**
-  for Start so Herdr also shows the new terminal. Print `repo: started at ADDRESS` or
-  `repo: already running at ADDRESS` and exit 0.
+  for Start and Resume. Print `repo: started at ADDRESS` or `repo: already running at ADDRESS`
+  and exit 0. When the launcher resumes a session, print exactly these two lines instead:
+
+  ```text
+  repo: last coordinator OLD ended by hang-up at TIME
+  repo: resumed OLD at NEW
+  ```
+
+  Docket checks the **new** address in Herdr.
+- **`--focus --fresh REPO`** starts a new session instead of resuming the last one.
 - **`--focus --expect ADDRESS REPO`** focuses only the indicated coordinator. For a global
   fallback, `ADDRESS` is the global session and `REPO` is still the selected checkout.
   Never start a terminal in this form. On success, print exactly one line, `repo: focused ADDRESS`
@@ -290,7 +306,7 @@ Docket passes separate arguments, without a shell. `REPO` is the checkout path.
   on the first line of stderr.
 
 Launchers must reject unknown options before doing anything. Docket treats an option error
-(exit 2 or a diagnostic naming `--expect`) as an outdated launcher. It never retries Focus
+(exit 2 or a diagnostic naming `--expect` or `--fresh`) as an outdated launcher. It never retries Focus
 as Start. Docket waits up to 60 seconds for the command, then 15 seconds for Herdr to
 confirm the address (and `role=coordinator` for Start). A timeout does not stop the
 command. Check Herdr before trying again.
