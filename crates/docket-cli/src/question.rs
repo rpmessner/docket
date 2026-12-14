@@ -3,6 +3,7 @@ mod evidence;
 use docket_core::{coordinator::Route, question::delivery as herdr};
 mod ls;
 mod new;
+pub(super) const PULL_REFUSAL: &str = "Pull requests are approved on the Pull requests tab. If the repo isn't listed, name the pull request to the owner in chat or ask for the repo to be added; do not file a question.";
 mod reopen;
 mod show;
 mod wait;
