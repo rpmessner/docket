@@ -91,7 +91,7 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
 - **Timeline**: click a row to read a ticket, or hover over it to choose **Still wanted**,
   **Backlog** or **Close as stale** without opening it. Confirm a close in the row. Use **Undo**
   there to reverse a saved change.
-- **Backlog**: parked tickets, oldest first. Click a title to reconsider the ticket, then
+- **Backlog**: tickets you parked or chose to keep, oldest first. Click a title to reconsider the ticket, then
   **Close** to return. **Bring back** reopens it only under an approved epic. **Mark go** reopens and approves it;
   one **Undo** reverses both changes. Confirm **Close as stale** to close it instead.
 - **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
@@ -105,9 +105,12 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.
 
-- **Go**: approved work and any legacy unmarked tickets except epics with open children. Ready work comes first,
-  then **Stalled** shows approved tickets with no visible progress and why. **Not ready yet**
-  names the blockers or says **Building**. The badge counts only legacy unmarked tickets.
+- **Go**: **New, needs your decision** comes first. Click a title to read the ticket.
+  **Approve** reopens it and marks it Go. **Keep in Backlog** leaves it parked and moves
+  it to the Backlog tab. Either choice offers **Undo**. The Go and project badges count
+  new tickets plus legacy unmarked rows. The window sends one notice per batch of arrivals.
+  Below New, **Ready** lists unmarked work you can start. **Stalled** shows approved tickets
+  with no visible progress and why. **Not ready yet** names the blockers or says **Building**.
   Click a title to read it. Choose **Mark go** or **Backlog** on any unmarked row. Approving blocked work
   doesn't start it. **Mark all go** covers ready rows only. Hover to preview, then click and
   confirm. Both approvals offer **Undo**. **Approved** shows builds,
@@ -255,7 +258,10 @@ docket build-limit 3 --owner     # how many builds may run at once (--repo for o
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
 
-New tickets inherit Go from an approved epic or start in Backlog. Removing the last
+New tickets inherit Go from an approved epic or start in Backlog. Filing with `docket new`
+asks for a decision in Go when there is no approval. No separate question or step is needed.
+Until approved, the ticket stays out of Ready and the build queue. Keep decisions live in
+`<git common dir>/docket/kept/`, shared by the clone’s worktrees. Removing the last
 approval parks affected work with a dated note. Parking clears the ticket's own Go mark
 and suspends inheritance. **Bring back** needs an approved epic. **Mark go** or
 `docket go ID --owner` brings the ticket back with its own approval.

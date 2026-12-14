@@ -320,6 +320,55 @@ mod tests {
     }
 
     #[test]
+    fn new_backlog_decisions_survive_reload_and_undo() {
+        use docket_core::Role::Owner;
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).unwrap();
+        for (id, reason) in [
+            (1, "Created without an approved epic"),
+            (2, "Deferred by request"),
+            (4, "Go removed from test-4"),
+        ] {
+            let path = root.join(format!("tickets/test-{id}.md"));
+            let text = fs::read_to_string(&path)
+                .unwrap()
+                .replace("status: open", "status: deferred");
+            writeln!(
+                fs::File::create(path).unwrap(),
+                "{text}\n## Notes\n- 2026-12-14 docket: Backlog: {reason}"
+            )
+            .unwrap();
+        }
+        let new = || {
+            load()
+                .new_tickets()
+                .iter()
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(new(), ["test-1", "test-2"]);
+        let mut repo = load();
+        assert!(!repo.unmarked_ready(None).contains("test-1"));
+        assert!(repo.keep_backlog("test-1", None).is_err());
+        assert!(repo.approve_new("test-1", None).is_err());
+        let mut stale = load();
+        let saved = repo.keep_backlog("test-1", Some(Owner)).unwrap();
+        assert!(stale.approve_new("test-1", Some(Owner)).is_err());
+        assert!(stale.keep_backlog("test-1", Some(Owner)).is_err());
+        assert!(stale.undo_keep(&saved, None).is_err());
+        assert_eq!(new(), ["test-2"]);
+        assert!(load().get("test-1").unwrap().is_backlogged());
+        load().undo_keep(&saved, Some(Owner)).unwrap();
+        assert_eq!(new(), ["test-1", "test-2"]);
+        let undo = load().approve_new("test-1", Some(Owner)).unwrap();
+        assert_eq!(new(), ["test-2"]);
+        assert!(load().ready_go(None, None).iter().any(|t| t.id == "test-1"));
+        undo.undo(root, Owner).unwrap();
+        assert_eq!(new(), ["test-1", "test-2"]);
+    }
+
+    #[test]
     fn parked_work_is_not_on_the_board() {
         let dir = batch_fixture();
         Repository::triage(

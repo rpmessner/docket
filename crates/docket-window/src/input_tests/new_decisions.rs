@@ -1,0 +1,53 @@
+use super::{Model, Session};
+use docket_core::Repository;
+use std::io::Write;
+
+#[test]
+fn new_backlog_decisions() {
+    for width in [1198., 658.] {
+        let mut s = Session::sized(width, 689.);
+        let root = s.dir.path().join("beta");
+        let load = || Repository::load(&root).unwrap();
+        let ticket = Repository::write(&root, |repo| {
+            let mut t = repo.new_task("Remember the last folder".into(), None)?;
+            t.body = "## Why\nOpening the same folder every morning takes six clicks.\n".into();
+            Ok(t)
+        })
+        .unwrap();
+        s.shell.update(&mut s.app, |shell, cx| {
+            let mut model = Model::default();
+            model.add_repo(Repository::load(&s.dir.path().join("alpha")).unwrap());
+            model.add_repo(load());
+            shell.model = Some(model);
+            cx.notify();
+        });
+        s.draw();
+        s.hit("waiting go beta");
+        if let Some(dir) = std::env::var_os("DOCKET_DECISION_SHOTS") {
+            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+            std::fs::File::create_new(
+                std::path::PathBuf::from(dir).join(format!("s2p-after-{width}.png")),
+            )
+            .unwrap()
+            .write_all(&png)
+            .unwrap();
+        }
+        assert!(s.visible("New, needs your decision"));
+        assert!(s.visible("repo 1 go 2"));
+        assert_eq!(s.state().backlog_by_repo[&root], 0);
+        assert_eq!(s.state().go_by_repo[&root], 2);
+        let id = ticket.id;
+        s.hit(&format!("read go {id}"));
+        s.hit("Close");
+        s.hit("Keep in Backlog");
+        assert_eq!(s.state().go_by_repo[&root], 1);
+        assert_eq!(s.state().backlog_by_repo[&root], 1);
+        s.hit("Undo");
+        assert_eq!(s.state().go_by_repo[&root], 2);
+        s.hit("Approve");
+        assert!(load().ready_go(None, None).iter().any(|t| t.id == id));
+        assert_eq!(s.state().go_by_repo[&root], 1);
+        s.hit("Undo");
+        assert_eq!(s.state().go_by_repo[&root], 2);
+    }
+}
