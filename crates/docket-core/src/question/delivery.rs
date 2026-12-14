@@ -208,6 +208,26 @@ impl Wake {
     }
 }
 
+pub(crate) fn owner_step(
+    address: &str,
+    id: &str,
+    state: crate::steps::State,
+) -> Result<(), DeliveryError> {
+    let outcome = match state {
+        crate::steps::State::Done => "done",
+        crate::steps::State::CannotDo => "cannot do",
+        crate::steps::State::Open | crate::steps::State::Withdrawn => {
+            return Err(DeliveryError::Invalid("not an owner outcome".into()));
+        }
+    };
+    let asker = Asker {
+        name: get(address).map_err(DeliveryError::Refused)?.name,
+        address: address.into(),
+    };
+    let pointer = format!("[docket step {id}] {outcome}. Run: docket step show {id}");
+    guarded(&asker, &pointer, &pointer)
+}
+
 fn guarded(asker: &Asker, message: &str, pointer: &str) -> Result<(), DeliveryError> {
     use DeliveryError::{Refused, Uncertain};
     let terminal = get(&asker.address).map_err(Refused)?;

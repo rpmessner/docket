@@ -48,6 +48,7 @@ impl Shell {
     }
     fn badges(&self, t: Theme, b: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
         let b = t.counted_inline(b, self.waiting_count(self.repo), t.accent);
+        let b = t.counted_inline(b, self.step_badge(self.repo), t.colors[2]);
         let b = t.counted_inline(
             b,
             self.pull_count(self.repo).unwrap_or_default(),
@@ -106,7 +107,19 @@ impl Shell {
         tabs
     }
     fn decision_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let mut tabs = group(t);
+        // At the divider minimum Decisions has 300px.
+        let width = u32::from(self.size.width);
+        let compact = if self.split_visible() {
+            width.saturating_sub(self.ticket_width())
+        } else {
+            width
+        } < 490;
+        let mut tabs = group(t).when(compact, |d| {
+            d.px_1()
+                .gap_0p5()
+                .justify_between()
+                .text_size(gpui::px(12.))
+        });
         let answered = self.desk.answers != crate::answered::State::Waiting
             && matches!(self.desk.decision, State::Questions | State::Evidence);
         for (label, event, active, count, color) in [
@@ -116,6 +129,13 @@ impl Shell {
                 !answered && matches!(self.desk.decision, State::Questions | State::Evidence),
                 self.waiting_count(self.repo),
                 t.accent,
+            ),
+            (
+                "Your steps",
+                Event::ShowSteps,
+                self.desk.decision == State::Steps,
+                self.step_badge(self.repo),
+                t.colors[2],
             ),
             (
                 "Pull requests",
@@ -136,20 +156,22 @@ impl Shell {
                 continue;
             }
             tabs = tabs.child(
-                t.counted_inline(
-                    tab(t, label, active && !self.desk.layout.reading()),
-                    count,
-                    color,
-                )
-                .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
+                tab(t, label, active && !self.desk.layout.reading())
+                    .when(compact, |d| d.px_0().gap_0())
+                    .when_some(super::count_label(count), |d, n| {
+                        d.child(t.dot(n, color).when(compact, |dot| dot.size(gpui::px(18.))))
+                    })
+                    .map(crate::hit!(format!("tab {label} {count}")))
+                    .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );
         }
         if self.watched() {
             return tabs;
         }
+        let count = self.answered_count();
         tabs.child(
             tab(t, "Answered", answered && !self.desk.layout.reading())
-                .child(format!("({})", self.answered_count()))
+                .when(count > 0, |d| d.child(format!("({count})")))
                 .on_click(cx.listener(|s, _, _, cx| s.show_answers(cx))),
         )
     }
@@ -226,6 +248,17 @@ impl Shell {
                         .overflow_y_scroll()
                         .children(self.preview_view(t, cx)),
                 );
+        }
+        if self.desk.decision == State::Steps {
+            return body.child(
+                div()
+                    .id("steps")
+                    .track_scroll(&self.steps.scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.step_list(t, cx)),
+            );
         }
         if self.desk.answers != crate::answered::State::Waiting {
             return self.answered_view(t, cx);

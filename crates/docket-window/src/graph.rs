@@ -245,7 +245,8 @@ impl Viewport {
                 .is_some_and(|d| d.cards.iter().any(|c| Some(c.id.as_str()) == target)),
             Nav::Next | Nav::Previous => self.diagrams().len() > 1,
             Nav::ZoomIn | Nav::ZoomOut | Nav::Reset => self.diagram().is_some(),
-            Nav::Home
+            Nav::ShowSteps
+            | Nav::Home
             | Nav::ShowGraph
             | Nav::ShowQuestions
             | Nav::ShowTimeline
@@ -299,7 +300,8 @@ impl Viewport {
                 );
                 self.manual = Some(camera);
             }
-            Nav::Home
+            Nav::ShowSteps
+            | Nav::Home
             | Nav::ShowGraph
             | Nav::ShowQuestions
             | Nav::ShowTimeline

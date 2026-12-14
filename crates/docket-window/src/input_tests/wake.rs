@@ -38,7 +38,14 @@ send) if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 1
 esac"#,
     );
     fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc");
-    let output = Command::new(env::current_exe().expect("runner"))
+    let mut runner = Command::new(env::current_exe().expect("runner"));
+    if test.starts_with("steps::") {
+        runner.env_clear().env("HOME", bin.path());
+        if let Some(dir) = env::var_os("DOCKET_STEP_SHOTS") {
+            runner.env("DOCKET_STEP_SHOTS", dir);
+        }
+    }
+    let output = runner
         .args(["--exact", &format!("input_tests::wake::{test}")])
         .env("DOCKET_WAKE_TEST", "1")
         .envs(super::scratch_homes(bin.path()))
@@ -168,6 +175,48 @@ fn watched_connections_never_offer_start_or_choice() {
             assert_eq!(shell.connection_text(&root, true), None);
         });
     }
+}
+
+#[test]
+fn watched_repo_with_an_open_step_shows_only_pulls() {
+    if !isolated("watched_repo_with_an_open_step_shows_only_pulls") {
+        return;
+    }
+    let mut s = Session::sized(1198., 720.);
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    writeln!(
+        fs::File::create_new(root.join("docket.toml")).unwrap(),
+        "prefix='test'"
+    )
+    .unwrap();
+    fs::create_dir(root.join("tickets")).unwrap();
+    let steps = docket_core::steps::Steps::open(&root).unwrap();
+    steps
+        .create(None, "Connect the display", "I will check it", None, "t99")
+        .unwrap();
+    assert_eq!(steps.list().unwrap().len(), 1);
+    let mut config = tempfile::NamedTempFile::new().unwrap();
+    writeln!(config, "watch = [{root:?}]\nnotifications = false").unwrap();
+    stub(s.dir.path(), "echo '[]'");
+    let model = Model::read(config.path());
+    assert!(!model.steps.contains_key(&root));
+    install(&mut s, model);
+    s.draw();
+    assert_pull_only(&mut s);
+    s.app.update(|cx| {
+        let targets = &cx.global::<super::Targets>().0;
+        for label in ["Your steps", "waiting steps gamma", "Divider"] {
+            assert!(!targets.contains_key(label), "unexpected {label}");
+        }
+    });
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(
+            shell
+                .decision_transition(crate::Event::ShowSteps, None)
+                .is_err()
+        );
+    });
 }
 
 #[test]
@@ -1431,6 +1480,119 @@ esac"#,
     reload(&mut s, Some("t99"));
     assert_eq!(messages().matches("ready: test-1.1").count(), 1);
 }
+
+fn step_questions(s: &mut Session) {
+    let (questions, id) = s.ask(None);
+    questions
+        .respond(
+            &questions.show(&id).unwrap(),
+            docket_core::question::Action::Accept,
+        )
+        .unwrap();
+    let _question = s.ask(None);
+}
+fn step_fixture(s: &mut Session) {
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    step_questions(s);
+    writeln!(
+        fs::File::create_new(beta.join("docket.toml")).unwrap(),
+        "prefix='test'"
+    )
+    .unwrap();
+    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+    for (id, title, status) in [
+        ("test-2", "Verify the first backup", "open"),
+        ("test-3", "Retire the old drive", "deferred"),
+        ("test-4", "Check the theme in daylight", "deferred"),
+        ("test-5", "Move settings to the new layout", "open"),
+        ("test-6", "Verify the new display", "open"),
+    ] {
+        let text = template
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("status: open", &format!("status: {status}"));
+        fs::File::create_new(alpha.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+    let rows = [
+        (
+            Some("test-2"),
+            "Attach the backup drive and run the first backup.",
+            "I'll verify the archive and schedule nightly runs.",
+            Some("just backup --first"),
+        ),
+        (
+            None,
+            "Check the new theme in daylight.",
+            "I'll publish the palette.",
+            None,
+        ),
+        (
+            Some("test-1.1"),
+            "Close the app and run the cutover.",
+            "I'll compare the old and new indexes.",
+            Some("just cutover"),
+        ),
+        (
+            None,
+            "Link the shared settings folder.",
+            "I'll check that sync picks it up.",
+            Some("ln -s ~/Shared/settings ~/.settings"),
+        ),
+        (
+            Some("test-5"),
+            "Run the migration in the main checkout.",
+            "I'll check the migrated settings.",
+            Some("just migrate"),
+        ),
+        (
+            None,
+            "Connect the second display.",
+            "I'll verify the layout.",
+            None,
+        ),
+        (
+            None,
+            "Sign in to the preview build.",
+            "I'll check the account sync.",
+            None,
+        ),
+        (
+            None,
+            "Open the sample project.",
+            "I'll check the import report.",
+            Some("~/Samples/Maps"),
+        ),
+    ];
+    for (root, items) in [(&alpha, &rows[..5]), (&beta, &rows[5..])] {
+        let store = docket_core::steps::Steps::open(root).unwrap();
+        for &(ticket, what, then, copy) in items {
+            store.create(ticket, what, then, copy, "t99").unwrap();
+        }
+    }
+    let mut repo = docket_core::Repository::load(&alpha).unwrap();
+    repo.edit_go("test-6", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    repo.hold("test-6", "Connect the second monitor.", "owner", "t99", &[])
+        .unwrap();
+    let config = docket_platform::window_config().unwrap();
+    assert!(config.starts_with(env::temp_dir()));
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    writeln!(
+        fs::File::create(&config).unwrap(),
+        "repos = [{alpha:?},{beta:?}]\ncoordinator = 't99'"
+    )
+    .unwrap();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    install(s, Model::read(&config));
+    s.shell.update(&mut s.app, crate::Shell::start_pulls);
+    s.draw();
+    s.draw();
+}
+mod steps;
 
 #[test]
 fn two_tickets_one_build() {

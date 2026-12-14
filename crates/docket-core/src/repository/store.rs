@@ -5,6 +5,7 @@ use crate::{Role, Status, ticket::GoMark, valid_id};
 use std::{fs, io::ErrorKind, path::Path};
 
 mod holds;
+pub mod steps;
 
 fn directory(path: &Path) -> Result<bool, RepositoryError> {
     match fs::symlink_metadata(path) {

@@ -70,6 +70,10 @@ class Commands(unittest.TestCase):
         old = '--ryan'
         with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), PATH='/usr/bin'):
             os.environ.pop('HC_TERMINAL_ID', None)
+            for verb in ['done', 'cannot-do']:
+                result = self.run_cli('step', verb, 'test-s-0123456789abcdef', old)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('unknown option', result.stderr)
             question = self.read('question', 'new', '--ticket', 'test-1', '--kind', 'text',
                                  '--title', 'Release', '--ask', 'When?')['id']
             for cmd, args in [(['go'], ['test-1', old]), (['build-limit'], ['2', old]),
@@ -116,6 +120,34 @@ echo '{"terminals":[]}'
                     self.put('test-1')
                     self.assertEqual(self.read('hold', '--list'), {'test-1': hold})
                     self.assertFalse(self.read('ready', '--go', '--unclaimed'))
+
+    def test_owner_hold_outcomes_require_main_and_retire_immediately(self):
+        self.put('test-1')
+        (self.root / 'docket.toml').write_text('prefix = "test"\n')
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Demo', '-c', 'user.email=t@example.org',
+                            *args], cwd=self.root, check=True)
+        git('add', '.')
+        git('commit', '-qm', 'base')
+        with tempfile.TemporaryDirectory() as linked, unittest.mock.patch.dict(
+                os.environ, XDG_CONFIG_HOME=str(self.root), HC_TERMINAL_ID='t8'):
+            git('worktree', 'add', '-q', '-b', 'other', linked)
+            self.read('go', 'test-1', '--owner')
+            path = self.root / '.git/docket/hold/test-1'
+            for verb, extra in [('done', []), ('cannot-do', ['--reason', 'Unavailable'])]:
+                with self.subTest(verb=verb):
+                    self.read('hold', 'test-1', '--reason', 'Try it', '--waits-on', 'owner')
+                    step, = self.read('step', 'list', cwd=linked)
+                    args = ['step', verb, step['id'], '--owner', *extra]
+                    refused = self.run_cli(*args, cwd=linked)
+                    self.assertNotEqual(refused.returncode, 0)
+                    self.assertIn('main checkout', refused.stderr)
+                    self.assertTrue(path.is_file())
+                    self.assertEqual(self.read('step', 'list'), [step])
+                    outcome = self.read(*args)
+                    self.assertFalse(path.exists())  # no intervening refresh
+                    self.assertEqual(outcome['state'], verb.replace('-', '_'))
+                    self.assertEqual(self.read('step', 'show', step['id'])['state'], outcome['state'])
 
     def test_linked_store(self):
         self.put('test-1')

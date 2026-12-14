@@ -134,31 +134,45 @@ struct Ready<'a> {
 struct Facts {
     holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
     questions: Vec<docket_core::question::Question>,
+    steps: std::collections::BTreeSet<String>,
 }
 impl Facts {
     fn read(repo: &Repository) -> io::Result<Self> {
         let holds = repo
             .active_holds(&docket_core::coordinator::Config::read()?.repos)
             .map_err(io::Error::other)?;
-        let questions = if Repository::main_checkout(&repo.root)
-            .map_err(io::Error::other)?
-            .join("docket.toml")
-            .is_file()
-        {
+        let main = Repository::main_checkout(&repo.root).map_err(io::Error::other)?;
+        let steps = if main.join("steps").is_dir() {
+            docket_core::steps::Steps::open(&main)
+                .and_then(|s| s.list())
+                .map_err(io::Error::other)?
+                .into_iter()
+                .filter(|s| s.state == docket_core::steps::State::Open)
+                .filter_map(|s| s.ticket)
+                .collect()
+        } else {
+            std::collections::BTreeSet::new()
+        };
+        let questions = if main.join("docket.toml").is_file() {
             docket_core::question::Questions::open(&repo.root)
                 .and_then(|q| q.list())
                 .map_err(io::Error::other)?
         } else {
             Vec::new()
         };
-        Ok(Self { holds, questions })
+        Ok(Self {
+            holds,
+            questions,
+            steps,
+        })
     }
     fn pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
         let hold = self.holds.get(&ticket.id);
         docket_core::pickup::classify(
             docket_core::pickup::building(ticket, hold, false),
             hold.map(|h| h.waits_on.as_str()),
-            docket_core::pickup::open_question(&self.questions, &ticket.id).is_some(),
+            self.steps.contains(&ticket.id)
+                || docket_core::pickup::open_question(&self.questions, &ticket.id).is_some(),
             false,
         )
     }

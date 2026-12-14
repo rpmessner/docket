@@ -142,17 +142,21 @@ impl Repository {
         if !valid_id(id) {
             return Err(invalid(&self.root, "invalid ticket id"));
         }
-        Self::with_store(&self.root, |dir| {
-            let holds = dir.join("hold");
-            directory(&holds)?;
-            if observe(State::First, Event::Release)
-                .effects
-                .contains(&Effect::Remove)
-            {
-                remove(&holds.join(id))?;
-            }
-            Ok(())
-        })
+        Self::with_store(&self.root, |dir| Self::retire_hold(dir, id, Event::Release))
+    }
+
+    // The caller holds the shared store's writer lock, including when a step
+    // outcome has just been published. Do not acquire it again via release().
+    pub(super) fn retire_hold(dir: &Path, id: &str, event: Event) -> Result<(), RepositoryError> {
+        let holds = dir.join("hold");
+        directory(&holds)?;
+        if observe(State::First, event)
+            .effects
+            .contains(&Effect::Remove)
+        {
+            remove(&holds.join(id))?;
+        }
+        Ok(())
     }
 
     // Readiness is an admission check, not evidence of revocation. A direct

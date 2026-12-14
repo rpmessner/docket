@@ -259,6 +259,7 @@ impl Shell {
             | Screen::GraphReading
             | Screen::GraphDocument
             | Screen::Questions
+            | Screen::Steps
             | Screen::Evidence
             | Screen::TimelineReading
             | Screen::TimelineDocument
@@ -289,6 +290,8 @@ impl Shell {
             Nav::ShowPulls
         } else if matches!(p.decision, Screen::Go | Screen::GoReading) {
             Nav::ShowGo
+        } else if p.decision == Screen::Steps {
+            Nav::ShowSteps
         } else {
             Nav::ShowQuestions
         };
@@ -313,14 +316,12 @@ impl Shell {
         self.desk.pull.clone_from(&p.pull);
         self.desk.preview = dest.preview;
         if let Some(ticket) = &p.ticket {
-            self.apply_transition(
-                if p.finder.graph() {
-                    Nav::Toggle
-                } else {
-                    Nav::Pick
-                },
-                Some(ticket),
-            )?;
+            let select = if p.finder.graph() {
+                Nav::Toggle
+            } else {
+                Nav::Pick
+            };
+            self.apply_transition(select, Some(ticket))?;
             if let Some(name) = &p.document {
                 self.apply_transition(Nav::OpenDocument, Some(name))?;
             }

@@ -126,6 +126,22 @@ impl Shell {
         }
         body
     }
+    fn open_repo_badge(&mut self, index: usize, event: Event, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if self.repo != index {
+            self.change_repo(index);
+            self.navigate(Event::Switch, cx);
+        }
+        if self.decision_image() {
+            drop(self.viewer_event(crate::viewer::Event::Close, None));
+        }
+        if event == Event::ShowPulls {
+            self.begin_visit();
+            self.desk.pull = None;
+        }
+        self.navigate(event, cx);
+    }
+
     fn repo_button(
         &self,
         t: Theme,
@@ -185,6 +201,12 @@ impl Shell {
                     self.waiting_count(index),
                 ),
                 (
+                    "steps",
+                    Event::ShowSteps,
+                    t.colors[2],
+                    self.step_badge(index),
+                ),
+                (
                     "pulls",
                     Event::ShowPulls,
                     t.colors[0],
@@ -199,25 +221,14 @@ impl Shell {
                     button = button.child(
                         t.dot(count, color)
                             .id((name, index))
+                            .map(crate::hit!(format!("repo {index} {name} {n}")))
                             .map(crate::hit!(format!(
                                 "waiting {name} {}",
                                 model::name(&repo.root)
                             )))
                             .hover(|dot| dot.border_color(rgb(t.foreground)))
                             .on_click(cx.listener(move |s, _, _, cx| {
-                                cx.stop_propagation();
-                                if s.repo != index {
-                                    s.change_repo(index);
-                                    s.navigate(Event::Switch, cx);
-                                }
-                                if s.decision_image() {
-                                    drop(s.viewer_event(crate::viewer::Event::Close, None));
-                                }
-                                if event == Event::ShowPulls {
-                                    s.begin_visit();
-                                    s.desk.pull = None;
-                                }
-                                s.navigate(event, cx);
+                                s.open_repo_badge(index, event, cx);
                             })),
                     );
                 }

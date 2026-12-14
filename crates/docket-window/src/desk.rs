@@ -330,14 +330,19 @@ impl Shell {
         }
         self.uncover()?;
         if self.decision_image()
-            && matches!(event, Nav::ShowQuestions | Nav::ShowPulls | Nav::ShowGo)
+            && matches!(
+                event,
+                Nav::ShowQuestions | Nav::ShowSteps | Nav::ShowPulls | Nav::ShowGo
+            )
         {
             self.viewer = None;
             self.desk.image_question = None;
         }
         self.layout(Event::Decisions);
         self.desk.decision = next.to;
-        if event == Nav::ShowQuestions {
+        if event == Nav::ShowSteps {
+            self.steps.focus(target.clone());
+        } else if event == Nav::ShowQuestions {
             let answered = target.as_ref().filter(|id| {
                 self.questions().iter().any(|q| {
                     &q.header.id == *id && q.header.status == docket_core::question::State::Answered
@@ -380,7 +385,7 @@ impl Shell {
             && (previous.pulls()
                 || matches!(
                     previous,
-                    navigation::State::Go | navigation::State::GoReading
+                    navigation::State::Go | navigation::State::GoReading | navigation::State::Steps
                 ))
         {
             if self.desk.preview.is_open() {
@@ -388,7 +393,7 @@ impl Shell {
                     .map_err(|e| format!("{e:?}"))?
                     .to;
             }
-        } else if next.to != navigation::State::Go {
+        } else if !matches!(next.to, navigation::State::Go | navigation::State::Steps) {
             if next.effects.contains(&Effect::Clear) || next.effects.contains(&Effect::Preview) {
                 self.desk.engaged = None;
                 self.desk.question.clone_from(&target);

@@ -24,7 +24,8 @@ The existing hook directory keeps its name; its pre-commit hook runs `docket che
 
 `docket ui` opens one window over every repo in its config. On the left, switch between
 **Board**, **List**, **Graph**, **Timeline** and **Backlog**. The right pane starts on **Questions**.
-You can also choose **Pull requests**, **Go** or **Answered**. The panes scroll independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
+You can also choose **Your steps**, **Pull requests**, **Go** or **Answered**. The panes scroll
+independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
 to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
 **Decisions**. Questions, Pull requests and Answered keep their scroll positions when you switch tabs.
 
@@ -54,11 +55,10 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   **Close** to return. **Bring back** reopens it. **Mark go** reopens and approves it;
   one **Undo** reverses both changes. Confirm **Close as stale** to close it instead.
 - **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
-- **Answered**: past answers, newest first. The count includes merge approvals. Choose **Merge**
-  to see just those approvals or **All** to include them with other answers. Press **/** to search
-  by title, question text, answer, ticket ID or pull request number. **Escape** clears the search.
-  Open a row to read the full question and evidence. **Change answer** reopens it in Questions.
-  **Back to list** returns to your place.
+- **Your steps**: things only you can do. **Copy** copies a command or path without running it.
+  Choose **Done**, or **Cannot do** and give a one-line reason. The receipt shows whether
+  the coordinator was notified. **Show done** lists outcomes by local date, including
+  why a step couldn't be done. Select text in a request or its history to copy just part of it.
 - **Pull requests**: open pull requests read from GitHub with `gh`. Click a row in Decisions for its description
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.
@@ -66,10 +66,14 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
 - **Go**: ready tickets without a direct or inherited Go mark, newest first. Includes stale
   claims and epics without open children. Click a title to read it, or **Mark go** to approve.
   Hover **Mark all go** to preview the waiting tickets, then click and confirm. Both approvals
-  offer **Undo**. Below that list, **Approved, waiting on you** shows steps a coordinator
-  needs you to take. The Go count covers only tickets you can mark; these steps are not in it. **Approved** shows the remaining ready approvals
-  and builds: building, held with a reason, waiting on you for a question or pull request,
-  or unclaimed.
+  offer **Undo**. The Go count covers only tickets you can mark. **Approved** shows builds,
+  holds, unclaimed work and tickets waiting on you for a step, question or pull request.
+  **View step** opens the request in Your steps.
+- **Answered**: past answers, newest first. The count includes merge approvals. Choose **Merge**
+  to see just those approvals or **All** to include them with other answers. Press **/** to search
+  by title, question text, answer, ticket ID or pull request number. **Escape** clears the search.
+  Open a row to read the full question and evidence. **Change answer** reopens it in Questions.
+  **Back to list** returns to your place.
 
 To park a ticket, choose **Backlog** in Go or Timeline. Type an optional reason and press
 Enter or click **Park**. Escape cancels. The ticket leaves Ready, Go and the Board columns.
@@ -82,7 +86,7 @@ docket triage --backlog --json
 docket triage app-1 bring-back --owner
 ```
 
-Repo buttons show nonzero counts for questions, pull requests and Go in that order.
+Repo buttons show nonzero counts for Questions, Your steps, Pull requests and Go in that order.
 Click a count to open that tab, even when Decisions is hidden. New questions and pull
 requests also raise desktop notifications while the window is open.
 
@@ -143,7 +147,7 @@ The owner approves work ahead of time; a coordinating agent picks it up.
 docket go app-1 --owner          # approve a ticket, or an epic and everything under it
 docket ready --go                # approved, unblocked, not yet started
 docket ready --unmarked --json   # tickets waiting for approval
-docket ready --go --unclaimed    # no hold or open question; check pull requests separately
+docket ready --go --unclaimed    # no hold, open step or question; check pull requests separately
 docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
@@ -156,24 +160,47 @@ The window sends the coordinator a one-line notice when a ticket enters the appr
 when a listed pull request merges or closes. Docket never starts an agent automatically. `--owner` is an
 assertion, not authentication: agents are told never to pass it.
 
+### Ask the owner to do something
+
+Use a step for an action and a question for a decision. From your Herdr terminal, say
+what the owner should do and what you'll do next. Link any non-closed ticket or leave
+`--ticket` out. `--copy` is optional. Use the step ID returned by `create`, not a ticket ID.
+
+```sh
+docket step create 'Attach the drive' --then 'I will run the backup'
+docket step create 'Run the migration in the main checkout' --ticket app-1 --copy 'just migrate' --then 'I will check the result'
+docket step list --json
+docket step show ID
+docket step withdraw ID          # only the asking terminal
+docket step list --all --json    # include past outcomes
+```
+
+Commit `steps/*.json` in the main checkout like question records. The owner can also run
+`docket step done ID --owner` or `docket step cannot-do ID --reason 'Drive missing' --owner`.
+The coordinator gets a pointer, not the reason. The window retries only a confirmed refusal.
+If delivery fails or is uncertain, the outcome stays saved. Check `step show ID` before acting.
+
 ### Hold approved work
 
 From a Herdr session, record what needs to happen before a build can start:
 
 ```sh
-docket hold app-1 --reason 'Try the new shortcut' --waits-on owner
 docket hold app-2 --reason 'Wait for the new API' --waits-on lib-7
 docket hold app-3 --reason 'Split the import and export tasks'  # re-scope
 docket hold --list --json
-docket release app-1
+docket release app-2
 ```
 
 Holds live in the shared Git folder under `docket/hold/`. Release removes a hold immediately
-without clearing Go. Otherwise the main checkout removes it only after two full reads agree:
+without clearing Go. Existing `--waits-on owner` holds appear in Your steps. In the main
+checkout, Done or Cannot do saves the outcome and immediately releases that exact hold.
+Use `step create` for new owner requests.
+
+Otherwise the main checkout removes a hold only after two full reads agree:
 the held ticket closed, the ticket it awaits closed, or the owner revoked the original Go.
 A blocked or temporarily missing ticket keeps its hold. A held `in_progress` ticket shows
 as building. If it returns to open without closing, the hold applies again.
-The window skips held work, open owner questions and open pull requests whose branch names
+The window skips held work, open linked steps and questions, and open pull requests whose branch names
 include the ticket ID. It sends one ready notice when the last such wait ends.
 
 After ten minutes unclaimed, look for **!** on the repo and check Go for who was told and
