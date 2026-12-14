@@ -253,7 +253,8 @@ mod tests {
                 .expect("json")
                 .contains("\"ticket\":null")
         );
-        let text = fs::read_to_string(repo.cwd.join(format!("questions/{id}.md"))).expect("file");
+        let text = fs::read_to_string(repo.cwd.join(format!(".git/docket/questions/{id}.md")))
+            .expect("file");
         assert!(!text.contains("\"ticket\":"));
         assert!(
             Command::new(env!("CARGO_BIN_EXE_docket"))
@@ -319,6 +320,59 @@ mod tests {
         check(URL, false);
     }
     #[test]
+    fn copied_question_survives_checkout_changes_and_check_reports_missing_ticket() {
+        let repo = Repo::new();
+        let id = repo.ask();
+        let local = repo.cwd.join(format!(".git/docket/questions/{id}.md"));
+        let legacy = repo.cwd.join(format!("questions/{id}.md"));
+        fs::create_dir(repo.cwd.join("questions")).unwrap();
+        fs::rename(&local, &legacy).unwrap();
+        let copied = docket_core::Repository::copy_records(&repo.cwd).unwrap();
+        assert_eq!(copied, [format!("questions/{id}.md")]);
+        assert_eq!(fs::read(&local).unwrap(), fs::read(&legacy).unwrap());
+        fs::File::create(legacy).unwrap();
+        assert_eq!(repo.ok(&["show", &id]).header.id, id);
+        fs::rename(repo.cwd.join("tickets/test-1.md"), repo.cwd.join("old")).unwrap();
+        let report = docket_core::check::check(&repo.cwd);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.file.ends_with(&format!("questions/{id}.md"))
+                    && e.reason.contains("missing ticket test-1"))
+        );
+    }
+    #[test]
+    fn local_reopen_shadows_legacy_approval_and_copy_never_restores_it() {
+        let repo = Repo::new();
+        let id = window_approval(&repo);
+        let local = repo.cwd.join(format!(".git/docket/questions/{id}.md"));
+        let legacy = repo.cwd.join(format!("questions/{id}.md"));
+        fs::create_dir(repo.cwd.join("questions")).unwrap();
+        fs::rename(&local, &legacy).unwrap();
+        let before = fs::read(&legacy).unwrap();
+        assert!(repo.ok(&["show", &id]).approves(URL));
+        repo.ok(&["reopen", &id, "--owner"]);
+        let copied = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(&repo.cwd)
+            .arg("copy-records")
+            .output()
+            .unwrap();
+        assert!(copied.status.success(), "{copied:?}");
+        assert_eq!(fs::read(legacy).unwrap(), before);
+        assert!(!repo.ok(&["show", &id]).approves(URL));
+        let list: Vec<Question> =
+            serde_json::from_slice(&repo.cmd(&["ls"]).output().unwrap().stdout).unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(!list[0].approves(URL));
+        fs::File::create(local)
+            .unwrap()
+            .write_all(b"broken")
+            .unwrap();
+        repo.refused(&["show", &id]);
+        repo.refused(&["ls"]);
+    }
+    #[test]
     fn worktree_uses_main_and_warns_on_missing_context() {
         let mut repo = Repo::new();
         repo.git(&["add", "."]);
@@ -335,7 +389,13 @@ mod tests {
         repo.cwd.push("build");
         let id = repo.ask();
         assert!(id.starts_with("test-q-"));
-        assert!(repo.dir.path().join(format!("questions/{id}.md")).is_file());
+        assert!(
+            repo.dir
+                .path()
+                .join(format!(".git/docket/questions/{id}.md"))
+                .is_file()
+        );
+        assert!(!repo.dir.path().join("questions").exists());
         assert!(!repo.cwd.join("questions").exists());
         let q = repo.ok(&["show", &id]);
         assert_eq!(q.ask, "ship?\n\n## Evidence\n- old");
@@ -513,7 +573,7 @@ esac
             r#"#!/bin/sh
 case "$1" in
   get) printf '{"address":"t99","name":"builder","status":{"app":"claude-code","state":"%s"},"foreground":{"name":"claude"},"state":"live"}' "${TEST_STATE:-working}" ;;
-  send) cp questions/*.md delivered; echo "$*" > message; exit 1 ;;
+  send) cp .git/docket/questions/*.md delivered; echo "$*" > message; exit 1 ;;
 esac
 "#,
         );
@@ -551,7 +611,7 @@ esac
             assert_eq!(repo.ok(&["show", &id]), changed);
             assert_eq!(
                 fs::read(repo.cwd.join("delivered")).expect("snapshot"),
-                fs::read(repo.cwd.join(format!("questions/{id}.md"))).expect("record")
+                fs::read(repo.cwd.join(format!(".git/docket/questions/{id}.md"))).expect("record")
             );
             let message = fs::read_to_string(repo.cwd.join("message")).expect("message");
             assert!(
@@ -652,7 +712,7 @@ esac
         let repo = Repo::new();
         let id = repo.ask();
         repo.ok(&["answer", &id, "--owner", "--accept"]);
-        let path = repo.cwd.join(format!("questions/{id}.md"));
+        let path = repo.cwd.join(format!(".git/docket/questions/{id}.md"));
         let mut file = fs::OpenOptions::new()
             .append(true)
             .open(&path)

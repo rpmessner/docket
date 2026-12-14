@@ -242,7 +242,7 @@ mod tests {
             .change(&id, Action::Accept, Some(docket_core::Role::Owner))
             .expect("accept")
             .question;
-        let file = dir.path().join(format!("questions/{id}.md"));
+        let file = dir.path().join(format!(".git/docket/questions/{id}.md"));
         let text = fs::read_to_string(&file).expect("record");
         for (from, to) in [
             (id.as_str(), "test-q-1234567890abcdef"),
