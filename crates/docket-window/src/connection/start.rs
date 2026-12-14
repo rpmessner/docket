@@ -5,8 +5,12 @@ use gpui::{AppContext, Context};
 use std::{
     path::{Path, PathBuf},
     process::Command,
+    sync::mpsc::{self, RecvTimeoutError},
     time::{Duration, Instant},
 };
+
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+const APPEARANCE_TIMEOUT: Duration = Duration::from_secs(15);
 
 docket_fsm::machine! {
     states { Idle, Starting, Appeared, Failed }
@@ -39,10 +43,23 @@ impl Request {
     }
 }
 
-fn run(command: &Path, root: &Path) -> Result<String, String> {
-    let output = Command::new(command)
-        .arg(root)
-        .output()
+fn run(command: &Path, root: &Path, timeout: Duration) -> Result<String, String> {
+    let mut launcher = Command::new(command);
+    launcher.arg(root);
+    let (send, receive) = mpsc::channel();
+    // A timeout doesn't prove the launcher hasn't started a terminal. Keep draining
+    // and reaping it off the executor, but never apply a late result to a new request.
+    std::thread::Builder::new()
+        .spawn(move || {
+            drop(send.send(launcher.output()));
+        })
+        .map_err(|e| e.to_string())?;
+    let output = receive
+        .recv_timeout(timeout)
+        .map_err(|e| match e {
+            RecvTimeoutError::Timeout => "The start command did not finish",
+            RecvTimeoutError::Disconnected => "Could not read the start command result",
+        })?
         .map_err(|e| format!("{}: {e}", command.display()))?;
     if !output.status.success() {
         let reason =
@@ -82,7 +99,7 @@ fn launch(config: &Config, root: &Path, main: &Path, command: &Path) -> (Link, R
             Err("Sessions changed. No start command ran.".into()),
         );
     }
-    let address = match run(command, root) {
+    let address = match run(command, root, COMMAND_TIMEOUT) {
         Ok(a) => a,
         Err(e) => return (read(), Err(e)),
     };
@@ -92,11 +109,12 @@ fn launch(config: &Config, root: &Path, main: &Path, command: &Path) -> (Link, R
         if matches!(&link.route, Route::Label { address: a } if a == &address) {
             return (link, Ok(()));
         }
-        if started.elapsed() >= Duration::from_secs(15) {
+        if started.elapsed() >= APPEARANCE_TIMEOUT {
             return (
                 link,
                 Err(format!(
-                    "Herdr did not confirm {address} as coordinator within 15 seconds. Check the terminal."
+                    "Herdr did not confirm {address} as coordinator within {} seconds. Check the terminal.",
+                    APPEARANCE_TIMEOUT.as_secs()
                 )),
             );
         }
@@ -181,11 +199,29 @@ mod tests {
         }
     }
     #[test]
+    fn slow_launcher_releases_the_request_for_another_click() {
+        let mut request = Request {
+            state: State::Idle,
+            error: None,
+        };
+        assert_eq!(request.apply(Event::Click), Some(Effect::Run));
+        let reason = run(
+            Path::new("/bin/sleep"),
+            Path::new("0.5"),
+            Duration::from_millis(20),
+        )
+        .expect_err("deadline");
+        assert_eq!(reason, "The start command did not finish");
+        assert_eq!(request.apply(Event::Error), Some(Effect::Explain));
+        assert_eq!(request.state, State::Failed);
+        assert_eq!(request.apply(Event::Click), Some(Effect::Run));
+    }
+    #[test]
     fn both_launcher_replies_identify_the_terminal() {
         for phrase in ["started", "already running"] {
             let line = format!("repo: {phrase} at t17");
             assert_eq!(
-                run(Path::new("/bin/echo"), Path::new(&line)).as_deref(),
+                run(Path::new("/bin/echo"), Path::new(&line), COMMAND_TIMEOUT).as_deref(),
                 Ok("t17")
             );
         }

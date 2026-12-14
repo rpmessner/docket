@@ -160,8 +160,9 @@ coordinator_start = "~/bin/coordinator-start"
 ```
 
 The launcher should print `repo: started at ADDRESS` or `repo: already running at ADDRESS`
-and exit 0, or explain the failure on stderr and exit 1. Docket waits up to 15 seconds
-for the labelled agent after the command returns. If it fails, check Herdr before trying again.
+and exit 0, or explain the failure on stderr and exit 1. Docket waits up to 60 seconds
+for the command, then 15 seconds for the labelled agent. A timeout does not stop the
+command. Check Herdr before trying again.
 
 Keep the window open. When a new coordinator appears, it gets one line listing
 ready Go marks. If notices are waiting, look for `!` on the repo button and the
