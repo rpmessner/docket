@@ -136,6 +136,47 @@ mod tests {
     }
 
     #[test]
+    fn one_terminal_can_build_multiple_tickets() {
+        #[derive(Deserialize)]
+        struct Capacity {
+            running: usize,
+            repo_running: usize,
+            ids: Vec<String>,
+            next: Vec<String>,
+        }
+        let repo = Fixture::new("multi");
+        repo.fake_hc(r#"echo '{"terminals":[]}'"#);
+        repo.run(&["go", "x-a.1", "--owner"]);
+        for (label, primary, count) in [
+            ("x-a.1", "x-a.1", 1),
+            ("x-a.2,x-a.1", "x-a.2", 2),
+            ("x-a.2,x-a.1,x-a.10", "x-a.2", 3),
+            (" other-a , x-a.1 , x-a.2 , x-missing ", "other-a", 2),
+        ] {
+            repo.fake_hc(&format!(
+                r#"echo "$*" >> calls
+case "$1" in
+ls) echo '{{"terminals":[{{"address":"t1","state":"live"}}]}}' ;;
+get) echo '{{"state":"live","labels":{{"ticket":"{label}"}}}}' ;;
+*) exit 1 ;;
+esac"#
+            ));
+            assert_eq!(repo.run(&["ready", "--go", "--json"]), b"[]\n", "{label}");
+            let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
+            assert!(!check.contains("claimed, nothing running"), "{check}");
+            let graph = repo.graph(&["graph"]);
+            for (index, node) in graph.epics[0].nodes.iter().enumerate() {
+                assert_eq!(node.state == "building", index < count, "{label}");
+            }
+            let capacity: Capacity =
+                serde_json::from_slice(&repo.run(&["capacity", "--json"])).unwrap();
+            assert_eq!((capacity.running, capacity.repo_running), (1, 1));
+            assert_eq!(capacity.ids, [primary]);
+            assert_eq!(capacity.next, Vec::<String>::new());
+        }
+    }
+
+    #[test]
     fn labels_override_status_only_for_live_terminals() {
         let repo = Fixture::new("live");
         repo.fake_hc(r#"case "$1 $2" in

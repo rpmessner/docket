@@ -22,7 +22,9 @@ not a replay. A new coordinator gets the ready Go queue once. Notices can fail. 
 CLI edits send nothing. Read `docket ready --go --json` at every wake.
 
 Before each go dispatch, coordinators run `docket capacity --json`. Start only
-an ID in `next`, label its terminal `ticket=<id>`, then recheck. This is a
+IDs in `next`, label the terminal `ticket=<id>`, then recheck. For two tickets
+on one terminal use `--label ticket=app-1,app-2` (no spaces). Both count as
+building, using one slot. Capacity lists the first ID. This is a
 snapshot, not a reservation. Both global and repo limits apply. `remaining`
 null with known `running` means no limit configured. If `running` is null,
 Herdr is unavailable: wait and retry. Never change build limits as an agent.

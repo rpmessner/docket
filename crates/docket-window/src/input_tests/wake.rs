@@ -27,7 +27,13 @@ get) if test -f "$TMPDIR/root"; then
   echo '{"address":"'"$2"'","state":"live","labels":'"$labels"',"foreground":{"cwd":"'"$root"'","name":"pi"},"status":{"app":"pi","state":"done"}}'
   exit 0
 fi
-if test "$2" = t55; then echo '{"state":"live","labels":{"ticket":"test-1.1"}}'; exit 0; fi; echo '{"cwd":"'"$TMPDIR"'","labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
+if test "$2" = t55; then
+  tickets=test-1.1
+  if test -s "$TMPDIR/build"; then read -r tickets < "$TMPDIR/build"; fi
+  echo '{"state":"live","labels":{"ticket":"'"$tickets"'"}}'
+  exit 0
+fi
+echo '{"cwd":"'"$TMPDIR"'","labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
 send) if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
 esac"#,
     );
@@ -1424,6 +1430,38 @@ esac"#,
     s.draw();
     reload(&mut s, Some("t99"));
     assert_eq!(messages().matches("ready: test-1.1").count(), 1);
+}
+
+#[test]
+fn two_tickets_one_build() {
+    if !isolated("two_tickets_one_build") {
+        return;
+    }
+    fs::File::create_new(env::temp_dir().join("build"))
+        .unwrap()
+        .write_all(b"test-1.1,test-2\n")
+        .unwrap();
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").unwrap().clone();
+        ticket.id = "test-2".into();
+        Ok(ticket)
+    })
+    .unwrap();
+    let mut repo = docket_core::Repository::load(&root).unwrap();
+    for id in ["test-1.1", "test-2"] {
+        repo.edit_go(id, true, Some(docket_core::Role::Owner))
+            .unwrap();
+    }
+    reload(&mut s, Some("t99"));
+    s.bounds("Builds 1 · no limit configured");
+    assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
+    s.hit("Go");
+    s.bounds("building test-1.1");
+    s.bounds("building test-2");
+    assert_eq!(messages(), "");
 }
 
 #[test]
