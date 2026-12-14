@@ -132,7 +132,7 @@ fn command_editing_round_trips_unicode_without_copying_on_selection() {
     let editor = s.shell.update(&mut s.app, |shell, _| {
         shell.search.as_ref().expect("search").editor.clone()
     });
-    s.app.update(|cx| assert!(editor.read(cx).text.is_empty()));
+    s.app.update(|cx| assert_eq!(editor.read(cx).text, ""));
     s.list_key("cmd-v");
     s.app
         .update(|cx| assert_eq!(editor.read(cx).text, "café 🦀"));
