@@ -176,6 +176,8 @@ impl Shell {
         card.children(blocks.iter().enumerate().map(|(i, b)| prose.block(i, b)))
     }
     fn pull_content(
+        cx: &Context<Self>,
+        pane: crate::selection::Pane,
         p: &Pull,
         color: u32,
         (status, reason): (&'static str, Option<&'static str>),
@@ -185,7 +187,7 @@ impl Shell {
         let title = div()
             .when(!expanded, Styled::truncate)
             .text_color(rgb(t.accent))
-            .child(format!("#{}   {}", p.number, p.title));
+            .child(pane.plain(cx, format!("#{}   {}", p.number, p.title)));
         let meta = div()
             .flex()
             .flex_wrap()
@@ -193,20 +195,27 @@ impl Shell {
             .gap_2()
             .text_sm()
             .text_color(rgb(t.muted))
-            .child(div().flex_none().text_color(rgb(color)).child(status))
-            .when_some(reason, |meta, text| meta.child(div().child(text)))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(color))
+                    .child(pane.plain(cx, status)),
+            )
+            .when_some(reason, |meta, text| {
+                meta.child(div().child(pane.plain(cx, text)))
+            })
             .when(status != "Draft", |meta| {
-                meta.child(if p.is_draft { "Draft" } else { "Open" })
+                meta.child(pane.plain(cx, if p.is_draft { "Draft" } else { "Open" }))
             })
             .child(
                 div()
                     .flex_none()
-                    .child(format!("{}d", p.age().unwrap_or_default())),
+                    .child(pane.plain(cx, format!("{}d", p.age().unwrap_or_default()))),
             )
             .child(
                 div()
                     .when(!expanded, Styled::truncate)
-                    .child(p.head_ref_name.clone()),
+                    .child(pane.plain(cx, p.head_ref_name.clone())),
             );
         div()
             .min_w_0()
@@ -225,6 +234,11 @@ impl Shell {
         expanded: bool,
     ) -> Div {
         let [gold, green, red] = t.colors;
+        let pane = if expanded {
+            crate::selection::Pane::PullCard
+        } else {
+            crate::selection::Pane::Pulls
+        };
         let status = p.status();
         let color = match status.0 {
             "Mergeable" => green,
@@ -250,14 +264,14 @@ impl Shell {
             .border_l_4()
             .border_color(rgb(color))
             .p_3()
-            .child(Self::pull_content(p, color, status, t, expanded));
+            .child(Self::pull_content(cx, pane, p, color, status, t, expanded));
         if let Some(id) = p.ticket_hint(repo) {
             row = row
                 .child(
                     div()
                         .text_sm()
                         .text_color(rgb(t.muted))
-                        .child(format!("→ {id}")),
+                        .child(pane.plain(cx, format!("→ {id}"))),
                 )
                 .child(div().flex_1());
         }

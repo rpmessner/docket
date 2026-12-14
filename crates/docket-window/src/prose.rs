@@ -79,6 +79,7 @@ pub(super) struct Prose<'a> {
     body: &'static str,
     source: String,
     remote: bool,
+    pane: crate::selection::Pane,
     question: Option<String>,
     siblings: Arc<[String]>,
 }
@@ -112,12 +113,14 @@ impl<'a> Prose<'a> {
             body,
             source: String::new(),
             remote: false,
+            pane: crate::selection::Pane::Reader,
             question: None,
             siblings: Arc::default(),
         }
     }
     pub(super) fn pull(mut self) -> Self {
         self.remote = true;
+        self.pane = crate::selection::Pane::PullCard;
         self
     }
     pub(super) fn document(mut self, source: &str, blocks: &[Block]) -> Self {
@@ -135,10 +138,14 @@ impl<'a> Prose<'a> {
         self
     }
     pub(super) fn question(mut self, id: Option<String>) -> Self {
+        if id.is_some() {
+            self.pane = crate::selection::Pane::Preview;
+        }
         self.question = id;
         self
     }
     pub(super) fn ask(mut self, q: &Question) -> AnyElement {
+        self.pane = crate::selection::Pane::Questions;
         self.question = Some(q.header.id.clone());
         self.siblings = question_links(q, self.shell.evidence_root(true)).into();
         self.prose(
@@ -262,16 +269,16 @@ impl<'a> Prose<'a> {
             )
         })
     }
+    pub(super) fn plain(&self, text: String) -> AnyElement {
+        self.pane.plain(self.cx, text)
+    }
     fn styled<E: Element>(
         &self,
         text: String,
         runs: Vec<gpui::TextRun>,
         wrap: impl FnOnce(StyledText) -> E + 'static,
     ) -> AnyElement {
-        if self.remote || self.question.is_some() {
-            return wrap(StyledText::new(text).with_runs(runs)).into_any_element();
-        }
-        crate::selection::Pane::Reader.styled(self.cx, text.into(), Some(runs), wrap)
+        self.pane.styled(self.cx, text.into(), Some(runs), wrap)
     }
     pub(super) fn block(&self, index: usize, block: &Block) -> Div {
         let indent = u8::try_from(block.depth)
@@ -293,7 +300,7 @@ impl<'a> Prose<'a> {
                 div()
                     .flex_none()
                     .text_color(rgb(self.theme.muted))
-                    .child(marker.clone()),
+                    .child(self.plain(marker.clone())),
             );
         }
         let area = div().min_w_0().flex_1();

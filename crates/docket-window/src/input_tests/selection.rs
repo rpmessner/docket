@@ -72,6 +72,28 @@ fn list_id_selects_without_opening() {
     assert_eq!(s.state().screen, "ListReading");
 }
 #[test]
+fn copy_question_and_pull_without_visiting() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    s.ask(None);
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.draw();
+    let before = s.shell.update(&mut s.app, |s, _| s.history.len());
+    let start = s.text_at("Publish?", 0);
+    let end = s.text_at("Publish?", 7);
+    s.select_text(start, end);
+    assert_eq!(s.copied().as_deref(), Some("Publish"));
+    assert_eq!(s.shell.update(&mut s.app, |s, _| s.history.len()), before);
+    s.hit("Pull requests");
+    s.draw();
+    let start = s.text_at("#7   Rebuild index", 5);
+    let end = s.text_at("#7   Rebuild index", 12);
+    s.select_text(start, end);
+    assert_eq!(s.copied().as_deref(), Some("Rebuild"));
+    s.hit("pull row");
+    assert_eq!(s.state().decisions, "PullReading");
+}
+#[test]
 fn copy_across_document_paragraphs() {
     let mut s = Session::open();
     fs::File::create(s.dir.path().join("alpha/builds/test-1.1/brief.md"))

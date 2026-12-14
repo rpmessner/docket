@@ -40,6 +40,10 @@ pub(super) enum Pane {
     Backlog,
     Status,
     Notices,
+    PullCard,
+    Pulls,
+    Questions,
+    Preview,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -54,6 +58,7 @@ struct Span {
     head: Edge,
     origin: Point<Pixels>,
     pointer: Point<Pixels>,
+    question: Option<String>,
 }
 impl Span {
     fn range(&self, pane: Pane, block: usize, text: &str) -> Option<Range<usize>> {
@@ -129,6 +134,15 @@ impl Selection {
         self.span
             .as_ref()
             .is_some_and(|s| s.pane == pane && s.anchor != s.head)
+    }
+    // The question card normally engages on press, before its child controls.
+    // On static text, postpone the visit until we know this was a click.
+    pub(super) fn defer_question(&mut self, id: &str) -> bool {
+        let Some(span) = self.span.as_mut().filter(|s| s.pane == Pane::Questions) else {
+            return false;
+        };
+        span.question = Some(id.to_owned());
+        true
     }
     pub(super) fn clear(&mut self) {
         self.apply(Event::Clear);
@@ -272,6 +286,7 @@ impl Selection {
                     head,
                     origin: p,
                     pointer: p,
+                    question: None,
                 });
             }
         }
@@ -375,7 +390,11 @@ impl Shell {
             return false;
         }
         self.selection.moved(e.position);
+        let question = self.selection.span.as_mut().and_then(|s| s.question.take());
         if !self.selection.apply(Event::Release) {
+            if let Some(id) = question {
+                self.engage_question(id, cx);
+            }
             return false;
         }
         if let Some(text) = self.selection.text() {
@@ -413,6 +432,10 @@ impl Shell {
         };
         let scroll: &ScrollHandle = match s.pane {
             Pane::Reader => &self.scroll.drawer,
+            Pane::Pulls => &self.scroll.pulls,
+            Pane::PullCard => &self.scroll.pull_card,
+            Pane::Questions => &self.scroll.questions,
+            Pane::Preview => &self.scroll.preview,
             Pane::Board => &self.scroll.board,
             Pane::Go => &self.go.scroll,
             Pane::Backlog => &self.scroll.backlog,
