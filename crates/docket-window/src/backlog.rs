@@ -463,6 +463,7 @@ impl Shell {
     pub(crate) fn backlog_view(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut list = div()
             .id("backlog-list")
+            .px_4()
             .track_scroll(&self.scroll.backlog)
             .flex_1()
             .min_h_0()
@@ -487,7 +488,7 @@ impl Shell {
         }
         let mut panel = div().flex().flex_col().flex_1().min_w_0().text_sm();
         if empty {
-            panel = panel.child(div().p_3().child(
+            panel = panel.child(div().px_4().py_3().child(
                 "Nothing is parked here; choose Backlog in Go or Timeline to park a ticket.",
             ));
         }
@@ -519,7 +520,7 @@ impl Shell {
             div()
                 .flex()
                 .flex_col()
-                .p_3()
+                .py_3()
                 .gap_1()
                 .border_b_1()
                 .border_color(rgb(t.border))
