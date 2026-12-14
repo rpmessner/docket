@@ -1,0 +1,355 @@
+# Remote machines in one window
+
+Draft for docket-4bo.9. R numbers belong to this draft. Plain decision numbers
+refer to the [main spec](docket.md). Each proposal needs the owner's approval,
+including its tables, command names and examples. These commands do not ship yet.
+
+## Goal
+
+Switch from Local to `work_mac`, read a question with its evidence and answer it
+where the asker is working. Switch back without changing the local checkout.
+If the link drops after a click, find out what happened without answering twice.
+
+## Why
+
+In the trial the owner saw a pull request and couldn't tell which machine it
+came from. An empty Go tab looked broken. The owner accepted the speed of the
+read-only prototype, not its presentation (docket-4bo.6, docket-q-efd827b9e63f5fab).
+
+## Decisions
+
+### Which machine am I using?
+
+R1. (owner, docket-q-e4e5f45593b17cce, amended by docket-q-f1f1e34ad90f242f
+and docket-q-1a1ce4395d842616) One window runs where the owner sits. A top-level
+switch selects Local or one of Herdr's machines. This replaces side-by-side windows.
+The destination is full window parity. Only Herdr machine connections reach the
+far machine. Both machines run Herdr and docket. The far side needs the command
+line, not a window (docket-4bo.5).
+
+R2. (owner, docket-4bo.8, docket-q-7b6673d4b17c9b87) Use Herdr's machine name
+for `docket ui --machine NAME`, the remote title and the top bar. Local needs no
+extra title suffix. Each machine has its own saved view and pinned projects.
+
+R3. (proposal, needs owner) Start on Local unless `--machine` selects the initial
+session. Keep the switch available either way. List configured names from
+`hc machine ls --json`, including offline machines. Show an unknown name as
+unavailable, never as Local. Save the departing session's two panes, card, draft,
+scroll, split, history and pins. Restore the destination's own state. Back and
+Forward stay there. A switch never submits a form or redirects a pending click.
+
+Key sessions by Herdr core ID and session, not alias. Give Local a separate key.
+Within a session use checkout identity plus record ID or pull URL. A rename keeps
+the view. A replacement under the same name can't inherit data, drafts or sends.
+Until identity is certain, show the connection problem instead of cached content.
+Tag window control state, events and desktop alerts with the machine. Refuse
+unqualified remote control writes and stale control targets. Keep local controls
+compatible. The machine switch stays visible even with no projects.
+
+R4. (owner trial, docket-4bo.6 and docket-4bo.9; decisions 22c, 33, 42, 44)
+A GitHub pull is the same pull wherever the same URL is visible. Config, access
+and read times can yield different lists. Approve records a decision on the
+selected machine. It neither reviews nor merges on GitHub. Questions, answers,
+steps, holds, Go marks and repo limits belong to that clone, shared across its
+worktrees. The global limit belongs to that machine. Ticket files can differ
+between checkouts. All projects means projects on the selected machine.
+
+R5. (proposal, needs owner) Put the selected name before the project picker on
+every screen, including readers, full-width views and error pages. At narrow
+widths, drop shortcuts before hiding the name. Keep decision 44's picker order,
+counts and overflow within the machine. Give each decision row, detail and
+confirmation a `machine · project` label. Label each pull `GitHub · #number`
+and its receipt or button `Approved on work_mac` or `Approve on work_mac`.
+Use Local in the same places. Distinguish global from project limits by name.
+
+Use these messages only after a successful read. Substitute the selected machine
+for M. Keep the project heading. For a filter with no matches say "No matches.
+Clear filters." Never replace an unreadable list with a zero badge.
+
+| Screen or region | Empty state |
+| --- | --- |
+| Project picker / All projects | "No projects configured on M." If config is missing, say "Set up docket on M in the checkout." Show the local setup command when docket-ftn supplies it. |
+| Repo requests | Hide the Review button when none are pending. If an open request disappears, say "This request is no longer pending on M." |
+| Board / List | "No tickets on this board on M." / "No tickets on M." |
+| Graph / epic map | "No tickets to graph on M." / "No epics on M." |
+| Timeline / Backlog | "No open work on the timeline on M." / "Nothing in Backlog on M." |
+| Ticket reader / documents / evidence | "Select a ticket on M." / "No documents for this ticket." / "No evidence attached." A missing target says "Unavailable on M" with the reason. |
+| Questions | "No questions waiting for you on M." Keep set-aside cards visible. |
+| Your steps | "Nothing needs you here." Keep M above the list and retain completed history. |
+| Pull requests | "No open GitHub pull requests for this selection on M." Keep the watch-only caption and full-width layout of 22c. |
+| Go decisions | "No tickets need a Go decision on M. Questions are on the Questions tab." The count excludes approved work. |
+| Go, Approved | "No approved work on M. Go marks stay on each machine." Otherwise show the approved rows even with zero decisions. |
+| Answered | "No answers recorded on M." If only approvals are hidden, offer "Show approvals" instead. |
+| Builds / coordinator | "No builds running on M." / "No coordinator running on M." Show coverage or ended state instead where applicable. Unknown is not zero. |
+
+In All projects, keep project names on grouped tickets and individual decisions.
+For Your steps, Go and Answered say "Choose a project on M" (44). For a failed
+source say "Couldn't read [source] on M: [reason]. Retry." Show the last good
+rows with their age if available. No local fallback, even for GitHub.
+
+### Refresh and loss of contact
+
+R6. (owner, docket-4bo.3, docket-q-85ac577e6ae27b2f; docket-4bo.4,
+docket-q-b1c170c06867fe20; docket-4bo.7) Ask for a snapshot on a timer and
+after each action. Use bounded commands, not a far process pushing updates.
+Offline, show the last snapshot with its age and disable actions. Show when
+contact ended and offer Retry. Refresh before accepting another decision.
+The window never starts the far Herdr.
+
+R7. (proposal, needs owner) Start with the trial's ten seconds after each read
+and a 15-second read deadline. Poll each visited machine while the window is open
+so its notices still work. Refresh immediately on selection, return from sleep,
+manual Refresh and action completion. Keep one read in flight per machine.
+Navigation, typing and scrolling use memory while a worker reads. Keep snapshots
+in memory only. After a restart load drafts and unresolved sends, not old rows.
+Measure age since local receipt, not by subtracting clocks on different machines.
+
+Both tables below describe pure transitions. The window runs the listed effects
+and feeds results back as events. Unlisted pairs and failed guards keep state,
+refuse clicks with the reason and ignore obsolete events. Start each link in
+Not connected with no snapshot. Check Herdr before issuing a command.
+
+| From | Event and guard | To | Effects |
+| --- | --- | --- | --- |
+| Any | Herdr missing, connecting, unreachable, needs login or identity lost | Not connected | Invalidate pending reads. Show "Not connected to M since [time] · Retry" and the reason. Use Herdr's since time or first observed loss. For login, direct the owner to Herdr. |
+| Any except Refreshing | Refresh due, Retry or link returns; Herdr connected | Refreshing | Request a snapshot. Say "Reading M…" on first load, otherwise show age and "Refreshing". |
+| Refreshing | Another refresh requested | Refreshing | Combine requests. If a write overtook this read, discard it and read again after the write. |
+| Refreshing | Current, compatible snapshot | Connected | Install successful sections, report failures separately, reconcile action IDs and schedule the timer. |
+| Refreshing | Timeout, malformed or incomplete reply, Herdr still connected | Stale | Keep last good data. Show age or "No snapshot yet", reason and Retry. Schedule the timer. |
+| Refreshing | Confirmed command missing or incompatible protocol | Far docket missing or too old | Say "Install docket on M" or "Update docket on M" and offer Retry. Don't install it here. |
+| Connected | Wake after a missed refresh | Stale | Disable actions and request a refresh now. |
+| Not connected | Retry or timer, still down | Not connected | Recheck the machine list only. Keep the original loss time. |
+
+Observe Herdr for recovery while disconnected. Retry rechecks prerequisites,
+never a write. Only Connected permits a new send, and only with fresh data for
+all of its inputs. A section failure disables dependent controls until success.
+A config error names the problem instead of implying an empty setup. Ignore
+results for a superseded read generation. A result for an inactive machine can
+update only that machine. Keep Local independent of this table.
+
+### What happened to my click?
+
+R8. (owner, docket-4bo.3 and docket-q-b1c170c06867fe20) One command per owner
+action carries its own ID and the version the owner reviewed. The far docket
+refuses a repeat. A typed answer survives disconnection and restart on the
+sitting machine. Never resend automatically. Read the far record on return.
+Show a late confirmation with the far time. If the action isn't there, offer
+Send again. Show a changed question again before accepting a new answer.
+
+R9. (proposal, needs owner) Keep drafts and pending requests in private local
+state outside Git. Save edits as typed. Pin the reviewed version when the owner
+starts deciding. Never update that version behind a draft. Before dispatch,
+persist the ID and exact request. If saving fails, keep the draft visible, warn
+and don't send. Keep one pending decision per target, including overlapping batches.
+
+| From | Event and guard | To | Effects |
+| --- | --- | --- | --- |
+| Draft | Edit, switch or lose contact | Draft | Save locally, including choices and text. Never queue an automatic send. |
+| Draft | Owner submits, current version and send allowed | Sent | Assign an ID, persist, disable repeat clicks and issue one command. One-click actions start with a draft of the displayed choice. |
+| Draft | Refresh changes the reviewed record | Changed underneath | Preserve text and show what changed. |
+| Sent | Link loss, deadline, invalid reply or restart before durable confirmation | Not confirmed | Show "Sent, not confirmed". Ask for the ID on the next snapshot. |
+| Sent or Not confirmed | Matching committed result, including late or repeated reply | Confirmed | Show far time and separate notice status. Clear the matching draft. Refresh. |
+| Sent or Not confirmed | Definitive refusal without change | Refused | Show the reason, keep the draft and refresh. |
+| Sent or Not confirmed | Far side rejects a stale version | Changed underneath | Fetch current record and show it beside the draft. |
+| Not confirmed | Lookup pending, unavailable or inconclusive | Not confirmed | Keep checking on refresh. No send. |
+| Not confirmed | Authoritative absence, same reviewed version | Not confirmed | Offer Send again. |
+| Not confirmed | Owner clicks Send again after that check, send allowed | Sent | Send the identical request with the same ID. |
+| Not confirmed | Original fenced out without effect and target changed | Changed underneath | Require review. Never transfer the old click to the new version. |
+| Changed underneath or Refused | Owner reviews a fresh, eligible target | Draft | Permit editing and a new submission with a new ID. If gone or final, keep text for copying only. |
+| Confirmed | More replies or reconnect | Confirmed | Never reapply. A later record change updates the view, not this receipt. |
+
+Schedule the R6 read after every attempt, including uncertain ones, as soon as
+connected. Keep unresolved receipts accessible even when the row leaves its list.
+A saved answer with a failed terminal notice is confirmed. Resend notice never
+writes the answer again. A later Undo or Change answer is a new decision.
+
+### Far command contract
+
+R10. (proposal, needs owner; transport facts in docket-4bo.1 and .2) Run
+`hc exec --json --on NAME -i -- docket remote snapshot --json` or replace
+`snapshot` with `act --owner`. Pass separate arguments and one UTF-8 JSON object
+on stdin. The machine name selects the route. The far docket finds its own config,
+checkouts, Git identity, stores, credentials, tools and locks. No shell text,
+window socket, raw file operations or direct `gh` calls from the sitting window.
+
+Require a successful Herdr exit, child `code: 0`, no signal, no timeout or
+truncation and one valid reply in decoded base64 stdout. A valid domain refusal
+also exits zero. An invalid action reply means unknown outcome, not refusal.
+Check the connection separately. Only diagnose missing or old docket from a
+definite missing executable, unsupported command or version response.
+
+Snapshot request and example reply for a configured machine with no projects:
+
+```json
+{"v":1,"read":"overview","lookup":["a1"]}
+```
+
+```json
+{"v":1,"store":"s1","as_of":"2026-12-14T15:00:00Z","config":"ok","projects":[],"requests":[],"global":{"limit":null,"running":0,"coordinator":null,"version":"g1"},"receipts":[{"id":"a1","status":"absent"}],"next":null}
+```
+
+`v` is the protocol major, not the binary version or a record revision. Reject
+unsupported majors before any effect with `{"error":"unsupported","supported":[1]}`.
+Allow extra reply fields, never guess missing required fields or unknown statuses.
+`store` identifies the far installation's receipt history. Pin it after discovery.
+A reset is not proof of absence. Use opaque string IDs and versions, UTC times,
+nonnegative counts and `null` for no configured limit. `config` is `ok`, `missing`
+or `error` with a sibling `reason` on failure. Return explicit lookup results for
+every requested ID. Missing results are unknown.
+
+Return projects in config order as `{key,name,kind,version,sections}`. `key`
+identifies the checkout, not a prefix or display name. `kind` is `repos` or
+`watch`. Each named section has `{as_of,rows,error}`. Success has an array and
+null error. Failure has null rows and a reason. Each actionable row carries
+`{target,version}` alongside the display fields. Include versions for groups,
+requests, limits, coordinator choices and Undo too.
+
+| Section | Data the far docket supplies |
+| --- | --- |
+| Tickets | IDs, titles, bodies, status, priority, stages, notes, ages and their source, epic and dependency edges including foreign failures, document references and batch eligibility |
+| Decisions | Full question cards and histories, options, asker and evidence, steps including owner holds, outcomes and links |
+| Go and builds | Direct and inherited marks, readiness, blockers, holds, pickup, stalls, warnings, live labels, counts, limits and read health |
+| Pulls | GitHub URL, number, title, dates, draft, branches, head OID, checks, conflicts, body, files, images, linked tickets, approval, send-back and delivery receipts |
+| Contacts | Roles, candidates, coverage, current and ended addresses, launch capabilities, ambiguity and delivery failures |
+
+Watch-only entries omit ticket data (22c). Requests carry the existing review
+fields without probing a proposed checkout. Use `read:"detail"` with `project`,
+`target` and `version` for a document, evidence, folder or image. Return the same
+envelope with `detail:{kind,text,bytes,error}` instead of the overview lists.
+Use text for listings and prose, base64 for images and null for unused fields.
+Resolve only references offered by the snapshot, under the far checkout's existing
+containment rules. Never open a far path locally. Keep clipboard, web links,
+theme and rendering here. Step links stay inside the reader.
+
+Bound each encoded reply below Herdr's 8 MB output limit. Pass a non-null `next`
+back as `cursor` with the same read. Bind pages to the same revision, reject
+expired cursors and discard incomplete sets. Report oversized individual records
+rather than silently cutting them off. A snapshot isn't a transaction across
+GitHub, Git and Herdr. Don't run cleanup or send notices merely to preview data.
+
+R11. (proposal, needs owner) `act` accepts one request like this. IDs below are
+shortened examples. Generate a random 128-bit ID for each new intent.
+
+```json
+{"v":1,"store":"s1","id":"a1","project":"p1","target":"q1","version":"r7","op":"answer","args":{"write":"Use the second option."}}
+```
+
+`project` is the snapshot key, or null for global controls and pending requests.
+`target` is the reviewed row or group key. `version` covers all reviewed inputs,
+not the snapshot time. `args` is an object. Empty means `{}`. The following is
+the complete proposed window vocabulary, not a public agent interface.
+
+| `op` | `args` and far checks |
+| --- | --- |
+| `answer` | Exactly one of `{"accept":true}`, `{"pick":"key"}`, `{"multi":["key"]}`, `{"write":"text"}`. Validate kind, choices, ask, evidence, history and transition (16–21). Written text isn't acceptance. |
+| `set_aside`, `need_evidence`, `reopen`, `resend_notice` | Empty. Check current card and legal transition. Resend only a saved notice, never a second answer. |
+| `step_done`, `step_cannot_do` | Optional `result` string for Done, required nonblank `reason` for Cannot do. Require open step and exact hold timestamp. Save before retiring that hold in main (33). |
+| `approve_pull`, `send_back`, `retry_send_back` | `{"url":"…","head":"…"}`. Recheck exact GitHub URL, head, open state, checks, conflicts and existing decision. Use 22c and 38. Retry only the eligible failed or uncertain notice. |
+| `mark_go`, `clear_go` | Empty. Check ticket, direct and inherited grants, descendants and Backlog consequences. Reopen and mark together where required (31, 36). |
+| `batch_go` | `{"scope":"ready","ids":["…"]}`. Scope is `ready`, `epic` or `selected`. Recompute the exact preview and versions, refuse changed membership, publish all or roll back. |
+| `still_wanted`, `park_ticket`, `bring_back`, `close_stale` | Empty except optional one-line `reason` for parking. Apply 34 and 36, including confirmation, approval, child and live-build guards. |
+| `undo` | `{"receipt":"a1"}`. Only an eligible batch or triage receipt from this window. Compare saved bytes and mark times. Never overwrite later work. |
+| `set_limit` | `{"limit":2}` or `{"limit":null}` to clear. Check scope and previous setting under the repo or global config lock. Zero is a limit. |
+| `choose_coordinator` | `{"address":"t7"}`. Recheck the offered candidate, role and checkout before relabelling. |
+| `start`, `resume`, `fresh` | Empty. Recheck route, role, history and launcher as in R13. |
+| `add_repo`, `decline_repo` | Empty. Only on the owner's Review click for an existing configured installation. Compare the exact pending request. Add revalidates main checkout, prefix and count. See R14. |
+
+`--owner` asserts the role, not identity (32). Never infer authority from a
+machine name, message or receipt. Keep Approve on Pull requests. For `repos`,
+record or reuse an answered owner-accepted confirm with that exact pull URL in
+`pull` and evidence. For `watch`, publish the separate window approval outside
+Git, never a question. Send-back is neither. Existing merge verification still
+reads the current record, never a cached approval or an action ID.
+
+R12. (proposal, needs owner) Use the same result object for `act` and snapshot
+receipt lookups. For example:
+
+```json
+{"v":1,"store":"s1","id":"a1","status":"confirmed","at":"2026-12-14T15:00:03Z","version":"r8","notice":"failed","reason":"No coordinator"}
+```
+
+`confirmed` requires far publication time and resulting version. `notice` is
+`none`, `delivered`, `failed` or `unknown`. `refused` and `changed` require a
+reason and guarantee no effect. `pending` means the far side cannot yet prove
+an outcome. `absent` is lookup-only. A duplicate returns `status:"duplicate"`
+and `original` containing the stored outcome. Never run its effects again.
+
+- Reject malformed fields, unknown operations, wrong role, store or checkout,
+  unsupported scope, unreadable inputs and ineligible targets. Reject reused IDs
+  with different request content. Recompute the version under the same far writer
+  locks as publication. On mismatch return `changed`, never silently rebase.
+- Serialize by ID across commands. Persist a reservation bound to the full request
+  digest before effects. Keep the far ID history outside Git across restarts,
+  including removed marks, replaced limits and vanished rows. Never expire IDs
+  into absence. Don't treat a matching value written by someone else as proof.
+- Record completion with the write or recover it from durable operation-specific
+  evidence. After a crash, if the far side cannot prove publication or rule it
+  out, return `pending`. Never rerun a launch, label change, write or notice on
+  that basis. An absent lookup can race an arriving command. Same-ID retries
+  compete for one reservation. Before letting the owner replace an absent action
+  on a changed target, retire its ID under that lock so a delayed copy can't win.
+- Publish before notifying. Report delivery independently, including uncertain
+  delivery. Do not send private refusal reasons. Keep payloads out of logs.
+
+### Coordinators and setup
+
+R13. (owner, docket-4bo.7, docket-q-1a1ce4395d842616) Far coordinators start
+through Herdr and run there. Focus shows the far terminal in this Herdr, in that
+machine's space. Starting Herdr is never a recovery action.
+
+R13a. (proposal, needs owner) Apply 35, 37 and 43 separately per machine. One
+global coordinator covers gaps there only. Distinguish missing from offline.
+Separate far launch from desktop focus. The far launcher starts or resumes a
+persistent labelled terminal without needing a far desktop. Return its address
+in the confirmed result. Reobserve the role and checkout before focusing the
+qualified address, for example `work_mac/t7`. Focus alone is navigation, never
+a launch. On mismatch show the failure and refresh. Never substitute a local
+terminal or start again after focus fails.
+
+R13b. (proposal, needs owner) The open window tracks ready intervals and pull
+outcomes per machine. Establish startup baselines once. A reconnect isn't a new
+startup. Settle readiness only on consecutive complete reads (33a). For automatic
+wakes use a separate bounded `docket remote notify --json` with the R11 envelope
+without `--owner`, `op` of `ready`, `merged` or `closed` and the reviewed IDs
+or URL in `args`. Revalidate readiness or GitHub outcome and far route before
+sending. Preserve 22b, 22c and 33a delivery guards and catch-up. Suppress duplicate
+wakes by interval, destination and subject. Never retry uncertain delivery.
+Desktop alerts appear here and respect the selected machine's settings.
+
+R14. (owner, docket-ftn; docket-4bo, docket-mko) Set up each machine on that
+machine. No remote setup script is required. The reverse direction and the
+macOS window are out of scope. Whole-project parking is deferred. Ticket
+Backlog is not project parking. Don't decide parked pull visibility or running
+build policy here.
+
+R14a. (proposal, needs owner) Preserve Review for later requests on an already
+configured machine only. Transporting Add needs an explicit amendment to the
+window-only rule in docket-ir2. Until approved, keep it disabled remotely. No
+bootstrap, general config editor or automation route for Add. If project parking
+ships, apply docket-mko's picker, badge, notice, route and capacity exclusions
+within each machine, not as connection failures.
+
+## Acceptance and verification plan (proposal, needs owner)
+
+1. Capture both widths, 658 and 1198, with the same project and pull on Local
+   and `work_mac`. Identify the source and approval destination without switching.
+   Show zero Go decisions with and without approved work. Compare a failed read,
+   a filtered list, watch-only and All projects against R5.
+2. Repeat the trial on comparable data. Record first useful paint, refresh median,
+   worst and failures for 21 reads against the prototype's 884 ms median and
+   1,151 ms worst. Switch tabs during a read. Ask the owner to judge the result
+   before considering a change signal. The trial didn't measure full parity.
+3. Exercise every table pair with a fake transport and clock. Drop the link before
+   submit, after publication and during refresh. Restart, rename, replace a machine,
+   delay a reply and switch sessions. Check drafts, age, refusal and far time.
+4. In disposable checkouts race retries, change each reviewed input and interrupt
+   each publication phase. Inspect far records independently with docket. Require
+   at most one effect per intent and no local repo edits. Include Undo, both pull
+   kinds, failed delivery, stale launch addresses and unavailable receipt history.
+5. Verify the far terminal's role and address in Herdr. Focus it here, disconnect
+   and Retry. Check that no extra coordinator or Herdr starts and no notices cross
+   machines. Verify the headless build without window dependencies.
+
+Ask before widening owner access, copying records between machines, adding a
+service or changing merge rules. Leave layout details and internal module names
+to the builder. This ticket ends at a spec, not an implementation.
