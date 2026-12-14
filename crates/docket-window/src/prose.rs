@@ -62,6 +62,27 @@ fn plain(root: Option<&Path>, source: &str, text: &str) -> Vec<(std::ops::Range<
     }
     result
 }
+pub(super) fn step_links(step: &docket_core::steps::OwnerStep, root: Option<&Path>) -> Vec<String> {
+    let mut links = Vec::new();
+    for name in &step.evidence {
+        if Some(name) != step.ticket.as_ref() && !links.contains(name) {
+            links.push(name.clone());
+        }
+    }
+    for (_, name) in plain(root, "", &step.instruction) {
+        if !name.contains("://")
+            && Path::new(&name)
+                .components()
+                .all(|p| matches!(p, std::path::Component::Normal(_)))
+            && Some(&name) != step.ticket.as_ref()
+            && !links.contains(&name)
+            && root.is_some_and(|r| r.join(&name).is_file())
+        {
+            links.push(name);
+        }
+    }
+    links
+}
 pub(super) fn question_links(q: &Question, root: Option<&Path>) -> Vec<String> {
     q.evidence
         .iter()
@@ -79,6 +100,7 @@ pub(super) struct Prose<'a> {
     body: &'static str,
     source: String,
     remote: bool,
+    step_document: bool,
     pane: crate::selection::Pane,
     question: Option<String>,
     siblings: Arc<[String]>,
@@ -113,6 +135,7 @@ impl<'a> Prose<'a> {
             body,
             source: String::new(),
             remote: false,
+            step_document: false,
             pane: crate::selection::Pane::Reader,
             question: None,
             siblings: Arc::default(),
@@ -135,6 +158,13 @@ impl<'a> Prose<'a> {
             }
         }
         self.siblings = links.into();
+        self
+    }
+    pub(super) fn step_document(mut self, step: bool) -> Self {
+        self.step_document = step;
+        if step {
+            self.pane = crate::selection::Pane::Preview;
+        }
         self
     }
     pub(super) fn question(mut self, id: Option<String>) -> Self {
@@ -168,7 +198,9 @@ impl<'a> Prose<'a> {
                 .map(|url| (0..span.text.len(), url.clone()))
                 .collect();
         }
-        let root = self.shell.evidence_root(self.question.is_some());
+        let root = self
+            .shell
+            .evidence_root(self.step_document || self.question.is_some());
         if let Some(url) = &span.style.link {
             vec![(0..span.text.len(), destination(root, &self.source, url))]
         } else {
@@ -247,6 +279,7 @@ impl<'a> Prose<'a> {
         let shell = self.cx.weak_entity();
         let siblings = Arc::clone(&self.siblings);
         let question = self.question.clone();
+        let step = self.step_document;
         self.styled(text, runs, move |styled| {
             InteractiveText::new(gpui::SharedString::from(id), styled).on_click(
                 ranges,
@@ -255,6 +288,11 @@ impl<'a> Prose<'a> {
                         && let Some(s) = shell.upgrade()
                     {
                         s.update(cx, |s, cx| {
+                            if step {
+                                s.open_step_link(name);
+                                cx.notify();
+                                return;
+                            }
                             let result = s.open_target(name, question.as_deref(), &siblings);
                             if let Some(id) = &question {
                                 s.inbox.error = result.err().map(|e| (id.clone(), e));

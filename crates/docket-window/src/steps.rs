@@ -62,12 +62,18 @@ impl Line {
             .child(text)
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Reason,
+    Result,
+}
+
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) scroll: ScrollHandle,
     focus: Option<String>,
     expanded: BTreeSet<PathBuf>,
-    editing: Option<String>,
+    editing: Option<(String, Field)>,
     pub(super) editor: Option<Entity<Editor>>,
     draft: String,
     pending: BTreeSet<String>,
@@ -98,7 +104,7 @@ impl Panel {
         }
     }
     fn cancel(&mut self) {
-        if let Some(id) = self.editing.take() {
+        if let Some((id, _)) = self.editing.take() {
             self.errors.remove(&id);
         }
         self.editor = None;
@@ -138,6 +144,15 @@ fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> Div {
                 record.instruction
             ),
         )))
+        .when_some(record.result.as_ref(), |row, result| {
+            row.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .map(crate::hit!(format!("Result {}", record.id)))
+                    .child(StepText.plain(cx, format!("Result: {result}"))),
+            )
+        })
         .when_some(record.reason.as_ref(), |row, reason| {
             row.child(
                 div()
@@ -241,6 +256,25 @@ impl Shell {
         list
     }
     fn step_row(&self, r: &OwnerStep, t: Theme, cx: &Context<Self>) -> Div {
+        let link = |name: String| {
+            let target = name.clone();
+            #[cfg(test)]
+            let hit = format!("{} link {name}", r.id);
+            crate::evidence::link(
+                SharedString::from(format!("{}-{name}", r.id)),
+                name,
+                t,
+                cx,
+                true,
+                move |s, cx| {
+                    s.open_step_link(&target);
+                    cx.notify();
+                },
+            )
+            .underline()
+            .map(crate::hit!(hit))
+        };
+        let links = crate::prose::step_links(r, self.evidence_root(true));
         let row = div()
             .flex()
             .flex_col()
@@ -253,7 +287,7 @@ impl Shell {
                 div()
                     .flex()
                     .gap_2()
-                    .items_center()
+                    .items_start()
                     .child(
                         div()
                             .min_w_0()
@@ -266,13 +300,7 @@ impl Shell {
                             .child(StepText.plain(cx, r.instruction.clone())),
                     )
                     .when_some(r.ticket.clone(), |d, id| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(12.))
-                                .text_color(rgb(t.muted))
-                                .child(id),
-                        )
+                        d.child(div().flex_none().text_size(px(12.)).child(link(id)))
                     }),
             )
             .child(
@@ -281,6 +309,16 @@ impl Shell {
                     .text_size(px(13.))
                     .child(StepText.plain(cx, format!("Then: {}", r.then))),
             )
+            .when(!links.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x_3()
+                        .text_size(px(13.))
+                        .children(links.into_iter().map(link)),
+                )
+            })
             .when_some(self.steps.errors.get(&r.id), |d, error| {
                 d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
             });
@@ -331,12 +369,16 @@ impl Shell {
     }
     fn step_actions(&self, record: &OwnerStep, mut row: Div, t: Theme, cx: &Context<Self>) -> Div {
         let id = record.id.clone();
-        let key = id.clone();
-        let mut actions = div().flex().items_center().gap_2().pt_1();
-        let editing = self.steps.editing.as_ref() == Some(&id);
+        let mut actions = div().flex().flex_wrap().items_center().gap_2().pt_1();
+        let editing = self
+            .steps
+            .editing
+            .as_ref()
+            .filter(|(key, _)| key == &id)
+            .map(|(_, field)| *field);
         if let Some(text) = &record.copy {
             let line = self.copy_line(&id, text, t, cx);
-            if self.desk.layout.narrow() && !editing {
+            if self.desk.layout.narrow() && editing.is_none() {
                 actions = actions.child(line);
             } else {
                 row = row.child(line);
@@ -346,13 +388,17 @@ impl Shell {
         if self.steps.pending.contains(&id) {
             return row.child(actions.child("Saving…"));
         }
-        if editing {
+        if let Some(field) = editing {
+            let (label, send) = match field {
+                Field::Reason => ("Reason", "Send reason"),
+                Field::Result => ("Result", "Done & send"),
+            };
             row = row.child(
-                div().flex().items_center().gap_2().child("Reason").child(
+                div().flex().items_center().gap_2().child(label).child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .h(px(34.))
+                        .when(field == Field::Reason, |d| d.h(px(34.)))
                         .border_1()
                         .border_color(rgb(t.accent))
                         .px_2()
@@ -360,7 +406,11 @@ impl Shell {
                         .overflow_hidden()
                         .when_some(self.steps.editor.clone(), ParentElement::child)
                         .when(self.steps.editor.is_none(), |d| {
-                            d.child(self.steps.draft.clone())
+                            d.child(
+                                div()
+                                    .when(field == Field::Result, |line| line.min_h(px(52.)))
+                                    .child(self.steps.draft.clone()),
+                            )
                         }),
                 ),
             );
@@ -373,56 +423,76 @@ impl Shell {
                         })),
                 )
                 .child(
-                    t.button("step-send", "Send reason".into(), true)
+                    t.button("step-send", send.into(), true)
                         .on_click(cx.listener(move |s, event, _, cx| {
                             if s.selection.is_click(event)
-                                && let Some(field) = &s.steps.editor
+                                && let Some(input) = &s.steps.editor
                             {
-                                s.respond_step(&key, Some(field.read(cx).text.clone()), cx);
+                                s.respond_step(&id, Some((field, input.read(cx).text.clone())), cx);
                             }
                         })),
                 );
         } else {
-            actions = actions
-                .child(
+            for (kind, label) in [(Field::Result, "Add result"), (Field::Reason, "Cannot do")] {
+                let key = id.clone();
+                actions = actions.child(
                     t.button(
-                        SharedString::from(format!("cannot-{id}")),
-                        "Cannot do".into(),
+                        SharedString::from(format!("{label}-{id}")),
+                        label.into(),
                         false,
                     )
-                    .map(crate::hit!(format!("Cannot do {id}")))
+                    .map(crate::hit!(format!("{label} {id}")))
                     .on_click(cx.listener(move |s, _, w, cx| {
-                        s.steps.cancel();
-                        let field = cx.new(|cx| Editor::reason(t, cx));
-                        field.read(cx).focus.clone().focus(w, cx);
-                        cx.observe(&field, |s, field, cx| {
-                            if s.steps.editor.as_ref() == Some(&field) {
-                                s.steps.draft.clone_from(&field.read(cx).text);
-                            }
-                        })
-                        .detach();
-                        s.steps.editor = Some(field);
-                        s.steps.editing = Some(key.clone());
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    t.button(
-                        SharedString::from(format!("done-{id}")),
-                        "Done".into(),
-                        true,
-                    )
-                    .map(crate::hit!(format!("Done {id}")))
-                    .on_click(cx.listener(move |s, event, _, cx| {
-                        if s.selection.is_click(event) {
-                            s.respond_step(&id, None, cx);
-                        }
+                        s.edit_step(key.clone(), kind, t, w, cx);
                     })),
                 );
+            }
+            actions = actions.child(
+                t.button(
+                    SharedString::from(format!("done-{id}")),
+                    "Done".into(),
+                    true,
+                )
+                .map(crate::hit!(format!("Done {id}")))
+                .on_click(cx.listener(move |s, event, _, cx| {
+                    if s.selection.is_click(event) {
+                        s.respond_step(&id, None, cx);
+                    }
+                })),
+            );
         }
         row.child(actions)
     }
-    fn respond_step(&mut self, id: &str, reason: Option<String>, cx: &mut Context<Self>) {
+    fn edit_step(
+        &mut self,
+        key: String,
+        kind: Field,
+        t: Theme,
+        w: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.steps.cancel();
+        let field = cx.new(|cx| match kind {
+            Field::Reason => Editor::reason(t, cx),
+            Field::Result => Editor::new(t, cx),
+        });
+        field.read(cx).focus.clone().focus(w, cx);
+        cx.observe(&field, |s, field, cx| {
+            if s.steps.editor.as_ref() == Some(&field) {
+                s.steps.draft.clone_from(&field.read(cx).text);
+            }
+        })
+        .detach();
+        self.steps.editor = Some(field);
+        self.steps.editing = Some((key, kind));
+        cx.notify();
+    }
+    fn respond_step(
+        &mut self,
+        id: &str,
+        response: Option<(Field, String)>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(root) = self.repo().map(|r| r.root.clone()) else {
             return;
         };
@@ -434,10 +504,14 @@ impl Shell {
         else {
             return;
         };
-        if reason.as_ref().is_some_and(|r| r.trim().is_empty()) {
-            self.steps
-                .errors
-                .insert(id.to_owned(), "Enter a reason before sending.".into());
+        if let Some((kind, text)) = &response
+            && text.trim().is_empty()
+        {
+            let message = match kind {
+                Field::Reason => "Enter a reason before sending.",
+                Field::Result => "Enter a result or cancel and choose Done.",
+            };
+            self.steps.errors.insert(id.to_owned(), message.into());
             cx.notify();
             return;
         }
@@ -450,9 +524,11 @@ impl Shell {
             let target = root.clone();
             let result = cx
                 .background_spawn(async move {
-                    let action = reason
-                        .as_deref()
-                        .map_or(Action::Done(None), Action::CannotDo);
+                    let action = match &response {
+                        None => Action::Done(None),
+                        Some((Field::Result, text)) => Action::Done(Some(text)),
+                        Some((Field::Reason, text)) => Action::CannotDo(text),
+                    };
                     Steps::open(&target)?.respond(&seen, action, Role::Owner)
                 })
                 .await;
@@ -462,7 +538,7 @@ impl Shell {
                 match result {
                     Ok((record, notice)) => {
                         s.last_write = Some(std::time::Instant::now());
-                        if s.steps.editing.as_ref() == Some(&id) {
+                        if s.steps.editing.as_ref().is_some_and(|(key, _)| key == &id) {
                             s.steps.cancel();
                         }
                         s.steps.errors.remove(&id);

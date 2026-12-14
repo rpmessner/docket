@@ -76,6 +76,26 @@ use crate::{
 use gpui::{Div, div, prelude::*, rgb};
 use std::{io::Read, sync::Arc};
 
+pub(super) fn link(
+    id: impl Into<gpui::ElementId>,
+    label: impl IntoElement,
+    t: Theme,
+    cx: &Context<Shell>,
+    active: bool,
+    open: impl Fn(&mut Shell, &mut Context<Shell>) + 'static,
+) -> gpui::Stateful<Div> {
+    div().id(id).min_w_0().child(label).when(active, |item| {
+        item.cursor_pointer()
+            .text_color(rgb(t.accent))
+            .hover(Styled::underline)
+            .on_click(cx.listener(move |s, event, _, cx| {
+                if s.selection.is_click(event) {
+                    open(s, cx);
+                }
+            }))
+    })
+}
+
 fn relative(root: &Path, path: &Path) -> Result<String, String> {
     path.strip_prefix(root)
         .map_err(|e| e.to_string())?
@@ -119,6 +139,7 @@ struct Page {
     name: String,
     source: String,
     blocks: Arc<[Block]>,
+    picture: Option<Arc<gpui::Image>>,
 }
 impl Evidence {
     pub(super) fn name(&self) -> Option<&str> {
@@ -206,6 +227,7 @@ impl Shell {
         let canonical = root.canonicalize().map_err(|e| e.to_string())?;
         let root = canonical.as_path();
         let mut source = name.to_owned();
+        let mut picture = None;
         let blocks = if let Some(ticket) = repo.get(name) {
             source = format!("tickets/{}.md", ticket.id);
             markdown::parse(&format!(
@@ -226,15 +248,31 @@ impl Shell {
                     source.clear();
                     folder(root, &path)?
                 }
-                Route::Image | Route::Desktop | Route::Browser => {
-                    return Err("Document changed type.".into());
+                Route::Desktop => {
+                    let text = crate::drawer::read_path(root, &relative(root, &path)?)
+                        .map_err(|_e| format!("Could not read {name} as text."))?;
+                    vec![Block {
+                        kind: markdown::Kind::Code,
+                        spans: vec![Span {
+                            image: false,
+                            text,
+                            style: Style::default(),
+                        }],
+                        ..Block::default()
+                    }]
                 }
+                Route::Image => {
+                    picture = Some(image(root, name)?);
+                    Vec::new()
+                }
+                Route::Browser => return Err("Only local documents open here.".into()),
             }
         };
         Ok(Page {
             name: name.to_owned(),
             source,
             blocks: blocks.into(),
+            picture,
         })
     }
     pub(super) fn history_page(
@@ -254,7 +292,55 @@ impl Shell {
             ..Evidence::default()
         })
     }
+    pub(super) fn open_step_link(&mut self, name: &str) {
+        self.desk.step_preview.clear();
+        match self.page(name, true) {
+            Ok(page) => self.desk.step_preview.page = Some(page),
+            Err(error) => self.desk.step_preview.error = Some(error),
+        }
+        self.scroll.preview = gpui::ScrollHandle::default();
+    }
+    pub(super) fn step_document(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let preview = &self.desk.step_preview;
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .p_3()
+            .gap_2()
+            .child(
+                div().flex().child(
+                    t.button("step-back", "Back to steps".into(), false)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.desk.step_preview.clear();
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(
+                div()
+                    .id("step-document")
+                    .track_scroll(&self.scroll.preview)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .when_some(preview.error.clone(), |d, error| {
+                        d.child(div().text_color(rgb(t.colors[2])).child(error))
+                    })
+                    .children(self.render_page(preview, None, true, t, cx)),
+            )
+    }
     pub(super) fn refresh_evidence(&mut self) {
+        if let Some(name) = self.desk.step_preview.name() {
+            match self.page(name, true) {
+                Ok(page) => self.desk.step_preview.page = Some(page),
+                Err(error) => {
+                    self.desk.step_preview.clear();
+                    self.desk.step_preview.error = Some(error);
+                }
+            }
+        }
         if let Some(page) = &self.desk.preview.page {
             match self.page(&page.name, true) {
                 Ok(updated) => self.desk.preview.page = Some(updated),
@@ -275,23 +361,25 @@ impl Shell {
         }
     }
     pub(super) fn evidence_view(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        self.render_page(&self.evidence, None, t, cx)
+        self.render_page(&self.evidence, None, false, t, cx)
     }
     pub(super) fn preview_view(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         if let Some(error) = &self.desk.preview.error {
             return Some(div().text_color(rgb(t.colors[2])).child(error.clone()));
         }
-        self.render_page(&self.desk.preview, self.desk.question.clone(), t, cx)
+        self.render_page(&self.desk.preview, self.desk.question.clone(), false, t, cx)
     }
     fn render_page(
         &self,
         data: &Evidence,
         question: Option<String>,
+        step: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
         let page = data.page.as_ref()?;
         let prose = crate::prose::Prose::new(t, self, cx)
+            .step_document(step)
             .question(question)
             .document(&page.source, &page.blocks);
         Some(
@@ -301,8 +389,16 @@ impl Shell {
                 .child(
                     div()
                         .text_color(rgb(t.accent))
+                        .when(step, crate::hit!(format!("Step document {}", page.name)))
                         .child(prose.plain(page.name.clone())),
                 )
+                .when_some(page.picture.clone(), |d, picture| {
+                    d.child(
+                        gpui::img(picture)
+                            .w_full()
+                            .object_fit(gpui::ObjectFit::Contain),
+                    )
+                })
                 .children(
                     page.blocks
                         .iter()
