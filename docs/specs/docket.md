@@ -297,6 +297,38 @@ Screen states and their words:
     `go --migrate --owner` copies them and lists files for PR cleanup. `migrated/<ticket-id>`
     remembers the consumed timestamp so a clear survives reading an old branch.
 
+33a. (docket-b08) Pickup is a view, not another status. Go and `ui state` (`pickup_by_repo`)
+    show ready approvals and live builds for approved work. First matching row wins:
+
+    | Evidence | Pickup |
+    | --- | --- |
+    | Live ticket label (existing `in_progress` fallback without Herdr) | building |
+    | Re-scope or ticket hold | held |
+    | Owner hold, linked open owner question or open pull request naming the ticket in its branch | waiting on you |
+    | None of these | unclaimed |
+
+    `docket hold ID --reason TEXT [--waits-on owner|ID]` records a coordinator's statement,
+    never approval. The shared `hold/<ticket-id>` file stores the reason, target (`rescope`
+    by default), session address, UTC time and effective approval timestamp. `release ID`
+    removes it, not Go. `hold --list --json` shows active holds. On refresh, loss of ready
+    approval or a closed target in any configured repo expires the hold. Missing targets do
+    not prove closure. Only the main checkout removes expired files or warns about absent
+    source tickets. An owner hold adds one to the Go count and shows its instruction below
+    “Approved, waiting on you”. Other approved rows follow under “Approved”.
+
+    Holds, open linked questions and branch pulls suppress ready notices, including catch-up.
+    When the last condition ends the window announces the ready ID once. Preserve startup
+    baselines and defer sends while the first pull read is in flight. Wake receipts stay in
+    memory. After `unclaimed_minutes` (top level in config.toml, default 10), show `!` and
+    the last delivery address and local time, or explain why delivery is not known. The timer
+    starts at approval on startup and at entry to unclaimed thereafter. Changing coordinator
+    does not reset the timer.
+
+    `ready --go --json` keeps ready semantics (no running builds), adds `pickup` and any
+    active `hold`, and reports `pulls_checked: false`. The CLI never calls GitHub. Its
+    `--unclaimed` filter therefore cannot rule out a pull request. Only the window uses
+    the existing pull listing, including already-approved pulls still open on GitHub.
+
 34. (owner, question docket-q-a5a6dd151d31c9d0) On the Timeline, the owner may make three
     ticket edits: Still wanted adds a dated owner note, Backlog parks the ticket and adds a
     dated owner note, and Close as stale closes with reason `stale` after confirmation. Open

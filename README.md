@@ -61,7 +61,10 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
 - **Go**: ready tickets without a direct or inherited Go mark, newest first. Includes stale
   claims and epics without open children. Click a title to read it, or **Mark go** to approve.
   Hover **Mark all go** to preview the waiting tickets, then click and confirm. Both approvals
-  offer **Undo**.
+  offer **Undo**. Below that list, **Approved, waiting on you** shows steps a coordinator
+  needs you to take. These count toward Go. **Approved** shows the remaining ready approvals
+  and builds: building, held with a reason, waiting on you for a question or pull request,
+  or unclaimed.
 
 To park a ticket, choose **Backlog** in Go or Timeline. Type an optional reason and press
 Enter or click **Park**. Escape cancels. The ticket leaves Ready, Go and the Board columns.
@@ -85,7 +88,8 @@ The owner approves work ahead of time; a coordinating agent picks it up.
 ```sh
 docket go app-1 --owner          # approve a ticket, or an epic and everything under it
 docket ready --go                # approved, unblocked, not yet started
-docket ready --unmarked --json   # tickets waiting in the Go tab
+docket ready --unmarked --json   # tickets waiting for approval
+docket ready --go --unclaimed    # no hold or open question; check pull requests separately
 docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
@@ -93,6 +97,28 @@ docket capacity --json           # limit, running builds, and the approved ticke
 The window sends the coordinator a one-line notice when a ticket enters the approved queue and
 when a listed pull request merges or closes. docket launches nothing itself, and `--owner` is an
 assertion, not authentication: agents are told never to pass it.
+
+### Hold approved work
+
+From a Herdr session, record what needs to happen before a build can start:
+
+```sh
+docket hold app-1 --reason 'Try the new shortcut' --waits-on owner
+docket hold app-2 --reason 'Wait for the new API' --waits-on lib-7
+docket hold app-3 --reason 'Split the import and export tasks'  # re-scope
+docket hold --list --json
+docket release app-1
+```
+
+Holds live in the shared Git folder under `docket/hold/`. They never clear Go. They expire
+when the ticket loses ready approval or the ticket it awaits closes in a configured repo.
+The window skips held work, open owner questions and open pull requests whose branch names
+include the ticket ID. It sends one ready notice when the last such wait ends.
+
+After ten minutes unclaimed, look for **!** on the repo and check Go for who was told and
+when. Set `unclaimed_minutes` at the top of `config.toml` to change the delay. Receipts last
+only until the window closes. `docket ui state` includes `pickup_by_repo`. The CLI stays
+offline: `docket ready --go --json` includes `pickup`, any `hold`, and `pulls_checked: false`.
 
 ### Start a coordinator
 
