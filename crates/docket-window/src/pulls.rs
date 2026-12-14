@@ -473,7 +473,7 @@ impl Shell {
                     } else {
                         address
                     };
-                    Some((address.to_owned(), name.to_owned()))
+                    Some((route.clone(), name.to_owned()))
                 })
                 .await;
             if let Some((_, name)) = &target
@@ -500,7 +500,7 @@ impl Shell {
                 .background_spawn(async move {
                     let receipt = match target {
                         None => Receipt::Local,
-                        Some((address, name)) if notice.send(address.clone(), &pull).is_ok() => {
+                        Some((route, name)) if notice.send(&route, &pull).is_ok() => {
                             Receipt::Sent(name)
                         }
                         Some((_, name)) => Receipt::Failed(name),

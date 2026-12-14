@@ -162,6 +162,7 @@ pub(super) struct Model {
     pub limits: docket_core::capacity::Limits,
     pub routing: docket_core::coordinator::Config,
     pub routes: BTreeMap<PathBuf, docket_core::coordinator::link::Link>,
+    pub global: docket_core::coordinator::global::Global,
     pub watched_contacts: BTreeMap<PathBuf, docket_core::coordinator::PullContact>,
     pub notifications: Option<bool>,
     // Compare disk candidates before checking liveness. A poll failure or an
@@ -192,6 +193,7 @@ impl Model {
     }
     pub(super) fn refresh_routes(&mut self) -> std::io::Result<Vec<String>> {
         let snapshot = docket_core::herdr::window_snapshot();
+        self.global = self.routing.global(&snapshot);
         self.routes = self.routing.links(&snapshot);
         self.watched_contacts = self.routing.watched_contacts(&snapshot);
         snapshot.map(|s| s.builds)

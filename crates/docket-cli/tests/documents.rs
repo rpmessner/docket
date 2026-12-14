@@ -44,6 +44,7 @@ mod tests {
     }
     fn docket(root: &Path, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_docket"))
+            .env("XDG_CONFIG_HOME", root)
             .current_dir(root)
             .env("FOREMAN_CONFIG_DIR", root)
             .args(args)

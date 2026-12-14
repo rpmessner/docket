@@ -19,6 +19,11 @@ pub(super) fn run(args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
     {
         report.warnings.push(warning);
     }
+    if let Ok(config) = docket_core::coordinator::Config::read() {
+        report
+            .warnings
+            .extend(config.deprecations().into_iter().map(str::to_owned));
+    }
     output::check(&report, args.json)?;
     Ok(if report.valid {
         ExitCode::SUCCESS

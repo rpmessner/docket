@@ -35,7 +35,6 @@ pub(crate) struct Terminal {
     state: State,
     pub(crate) labels: Option<Labels>,
     pub(crate) cwd: Option<PathBuf>,
-    pub(crate) parent: Option<String>,
     pub(crate) status: Option<Status>,
     pub(crate) foreground: Option<Program>,
 }
@@ -153,16 +152,15 @@ fn coordinator_history() -> io::Result<BTreeMap<String, Terminal>> {
     let deadline = Instant::now()
         .checked_add(Duration::from_millis(250))
         .ok_or(io::ErrorKind::TimedOut)?;
-    let listing: Listing = query(
-        &["ls", "--all", "--label", "role=coordinator", "--json"],
-        deadline,
-    )?;
     let mut finished = BTreeMap::new();
-    for entry in listing.terminals {
-        if matches!(entry.state, State::Finished) {
-            let t: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
-            if !t.live() && t.address.as_ref() == Some(&entry.address) {
-                finished.insert(entry.address, t);
+    for label in ["role=coordinator", "role=global-coordinator"] {
+        let listing: Listing = query(&["ls", "--all", "--label", label, "--json"], deadline)?;
+        for entry in listing.terminals {
+            if matches!(entry.state, State::Finished) {
+                let t: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
+                if !t.live() && t.address.as_ref() == Some(&entry.address) {
+                    finished.insert(entry.address, t);
+                }
             }
         }
     }

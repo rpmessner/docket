@@ -1,3 +1,4 @@
+mod global;
 mod start;
 use crate::{Shell, selection::Pane::Go as GoText, theme::Theme};
 use docket_core::coordinator::link::{Event, Link, Session, State};
@@ -10,6 +11,8 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Actions {
+    global_pending: Option<docket_core::coordinator::global::State>,
+    global_error: Option<String>,
     choosing: BTreeMap<PathBuf, Result<(), String>>,
     pending: BTreeMap<PathBuf, State>,
     errors: BTreeMap<PathBuf, (Event, String)>,
@@ -120,20 +123,24 @@ impl Shell {
         };
         let mut text = match link.state(self.delivery_trouble(root)) {
             State::Starting | State::Focusing => return None,
-            State::Connected | State::Global | State::Trouble => {
+            State::Covered => format!(
+                "No coordinator for {} · covered by global {}",
+                crate::model::name(root),
+                link.route.address()?
+            ),
+            State::Trouble if link.route.address().is_none() => link.route.to_string(),
+            State::Own | State::Trouble => {
                 let address = link.route.address()?;
                 let name = link.name.as_deref().unwrap_or(address);
                 if detail {
                     format!("Coordinator: {name} · {}", link.route)
                 } else if let Some(message) = warning {
                     format!("{name} · {message}")
-                } else if matches!(link.route, docket_core::coordinator::Route::Global { .. }) {
-                    format!("Coordinator: {name} (global)")
                 } else {
                     format!("Coordinator: {name}")
                 }
             }
-            State::Ended | State::EndedGlobal => {
+            State::Ended => {
                 let mut summary = format!(
                     "Coordinator ended {} ago",
                     age(Some(link.ended.as_ref()?.when))
@@ -153,7 +160,7 @@ impl Shell {
             }
             State::Choose => choice(&crate::model::name(root), link),
             State::Offline => warning.unwrap_or_else(|| "Cannot verify sessions in Herdr.".into()),
-            State::None => warning.unwrap_or_else(|| absent(root)),
+            State::Uncovered => warning.unwrap_or_else(|| absent(root)),
         };
         if !link.stale.is_empty() {
             text.push_str(" · Configured address unavailable: ");
@@ -167,13 +174,12 @@ impl Shell {
             State::Starting => Some("Starting coordinator…"),
             State::Focusing => Some("Focusing coordinator…"),
             State::Offline
-            | State::Connected
-            | State::Global
+            | State::Own
+            | State::Covered
             | State::Ended
-            | State::EndedGlobal
             | State::Choose
             | State::Trouble
-            | State::None => None,
+            | State::Uncovered => None,
         }
     }
 
@@ -203,7 +209,7 @@ impl Shell {
         let start = state.can_start();
         let resume = state.can_resume();
         let warning = self.coordinator_warning(root).is_some();
-        if resume || (!focus && !start) || warning || !link.stale.is_empty() {
+        if !focus || warning || !link.stale.is_empty() {
             group = group.child(
                 div()
                     .when(warning, |d| {
@@ -235,16 +241,9 @@ impl Shell {
             }
         }
         if focus {
-            let address = link.route.address()?.to_owned();
+            let address = link.route.own_address()?.to_owned();
             let name = link.name.as_deref().unwrap_or(&address);
-            let global = matches!(link.route, docket_core::coordinator::Route::Global { .. });
-            let label = if resume {
-                format!("{name} (global)")
-            } else if global {
-                format!("Coordinator: {name} (global)")
-            } else {
-                format!("Coordinator: {name}")
-            };
+            let label = format!("Coordinator: {name}");
             let path = root.to_owned();
             buttons = buttons.child(
                 t.button("focus-coordinator", label, false)
@@ -254,7 +253,7 @@ impl Shell {
                     .border_1()
                     .border_color(rgb(t.border))
                     .on_click(cx.listener(move |shell, _, _, cx| {
-                        if shell.link(&path).and_then(|l| l.route.address()) == Some(&address) {
+                        if shell.link(&path).and_then(|l| l.route.own_address()) == Some(&address) {
                             shell.coordinator_action(&path, Event::Focus, cx);
                         }
                     })),
@@ -262,11 +261,7 @@ impl Shell {
         }
         if start {
             let path = root.to_owned();
-            let label = if focus {
-                format!("Start one for {}", crate::model::name(root))
-            } else {
-                "Start coordinator".into()
-            };
+            let label = "Start coordinator".to_owned();
             buttons = buttons.child(
                 t.button("status-start", label, false)
                     .when(focus, |button| button.bg(rgb(t.background)))
@@ -297,7 +292,7 @@ impl Shell {
         if !model
             .routes
             .get(&root)
-            .is_some_and(|l| l.state(false) == State::None)
+            .is_some_and(|l| l.state(false) == State::Uncovered)
             || model.routing.launcher(&root).is_none()
         {
             return;
@@ -314,7 +309,7 @@ impl Shell {
                 shell.connections.checking = None;
                 if shell
                     .link(&root)
-                    .is_some_and(|l| l.state(false) == State::None)
+                    .is_some_and(|l| l.state(false) == State::Uncovered)
                 {
                     shell.replace_link(&root, link, cx);
                     shell.wake_ready(cx);
@@ -344,7 +339,7 @@ impl Shell {
                     .child(GoText.plain(cx, reason.clone())),
             );
         }
-        if link.state(false) == State::None {
+        if link.state(false) == State::Uncovered && link.sessions.is_empty() {
             if self.connections.checking.is_some() {
                 return None;
             }
@@ -393,7 +388,9 @@ impl Shell {
                 }
             }
         }
-        if link.state(false) != State::Choose {
+        if link.sessions.is_empty()
+            || docket_core::coordinator::link::step(link.state(false), Event::Select).is_err()
+        {
             return error.is_some().then_some(panel);
         }
         Some(

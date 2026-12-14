@@ -4,7 +4,9 @@ mod tests {
 
     #[test]
     fn command_line_contracts() {
+        let config = tempfile::tempdir().expect("scratch config");
         let output = Command::new("python3")
+            .env("XDG_CONFIG_HOME", config.path())
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/commands.py"))
             .arg(env!("CARGO_BIN_EXE_docket"))
             .output()

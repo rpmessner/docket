@@ -358,7 +358,14 @@ impl Render for Shell {
             for (index, repo) in model.repos.iter().enumerate() {
                 switcher = switcher.child(self.repo_button(t, index, repo, cx));
             }
-            header = header.child(switcher);
+            header = header.child(switcher).children(self.global_control(t, cx));
+            notices = notices.children(
+                model
+                    .routing
+                    .deprecations()
+                    .into_iter()
+                    .map(|n| div().map(crate::hit!(n)).px_4().text_sm().child(n)),
+            );
         } else {
             body = div()
                 .flex_1()

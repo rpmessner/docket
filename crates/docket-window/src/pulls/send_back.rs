@@ -18,7 +18,11 @@ impl Notice {
             Self::Fix { watched, .. } => *watched,
         }
     }
-    pub(super) fn send(&self, address: String, url: &str) -> Result<(), String> {
+    pub(super) fn send(
+        &self,
+        address: &docket_core::coordinator::Route,
+        url: &str,
+    ) -> Result<(), String> {
         match self {
             Self::Approval(Some(id)) => delivery::coordinator(address, id),
             Self::Approval(None) => delivery::watched_pull(address, url),

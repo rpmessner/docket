@@ -399,7 +399,7 @@ impl Shell {
                             if !matches!(notice, Wake::Ready(_))
                                 || Some(a) == address.as_deref() =>
                         {
-                            notice.attempt(a.to_owned())
+                            notice.attempt(&live)
                         }
                         _ if address.is_some() => Err(DeliveryError::Refused(
                             "Coordinator changed or unavailable".into(),
@@ -473,16 +473,21 @@ impl Shell {
             else {
                 return;
             };
-            let (routes, builds) = cx
+            let (global, routes, builds) = cx
                 .background_spawn(async move {
                     let snapshot = docket_core::herdr::window_snapshot();
-                    (config.links(&snapshot), snapshot.map(|s| s.builds))
+                    (
+                        config.global(&snapshot),
+                        config.links(&snapshot),
+                        snapshot.map(|s| s.builds),
+                    )
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
                 if shell.installed.is_none_or(|t| t <= started) {
                     if let Some(model) = &mut shell.model {
                         shell.connections.observe(&routes);
+                        model.global = global;
                         model.routes = routes;
                     }
                     shell.check_ended(cx);

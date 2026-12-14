@@ -1305,6 +1305,7 @@ esac"#,
         shell.model = Some(model);
         shell.pulls.path = Some(s.dir.path().into());
     });
+    s.draw();
     s.hit("Pull requests");
     s.draw();
     s.hit("Approve");

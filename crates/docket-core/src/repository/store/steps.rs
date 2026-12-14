@@ -177,7 +177,13 @@ impl Notice {
         let address = route
             .address()
             .ok_or_else(|| DeliveryError::Invalid(route.to_string()))?;
-        crate::question::delivery::owner_step(address, &self.id, self.state, self.result.as_deref())
+        crate::question::delivery::owner_step(
+            address,
+            &self.id,
+            self.state,
+            self.result.as_deref(),
+            route.notice_suffix(),
+        )
     }
 }
 
