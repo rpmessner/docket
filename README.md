@@ -252,8 +252,7 @@ The owner approves work ahead of time; a coordinating agent picks it up.
 ```sh
 docket go app-1 --owner          # approve a ticket, or an epic and everything under it
 docket ready --go                # approved, unblocked, not yet started
-docket ready --unmarked --json   # should be empty after migration
-docket park-unmarked             # park legacy unmarked work in the main checkout
+docket triage app-1 park --owner # move one ticket to Backlog
 docket ready --go --unclaimed    # excludes known slot waits; check capacity and pulls separately
 docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
 docket capacity --json           # limit, running builds, and the approved tickets that fit
@@ -267,7 +266,8 @@ approval parks affected work with a dated note. Parking clears the ticket's own 
 and suspends inheritance. **Bring back** needs an approved epic. **Mark go** or
 `docket go ID --owner` brings the ticket back with its own approval.
 
-For older repos, run `docket check` and review the tickets without Go. The coordinator
+For older repos, see `docket help migration` for upgrades and repairs. Run `docket check`
+and review the tickets without Go. The coordinator
 can run `docket park-unmarked` once per repo, then commit the changed tickets. This includes
 epics omitted from `ready --unmarked`. A closed ticket with an open blocker also produces
 a warning naming both tickets. Graph and Board label the blocker **in review**.

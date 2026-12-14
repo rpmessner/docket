@@ -69,6 +69,7 @@ fn run() -> Result<ExitCode, CliError> {
     }
     match args::parse(&input)? {
         Request::Help(None) => help::root(),
+        Request::MigrationHelp => help::migration(&mut io::stdout().lock()),
         Request::Help(Some(cmd)) => help::page(cmd, &mut io::stdout().lock()),
         Request::Skill => io::stdout().lock().write_all(include_bytes!("skill.txt")),
         Request::Version => output::version(),

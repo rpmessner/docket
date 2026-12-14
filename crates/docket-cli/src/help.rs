@@ -74,27 +74,70 @@ fn entry(out: &mut impl Write, c: &Command) -> io::Result<()> {
 }
 
 pub(super) fn root() -> io::Result<()> {
-    let mut out = io::stdout().lock();
     writeln!(
-        out,
-        "docket tracks tickets, dependencies and decisions in Markdown files.\n\n{}",
+        io::stdout().lock(),
+        "{}
+
+Read tickets
+  ready, ls, show       Find unblocked work, list tickets or read one ticket.
+  ages, tree, graph     See idle time, ticket families or dependencies.
+Change tickets
+  new, update, note     Create a ticket, edit it or add a note.
+  close, reopen         Close a ticket with a reason or reopen it.
+  stage, dep, doc path  Set a stage, manage blockers or find a document path.
+Questions and steps for the owner
+  question, step        Ask for a decision or request an action.
+Approval
+  go                    Give or remove approval as the owner.
+  triage                Review idle work or park a ticket in Backlog.
+  pull                  Check pull request approvals and requests for fixes.
+Builds and capacity
+  capacity, build-limit Check available slots or set a limit as the owner.
+  stalled, coordinator  Find stalled work or its coordinator.
+  hold, release         Record why work is waiting or lift a hold.
+Setup
+  init, repo            Run docket init --prefix app, then docket repo request.
+  check, ui             Validate tickets or use the Docket window.
+
+Run docket help <command> for examples or docket help migration for repairs.
+Run docket --skill for the agent guide or docket --version for the version.",
         usage(None)
-    )?;
-    for job in [
-        Job::Read,
-        Job::Write,
-        Job::Documents,
-        Job::Questions,
-        Job::Window,
-    ] {
-        writeln!(out, "\n{job:?}")?;
-        for c in COMMANDS.iter().filter(|c| c.job == job) {
-            entry(&mut out, c)?;
-        }
-    }
+    )
+}
+
+pub(super) fn migration(out: &mut impl Write) -> io::Result<()> {
     writeln!(
         out,
-        "\nNew Git repo? Run docket init --prefix app, then docket new 'First task'.\nFor existing tickets, run docket ready, then docket show <id>.\nRun docket help <command> or docket <command> --help for examples.\nPipes get JSON except doc path (bare path). --json forces JSON.\nUse docket --version for the version. Agents: run docket --skill."
+        "Migration and repair
+Run these commands in the main checkout. Only the owner may use --owner.
+
+Copy old records
+  docket copy-records
+    Copy questions and steps without replacing existing local records.
+  docket go --migrate --owner
+    Copy Go marks to the shared store and list ticket files to clean up.
+
+Repair legacy tickets
+  docket ready --unmarked
+    List unmarked work except epics. Run docket check to include epics.
+  docket park-unmarked
+    Move all open tickets without Go to Backlog, including epics.
+    Review and commit the ticket changes.
+
+Remove stale Go marks
+  docket check --clean-closed ID
+    Remove one mark after the ticket closes in the main checkout.
+  docket check --clean-go --owner
+    Remove all marks for closed or missing tickets."
+    )
+}
+
+fn migration_flag(path: &str, flag: &str) -> bool {
+    matches!(
+        (path, flag),
+        ("go", "--migrate")
+            | ("ready", "--unmarked")
+            | ("check", "--clean-closed" | "--clean-go" | "--owner")
     )
 }
 
@@ -110,7 +153,11 @@ pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
         entry(out, child)?;
     }
     writeln!(out, "\nOptions")?;
-    for (flag, value, description) in c.flags {
+    let mut flags = c
+        .flags
+        .iter()
+        .filter(|(flag, _, _)| !migration_flag(c.path, flag));
+    for (flag, value, description) in flags.clone() {
         let label = format!("{flag} {value}");
         writeln!(out, "  {:23} {description}", label.trim_end())?;
     }
@@ -120,9 +167,7 @@ pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
             "  --                      Treat remaining words as literal arguments."
         )?;
     }
-    if matches!(c.job, Job::Write | Job::Read)
-        && c.flags.iter().any(|(_, value, _)| !value.is_empty())
-    {
+    if matches!(c.job, Job::Write | Job::Read) && flags.any(|(_, value, _)| !value.is_empty()) {
         writeln!(out, "  Value options also accept --name=value.")?;
     }
     if c.job != Job::Window {
@@ -146,9 +191,12 @@ pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{COMMANDS, Job, lookup, page};
+    use super::{COMMANDS, Job, lookup, migration, migration_flag, page};
     #[test]
     fn every_parser_entry_has_help_examples_and_all_its_flags() {
+        let mut topic = Vec::new();
+        migration(&mut topic).expect("render migration help");
+        let repairs = String::from_utf8(topic).expect("text");
         for c in COMMANDS {
             let mut parent = None;
             for word in c.path.split_whitespace() {
@@ -166,7 +214,17 @@ mod tests {
                 );
             }
             for (flag, _, description) in c.flags {
-                assert!(text.contains(&format!("  {flag} ")) && !description.is_empty());
+                assert_ne!(*description, "");
+                if migration_flag(c.path, flag) {
+                    assert!(
+                        repairs
+                            .lines()
+                            .any(|line| line.starts_with(&format!("  docket {} ", c.path))
+                                && line.split_whitespace().any(|word| word == *flag))
+                    );
+                } else {
+                    assert!(text.contains(&format!("  {flag} ")));
+                }
             }
             assert!(text.contains("  --help "));
             if c.job != Job::Window {
