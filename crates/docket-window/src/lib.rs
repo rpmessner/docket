@@ -34,6 +34,7 @@ mod navigation;
 mod prose;
 mod pulls;
 mod questions;
+mod selection;
 mod server;
 mod shot;
 mod theme;
@@ -90,6 +91,7 @@ struct Shell {
     screen: State,
     desk: desk::Desk,
     divider: divider::Divider,
+    selection: selection::Selection,
     desk_focus: Option<gpui::FocusHandle>,
     divider_focus: Option<gpui::FocusHandle>,
     live: Option<BTreeSet<String>>,
@@ -205,6 +207,7 @@ impl Shell {
         Self {
             model: None,
             divider: divider::Divider::load(journal.as_ref()),
+            selection: selection::Selection::default(),
             desk_focus: None,
             divider_focus: None,
             journal,
