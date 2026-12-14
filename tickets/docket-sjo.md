@@ -2,7 +2,7 @@
 id: docket-sjo
 title: "A ticket can be blocked by a ticket in another repo"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "A ticket can be blocked by a ticket in another configured repo; unknown or unreachable always blocks; check, readiness, notices and the window respect it; tests and gate pass."
 ---
 
 Owner, 2026-12-13: 'I am not sure if we are able to add blockers cross-project, but that should definitely be a thing.' Today `docket dep add <id> <blocker>` takes ids in one repo; only a hold can wait on a ticket in another configured repo, and a hold is a coordinator's temporary record, not part of the plan.
