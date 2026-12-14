@@ -184,7 +184,7 @@ impl Shell {
         if !approved.is_empty() {
             sections.push(heading("Approved").pb_1());
             for row in &approved {
-                sections.push(Self::approved_row(row, t, cx));
+                sections.push(self.approved_row(row, t, cx));
             }
         }
         Self::blocked_rows(&mut sections, blocked, t, cx);
@@ -289,10 +289,11 @@ impl Shell {
         }
     }
 
-    fn approved_row(row: &super::pickup::Approved<'_>, t: Theme, cx: &Context<Self>) -> Div {
+    fn approved_row(&self, row: &super::pickup::Approved<'_>, t: Theme, cx: &Context<Self>) -> Div {
         let id = row.ticket.id.clone();
         let label = row.state.label();
-        let go = super::wording(row.ticket).label;
+        let trial = self.trial_card(&id, GoText, t, cx);
+        let go = super::wording(row.ticket).label.filter(|_| trial.is_none());
         let title = div()
             .id(SharedString::from(format!("approved-{id}")))
             .map(crate::hit!(format!("{label} {id}")))
@@ -320,9 +321,11 @@ impl Shell {
                     .children(go),
             )
             .child(title)
-            .when_some(row.reason.clone(), |d, reason| {
-                d.child(GoText.plain(cx, reason))
-            })
+            .when_some(
+                row.reason.clone().filter(|_| trial.is_none()),
+                |d, reason| d.child(GoText.plain(cx, reason)),
+            )
+            .children(trial)
             .when_some(row.owner_step.clone(), |c, step| {
                 c.child(
                     div()

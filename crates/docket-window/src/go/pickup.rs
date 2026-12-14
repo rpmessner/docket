@@ -150,7 +150,8 @@ impl Shell {
                     &self.pulls,
                     &repo.root,
                     ticket,
-                    graph::building(ticket, self.live.as_ref()),
+                    graph::building(ticket, self.live.as_ref())
+                        && repo.owner_hold(id, self.live.as_ref()).is_none(),
                 );
                 if row.state == Pickup::Unclaimed {
                     row.warning = self.pickup_warning(&repo.root, id);

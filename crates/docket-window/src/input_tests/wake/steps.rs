@@ -36,6 +36,53 @@ fn type_reason(s: &mut Session, text: &str) {
     s.draw();
 }
 #[test]
+fn owner_trial() {
+    if !isolated("steps::owner_trial") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let (mut s, store) = open(width);
+        let rows = store.list().unwrap();
+        let trial = rows
+            .iter()
+            .find(|r| r.ticket.as_deref() == Some("test-6"))
+            .unwrap();
+        s.reveal("Go", "›");
+        s.hit("Go");
+        s.bounds("waiting on you test-6");
+        capture(&mut s, width, "trial-go");
+        s.text_at(&trial.instruction, 0);
+        s.bounds(&format!("Done {}", trial.id));
+        s.bounds(&format!("Cannot do {}", trial.id));
+        s.hit("waiting on you test-6");
+        capture(&mut s, width, "trial-ticket");
+        s.text_at(&trial.instruction, 0);
+        s.text_at(&format!("Agent's next step: {}", trial.then), 0);
+        let expected = if width > 860. {
+            s.hit("Close");
+            s.hit(&format!("Done {}", trial.id));
+            State::Done
+        } else {
+            s.hit(&format!("Cannot do {}", trial.id));
+            type_reason(&mut s, "No display available");
+            s.hit("Send reason");
+            State::CannotDo
+        };
+        s.draw();
+        assert!(
+            store
+                .list()
+                .unwrap()
+                .iter()
+                .any(|r| r.id == trial.id && r.state == expected)
+        );
+        s.shell.update(&mut s.app, |shell, _| {
+            assert!(shell.repo().unwrap().owner_hold("test-6", None).is_none());
+        });
+    }
+}
+
+#[test]
 fn links_and_results() {
     if !isolated("steps::links_and_results") {
         return;
@@ -243,7 +290,7 @@ fn selection() {
     assert_eq!(
         s.copied(),
         Some(format!(
-            "{}\nThen: {}\njust backup",
+            "{}\nAgent's next step: {}\njust backup",
             first.instruction, first.then
         ))
     );
