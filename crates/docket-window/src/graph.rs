@@ -140,6 +140,7 @@ pub(super) struct Viewport {
     pub(super) capture_motion: Option<bool>,
     anchor: Option<Pos>,
     current: usize,
+    parked_epic: Option<String>,
     origin: Pos,
     frame: Pos,
     pub(super) manual: Option<Camera>,
@@ -160,6 +161,7 @@ impl Default for Viewport {
             capture_motion: None,
             anchor: None,
             current: 0,
+            parked_epic: None,
             origin: Pos::default(),
             frame: Pos::default(),
             manual: None,
@@ -171,6 +173,16 @@ impl Default for Viewport {
     }
 }
 impl Viewport {
+    // The shell reuses its selection for the other finder. Keep the epic by
+    // ID, not diagram index: reloads can reorder epics while Graph is hidden.
+    pub(super) fn park(&mut self, epic: Option<String>) {
+        self.parked_epic = epic;
+        self.selected = None;
+        self.invalidate();
+    }
+    pub(super) fn resume(&mut self) -> Option<String> {
+        self.parked_epic.take()
+    }
     pub(super) fn invalidate(&mut self) {
         self.diagrams = None;
     }
