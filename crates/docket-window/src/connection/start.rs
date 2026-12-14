@@ -56,17 +56,65 @@ fn focus_reply(reply: &str, target: &str) -> Result<String, String> {
     }
 }
 
-fn invoke(command: &Path, root: &Path, expected: Option<&str>) -> Result<String, String> {
+fn start_reply(reply: &str) -> Option<&str> {
+    let mut lines = reply.lines();
+    let first = lines.next()?;
+    let address = if let Some(second) = lines.next() {
+        let (repo, detail) = first.rsplit_once(": last coordinator ")?;
+        let (old, time) = detail.split_once(" ended by hang-up at ")?;
+        if lines.next().is_some()
+            || repo.trim().is_empty()
+            || old.is_empty()
+            || old.contains(char::is_whitespace)
+            || time.trim().is_empty()
+        {
+            return None;
+        }
+        second.strip_prefix(&format!("{repo}: resumed {old} at "))?
+    } else {
+        let message = first
+            .trim()
+            .rsplit_once(": ")
+            .map_or(first.trim(), |(_, m)| m);
+        message
+            .strip_prefix("already running at ")
+            .or_else(|| message.strip_prefix("started at "))?
+    };
+    (!address.is_empty() && !address.contains(char::is_whitespace)).then_some(address)
+}
+
+fn invoke(
+    command: &Path,
+    root: &Path,
+    expected: Option<&str>,
+    fresh: bool,
+) -> Result<String, String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    let directory = executable
+        .parent()
+        .ok_or("Cannot locate the running docket")?;
+    let inherited = std::env::var_os("PATH");
+    let paths = std::iter::once(directory.to_owned())
+        .chain(inherited.iter().flat_map(std::env::split_paths));
     let mut launcher = Command::new(command);
+    launcher.env(
+        "PATH",
+        std::env::join_paths(paths).map_err(|e| e.to_string())?,
+    );
     launcher.arg("--focus");
     if let Some(address) = expected {
         launcher.args(["--expect", address]);
+    } else if fresh {
+        launcher.arg("--fresh");
     }
     launcher.arg(root);
     let output = run(launcher, COMMAND_TIMEOUT)?;
     let stderr = std::str::from_utf8(&output.stderr).unwrap_or("Launcher returned invalid UTF-8");
     if !output.status.success() {
         // argparse prints usage *before* the unknown-option diagnostic.
+        if fresh && (output.status.code() == Some(2) || stderr.contains("--fresh")) {
+            return Err("this launcher cannot start fresh: update coordinator-start".into());
+        }
         if expected.is_some() && (output.status.code() == Some(2) || stderr.contains("--expect")) {
             return Err(UPDATE.into());
         }
@@ -82,16 +130,8 @@ fn invoke(command: &Path, root: &Path, expected: Option<&str>) -> Result<String,
     if let Some(target) = expected {
         return focus_reply(reply, target);
     }
-    let line = reply.trim();
-    let address = |phrase: &str| {
-        line.strip_prefix(phrase).or_else(|| {
-            line.rsplit_once(&format!(": {phrase}"))
-                .map(|(_, address)| address)
-        })
-    };
-    address("already running at ")
-        .or_else(|| address("started at "))
-        .filter(|a| !a.is_empty() && !a.contains(char::is_whitespace))
+    start_reply(reply)
+        .filter(|_| !fresh || reply.lines().count() == 1)
         .map(str::to_owned)
         .ok_or_else(|| "Start command did not report a terminal address. Check Herdr.".into())
 }
@@ -101,9 +141,10 @@ fn launch(
     root: &Path,
     original: &Link,
     command: &Path,
-    expected: Option<&str>,
+    event: Event,
 ) -> (Option<Link>, Result<(), String>) {
-    let read = || config.link(root, &docket_core::herdr::snapshot());
+    let expected = original.route.address().filter(|_| event == Event::Focus);
+    let read = || config.link(root, &docket_core::herdr::window_snapshot());
     let Some(before) = read() else {
         return (None, Err(Route::NotConfigured.to_string()));
     };
@@ -123,13 +164,20 @@ fn launch(
         };
         return (Some(before), result);
     }
-    if expected.is_none() && !before.state(false).can_start() {
+    let Ok(confirmed) = step(before.state(false), event) else {
+        return (
+            Some(before),
+            Err("Sessions changed. No start command ran.".into()),
+        );
+    };
+    if before.ended != original.ended {
         return (
             Some(before),
             Err("Sessions changed. No start command ran.".into()),
         );
     }
-    let address = match invoke(command, root, expected) {
+    let fresh = confirmed.effects.contains(&Effect::LaunchFresh);
+    let address = match invoke(command, root, expected, fresh) {
         Ok(a) => a,
         Err(e) => return (read(), Err(e)),
     };
@@ -167,12 +215,7 @@ impl Shell {
         self.connections.pending.get(&link.main) == Some(&State::Starting)
     }
 
-    pub(super) fn coordinator_action(
-        &mut self,
-        root: &Path,
-        expected: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn coordinator_action(&mut self, root: &Path, event: Event, cx: &mut Context<Self>) {
         let Some(model) = &self.model else { return };
         let Some(link) = model.routes.get(root) else {
             return;
@@ -183,19 +226,13 @@ impl Shell {
             .get(&link.main)
             .copied()
             .unwrap_or_else(|| link.state(self.delivery_trouble(root)));
-        let event = if expected.is_some() {
-            Event::Focus
-        } else {
-            Event::Start
-        };
         let Ok(next) = step(state, event) else { return };
-        let expected = match next.effects {
-            [Effect::FocusTerminal] if link.route.address() == expected => {
-                expected.map(str::to_owned)
-            }
-            [Effect::Launch] => None,
-            _ => return,
-        };
+        if !matches!(
+            next.effects,
+            [Effect::FocusTerminal | Effect::Launch | Effect::LaunchFresh]
+        ) {
+            return;
+        }
         let Some(command) = model.routing.launcher(root) else {
             return;
         };
@@ -208,16 +245,15 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let (main, root, link, result) = cx
                 .background_spawn(async move {
-                    let (link, result) =
-                        launch(&config, &root, &original, &command, expected.as_deref());
+                    let (link, result) = launch(&config, &root, &original, &command, event);
                     (original.main, root, link, result)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
                 shell.connections.pending.remove(&main);
-                shell.replace_link(&root, link);
+                shell.replace_link(&root, link, cx);
                 if let Err(reason) = result {
-                    shell.connections.errors.insert(root, reason);
+                    shell.connections.errors.insert(root, (event, reason));
                 } else if next.to == State::Starting {
                     shell.wake_ready(cx);
                 }
@@ -231,6 +267,29 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn start_accepts_only_matching_resume_lines_or_a_single_confirmation() {
+        let first = "alpha: last coordinator t1 ended by hang-up at 10:30";
+        for reply in [
+            "alpha: started at t2",
+            "already running at t2",
+            &format!("{first}\nalpha: resumed t1 at t2\n"),
+        ] {
+            assert_eq!(start_reply(reply), Some("t2"));
+        }
+        for suffix in [
+            "beta: resumed t1 at t2",
+            "alpha: resumed t3 at t2",
+            "alpha: resumed t1 at ",
+            "alpha: started at t2",
+            "alpha: resumed t1 at t2\nextra",
+            "alpha: resumed t1 at t2 extra",
+        ] {
+            assert_eq!(start_reply(&format!("{first}\n{suffix}")), None);
+        }
+        assert_eq!(start_reply("noise\nalpha: started at t2"), None);
+    }
+
     #[test]
     fn focus_accepts_only_one_confirmation_for_the_requested_terminal() {
         for reply in ["alpha: focused t42\n", "alpha: already running at t42"] {

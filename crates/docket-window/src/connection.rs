@@ -1,6 +1,6 @@
 mod start;
 use crate::{Shell, selection::Pane::Go as GoText, theme::Theme};
-use docket_core::coordinator::link::{Link, Session, State};
+use docket_core::coordinator::link::{Event, Link, Session, State};
 use gpui::{Div, Window, div, prelude::*, px, rgb};
 use std::{
     collections::BTreeMap,
@@ -12,9 +12,19 @@ use std::{
 pub(super) struct Actions {
     choosing: BTreeMap<PathBuf, Result<(), String>>,
     pending: BTreeMap<PathBuf, State>,
-    errors: BTreeMap<PathBuf, String>,
+    errors: BTreeMap<PathBuf, (Event, String)>,
     visible: Option<PathBuf>,
     checking: Option<gpui::Task<()>>,
+}
+
+impl Actions {
+    pub(super) fn observe(&mut self, routes: &BTreeMap<PathBuf, Link>) -> bool {
+        let before = self.errors.len();
+        self.errors.retain(|root, (event, _)| {
+            *event != Event::Focus || routes.get(root).is_some_and(|l| !l.clears_focus_error())
+        });
+        before != self.errors.len()
+    }
 }
 
 pub(super) struct Tip(pub String, pub Theme);
@@ -33,8 +43,8 @@ impl Render for Tip {
     }
 }
 
-fn age(s: &Session) -> String {
-    let Some(start) = s.created_ms else {
+fn age(start: Option<u64>) -> String {
+    let Some(start) = start else {
         return "age unknown".into();
     };
     let Ok(now) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else {
@@ -75,11 +85,17 @@ impl Shell {
     }
 
     // A late observation must never reinsert a checkout removed by a config reload.
-    fn replace_link(&mut self, root: &Path, link: Option<Link>) {
+    fn replace_link(&mut self, root: &Path, link: Option<Link>, cx: &Context<Self>) {
         let Some(model) = &mut self.model else { return };
         if let Some(link) = link {
             if let Some(current) = model.routes.get_mut(root) {
                 *current = link;
+                if current.clears_focus_error()
+                    && matches!(self.connections.errors.get(root), Some((Event::Focus, _)))
+                {
+                    self.connections.errors.remove(root);
+                }
+                self.check_ended(cx);
             }
         } else {
             model.routes.remove(root);
@@ -117,6 +133,24 @@ impl Shell {
                     format!("Coordinator: {name}")
                 }
             }
+            State::Ended | State::EndedGlobal => {
+                let mut summary = format!(
+                    "Coordinator ended {} ago",
+                    age(Some(link.ended.as_ref()?.when))
+                );
+                if (detail || self.model.as_ref()?.routing.launcher(root).is_none())
+                    && let Some(address) = link.route.address()
+                {
+                    summary.push_str(" · ");
+                    summary.push_str(link.name.as_deref().unwrap_or(address));
+                    summary.push_str(" (global)");
+                }
+                if let Some(message) = warning {
+                    summary.push_str(" · ");
+                    summary.push_str(&message);
+                }
+                summary
+            }
             State::Choose => choice(&crate::model::name(root), link),
             State::Offline => warning.unwrap_or_else(|| "Cannot verify sessions in Herdr.".into()),
             State::None => warning.unwrap_or_else(|| absent(root)),
@@ -135,6 +169,8 @@ impl Shell {
             State::Offline
             | State::Connected
             | State::Global
+            | State::Ended
+            | State::EndedGlobal
             | State::Choose
             | State::Trouble
             | State::None => None,
@@ -150,7 +186,7 @@ impl Shell {
         let link = self.link(root)?;
         let status = crate::selection::Pane::Status;
         let mut group = div().flex().flex_col().items_start().gap_1().text_sm();
-        if let Some(reason) = self.connections.errors.get(root) {
+        if let Some((_, reason)) = self.connections.errors.get(root) {
             group = group.child(
                 div()
                     .map(crate::hit!(reason.clone()))
@@ -165,8 +201,9 @@ impl Shell {
         let state = link.state(self.delivery_trouble(root));
         let focus = state.can_focus();
         let start = state.can_start();
+        let resume = state.can_resume();
         let warning = self.coordinator_warning(root).is_some();
-        if (!focus && !start) || warning || !link.stale.is_empty() {
+        if resume || (!focus && !start) || warning || !link.stale.is_empty() {
             group = group.child(
                 div()
                     .when(warning, |d| {
@@ -176,15 +213,34 @@ impl Shell {
                     .child(status.plain(cx, text)),
             );
         }
-        if (focus || start) && self.model.as_ref()?.routing.launcher(root).is_none() {
+        if (focus || start || resume) && self.model.as_ref()?.routing.launcher(root).is_none() {
             return Some(group.child(status.plain(cx, "Launcher needed. Set coordinator_start.")));
         }
         let mut buttons = div().flex().flex_wrap().gap_2().max_w_full();
+        if resume {
+            for (id, label, event) in [
+                ("resume-coordinator", "Resume coordinator", Event::Resume),
+                ("fresh-coordinator", "Start a new one", Event::Fresh),
+            ] {
+                let path = root.to_owned();
+                buttons = buttons.child(
+                    t.button(id, label.into(), event == Event::Resume)
+                        .px_2()
+                        .border_1()
+                        .border_color(rgb(t.border))
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.coordinator_action(&path, event, cx);
+                        })),
+                );
+            }
+        }
         if focus {
             let address = link.route.address()?.to_owned();
             let name = link.name.as_deref().unwrap_or(&address);
             let global = matches!(link.route, docket_core::coordinator::Route::Global { .. });
-            let label = if global {
+            let label = if resume {
+                format!("{name} (global)")
+            } else if global {
                 format!("Coordinator: {name} (global)")
             } else {
                 format!("Coordinator: {name}")
@@ -192,12 +248,15 @@ impl Shell {
             let path = root.to_owned();
             buttons = buttons.child(
                 t.button("focus-coordinator", label, false)
+                    .when(resume, Styled::px_2)
                     .max_w_full()
                     .truncate()
                     .border_1()
                     .border_color(rgb(t.border))
                     .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.coordinator_action(&path, Some(&address), cx);
+                        if shell.link(&path).and_then(|l| l.route.address()) == Some(&address) {
+                            shell.coordinator_action(&path, Event::Focus, cx);
+                        }
                     })),
             );
         }
@@ -216,11 +275,11 @@ impl Shell {
                     .border_1()
                     .border_color(rgb(t.border))
                     .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.coordinator_action(&path, None, cx);
+                        shell.coordinator_action(&path, Event::Start, cx);
                     })),
             );
         }
-        Some(group.when(focus || start, |d| d.child(buttons)))
+        Some(group.when(focus || start || resume, |d| d.child(buttons)))
     }
 
     // Opening Go must not expose a Start button from an earlier poll. Leaving
@@ -247,7 +306,7 @@ impl Shell {
         self.connections.checking = Some(cx.spawn(async move |this, cx| {
             let (root, link) = cx
                 .background_spawn(async move {
-                    let link = config.link(&root, &docket_core::herdr::snapshot());
+                    let link = config.link(&root, &docket_core::herdr::window_snapshot());
                     (root, link)
                 })
                 .await;
@@ -257,7 +316,7 @@ impl Shell {
                     .link(&root)
                     .is_some_and(|l| l.state(false) == State::None)
                 {
-                    shell.replace_link(&root, link);
+                    shell.replace_link(&root, link, cx);
                     shell.wake_ready(cx);
                 }
                 cx.notify();
@@ -276,7 +335,7 @@ impl Shell {
         if let Some(progress) = self.progress(link) {
             return Some(panel.child(GoText.plain(cx, progress)));
         }
-        let error = self.connections.errors.get(root);
+        let error = self.connections.errors.get(root).map(|(_, reason)| reason);
         if let Some(reason) = error {
             panel = panel.child(
                 div()
@@ -310,7 +369,7 @@ impl Shell {
                             t.button("start-coordinator", "Start coordinator".into(), false)
                                 .map(crate::hit!("Go start coordinator"))
                                 .on_click(cx.listener(move |shell, _, _, cx| {
-                                    shell.coordinator_action(&path, None, cx);
+                                    shell.coordinator_action(&path, Event::Start, cx);
                                 })),
                         )
                         .child(
@@ -357,7 +416,13 @@ impl Shell {
         for (i, s) in link.sessions.iter().enumerate() {
             let session = s.clone();
             let path = root.to_owned();
-            let label = format!("{} · {} · {} · {}", s.name, s.address, s.program, age(s));
+            let label = format!(
+                "{} · {} · {} · {}",
+                s.name,
+                s.address,
+                s.program,
+                age(s.created_ms)
+            );
             rows = rows.child(
                 div()
                     .flex()
@@ -397,7 +462,7 @@ impl Shell {
             let (root, result, link) = cx
                 .background_spawn(async move {
                     let result = config.choose(&path, &selected);
-                    let link = config.link(&path, &docket_core::herdr::snapshot());
+                    let link = config.link(&path, &docket_core::herdr::window_snapshot());
                     (path, result, link)
                 })
                 .await;
@@ -409,7 +474,7 @@ impl Shell {
                         .choosing
                         .insert(root.clone(), Err(e.to_string()));
                 }
-                shell.replace_link(&root, link);
+                shell.replace_link(&root, link, cx);
                 shell.wake_ready(cx);
                 cx.notify();
             }));

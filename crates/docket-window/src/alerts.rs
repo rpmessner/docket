@@ -177,7 +177,30 @@ impl Shell {
         }
     }
 
+    pub(super) fn check_ended(&mut self, cx: &Context<Self>) {
+        let Some(model) = &self.model else { return };
+        if model.notifications == Some(false) {
+            return;
+        }
+        for (root, link) in &model.routes {
+            if let Some(ended) = &link.ended {
+                let key = format!("coordinator-ended:{}", ended.address);
+                if self.alerts.seen.insert(key.clone()) {
+                    self.alerts.dispatch(
+                        Notification {
+                            key,
+                            title: "docket".into(),
+                            body: format!("{}: coordinator ended", name(root)),
+                        },
+                        cx,
+                    );
+                }
+            }
+        }
+    }
+
     pub(super) fn check_alerts(&mut self, cx: &Context<Self>) {
+        self.check_ended(cx);
         let Some(model) = &self.model else { return };
         let mut settled = true;
         let mut questions = BTreeSet::new();

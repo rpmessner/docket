@@ -30,6 +30,8 @@ pub(crate) struct Terminal {
     pub(crate) address: Option<String>,
     pub(crate) name: Option<String>,
     pub(crate) created_ms: Option<u64>,
+    pub(crate) finished_ms: Option<u64>,
+    pub(crate) exit_code: Option<i32>,
     state: State,
     pub(crate) labels: Option<Labels>,
     pub(crate) cwd: Option<PathBuf>,
@@ -84,6 +86,7 @@ impl Terminal {
 pub struct Snapshot {
     pub builds: Vec<String>,
     pub(crate) terminals: BTreeMap<String, Terminal>,
+    pub(crate) finished: BTreeMap<String, Terminal>,
 }
 
 /// A successful empty result differs from an unavailable or incomplete snapshot.
@@ -118,6 +121,40 @@ pub fn building_ids(labels: &[String]) -> BTreeSet<String> {
 /// Returns an error rather than a partial count if any query fails.
 pub fn live_builds() -> io::Result<Vec<String>> {
     snapshot().map(|s| s.builds)
+}
+
+/// History is optional and never participates in routing or build counts. Read live
+/// terminals last so a replacement during the history scan wins.
+/// # Errors
+/// Returns the live snapshot error if Herdr is unavailable.
+pub fn window_snapshot() -> io::Result<Snapshot> {
+    let history = coordinator_history();
+    let mut live = snapshot()?;
+    // Never surface an older hang-up from a partial scan.
+    if let Ok(finished) = history {
+        live.finished = finished;
+    }
+    Ok(live)
+}
+
+fn coordinator_history() -> io::Result<BTreeMap<String, Terminal>> {
+    let deadline = Instant::now()
+        .checked_add(Duration::from_millis(250))
+        .ok_or(io::ErrorKind::TimedOut)?;
+    let listing: Listing = query(
+        &["ls", "--all", "--label", "role=coordinator", "--json"],
+        deadline,
+    )?;
+    let mut finished = BTreeMap::new();
+    for entry in listing.terminals {
+        if matches!(entry.state, State::Finished) {
+            let t: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
+            if !t.live() && t.address.as_ref() == Some(&entry.address) {
+                finished.insert(entry.address, t);
+            }
+        }
+    }
+    Ok(finished)
 }
 
 /// Read build labels and coordinator candidates under one deadline.

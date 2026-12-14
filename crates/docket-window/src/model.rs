@@ -191,7 +191,7 @@ impl Model {
         })
     }
     pub(super) fn refresh_routes(&mut self) -> std::io::Result<Vec<String>> {
-        let snapshot = docket_core::herdr::snapshot();
+        let snapshot = docket_core::herdr::window_snapshot();
         self.routes = self.routing.links(&snapshot);
         self.watched_contacts = self.routing.watched_contacts(&snapshot);
         snapshot.map(|s| s.builds)

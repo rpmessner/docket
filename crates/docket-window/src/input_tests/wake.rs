@@ -18,7 +18,18 @@ fn isolated(test: &str) -> bool {
     let bin = tempfile::tempdir().expect("bin");
     stub(
         bin.path(),
-        r#"case "$1" in
+        r#"if test -f "$TMPDIR/ended"; then
+  read -r repo < "$TMPDIR/ended"
+  read -r ended_ms < "$TMPDIR/ended-ms"
+  case "$*" in
+    'ls --all --label role=coordinator --json') echo '{"terminals":[{"address":"t37","state":"finished"},{"address":"t38","state":"finished"}]}'; exit 0 ;;
+    'get t37 --json') echo '{"address":"t37","state":"finished","cwd":"'"$repo"'","labels":{"role":"coordinator"},"exit_code":143,"finished_ms":1000}'; exit 0 ;;
+    'get t38 --json') code=129; test ! -f "$TMPDIR/normal" || code=0
+      test ! -f "$TMPDIR/other" || repo="$TMPDIR"
+      echo '{"address":"t38","state":"finished","cwd":"'"$repo"'","labels":{"role":"coordinator"},"exit_code":'"$code"',"finished_ms":'"$ended_ms"'}'; exit 0 ;;
+  esac
+fi
+case "$1" in
 ls) if test -f "$TMPDIR/parallel"; then echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/two"; then echo '{"terminals":[{"address":"t42","state":"live"},{"address":"t43","state":"live"}]}'; elif test -f "$TMPDIR/root"; then echo '{"terminals":[{"address":"t99","state":"finished"},{"address":"t42","state":"live"}]}'; elif test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/offline"; then exit 1; else echo '{"terminals":[{"address":"t99","state":"live"}]}'; fi ;;
 label) echo "$*" >> "$TMPDIR/labels"; test "$3" != role= || touch "$TMPDIR/unlabelled-$2"; exec "$0" get "$2" --json ;;
 get) if test -f "$TMPDIR/root"; then
@@ -40,7 +51,17 @@ send) if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 1
 esac"#,
     );
     fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc");
-    let mut runner = Command::new(env::current_exe().expect("runner"));
+    let mut executable = env::current_exe().expect("runner");
+    if test == "coordinator_controls" {
+        let dir = bin.path().join("running docket");
+        fs::create_dir(&dir).unwrap();
+        let docket = dir.join("docket");
+        fs::copy(executable, &docket).unwrap();
+        executable = docket;
+        stub(bin.path(), "exit 1");
+        fs::rename(bin.path().join("gh"), bin.path().join("docket")).unwrap();
+    }
+    let mut runner = Command::new(executable);
     if test.starts_with("steps::") {
         runner.env_clear().env("HOME", bin.path());
         if let Some(dir) = env::var_os("DOCKET_STEP_SHOTS") {
@@ -993,6 +1014,107 @@ fn session_between_render_and_click() {
 }
 
 #[test]
+fn ended_coordinator() {
+    if !isolated("ended_coordinator") {
+        return;
+    }
+    let bin = env::temp_dir();
+    stub(
+        &bin,
+        r#"printf '%s\n' "$@" >> "$TMPDIR/calls"
+if test "$2" = --expect; then
+  echo "alpha: focused $3"
+elif test "$2" = --fresh; then
+  if test -f "$TMPDIR/old"; then echo 'unrecognized arguments: --fresh' >&2; exit 2; fi
+  echo "$3" > "$TMPDIR/root"
+  echo 'alpha: started at t42'
+else
+  echo "$2" > "$TMPDIR/root"
+  echo 'alpha: last coordinator t38 ended by hang-up at 12:34'
+  echo 'alpha: resumed t38 at t42'
+fi"#,
+    );
+    fs::rename(bin.join("gh"), bin.join("coordinator-start")).expect("launcher");
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 689.);
+        let root = s.dir.path().join("alpha");
+        stub(s.dir.path(), "echo '[]'");
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.alerts = crate::alerts::Alerts::new(move |notice| {
+                tx.send(notice.body.clone()).expect("notice");
+                Ok(())
+            });
+        });
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        for (file, value) in [
+            ("ended", root.display().to_string()),
+            ("ended-ms", now.to_string()),
+        ] {
+            writeln!(fs::File::create_new(bin.join(file)).unwrap(), "{value}").unwrap();
+        }
+        fs::File::create(bin.join("normal")).unwrap();
+        reload(&mut s, None);
+        s.bounds("Start coordinator");
+        fs::remove_file(bin.join("normal")).unwrap();
+        fs::File::create(bin.join("offline")).unwrap();
+        reload(&mut s, None);
+        fs::remove_file(bin.join("offline")).unwrap();
+        coordinator_at(&root);
+        reload(&mut s, None);
+        s.bounds("Coordinator: t42");
+        assert!(rx.try_recv().is_err());
+        fs::remove_file(bin.join("root")).unwrap();
+        reload(&mut s, Some("t99"));
+        let resume = s.bounds("Resume coordinator");
+        let fresh = s.bounds("Start a new one");
+        let focus = s.bounds("lead (global)");
+        assert_eq!(resume.origin.y, fresh.origin.y);
+        assert_eq!(resume.origin.y, focus.origin.y);
+        assert!(focus.right() < s.bounds("build indicator").left());
+        s.shell.update(&mut s.app, |shell, _| {
+            let text = shell.connection_text(&root, true).unwrap();
+            assert!(
+                text.starts_with("Coordinator ended ") && text.ends_with(" ago · lead (global)")
+            );
+        });
+        watch_shot(&mut s, &format!("ended-global-{width}"));
+        assert_eq!(rx.try_recv().unwrap(), "alpha: coordinator ended");
+        s.hit("lead (global)");
+        s.hit("Resume coordinator");
+        s.bounds("Coordinator: t42");
+        fs::remove_file(bin.join("root")).unwrap();
+        reload(&mut s, None);
+        watch_shot(&mut s, &format!("ended-{width}"));
+        fs::File::create(bin.join("old")).unwrap();
+        s.hit("Start a new one");
+        s.bounds("this launcher cannot start fresh: update coordinator-start");
+        fs::remove_file(bin.join("old")).unwrap();
+        s.hit("Start a new one");
+        s.bounds("Coordinator: t42");
+        assert!(rx.try_recv().is_err());
+        assert_eq!(
+            fs::read_to_string(bin.join("calls")).unwrap(),
+            format!(
+                "--focus\n--expect\nt99\n{0}\n--focus\n{0}\n--focus\n--fresh\n{0}\n--focus\n--fresh\n{0}\n",
+                root.display()
+            )
+        );
+        fs::remove_file(bin.join("root")).unwrap();
+        fs::File::create(bin.join("other")).unwrap();
+        reload(&mut s, None);
+        s.bounds("Resume coordinator");
+        assert_eq!(rx.try_recv().unwrap(), "alpha: coordinator ended");
+        for file in ["calls", "other", "ended", "ended-ms"] {
+            fs::remove_file(bin.join(file)).unwrap();
+        }
+    }
+}
+
+#[test]
 fn coordinator_controls() {
     if !isolated("coordinator_controls") {
         return;
@@ -1002,6 +1124,7 @@ fn coordinator_controls() {
         &bin,
         r#"printf '%s\n' "$@" >> "$TMPDIR/calls"
 test "$1" = --focus || exit 2
+printf '%s\n' "$PATH" "$(command -v docket)" > "$TMPDIR/path"
 if test "$2" = --expect; then
   test "$#" = 4 || exit 2
   if test "$3" = t99; then echo "alpha: already running at $3"; else echo "alpha: focused $3"; fi
@@ -1022,6 +1145,16 @@ fi"#,
         watch_shot(&mut s, &format!("connected-{width}"));
         s.hit("Coordinator: t42");
         assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
+        let exe = env::current_exe().unwrap();
+        assert_eq!(
+            fs::read_to_string(bin.join("path")).unwrap(),
+            format!(
+                "{}:{}\n{}\n",
+                exe.parent().unwrap().display(),
+                env::var("PATH").unwrap(),
+                exe.display()
+            )
+        );
         fs::remove_file(bin.join("root")).expect("gone");
         reload(&mut s, Some("t99"));
         watch_shot(&mut s, &format!("global-{width}"));
@@ -1081,12 +1214,15 @@ exit 1"#,
     fs::File::create_new(bin.join("old")).expect("old");
     s.hit("Coordinator: t42");
     s.bounds("This launcher cannot focus: update coordinator-start");
+    install(&mut s, Model::read(config.path()));
+    assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
     fs::remove_file(bin.join("old")).expect("updated");
     s.hit("Coordinator: t42");
     s.bounds("Terminal t42 is gone.");
     s.bounds("Start coordinator");
     coordinator_at(&root);
     install(&mut s, Model::read(config.path()));
+    assert!(!s.visible("Terminal t42 is gone."));
     fs::remove_file(bin.join("root")).expect("gone");
     fs::File::create_new(bin.join("offline")).expect("offline");
     s.hit("Coordinator: t42");

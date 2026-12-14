@@ -1,4 +1,4 @@
-//! Each complete observation replaces the previous one. Only Empty authorizes a launch.
+//! Each complete observation replaces the previous one. Only verified absence permits launch.
 use super::{Config, Route};
 use crate::herdr::{self, Snapshot, Terminal};
 use std::{
@@ -9,25 +9,33 @@ use std::{
 };
 
 docket_fsm::machine! {
-    states { Offline, Connected, Global, Choose, Trouble, None, Starting, Focusing }
-    events { Unavailable, Found, Fallback, Candidates, DeliveryProblem, Empty, Start, Focus, Select }
-    effects { Launch, FocusTerminal, Label }
-    refusals { NotEmpty, NotConnected, NotChoosing, Busy }
+    states { Offline, Connected, Global, Choose, Trouble, None, Ended, EndedGlobal, Starting, Focusing }
+    events { Unavailable, Found, Fallback, Candidates, DeliveryProblem, Empty, Hangup, HangupGlobal, Start, Resume, Fresh, Focus, Select }
+    effects { Launch, LaunchFresh, FocusTerminal, Label, ClearFocusError }
+    refusals { NotEmpty, NotEnded, NotConnected, NotChoosing, Busy }
     transitions {
-        Offline | Connected | Global | Choose | Trouble | None | Starting | Focusing + Unavailable => Offline;
-        Offline | Connected | Global | Choose | Trouble | None | Starting | Focusing + Found => Connected;
-        Offline | Connected | Global | Choose | Trouble | None | Starting | Focusing + Fallback => Global;
-        Offline | Connected | Global | Choose | Trouble | None | Starting | Focusing + Candidates => Choose;
-        Offline | Connected | Global | Choose | Trouble | None | Starting | Focusing + DeliveryProblem => Trouble;
-        Offline | Connected | Global | Choose | Trouble | None | Starting | Focusing + Empty => None;
+        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + Unavailable => Offline;
+        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + Found => Connected / [ClearFocusError];
+        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + Fallback => Global / [ClearFocusError];
+        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + Candidates => Choose / [ClearFocusError];
+        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + DeliveryProblem => Trouble;
+        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + Empty => None / [ClearFocusError];
+        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + Hangup => Ended / [ClearFocusError];
+        Offline | Connected | Global | Choose | Trouble | None | Ended | EndedGlobal | Starting | Focusing + HangupGlobal => EndedGlobal / [ClearFocusError];
         None | Global + Start => Starting / [Launch];
-        Connected | Global + Focus => Focusing / [FocusTerminal];
+        Ended | EndedGlobal + Resume => Starting / [Launch];
+        Ended | EndedGlobal + Fresh => Starting / [LaunchFresh];
+        Connected | Global | EndedGlobal + Focus => Focusing / [FocusTerminal];
         Choose + Select => Choose / [Label];
     }
     refuse {
-        Offline | Connected | Choose | Trouble + Start => NotEmpty;
-        Offline | Choose | Trouble | None + Focus => NotConnected;
-        Offline | Connected | Global | Trouble | None + Select => NotChoosing;
+        Offline | Connected | Choose | Trouble | Ended | EndedGlobal + Start => NotEmpty;
+        Offline | Connected | Choose | Trouble | None | Global + Resume => NotEnded;
+        Offline | Connected | Choose | Trouble | None | Global + Fresh => NotEnded;
+        Offline | Choose | Trouble | None | Ended + Focus => NotConnected;
+        Offline | Connected | Global | Trouble | None | Ended | EndedGlobal + Select => NotChoosing;
+        Starting | Focusing + Resume => Busy;
+        Starting | Focusing + Fresh => Busy;
         Starting | Focusing + Start => Busy;
         Starting | Focusing + Focus => Busy;
         Starting | Focusing + Select => Busy;
@@ -44,7 +52,15 @@ pub struct Session {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ended {
+    pub address: String,
+    pub exit: i32,
+    pub when: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
+    pub ended: Option<Ended>,
     pub main: PathBuf,
     pub route: Route,
     pub sessions: Vec<Session>,
@@ -60,12 +76,23 @@ impl State {
     }
 
     #[must_use]
+    pub fn can_resume(self) -> bool {
+        step(self, Event::Resume).is_ok()
+    }
+
+    #[must_use]
     pub fn can_focus(self) -> bool {
         step(self, Event::Focus).is_ok_and(|s| s.effects.contains(&Effect::FocusTerminal))
     }
 }
 
 impl Link {
+    #[must_use]
+    pub fn clears_focus_error(&self) -> bool {
+        step(State::Offline, self.observation)
+            .is_ok_and(|s| s.effects.contains(&Effect::ClearFocusError))
+    }
+
     #[must_use]
     pub fn state(&self, failed: bool) -> State {
         let event = if failed && matches!(self.observation, Event::Found | Event::Fallback) {
@@ -134,6 +161,7 @@ impl Config {
             name: None,
             stale: Vec::new(),
             observation: Event::Unavailable,
+            ended: None,
         };
         let Ok(snapshot) = snapshot else {
             return Some(link);
@@ -189,6 +217,26 @@ impl Config {
         } else {
             Event::Empty
         };
+        if matches!(link.observation, Event::Empty | Event::Fallback)
+            && let Some((address, terminal)) = snapshot
+                .finished
+                .iter()
+                .filter(|(_, t)| labelled(t) && belongs(t, &link.main))
+                .max_by_key(|(_, t)| t.finished_ms)
+            && let (Some(exit @ (129 | 143)), Some(when)) =
+                (terminal.exit_code, terminal.finished_ms)
+        {
+            link.ended = Some(Ended {
+                address: address.clone(),
+                exit,
+                when,
+            });
+            link.observation = if link.observation == Event::Fallback {
+                Event::HangupGlobal
+            } else {
+                Event::Hangup
+            };
+        }
         Some(link)
     }
 
@@ -237,17 +285,37 @@ mod tests {
     fn only_verified_absence_allows_start() {
         for row in TABLE {
             for &from in row.from {
+                assert_eq!(
+                    step(from, row.event)
+                        .is_ok_and(|s| s.effects.contains(&Effect::ClearFocusError)),
+                    matches!(
+                        row.event,
+                        Event::Found
+                            | Event::Fallback
+                            | Event::Empty
+                            | Event::Candidates
+                            | Event::Hangup
+                            | Event::HangupGlobal
+                    )
+                );
                 let launches =
                     step(from, row.event).is_ok_and(|s| s.effects.contains(&Effect::Launch));
                 assert_eq!(
                     launches,
-                    matches!(from, State::None | State::Global) && row.event == Event::Start
+                    (matches!(from, State::None | State::Global) && row.event == Event::Start)
+                        || (matches!(from, State::Ended | State::EndedGlobal)
+                            && row.event == Event::Resume)
+                );
+                assert_eq!(
+                    step(from, row.event).is_ok_and(|s| s.effects.contains(&Effect::LaunchFresh)),
+                    matches!(from, State::Ended | State::EndedGlobal) && row.event == Event::Fresh
                 );
                 let focuses =
                     step(from, row.event).is_ok_and(|s| s.effects.contains(&Effect::FocusTerminal));
                 assert_eq!(
                     focuses,
-                    matches!(from, State::Connected | State::Global) && row.event == Event::Focus
+                    matches!(from, State::Connected | State::Global | State::EndedGlobal)
+                        && row.event == Event::Focus
                 );
             }
         }
