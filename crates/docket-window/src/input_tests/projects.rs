@@ -436,13 +436,11 @@ fn all_projects_keeps_ticket_project_and_routes_decisions() {
     s.hit("Approve");
     s.draw();
     let other = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
-    assert!(
-        other
-            .list()
-            .expect("cards")
-            .iter()
-            .any(|q| q.approves("https://github.com/demo/beta/pull/7"))
-    );
+    assert!(other.list().expect("cards").iter().any(|q| q.approves(
+        "https://github.com/demo/beta/pull/7",
+        HEAD,
+        false
+    )));
     assert_eq!(store.list().expect("alpha").len(), 1);
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
 }

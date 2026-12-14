@@ -7,6 +7,7 @@ use gpui::{
 };
 use std::{fs, io::Write, time::Duration};
 
+use crate::pulls::tests::HEAD;
 mod answered;
 mod divider;
 mod finished;
@@ -258,13 +259,11 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     s.hit("Approve");
     s.draw();
     let store = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
-    assert!(
-        store
-            .list()
-            .expect("cards")
-            .iter()
-            .any(|q| q.approves("https://github.com/demo/beta/pull/7"))
-    );
+    assert!(store.list().expect("cards").iter().any(|q| q.approves(
+        "https://github.com/demo/beta/pull/7",
+        HEAD,
+        false
+    )));
     assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 1);
     stub(s.dir.path(), &format!("echo '{long}'"));
     s.hit("alpha");
@@ -318,13 +317,11 @@ fn repo_pull_count_reaches_approval_in_two_clicks_even_from_hidden_decisions() {
         }
         s.hit("waiting pulls alpha");
         s.hit("Approve");
-        assert!(
-            store
-                .list()
-                .expect("cards")
-                .iter()
-                .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
-        );
+        assert!(store.list().expect("cards").iter().any(|q| q.approves(
+            "https://github.com/demo/alpha/pull/7",
+            HEAD,
+            false
+        )));
     }
 }
 #[test]
@@ -1226,13 +1223,11 @@ fn approval_failure_names_the_checkout_problem_and_can_retry() {
         .write_all(original.as_bytes())
         .expect("restore");
     s.hit("Approve");
-    assert!(
-        store
-            .list()
-            .expect("retry")
-            .iter()
-            .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
-    );
+    assert!(store.list().expect("retry").iter().any(|q| q.approves(
+        "https://github.com/demo/alpha/pull/7",
+        HEAD,
+        false
+    )));
 }
 
 #[test]
@@ -1263,13 +1258,11 @@ fn pulls_approve_across_painted_button_logs_once_and_refetches() {
         s.draw();
         stub(s.dir.path(), "echo '[]'");
         s.release(x, y);
-        assert!(
-            store
-                .list()
-                .expect("cards")
-                .iter()
-                .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
-        );
+        assert!(store.list().expect("cards").iter().any(|q| q.approves(
+            "https://github.com/demo/alpha/pull/7",
+            HEAD,
+            false
+        )));
         let records = s.records();
         let clicks: Vec<_> = records
             .iter()
@@ -1354,9 +1347,12 @@ esac"#,
     s.draw();
     s.hit("Approve");
     assert!(
-        store.list().expect("cards").iter().any(
-            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
-        )
+        store
+            .list()
+            .expect("cards")
+            .iter()
+            .any(|q| q.header.ticket.is_none()
+                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
     );
     s.shell.update(&mut s.app, |shell, cx| {
         use docket_wire::{Action, Reply, Response};
@@ -1385,9 +1381,12 @@ fn pull_description_approves_in_one_click() {
     s.draw();
     s.hit("Approve");
     assert!(
-        store.list().expect("cards").iter().any(
-            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
-        )
+        store
+            .list()
+            .expect("cards")
+            .iter()
+            .any(|q| q.header.ticket.is_none()
+                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
     );
 }
 #[test]
@@ -1413,9 +1412,12 @@ fn pull_added_child_does_not_use_ancestor() {
     s.draw();
     s.hit("Approve");
     assert!(
-        store.list().expect("cards").iter().any(
-            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
-        )
+        store
+            .list()
+            .expect("cards")
+            .iter()
+            .any(|q| q.header.ticket.is_none()
+                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
     );
 }
 #[test]
@@ -1452,7 +1454,7 @@ fn pull_added_top_level_ticket_approves_once_without_creating_a_ticket() {
             .list()
             .expect("cards")
             .iter()
-            .filter(|q| q.approves(url))
+            .filter(|q| q.approves(url, HEAD, false))
             .count(),
         1
     );
@@ -1476,9 +1478,12 @@ fn ambiguous_tickets_do_not_block_approval() {
     s.draw();
     s.hit("Approve");
     assert!(
-        store.list().expect("cards").iter().any(
-            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
-        )
+        store
+            .list()
+            .expect("cards")
+            .iter()
+            .any(|q| q.header.ticket.is_none()
+                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
     );
 }
 #[test]
@@ -1517,7 +1522,10 @@ fn pull_without_ticket_records_approval_once() {
         2
     );
     let cards = store.list().expect("after approval");
-    let q = cards.iter().find(|q| q.approves(url)).expect("accepted");
+    let q = cards
+        .iter()
+        .find(|q| q.approves(url, HEAD, false))
+        .expect("accepted");
     assert_eq!(q.header.pull.as_deref(), Some(url));
     assert_eq!(q.header.ticket, None);
 }
@@ -1550,9 +1558,12 @@ fn pull_retry_does_not_write_a_ticket() {
     s.hit("Approve");
     assert_eq!(load().list(None, None).len(), 2);
     assert!(
-        store.list().expect("retry").iter().any(
-            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
-        )
+        store
+            .list()
+            .expect("retry")
+            .iter()
+            .any(|q| q.header.ticket.is_none()
+                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
     );
 }
 #[test]
@@ -1582,7 +1593,12 @@ fn pull_reuses_confirmation_even_on_closed_ticket() {
     s.hit("Pull requests");
     s.draw();
     s.hit("Approve");
-    assert!(store.show(&id).expect("question").approves(url));
+    assert!(
+        store
+            .show(&id)
+            .expect("question")
+            .approves(url, HEAD, false)
+    );
     assert_eq!(store.list().expect("cards").len(), 1);
 }
 #[test]
@@ -1652,13 +1668,11 @@ fn pull_failed_image_keeps_link_and_one_click_approval() {
     assert_eq!(s.state().recorded_open.as_deref(), Some(url));
     assert!(s.state().viewer.is_none());
     s.hit("Approve");
-    assert!(
-        store
-            .list()
-            .expect("confirmed")
-            .iter()
-            .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
-    );
+    assert!(store.list().expect("confirmed").iter().any(|q| q.approves(
+        "https://github.com/demo/alpha/pull/7",
+        HEAD,
+        false
+    )));
 }
 #[test]
 fn pull_card_opens_empty_description_approves_and_closes() {
@@ -1675,13 +1689,11 @@ fn pull_card_opens_empty_description_approves_and_closes() {
     assert_eq!(s.state().screen, "PullReading");
     assert_eq!(store.list().expect("no approval").len(), 1);
     s.hit("Approve");
-    assert!(
-        store
-            .list()
-            .expect("list")
-            .iter()
-            .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
-    );
+    assert!(store.list().expect("list").iter().any(|q| q.approves(
+        "https://github.com/demo/alpha/pull/7",
+        HEAD,
+        false
+    )));
     s.hit("Close");
     assert_eq!(s.state().screen, "Pulls");
 }
@@ -1745,7 +1757,12 @@ fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
     s.hit("Pull requests");
     s.draw();
     s.hit("Approve");
-    assert!(store.show(&id).expect("question").approves(url));
+    assert!(
+        store
+            .show(&id)
+            .expect("question")
+            .approves(url, HEAD, false)
+    );
     assert_eq!(store.list().expect("cards").len(), 2);
 }
 #[test]
@@ -1768,7 +1785,12 @@ fn approve_pull_reuses_open_confirm() {
         Some(&1)
     );
     s.hit("Approve");
-    assert!(store.show(&id).expect("question").approves(url));
+    assert!(
+        store
+            .show(&id)
+            .expect("question")
+            .approves(url, HEAD, false)
+    );
     assert_eq!(store.list().expect("list").len(), 1);
     assert_eq!(
         s.state().pulls_by_repo.get(&s.dir.path().join("alpha")),

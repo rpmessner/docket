@@ -1,3 +1,4 @@
+mod approval;
 mod decision;
 mod send_back;
 use send_back::Notice;
@@ -60,6 +61,7 @@ enum Receipt {
 #[derive(Default, Clone)]
 pub(super) struct Feed {
     listings: BTreeMap<PathBuf, Cache>,
+    comparisons: BTreeMap<approval::Comparison, Option<u64>>,
     description: images::Description,
     requested: Option<Trigger>,
     receipts: BTreeMap<String, Receipt>,
@@ -142,13 +144,20 @@ impl Feed {
         &'a self,
         root: &Path,
         questions: &'a [Question],
-    ) -> Option<impl Iterator<Item = (&'a str, u64, &'a str)>> {
+    ) -> Option<impl Iterator<Item = (&'a str, u64, &'a str, String)>> {
         let cache = self.listings.get(root)?;
         let rows = cache.rows.as_ref()?;
         Some(
             rows.iter()
-                .filter(|p| p.waiting(cache.approved(&p.url, questions)))
-                .map(|p| (p.url.as_str(), p.number, p.title.as_str())),
+                .filter(|p| p.waiting(cache.approved(p, questions)))
+                .map(|p| {
+                    let key = if cache.stale(p, questions).is_some() {
+                        format!("{}@{}", p.url, p.head_ref_oid)
+                    } else {
+                        p.url.clone()
+                    };
+                    (p.url.as_str(), p.number, p.title.as_str(), key)
+                }),
         )
     }
     pub(super) fn numbers(&self) -> BTreeMap<PathBuf, Vec<u64>> {
@@ -236,17 +245,17 @@ impl Shell {
     fn watched_approvals(
         repo: &docket_core::forge::Repo,
         rows: &[Pull],
-    ) -> Result<std::collections::BTreeSet<String>, &'static str> {
-        let mut approvals = std::collections::BTreeSet::new();
+    ) -> Result<BTreeMap<String, Option<String>>, &'static str> {
+        let mut approvals = BTreeMap::new();
         for row in rows {
             if !repo.pull(row.number).eq_ignore_ascii_case(&row.url) {
                 return Err("Pull request does not match this remote");
             }
-            if docket_core::pull::Approval::read(&row.url)
-                .map_err(|_error| "Cannot verify saved approval")?
-                .is_some()
+            if let Some(record) =
+                docket_core::pull::Approval::for_display(&row.url, &row.head_ref_oid)
+                    .map_err(|_error| "Cannot verify saved approval")?
             {
-                approvals.insert(row.url.clone());
+                approvals.insert(row.url.clone(), record.head);
             }
         }
         Ok(approvals)
@@ -343,10 +352,11 @@ impl Shell {
                 if let Some(cache) = shell.pulls.listings.get_mut(&root) {
                     if cache.finish(result, cx.background_executor().now()) {
                         // An approval landed during this read. Keep it until the follow-up.
-                        Self::read_pulls(root, cache, shell.pulls.path.clone(), cx);
+                        Self::read_pulls(root.clone(), cache, shell.pulls.path.clone(), cx);
                     } else if let Some(approvals) = approvals {
                         cache.approvals = approvals;
                     }
+                    shell.compare_approvals(&root, cx);
                     shell.wake_ready(cx);
                     shell.check_alerts(cx);
                     cx.notify();
@@ -386,6 +396,7 @@ impl Shell {
         let root = root.to_owned();
         let url = p.url.clone();
         let number = p.number;
+        let head = p.head_ref_oid.clone();
         let watched = self
             .decision_checkout()
             .is_some_and(crate::model::Checkout::watched);
@@ -393,17 +404,18 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
             let evidence = url.clone();
+            let displayed = head.clone();
             let saved = cx
                 .background_spawn(async move {
                     if watched {
-                        return docket_core::pull::Approval::publish(&dir, &evidence)
+                        return docket_core::pull::Approval::publish(&dir, &evidence, &displayed)
                             .map(|()| None)
                             .map_err(|e| e.to_string());
                     }
                     Questions::open(&dir)
                         .and_then(|store| match card {
-                            Some(q) => store.accept_pull(&q, &evidence),
-                            None => store.approve_pull(evidence),
+                            Some(q) => store.accept_pull(&q, &evidence, &displayed),
+                            None => store.approve_pull(evidence, &displayed),
                         })
                         .map(Some)
                         .map_err(|e| crate::model::cause(&e))
@@ -412,7 +424,7 @@ impl Shell {
             drop(this.update(cx, |shell, cx| {
                 cx.notify();
                 match saved {
-                    Ok(question) => shell.published(&root, url, number, question, cx),
+                    Ok(question) => shell.published(&root, url, number, head, question, cx),
                     Err(error) => {
                         shell.pulls.receipts.insert(url, Receipt::Unsaved(error));
                     }
@@ -428,6 +440,7 @@ impl Shell {
         root: &Path,
         url: String,
         number: u64,
+        head: String,
         question: Option<Question>,
         cx: &Context<Self>,
     ) {
@@ -460,7 +473,7 @@ impl Shell {
             && let Some(cache) = self.pulls.listings.get_mut(root)
             && cache.watched
         {
-            cache.approvals.insert(url.clone());
+            cache.approvals.insert(url.clone(), Some(head));
         }
         self.tell_pull(root, url, number, Notice::Approval(id), cx);
     }

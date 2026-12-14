@@ -13,16 +13,19 @@ A = 'https://github.com/example/project/pull/42'
 B = A + '0'
 ID = 'test-q-0000000000000001'
 AT = '2026-01-01T00:00:00Z'
-MERGE = f'gh pr merge {A}'
+HEAD = 'a' * 40
+MERGE = f'gh pr merge {A} --match-head-commit {HEAD}'
 
 
-def record(kind, evidence, status, actions, **changes):
+def record(kind, evidence, status, actions, head=None, **changes):
     answer = actions[-1] if status == 'answered' else None
     header = dict(id=ID, title='Merge?', kind=kind, ticket='test-1', status=status,
                   options=['yes', 'no'], created=AT, answer=answer,
                   answered=AT if answer else None, recommendation='yes', asked_by=None)
     header.update(changes)
     history = [dict(at=AT, action=a) for a in actions]
+    if head is not None:
+        history[-1]['head'] = head
 
     def bullets(items):
         return ''.join(f'- {json.dumps(x)}\n' for x in items)
@@ -32,10 +35,13 @@ def record(kind, evidence, status, actions, **changes):
 
 
 def accepted(evidence):
-    return record('confirm', evidence, 'answered', ['accept'])
+    return record('confirm', evidence, 'answered', ['accept'], head=HEAD)
 
 
 def files():
+    for name, head in [('same-head', HEAD), ('moved-head', 'b' * 40), ('legacy', None),
+                       ('short-head', HEAD[:7])]:
+        yield name, record('confirm', [A], 'answered', ['accept'], head=head, ticket=None, pull=A)
     histories = [
         ('open', []), ('set_aside', ['set_aside']), ('needs_evidence', ['request_evidence']),
         ('withdrawn', ['withdraw']), ('answered', ['accept']),
@@ -103,8 +109,14 @@ def scratch(home, hooks):
                               capture_output=True).stdout)
     (bin_dir / 'docket').symlink_to(Path(metadata['target_directory']) / 'debug/docket')
     gh = bin_dir / 'gh'
-    gh.write_text('#!/bin/sh\n[ "$*" = "repo view --json url" ] || exit 1\n'
-                  'echo \'{"url":"https://github.com/example/project"}\'\n')
+    gh.write_text(f'''#!/bin/sh
+case "$*" in
+  'repo view --json url') echo '{{"url":"https://github.com/example/project"}}' ;;
+  'pr view {A} --json headRefOid,state'|'pr view {B} --json headRefOid,state')
+    echo '{{"headRefOid":"{HEAD}","state":"OPEN"}}' ;;
+  *) exit 1 ;;
+esac
+''')
     gh.chmod(0o755)
     return dict(HOME=str(home), PATH=str(bin_dir), GH_HOST='github.com',
                 HOUSE_GUARD_HOOKS_DIR=str(hooks), GIT_CONFIG_NOSYSTEM='1')
@@ -149,7 +161,9 @@ def oracle(root):
             results[Path(folder)] = verdict
     if set(results) != set(root.iterdir()):
         raise RuntimeError('missing Rust oracle results')
-    for name, verdict in [('first', 'allow'), ('cli', 'allow'), ('none', 'deny'),
+    for name, verdict in [('first', 'allow'), ('cli', 'deny'), ('none', 'deny'),
+                          ('same-head', 'allow'), ('moved-head', 'deny'), ('legacy', 'deny'),
+                          ('short-head', 'invalid'),
                           ('second-only', 'deny'), ('mixed', 'invalid')]:
         if results[root / name] != verdict:
             raise RuntimeError(f'bad control: {name}: {results[root / name]}')

@@ -54,7 +54,7 @@ fn filters_and_search_are_not_history_visits() {
         .unwrap()
         .question;
     let merge = store
-        .approve_pull("https://github.com/demo/alpha/pull/932".into())
+        .approve_pull("https://github.com/demo/alpha/pull/932".into(), HEAD)
         .unwrap();
     let approval = format!("answer {}", merge.header.id);
     s.reload_answers(&[answer, merge]);

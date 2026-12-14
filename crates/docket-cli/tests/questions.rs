@@ -86,6 +86,7 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice(&output.stdout).expect("JSON")
     }
+    const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const URL: &str = "https://github.com/demo/alpha/pull/7";
     #[test]
     fn pull_approval_requests_belong_on_the_pull_requests_tab() {
@@ -212,7 +213,7 @@ mod tests {
     fn window_approval(repo: &Repo) -> String {
         let q = docket_core::question::Questions::open(&repo.cwd)
             .expect("store")
-            .approve_pull(URL.into())
+            .approve_pull(URL.into(), HEAD)
             .expect("Approve");
         assert_eq!(q.evidence, [URL]);
         q.header.id
@@ -247,7 +248,7 @@ mod tests {
         let out = repo.cmd(&["show", &id, "--json"]).output().expect("show");
         let q = success(&out);
         assert_eq!(q.header.pull.as_deref(), Some(URL));
-        assert!(q.approves(URL));
+        assert!(q.approves(URL, HEAD, false));
         assert!(
             std::str::from_utf8(&out.stdout)
                 .expect("json")
@@ -284,7 +285,10 @@ mod tests {
             let out = repo.cmd(&["ls", "--json"]).output().expect("list");
             let questions: Vec<Question> = serde_json::from_slice(&out.stdout).expect("questions");
             assert_eq!(questions.len(), 1);
-            assert_eq!(questions.iter().any(|q| q.approves(url)), accepted);
+            assert_eq!(
+                questions.iter().any(|q| q.approves(url, HEAD, false)),
+                accepted
+            );
             // Also run the external policy when supplied. Only Python receives the command text.
             let Some(script) = std::env::var_os("DOCKET_MERGE_HOOK") else {
                 return;
@@ -318,7 +322,7 @@ mod tests {
         repo.ok(&["reopen", &id, "--owner"]);
         check(URL, false);
         repo.ok(&["answer", &id, "--owner", "--accept"]);
-        check(URL, true);
+        check(URL, false);
         check("https://github.com/demo/alpha/pull/8", false);
         repo.ok(&["reopen", &id, "--owner"]);
         check(URL, false);
@@ -355,7 +359,7 @@ mod tests {
         fs::create_dir(repo.cwd.join("questions")).unwrap();
         fs::rename(&local, &legacy).unwrap();
         let before = fs::read(&legacy).unwrap();
-        assert!(repo.ok(&["show", &id]).approves(URL));
+        assert!(repo.ok(&["show", &id]).approves(URL, HEAD, false));
         repo.ok(&["reopen", &id, "--owner"]);
         let copied = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(&repo.cwd)
@@ -365,11 +369,11 @@ mod tests {
             .unwrap();
         assert!(copied.status.success(), "{copied:?}");
         assert_eq!(fs::read(legacy).unwrap(), before);
-        assert!(!repo.ok(&["show", &id]).approves(URL));
+        assert!(!repo.ok(&["show", &id]).approves(URL, HEAD, false));
         let list: Vec<Question> =
             serde_json::from_slice(&repo.cmd(&["ls"]).output().unwrap().stdout).unwrap();
         assert_eq!(list.len(), 1);
-        assert!(!list[0].approves(URL));
+        assert!(!list[0].approves(URL, HEAD, false));
         fs::File::create(local)
             .unwrap()
             .write_all(b"broken")
@@ -811,13 +815,22 @@ esac
             State::NeedsEvidence
         );
         assert_eq!(repo.ok(&["evidence", &id, pr]).header.status, State::Open);
-        assert!(!repo.ok(&["answer", &id, "--owner", "accept"]).approves(pr));
+        assert!(
+            !repo
+                .ok(&["answer", &id, "--owner", "accept"])
+                .approves(pr, HEAD, true)
+        );
         repo.ok(&["reopen", &id, "--owner"]);
         repo.ok(&["answer", &id, "--owner", "--accept"]);
         let q = repo.ok(&["show", &id]);
-        assert!(q.approves(pr));
-        assert!(!q.approves("https://github.com/example/repo/pull/2"));
-        assert!(!repo.ok(&["reopen", &id, "--owner"]).approves(pr));
+        assert!(q.approves(pr, HEAD, true));
+        assert!(!q.approves(pr, HEAD, false));
+        assert!(!q.approves("https://github.com/example/repo/pull/2", HEAD, true));
+        assert!(
+            !repo
+                .ok(&["reopen", &id, "--owner"])
+                .approves(pr, HEAD, true)
+        );
     }
     #[test]
     fn waits_through_open_and_set_aside_then_prints_other_process_answer() {

@@ -108,7 +108,11 @@ fn line() -> Div {
     div().flex().items_center().gap_2().min_w_0()
 }
 fn kind(q: &Question) -> Filter {
-    if q.header.pull.as_ref().is_some_and(|url| q.approves(url)) {
+    if q.header
+        .pull
+        .as_ref()
+        .is_some_and(|url| q.accepted_pull(url))
+    {
         return Filter::Merge;
     }
     match q.header.kind {
