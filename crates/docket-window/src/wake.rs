@@ -70,15 +70,28 @@ pub(super) fn left_listing(still_listed: bool) -> bool {
     change(true, still_listed) == Some(Effect::Leave)
 }
 
+fn overdue(since: jiff::Timestamp, now: jiff::Timestamp, minutes: Option<u64>) -> bool {
+    let minutes = minutes.unwrap_or(10);
+    let elapsed = now.as_millisecond().saturating_sub(since.as_millisecond());
+    minutes == 0 || i128::from(elapsed) > i128::from(minutes.saturating_mul(60_000))
+}
+
+fn unclaimed_since(repo: &docket_core::Repository, id: &str, startup: bool) -> jiff::Timestamp {
+    if startup
+        && let Some(mark) = repo.go_source(id).and_then(|t| t.go.as_ref())
+        && let Ok(at) = mark.at.parse()
+    {
+        return at;
+    }
+    jiff::Timestamp::now()
+}
+
 impl Shell {
     pub(super) fn pickup_warning(&self, root: &Path, id: &str) -> Option<String> {
-        let minutes = self.model.as_ref()?.unclaimed_minutes.unwrap_or(10);
+        let minutes = self.model.as_ref()?.unclaimed_minutes;
         let receipts = self.wakes.get(root)?;
         let since = receipts.unclaimed.get(id)?;
-        let elapsed = jiff::Timestamp::now()
-            .as_millisecond()
-            .saturating_sub(since.as_millisecond());
-        if minutes > 0 && i128::from(elapsed) <= i128::from(minutes.saturating_mul(60_000)) {
+        if !overdue(*since, jiff::Timestamp::now(), minutes) {
             return None;
         }
         let entry = receipts.ids.get(id)?;
@@ -198,15 +211,10 @@ impl Shell {
                     }
                     continue;
                 }
-                receipts.unclaimed.entry(id.clone()).or_insert_with(|| {
-                    if startup
-                        && let Some(mark) = repo.go_source(id).and_then(|t| t.go.as_ref())
-                        && let Ok(at) = mark.at.parse()
-                    {
-                        return at;
-                    }
-                    jiff::Timestamp::now()
-                });
+                receipts
+                    .unclaimed
+                    .entry(id.clone())
+                    .or_insert_with(|| unclaimed_since(repo, id, startup));
                 let fresh = !receipts.ids.contains_key(id);
                 let entry = receipts.ids.entry(id.clone()).or_insert_with(|| Entry {
                     state: if startup && address.is_some() {
@@ -220,7 +228,12 @@ impl Shell {
                     delivered: None,
                 });
                 // Keep startup baselines, but defer a new paste until the first PR read.
-                if !self.pulls.settled(root) && address.is_some() {
+                if model.unreadable_questions.contains(root)
+                    || (!self.pulls.settled(root) && address.is_some())
+                {
+                    // A failed read is not a release. Re-arm refused batches for
+                    // the next good snapshot even if their timer fired meanwhile.
+                    entry.apply(Response::Offline);
                     continue;
                 }
                 // A pre-existing stale claim can be approved. A new claim consumes the wake.
@@ -389,6 +402,19 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn flag_only_after_the_threshold() {
+        let start = "2026-12-13T01:00:00Z".parse().unwrap();
+        let boundary = "2026-12-13T01:10:00Z".parse().unwrap();
+        assert!(!overdue(start, boundary, None));
+        assert!(overdue(
+            start,
+            "2026-12-13T01:10:00.001Z".parse().unwrap(),
+            None
+        ));
+        assert!(overdue(start, boundary, Some(9)));
+        assert!(!overdue(start, boundary, Some(11)));
+    }
     #[test]
     fn only_edges_emit_effects() {
         for row in TABLE {

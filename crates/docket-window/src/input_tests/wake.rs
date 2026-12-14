@@ -983,6 +983,16 @@ fn pickup_edges() {
     refresh(&mut s);
     assert!(s.state().coordinator_warnings.is_empty());
     assert_eq!(messages(), line);
+    let file = root.join("questions").join(format!("{q}.md"));
+    let saved = fs::read(&file).unwrap();
+    fs::File::create(&file)
+        .unwrap()
+        .write_all(b"unreadable")
+        .unwrap();
+    refresh(&mut s);
+    assert_eq!(messages(), line);
+    fs::File::create(&file).unwrap().write_all(&saved).unwrap();
+    refresh(&mut s);
     store
         .change(
             &q,
@@ -1000,6 +1010,22 @@ fn pickup_edges() {
     s.bounds("held test-1.1");
     assert!(s.state().coordinator_warnings.is_empty());
     fs::File::create_new(env::temp_dir().join("build")).unwrap();
+    refresh(&mut s);
+    s.bounds("building test-1.1");
+    fs::File::create_new(root.join("tickets/test-2.md"))
+        .unwrap()
+        .write_all(
+            include_str!("../../../docket-core/tests/fixtures/canonical.ticket")
+                .replace("test-1", "test-2")
+                .as_bytes(),
+        )
+        .unwrap();
+    docket_core::Repository::write(&root, |repo| {
+        let mut work = repo.get(id).unwrap().clone();
+        work.blocked_by.push("test-2".into());
+        Ok(work)
+    })
+    .unwrap();
     refresh(&mut s);
     s.bounds("building test-1.1");
 }

@@ -87,8 +87,11 @@ impl Shell {
         let Some(queue) = model.queue.get(&repo.root) else {
             return Vec::new();
         };
+        // A new blocker removes a ready edge, not a running build.
+        let running = self.live.iter().flatten().filter(|id| !queue.contains(*id));
         queue
             .iter()
+            .chain(running)
             .filter_map(|id| {
                 let ticket = repo.get(id)?;
                 repo.go_source(id)?;

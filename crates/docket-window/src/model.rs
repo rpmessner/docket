@@ -31,6 +31,7 @@ pub(super) struct QuestionFeed {
 #[derive(Default)]
 pub(super) struct QuestionSnapshot {
     pub records: BTreeMap<PathBuf, Vec<Question>>,
+    failed: std::collections::BTreeSet<PathBuf>,
     pub notices: Vec<String>,
 }
 impl QuestionFeed {
@@ -58,9 +59,12 @@ impl QuestionFeed {
                 Ok(records) => {
                     snapshot.records.insert(root.clone(), records);
                 }
-                Err(e) => snapshot
-                    .notices
-                    .push(format!("Could not read questions for {}: {e}", name(root))),
+                Err(e) => {
+                    snapshot.failed.insert(root.clone());
+                    snapshot
+                        .notices
+                        .push(format!("Could not read questions for {}: {e}", name(root)));
+                }
             }
         }
         snapshot
@@ -158,6 +162,7 @@ pub(super) struct Model {
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
     pub question_notices: Vec<String>,
+    pub unreadable_questions: std::collections::BTreeSet<PathBuf>,
     pub feed: QuestionFeed,
     pub roots: BTreeMap<PathBuf, PathBuf>,
     pub watch: Option<std::sync::Arc<Watch>>,
@@ -324,6 +329,7 @@ impl Model {
         model
     }
     pub(super) fn set_questions(&mut self, snapshot: QuestionSnapshot) {
+        self.unreadable_questions = snapshot.failed;
         self.questions = snapshot.records;
         self.question_notices = snapshot.notices;
     }
