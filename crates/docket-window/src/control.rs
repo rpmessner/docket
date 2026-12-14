@@ -131,6 +131,12 @@ impl Shell {
         }
     }
     pub(super) fn state(&self) -> WindowState {
+        if let Some(state) = self
+            .machines
+            .state([self.size.width.into(), self.size.height.into()])
+        {
+            return state;
+        }
         let graph = self.screen.graph();
         let overview =
             graph || (self.finder() == State::Dashboard && !self.graph.projects().is_empty());
@@ -142,6 +148,7 @@ impl Shell {
             .map(|repo| (repo.root.clone(), self.stalled(repo)))
             .collect();
         WindowState {
+            machine: "Local".into(),
             stalled_by_repo: stalled.iter().map(|(r, v)| (r.clone(), v.len())).collect(),
             stalled,
             requests: self.pending_requests(),
@@ -250,6 +257,14 @@ impl Shell {
     }
     pub(super) fn record(&self, detail: Detail) {
         if let Some(log) = &self.journal {
+            if let Some(state) = self
+                .machines
+                .state([self.size.width.into(), self.size.height.into()])
+                && matches!(detail, Detail::Click { .. } | Detail::Resize { .. })
+            {
+                log.record_on(&state.machine, self.source, state.repo, None, detail);
+                return;
+            }
             log.record(
                 self.source,
                 self.checkout_root().map(model::name),
@@ -766,6 +781,9 @@ impl Shell {
     pub(super) fn request(&mut self, request: Request) -> (Reply, Vec<u8>) {
         let result = match request {
             Request::State => Ok((Reply::State(Box::new(self.state())), Vec::new())),
+            Request::Send(_) if self.machines.selected.is_some() => {
+                Err("Remote sessions are read only. Switch to Local first.".into())
+            }
             Request::Send(action) => {
                 self.flush_wheel();
                 self.source = "send";

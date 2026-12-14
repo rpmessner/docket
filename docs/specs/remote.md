@@ -1,8 +1,8 @@
 # Remote machines in one window
 
-Draft for docket-4bo.9. R numbers belong to this draft. Plain decision numbers
-refer to the [main spec](docket.md). Each proposal needs the owner's approval,
-including its tables, command names and examples. These commands do not ship yet.
+Decisions from docket-4bo.9 and docket-4bo.10. Plain decision numbers refer to
+the [main spec](docket.md). The first slice ships the read-only overview in R10.
+Owner actions, detail reads and notices below describe later slices.
 
 ## Goal
 
@@ -31,7 +31,7 @@ R2. (owner, docket-4bo.8, docket-q-7b6673d4b17c9b87) Use Herdr's machine name
 for `docket ui --machine NAME`, the remote title and the top bar. Local needs no
 extra title suffix. Each machine has its own saved view and pinned projects.
 
-R3. (proposal, needs owner) Start on Local unless `--machine` selects the initial
+R3. (owner, docket-q-093a04d915b62a91) Start on Local unless `--machine` selects the initial
 session. Keep the switch available either way. List configured names from
 `hc machine ls --json`, including offline machines. Show an unknown name as
 unavailable, never as Local. Save the departing session's two panes, card, draft,
@@ -54,7 +54,8 @@ steps, holds, Go marks and repo limits belong to that clone, shared across its
 worktrees. The global limit belongs to that machine. Ticket files can differ
 between checkouts. All projects means projects on the selected machine.
 
-R5. (proposal, needs owner) Put the selected name before the project picker on
+R5. (owner, docket-q-093a04d915b62a91) Keep the switch visible at the far left
+of the top bar. Put the selected name before the project picker on
 every screen, including readers, full-width views and error pages. At narrow
 widths, drop shortcuts before hiding the name. Keep decision 44's picker order,
 counts and overflow within the machine. Give each decision row, detail and
@@ -96,7 +97,8 @@ Offline, show the last snapshot with its age and disable actions. Show when
 contact ended and offer Retry. Refresh before accepting another decision.
 The window never starts the far Herdr.
 
-R7. (proposal, needs owner) Start with the trial's ten seconds after each read
+R7. (owner, docket-q-1601096354ca1efa) Show how much work waits on each visited
+machine in the switch. Start with the trial's ten seconds after each read
 and a 15-second read deadline. Poll each visited machine while the window is open
 so its notices still work. Refresh immediately on selection, return from sleep,
 manual Refresh and action completion. Keep one read in flight per machine.
@@ -136,7 +138,7 @@ sitting machine. Never resend automatically. Read the far record on return.
 Show a late confirmation with the far time. If the action isn't there, offer
 Send again. Show a changed question again before accepting a new answer.
 
-R9. (proposal, needs owner) Keep drafts and pending requests in private local
+R9. (accepted as drafted, 2026-12-14) Keep drafts and pending requests in private local
 state outside Git. Save edits as typed. Pin the reviewed version when the owner
 starts deciding. Never update that version behind a draft. Before dispatch,
 persist the ID and exact request. If saving fails, keep the draft visible, warn
@@ -165,7 +167,42 @@ writes the answer again. A later Undo or Change answer is a new decision.
 
 ### Far command contract
 
-R10. (proposal, needs owner; transport facts in docket-4bo.1 and .2) Run
+R10. (transport facts in docket-4bo.1 and .2) **Read-only overview, v1**
+
+Install the command line on the far machine from the same revision with
+`cargo install --locked --path crates/docket-cli --no-default-features --force`.
+Configure its own `docket/config.toml` and GitHub access. The sitting window runs
+`hc exec --on NAME --json --timeout 15 -i -- docket remote snapshot --json`.
+The command accepts one JSON object on stdin, up to 4096 bytes:
+
+```json
+{"v":1,"read":"overview","lookup":[]}
+```
+
+Example reply for one project with no decisions or open pulls:
+
+```json
+{"v":1,"as_of":"2026-12-14T15:00:00Z","config":"ok","reason":null,"projects":[{"key":"/projects/demo","name":"demo","kind":"repos","sections":{"questions":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"steps":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"go":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"pulls":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null}}}],"next":null}
+```
+
+`config` is `ok`, `missing` or `error` (with `reason`). The project key is the
+expanded configured checkout path, opaque to the window. Configured repos precede
+watch-only checkouts (`kind: watch`, empty ticket sections). A failed section has
+`rows: null` and a nonempty `error`. Times are UTC; displayed ages use local receipt.
+
+- `questions` and `steps` carry the serialized question and owner step records.
+  Open and set-aside questions appear on the Questions tab. Steps contribute to counts.
+- `go` carries `id`, `title`, `priority`, `blocked_by`, `progress`, nullable `hold`
+  and `approved_by` (null for a decision, otherwise the granting ticket ID).
+- `pulls` carries `number`, `title`, `url`, `isDraft`, `headRefName`, `baseRefName`,
+  `headRefOid`, `body` and `approved` (null for unknown). No review is submitted.
+
+Only `overview` with absent or empty `lookup` is supported. An unknown major
+returns `{"error":"unsupported","supported":[1]}`. The command refuses oversized
+replies (8,000,000 bytes or more) rather than returning a partial list. `next` is
+always null. This slice has no receipt store, mutations, detail or cursor support.
+
+**Later extensions, not in the read-only command.** Run
 `hc exec --json --on NAME -i -- docket remote snapshot --json` or replace
 `snapshot` with `act --owner`, `retire` or `notify`. Pass separate arguments and one UTF-8 JSON object
 on stdin. The machine name selects the route. The far docket finds its own config,
@@ -230,7 +267,7 @@ GitHub, Git and Herdr. Don't run cleanup or send notices merely to preview data.
 Keep the normal full refresh distinct from a preview. Only a full refresh may
 retire an expired hold under the two-read main-checkout rule in 33a.
 
-R11. (proposal, needs owner) `act` accepts one request like this. IDs below are
+R11. (owner, docket-q-48dafb09591d4c08) `act` accepts one request like this. IDs below are
 shortened examples. Generate a random 128-bit ID for each new intent.
 
 ```json
@@ -264,7 +301,7 @@ record or reuse an answered owner-accepted confirm with that exact pull URL in
 Git, never a question. Send-back is neither. Existing merge verification still
 reads the current record, never a cached approval or an action ID.
 
-R12. (proposal, needs owner) Use the same result object for `act` and snapshot
+R12. (accepted as drafted, 2026-12-14) Use the same result object for `act` and snapshot
 receipt lookups. For example:
 
 ```json
@@ -304,7 +341,7 @@ R13. (owner, docket-4bo.7, docket-q-1a1ce4395d842616) Far coordinators start
 through Herdr and run there. Focus shows the far terminal in this Herdr, in that
 machine's space. Starting Herdr is never a recovery action.
 
-R13a. (proposal, needs owner) Apply 35, 37 and 43 separately per machine. One
+R13a. (accepted as drafted, 2026-12-14) Apply 35, 37 and 43 separately per machine. One
 global coordinator covers gaps there only. Distinguish missing from offline.
 Separate far launch from desktop focus. The far launcher starts or resumes a
 persistent labelled terminal without needing a far desktop. Return its address
@@ -313,7 +350,7 @@ qualified address, for example `work_mac/t7`. Focus alone is navigation, never
 a launch. On mismatch show the failure and refresh. Never substitute a local
 terminal or start again after focus fails.
 
-R13b. (proposal, needs owner) The open window tracks ready intervals and pull
+R13b. (accepted as drafted, 2026-12-14) The open window tracks ready intervals and pull
 outcomes per machine. Establish startup baselines once. A reconnect isn't a new
 startup. Settle readiness only on consecutive complete reads (33a). For automatic
 wakes use a separate bounded `docket remote notify --json` with the R11 envelope
@@ -329,7 +366,7 @@ macOS window are out of scope. Whole-project parking is deferred. Ticket
 Backlog is not project parking. Don't decide parked pull visibility or running
 build policy here.
 
-R14a. (proposal, needs owner) Preserve Review for later requests on an already
+R14a. (owner, docket-q-53a3f1ed8a2dc0b5) Remote Add stays off initially. Preserve Review for later requests on an already
 configured machine only. Transporting Add needs an explicit amendment to the
 window-only rule in docket-ir2. Until approved, keep it disabled remotely. No
 bootstrap, general config editor or automation route for Add. If project parking
@@ -359,4 +396,4 @@ within each machine, not as connection failures.
 
 Ask before widening owner access, copying records between machines, adding a
 service or changing merge rules. Leave layout details and internal module names
-to the builder. This ticket ends at a spec, not an implementation.
+to the builder.

@@ -509,6 +509,8 @@ struct Session {
     shell: Entity<Shell>,
     dir: tempfile::TempDir,
 }
+mod machines;
+
 impl Session {
     fn open() -> Self {
         Self::sized(1000., 720.)

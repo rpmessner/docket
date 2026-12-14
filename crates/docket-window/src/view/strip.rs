@@ -19,11 +19,12 @@ pub(super) struct Item {
 }
 impl Item {
     fn button(&self, t: Theme, selected: bool) -> gpui::Stateful<Div> {
-        let button = tab(t, self.label, selected).flex_none();
         if self.event.is_some() {
-            t.counted_inline(button, self.count, self.color)
+            super::panes::decision_tab(t, self.label, selected, self.count, self.color)
         } else {
-            button.when(self.count > 0, |d| d.child(format!("({})", self.count)))
+            tab(t, self.label, selected)
+                .flex_none()
+                .when(self.count > 0, |d| d.child(format!("({})", self.count)))
         }
     }
 }

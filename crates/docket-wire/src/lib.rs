@@ -101,8 +101,10 @@ pub struct StalledTicket {
     pub root: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct WindowState {
+    #[serde(default = "local")]
+    pub machine: String,
     #[serde(default)]
     pub stalled: std::collections::BTreeMap<PathBuf, Vec<StalledTicket>>,
     #[serde(default)]
@@ -191,7 +193,11 @@ pub struct Pickup {
     pub pulls_checked: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+fn local() -> String {
+    "Local".into()
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Scroll {
     pub board: [f32; 2],
     #[serde(default)]
@@ -208,6 +214,8 @@ pub struct Scroll {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Record {
+    #[serde(default = "local")]
+    pub machine: String,
     pub time: u64,
     pub pid: u32,
     pub source: String,

@@ -15,6 +15,7 @@ pub mod onboarding;
 pub mod pickup;
 pub mod pull;
 pub mod question;
+pub mod remote;
 mod repository;
 pub mod stalled;
 pub mod status;

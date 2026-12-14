@@ -1,6 +1,6 @@
-mod panes;
+pub(crate) mod panes;
 mod picker;
-pub(super) use picker::Picker;
+pub(super) use picker::{Picker, width as header_width};
 mod requests;
 mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
@@ -23,7 +23,21 @@ fn count_label(count: usize) -> Option<String> {
     }
 }
 
+pub(crate) fn elapsed_label(seconds: u64) -> String {
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else {
+        format!("{} min", seconds / 60)
+    }
+}
 impl Theme {
+    pub(crate) fn read_only_note(self) -> Div {
+        div()
+            .text_sm()
+            .text_color(rgb(self.muted))
+            .map(crate::hit!("Read only for now"))
+            .child("Read only for now")
+    }
     fn dot(self, label: String, color: u32) -> Div {
         div()
             .flex_none()
@@ -61,7 +75,11 @@ impl Theme {
             .map(crate::hit!(label.clone()))
             .child(label)
     }
-    fn button_frame(self, id: impl Into<gpui::ElementId>, active: bool) -> gpui::Stateful<Div> {
+    pub(crate) fn button_frame(
+        self,
+        id: impl Into<gpui::ElementId>,
+        active: bool,
+    ) -> gpui::Stateful<Div> {
         div()
             .id(id)
             .rounded_md()
@@ -359,6 +377,12 @@ impl Render for Shell {
             });
         }
         self.scale = window.scale_factor();
+        if let Some(name) = self.machines.selected.clone() {
+            window.set_window_title(&format!("docket · {name}"));
+            let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
+            return self.machine_screen(&name, t, window, cx);
+        }
+        window.set_window_title("docket");
         self.prepare();
         self.finish_visit();
         self.prepare_graph(start, window, cx);
@@ -370,7 +394,11 @@ impl Render for Shell {
         self.prepare_timeline(window, cx);
         self.refresh_pulls(cx);
         self.check_start(cx);
-        let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
+        let mut header = row()
+            .p_3()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .child(self.machine_bar(t, cx));
         let mut body = self.panes(t, window, cx);
         let mut notices = div()
             .id("notices")

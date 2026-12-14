@@ -130,7 +130,13 @@ impl Shell {
                     .map(crate::hit!(text.clone()))
                     .when(state == State::Missing, |d| d.text_color(rgb(t.colors[0])))
                     .when(state == State::Several, |d| d.text_color(rgb(t.colors[2])))
-                    .child(text),
+                    .child(
+                        if self.size.width < gpui::px(860.) && state == State::Offline {
+                            "Global: Herdr offline".into()
+                        } else {
+                            text
+                        },
+                    ),
             );
         for (id, label, event) in [
             ("global-start", "Start", Event::Start),

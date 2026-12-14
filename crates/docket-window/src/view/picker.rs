@@ -7,6 +7,7 @@ use std::{
 };
 
 mod shortcuts;
+pub(crate) use shortcuts::width;
 
 const FILE: &str = "pinned-projects.json";
 #[derive(Clone, Default)]
@@ -188,10 +189,7 @@ impl Shell {
         ]
     }
     fn project_label(&self, choice: &Choice, t: Theme) -> Div {
-        let mut label = row()
-            .min_w_0()
-            .gap_1()
-            .child(div().min_w_0().truncate().child(choice.label()));
+        let mut warning = false;
         let counts = match choice {
             Choice::All => {
                 let mut counts = [0usize; 4];
@@ -207,16 +205,26 @@ impl Shell {
                     .as_ref()
                     .and_then(|m| m.repos.iter().enumerate().find(|(_, r)| &r.root == root))
                 else {
-                    return label;
+                    return Self::project_badges(&choice.label(), [0; 4], false, t);
                 };
                 if !repo.lists_pulls()
                     || (!repo.watched() && self.coordinator_warning(root).is_some())
                 {
-                    label = label.child(div().text_color(rgb(t.colors[0])).child("!"));
+                    warning = true;
                 }
                 self.project_counts(i)
             }
         };
+        Self::project_badges(&choice.label(), counts, warning, t)
+    }
+    pub(crate) fn project_badges(name: &str, counts: [usize; 4], warning: bool, t: Theme) -> Div {
+        let mut label = row()
+            .min_w_0()
+            .gap_1()
+            .child(div().min_w_0().truncate().child(name.to_owned()))
+            .when(warning, |d| {
+                d.child(div().text_color(rgb(t.colors[0])).child("!"))
+            });
         for (n, color) in counts
             .into_iter()
             .zip([t.accent, t.colors[2], t.colors[0], t.colors[1]])
@@ -224,7 +232,7 @@ impl Shell {
             if let Some(text) = super::count_label(n) {
                 label = label.child(
                     t.dot(text, color)
-                        .map(crate::hit!(format!("{} badge {n}", choice.label())))
+                        .map(crate::hit!(format!("{name} badge {n}")))
                         .flex_none(),
                 );
             }
@@ -280,6 +288,7 @@ impl Shell {
                 .child(button(cx).flex_none());
         }
         let fixed = row()
+            .child(self.machine_bar(t, cx))
             .child(button(cx))
             .children(self.global_control(t, cx))
             .children(
@@ -291,7 +300,7 @@ impl Shell {
         // Two 12px gutters and two 8px gaps around the flexible spacer.
         let available = u32::from(self.size.width)
             .saturating_sub(40)
-            .saturating_sub(shortcuts::width(fixed, window, cx));
+            .saturating_sub(width(fixed, window, cx));
         let header = header.child(switcher).child(div().flex_1());
         self.shortcuts(header, model, available, window, cx)
             .child(button(cx))

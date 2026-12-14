@@ -8,6 +8,45 @@ use crate::theme::Theme;
 use docket_core::pull::sent_back::Delivery;
 use gpui::{Div, div, prelude::*, rgb};
 
+fn pull_block(t: Theme, color: u32, source: String) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .rounded_md()
+        .bg(rgb(t.surface))
+        .border_l_4()
+        .border_color(rgb(color))
+        .p_3()
+        .child(div().map(crate::hit!(source.clone())).child(source))
+}
+fn pull_title_line(t: Theme, expanded: bool, title: impl IntoElement) -> Div {
+    div()
+        .when(!expanded, Styled::truncate)
+        .text_color(rgb(t.accent))
+        .flex()
+        .gap_1()
+        .child("GitHub ·")
+        .child(title)
+}
+fn pull_metadata(t: Theme) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .text_color(rgb(t.muted))
+}
+fn pull_summary(title: Div, meta: Div) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(title)
+        .child(meta)
+}
 fn approval_receipt(t: Theme, receipt: Option<&Receipt>) -> Div {
     let message = match receipt {
         Some(Receipt::Telling(target)) => format!("Approved ✓ · telling {target}…"),
@@ -16,7 +55,10 @@ fn approval_receipt(t: Theme, receipt: Option<&Receipt>) -> Div {
         Some(Receipt::Local) => "Approved ✓ · no coordinator to tell".into(),
         Some(Receipt::Unsaved(_) | Receipt::Saving) | None => "Approved ✓".into(),
     };
-    t.recorded(message, matches!(receipt, Some(Receipt::Failed(_))))
+    t.recorded(
+        message.replacen("Approved", "Approved on Local", 1),
+        matches!(receipt, Some(Receipt::Failed(_))),
+    )
 }
 
 impl Shell {
@@ -116,11 +158,10 @@ impl Shell {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(t.border)))
                     .map(crate::hit!(format!("Pull {name} #{}", p.number)))
-                    .child(
-                        div()
-                            .text_color(rgb(t.accent))
-                            .child(format!("{name} · #{} · {status}", p.number)),
-                    )
+                    .child(div().text_color(rgb(t.accent)).child(format!(
+                        "Local · {name} · GitHub · #{} · {status}",
+                        p.number
+                    )))
                     .child(p.title.clone())
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.all_projects() && s.desk.decision == crate::State::Pulls {
@@ -267,6 +308,34 @@ impl Shell {
         let prose = crate::prose::Prose::new(t, self, cx).pull();
         card.children(blocks.iter().enumerate().map(|(i, b)| prose.block(i, b)))
     }
+    pub(crate) fn read_only_pull(
+        t: Theme,
+        source: &str,
+        name: &str,
+        p: &docket_core::remote::Pull,
+    ) -> Div {
+        let (status, color) = match p.approved {
+            Some(true) => ("Approved", t.colors[1]),
+            Some(false) => ("Not approved", t.accent),
+            None => ("Approval unknown", t.colors[2]),
+        };
+        let title = format!("#{}   {}", p.number, p.title);
+        let title = pull_title_line(t, true, div().map(crate::hit!(title.clone())).child(title));
+        let meta = pull_metadata(t)
+            .child(
+                div()
+                    .text_color(rgb(color))
+                    .child(format!("{status} on {name}")),
+            )
+            .child(if p.draft { "Draft" } else { "Open" })
+            .child(format!("{} → {}", p.head, p.base));
+        pull_block(t, color, source.to_owned())
+            .flex_none()
+            .child(pull_summary(title, meta))
+            .child(p.url.clone())
+            .when(!p.body.is_empty(), |d| d.child(p.body.clone()))
+            .child(t.read_only_note())
+    }
     fn pull_content(
         cx: &Context<Self>,
         pane: crate::selection::Pane,
@@ -276,17 +345,12 @@ impl Shell {
         t: Theme,
         expanded: bool,
     ) -> Div {
-        let title = div()
-            .when(!expanded, Styled::truncate)
-            .text_color(rgb(t.accent))
-            .child(pane.plain(cx, format!("#{}   {}", p.number, p.title)));
-        let meta = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .text_sm()
-            .text_color(rgb(t.muted))
+        let title = pull_title_line(
+            t,
+            expanded,
+            pane.plain(cx, format!("#{}   {}", p.number, p.title)),
+        );
+        let meta = pull_metadata(t)
             .child(
                 div()
                     .flex_none()
@@ -309,13 +373,7 @@ impl Shell {
                     .when(!expanded, Styled::truncate)
                     .child(pane.plain(cx, p.head_ref_name.clone())),
             );
-        div()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(title)
-            .child(meta)
+        pull_summary(title, meta)
     }
     fn fix_controls(
         &self,
@@ -424,16 +482,12 @@ impl Shell {
             .get(&repo.root)
             .is_some_and(|cache| cache.approved(&p.url, questions));
         let card = questions.iter().find(|q| q.open_confirmation(&p.url));
-        let mut block = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .rounded_md()
-            .bg(rgb(t.surface))
-            .border_l_4()
-            .border_color(rgb(color))
-            .p_3()
-            .child(Self::pull_content(cx, pane, p, color, status, t, expanded));
+        let mut block = pull_block(
+            t,
+            color,
+            format!("Local · {}", crate::model::name(&repo.root)),
+        )
+        .child(Self::pull_content(cx, pane, p, color, status, t, expanded));
         if let Some(id) = repo.readable().and_then(|r| p.ticket_hint(r)) {
             row = row
                 .child(
@@ -472,7 +526,8 @@ impl Shell {
             let card = card.cloned();
             let primary = status.1.is_none();
             row = row.child(
-                t.button(("approve", p.number), "Approve".into(), primary)
+                t.button(("approve", p.number), "Approve on Local".into(), primary)
+                    .map(crate::hit!("Approve"))
                     .when(!primary, |button| {
                         button.border_1().border_color(rgb(t.muted))
                     })

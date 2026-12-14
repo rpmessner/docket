@@ -8,6 +8,7 @@ mod graph;
 mod help;
 mod output;
 mod question;
+mod remote;
 mod stalled;
 mod steps;
 mod ui;
@@ -58,6 +59,10 @@ fn run() -> Result<ExitCode, CliError> {
                 .map_err(|_arg| help::error(None, &"arguments must be valid UTF-8"))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if input == ["remote", "snapshot", "--json"] {
+        remote::snapshot()?;
+        return Ok(ExitCode::SUCCESS);
+    }
     match args::parse(&input)? {
         Request::Help(None) => help::root(),
         Request::Help(Some(cmd)) => help::page(cmd, &mut io::stdout().lock()),

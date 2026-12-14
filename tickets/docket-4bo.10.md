@@ -2,7 +2,7 @@
 id: docket-4bo.10
 title: "Remote slice 1: switch between Local and work_mac and read the far side in the real window"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-4bo
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "Machine switch and read-only far side built: remote snapshot command, link state table, per-machine views, far Questions, Pull requests and Go matching Local; gate exits 0 on the integration tip; two rounds (second for visual consistency). Open: the owner trial against the real work_mac after its docket is updated."
 ---
 
 ## What to build

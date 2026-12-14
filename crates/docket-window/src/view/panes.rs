@@ -2,6 +2,22 @@ use super::{Event, Shell, State, Theme, row, stack};
 use crate::desk::{Event as Pane, State as Layout};
 use gpui::{Div, Window, div, prelude::*, rgb};
 
+pub(crate) fn decision_tab(
+    t: Theme,
+    label: &'static str,
+    active: bool,
+    count: usize,
+    color: u32,
+) -> gpui::Stateful<Div> {
+    tab(t, label, active)
+        .flex_none()
+        .when_some(super::count_label(count), |button, text| {
+            button.child(
+                t.dot(text, color)
+                    .map(crate::hit!(format!("{label} badge {count}"))),
+            )
+        })
+}
 pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful<Div> {
     div()
         .id(label)
@@ -19,7 +35,7 @@ pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful
         .hover(|s| s.bg(rgb(t.surface)))
         .child(label)
 }
-pub(super) fn group(t: Theme) -> Div {
+pub(crate) fn group(t: Theme) -> Div {
     row()
         .flex_none()
         .gap_1()
