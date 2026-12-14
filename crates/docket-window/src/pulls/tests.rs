@@ -5,7 +5,7 @@ use super::{
 use std::{fs, os::unix::fs::PermissionsExt};
 
 // gh 2.106 pr list, sanitized and reduced to the fields we consume.
-pub(crate) const SAMPLE: &str = r#"[{"number":7,"body":"","files":[],"title":"Rebuild index","headRefName":"feat/test-1.1-index","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
+pub(crate) const SAMPLE: &str = r#"[{"number":7,"body":"","files":[],"title":"Rebuild index","headRefName":"feat/test-1.1-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Tests","detailsUrl":"https://example.org/tests","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
 
 #[test]
 fn checkout_heading_survives_every_read_state() {
@@ -175,19 +175,28 @@ fn refresh_backs_off_per_checkout_caps_and_resets_on_success() {
 
 #[test]
 fn rollup_and_identity() {
+    use super::decision::State;
     for (merge, check, expected) in [
-        ("MERGEABLE", "SUCCESS", ("Mergeable", None)),
+        ("MERGEABLE", "SUCCESS", (State::Mergeable, None)),
         (
             "CONFLICTING",
             "FAILURE",
-            ("Conflicts", Some("Resolve conflicts")),
+            (State::Conflicts, Some("Resolve conflicts")),
         ),
-        ("MERGEABLE", "FAILURE", ("Failing", Some("Checks failed"))),
-        ("MERGEABLE", "", ("Pending", Some("Waiting for checks"))),
+        (
+            "MERGEABLE",
+            "FAILURE",
+            (State::Failing, Some("Checks failed")),
+        ),
+        (
+            "MERGEABLE",
+            "",
+            (State::Pending, Some("Waiting for checks")),
+        ),
         (
             "UNKNOWN",
             "SUCCESS",
-            ("Pending", Some("GitHub is checking")),
+            (State::Pending, Some("GitHub is checking")),
         ),
     ] {
         let rows = parse(
@@ -202,7 +211,7 @@ fn rollup_and_identity() {
     let draft = parse(SAMPLE.replace("false", "true").as_bytes()).expect("draft");
     assert_eq!(
         draft.first().expect("row").status(),
-        ("Draft", Some("Not ready for review"))
+        (State::Draft, Some("Not ready for review"))
     );
     assert!(parse(b"not json").is_err());
     assert!(parse(SAMPLE.replace("pull/7", "pull/8").as_bytes()).is_err());

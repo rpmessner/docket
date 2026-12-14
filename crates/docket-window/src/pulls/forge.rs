@@ -165,7 +165,7 @@ pub(super) fn fetch(repo: &Repo, root: &Path, path: Option<&OsStr>, timeout: Dur
             "--limit",
             &MAX_ROWS.to_string(),
             "--json",
-            "number,title,url,headRefName,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
+            "number,title,url,headRefName,headRefOid,baseRefName,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
         ],
     )
     .and_then(|bytes| parse(&bytes))

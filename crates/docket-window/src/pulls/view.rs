@@ -1,6 +1,11 @@
-use super::{Pull, Receipt, Shell, forge};
+use super::{
+    Pull, Receipt, Shell,
+    decision::{self, Event, State},
+    forge,
+};
 use crate::model::Checkout;
 use crate::theme::Theme;
+use docket_core::pull::sent_back::Delivery;
 use gpui::{Div, div, prelude::*, rgb};
 
 fn approval_receipt(t: Theme, receipt: Option<&Receipt>) -> Div {
@@ -140,9 +145,15 @@ impl Shell {
                             })),
                     );
                 }
-                list.child(div().text_sm().text_color(rgb(t.muted)).child(
-                    "Approve records your assent in docket. It does not merge or submit a review.",
-                ))
+                let help = if rows
+                    .iter()
+                    .any(|p| matches!(p.status().0, State::Failing | State::Conflicts))
+                {
+                    "Send back asks the coordinator for a fix. It doesn’t change the pull request or revoke approval."
+                } else {
+                    "Approve records your assent in docket. It does not merge or submit a review."
+                };
+                list.child(div().text_sm().text_color(rgb(t.muted)).child(help))
             }
         }
     }
@@ -186,7 +197,7 @@ impl Shell {
         pane: crate::selection::Pane,
         p: &Pull,
         color: u32,
-        (status, reason): (&'static str, Option<&'static str>),
+        (status, reason): (State, Option<&'static str>),
         t: Theme,
         expanded: bool,
     ) -> Div {
@@ -205,12 +216,12 @@ impl Shell {
                 div()
                     .flex_none()
                     .text_color(rgb(color))
-                    .child(pane.plain(cx, status)),
+                    .child(pane.plain(cx, format!("{status:?}"))),
             )
             .when_some(reason, |meta, text| {
                 meta.child(div().child(pane.plain(cx, text)))
             })
-            .when(status != "Draft", |meta| {
+            .when(status != State::Draft, |meta| {
                 meta.child(pane.plain(cx, if p.is_draft { "Draft" } else { "Open" }))
             })
             .child(
@@ -231,6 +242,68 @@ impl Shell {
             .child(title)
             .child(meta)
     }
+    fn fix_controls(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        state: State,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let key = p.key();
+        let mut controls = div().min_w_0().flex().flex_col().items_end().gap_2();
+        if let Some(active) = self.pulls.sending.get(&key) {
+            let text = if let Receipt::Telling(target) = active {
+                format!("Sent back · telling {target}…")
+            } else {
+                "Saving request…".into()
+            };
+            return controls.child(t.recorded(text, true));
+        }
+        if let Some(record) = &p.sent_back {
+            let when = record.at.parse::<jiff::Timestamp>().map_or_else(
+                |_| record.at.clone(),
+                |at| {
+                    at.to_zoned(jiff::tz::TimeZone::system())
+                        .strftime("%b %d, %H:%M")
+                        .to_string()
+                },
+            );
+            let suffix = match &record.delivery {
+                Delivery::Local => "no coordinator to tell".into(),
+                Delivery::Failed(target) => format!("notice not delivered to {target}"),
+                Delivery::Sent(target) => format!("sent to {target}"),
+                Delivery::Unknown => "delivery unconfirmed".into(),
+            };
+            let warning = !matches!(record.delivery, Delivery::Sent(_));
+            controls = controls.child(
+                t.recorded(format!("Sent back · {when} · {suffix}"), warning)
+                    .whitespace_normal(),
+            );
+        }
+        if let Some(error) = self.pulls.fix_errors.get(&key) {
+            controls = controls.child(div().text_color(rgb(t.colors[2])).child(error.clone()));
+        }
+        if let Some(event) = decision::action(state, p.sent_back.as_ref()) {
+            let label = if event == Event::Retry {
+                "Send again"
+            } else {
+                "Send back for a fix"
+            };
+            let root = repo.root.clone();
+            let pull = p.clone();
+            controls = controls.child(
+                t.button(("send-back", p.number), label.into(), true)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        cx.stop_propagation();
+                        shell.pull_click(&format!("{label} #{}", pull.number));
+                        shell.send_back(&root, &pull, event, cx);
+                    })),
+            );
+        }
+        controls
+    }
+
     fn pull_row(
         &self,
         repo: &Checkout,
@@ -247,9 +320,9 @@ impl Shell {
         };
         let status = p.status();
         let color = match status.0 {
-            "Mergeable" => green,
-            "Pending" | "Draft" => gold,
-            _ => red,
+            State::Mergeable | State::Approved => green,
+            State::Pending | State::Draft => gold,
+            State::Failing | State::Conflicts | State::SentBack => red,
         };
         let mut row = div()
             .flex()
@@ -285,7 +358,11 @@ impl Shell {
                 )
                 .child(div().flex_1());
         }
-        if approved {
+        let state = p.decision(approved);
+        let blocked = matches!(state, State::Failing | State::Conflicts | State::SentBack);
+        if blocked {
+            row = row.child(self.fix_controls(repo, p, state, t, cx));
+        } else if state == State::Approved {
             row = row.child(approval_receipt(t, receipt));
         } else if matches!(receipt, Some(Receipt::Saving)) {
             row = row.child(t.recorded("Saving approval…".into(), true));
@@ -322,7 +399,10 @@ impl Shell {
             );
         }
         block = block.child(row);
-        if !approved && let Some(message) = self.pulls.failure(&p.url) {
+        if !blocked
+            && !approved
+            && let Some(message) = self.pulls.failure(&p.url)
+        {
             block = block.child(div().text_color(rgb(red)).child(message));
         }
         block

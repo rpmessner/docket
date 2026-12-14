@@ -89,6 +89,18 @@ pub struct Snapshot {
     pub(crate) finished: BTreeMap<String, Terminal>,
 }
 
+impl Snapshot {
+    /// Display name of a live terminal, never a routing address.
+    #[must_use]
+    pub fn terminal_name(&self, address: &str) -> Option<&str> {
+        self.terminals
+            .get(address)?
+            .name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+    }
+}
+
 /// A successful empty result differs from an unavailable or incomplete snapshot.
 ///
 /// # Errors

@@ -1,0 +1,213 @@
+use super::{SAMPLE, Session, isolated, messages, stub, watch_shot};
+use docket_core::pull::sent_back::{Delivery, list};
+use std::io::Write;
+
+const URL: &str = "https://github.com/demo/alpha/pull/7";
+const BUTTON: &str = "Send back for a fix";
+
+fn open(width: f32, listing: &str) -> Session {
+    let mut s = Session::sized(width, 720.);
+    s.app
+        .simulate_window_scale_factor_change(s.handle.into(), 1.);
+    stub(s.dir.path(), &format!("echo '{listing}'"));
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "repos = ['{0}/alpha']\n[coordinators]\n'{0}/alpha' = 't99'",
+        s.dir.path().display()
+    )
+    .expect("config");
+    super::install(&mut s, super::Model::read(config.path()));
+    s.draw();
+    if s.visible("waiting pulls alpha") {
+        s.hit("waiting pulls alpha");
+    } else {
+        s.hit("Decisions");
+        s.draw();
+        s.hit("Pull requests");
+    }
+    s.draw();
+    s
+}
+
+#[test]
+fn failing() {
+    if !isolated("send_back::failing") {
+        return;
+    }
+    let mut s = open(658., &SAMPLE.replace("SUCCESS", "FAILURE"));
+    assert!(!s.visible("Approve"));
+    watch_shot(&mut s, "before-658");
+    s.hit(BUTTON);
+    s.draw();
+    assert!(!s.visible(BUTTON));
+    watch_shot(&mut s, "after-658");
+    assert_eq!(
+        messages(),
+        format!(
+            "send --json --if working t99 [docket] alpha #7 sent back: checks failed: Tests at abcdef1. Run: docket pull sent-back {URL}\n"
+        )
+    );
+    let records = list(Some(URL)).expect("history");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].delivery, Delivery::Sent("lead".into()));
+    assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 0);
+    assert!(
+        docket_core::pull::Approval::read(URL)
+            .expect("approval")
+            .is_none()
+    );
+    assert!(!s.dir.path().join("alpha/questions").exists());
+    assert_eq!(
+        records[0].checks[0].link.as_deref(),
+        Some("https://example.org/tests")
+    );
+    let mut fresh = open(658., &SAMPLE.replace("SUCCESS", "FAILURE"));
+    assert!(!fresh.visible(BUTTON) && !fresh.visible("Send again"));
+    refresh(&mut fresh, SAMPLE);
+    assert!(fresh.visible("Approve") && !fresh.visible(BUTTON));
+    for listing in [
+        SAMPLE.replace("SUCCESS", "PENDING"),
+        SAMPLE.replace("false", "true"),
+    ] {
+        refresh(&mut fresh, &listing);
+        assert!(!fresh.visible(BUTTON));
+    }
+    refresh(
+        &mut fresh,
+        &SAMPLE
+            .replace("SUCCESS", "FAILURE")
+            .replace("abcdef1", "1234567"),
+    );
+    fresh.hit(BUTTON);
+    fresh.draw();
+    assert_eq!(list(Some(URL)).expect("heads").len(), 2);
+    assert!(messages().contains("at 1234567."));
+}
+
+fn refresh(s: &mut Session, listing: &str) {
+    stub(s.dir.path(), &format!("echo '{listing}'"));
+    s.hit("Refresh");
+    s.draw();
+}
+
+#[test]
+fn approved_then_failing() {
+    if !isolated("send_back::approved_then_failing") {
+        return;
+    }
+    let mut s = open(1198., SAMPLE);
+    let (store, _) = s.ask(None);
+    s.hit("Approve");
+    s.draw();
+    let before = store.list().expect("questions");
+    assert!(before.iter().any(|q| q.approves(URL)));
+    refresh(&mut s, &SAMPLE.replace("SUCCESS", "FAILURE"));
+    assert!(!s.visible("Approve"));
+    assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 1);
+    watch_shot(&mut s, "before-1198");
+    s.hit(BUTTON);
+    s.draw();
+    watch_shot(&mut s, "after-1198");
+    assert!(messages().contains("#7 sent back: checks failed: Tests"));
+    assert_eq!(store.list().expect("questions"), before);
+    refresh(&mut s, SAMPLE);
+    assert!(!s.visible(BUTTON) && !s.visible("Approve"));
+}
+
+#[test]
+fn conflict_and_failed_delivery() {
+    if !isolated("send_back::conflict_and_failed_delivery") {
+        return;
+    }
+    let conflict = SAMPLE.replace("MERGEABLE", "CONFLICTING");
+    let mut s = open(658., &conflict);
+    let fail = std::env::temp_dir().join("fail");
+    std::fs::File::create(&fail).expect("fail");
+    s.hit(BUTTON);
+    s.draw();
+    assert!(messages().contains("conflicts with main at abcdef1"));
+    assert_eq!(
+        list(Some(URL)).expect("failed")[0].delivery,
+        Delivery::Failed("lead".into())
+    );
+    std::fs::remove_file(fail).expect("restore");
+    s.hit("Send again");
+    s.draw();
+    assert!(!s.visible("Send again"));
+    let history = list(Some(URL)).expect("retry");
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].delivery, Delivery::Sent("lead".into()));
+    let both = conflict
+        .replace("abcdef1", "1234567")
+        .replace("SUCCESS", "FAILURE")
+        .replace(
+            "}]}",
+            r#"},{"context":"lint","state":"ERROR","targetUrl":"https://example.org/lint"}]}"#,
+        );
+    refresh(&mut s, &both);
+    s.hit(BUTTON);
+    s.draw();
+    assert!(messages().contains("conflicts with main, checks failed: Tests, lint at 1234567"));
+    assert_eq!(messages().lines().count(), 3);
+}
+
+#[test]
+fn watched() {
+    if !isolated("send_back::watched") {
+        return;
+    }
+    let mut s = Session::open();
+    super::watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let before = super::tree(&root);
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "watch = [{root:?}]\nnotifications = false\ncoordinator = 't99'"
+    )
+    .expect("config");
+    let listing = super::watch_listing(false)
+        .replace("SUCCESS", "FAILURE")
+        .replace("Tests", r"Tests\nnext; $cmd");
+    stub(s.dir.path(), &listing);
+    super::install(&mut s, super::Model::read(config.path()));
+    s.hit(BUTTON);
+    s.draw();
+    let sent = messages();
+    assert_eq!(sent.lines().count(), 1, "{sent:?}");
+    assert!(
+        sent.contains(
+            "send --json t99 [docket] gamma #7 sent back: checks failed: Tests_next_ _cmd"
+        ),
+        "{sent}"
+    );
+    assert_eq!(super::tree(&root), before);
+    let url = URL.replace("alpha", "gamma");
+    assert!(
+        docket_core::pull::Approval::read(&url)
+            .expect("approval")
+            .is_none()
+    );
+    let records = list(Some(&url)).expect("history");
+    let record = &records[0];
+    assert_eq!(record.checks[0].name, "Tests\nnext; $cmd");
+    assert!(docket_core::pull::sent_back::Attempt::publish(&root, record, None).is_err());
+    assert!(docket_core::pull::sent_back::Attempt::publish(&root, record, Some(record)).is_err());
+}
+
+#[test]
+fn no_coordinator() {
+    if !isolated("send_back::no_coordinator") {
+        return;
+    }
+    let mut s = open(658., &SAMPLE.replace("SUCCESS", "FAILURE"));
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(config, "repos = ['{}/alpha']", s.dir.path().display()).expect("config");
+    super::install(&mut s, super::Model::read(config.path()));
+    s.hit(BUTTON);
+    s.draw();
+    assert_eq!(messages(), "");
+    assert_eq!(list(Some(URL)).expect("local")[0].delivery, Delivery::Local);
+    assert!(s.visible("Send again"));
+}

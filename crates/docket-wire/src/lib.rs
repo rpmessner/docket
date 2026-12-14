@@ -206,6 +206,9 @@ pub enum Detail {
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    SentBack {
+        number: u64,
+    },
     Approved {
         number: u64,
     },

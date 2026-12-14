@@ -53,6 +53,7 @@ fn action(record: &Record, repo: &str) -> Option<String> {
         Detail::BatchUndo { count, reason, .. } => {
             batch_result(format!("Undo Go: cleared {count}"), reason.as_deref())
         }
+        Detail::SentBack { number } => format!("sent back #{number}"),
         Detail::Approved { number } => format!("approved #{number}"),
         Detail::WakeFailed { ids, reason } => {
             format!("could not wake coordinator for {ids}: {reason}")
