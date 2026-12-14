@@ -145,7 +145,7 @@ create a history entry. Typing or changing the filter does not. Keep the list po
     request. Only `confirm` may concern a `pull`, a canonical `https://github.com/OWNER/REPO/pull/NUMBER`
     URL. Creation adds it to evidence. A second pull request URL would authorize another merge
     and is refused. Files omit the unused field; JSON returns it as null.
-19. (agent call) Commands: `docket question new` (requires `--ticket` or `--pull`, kind, title and ask; evidence and
+19. (agent call) Commands: `docket question new` (requires `--ticket`, kind, title and ask; refuses `--pull`; evidence and
     recommendation strongly expected and warned about when missing), `ls`, `show`, `answer`, `withdraw`,
     `evidence` (the asker adds evidence, returning a `needs evidence` question to `open`), `reopen`
     (the owner's "change answer"), and `wait <id> [--timeout]`. `wait` returns when the question is
@@ -209,11 +209,13 @@ Rules, in the owner's terms:
     repeat an attempted send. Missing Herdr never undoes an answer. The interim tickets view inside
     Herdr is retired at cutover.
 22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
-    checkout. GitHub stays the source of truth. Approve records only an accepted confirm question
+    checkout. GitHub stays the source of truth. For `repos`, Approve records an accepted confirm question
     about the pull request in one click, reusing an open or accepted confirmation for its URL.
     An inferred ticket is a hint, never required or created. Approve never reviews or merges on GitHub.
-    All Herdr notices (answers including direct replies in 22b, Go, pull requests and triage)
-    require a match in `repos` by canonical Git common directory. Linked worktrees count.
+    Herdr notices require a match by canonical Git common directory. Linked worktrees count.
+    Answers (including direct replies in 22b), Go and triage require `repos`. Only pull notices
+    (approval, merged, closed) also accept `watch`. For all other notices a watch-only match
+    is `NotConfigured`, even with a named coordinator.
     Without a match, including when config is absent, resolution returns `NotConfigured`
     before checking live agents or addresses. The CLI saves the action, exits successfully
     and prints `not a configured repo: no notice sent` once on stderr.
@@ -222,6 +224,28 @@ Rules, in the owner's terms:
     step stop delivery. Otherwise try the checkout path in `[coordinators]`, then top-level
     `coordinator`. Both paths and `repos` expand `~`. Without a coordinator approvals stay local.
     The window catches up a new coordinator with one wake for the ready Go queue.
+    **Pull-only checkouts** (owner, docket-q-512fbc46dc65747f). Top-level config:
+
+    ```toml
+    watch = ["~/dev/games/gw2", "~/dev/games/wow-addons/we_go_next_dev"]
+    ```
+
+    Expand `~` and prefer `repos` on overlap. A watched Git checkout needs a GitHub remote,
+    not tickets. Never initialize it, read its ticket or question stores, or write into it.
+    Its muted button counts only waiting pulls. Selecting it shows Pull requests full width
+    with “Watched for pull requests only.” above the list. No divider, Tickets, Decisions,
+    Go, Backlog, Questions, Answered or ticket health warning. The watch sentence is selectable.
+    Show only a resolved coordinator's name in the status line, never Start or Choose controls.
+    Preserve the normal split preference.
+
+    Approve publishes once before sending the coordinator a pointer. Unlike decision 21,
+    this is never a question. Read `docket pull show <url> --json` before merging a watched
+    pull. Require `approved: true`, `by: "owner"`, `source: "window"`, a timestamp `at`,
+    `kind: "confirm"`, `status: "answered"`, `answer: "accept"`, exact `pull` and that URL
+    alone in `evidence`. Missing means `approved: false`; invalid records fail. Neither a
+    message nor a successful exit alone authorizes merging. This trusts local files, not
+    authenticated authorship. It does not change external merge hooks.
+
 22d. While the window runs, new open questions and unapproved pull requests raise normal desktop
     notifications with the repo and title (plus the pull number). Startup sends at most one count
     summary. Repeat reads, local actions and the active window's current list in the same repo
@@ -297,6 +321,10 @@ Screen states and their words:
     notes) is files in Git. Live steering (Go marks and the repo build limit) is files in
     `<git common dir>/docket/`. Derived data (indexes, caches) may use other storage later,
     but must be rebuildable and is never the source of truth.
+
+    Exception for 22c: a watched approval is a durable audit record, not live steering or a
+    rebuildable cache. It belongs outside Git in `$XDG_DATA_HOME/docket/pulls/OWNER/REPO/NUMBER.json`
+    (default `~/.local/share/docket/pulls/…`). Read it again when listing pulls after restart.
 
     Worktrees share `go/<ticket-id>` (the JSON object above) and `build-limit` (a nonnegative
     integer). The global limit stays in user config. Unlike tracked files or a records branch,

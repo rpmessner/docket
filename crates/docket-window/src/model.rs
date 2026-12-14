@@ -73,6 +73,7 @@ impl QuestionFeed {
 
 pub(super) enum Health {
     Readable(docket_core::Repository),
+    Watched,
     Unreadable { reason: String, since: String },
 }
 
@@ -82,10 +83,16 @@ pub(super) struct Checkout {
 }
 
 impl Checkout {
+    pub(super) fn watched(&self) -> bool {
+        matches!(self.health, Health::Watched)
+    }
+    pub(super) fn lists_pulls(&self) -> bool {
+        !matches!(self.health, Health::Unreadable { .. })
+    }
     pub(super) fn readable(&self) -> Option<&docket_core::Repository> {
         match &self.health {
             Health::Readable(repo) => Some(repo),
-            Health::Unreadable { .. } => None,
+            Health::Watched | Health::Unreadable { .. } => None,
         }
     }
 
@@ -154,6 +161,7 @@ pub(super) struct Model {
     pub limits: docket_core::capacity::Limits,
     pub routing: docket_core::coordinator::Config,
     pub routes: BTreeMap<PathBuf, docket_core::coordinator::link::Link>,
+    pub watched_contacts: BTreeMap<PathBuf, docket_core::coordinator::PullContact>,
     pub notifications: Option<bool>,
     // Compare disk candidates before checking liveness. A poll failure or an
     // optimistic drawer edit must not manufacture a second Go edge.
@@ -172,9 +180,17 @@ impl Model {
     pub(super) fn coordinator(&self, root: &Path) -> Option<&str> {
         self.routes.get(root)?.route.address()
     }
+    pub(super) fn pull_coordinator(&self, root: &Path) -> Option<&str> {
+        self.coordinator(root).or_else(|| {
+            self.watched_contacts
+                .get(root)
+                .map(|contact| contact.address.as_str())
+        })
+    }
     pub(super) fn refresh_routes(&mut self) -> std::io::Result<Vec<String>> {
         let snapshot = docket_core::herdr::snapshot();
         self.routes = self.routing.links(&snapshot);
+        self.watched_contacts = self.routing.watched_contacts(&snapshot);
         snapshot.map(|s| s.builds)
     }
     pub(super) fn add_repo(&mut self, repo: docket_core::Repository) {
@@ -280,10 +296,12 @@ impl Model {
             })
             .and_then(|s| toml::from_str::<Config>(&s).map_err(std::io::Error::other));
         match config_data {
-            Ok(data) if data.routing.repos.is_empty() => model.notices.push(format!(
-                "No repos yet. Add one to the config file at {}.",
-                config.display()
-            )),
+            Ok(data) if data.routing.repos.is_empty() && data.routing.watch.is_empty() => {
+                model.notices.push(format!(
+                    "No repos yet. Add one to the config file at {}.",
+                    config.display()
+                ));
+            }
             Ok(data) => {
                 model.owner_name = data.owner_name.filter(|name| !name.trim().is_empty());
                 model.routing = data.routing;
@@ -291,6 +309,7 @@ impl Model {
                 model.limits = data.builds;
                 model.notifications = data.notifications;
                 model.unclaimed_minutes = data.unclaimed_minutes;
+                model.routing.watch = model.routing.watched_roots();
                 for path in model.routing.repos.clone() {
                     let root = docket_platform::expand_home(path);
                     match model.load_checkout(&root) {
@@ -318,6 +337,17 @@ impl Model {
                             });
                         }
                     }
+                }
+                for root in &model.routing.watch {
+                    if root.join(".git").exists() {
+                        model
+                            .remotes
+                            .insert(root.clone(), crate::pulls::checkout(root));
+                    }
+                    model.repos.push(Checkout {
+                        root: root.clone(),
+                        health: Health::Watched,
+                    });
                 }
             }
             Err(e) => model

@@ -265,7 +265,12 @@ impl Shell {
         }
         self.flush_wheel();
         let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
-        let current = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root));
+        let current = old.and_then(|r| {
+            model
+                .repos
+                .iter()
+                .position(|new| new.root == r.root && new.watched() == r.watched())
+        });
         self.update_health(&mut model, cx);
         let startup = self.model.is_none();
         self.installed = Some(Instant::now());
@@ -368,10 +373,14 @@ impl Shell {
                     Ok(None) => continue,
                     Err(_) => break,
                 };
-                let (routes, builds) = cx
+                let (routes, watched_contacts, builds) = cx
                     .background_spawn(async move {
                         let snapshot = docket_core::herdr::snapshot();
-                        (config.links(&snapshot), snapshot.map(|s| s.builds))
+                        (
+                            config.links(&snapshot),
+                            config.watched_contacts(&snapshot),
+                            snapshot.map(|s| s.builds),
+                        )
                     })
                     .await;
                 if this
@@ -381,9 +390,12 @@ impl Shell {
                         }
                         let changed = shell.set_builds(builds);
                         if let Some(model) = &mut shell.model
-                            && (changed || model.routes != routes)
+                            && (changed
+                                || model.routes != routes
+                                || model.watched_contacts != watched_contacts)
                         {
                             model.routes = routes;
+                            model.watched_contacts = watched_contacts;
                             shell.wake_ready(false, cx);
                             cx.notify();
                         } else if !shell.wakes.is_empty() {

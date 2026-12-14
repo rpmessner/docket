@@ -12,6 +12,7 @@ use std::{
 #[serde(default)]
 pub struct Config {
     pub repos: Vec<PathBuf>,
+    pub watch: Vec<PathBuf>,
     pub coordinator: Option<String>,
     pub coordinators: BTreeMap<PathBuf, String>,
     pub coordinator_start: Option<PathBuf>,
@@ -115,6 +116,13 @@ fn common_dir(root: &Path) -> io::Result<PathBuf> {
         .canonicalize()
 }
 
+/// A resolved pull notice destination, without any start or selection controls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullContact {
+    pub address: String,
+    pub name: Option<String>,
+}
+
 struct Scope<'a> {
     main: Option<PathBuf>,
     hint: Option<&'a String>,
@@ -143,6 +151,60 @@ impl Config {
             .collect()
     }
     #[must_use]
+    pub fn watched_contacts(
+        &self,
+        snapshot: &io::Result<Snapshot>,
+    ) -> BTreeMap<PathBuf, PullContact> {
+        let Ok(live) = snapshot else {
+            return BTreeMap::new();
+        };
+        self.watch
+            .iter()
+            .cloned()
+            .map(docket_platform::expand_home)
+            .filter_map(|root| {
+                let route = self.resolve_pull(&root, snapshot);
+                let address = route.address()?;
+                let name = live.terminals.get(address)?.name.clone();
+                Some((
+                    root,
+                    PullContact {
+                        address: address.to_owned(),
+                        name,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    #[must_use]
+    pub fn watched_roots(&self) -> Vec<PathBuf> {
+        if self.watch.is_empty() {
+            return Vec::new();
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut identity =
+            |root: &PathBuf| seen.insert(common_dir(root).unwrap_or_else(|_| root.clone()));
+        for path in &self.repos {
+            identity(&docket_platform::expand_home(path.clone()));
+        }
+        self.watch
+            .iter()
+            .cloned()
+            .map(docket_platform::expand_home)
+            .filter(identity)
+            .collect()
+    }
+
+    #[must_use]
+    pub fn resolve_pull(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Route {
+        let Some(scope) = self.scope_in(root, &self.watch) else {
+            return Route::NotConfigured;
+        };
+        self.resolve_at(&scope, snapshot)
+    }
+
+    #[must_use]
     pub fn launcher(&self, root: &Path) -> Option<PathBuf> {
         self.coordinator_starts
             .iter()
@@ -154,6 +216,9 @@ impl Config {
             .map(docket_platform::expand_home)
     }
     fn scope(&self, root: &Path) -> Option<Scope<'_>> {
+        self.scope_in(root, &[])
+    }
+    fn scope_in(&self, root: &Path, extra: &[PathBuf]) -> Option<Scope<'_>> {
         let Ok(common) = common_dir(root) else {
             return None;
         };
@@ -161,7 +226,12 @@ impl Config {
             |path: PathBuf| path == root || common_dir(&path).is_ok_and(|dir| dir == common);
         // The window resolves every listed root on each refresh. Avoid a Git
         // subprocess for each pair of repos when the path is already listed.
-        let mut roots = self.repos.iter().cloned().map(docket_platform::expand_home);
+        let mut roots = self
+            .repos
+            .iter()
+            .chain(extra)
+            .cloned()
+            .map(docket_platform::expand_home);
         if !roots.clone().any(|path| path == root) && !roots.any(same_repo) {
             return None;
         }
@@ -309,6 +379,7 @@ mod tests {
         }
         let mut config = Config {
             repos: vec![root.join("other")],
+            watch: vec![root.to_owned()],
             coordinator: Some("t1".into()),
             coordinators: BTreeMap::from([(root.to_owned(), "t1".into())]),
             coordinator_start: Some("launcher".into()),
@@ -346,6 +417,7 @@ mod tests {
             snapshot.terminals.insert("t1".into(), terminal);
             let live = Ok(snapshot);
             assert_eq!(config.resolve(root, &live), Route::NotConfigured);
+            assert_eq!(config.resolve_pull(root, &live), source);
             assert!(config.link(root, &live).is_none());
             config.repos.push(root.to_owned());
             assert_eq!(config.resolve(&root.join("linked"), &live), source);

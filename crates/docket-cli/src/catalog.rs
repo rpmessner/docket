@@ -126,6 +126,26 @@ macro_rules! command {
 pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
+        "pull",
+        "Verify local approval for watched pull requests.",
+        "show <url>",
+        "Read the owner's decision outside the checkout.",
+        &[],
+        ["pull show \"$url\"", "pull show \"$url\" --json"],
+        "Approval for the exact URL."
+    ),
+    command!(
+        Read,
+        "pull show",
+        "Read a watched pull request's approval.",
+        "<url>",
+        "Only for watch entries. For repos with tickets verify the answered question instead.",
+        &[],
+        ["pull show \"$url\"", "pull show \"$url\" --json"],
+        "approved, pull and, if accepted, at, by, source and confirmation evidence."
+    ),
+    command!(
+        Read,
         "coordinator",
         "Find the live coordinator for each configured repo.",
         "",

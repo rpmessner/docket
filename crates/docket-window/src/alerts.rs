@@ -183,7 +183,7 @@ impl Shell {
         let mut questions = BTreeSet::new();
         let mut pulls = BTreeSet::new();
         for (index, repo) in model.repos.iter().enumerate() {
-            if repo.readable().is_none() {
+            if !repo.lists_pulls() {
                 continue;
             }
             let visible = self.decisions_visible();

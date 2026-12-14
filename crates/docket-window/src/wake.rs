@@ -323,7 +323,13 @@ impl Shell {
             let checkout = root.clone();
             let (notice, address, result) = cx
                 .background_spawn(async move {
-                    let live = config.resolve(&checkout, &docket_core::herdr::snapshot());
+                    let snapshot = docket_core::herdr::snapshot();
+                    let live = match &notice {
+                        Wake::Merged(..) | Wake::Closed(..) => {
+                            config.resolve_pull(&checkout, &snapshot)
+                        }
+                        Wake::Ready(_) | Wake::Triage(..) => config.resolve(&checkout, &snapshot),
+                    };
                     // Ready receipts belong to a specific destination. A changed route
                     // gets its own catch-up batch on refresh, never this paste as well.
                     let result = match live.address() {

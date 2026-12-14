@@ -41,6 +41,7 @@ esac"#,
     let output = Command::new(env::current_exe().expect("runner"))
         .args(["--exact", &format!("input_tests::wake::{test}")])
         .env("DOCKET_WAKE_TEST", "1")
+        .envs(super::scratch_homes(bin.path()))
         .env("STATUS", if test == "pulls" { "done" } else { "working" })
         .env("TMPDIR", bin.path())
         .env(
@@ -56,6 +57,296 @@ esac"#,
             .contains("1 passed")
     );
     false
+}
+fn tree(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(dir).expect("tree") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            files.extend(tree(&path));
+            files.insert(path, Vec::new());
+        } else {
+            files.insert(path.clone(), fs::read(path).expect("read"));
+        }
+    }
+    files
+}
+
+fn watch_shot(s: &mut Session, name: &str) {
+    if let Some(dir) = env::var_os("DOCKET_WATCH_SHOTS") {
+        let png = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
+        fs::File::create_new(Path::new(&dir).join(format!("watch-{name}.png")))
+            .expect("file")
+            .write_all(&png)
+            .expect("png");
+    }
+}
+
+fn watched_checkouts(s: &Session) {
+    for name in ["gamma", "delta"] {
+        let root = s.dir.path().join(name);
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .arg(&root)
+                .status()
+                .expect("git")
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .current_dir(&root)
+                .args([
+                    "remote",
+                    "add",
+                    "origin",
+                    &format!("git@github.com:demo/{name}.git")
+                ])
+                .status()
+                .expect("remote")
+                .success()
+        );
+    }
+}
+
+fn assert_pull_only(s: &mut Session) {
+    s.app.update(|cx| {
+        let targets = &cx.global::<super::Targets>().0;
+        assert!(targets.contains_key("Pull requests"));
+        for label in [
+            "Answered",
+            "Questions",
+            "Go",
+            "Start coordinator",
+            "Use this one",
+            "choose t42",
+            "choose t43",
+        ] {
+            assert!(
+                !targets.contains_key(label),
+                "unexpected {label}: {:?}",
+                targets.keys()
+            );
+        }
+    });
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(
+            shell
+                .decision_transition(crate::Event::ShowGo, None)
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn watched_connections_never_offer_start_or_choice() {
+    if !isolated("watched_connections_never_offer_start_or_choice") {
+        return;
+    }
+    let mut s = Session::sized(1198., 720.);
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "watch = [{root:?}]\nnotifications = false\ncoordinator_start = '/bin/false'"
+    )
+    .expect("write");
+    stub(s.dir.path(), "echo '[]'");
+    for ambiguous in [false, true] {
+        if ambiguous {
+            coordinator_at(&root);
+            fs::File::create_new(env::temp_dir().join("two")).expect("two");
+        }
+        install(&mut s, Model::read(config.path()));
+        s.draw();
+        assert_pull_only(&mut s);
+        s.shell.update(&mut s.app, |shell, _| {
+            assert_eq!(shell.connection_text(&root, false), None);
+            assert_eq!(shell.connection_text(&root, true), None);
+        });
+    }
+}
+
+#[test]
+fn watch_only_startup() {
+    if !isolated("watch_only_startup") {
+        return;
+    }
+    let mut s = Session::sized(658., 720.);
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "watch = ['{}']\nnotifications = false",
+        root.display()
+    )
+    .expect("write");
+    let model = Model::read(config.path());
+    assert!(model.notices.is_empty(), "{:?}", model.notices);
+    assert!(model.questions.is_empty());
+    stub(
+        s.dir.path(),
+        &format!("echo '{}'", SAMPLE.replace("alpha", "gamma")),
+    );
+    install(&mut s, model);
+    s.draw();
+    assert_eq!(s.state().screen, "Pulls");
+    assert_pull_only(&mut s);
+    s.check_selectable("Watched for pull requests only.", "Watched");
+    s.hit("Approve");
+    s.draw();
+    assert_eq!(s.state().pulls_by_repo[&root], 0);
+    assert_eq!(messages(), "");
+}
+
+fn watch_listing(with_new_pull: bool) -> String {
+    let original = SAMPLE.replace("alpha", "gamma");
+    let gamma = if with_new_pull {
+        let next = original
+            .replace("pull/7", "pull/8")
+            .replace("number\":7", "number\":8")
+            .replace("Rebuild index", "Refresh daily rewards")
+            .replace("test-1.1-index", "daily-rewards");
+        format!(
+            "{},{}",
+            next.trim_end_matches(']'),
+            original.trim_start_matches('[')
+        )
+    } else {
+        original
+    };
+    format!(
+        "case $4 in */gamma) echo '{gamma}' ;; */delta) echo '{}' ;; *) echo '[]' ;; esac",
+        SAMPLE.replace("alpha", "delta")
+    )
+}
+
+#[test]
+fn watched_close_rechecks_pull_scope() {
+    if !isolated("watched_close_rechecks_pull_scope") {
+        return;
+    }
+    let mut s = Session::open();
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "watch = [{root:?}]\nnotifications = false\ncoordinator = 't99'"
+    )
+    .expect("write");
+    stub(s.dir.path(), &watch_listing(false));
+    install(&mut s, Model::read(config.path()));
+    assert_eq!(s.state().pulls_by_repo[&root], 1);
+    coordinator_at(&root);
+    stub(
+        s.dir.path(),
+        r#"case "$2" in
+list) echo '[]' ;;
+view) echo '{"state":"CLOSED"}' ;;
+esac"#,
+    );
+    s.wait(120_000);
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+    assert_eq!(
+        messages(),
+        "send --json t42 [docket] gamma #7 closed without merge\n"
+    );
+}
+
+#[test]
+fn watched_approval() {
+    if !isolated("watched_approval") {
+        return;
+    }
+    let mut s = Session::sized(1198., 720.);
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let before = tree(&root);
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(config, "repos = ['{0}/alpha','{0}/beta']\nwatch = ['{0}/alpha','{0}/gamma','{0}/delta']\nnotifications = false\n[coordinators]\n'{0}/gamma' = 't99'", s.dir.path().display()).expect("write");
+    let model = Model::read(config.path());
+    assert_eq!(model.repos.len(), 4);
+    assert!(model.repos[0].readable().is_some());
+    assert!(model.repos[2].message().is_none());
+    assert!(model.notices.is_empty(), "{:?}", model.notices);
+    assert_eq!(
+        model
+            .routing
+            .resolve(&root, &docket_core::herdr::snapshot()),
+        docket_core::coordinator::Route::NotConfigured
+    );
+    stub(s.dir.path(), &watch_listing(false));
+    install(&mut s, model);
+    s.hit("gamma");
+    assert_eq!(s.state().screen, "Pulls");
+    s.hit("Approve");
+    s.draw();
+    assert_eq!(s.state().pulls_by_repo[&root], 0);
+    assert_eq!(messages().lines().count(), 1);
+    assert!(messages().contains("docket pull show https://github.com/demo/gamma/pull/7 --json"));
+    let listing = watch_listing(true);
+    for width in [658., 1198.] {
+        let mut fresh = Session::sized(width, 720.);
+        fresh
+            .app
+            .simulate_window_scale_factor_change(fresh.handle.into(), 1.);
+        stub(fresh.dir.path(), &listing);
+        install(&mut fresh, Model::read(config.path()));
+        fresh.draw();
+        fresh.shell.update(&mut fresh.app, |shell, _| {
+            shell.set_split(Some(55)).expect("split");
+        });
+        fresh.draw();
+        watch_shot(&mut fresh, &format!("strip-{width}"));
+        fresh.hit("gamma");
+        fresh.draw();
+        assert_eq!(fresh.state().pulls_by_repo[&root], 1);
+        assert_eq!(fresh.state().screen, "Pulls");
+        assert_pull_only(&mut fresh);
+        fresh.shell.update(&mut fresh.app, |shell, _| {
+            assert_eq!(
+                shell.connection_text(&root, false).as_deref(),
+                Some("Coordinator: lead")
+            );
+            assert!(!shell.split_visible());
+            assert!(!shell.tickets_visible());
+            assert!(shell.set_split(Some(60)).is_err());
+            assert!(shell.transition(crate::Event::ShowQuestions, None).is_err());
+            assert!(shell.transition(crate::Event::ShowBacklog, None).is_err());
+        });
+        watch_shot(&mut fresh, &format!("selected-{width}"));
+        fresh.hit("pull row");
+        assert_eq!(fresh.state().screen, "PullReading");
+        fresh.hit("Close");
+        fresh.hit("alpha");
+        fresh.shell.update(&mut fresh.app, |shell, cx| {
+            shell.travel(gpui::NavigationDirection::Back, cx);
+        });
+        assert_eq!(fresh.state().repo.as_deref(), Some("gamma"));
+        fresh.shell.update(&mut fresh.app, |shell, cx| {
+            shell.travel(gpui::NavigationDirection::Forward, cx);
+        });
+        assert_eq!(fresh.state().repo.as_deref(), Some("alpha"));
+        assert_eq!(fresh.state().split_basis_points, 5500);
+        fresh.shell.update(&mut fresh.app, |shell, _| {
+            assert_eq!(shell.split_visible(), width > 860.);
+        });
+    }
+    assert_eq!(messages().lines().count(), 1);
+    assert_eq!(tree(&root), before);
+    let url = "https://github.com/demo/gamma/pull/7";
+    assert!(
+        docket_core::pull::Approval::read(url)
+            .expect("verify")
+            .is_some()
+    );
+    assert!(docket_core::pull::Approval::publish(&root, url).is_err());
 }
 fn messages() -> String {
     let path = env::temp_dir().join("messages");

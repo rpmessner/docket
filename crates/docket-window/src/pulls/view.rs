@@ -1,4 +1,5 @@
-use super::{Pull, Receipt, Repository, Shell, forge};
+use super::{Pull, Receipt, Shell, forge};
+use crate::model::Checkout;
 use crate::theme::Theme;
 use gpui::{Div, div, prelude::*, rgb};
 
@@ -64,7 +65,7 @@ impl Shell {
         header
     }
 
-    pub(crate) fn pull_cards(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
+    pub(crate) fn pull_cards(&self, repo: &Checkout, t: Theme, cx: &Context<Self>) -> Div {
         let cache = self.pulls.listings.get(&repo.root);
         let busy = cache.is_some_and(super::Cache::busy);
         // Keep the first row under the pointer when a refresh fails or recovers.
@@ -107,6 +108,11 @@ impl Shell {
             .flex_col()
             .gap_3()
             .p_3()
+            .when(repo.watched(), |list| {
+                list.child(div().text_color(rgb(t.muted)).child(
+                    crate::selection::Pane::Pulls.plain(cx, "Watched for pull requests only."),
+                ))
+            })
             .child(Self::pull_heading(cache.map(super::Cache::heading), t, cx))
             .child(header);
         match cache.and_then(|c| c.rows.as_ref()) {
@@ -154,7 +160,7 @@ impl Shell {
                 })),
         )
     }
-    pub(crate) fn pull_description(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
+    pub(crate) fn pull_description(&self, repo: &Checkout, t: Theme, cx: &Context<Self>) -> Div {
         let Some(p) = self.desk.pull.as_deref().and_then(|url| self.pull(url)) else {
             return div().child("This pull request is no longer in the open list.");
         };
@@ -227,7 +233,7 @@ impl Shell {
     }
     fn pull_row(
         &self,
-        repo: &Repository,
+        repo: &Checkout,
         p: &Pull,
         t: Theme,
         cx: &Context<Self>,
@@ -253,7 +259,11 @@ impl Shell {
             .gap_2();
         let questions = self.repo_questions(self.repo);
         let receipt = self.pulls.receipts.get(&p.url);
-        let approved = questions.iter().any(|q| q.approves(&p.url));
+        let approved = self
+            .pulls
+            .listings
+            .get(&repo.root)
+            .is_some_and(|cache| cache.approved(&p.url, questions));
         let card = questions.iter().find(|q| q.open_confirmation(&p.url));
         let mut block = div()
             .flex()
@@ -265,7 +275,7 @@ impl Shell {
             .border_color(rgb(color))
             .p_3()
             .child(Self::pull_content(cx, pane, p, color, status, t, expanded));
-        if let Some(id) = p.ticket_hint(repo) {
+        if let Some(id) = repo.readable().and_then(|r| p.ticket_hint(r)) {
             row = row
                 .child(
                     div()
@@ -293,6 +303,7 @@ impl Shell {
             );
         } else {
             let root = repo.root.clone();
+            let watched = repo.watched();
             let pull = p.clone();
             let card = card.cloned();
             let primary = status.1.is_none();
@@ -304,7 +315,9 @@ impl Shell {
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         cx.stop_propagation();
                         shell.pull_click(&format!("Approve #{}", pull.number));
-                        shell.approve(&root, &pull, card.clone(), cx);
+                        if watched == shell.watched() {
+                            shell.approve(&root, &pull, card.clone(), cx);
+                        }
                     })),
             );
         }

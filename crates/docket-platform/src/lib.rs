@@ -27,6 +27,18 @@ pub fn window_config() -> io::Result<PathBuf> {
         .join("docket/config.toml"))
 }
 
+/// Durable user records shared by the window and CLI.
+/// # Errors
+/// Fails when no user data directory is available.
+pub fn data_dir() -> io::Result<PathBuf> {
+    Ok(env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| env::home_dir().map(|home| home.join(".local/share")))
+        .ok_or_else(|| io::Error::other("no user data directory"))?
+        .join("docket"))
+}
+
 #[must_use]
 pub fn expand_home(path: PathBuf) -> PathBuf {
     if let Ok(relative) = path.strip_prefix("~")

@@ -166,17 +166,26 @@ impl Shell {
             .repos
             .iter()
             .position(|r| r.root == p.root)?;
-        let repo = self.model.as_ref()?.repos.get(index)?.readable()?;
-        if let Some(epic) = &p.epic
-            && (repo.get(epic)?.ticket_type != docket_core::TicketType::Epic
+        let checkout = self.model.as_ref()?.repos.get(index)?;
+        if checkout.watched() && (!p.decision.pulls() || !p.layout.decisions()) {
+            return None;
+        }
+        if !checkout.lists_pulls() {
+            return None;
+        }
+        if let Some(epic) = &p.epic {
+            let repo = checkout.readable()?;
+            if repo.get(epic)?.ticket_type != docket_core::TicketType::Epic
                 || !repo
                     .list(None, None)
                     .iter()
-                    .any(|t| t.parent.as_ref() == Some(epic)))
-        {
-            return None;
+                    .any(|t| t.parent.as_ref() == Some(epic))
+            {
+                return None;
+            }
         }
         if let Some(id) = &p.ticket {
+            let repo = checkout.readable()?;
             let ticket = repo.get(id)?;
             // A Go reader can cover any finder, including an empty Backlog.
             if p.finder.backlog()
@@ -260,7 +269,9 @@ impl Shell {
             | Screen::ListReading
             | Screen::ListDocument => return Err("Not a ticket view".into()),
         };
-        self.apply_transition(finder, p.epic.as_deref())?;
+        if !self.watched() {
+            self.apply_transition(finder, p.epic.as_deref())?;
+        }
         self.viewer = None;
         self.desk.image_question = None;
         // Rebuild the return destination before covering it with a reader.
