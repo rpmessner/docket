@@ -1,4 +1,6 @@
 //! Decisions → Go. The finder owns the actual ticket reader, including documents.
+mod new;
+use new::Receipt;
 mod pickup;
 mod view;
 use crate::{
@@ -76,7 +78,7 @@ enum Preview {
 pub(super) struct Panel {
     pub(super) scroll: gpui::ScrollHandle,
     preview: Preview,
-    receipt: Option<GoReceipt>,
+    receipt: Option<Receipt>,
     // Keep the clicked row in place until the watch catches up, then offer Undo in the bar.
     inline: Option<(usize, String)>,
     error: Option<String>,
@@ -98,6 +100,8 @@ impl Panel {
 }
 
 enum Action {
+    Approve(String),
+    Keep(String),
     Mark(usize, String),
     All(BTreeSet<String>),
     Undo,
@@ -108,8 +112,11 @@ impl Shell {
         self.model
             .as_ref()
             .and_then(|m| m.repos.get(index)?.readable())
-            // Only tickets the owner can mark: a count here promises a Mark go button.
-            .map_or(0, |repo| repo.waiting_go(self.live.as_ref()).len())
+            .map_or(0, |repo| {
+                repo.waiting_go(self.live.as_ref())
+                    .len()
+                    .saturating_add(repo.new_tickets().len())
+            })
     }
 
     fn go_action(&mut self, action: &Action, cx: &mut Context<Self>) {
@@ -152,7 +159,7 @@ impl Shell {
         }
         cx.notify();
     }
-    fn persist_go(&mut self, action: &Action) -> Result<Option<GoReceipt>, String> {
+    fn persist_go(&mut self, action: &Action) -> Result<Option<Receipt>, String> {
         let checkout = self
             .model
             .as_mut()
@@ -179,10 +186,19 @@ impl Shell {
             match effect {
                 batch::Effect::Clear => {
                     let receipt = self.go.receipt.as_ref().ok_or("Undo expired.")?;
-                    repo.undo_go(receipt, owner).map_err(failed)?;
+                    receipt.undo(repo).map_err(failed)?;
                 }
                 batch::Effect::Write => {
                     let ids = match action {
+                        Action::Approve(id) => {
+                            return Receipt::approve(repo, id).map(Some).map_err(failed);
+                        }
+                        Action::Keep(id) => {
+                            return repo
+                                .keep_backlog(id, owner)
+                                .map(|saved| Some(Receipt::Kept(id.clone(), saved)))
+                                .map_err(failed);
+                        }
                         Action::Mark(_, id) => &BTreeSet::from([id.clone()]),
                         Action::All(ids) => ids,
                         Action::Undo => {
@@ -191,7 +207,7 @@ impl Shell {
                     };
                     return repo
                         .mark_waiting(ids, self.live.as_ref(), owner)
-                        .map(Some)
+                        .map(|saved| Some(Receipt::Batch(saved)))
                         .map_err(failed);
                 }
                 batch::Effect::Forget => {

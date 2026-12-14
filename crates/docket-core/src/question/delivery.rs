@@ -219,6 +219,7 @@ pub fn send(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), 
 pub enum Wake {
     Triage(String, Option<crate::Triage>),
     Ready(Vec<String>),
+    NewTickets(Vec<String>),
     Merged(String, u64),
     Closed(String, u64),
 }
@@ -263,6 +264,19 @@ impl Wake {
                     action.map_or("undo", crate::Triage::name)
                 )
             }
+            Self::NewTickets(ids)
+                if !ids.is_empty() && ids.iter().all(|id| crate::valid_id(id)) =>
+            {
+                let line = format!("[docket] needs your decision in Go: {}", ids.join(" "));
+                if line.len().saturating_add(suffix.len()) > 4096 {
+                    format!(
+                        "[docket] {} new tickets need your decision in Go",
+                        ids.len()
+                    )
+                } else {
+                    line
+                }
+            }
             Self::Ready(ids) if !ids.is_empty() && ids.iter().all(|id| crate::valid_id(id)) => {
                 format!("[docket] ready: {}", ids.join(" "))
             }
@@ -280,7 +294,11 @@ impl Wake {
                 };
                 format!("[docket] {repo} #{number} {verb}")
             }
-            Self::Triage(..) | Self::Ready(_) | Self::Merged(..) | Self::Closed(..) => {
+            Self::Triage(..)
+            | Self::Ready(_)
+            | Self::NewTickets(_)
+            | Self::Merged(..)
+            | Self::Closed(..) => {
                 return Err(DeliveryError::Invalid("invalid wake identifier".into()));
             }
         };
