@@ -15,7 +15,7 @@ use std::{
 
 use serde::Serialize;
 
-use crate::{ParseError, Status, Ticket, TicketType, natural_cmp, parse, ticket};
+use crate::{Approval, Decision, ParseError, Status, Ticket, TicketType, natural_cmp, ticket};
 
 #[derive(Debug)]
 pub enum RepositoryError {
@@ -68,6 +68,7 @@ pub struct Repository {
     pub(crate) config: crate::config::Config,
     tickets: BTreeMap<String, Ticket>,
     legacy: BTreeMap<String, ticket::GoMark>,
+    pub(crate) conflicts: BTreeSet<String>,
     stale: Vec<String>,
     unknown: Vec<String>,
     holds: Box<HoldSnapshot>,
@@ -215,6 +216,7 @@ impl Repository {
         paths.sort();
         let mut hashes = BTreeMap::new();
         let mut tickets = BTreeMap::new();
+        let mut legacy = BTreeMap::new();
         for path in paths {
             if path.extension().is_none_or(|extension| extension != "md") {
                 continue;
@@ -229,10 +231,11 @@ impl Repository {
                 ));
             }
             let text = fs::read_to_string(&path).map_err(|error| io(&path, error))?;
-            let ticket = parse(&text).map_err(|source| RepositoryError::Parse {
-                path: path.clone(),
-                source,
-            })?;
+            let (ticket, mark) =
+                crate::codec::parse_stored(&text).map_err(|source| RepositoryError::Parse {
+                    path: path.clone(),
+                    source,
+                })?;
             if path.file_stem().and_then(|name| name.to_str()) != Some(ticket.id.as_str()) {
                 return Err(invalid(&path, "id must match filename"));
             }
@@ -250,11 +253,15 @@ impl Repository {
             if let Some(files) = &mut sources {
                 files.insert(path, text);
             }
+            if let Some(mark) = mark {
+                legacy.insert(ticket.id.clone(), mark);
+            }
             tickets.insert(ticket.id.clone(), ticket);
         }
         let mut repository = Self {
             root: root.into(),
-            legacy: BTreeMap::new(),
+            legacy,
+            conflicts: BTreeSet::new(),
             stale: Vec::new(),
             unknown: Vec::new(),
             holds: Box::default(),
@@ -265,9 +272,20 @@ impl Repository {
             tickets,
         };
         repository.validate()?;
+        let mut marks = repository.legacy.clone();
         if let Some(dir) = store {
-            repository.join_store(dir)?;
+            repository.join_store(dir, &mut marks)?;
         }
+        for (id, go) in marks {
+            if let Some(ticket) = repository.tickets.get_mut(&id) {
+                if ticket.is_backlogged() {
+                    repository.conflicts.insert(id);
+                } else {
+                    ticket.load_mark(go);
+                }
+            }
+        }
+        repository.resolve_inheritance();
         Ok(repository)
     }
 
@@ -297,7 +315,7 @@ impl Repository {
     #[must_use]
     pub fn open_ticket(&self, id: &str) -> Option<&Ticket> {
         self.get(id)
-            .filter(|t| matches!(t.status, Status::Open | Status::InProgress))
+            .filter(|t| t.status() != Status::Closed && !t.is_backlogged())
     }
 
     #[must_use]
@@ -306,7 +324,7 @@ impl Repository {
             .tickets
             .values()
             .filter(|ticket| {
-                status.is_none_or(|value| value == ticket.status.as_str())
+                status.is_none_or(|value| value == ticket.status().as_str())
                     && ticket_type.is_none_or(|value| value == ticket.ticket_type.as_str())
             })
             .collect();
@@ -348,7 +366,7 @@ impl Repository {
         let parents: BTreeSet<_> = self
             .tickets
             .values()
-            .filter(|t| t.status != Status::Closed)
+            .filter(|t| t.status() != Status::Closed)
             .filter_map(|t| t.parent.as_ref())
             .collect();
         let mut rows: Vec<_> = self
@@ -356,8 +374,8 @@ impl Repository {
             .values()
             .filter(|t| {
                 (t.ticket_type != TicketType::Epic || !parents.contains(&t.id))
-                    && crate::graph::state(self, t, live) == crate::graph::State::Ready
-                    && self.go_source(&t.id).is_none()
+                    && t.status() != Status::Closed
+                    && matches!(t.decision(), Decision::Undecided)
             })
             .collect();
         rows.sort_by(|a, b| {
@@ -365,25 +383,44 @@ impl Repository {
                 .cmp(&a.created)
                 .then_with(|| natural_cmp(&a.id, &b.id))
         });
+        rows.sort_by_cached_key(|t| {
+            crate::graph::state(self, t, live) != crate::graph::State::Ready
+        });
         rows
+    }
+
+    fn resolve_inheritance(&mut self) {
+        let inherited: Vec<_> = self
+            .tickets
+            .values()
+            .filter(|t| t.status() != Status::Closed && !t.is_backlogged() && t.own_go().is_none())
+            .filter_map(|t| {
+                let mut ancestor = t.parent.as_deref();
+                while let Some(parent) = ancestor.and_then(|id| self.get(id)) {
+                    if parent.ticket_type == TicketType::Epic && parent.own_go().is_some() {
+                        return Some((t.id.clone(), Some(parent.id.clone())));
+                    }
+                    ancestor = parent.parent.as_deref();
+                }
+                matches!(t.decision(), Decision::Go(Approval::Inherited { .. }))
+                    .then(|| (t.id.clone(), None))
+            })
+            .collect();
+        for (id, epic) in inherited {
+            if let Some(ticket) = self.tickets.get_mut(&id) {
+                ticket.inherit(epic);
+            }
+        }
     }
 
     #[must_use]
     pub fn go_source(&self, id: &str) -> Option<&Ticket> {
-        let mut ticket = self.get(id)?;
-        if ticket.status == Status::Closed {
-            return None;
+        let ticket = self.get(id)?;
+        match ticket.decision() {
+            Decision::Go(Approval::Own { .. }) => Some(ticket),
+            Decision::Go(Approval::Inherited { go_from }) => self.get(go_from),
+            Decision::Backlog { .. } | Decision::Undecided => None,
         }
-        if ticket.go.is_some() {
-            return Some(ticket);
-        }
-        while let Some(parent) = ticket.parent.as_deref() {
-            ticket = self.get(parent)?;
-            if ticket.ticket_type == TicketType::Epic && ticket.go.is_some() {
-                return Some(ticket);
-            }
-        }
-        None
     }
 
     #[must_use]

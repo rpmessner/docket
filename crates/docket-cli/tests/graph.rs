@@ -112,16 +112,22 @@ mod tests {
         struct Ready {
             id: String,
             status: String,
+            #[serde(default)]
             stale_claim: bool,
         }
         let repo = Fixture::new("claim");
         repo.fake_hc(r#"echo '{"terminals":[]}'"#);
         let waiting = ["ready", "--unmarked", "--json"];
         let rows: Vec<Ready> = serde_json::from_slice(&repo.run(&waiting)).unwrap();
-        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["x-a.1", "x-a.2", "x-a.10", "x-b.1"]
+        );
         assert!(rows[0].stale_claim);
         repo.run(&["go", "x-a.1", "--owner"]);
-        assert_eq!(repo.run(&waiting), b"[]\n");
+        let remaining: Vec<Ready> = serde_json::from_slice(&repo.run(&waiting)).unwrap();
+        assert_eq!(remaining.len(), 3);
+        assert!(remaining.iter().all(|t| t.id != "x-a.1"));
         for args in [&["ready", "--go", "--json"][..], &["ready", "--json"]] {
             let rows: Vec<Ready> = serde_json::from_slice(&repo.run(args)).unwrap();
             assert_eq!(rows.len(), 1, "{args:?}: {rows:?}");

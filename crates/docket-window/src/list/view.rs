@@ -310,7 +310,7 @@ impl Shell {
                         if self
                             .repo()
                             .and_then(|repo| repo.get(&id))
-                            .is_some_and(|t| t.status == docket_core::Status::Deferred)
+                            .is_some_and(docket_core::Ticket::is_backlogged)
                         {
                             "Backlog"
                         } else {

@@ -65,10 +65,11 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.
 
-- **Go**: ready tickets without a direct or inherited Go mark, newest first. Includes stale
-  claims and epics without open children. Click a title to read it, or **Mark go** to approve.
-  Hover **Mark all go** to preview the waiting tickets, then click and confirm. Both approvals
-  offer **Undo**. The Go count covers only tickets you can mark. **Approved** shows builds,
+- **Go**: every undecided ticket except epics with open children. Ready work comes first,
+  then **Not ready yet** names the blockers or says **Building**. The badge counts both groups.
+  Click a title to read it. Choose **Mark go** or **Backlog** on any row. Approving blocked work
+  doesn't start it. **Mark all go** covers ready rows only. Hover to preview, then click and
+  confirm. Both approvals offer **Undo**. **Approved** shows builds,
   holds, unclaimed work and tickets waiting on you for a step, question or pull request.
   **View step** opens the request in Your steps.
 - **Answered**: past answers, newest first. The count includes merge approvals. Choose **Merge**
@@ -165,11 +166,17 @@ The owner approves work ahead of time; a coordinating agent picks it up.
 ```sh
 docket go app-1 --owner          # approve a ticket, or an epic and everything under it
 docket ready --go                # approved, unblocked, not yet started
-docket ready --unmarked --json   # tickets waiting for approval
+docket ready --unmarked --json   # undecided tickets, including blocked and building work
 docket ready --go --unclaimed    # no hold, open step or question; check pull requests separately
 docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
+
+Parking clears the ticket's own Go mark and suspends inherited approval. **Bring back**
+restores inheritance, not a cleared mark. **Mark go** in Backlog brings the ticket back and
+approves it. On the command line, bring it back before marking it. If `docket check` finds
+an old mark on a Backlog ticket, it stays parked. The owner can run `docket go ID --clear --owner`
+to remove the mark.
 
 Label each Herdr build terminal with the ticket it works on. For two tickets, use
 `hc run --bg --label ticket=app-1,app-2 …` (one label, no spaces). Both tickets show as

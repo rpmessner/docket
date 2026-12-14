@@ -69,7 +69,109 @@ pub struct GoMark {
     pub at: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Approval {
+    Own { go: GoMark },
+    Inherited { go_from: String },
+}
+
+/// Only the direct grant serializes as `go`. Inheritance is not a second grant.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Decision {
+    Undecided,
+    Go(Approval),
+    Backlog {
+        #[serde(skip)]
+        since: Option<String>,
+        #[serde(skip)]
+        reason: Option<String>,
+    },
+}
+
+/// Keep the wire status and its decision together. Only the status machine can
+/// change the former; readers never see the stored mark of a deferred ticket.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct Record {
+    status: Status,
+    #[serde(flatten)]
+    decision: Decision,
+}
+
+impl Record {
+    pub(crate) fn new(status: Status, body: &str) -> Self {
+        let decision = if status == Status::Deferred {
+            Decision::parked(body)
+        } else {
+            Decision::Undecided
+        };
+        Self { status, decision }
+    }
+}
+
 impl Ticket {
+    pub(crate) fn load_mark(&mut self, go: GoMark) {
+        if !self.is_backlogged() && self.status() != Status::Closed {
+            self.record.decision = Decision::Go(Approval::Own { go });
+        }
+    }
+
+    pub(crate) fn inherit(&mut self, epic: Option<String>) {
+        if !self.is_backlogged() && self.status() != Status::Closed && self.own_go().is_none() {
+            self.record.decision = epic.map_or(Decision::Undecided, |go_from| {
+                Decision::Go(Approval::Inherited { go_from })
+            });
+        }
+    }
+
+    pub fn transition(&mut self, event: crate::status::Event, date: &str) {
+        use crate::status::{Effect, step};
+        let next = match step(self.status(), event) {
+            Ok(next) => next,
+            Err(never) => match never {},
+        };
+        self.record.status = next.to;
+        for effect in next.effects {
+            match effect {
+                Effect::ClearClosure => {
+                    self.closed = None;
+                    self.close_reason = None;
+                }
+                Effect::ClearGo => self.record.decision = Decision::Undecided,
+                Effect::Park => self.record.decision = Decision::parked(&self.body),
+                Effect::StampIfMissing => {
+                    self.closed.get_or_insert_with(|| date.to_owned());
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn decision(&self) -> &Decision {
+        &self.record.decision
+    }
+
+    #[must_use]
+    pub const fn is_backlogged(&self) -> bool {
+        matches!(self.decision(), Decision::Backlog { .. })
+    }
+
+    #[must_use]
+    pub const fn own_go(&self) -> Option<&GoMark> {
+        match self.decision() {
+            Decision::Go(Approval::Own { go }) => Some(go),
+            Decision::Go(Approval::Inherited { .. })
+            | Decision::Undecided
+            | Decision::Backlog { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn status(&self) -> Status {
+        self.record.status
+    }
+
     /// Like question answers, the owner role is asserted by the caller.
     /// # Errors
     /// Refuses agent edits and approval of closed tickets.
@@ -79,16 +181,19 @@ impl Ticket {
                 "only the owner may change go marks (requires --owner)",
             ));
         }
-        if enabled && self.status == Status::Closed {
+        if enabled && self.status() == Status::Closed {
             return Err(std::io::Error::other("cannot mark a closed ticket go"));
         }
-        if enabled {
-            self.go.get_or_insert_with(|| GoMark {
+        if enabled && self.is_backlogged() {
+            return Err(std::io::Error::other("Bring it back first"));
+        }
+        if enabled && self.own_go().is_none() {
+            self.load_mark(GoMark {
                 by: Role::Owner,
                 at: jiff::Timestamp::now().to_string(),
             });
-        } else {
-            self.go = None;
+        } else if !enabled && self.own_go().is_some() {
+            self.record.decision = Decision::Undecided;
         }
         Ok(())
     }
@@ -107,8 +212,6 @@ pub struct Ticket {
     pub closed: Option<String>,
     pub created: String,
     pub discovered_from: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub go: Option<GoMark>,
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<Option<String>>,
@@ -118,7 +221,8 @@ pub struct Ticket {
     pub related: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
-    pub status: Status,
+    #[serde(flatten)]
+    pub(crate) record: Record,
     pub supersedes: Vec<String>,
     pub title: String,
     #[serde(rename = "type")]

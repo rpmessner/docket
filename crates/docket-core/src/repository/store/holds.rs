@@ -68,14 +68,14 @@ impl Repository {
         {
             return None;
         }
-        Some(&self.go_source(id)?.go.as_ref()?.at)
+        Some(&self.go_source(id)?.own_go()?.at)
     }
 
     // Never lock another store while holding our exclusive lock. An absent or
     // unreadable target is not evidence that the awaited ticket closed.
     fn target(&self, id: &str, roots: &[PathBuf]) -> Option<(PathBuf, Status)> {
         if let Some(ticket) = self.get(id) {
-            return Some((self.root.clone(), ticket.status));
+            return Some((self.root.clone(), ticket.status()));
         }
         self.configured_target(id, roots)
     }
@@ -157,7 +157,7 @@ impl Repository {
         if valid_id(&hold.waits_on) && target.is_none() {
             return Event::Keep;
         }
-        if ticket.status == Status::Closed {
+        if ticket.status() == Status::Closed {
             Event::SourceClosed
         } else if target == Some(Status::Closed) {
             Event::TargetClosed
@@ -201,7 +201,7 @@ impl Repository {
                 let Some(ticket) = repo.get(&hold.waits_on) else {
                     continue;
                 };
-                Some(ticket.status)
+                Some(ticket.status())
             } else {
                 None
             };
@@ -214,7 +214,7 @@ impl Repository {
                     if current.holds.records.get(id) != Some(hold) {
                         continue;
                     }
-                    let local = current.get(&hold.waits_on).map(|t| t.status);
+                    let local = current.get(&hold.waits_on).map(crate::Ticket::status);
                     if external.is_some() && local.is_some() {
                         continue; // the same id now resolves to another checkout
                     }

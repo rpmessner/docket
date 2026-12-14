@@ -4,37 +4,17 @@ use jiff::{Timestamp, tz::TimeZone};
 docket_fsm::machine! {
     states { Open, InProgress, Closed, Deferred }
     events { Reopen, Start, Close, Defer }
-    effects { ClearClosure, StampIfMissing, ClearGo }
+    effects { ClearClosure, StampIfMissing, ClearGo, Park }
     refusals {}
     transitions {
-        Open | InProgress | Closed | Deferred + Reopen => Open / [ClearClosure];
-        Open | InProgress | Closed | Deferred + Start => InProgress / [ClearClosure];
+        Open | InProgress | Closed + Reopen => Open / [ClearClosure];
+        Deferred + Reopen => Open / [ClearClosure, ClearGo];
+        Open | InProgress | Closed + Start => InProgress / [ClearClosure];
+        Deferred + Start => InProgress / [ClearClosure, ClearGo];
         Open | InProgress | Closed | Deferred + Close => Closed / [StampIfMissing, ClearGo];
-        Open | InProgress | Closed | Deferred + Defer => Deferred / [ClearClosure];
+        Open | InProgress | Closed | Deferred + Defer => Deferred / [ClearClosure, Park];
     }
     refuse {}
-}
-
-impl crate::Ticket {
-    pub fn transition(&mut self, event: Event, date: &str) {
-        let next = match step(self.status, event) {
-            Ok(next) => next,
-            Err(never) => match never {},
-        };
-        self.status = next.to;
-        for effect in next.effects {
-            match effect {
-                Effect::ClearClosure => {
-                    self.closed = None;
-                    self.close_reason = None;
-                }
-                Effect::ClearGo => self.go = None,
-                Effect::StampIfMissing => {
-                    self.closed.get_or_insert_with(|| date.to_owned());
-                }
-            }
-        }
-    }
 }
 
 #[must_use]
@@ -67,8 +47,10 @@ mod tests {
                 let result = step(from, event);
                 let next = result.expect("all status changes allowed");
                 assert_eq!(next.to, to);
-                if event == Event::Close {
+                if event == Event::Close || (from == State::Deferred && event != Event::Defer) {
                     assert_eq!(next.effects, [effect, Effect::ClearGo]);
+                } else if event == Event::Defer {
+                    assert_eq!(next.effects, [effect, Effect::Park]);
                 } else {
                     assert_eq!(next.effects, [effect]);
                 }

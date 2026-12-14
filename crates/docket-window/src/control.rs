@@ -485,7 +485,7 @@ impl Shell {
                     && self
                         .repo()
                         .and_then(|r| r.get(id))
-                        .is_some_and(|t| t.status == docket_core::Status::Deferred)
+                        .is_some_and(docket_core::Ticket::is_backlogged)
                 {
                     return Ok(());
                 }

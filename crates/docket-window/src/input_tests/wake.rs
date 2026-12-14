@@ -580,7 +580,7 @@ fn triage_build_refusal() {
             fs::File::create_new(env::temp_dir().join("offline")).expect("offline");
             docket_core::Repository::write(&root, |repo| {
                 let mut ticket = repo.get("test-1.1").expect("child").clone();
-                ticket.status = docket_core::Status::InProgress;
+                ticket.transition(docket_core::status::Event::Start, "");
                 Ok(ticket)
             })
             .expect("start");
@@ -606,7 +606,7 @@ fn triage_stale_claim() {
     let root = s.dir.path().join("alpha");
     docket_core::Repository::write(&root, |repo| {
         let mut ticket = repo.get("test-1.1").expect("child").clone();
-        ticket.status = docket_core::Status::InProgress;
+        ticket.transition(docket_core::status::Event::Start, "");
         Ok(ticket)
     })
     .expect("claim");
@@ -1418,6 +1418,69 @@ fn replaced_coordinator() {
 }
 
 #[test]
+fn pending_go_clicks() {
+    if !isolated("pending_go_clicks") {
+        return;
+    }
+    fs::File::create_new(env::temp_dir().join("build"))
+        .unwrap()
+        .write_all(b"test-1.3\n")
+        .unwrap();
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 980.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        let first = root.join("tickets/test-1.1.md");
+        let template = fs::read_to_string(&first).unwrap();
+        fs::File::create(&first)
+            .unwrap()
+            .write_all(
+                template
+                    .replace("Read me", "Define invoice fields")
+                    .replace("Hello.", "List the fields used by both exports.")
+                    .as_bytes(),
+            )
+            .unwrap();
+        for (id, title) in [
+            ("test-1.2", "Export invoices"),
+            ("test-1.3", "Preview the export"),
+        ] {
+            fs::File::create_new(root.join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(
+                    template
+                        .replace("test-1.1", id)
+                        .replace("Read me", title)
+                        .replace("Hello.", "Use the shared invoice fields.")
+                        .replace("blocked_by: []", "blocked_by: [test-1.1]")
+                        .as_bytes(),
+                )
+                .unwrap();
+        }
+        reload(&mut s, None);
+        if width < 800. {
+            s.hit("Decisions");
+        }
+        s.hit("Go");
+        assert_eq!(s.state().go_by_repo[&root], 3);
+        watch_shot(&mut s, &format!("decisions-{width}"));
+        s.hit("Mark all go");
+        s.hit("Confirm");
+        assert_eq!(s.state().go_by_repo[&root], 2);
+        s.hit("mark go test-1.2");
+        assert_eq!(s.state().go_by_repo[&root], 1);
+        s.hit("park go test-1.3");
+        s.hit("Park");
+        reload(&mut s, None);
+        assert_eq!(s.state().go_by_repo[&root], 0);
+        let repo = docket_core::Repository::load(&root).unwrap();
+        assert!(repo.go_source("test-1.2").is_some());
+        assert_eq!(repo.ready_go(None, None).len(), 1);
+        assert_eq!(repo.backlog()[0].ticket.id, "test-1.3");
+    }
+}
+
+#[test]
 fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
     if !isolated("go_tab_batch_only_marks_the_reviewed_waiting_set") {
         return;
@@ -1494,7 +1557,7 @@ fn backlog_approval_refuses_an_unseen_edit() {
     s.hit("backlog Mark go test-1.1");
     let repo = docket_core::Repository::load(&root).unwrap();
     assert_eq!(repo.backlog().len(), 1);
-    assert!(repo.get("test-1.1").unwrap().go.is_none());
+    assert!(repo.get("test-1.1").unwrap().own_go().is_none());
 }
 
 #[test]
@@ -1638,7 +1701,7 @@ fn backlog_round_trip() {
         assert_eq!(read().ready_go(None, None).len(), 1);
         s.hit("backlog Undo test-1.1");
         refresh(&mut s);
-        assert!(read().get("test-1.1").unwrap().go.is_none());
+        assert!(read().get("test-1.1").unwrap().own_go().is_none());
         s.hit("Bring back");
         refresh(&mut s);
         assert_eq!(s.state().go_by_repo[&root], 1);
@@ -1858,7 +1921,7 @@ fn pickup_rows() {
                 let mut ticket = repo.get("test-1.1").unwrap().clone();
                 id.clone_into(&mut ticket.id);
                 title.clone_into(&mut ticket.title);
-                ticket.go = None;
+                ticket.set_go(false, Some(docket_core::Role::Owner))?;
                 Ok(ticket)
             })
             .unwrap();
@@ -2055,7 +2118,7 @@ fn stale_claim_go() {
     let root = s.dir.path().join("alpha");
     docket_core::Repository::write(&root, |repo| {
         let mut ticket = repo.get("test-1.1").expect("ticket").clone();
-        ticket.status = docket_core::Status::InProgress;
+        ticket.transition(docket_core::status::Event::Start, "");
         Ok(ticket)
     })
     .expect("claim");
@@ -2258,7 +2321,7 @@ fn ambiguous_until_claimed() {
     );
     docket_core::Repository::write(&s.dir.path().join("alpha"), |repo| {
         let mut ticket = repo.get("test-1.1").expect("ticket").clone();
-        ticket.status = docket_core::Status::InProgress;
+        ticket.transition(docket_core::status::Event::Start, "");
         Ok(ticket)
     })
     .expect("claim");

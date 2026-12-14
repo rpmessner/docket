@@ -43,7 +43,7 @@ impl Repository {
 
     /// Approve only the previewed Decisions rows, including eligible empty epics.
     /// # Errors
-    /// Refuses non-owner, changed or no longer ready rows.
+    /// Refuses non-owner, changed or no longer undecided rows.
     pub fn mark_waiting(
         &mut self,
         ids: &BTreeSet<String>,
@@ -73,6 +73,13 @@ impl Repository {
         .map(drop)
     }
 
+    fn unchanged_row(&self, repo: &Self, id: &str, live: Option<&BTreeSet<String>>) -> bool {
+        self.hashes.get(id) == repo.hashes.get(id)
+            && self.get(id).zip(repo.get(id)).is_some_and(|(old, new)| {
+                crate::graph::state(self, old, live) == crate::graph::state(repo, new, live)
+            })
+    }
+
     fn batch_go(
         &mut self,
         ids: &BTreeSet<String>,
@@ -94,9 +101,7 @@ impl Repository {
                     .collect();
                 if ids.is_empty()
                     || !ids.is_subset(&eligible)
-                    || ids
-                        .iter()
-                        .any(|id| self.hashes.get(id) != repo.hashes.get(id))
+                    || ids.iter().any(|id| !self.unchanged_row(&repo, id, live))
                 {
                     return Err(invalid(&root, "Ready work changed. Review the Go list"));
                 }
@@ -117,7 +122,7 @@ impl Repository {
                     .get_mut(id)
                     .ok_or_else(|| invalid(&path, "Ticket removed"))?;
                 if let Some(receipt) = undo {
-                    if ticket.go.as_ref() != receipt.marks.get(id) {
+                    if ticket.own_go() != receipt.marks.get(id) {
                         return Err(invalid(&path, "Go mark changed. Review the ticket"));
                     }
                 } else if self.get(id) != Some(ticket) {
@@ -129,7 +134,7 @@ impl Repository {
                 ticket
                     .set_go(undo.is_none(), role)
                     .map_err(|e| io(&path, e))?;
-                if let Some(mark) = &ticket.go {
+                if let Some(mark) = ticket.own_go() {
                     marks.insert(id.clone(), mark.clone());
                     let text = store::encode(&path, mark)?;
                     let temp = Self::stage(&path, &text, false, "")?.into_temp_path();
@@ -172,6 +177,7 @@ impl Repository {
                 }
                 published.push((backup, path));
             }
+            repo.resolve_inheritance();
             *self = repo;
             Ok(GoReceipt {
                 root: root.clone(),

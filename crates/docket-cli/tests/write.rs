@@ -137,6 +137,30 @@ mod tests {
     }
 
     #[test]
+    fn cli_shows_one_decision_and_never_parks_over_an_owner_mark() {
+        let repo = Repo::new();
+        repo.ok(&["update", "test-1", "--type", "epic"]);
+        repo.ok(&["new", "Child", "--parent", "test-1"]);
+        repo.ok(&["go", "test-1", "--owner"]);
+        let child = || repo.ok(&["show", "test-1.1", "--json"]);
+        assert!(child().contains(r#""go_from":"test-1""#));
+        repo.ok(&["go", "test-1.1", "--owner"]);
+        let update = repo.run(
+            env!("CARGO_BIN_EXE_docket"),
+            &["update", "test-1.1", "--status", "deferred"],
+        );
+        assert!(!update.status.success());
+        assert!(child().contains(r#""go":{"by":"owner""#));
+        repo.ok(&["triage", "test-1.1", "park", "--owner"]);
+        let parked = child();
+        assert!(parked.contains(r#""status":"deferred""#));
+        assert!(!parked.contains(r#""go""#));
+        assert!(!parked.contains("go_from"));
+        repo.ok(&["triage", "test-1.1", "bring-back", "--owner"]);
+        assert!(child().contains(r#""go_from":"test-1""#));
+    }
+
+    #[test]
     fn go_requires_owner_and_close_revokes_it() {
         let repo = Repo::new();
         for action in [vec!["go", "test-1"], vec!["go", "test-1", "--clear"]] {

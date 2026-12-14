@@ -88,7 +88,7 @@ fn summary(out: &mut impl Write, ticket: &Ticket, indent: &str) -> io::Result<()
         out,
         "{indent}{}  [{} P{}] {}",
         ticket.id,
-        ticket.status.label(),
+        ticket.status().label(),
         ticket.priority,
         ticket.title
     )
@@ -105,8 +105,11 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
         ticket.ticket_type.as_str(),
         ticket.created
     )?;
-    if let Some(mark) = &ticket.go {
-        writeln!(out, "Go: Owner at {}", mark.at)?;
+    if let docket_core::Decision::Go(approval) = ticket.decision() {
+        match approval {
+            docket_core::Approval::Own { go } => writeln!(out, "Go: Owner at {}", go.at)?,
+            docket_core::Approval::Inherited { go_from } => writeln!(out, "Go: via {go_from}")?,
+        }
     }
     if let Some(stage) = &ticket.stage {
         writeln!(out, "Stage: {stage}")?;
@@ -226,7 +229,7 @@ pub(crate) fn tickets(
             .waiting_go(live)
             .into_iter()
             .filter(|ticket| {
-                status.is_none_or(|s| s == ticket.status.as_str())
+                status.is_none_or(|s| s == ticket.status().as_str())
                     && kind.is_none_or(|k| k == ticket.ticket_type.as_str())
             })
             .collect(),
@@ -286,8 +289,7 @@ pub(crate) fn tickets(
                 match state(repo, ticket, live) {
                     State::Building => active = active.saturating_add(1),
                     State::Blocked
-                        if ticket.ticket_type != TicketType::Epic
-                            && ticket.status != docket_core::Status::Deferred =>
+                        if ticket.ticket_type != TicketType::Epic && !ticket.is_backlogged() =>
                     {
                         blocked = blocked.saturating_add(1);
                     }
