@@ -537,7 +537,7 @@ Screen states and their words:
     and must never start a session, even if the address disappears. Show failures beside
     the control and use a fresh Herdr observation to restore available actions. See the
     README for launcher replies and deadlines.
-36. (owner, docket-dnc.37.22) When no local session remains, check the newest finished
+37. (owner, docket-dnc.37.22) When no local session remains, check the newest finished
     `role=coordinator` at the main checkout. For exit 129 or 143 show **Coordinator ended**
     with relative time, retain any global fallback and notify once per terminal address
     per window. Never notify on an offline observation or when a live replacement exists.
