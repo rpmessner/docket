@@ -1820,7 +1820,7 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
     session.hit("Mark go");
     assert_eq!(ready(), 1);
     session.draw();
-    session.hit("Go · clear");
+    session.hit("Remove go");
     assert_eq!(ready(), 0);
     for name in ["Go", "Ungo"] {
         assert!(session.records().iter().any(|r| {

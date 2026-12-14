@@ -289,7 +289,7 @@ fn go_is_not_a_visit_and_history_does_not_replay_it() {
         1
     );
     s.side(Forward);
-    s.hit("Go · clear");
+    s.hit("Remove go");
     s.side(Back);
     s.side(Forward);
     assert_eq!(

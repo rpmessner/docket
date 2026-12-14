@@ -855,8 +855,15 @@ impl Camera {
                     }),
             )
             .child(div().flex_1().min_w_0().truncate().child(card.id.clone()))
-            .when(card.go, |s| {
-                s.child(div().text_color(rgb(t.accent)).child("Go"))
+            .when_some(card.go.as_ref(), |s, label| {
+                s.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(t.accent))
+                        .map(crate::hit!(format!("node {} {label}", card.id)))
+                        .child(label.clone()),
+                )
             })
             .when(
                 unit(WIDTH) >= px(155.) && !closed && card.unblocks > 0,
