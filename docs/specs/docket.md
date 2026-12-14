@@ -36,8 +36,8 @@ waiting agent carries on.
   beads, accounts, multi-user use.
 - Cutting over repos other than dotfiles, skills and docket. The rest stay on foreman's ticket verbs until
   the owner onboards them.
-- macOS and Windows builds of the window. The CLI must build anywhere Rust does; the window targets Linux
-  on Wayland.
+- Windows builds of the window. The CLI must build anywhere Rust does; the window targets Linux on
+  Wayland and [macOS](macos.md).
 
 Anti-goals: a tool that is slow enough to notice, that needs something running before a ticket can be
 read, or whose view disagrees with its command line.
