@@ -136,17 +136,25 @@ impl View {
         view
     }
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Ok(start) = step(self.phase, Event::Refresh) else {
+        let Ok(Step {
+            to,
+            effects: [Effect::Fetch],
+        }) = step(self.phase, Event::Refresh)
+        else {
             return;
         };
-        self.phase = start.to;
+        self.phase = to;
         cx.notify();
         let target = self.target.clone();
         cx.spawn(async move |this, cx| {
             let update = cx.background_spawn(async move { target.fetch() }).await;
             drop(this.update(cx, |view, cx| {
-                if let Ok(end) = step(view.phase, Event::Finish) {
-                    view.phase = end.to;
+                if let Ok(Step {
+                    to,
+                    effects: [Effect::Install],
+                }) = step(view.phase, Event::Finish)
+                {
+                    view.phase = to;
                     let now = Instant::now();
                     view.next = now.checked_add(Duration::from_secs(10)).unwrap_or(now);
                     view.snapshot.install(update, now);
@@ -331,6 +339,7 @@ fn main() -> io::Result<()> {
     if flag != "--machine"
         || path != "--repo"
         || repo.is_empty()
+        || repo.starts_with('-')
         || machine.is_empty()
         || machine.starts_with('-')
         || !machine

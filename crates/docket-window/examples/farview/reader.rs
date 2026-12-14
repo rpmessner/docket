@@ -332,6 +332,20 @@ pub(super) mod tests {
         )
     }
     #[test]
+    fn populated_queues_show_progress_and_decision_context() {
+        let go = br#"{"tickets":[{"id":"app-1","title":"Build","accounted":{"kind":"held","reason":"Review scope"}}],"skipped":[]}"#;
+        let questions = br#"[{"id":"q-1","ticket":"app-1","title":"Scope?","kind":"confirm","options":[],"recommendation":"yes","status":"open","created":"today","ask":"Include export?","evidence":["plan.md"],"history":[]}]"#;
+        let work = parse(Ok(go.to_vec()), go_cards, "Go").expect("progress");
+        assert_eq!(work[0].detail, "Held · Review scope");
+        let waiting = parse(Ok(questions.to_vec()), question_cards, "Questions").expect("waiting");
+        assert!(
+            waiting[0]
+                .detail
+                .contains("Include export?\nRecommended: yes\nplan.md")
+        );
+    }
+
+    #[test]
     fn reads_only_three_permitted_commands() {
         let (pages, sample) = read(fake);
         let pages = pages.expect("valid snapshot");
