@@ -1,7 +1,7 @@
 # Remote machines in one window
 
 Decisions from docket-4bo.9 and docket-4bo.10. Plain decision numbers refer to
-the [main spec](docket.md). The first slice ships the read-only overview in R10.
+the [main spec](docket.md). The overview and question actions below ship together.
 Owner actions, detail reads and notices below describe later slices.
 
 ## Goal
@@ -167,14 +167,14 @@ writes the answer again. A later Undo or Change answer is a new decision.
 
 ### Far command contract
 
-R10. (transport facts in docket-4bo.1 and .2) **Read-only overview, v1**
+R10. (transport facts in docket-4bo.1 and .2) **Overview and question lookups, v1**
 
 Install the command line on the far machine from the same revision with
 `cargo install --locked --path crates/docket-cli --no-default-features --force`.
 On that machine, the owner runs `docket repo add --owner` in each checkout
 and configures GitHub access. The sitting window runs
 `hc exec --on NAME --json --timeout 15 -i -- docket remote snapshot --json`.
-The command accepts one JSON object on stdin, up to 4096 bytes:
+The three commands accept one JSON object on stdin, up to 1,048,576 bytes:
 
 ```json
 {"v":1,"read":"overview","lookup":[]}
@@ -183,7 +183,7 @@ The command accepts one JSON object on stdin, up to 4096 bytes:
 Example reply for one project with no decisions or open pulls:
 
 ```json
-{"v":1,"as_of":"2026-12-14T15:00:00Z","config":"ok","reason":null,"projects":[{"key":"/projects/demo","name":"demo","kind":"repos","sections":{"questions":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"steps":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"go":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"pulls":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null}}}],"next":null}
+{"v":1,"store":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","receipts":[],"as_of":"2026-12-14T15:00:00Z","config":"ok","reason":null,"projects":[{"key":"/projects/demo","name":"demo","kind":"repos","sections":{"questions":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"steps":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"go":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"pulls":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null}}}],"next":null}
 ```
 
 `config` is `ok`, `missing` or `error` (with `reason`). The project key is the
@@ -192,20 +192,28 @@ watch-only checkouts (`kind: watch`, empty ticket sections). A failed section ha
 `rows: null` and a nonempty `error`. Times are UTC; displayed ages use local receipt.
 
 - `questions` and `steps` carry the serialized question and owner step records.
-  Open and set-aside questions appear on the Questions tab. Steps contribute to counts.
+  Each question also has `version` (SHA-256 of its complete serialized record).
+  Its `id` is the action target. A history entry written remotely has `remote_id`;
+  update all readers of that checkout before the first answer. The Questions count
+  includes open and set-aside cards. Answered cards allow Change answer.
 - `go` carries `id`, `title`, `priority`, `blocked_by`, `progress`, nullable `hold`
   and `approved_by` (null for a decision, otherwise the granting ticket ID).
 - `pulls` carries `number`, `title`, `url`, `isDraft`, `headRefName`, `baseRefName`,
   `headRefOid`, `body` and `approved` (null for unknown). No review is submitted.
 
-Only `overview` with absent or empty `lookup` is supported. An unknown major
+`overview` accepts an optional `lookup` array of action IDs. An unknown major
 returns `{"error":"unsupported","supported":[1]}`. The command refuses oversized
 replies (8,000,000 bytes or more) rather than returning a partial list. `next` is
-always null. This slice has no receipt store, mutations, detail or cursor support.
+always null. `store` is the installation ID. `receipts` contains a full R12
+result, including `v` and `store`, for each ID in order. IDs are 32 lowercase
+hex digits. For example, an absent result is:
 
-**Later extensions, not in the read-only command.** Run
-`hc exec --json --on NAME -i -- docket remote snapshot --json` or replace
-`snapshot` with `act --owner`, `retire` or `notify`. Pass separate arguments and one UTF-8 JSON object
+```json
+{"v":1,"store":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","status":"absent"}
+```
+
+**Commands available now.** In the command above replace `snapshot` with
+`act --owner` or `retire`. Pass separate arguments and one UTF-8 JSON object
 on stdin. The machine name selects the route. The far docket finds its own config,
 checkouts, Git identity, stores, credentials, tools and locks. No shell text,
 window socket, raw file operations or direct `gh` calls from the sitting window.
@@ -216,7 +224,8 @@ also exits zero. An invalid action reply means unknown outcome, not refusal.
 Check the connection separately. Only diagnose missing or old docket from a
 definite missing executable, unsupported command or version response.
 
-Snapshot request and example reply for a configured machine with no projects:
+**Proposed extensions** (not yet available): detail reads, cursors, global
+controls and `notify`. Future example for a machine with no projects:
 
 ```json
 {"v":1,"read":"overview","lookup":["a1"]}
@@ -279,6 +288,16 @@ shortened examples. Generate a random 128-bit ID for each new intent.
 `target` is the reviewed row or group key. `version` covers all reviewed inputs,
 not the snapshot time. `args` is an object. Empty means `{}`. The following is
 the complete proposed window vocabulary, not a public agent interface.
+Only the first two rows ship now. `docket remote act --owner --json` requires
+that exact owner assertion and a configured `repos` checkout. For example:
+
+```json
+{"v":1,"store":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","project":"/projects/demo","target":"app-q-0123456789abcdef","version":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","op":"answer","args":{"write":"Use the second option."}}
+```
+
+`docket remote retire --json` accepts only the `v`, `store` and `id` fields
+of that request. Malformed input, a missing owner assertion or the wrong
+installation fails the command. A failed command never proves absence.
 
 | `op` | `args` and far checks |
 | --- | --- |
@@ -308,6 +327,16 @@ receipt lookups. For example:
 ```json
 {"v":1,"store":"s1","id":"a1","status":"confirmed","at":"2026-12-14T15:00:03Z","version":"r8","notice":"failed","reason":"No coordinator"}
 ```
+
+The current implementation omits `reason` on confirmation. It stores the
+installation identity and one private file per ID under `docket/remote` in
+the far user data directory. An installation lock serializes reservations and
+retirements. Before publishing the question it saves the expected post-write
+hash, time and notice. Recovery checks that hash and the history ID together;
+without a match it leaves the request pending. It never repeats a notice.
+`resend_notice` is a separate owner action against a saved notice. The sitting
+window keeps drafts and exact unresolved requests in `far-answers.json` in its
+state directory, keyed by Herdr identity, project and question.
 
 `confirmed` requires far publication time and resulting version. `notice` is
 `none`, `delivered`, `failed` or `unknown`. `refused` and `changed` require a

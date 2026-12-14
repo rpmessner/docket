@@ -92,6 +92,13 @@ def scratch(home, hooks):
     bin_dir.mkdir()
     for tool in ('bash', 'cat', 'dirname', 'jq', 'grep', 'sed', 'python3', 'git'):
         (bin_dir / tool).symlink_to(shutil.which(tool))
+    # A mise shim cannot find its installation under the isolated HOME.
+    shfmt = shutil.which('shfmt')
+    if not shfmt:
+        raise RuntimeError('shfmt is required by the shell hook')
+    if shutil.which('mise') and Path(shfmt).samefile(shutil.which('mise')):
+        shfmt = run(['mise', 'which', 'shfmt'], cwd=hooks, capture_output=True).stdout.strip()
+    (bin_dir / 'shfmt').symlink_to(Path(shfmt).absolute())
     metadata = json.loads(run(['cargo', 'metadata', '--locked', '--no-deps', '--format-version=1'],
                               capture_output=True).stdout)
     (bin_dir / 'docket').symlink_to(Path(metadata['target_directory']) / 'debug/docket')
@@ -106,6 +113,8 @@ def scratch(home, hooks):
 def repositories(root, env):
     template = root.parent / 'template'
     run(['git', 'init', '-q', template], env=env)
+    run(['git', 'remote', 'add', 'origin', 'https://github.com/example/project.git'],
+        cwd=template, env=env)
     (template / 'tickets').mkdir()
     (template / 'questions').mkdir()
     (template / 'docket.toml').write_text("prefix = 'test'\n")
@@ -152,7 +161,16 @@ import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 const {check} = await import(pathToFileURL(process.argv[1]));
 const inputs = JSON.parse(readFileSync(0, 'utf8'));
-console.log(JSON.stringify(inputs.map(({cwd, tool_input}) => check(tool_input.command, cwd))));
+console.log(JSON.stringify(inputs.map(({cwd, tool_input}) => {
+    process.env.XDG_CONFIG_HOME = cwd + '/.config';
+    return check(tool_input.command, cwd);
+})));
+'''
+
+
+POLICY = '''
+import runpy, sys
+runpy.run_path(sys.argv[1])['require_approval'](sys.argv[2], sys.argv[3])
 '''
 
 
@@ -162,7 +180,11 @@ def compare(home, hooks, guard, node):
     repositories(root, env)
     results = oracle(root)
     cases = [(repo, MERGE, verdict == 'allow') for repo, verdict in sorted(results.items())]
-    file_count = len(cases)
+    # URL and --repo selectors need exactly one configured checkout per fixture.
+    for repo in results:
+        config = repo / '.config/docket/config.toml'
+        config.parent.mkdir(parents=True)
+        config.write_text('repos = ' + json.dumps([str(repo)], ensure_ascii=False))
     for name, urls in [('none', set()), ('first', {A}), ('second-only', {B}), ('both', {A, B})]:
         for text, required in commands():
             cases.append((root / name, text, required is not None and required <= urls))
@@ -170,26 +192,48 @@ def compare(home, hooks, guard, node):
                 for repo, text, _ in cases]
     messages = json.loads(run([node, '--input-type=module', '-e', PI, guard], env=env, cwd=home,
                               input=json.dumps(payloads), stdout=subprocess.PIPE).stdout)
-    failures = conservative = 0
-    rows = zip(cases, payloads, messages, strict=True)
-    for index, ((repo, text, expected), payload, message) in enumerate(rows):
-        hook = subprocess.run(['python3', '-I', hooks / 'merge-approval.py'], env=env, cwd=home,
+    python, wrapper, pi = [], [], []
+    for index, (payload, message) in enumerate(zip(payloads, messages, strict=True)):
+        repo = cases[index][0]
+        case_env = dict(env, XDG_CONFIG_HOME=str(repo / '.config'))
+        if 'could not run' in (message or ''):
+            raise RuntimeError(message)
+        pi.append(message is None)
+        hook = subprocess.run([hooks / 'block-dangerous-shell.sh'], env=case_env, cwd=home,
                               input=json.dumps(payload), capture_output=True, text=True)
-        if hook.returncode not in (0, 1) or 'Traceback' in hook.stderr or 'could not run' in (message or ''):
-            raise RuntimeError((hook.stderr, message))
-        python, pi = not hook.returncode, message is None
-        if python != expected or pi != expected:
-            # A conservative command rejection is not an unauthorized allowance.
-            if index >= file_count and expected and not python and not pi:
-                conservative += 1
-                continue
-            wrapper = subprocess.run([hooks / 'block-dangerous-shell.sh'], env=env, cwd=home,
-                                     input=json.dumps(payload), capture_output=True, text=True)
-            if wrapper.returncode not in (0, 2):
-                raise RuntimeError(wrapper.stderr)
-            failures += 1
-            print(f'{repo.name}: {text!r} expected={expected} python={python} '
-                  f'wrapper={not wrapper.returncode} pi={pi}')
+        if hook.returncode not in (0, 2):
+            raise RuntimeError(hook.stderr)
+        wrapper.append(not hook.returncode)
+        # The policy is a library. Only the wrapper parses shell commands.
+        if index < len(results):
+            policy = subprocess.run(['python3', '-I', '-c', POLICY, hooks / 'merge-approval.py', A, repo],
+                                    env=case_env, cwd=home, capture_output=True, text=True)
+            if policy.returncode not in (0, 1) or 'Traceback' in policy.stderr:
+                raise RuntimeError(policy.stderr)
+            python.append(not policy.returncode)
+    return report(results, cases, python, wrapper, pi)
+
+
+def report(results, cases, python, wrapper, pi):
+    faults = []
+    for name, answers in [('python', python), ('wrapper', wrapper), ('pi', pi)]:
+        if len(set(answers)) == 1:
+            faults.append(f'{name} always {"allows" if answers[0] else "denies"}')
+    if faults:
+        print('harness fault: ' + '; '.join(faults), file=sys.stderr)
+        return 2
+
+    file_count = len(results)
+    failures = conservative = 0
+    for index, ((repo, text, expected), shell, guard) in enumerate(zip(cases, wrapper, pi, strict=True)):
+        direct = python[index] if index < file_count else None
+        if shell == guard == expected and (direct is None or direct == expected):
+            continue
+        if index >= file_count and expected and not shell and not guard:
+            conservative += 1
+            continue
+        failures += 1
+        print(f'{repo.name}: {text!r} expected={expected} python={direct} wrapper={shell} pi={guard}')
     print(f'{len(results)} file sets ({list(results.values()).count("allow")} approve, '
           f'{list(results.values()).count("invalid")} invalid), '
           f'{len(cases)-file_count} command checks ({conservative} conservative denials); '

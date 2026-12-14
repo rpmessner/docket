@@ -2,7 +2,7 @@
 id: docket-lqi
 title: "The docket window runs on macOS"
 type: epic
-status: deferred
+status: open
 priority: 3
 parent: null
 blocked_by: []

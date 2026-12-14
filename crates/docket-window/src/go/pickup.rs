@@ -1,7 +1,7 @@
 use crate::{Model, Shell, pulls::Feed};
 use docket_core::{
     Repository, Ticket, graph,
-    pickup::{Pickup, classify, open_question},
+    pickup::{Pickup, classify_turn, open_question},
 };
 use std::{
     collections::BTreeMap,
@@ -34,6 +34,7 @@ impl Model {
         root: &Path,
         ticket: &'a Ticket,
         building: bool,
+        build: Option<&docket_core::herdr::Build>,
     ) -> Approved<'a> {
         let id = &ticket.id;
         let hold = self.holds.get(root).and_then(|map| map.get(id));
@@ -51,13 +52,14 @@ impl Model {
                 })
                 .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created))
         });
-        let state = classify(
+        let state = classify_turn(
+            build.map(|b| b.turn),
             building,
             target,
             question.is_some() || step.is_some(),
             pull.is_some(),
         );
-        let reason = if building {
+        let reason = if state == Pickup::Building {
             None
         } else {
             hold.map(|h| h.reason.clone())
@@ -80,12 +82,12 @@ impl Model {
 
 impl Shell {
     pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
-        use docket_core::stalled::{Accounted, Evidence, account};
+        use docket_core::stalled::{Evidence, account};
         let Some(model) = &self.model else {
             return Vec::new();
         };
         let evidence = Evidence {
-            terminals: self.terminals.clone(),
+            terminals: self.live.as_ref().map(|_| self.terminals.clone()),
             questions: model.questions.get(&repo.root).map_or(&[], Vec::as_slice),
             steps: model.steps.get(&repo.root).map_or(&[], Vec::as_slice),
             holds: model.holds.get(&repo.root),
@@ -94,9 +96,8 @@ impl Shell {
         let mut rows: Vec<_> = account(repo, &evidence)
             .into_iter()
             .filter_map(|(id, value)| {
-                let Accounted::Stalled { root, why } = value else {
-                    return None;
-                };
+                let (root, why) = value.problem(&id)?;
+                let root = root.to_owned();
                 let title = repo.get(&id)?.title.clone();
                 Some(docket_wire::StalledTicket {
                     id,
@@ -138,8 +139,8 @@ impl Shell {
         let Some(queue) = model.queue.get(&repo.root) else {
             return Vec::new();
         };
-        // A new blocker removes a ready edge, not a running build.
-        let running = self.live.iter().flatten().filter(|id| !queue.contains(*id));
+        // A new blocker removes a ready edge, not a live build terminal.
+        let running = self.terminals.keys().filter(|id| !queue.contains(*id));
         queue
             .iter()
             .chain(running)
@@ -152,6 +153,7 @@ impl Shell {
                     ticket,
                     graph::building(ticket, self.live.as_ref())
                         && repo.owner_hold(id, self.live.as_ref()).is_none(),
+                    self.terminals.get(id),
                 );
                 if row.state == Pickup::Unclaimed {
                     row.warning = self.pickup_warning(&repo.root, id);

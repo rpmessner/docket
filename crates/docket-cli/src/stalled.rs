@@ -77,7 +77,7 @@ impl Report<'_> {
         let mut groups = BTreeMap::new();
         let mut count = 0_usize;
         for row in &self.tickets {
-            if let Accounted::Stalled { root, why } = &row.accounted {
+            if let Some((root, why)) = row.accounted.problem(row.id) {
                 groups.entry(root).or_insert_with(Vec::new).push((row, why));
                 count = count.saturating_add(1);
             }
@@ -115,10 +115,10 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         BTreeMap::new()
     });
     let terminals = match herdr::snapshot() {
-        Ok(snapshot) => snapshot.ticket_terminals(),
+        Ok(snapshot) => Some(snapshot.ticket_terminals()),
         Err(_unavailable) => {
             skipped.push("Terminals were not read.");
-            BTreeMap::new()
+            None
         }
     };
     let evidence = Evidence {

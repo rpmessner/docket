@@ -110,7 +110,7 @@ struct Shell {
     desk_focus: Option<gpui::FocusHandle>,
     divider_focus: Option<gpui::FocusHandle>,
     live: Option<BTreeSet<String>>,
-    terminals: std::collections::BTreeMap<String, String>,
+    terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     builds: Option<Vec<String>>,
     limits: builds::State,
     limit_error: Option<(Option<String>, String)>,
@@ -412,10 +412,12 @@ impl Shell {
         })
     }
     fn set_builds(&mut self, snapshot: io::Result<docket_core::herdr::Snapshot>) -> bool {
-        match &snapshot {
-            Ok(observed) => self.terminals = observed.ticket_terminals(),
-            Err(_) => self.terminals.clear(),
-        }
+        let terminals = match &snapshot {
+            Ok(observed) => observed.ticket_terminals(),
+            Err(_) => std::collections::BTreeMap::new(),
+        };
+        let changed = self.terminals != terminals;
+        self.terminals = terminals;
         match snapshot.map(|s| s.builds) {
             Ok(labels) if self.builds.as_ref() != Some(&labels) => {
                 self.live = Some(docket_core::herdr::building_ids(&labels));
@@ -425,7 +427,7 @@ impl Shell {
                 self.live = None;
                 self.builds = None;
             }
-            Ok(_) | Err(_) => return false,
+            Ok(_) | Err(_) => return changed,
         }
         self.graph.invalidate();
         true

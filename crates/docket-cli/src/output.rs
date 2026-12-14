@@ -170,8 +170,12 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
     writeln!(out, "\n{}", ticket.body)
 }
 pub(crate) fn live_labels() -> io::Result<Option<std::collections::BTreeSet<String>>> {
-    match docket_core::herdr::live_tickets() {
-        Ok(ids) => Ok(Some(ids)),
+    Ok(observe()?.map(|s| docket_core::herdr::building_ids(&s.builds)))
+}
+
+fn observe() -> io::Result<Option<docket_core::herdr::Snapshot>> {
+    match docket_core::herdr::snapshot() {
+        Ok(snapshot) => Ok(Some(snapshot)),
         Err(_unavailable) => {
             writeln!(
                 io::stderr().lock(),
@@ -204,12 +208,20 @@ struct Ready<'a> {
 }
 #[derive(Default)]
 pub(super) struct Facts {
+    terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
     questions: Vec<docket_core::question::Question>,
     steps: std::collections::BTreeSet<String>,
 }
 impl Facts {
-    pub(super) fn read(repo: &Repository) -> io::Result<Self> {
+    pub(super) fn read(
+        repo: &Repository,
+        snapshot: Option<&docket_core::herdr::Snapshot>,
+    ) -> io::Result<Self> {
+        let terminals = match snapshot {
+            Some(observed) => observed.ticket_terminals(),
+            None => std::collections::BTreeMap::new(),
+        };
         let holds = repo
             .active_holds(&docket_core::coordinator::Config::read()?.repos)
             .map_err(io::Error::other)?;
@@ -233,15 +245,17 @@ impl Facts {
             Vec::new()
         };
         Ok(Self {
+            terminals,
             holds,
             questions,
             steps,
         })
     }
-    pub(super) fn pickup(&self, ticket: &Ticket, live: bool) -> docket_core::pickup::Pickup {
+    pub(super) fn pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
         let hold = self.holds.get(&ticket.id);
-        docket_core::pickup::classify(
-            docket_core::pickup::building(ticket, hold, live),
+        docket_core::pickup::classify_turn(
+            self.terminals.get(&ticket.id).map(|build| build.turn),
+            docket_core::pickup::building(ticket, hold, false),
             hold.map(|h| h.waits_on.as_str()),
             self.steps.contains(&ticket.id)
                 || docket_core::pickup::open_question(&self.questions, &ticket.id).is_some(),
@@ -260,6 +274,27 @@ fn filter_description(status: Option<&str>, kind: Option<&str>) -> String {
     .join(", ")
 }
 
+// Count by type, independent of the status filter. Open epics are containers.
+fn ready_counts(
+    repo: &Repository,
+    kind: Option<&str>,
+    live: Option<&std::collections::BTreeSet<String>>,
+) -> (usize, usize) {
+    use docket_core::graph::{State, state};
+    let mut blocked = 0_usize;
+    let mut active = 0_usize;
+    for ticket in repo.list(None, kind) {
+        match state(repo, ticket, live) {
+            State::Building => active = active.saturating_add(1),
+            State::Blocked if ticket.ticket_type != TicketType::Epic && !ticket.is_backlogged() => {
+                blocked = blocked.saturating_add(1);
+            }
+            State::Closed | State::Ready | State::Blocked => (),
+        }
+    }
+    (blocked, active)
+}
+
 pub(crate) fn tickets(
     repo: &Repository,
     status: Option<&str>,
@@ -270,9 +305,12 @@ pub(crate) fn tickets(
     let snapshot = if matches!(list, List::All) {
         None
     } else {
-        live_labels()?
+        observe()?
     };
-    let live = snapshot.as_ref();
+    let ids = snapshot
+        .as_ref()
+        .map(|s| docket_core::herdr::building_ids(&s.builds));
+    let live = ids.as_ref();
     let mut tickets = match list {
         List::Unmarked => repo
             .waiting_go(live)
@@ -287,13 +325,12 @@ pub(crate) fn tickets(
         List::All => repo.list(status, kind),
     };
     let facts = if matches!(list, List::Go { .. }) {
-        Facts::read(repo)?
+        Facts::read(repo, snapshot.as_ref())?
     } else {
         Facts::default()
     };
     if matches!(list, List::Go { unclaimed: true }) {
-        tickets
-            .retain(|ticket| facts.pickup(ticket, false) == docket_core::pickup::Pickup::Unclaimed);
+        tickets.retain(|ticket| facts.pickup(ticket) == docket_core::pickup::Pickup::Unclaimed);
     }
     if use_json {
         if matches!(list, List::All) {
@@ -306,7 +343,7 @@ pub(crate) fn tickets(
                     ticket,
                     stale_claim: docket_core::graph::stale_claim(ticket, live)
                         && repo.owner_hold(&ticket.id, live).is_none(),
-                    pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket, false)),
+                    pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
                     hold: facts.holds.get(&ticket.id),
                     pulls_checked: matches!(list, List::Go { .. }).then_some(false),
                 })
@@ -323,22 +360,7 @@ pub(crate) fn tickets(
             return writeln!(out, "No matching approved work is ready.");
         }
         if matches!(list, List::Ready) {
-            // Count by type, independent of the status filter. An open epic is
-            // a container, not blocked work. Reuse the core eligibility rule.
-            let mut blocked = 0_usize;
-            let mut active = 0_usize;
-            for ticket in repo.list(None, kind) {
-                use docket_core::graph::{State, state};
-                match state(repo, ticket, live) {
-                    State::Building => active = active.saturating_add(1),
-                    State::Blocked
-                        if ticket.ticket_type != TicketType::Epic && !ticket.is_backlogged() =>
-                    {
-                        blocked = blocked.saturating_add(1);
-                    }
-                    State::Closed | State::Ready | State::Blocked => (),
-                }
-            }
+            let (blocked, active) = ready_counts(repo, kind, live);
             let scope = if filters.is_empty() {
                 String::new()
             } else {

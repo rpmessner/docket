@@ -1,0 +1,276 @@
+# The docket window on macOS
+
+Draft for docket-lqi. The owner approved the epic, not the five recommendations
+marked pending below. This extends the [main spec](docket.md). It describes a
+local window, not a new way to reach [remote machines](remote.md).
+
+## Goal
+
+Sit down at a Mac, open docket and read the same local tickets the CLI sees.
+Use the same window and decision rules as on Linux, even without Herdr.
+There is no second UI, new service, record migration or remote protocol.
+
+## Owner questions
+
+| Pending | Choice and recommendation | Reason |
+| --- | --- | --- |
+| docket-q-3f170e5d4bdc44ac | Library or XDG? Keep XDG, with a private Darwin runtime fallback (M3). | The installed CLI must still see approvals and requests. |
+| docket-q-5078b7716b2d5ef0 | Terminal only or also Finder and Dock? Start with `docket ui`, then install a local Docket.app (M5). | A bundle gives Notification Center a stable identity. |
+| docket-q-adae7de3ba787d8b | Which keys move to Command? Editing, copy, history, close and quit (M10). | Leave Option-arrows for text. |
+| docket-q-bf2aaa3c4a54e7fe | How can builds capture a window without a silent workspace? Render offscreen or report a skip (M15). | A new Space cannot guarantee no focus change. |
+| docket-q-3cd0dc60a1ba1875 | Hosted or manual Mac checks? Add a hosted macOS PR job (M16). | Catch compile failures before an interactive trial. |
+
+## Requirements and checks
+
+M1 states the agreed boundary. The other technical choices are proposed by the
+builder. Pending choices block the affected work, not the source-build trial.
+**Host** means no Mac needed. **Darwin** needs macOS but no interactive desktop.
+**Mac** needs a real Mac in an owner-arranged desktop session. Use disposable
+repos and isolated user directories for writes. Never exercise owner actions on
+live records. Record test results, not machine details.
+
+### First window
+
+M1. Keep one `docket-window`. Put OS calls, target selection and native event
+translation in `docket-platform`, as in the [platform inventory](../platform.md).
+Core needs only paths. CLI and wire use `client`. Only `window` pulls in GPUI.
+Keep `window` on by default and Wayland and notify-rust on Linux. Do not weaken
+the boundary test, lint floor or unsafe-code ban to add a backend.
+
+Verify (Host): run the Linux gate including `boundary`. Inspect the locked
+feature trees for Linux and Darwin. Neither CLI-only tree may pull in GPUI.
+Verify (Darwin): build `docket-cli --locked` with default features and again
+with `--no-default-features` in separate outputs. Run `show` with both.
+
+M2. First trial: build from source and run `docket ui` from a terminal outside
+the checkout, with one owner-listed local repo. No installer, `hc`, shell
+customization or app bundle required. Open the List and read a ticket. Closing
+the last window exits. A failed open must report the cause, not hang.
+
+The lock pins GPUI and its platform crates to 0.3.0. The registry source selects
+`MacPlatform` in `gpui_platform`; `gpui_platform_apple` builds shaders via
+`xcrun metal` and `metallib` unless `runtime_shaders` is enabled. Check the
+selected SDK and both tools before the default build. Record the working Rust,
+Xcode and Metal tool versions. Do not infer a minimum OS from shader flags.
+
+For this trial only, report watching as unavailable and refuse protected file
+reads if M6 and M7 aren't ready. Linux `inotify` and `openat2` cannot compile
+here. GPUI `App` also gates both primary-selection methods off on macOS. Omit
+primary selection, not the ordinary clipboard. No fake successful operations.
+
+Verify (Mac): run `cargo run --locked -p docket-cli -- ui` with Git available
+and `hc` absent, using an isolated config listing a real repo. Compare a title,
+ID and status to `docket show` in that repo. Relaunch the built binary outside
+the repo. Confirm exit on close. This proves first paint, not desktop parity.
+
+### Files, launch and control
+
+M3. Paths (pending). Share one resolver across GUI and CLI. Honor absolute
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME`, otherwise use
+`~/.config`, `~/.local/share` and `~/.local/state` respectively. Under `docket/`
+keep config.toml in config, requests and watched approvals in durable data,
+and the interaction journal in state. Preserve `~` expansion and independent
+`FOREMAN_CONFIG_DIR` or `~/.config/foreman` lookup. Leave Git records and
+Git-common-dir steering where they are. Never rediscover approvals from cache.
+
+Prefer an absolute `XDG_RUNTIME_DIR` for isolation. When unset on macOS, use the
+OS per-user temporary directory, not a shell-only variable. Both launch paths
+must resolve the same short private `docket` directory. Reject relative runtime
+overrides, unsafe ownership or permissions, symlinks and overlong socket paths
+with a diagnostic. Never truncate or fall back to a shared socket.
+
+Verify (Host): table-test missing, relative and absolute values and legacy
+lookup. Verify (Darwin): reuse CLI-created requests and approvals after restart;
+compare clean and overridden environments, including long and unsafe roots.
+Verify (Mac): discover the app from a fresh shell without XDG exports.
+
+M4. Reuse the Unix control protocol. Keep the directory private (0700), the
+PID socket 0600, async accept and bounded worker I/O (10 s read, 5 s write).
+Ignore dead peers and symlinks. Require `DOCKET_WINDOW_PID` for ambiguity.
+Clean up only the owned endpoint on exit or stale PID reuse. A bad request
+must not stop the next client. Claim the runtime before binding so simultaneous
+launches can't create two windows. Check the answering `State` PID before focus.
+
+Verify (Darwin): race two claims before bind. Test missing, stale, mismatched,
+multiple and selected peers, malformed frames, stalled clients and cleanup.
+Verify (Mac): `docket ui state`, `ui send graph` and `ui events` address the
+same window. Repeat with an isolated second runtime and check neither crosses.
+
+M5. Launch (pending). Install the same executable in a local Docket.app with a
+stable bundle identifier and a matching CLI entry. Finder and Dock open the UI
+without a terminal. Preserve CLI verbs and help. No `.desktop` file, `hyprctl`,
+login agent or public distribution. Separate launcher installation from window
+reuse: today `launcher::SUPPORTED` gates both. `ui install-launcher` must either
+install the managed app or explain the chosen install route. Never replace an
+unrelated app. Resolve tools without relying on an interactive shell startup.
+
+| Second launch observes | Result, following CLI `decide` at ef44121 |
+| --- | --- |
+| No responder, claim acquired | Start one window. |
+| No responder, claim held elsewhere | Report already opening. |
+| Verified responder | Activate that process through macOS, or report already open if focus fails. |
+| Verified responder and `--machine` | Ask the user to switch in the window. Do not redirect a session. |
+| Ambiguous or invalid reply | Report the error. Do not start or focus another process. |
+
+Verify (Mac): cold and concurrent launches from shell and Dock, minimized
+reopen, focus refusal, `--machine` and quit/relaunch. Compare PIDs and selected
+session. Reinstall twice and check CLI and app versions agree.
+
+M6. Replace inotify with native directory change events (prefer FSEvents for
+coalesced tree changes). Arm before reading, watch the nearest existing ancestor
+for missing directories and queue changes during reads. Replace watches with
+each snapshot. On overflow or root replacement, rescan and rearm. Surface watch
+failure without discarding readable tickets. No busy polling.
+
+Verify (Darwin): exercise edits, atomic rename, creation, deletion, recreation,
+changes during read and dropped events across tickets, config, request data and
+Git-common-dir records. Verify (Mac): a local edit appears within one second.
+Measure idle CPU below 1% of one core over a minute and report memory.
+
+M7. Preserve the `open_beneath` contract for documents, evidence and cached
+images. Use safe descriptor-relative opens from a pinned root, no-follow at
+every component, directories for intermediates and nonblocking final reads.
+Reject escapes, absolute paths, links and nonregular content. A path check
+followed by reopening by name is insufficient. Keep external-open policy in the
+caller. Use GPUI's default app and URL handlers only for approved targets.
+
+Verify (Darwin): read a nested file; reject parent traversal, intermediate and
+final symlinks, a FIFO and a concurrent directory/link swap without leaking
+outside bytes or hanging. Verify (Mac): open an allowed file and HTTPS link in
+the registered apps. A rejected target launches nothing.
+
+M8. Keep Unix journal locking, 0600 creation, no-follow opens and inode-based
+rotation cursors. A journal failure must not block reading tickets. Preserve
+local note dates (`date +%F`) and system timezone semantics.
+
+Verify (Darwin): race appenders, rotate while following and check every event
+appears once. Refuse a symlink and exercise an unwritable directory. Compare
+note dates to BSD date on either side of a timezone boundary.
+
+### Tools and input
+
+M9. Git remains required for checkout work. Preserve tracked-remote selection,
+`origin` fallback and bounded `gh` execution, including time and output limits.
+No credentials or missing `gh` means unavailable pull data, not an empty result.
+Probe `hc` and the Herdr app separately. A reachable `work_mac` is not proof
+that local GUI focus works. With `hc`, match the correct coordinator, show live
+build labels and send wakes once per eligible transition. Without the app,
+retain CLI routing but report unavailable focus. Without `hc` or a responding
+core, keep Local usable, fall back to `in_progress` for building, leave capacity
+unknown and preserve answers even when delivery fails. Never start Herdr to
+recover. Keep remote selection and delivery governed by R1–R3 and R13 in the
+[remote spec](remote.md). No remote fallback to Local.
+
+Verify (Host): fake missing, failing, slow and oversized tool replies; check
+remote selection, skipped reads, saved answers and no false delivery. Verify
+(Mac): compare terminal and app launch with Git and optional tools present and
+absent. In an isolated session check a labeled build, routing, one wake, focus
+and loss of contact. Never stop the owner's core or change its runtime.
+
+M10. Shortcuts (pending). Map Command-A/C/X/V in the editor, Command-C for
+selected prose, Command-[ and Command-] for Back and Forward, Command-W to close
+and Command-Q to quit. Replace Control editing chords and Alt-arrows only on
+macOS. Keep unmodified keys, mouse navigation and focus rules. Use the system
+pasteboard. Selection alone never copies; there is no primary or middle paste.
+GPUI `events.rs` maps Command to `modifiers.platform`. Translate once for Local
+and remote views. Never insert a shortcut as text or submit a draft with it.
+
+Verify (Host): drive both modifier maps through editor, selection and history
+tests. Verify (Mac): exchange Unicode text with another app, select without
+changing the clipboard, try Option-arrows during editing, navigate both ways
+and check close and quit release the endpoint.
+
+M11. Use the system Swipe between pages gesture for two-finger Back and Forward
+(docket-dnc.37.15). GPUI's macOS `events.rs` turns an ended `Swipe` into a
+`Navigate` mouse down. That does not prove two-finger scrolling produces it.
+Trace actual events first. If needed, use AppKit's system swipe tracking behind
+the boundary. Never guess from a horizontal distance threshold. If a safe
+adapter needs upstream changes, report the gap rather than claiming parity.
+
+| Input | Single recipient |
+| --- | --- |
+| Enabled, completed page gesture outside a competing scroller | Existing history travel once, scoped to the active session. |
+| Disabled, cancelled, momentum only or no history destination | No travel or write. |
+| Scrollable content or Graph owns the gesture | Content only. No second navigation from synthetic mouse events. |
+
+Verify (Mac): with the setting on and off, complete and cancel swipes, then
+use mouse buttons and keys. Check restored selection and scroll, history ends,
+forward branch after a new visit, and zero replayed owner actions.
+
+M12. Preserve native scroll direction. GPUI supplies precise pixel or line
+deltas and separate `Pinch` events. In Graph pan on precise two-axis scroll,
+zoom around the pointer on pinch and retain wheel zoom for line events and
+drag to pan. Respect existing zoom limits. Today Graph treats every vertical
+delta as a wheel step. Do not invert OS deltas again or zoom the surrounding
+list. Keep Linux input unchanged.
+
+Verify (Host): replay pixel, line and magnification sequences with bounds and
+anchor checks. Verify (Mac): compare list direction with a native scroll view
+under both natural scrolling settings. Try diagonal pan, momentum, pinch in and
+out and a mouse wheel. Check no history travel or unintended selection.
+
+### Desktop and release
+
+M13. Use GPUI's system UI font and an installed fixed-width face such as Menlo
+for code. No Nerd Font dependency. Use native title bar controls and keep the
+content clear of them. Follow effective system appearance at launch and on
+change through GPUI's appearance callback. No Omarchy palette watch on macOS.
+
+Verify (Mac): at 658 and 1198 logical pixels, inspect light and dark List,
+Graph, code, emoji, selected text and errors. Switch live, resize, minimize,
+restore and toggle full screen. Check contrast, missing glyphs, clipped rows,
+traffic lights and title including a remote alias.
+
+M14. Send normal notices to Notification Center independently of Herdr. Keep
+22d's startup summary, deduplication, active-list suppression and
+`notifications = false`. Preserve machine, repo, title and pull number as
+applicable. Use plain text. GPUI's `system_notifications.rs` uses
+`UNUserNotificationCenter` but skips unbundled processes. Bridge the current
+worker to the app context without blocking the UI. Queueing isn't delivery.
+Denied permission or missing bundle must not crash, repeatedly prompt or
+change records. Terminal-only packaging needs a supported identity before
+notification parity can be claimed.
+
+Verify (Host): fake the backend for suppression and duplicate checks. Verify
+(Mac): allow and deny notifications, check startup and one new question and
+pull, refresh twice and test disabled and unbundled runs. Inspect actual
+Notification Center entries, not just dispatch logs.
+
+M15. Captures (pending). `docket ui shot` snapshots a running window, not a
+silent launcher. Preserve `shot.rs` restoration on success and failure. Use
+GPUI's `current_headless_renderer` (Metal on macOS), logical size and live
+scale for content-only PNGs. Create new files exclusively at 0600. For scratch
+builds render isolated fixtures offscreen without opening or activating a GUI,
+using no live control endpoint or notifications. If Metal is unavailable,
+report a skip, never capture the desktop. No Space switch or screen-recording
+permission. Arrange visible checks separately with the owner and close them.
+
+Verify (Mac): compare 1x and 2x samples of the same 658 by 800 content
+(658 by 800 and 1316 by 1600 pixels). Inspect fonts and clipping, refuse an
+existing destination, force renderer failure and compare selection, draft and
+scroll before and after. Check frontmost app, Space and window count stay
+unchanged during scratch success and failure.
+
+M16. CI (pending). Keep the Linux gate. On a hosted macOS runner verify the
+SDK and Metal tools, build both M1 variants, compile workspace tests with
+`cargo test --workspace --locked --no-run` and run display-free core, wire,
+platform, CLI-only and fake-input checks. Separate tests requiring a GPU,
+WindowServer, permissions, hardware gestures or live tools. No owner data or
+credentials. A green build cannot substitute for Mac checks.
+
+Verify (Darwin): inspect a PR log for both builds, named test suites and
+explicit exclusions. Show a failing platform test fails the job. Attach the
+interactive checklist results separately before closing the epic.
+
+M17. Coordinate `task docket:install` in dotfiles. It already honors
+`DOCKET_DIR`, skips a missing checkout and invokes mise and locked Cargo with
+default features. Preserve those choices and the CLI-only escape hatch. Add the
+chosen launch route and prerequisites there. The dot-6el inventory retained
+Mac Homebrew setup; dot-6el.8 replaced WezTerm with Ghostty but did not verify
+the Mac install. Do not depend on old terminal hooks, Linux symlinks or a
+particular terminal. No dotfiles changes belong in this repo.
+
+Verify (Mac): in an isolated install test a missing checkout, override path
+with spaces, install and repeat. From a fresh shell and the chosen launcher
+open the same repo. Check no config or approvals were overwritten. Verify a
+separate CLI-only install can still read tickets without a desktop.

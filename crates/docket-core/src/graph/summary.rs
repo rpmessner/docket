@@ -115,15 +115,23 @@ impl Summary {
         let total = children.len();
         let count = |state| children.clone().filter(|(_, s)| *s == state).count();
         let closed = count(State::Closed);
-        let ready = count(State::Ready);
-        let remaining = || children.clone().filter(|(_, s)| *s != State::Closed);
+        let remaining = || {
+            children
+                .clone()
+                .filter(|(t, s)| *s != State::Closed && repo.finished_epic(&t.id).is_none())
+        };
+        let ready = remaining().filter(|(_, s)| *s == State::Ready).count();
         let go = remaining()
             .filter(|(t, _)| matches!(t.decision(), Decision::Go(_)))
             .count();
         let blockers = outside_blockers(repo, epic, remaining().map(|(ticket, _)| ticket));
         Self {
             group: group(
-                closed == total,
+                closed == total
+                    && epic.is_none_or(|id| {
+                        !repo.open_below(id)
+                            && !repo.get(id).is_some_and(crate::Ticket::is_backlogged)
+                    }),
                 count(State::Building) > 0,
                 ready,
                 go,

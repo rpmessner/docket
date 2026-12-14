@@ -2,7 +2,7 @@
 id: docket-4bo.14
 title: "Remote slice 2: answer a far question, with drafts and never-twice sending"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-4bo
 blocked_by: ["docket-4bo.10"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "Far questions can be answered from this window: drafts kept here, one reservation per request, lost replies reconciled by request id before Send again is offered, changed questions sent back for review; gate exits 0 on the integration tip. Open: owner trial against the real work_mac; raw timestamp on the Confirmed line."
 ---
 
 ## What to build

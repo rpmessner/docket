@@ -29,6 +29,8 @@ pub struct Row<'a> {
     pub title: &'a str,
     pub epic_id: Option<&'a str>,
     pub progress: String,
+    pub done: usize,
+    pub total: usize,
     pub cells: [Cell<'a>; 4],
 }
 
@@ -179,6 +181,18 @@ fn headers() -> [Header; 4] {
     })
 }
 
+fn order_cards(cells: &mut [Cell<'_>; 4]) {
+    let [_, ready, _, done] = cells;
+    ready
+        .cards
+        .sort_by_key(|c| (Reverse(c.unblocks), c.ticket.priority));
+    done.cards.sort_by_key(|c| Reverse(&c.ticket.closed));
+    if done.count > RECENT {
+        done.note = Some(format!("+{} more", done.count.saturating_sub(RECENT)));
+        done.cards.truncate(RECENT);
+    }
+}
+
 #[must_use]
 pub fn project_board<'a>(
     repo: &'a Repository,
@@ -235,6 +249,11 @@ pub fn project_board<'a>(
     epics.sort_by_key(|t| (t.status() == Status::Closed, &t.created));
     for epic in epics.into_iter().map(Some).chain([None]) {
         let parent = epic.map(|t| t.id.as_str());
+        let awaiting = parent.and_then(|id| repo.finished_epic(id));
+        if awaiting.is_some() && (scope == Scope::All || scope == Scope::Project(parent)) {
+            // An epic with only sub-epics has no lane cards of its own.
+            groups.entry(parent).or_default();
+        }
         let Some(mut cells) = groups.remove(&parent) else {
             continue;
         };
@@ -248,23 +267,25 @@ pub fn project_board<'a>(
                 cell.note = Some(String::from("—"));
             }
         }
-        let [_, ready, _, done] = &mut cells;
-        if scope == Scope::All && done.count == total {
+        order_cards(&mut cells);
+        let [_, _, _, done] = &cells;
+        if scope == Scope::All
+            && done.count == total
+            && awaiting.is_none()
+            && !parent.is_some_and(|id| repo.open_below(id))
+        {
             finished.push(format!("{title} ({total})"));
             continue;
         }
-        ready
-            .cards
-            .sort_by_key(|c| (Reverse(c.unblocks), c.ticket.priority));
-        done.cards.sort_by_key(|c| Reverse(&c.ticket.closed));
-        if done.count > RECENT {
-            done.note = Some(format!("+{} more", done.count.saturating_sub(RECENT)));
-            done.cards.truncate(RECENT);
-        }
+        let (done, total) = parent
+            .and_then(|id| repo.epic_counts(id))
+            .unwrap_or((done.count, total));
         rows.push(Row {
             title,
             epic_id: parent,
-            progress: format!("{} of {total} done", done.count),
+            done,
+            total,
+            progress: format!("{done} of {total} done"),
             cells,
         });
     }

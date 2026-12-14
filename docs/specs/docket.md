@@ -36,8 +36,8 @@ waiting agent carries on.
   beads, accounts, multi-user use.
 - Cutting over repos other than dotfiles, skills and docket. The rest stay on foreman's ticket verbs until
   the owner onboards them.
-- macOS and Windows builds of the window. The CLI must build anywhere Rust does; the window targets Linux
-  on Wayland.
+- Windows builds of the window. The CLI must build anywhere Rust does; the window targets Linux on
+  Wayland and [macOS](macos.md).
 
 Anti-goals: a tool that is slow enough to notice, that needs something running before a ticket can be
 read, or whose view disagrees with its command line.
@@ -100,10 +100,12 @@ read, or whose view disagrees with its command line.
     when setup is missing say `run docket init --adopt`.
 11. (user) `docket graph --json [<epic>]` gives, per epic: nodes with state, layer, row, unlock count and
     documents; edges with their waypoints. Node states are `closed`, `building`, `ready`, `blocked`.
-12. (agent call) `building` means a live Herdr terminal carries the label `ticket=<id>`, which the
-    rewritten `dispatch` skill sets on every build (`hc ls` reports labels); if `hc` is not
-    installed or not running, it falls back to ticket status `in_progress`. docket never fails because
-    Herdr is absent.
+12. (docket-cl2) Read `ticket=<id>` and native status from `hc get` for live terminals.
+    Ignore finished terminals and `scratch=1`, even with a ticket label. Only `working` or
+    a terminal without a recognised status counts as building. Count each running terminal
+    once for capacity. For each ticket prefer building, then error, blocked, then done/idle;
+    break ties by terminal address. If Herdr is unavailable, liveness and capacity are unknown;
+    graph views fall back to `in_progress`.
 13. (agent call) Repos are found in two ways: the current directory's repo for every command, and a
     user config file listing repo paths for the window and for `--all`. No registry service. Each
     cut-over repo carries a small tracked `docket.toml` with its id prefix and its document allowances
@@ -448,16 +450,8 @@ Screen states and their words:
     remembers the consumed timestamp so a clear survives reading an old branch.
 
 33a. (docket-b08) Pickup is a view, not another status. Go and `ui state` (`pickup_by_repo`)
-    show ready approvals and live builds for approved work. First matching row wins:
-
-    | Evidence | Pickup |
-    | --- | --- |
-    | Live ticket label | building |
-    | Owner hold, even on `in_progress` or without Herdr | waiting on you |
-    | Other `in_progress` with a hold or without Herdr | building |
-    | Re-scope or ticket hold | held |
-    | Linked open owner step or question, or open pull request naming the ticket in its branch | waiting on you |
-    | None of these | unclaimed |
+    show ready approvals and live builds for approved work. See decision 39 for the order
+    shared with `stalled` and the evidence available to each reader.
 
     `docket hold ID --reason TEXT [--waits-on owner|ID]` records a coordinator's statement,
     never approval. The shared `hold/<ticket-id>` file stores the reason, target (`rescope`
@@ -506,7 +500,9 @@ Screen states and their words:
     `ready --go --json` keeps ready semantics (no running builds), adds `pickup` and any
     active `hold`, and reports `pulls_checked: false`. `capacity.next` takes only unclaimed
     `ready --go` IDs, in order, up to the free slots. `excluded` counts otherwise ready
-    approvals by pickup (`held`, `waiting_on_you`, `building`), independent of slot limits.
+    approvals by pickup (`held`, `waiting_on_you`, `building`, plus `turn_ended`,
+    `build_blocked`, `build_error` when nonzero), independent of slot limits. The latter
+    three need coordinator attention, not a second dispatch. Show their labels on Board cards.
     Without Herdr, `next` is empty and `excluded` is null. The CLI never calls GitHub. Its
     `--unclaimed` filter therefore cannot rule out a pull request. Only the window uses
     the existing pull listing, including already-approved pulls still open on GitHub.
@@ -595,6 +591,9 @@ Screen states and their words:
 
     `check` warns for every such ticket, including epics. The coordinator runs `docket
     park-unmarked` per repo to park them with dated notes. No automatic migration on read.
+    In the main checkout, `check` warns for each finished epic awaiting closure:
+    `epic X: all N tickets are closed; close it or add work`. Closing the last open
+    descendant with `docket close` prints the same notice on stderr, leaving ticket JSON intact.
     `check` also names both ends of a closed ticket's still-open blocker edge. Graph and
     Board label the blocker **in review** without changing readiness or dispatch.
 
@@ -617,7 +616,9 @@ Screen states and their words:
     together on Go and project badges (44). Notify the owner and coordinator once per project
     batch of arrivals, not on each refresh. New stays out of `ready --unmarked` and the queue.
 
-    Legacy unmarked work except epics with open children follows New. `ready --unmarked`
+    **Finished epics** awaiting closure (decision 41) follow New. They are not new decisions
+    and do not count toward badges. Deferred tickets never qualify as finished epics.
+    Legacy unmarked work except epics with children follows these sections. `ready --unmarked`
     should be empty after migration. List Ready then Not ready yet, newest first in each group
     with natural ID ties. Show blocker titles or Building. Each legacy row offers Mark go and
     Backlog. Do not count receipts or approved work. Mark all go previews and marks only
@@ -648,18 +649,30 @@ Screen states and their words:
     timestamp and latest delivery result. Retrying updates the same head’s record.
 
 39. (docket-dnc.42) `docket stalled` is a read-only observation of every open non-epic
-    ticket with direct or inherited Go. Use the first match, independently of pickup:
+    ticket with direct or inherited Go. For each column take the first matching row with
+    evidence available to that reader. A dash means continue. `ready --go` only returns
+    otherwise ready tickets. Capacity applies the pickup column before filling slots.
 
-    | Evidence | `accounted.kind` and fields |
-    | --- | --- |
-    | Live Herdr ticket label | `building`: terminal |
-    | Open question or owner step | `asked`: id |
-    | Re-scope hold older than one hour (strictly) | `stalled`: ticket ID as root, why includes hold reason |
-    | Other active hold | `held`: reason |
-    | Open pull naming the ID in head branch, title or body | `in_review`: pull number |
-    | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason |
-    | Otherwise | `stalled`: root cause ID and why |
+    | Evidence for one ticket, in order | `stalled --json` `accounted.kind` and fields | `ready --go --json` `pickup` / window |
+    | --- | --- | --- |
+    | Running build (12), including a live terminal without status | `building`: terminal | omitted from ready; `building` in capacity and window |
+    | Owner hold, even on `in_progress` or without Herdr | — | `waiting_on_you` with the instruction, not a stale claim |
+    | No live build terminal and other `in_progress` with a hold or without Herdr | — | `building` fallback when shown |
+    | Open question, then open owner step (including an active owner hold) | `asked`: id | `waiting_on_you` (`held` if also held for a ticket or re-scope) |
+    | Re-scope hold without a wait target, strictly older than 60 minutes | `stalled`: ticket ID as root, why includes hold reason | `held` |
+    | Other active hold (including re-scope at exactly 60 minutes) | `held`: reason | `held` |
+    | Open pull naming the ID in head branch, title or body | `in_review`: pull number | window: `waiting_on_you` for a branch match; CLI: — |
+    | Live build reporting `error` | `build_error`: terminal | `build_error` |
+    | Live build reporting `blocked` | `build_blocked`: terminal | `build_blocked` |
+    | Live build reporting `done` or `idle` | `turn_ended`: terminal | `turn_ended` |
+    | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason | omitted from ready |
+    | Otherwise | `stalled`: root cause ID and why | `unclaimed` if ready |
 
+    A coordinator can stop while the owner decides on an open pull, even if the build
+    terminal sits idle. `ready --go` and `capacity` do not fetch pulls (33a): a pull alone
+    cannot override their terminal evidence. Use `stalled` for the stop decision.
+
+    `turn_ended`, `build_blocked` and `build_error` count as stalled, not accounted for.
     Ignore closed blockers. A stalled or legacy unmarked blocker stalls its dependants. Name the
     immediate blocker and group by root. Never infer progress from a cycle or unknown edge.
     Report unavailable terminal and pull reads in `skipped`; omit their evidence. JSON lists
@@ -685,7 +698,14 @@ Screen states and their words:
     For those smaller repos, switching tabs preserves the map when open; clicking Graph
     again on the map resets it to All at the top.
 
-    Count direct children, as in Graph. All closed means **Finished** (name and total only).
+    Count direct children, as in Graph. An epic with children belongs to **Finished**
+    only when every descendant is closed. Backlog and open sub-epics still count as work,
+    even if the sub-epic itself is finished. A childless epic is not finished.
+    For an open epic in this group, Board, Graph and Go show **Finished**, the closed count
+    and **Close epic**. Confirm in place and check the descendants again before writing.
+    Undo reopens without restoring revoked Go; without inherited Go the epic returns to Backlog.
+    This owner action has no agent command. Keep the existing ticket statuses and file format.
+    Already closed epics show just the name and total.
     Otherwise any building, ready or Go child means **Active**, even with an outside blocker.
     Count Go once per open child, direct or inherited (decision 36). Of the rest, an open
     child waiting on an unresolved ticket in another epic means **Cross-blocked**;
@@ -798,7 +818,8 @@ Screen states and their words:
 
     Board tiles use Graph groups and progress, but count only Board cards in Blocked,
     Ready, Building and Done order. Parked children contribute to progress, not lanes.
-    Finished tiles show name and total. Group tickets outside a project in one **No project**
+    Fill the Board bar by the fraction done, not by lane. Keep finished open epics visible
+    for closure (decision 41). Group tickets outside a project in one **No project**
     tile by the same rules (`@none` in the control interface). It has no Graph page;
     switching to Graph there uses decision 41 for three or more pages and the map
     for fewer. Focus shows just the chosen project's

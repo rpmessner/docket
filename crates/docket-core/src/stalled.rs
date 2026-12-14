@@ -9,6 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Accounted {
     Building { terminal: String },
+    TurnEnded { terminal: String },
+    BuildBlocked { terminal: String },
+    BuildError { terminal: String },
     Asked { id: String },
     Held { reason: String },
     InReview { pull: u64 },
@@ -16,9 +19,28 @@ pub enum Accounted {
     Stalled { root: String, why: String },
 }
 
+impl Accounted {
+    /// Root and explanation for the human report and window's Stalled group.
+    #[must_use]
+    pub fn problem<'a>(&'a self, id: &'a str) -> Option<(&'a str, String)> {
+        let why = match self {
+            Self::Stalled { root, why } => return Some((root, why.clone())),
+            Self::TurnEnded { terminal } => format!("{terminal} finished its turn, not closed out"),
+            Self::BuildBlocked { terminal } => format!("build blocked in {terminal}"),
+            Self::BuildError { terminal } => format!("build error in {terminal}"),
+            Self::Building { .. }
+            | Self::Asked { .. }
+            | Self::Held { .. }
+            | Self::InReview { .. }
+            | Self::BlockedBy { .. } => return None,
+        };
+        Some((id, why))
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Evidence<'a> {
-    pub terminals: BTreeMap<String, String>,
+    pub terminals: Option<BTreeMap<String, crate::herdr::Build>>,
     pub questions: &'a [Question],
     pub steps: &'a [steps::OwnerStep],
     pub holds: Option<&'a BTreeMap<String, Hold>>,
@@ -30,10 +52,22 @@ const RESCOPE_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
 
 impl Evidence<'_> {
     fn direct(&self, id: &str, now: jiff::Timestamp) -> Option<Accounted> {
-        if let Some(terminal) = self.terminals.get(id) {
-            return Some(Accounted::Building {
-                terminal: terminal.clone(),
+        use crate::herdr::Turn;
+        let build = self
+            .terminals
+            .as_ref()
+            .and_then(|map| map.get(id))
+            .map(|b| {
+                let terminal = b.terminal.clone();
+                match b.turn {
+                    Turn::Building => Accounted::Building { terminal },
+                    Turn::Ended => Accounted::TurnEnded { terminal },
+                    Turn::Blocked => Accounted::BuildBlocked { terminal },
+                    Turn::Error => Accounted::BuildError { terminal },
+                }
             });
+        if matches!(build, Some(Accounted::Building { .. })) {
+            return build;
         }
         if let Some(question) = crate::pickup::open_question(self.questions, id) {
             return Some(Accounted::Asked {
@@ -63,11 +97,19 @@ impl Evidence<'_> {
                 reason: hold.reason.clone(),
             });
         }
-        self.pulls.get(id).map(|&pull| Accounted::InReview { pull })
+        if let Some(&pull) = self.pulls.get(id) {
+            return Some(Accounted::InReview { pull });
+        }
+        build
     }
 }
 
-fn waiting(repo: &Repository, ticket: &Ticket, known: &BTreeMap<String, Accounted>) -> Accounted {
+fn waiting(
+    repo: &Repository,
+    ticket: &Ticket,
+    known: &BTreeMap<String, Accounted>,
+    terminals_unknown: bool,
+) -> Accounted {
     use Accounted::{Asked, BlockedBy, Building, Held, InReview, Stalled};
     let mut first = None;
     for id in &ticket.blocked_by {
@@ -84,6 +126,13 @@ fn waiting(repo: &Repository, ticket: &Ticket, known: &BTreeMap<String, Accounte
                     root: root.clone(),
                     why: format!("blocked by {id}, which is stalled"),
                 };
+            }
+            Some(
+                Accounted::TurnEnded { .. }
+                | Accounted::BuildBlocked { .. }
+                | Accounted::BuildError { .. },
+            ) => {
+                return stalled(format!("blocked by {id}, which is stalled"));
             }
             Some(Building { terminal }) => format!("building in {terminal}"),
             Some(Asked { id }) => format!("waiting for {id}"),
@@ -116,7 +165,11 @@ fn waiting(repo: &Repository, ticket: &Ticket, known: &BTreeMap<String, Accounte
     }
     first.unwrap_or_else(|| Stalled {
         root: ticket.id.clone(),
-        why: "no build, open question, owner step, hold or pull request".into(),
+        why: if terminals_unknown {
+            "build status unknown; no other progress observed".into()
+        } else {
+            "no build, open question, owner step, hold or pull request".into()
+        },
     })
 }
 
@@ -146,7 +199,10 @@ pub fn account_at(
             continue;
         }
         if returning {
-            known.insert(id.clone(), waiting(repo, ticket, &known));
+            known.insert(
+                id.clone(),
+                waiting(repo, ticket, &known, evidence.terminals.is_none()),
+            );
         } else if let Some(value) = evidence.direct(id, now) {
             known.insert(id.clone(), value);
         } else if visiting.insert(id) {
@@ -165,4 +221,53 @@ pub fn account_at(
             .is_some_and(|t| t.ticket_type != TicketType::Epic)
     });
     known
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Evidence;
+    use crate::{herdr::Snapshot, pickup::Pickup};
+    use serde::Deserialize;
+
+    #[test]
+    fn terminal_priority_is_per_ticket_not_listing_order() {
+        #[derive(Deserialize)]
+        struct Row {
+            kind: String,
+            terminal: String,
+        }
+        let mut snapshot = Snapshot::default();
+        for (address, word, ids) in [
+            ("t1", "idle", "test-1,test-2,test-3,test-4"),
+            ("t2", "blocked", "test-2,test-3,test-4"),
+            ("t3", "error", "test-3,test-4"),
+            ("t4", "working", "test-4"),
+            ("t5", "done", "test-4"),
+        ] {
+            let reply = format!(
+                r#"{{"state":"live","labels":{{"ticket":"{ids}"}},"status":{{"state":"{word}"}}}}"#
+            );
+            snapshot
+                .terminals
+                .insert(address.into(), serde_json::from_str(&reply).unwrap());
+        }
+        let builds = snapshot.ticket_terminals();
+        let evidence = Evidence {
+            terminals: Some(builds.clone()),
+            ..Evidence::default()
+        };
+        for (id, terminal, kind) in [
+            ("test-1", "t1", "turn_ended"),
+            ("test-2", "t2", "build_blocked"),
+            ("test-3", "t3", "build_error"),
+            ("test-4", "t4", "building"),
+        ] {
+            let result = evidence.direct(id, jiff::Timestamp::UNIX_EPOCH).unwrap();
+            let row: Row = serde_json::from_slice(&serde_json::to_vec(&result).unwrap()).unwrap();
+            assert_eq!(row.kind, kind);
+            assert_eq!(row.terminal, terminal);
+            assert_eq!(result.problem(id).is_some(), kind != "building");
+            assert_eq!(Pickup::from(builds[id].turn).key(), kind);
+        }
+    }
 }

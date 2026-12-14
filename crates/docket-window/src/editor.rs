@@ -39,6 +39,13 @@ impl Editor {
             theme,
         }
     }
+    pub(super) fn draft(theme: Theme, text: String, cx: &mut Context<Self>) -> Self {
+        Self {
+            selection: text.len()..text.len(),
+            text,
+            ..Self::new(theme, cx)
+        }
+    }
     pub(super) fn search(theme: Theme, text: String, cx: &mut Context<Self>) -> Self {
         Self {
             search: true,

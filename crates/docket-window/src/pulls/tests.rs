@@ -223,6 +223,10 @@ pub(crate) fn stub(dir: &Path, body: &str) {
     writeln!(fs::File::create(&file).expect("file"), "#!/bin/sh\n{body}").expect("stub");
     fs::set_permissions(file, fs::Permissions::from_mode(0o700)).expect("chmod");
 }
+
+// These fixtures test gh responses, not how quickly the scheduler runs the stub.
+const NO_DEADLINE: Duration = Duration::MAX;
+
 #[test]
 fn first_source_with_open_local_tickets_wins() {
     use std::io::Write;
@@ -269,7 +273,7 @@ fn first_source_with_open_local_tickets_wins() {
                 .expect("repo"),
             dir.path(),
             Some(dir.path().as_os_str()),
-            Duration::from_secs(2),
+            NO_DEADLINE,
         )
         .expect("read");
         assert_eq!(rows.first().expect("pull").ticket_hint(&repo), expected);
@@ -314,27 +318,29 @@ fn gh_failures_are_bounded_and_redacted() {
     let dir = tempfile::tempdir().expect("dir");
     let root = dir.path();
     let remote = super::Remote::parse("git@github.com:demo/alpha.git");
-    let run = || {
+    let run = |timeout| {
         fetch(
             remote.repo().expect("repo"),
             root,
             Some(root.as_os_str()),
-            Duration::from_millis(300),
+            timeout,
         )
         .err()
     };
-    assert_eq!(run(), Some("gh not installed"));
+    assert_eq!(run(NO_DEADLINE), Some("gh not installed"));
     for (body, message) in [
-        ("exit 4", "Sign in with gh auth login"),
         (
             "echo 'no git remotes found' >&2; exit 1",
             "No GitHub remote",
         ),
         ("echo private >&2; exit 1", "GitHub unavailable or offline"),
-        ("exec /bin/sleep 5", "GitHub timed out"),
         ("echo private", "Invalid gh response"),
     ] {
         stub(root, body);
-        assert_eq!(run(), Some(message));
+        assert_eq!(run(NO_DEADLINE), Some(message));
     }
+
+    stub(root, "exit 4");
+    assert_eq!(run(NO_DEADLINE), Some("Sign in with gh auth login"));
+    assert_eq!(run(Duration::ZERO), Some("GitHub timed out"));
 }

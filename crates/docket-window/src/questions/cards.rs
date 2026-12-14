@@ -5,6 +5,14 @@ use gpui::{
     Animation, AnimationExt, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px, rgb,
 };
 
+#[derive(Clone, Copy)]
+pub(crate) struct Inputs<'a> {
+    pub editor: Option<&'a gpui::Entity<crate::editor::Editor>>,
+    pub marked: Option<&'a std::collections::BTreeSet<usize>>,
+    pub resend: bool,
+    pub online: bool,
+}
+
 struct PullTitle(SharedString, Theme);
 
 impl Render for PullTitle {
@@ -418,7 +426,7 @@ impl Shell {
         cx.notify();
     }
     // Plain references only: the interactive ask renderer resolves links in the active checkout.
-    pub(crate) fn read_only_question(q: &Question, source: &str, t: Theme) -> Div {
+    pub(crate) fn far_question(q: &Question, source: &str, t: Theme) -> Div {
         let h = &q.header;
         let meta = meta_items()
             .text_xs()
@@ -460,7 +468,10 @@ impl Shell {
             }
             card = card.child(evidence);
         }
-        card.child(t.read_only_note())
+        if let Some(a) = &h.answer {
+            card = card.child(format!("Your answer: {}", answer(a)));
+        }
+        card
     }
     pub(crate) fn question_card(
         &self,
@@ -578,7 +589,10 @@ impl Shell {
     }
     // A delayed click belongs to the painted checkout, even when the next
     // checkout has a question with the same id.
-    fn reply_to(&self, id: &str) -> impl Fn(&mut Self, Response, &mut Context<Self>) + use<> {
+    fn reply_to(
+        &self,
+        id: &str,
+    ) -> impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + use<> {
         let root = self.inbox_root().map(std::path::Path::to_owned);
         let id = id.to_owned();
         move |shell, response, cx| {
@@ -588,10 +602,28 @@ impl Shell {
         }
     }
     fn responses(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
+        let id = &q.header.id;
+        let inputs =
+            Inputs {
+                editor: self.inbox.editors.get(id),
+                marked: self.inbox.marked.get(id),
+                online: true,
+                resend: self.inbox.notices.get(id).is_some_and(|n| {
+                    n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
+                }),
+            };
+        Self::answer_controls(q, t, cx, inputs, self.reply_to(id))
+    }
+    pub(crate) fn answer_controls(
+        q: &Question,
+        t: Theme,
+        cx: &Context<Self>,
+        inputs: Inputs<'_>,
+        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
+    ) -> Div {
         let h = &q.header;
-        let id = &h.id;
         let button = |name: &'static str, text: &'static str, primary: bool, response: Response| {
-            let send = self.reply_to(id);
+            let send = reply.clone();
             t.button(name, text.into(), primary)
                 .when(!primary, |b| b.px_2().bg(rgb(t.background)))
                 .on_click(cx.listener(move |s, _, _, cx| {
@@ -601,14 +633,14 @@ impl Shell {
         let mut body = stack();
         let mut actions = row();
         if waiting(q) {
-            if h.kind == Kind::Confirm {
+            if inputs.online && h.kind == Kind::Confirm {
                 body = body.child(row().child(button("accept", "Accept", true, Response::Accept)));
             }
-            if matches!(h.kind, Kind::Choice | Kind::Multi) {
-                body = body.child(self.options(q, t, cx));
+            if inputs.online && matches!(h.kind, Kind::Choice | Kind::Multi) {
+                body = body.child(Self::options(q, t, cx, inputs.marked, reply.clone()));
             }
-            if let Some(input) = self.inbox.editors.get(id) {
-                let send = self.reply_to(id);
+            if let Some(input) = inputs.editor {
+                let send = reply.clone();
                 let input = input.clone();
                 body = body
                     .child(label(
@@ -620,6 +652,9 @@ impl Shell {
                         t,
                     ))
                     .child(input.clone());
+                if !inputs.online {
+                    return body;
+                }
                 actions = actions.child(
                     t.button("write", "Send answer".into(), h.kind == Kind::Text)
                         .px_2()
@@ -631,6 +666,9 @@ impl Shell {
                         })),
                 );
             }
+            if !inputs.online {
+                return body;
+            }
             actions = actions.child(button(
                 "ask",
                 "Ask for more evidence",
@@ -640,22 +678,22 @@ impl Shell {
             if h.status == Status::Open {
                 actions = actions.child(button("later", "Not now", false, Response::SetAside));
             }
-        } else if h.status == Status::Answered {
+        } else if inputs.online && h.status == Status::Answered {
             actions = actions.child(button("reopen", "Change answer", false, Response::Reopen));
         }
-        if self
-            .inbox
-            .notices
-            .get(id)
-            .is_some_and(|n| n.revision == q.history.len() && matches!(n.result, Some(Err(_))))
-        {
+        if inputs.online && inputs.resend {
             actions = actions.child(button("retry", "Resend", false, Response::Resend));
         }
         body.child(actions)
     }
-    fn options(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
+    fn options(
+        q: &Question,
+        t: Theme,
+        cx: &Context<Self>,
+        checked: Option<&std::collections::BTreeSet<usize>>,
+        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
+    ) -> Div {
         let multi = q.header.kind == Kind::Multi;
-        let id = &q.header.id;
         let mut options = stack().gap_1().child(label(
             if multi {
                 "Choose one or more"
@@ -666,15 +704,11 @@ impl Shell {
         ));
         let mut selected = Vec::new();
         for (n, opt) in q.header.options.iter().enumerate() {
-            let marked = self
-                .inbox
-                .marked
-                .get(id)
-                .is_some_and(|set| set.contains(&n));
+            let marked = checked.is_some_and(|set| set.contains(&n));
             if marked {
                 selected.push(opt.clone());
             }
-            let send = self.reply_to(id);
+            let send = reply.clone();
             let response = if multi {
                 Response::Mark(n)
             } else {
@@ -703,7 +737,7 @@ impl Shell {
             );
         }
         if !selected.is_empty() {
-            let send = self.reply_to(id);
+            let send = reply;
             options = options.child(
                 row().child(
                     t.button("submit-picks", "Send choices".into(), true)
