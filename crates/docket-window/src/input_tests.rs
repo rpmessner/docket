@@ -2441,6 +2441,70 @@ fn drawer_document_and_back_from_both_screens() {
     }
 }
 #[test]
+fn build_limit_click_survives_an_in_flight_reload() {
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    let snapshot = || {
+        let mut model = Model::default();
+        model.add_repo(docket_core::Repository::load(&root).expect("load"));
+        model
+    };
+    s.click(910., 698.);
+    let started = std::time::Instant::now();
+    let stale = snapshot();
+    s.click(795., 650.);
+    let label = "Set build limit · unknown running · repo unknown/1 · Go waits for Herdr";
+    assert!(s.visible(label));
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.install(stale, started, cx);
+    });
+    s.draw();
+    assert!(s.visible(label), "pre-click reload reverted the repo limit");
+    s.shell.update(&mut s.app, |shell, cx| {
+        let now = std::time::Instant::now();
+        assert!(shell.install(snapshot(), now, cx));
+    });
+    s.draw();
+    assert!(s.visible(label));
+}
+
+#[test]
+fn build_limit_clicks_before_redraw_accumulate() {
+    let mut s = Session::open();
+    s.click(910., 698.);
+    s.app
+        .update_window(s.handle.into(), |_, window, cx| {
+            let position = point(px(795.), px(650.));
+            for _ in 0..3 {
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            }
+        })
+        .expect("rapid clicks");
+    s.draw();
+    let path = s.dir.path().join("alpha/.git/docket/build-limit");
+    assert_eq!(fs::read_to_string(&path).expect("repo limit"), "3");
+    assert!(s.visible("Set build limit · unknown running · repo unknown/3 · Go waits for Herdr"));
+    s.hit("−");
+    assert_eq!(fs::read_to_string(path).expect("repo limit"), "2");
+    assert!(s.visible("Set build limit · unknown running · repo unknown/2 · Go waits for Herdr"));
+}
+
+#[test]
 fn builds_button_opens_limit_controls() {
     let mut session = Session::open();
     let path = session.dir.path().join("config.toml");
@@ -2455,6 +2519,7 @@ fn builds_button_opens_limit_controls() {
     let store = session.dir.path().join("alpha/.git/docket");
     fs::File::create_new(&store).expect("invalid store");
     session.click(795., 650.);
+    assert!(session.visible("Set build limit · unknown running · Go waits for Herdr"));
     session.shell.update(&mut session.app, |shell, _| {
         let (prefix, reason) = shell.limit_error.as_ref().expect("failed limit");
         assert_eq!(prefix.as_deref(), Some("test"));
