@@ -589,6 +589,12 @@ Screen states and their words:
     records, including failed check names, conclusions and links, conflicting base,
     timestamp and latest delivery result. Retrying updates the same head’s record.
 
+40. (docket-dnc.37.4) Switching ticket tabs preserves the Graph epic and camera and
+    Timeline’s scroll position and date range, including across a reload while hidden.
+    Restore the epic by ID. If it disappeared, fit the first available epic. Selecting
+    an explicit epic still takes precedence. Reselecting the active Graph or Timeline
+    tab still resets that view. Ticket readers still close on a tab change.
+
 42. (owner, 2026-12-14, docket-q-8180f93acef67b81) Keep decisions outside the tracked tree.
     Use `<git common dir>/docket/` alongside Go and holds rather than the user data folder:
     Git already identifies the clone across worktrees, without a checkout path mapping.
