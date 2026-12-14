@@ -582,6 +582,11 @@ impl Shell {
                             |ticket| format!("{ticket} · {}", outcome(record.state)),
                         );
                         if let Some(model) = s.model.as_mut() {
+                            // One step can account for tickets in several checkouts.
+                            // Only update the view; the next scan confirms retirement on disk.
+                            for holds in model.holds.values_mut() {
+                                holds.retain(|_, hold| hold.waits_on != record.id);
+                            }
                             if let Some(ticket) = &record.ticket
                                 && let Some(holds) = model.holds.get_mut(&root)
                                 && holds.get(ticket).is_some_and(|h| {

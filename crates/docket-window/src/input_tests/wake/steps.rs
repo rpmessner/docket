@@ -60,6 +60,20 @@ fn linked_trial() {
         capture(&mut s, width, "linked-go");
         s.text_at(&trials[0].instruction, 0);
         assert_eq!(trials.len(), 1);
+        s.hit("View step test-6");
+        s.hit(&format!("Done {}", trials[0].id));
+        s.draw();
+        s.shell.update(&mut s.app, |shell, _| {
+            assert!(
+                !shell
+                    .model
+                    .as_ref()
+                    .unwrap()
+                    .holds
+                    .values()
+                    .any(|rows| rows.contains_key("test-6"))
+            );
+        });
     }
 }
 #[test]

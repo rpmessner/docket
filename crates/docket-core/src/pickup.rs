@@ -41,7 +41,12 @@ pub fn ask_id(id: &str) -> bool {
 impl Hold {
     #[must_use]
     pub fn instruction(&self) -> &str {
-        self.ask_text.as_deref().unwrap_or(&self.reason)
+        if ask_id(&self.waits_on) {
+            // Never turn a coordinator note into an instruction if the target goes offline.
+            self.ask_text.as_deref().unwrap_or(&self.waits_on)
+        } else {
+            &self.reason
+        }
     }
 }
 

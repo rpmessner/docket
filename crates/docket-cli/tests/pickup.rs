@@ -90,6 +90,15 @@ mod tests {
         )
         .unwrap();
         run(root, &args);
+        let stored = std::fs::read_to_string(root.join(".git/docket/hold").join(&id)).unwrap();
+        assert!(!stored.contains("ask_text") && !stored.contains("Connect display"));
+        let config = root.join("docket/config.toml");
+        let backup = root.join("docket/offline");
+        std::fs::rename(&config, &backup).unwrap();
+        let holds: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
+            serde_json::from_slice(&run(root, &["hold", "--list"])).unwrap();
+        assert_eq!(holds[&id].instruction(), ask);
+        std::fs::rename(&backup, &config).unwrap();
         run(root, &["update", &id, "--status", "in_progress"]);
         let rows: Vec<Ready> = serde_json::from_slice(&run(root, &["ready", "--go"])).unwrap();
         assert_eq!(rows[0].pickup, "waiting_on_you");
