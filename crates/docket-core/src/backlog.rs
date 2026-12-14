@@ -75,7 +75,7 @@ impl Repository {
                     return None;
                 };
                 if let Some(at) = self.kept_date(&ticket.id)
-                    && since.as_deref().is_none_or(|date| date <= at)
+                    && !decided(ticket)
                 {
                     return Some(Parked {
                         ticket,

@@ -13,10 +13,13 @@ use std::{
 
 docket_fsm::machine! {
     states { First, Loading, Live }
-    events { Question, Pull, Pending, Settled, Suppressed, Unreadable }
+    events { Question, Pull, Pending, Settled, Suppressed, Unreadable, NewTickets }
     effects { Count, Send, Summarize }
     refusals {}
     transitions {
+        First + NewTickets => First;
+        Loading + NewTickets => Loading / [Send];
+        Live + NewTickets => Live / [Send];
         First + Unreadable => First;
         Loading + Unreadable => Loading / [Send];
         Live + Unreadable => Live / [Send];
@@ -234,8 +237,9 @@ impl Shell {
                     })
                     .map(|t| t.id.clone())
                     .collect();
-                if !ids.is_empty() && self.alerts.phase != State::First {
-                    if event(Screen::Go, Event::Question) != Event::Suppressed {
+                let Ok(next) = step(self.alerts.phase, Event::NewTickets);
+                if !ids.is_empty() && next.effects.contains(&Effect::Send) {
+                    if event(Screen::Go, Event::NewTickets) != Event::Suppressed {
                         self.alerts.dispatch(
                             Notification {
                                 key: format!("new:{}", root.display()),

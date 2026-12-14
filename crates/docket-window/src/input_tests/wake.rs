@@ -573,6 +573,13 @@ fn new_decision_batch() {
         return;
     }
     let mut s = Session::open();
+    let (tx, rx) = std::sync::mpsc::channel();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.alerts = crate::alerts::Alerts::new(move |notice| {
+            tx.send(notice.body.clone()).unwrap();
+            Ok(())
+        });
+    });
     reload_override(&mut s);
     let root = s.dir.path().join("alpha");
     for title in ["Remember folder", "Remember tab"] {
@@ -580,6 +587,10 @@ fn new_decision_batch() {
     }
     reload_override(&mut s);
     reload_override(&mut s);
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        ["2 new tickets need your decision in Go"]
+    );
     let ids = docket_core::Repository::load(&root)
         .unwrap()
         .new_tickets()
@@ -2910,6 +2921,29 @@ fn step_questions(s: &mut Session) {
         .unwrap();
     let _question = s.ask(None);
 }
+fn step_tickets(alpha: &Path) {
+    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+    for (id, title, status) in [
+        ("test-2", "Verify the first backup", "open"),
+        ("test-3", "Retire the old drive", "deferred"),
+        ("test-4", "Check the theme in daylight", "deferred"),
+        ("test-5", "Move settings to the new layout", "open"),
+        ("test-6", "Verify the new display", "open"),
+    ] {
+        let mut text = template
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("status: open", &format!("status: {status}"));
+        if status == "deferred" {
+            text.push_str("\n## Notes\n- 2026-12-13 owner: Backlog\n");
+        }
+        fs::File::create_new(alpha.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+}
+
 fn step_fixture(s: &mut Session) {
     let alpha = s.dir.path().join("alpha");
     let beta = s.dir.path().join("beta");
@@ -2919,23 +2953,7 @@ fn step_fixture(s: &mut Session) {
         "prefix='test'"
     )
     .unwrap();
-    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
-    for (id, title, status) in [
-        ("test-2", "Verify the first backup", "open"),
-        ("test-3", "Retire the old drive", "deferred"),
-        ("test-4", "Check the theme in daylight", "deferred"),
-        ("test-5", "Move settings to the new layout", "open"),
-        ("test-6", "Verify the new display", "open"),
-    ] {
-        let text = template
-            .replace("test-1", id)
-            .replace("Read me", title)
-            .replace("status: open", &format!("status: {status}"));
-        fs::File::create_new(alpha.join(format!("tickets/{id}.md")))
-            .unwrap()
-            .write_all(text.as_bytes())
-            .unwrap();
-    }
+    step_tickets(&alpha);
     let rows = [
         (
             Some("test-2"),

@@ -63,7 +63,7 @@ impl Repository {
 
     #[must_use]
     pub fn new_tickets(&self) -> Vec<&Ticket> {
-        self.list(None, None)
+        self.list(Some(Status::Deferred.as_str()), None)
             .into_iter()
             .filter(|t| self.needs_decision(t))
             .collect()
