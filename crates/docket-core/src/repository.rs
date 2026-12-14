@@ -63,8 +63,16 @@ struct HoldSnapshot {
 }
 
 /// One validated checkout snapshot, including live steering at read time.
+#[derive(Debug, Default)]
+struct EpicWork {
+    children: usize,
+    closed: usize,
+    open_descendants: usize,
+}
+
 #[derive(Debug)]
 pub struct Repository {
+    work: BTreeMap<String, EpicWork>,
     pub root: PathBuf,
     pub(crate) config: crate::config::Config,
     tickets: BTreeMap<String, Ticket>,
@@ -261,6 +269,7 @@ impl Repository {
         }
         let mut repository = Self {
             root: root.into(),
+            work: BTreeMap::new(),
             legacy,
             conflicts: BTreeSet::new(),
             stale: Vec::new(),
@@ -386,20 +395,47 @@ impl Repository {
             })
     }
 
+    /// Direct child count for an open epic awaiting closure. Parked descendants
+    /// and open sub-epics still count as outstanding work.
+    #[must_use]
+    pub fn finished_epic(&self, id: &str) -> Option<usize> {
+        self.open_ticket(id)?;
+        let work = self.work.get(id)?;
+        (work.open_descendants == 0).then_some(work.children)
+    }
+
+    pub(crate) fn epic_counts(&self, id: &str) -> Option<(usize, usize)> {
+        self.work.get(id).map(|work| (work.closed, work.children))
+    }
+
+    pub(crate) fn open_below(&self, id: &str) -> bool {
+        self.work.get(id).is_some_and(|w| w.open_descendants != 0)
+    }
+
+    /// Predict the notice from the locked pre-close snapshot, even when an
+    /// intervening parent was closed out of order.
+    #[must_use]
+    pub fn epic_finished_by(&self, id: &str) -> Option<(&str, usize)> {
+        let ticket = self.get(id).filter(|t| t.status() != Status::Closed)?;
+        let mut next = ticket.parent.as_deref();
+        while let Some(parent) = next {
+            if let Some(work) = self.work.get(parent)
+                && work.open_descendants == 1
+                && self.open_ticket(parent).is_some()
+            {
+                return Some((parent, work.children));
+            }
+            next = self.get(parent)?.parent.as_deref();
+        }
+        None
+    }
+
     #[must_use]
     pub fn waiting_go(&self, live: Option<&BTreeSet<String>>) -> Vec<&Ticket> {
-        let parents: BTreeSet<_> = self
-            .tickets
-            .values()
-            .filter(|t| t.status() != Status::Closed)
-            .filter_map(|t| t.parent.as_ref())
-            .collect();
         let mut rows: Vec<_> = self
             .tickets
             .values()
-            .filter(|t| {
-                (t.ticket_type != TicketType::Epic || !parents.contains(&t.id)) && t.unmarked()
-            })
+            .filter(|t| !self.work.contains_key(&t.id) && t.unmarked())
             .collect();
         rows.sort_by(|a, b| {
             b.created
@@ -481,7 +517,8 @@ impl Repository {
         children(&self.list(None, None), None)
     }
 
-    fn validate(&self) -> Result<(), RepositoryError> {
+    fn validate(&mut self) -> Result<(), RepositoryError> {
+        let mut work = BTreeMap::<String, EpicWork>::new();
         for ticket in self.tickets.values() {
             let path = self.root.join("tickets").join(format!("{}.md", ticket.id));
             if let Some(parent) = &ticket.parent
@@ -502,6 +539,18 @@ impl Repository {
                 if !ancestors.insert(&ancestor.id) {
                     return Err(invalid(&path, "parent cycle"));
                 }
+                if ancestor.ticket_type == TicketType::Epic {
+                    let entry = work.entry(ancestor.id.clone()).or_default();
+                    if ticket.parent.as_ref() == Some(&ancestor.id) {
+                        entry.children = entry.children.saturating_add(1);
+                        if ticket.status() == Status::Closed {
+                            entry.closed = entry.closed.saturating_add(1);
+                        }
+                    }
+                    if ticket.status() != Status::Closed {
+                        entry.open_descendants = entry.open_descendants.saturating_add(1);
+                    }
+                }
                 if ancestor.ticket_type == TicketType::Epic
                     && ticket.blocked_by.contains(&ancestor.id)
                 {
@@ -513,6 +562,7 @@ impl Repository {
                 parent = ancestor.parent.as_deref();
             }
         }
+        self.work = work;
         Ok(())
     }
 
