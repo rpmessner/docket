@@ -118,6 +118,7 @@ impl Shell {
             history_position: self.history.position,
             screen: self.screen_name(self.current()),
             layout: format!("{:?}", self.desk.layout),
+            all_projects: self.all_projects(),
             split_basis_points: self.divider.share,
             tickets: format!("{:?}", self.finder()),
             ticket_selection: self.ticket_id().map(str::to_owned),
@@ -537,6 +538,7 @@ impl Shell {
     fn check_pane(&self, action: &Action) -> Result<(), String> {
         let decision = match action {
             Action::Repo(_)
+            | Action::AllProjects
             | Action::Tickets
             | Action::Decisions
             | Action::Focus
@@ -645,6 +647,7 @@ impl Shell {
                 (Event::Toggle, Some(id))
             }
             Action::Select(id) => (Event::Pick, Some(id)),
+            Action::AllProjects => return self.show_all(),
             Action::Repo(name) => {
                 let mut hits = self
                     .model

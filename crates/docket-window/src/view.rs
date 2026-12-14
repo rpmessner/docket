@@ -1,4 +1,6 @@
 mod panes;
+mod picker;
+pub(super) use picker::Picker;
 mod requests;
 mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
@@ -131,7 +133,7 @@ impl Shell {
     }
     fn open_repo_badge(&mut self, index: usize, event: Event, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if self.repo != index {
+        if self.repo != index || self.all_projects() {
             self.change_repo(index);
             self.navigate(Event::Switch, cx);
         }
@@ -153,7 +155,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let label = model::name(&repo.root);
-        let active = index == self.repo;
+        let active = index == self.repo && !self.all_projects();
         let button = if repo.lists_pulls() {
             let mut button = t
                 .button_frame(("repo", index), active)
@@ -344,9 +346,6 @@ impl Render for Shell {
                         .child(crate::selection::Pane::Notices.plain(cx, n.clone()))
                 },
             ));
-            if let Some(repo) = model.repos.get(self.repo) {
-                header = header.child(div().flex_1().truncate().child(model::name(&repo.root)));
-            }
             let mut switcher = row()
                 .id("repos")
                 .min_w_0()
@@ -355,10 +354,7 @@ impl Render for Shell {
             for (index, request) in model.requests.iter().enumerate() {
                 switcher = switcher.child(Self::request_button(t, index, request, cx));
             }
-            for (index, repo) in model.repos.iter().enumerate() {
-                switcher = switcher.child(self.repo_button(t, index, repo, cx));
-            }
-            header = header.child(switcher);
+            header = self.project_header(header, switcher, model, t, cx);
         } else {
             body = div()
                 .flex_1()
@@ -379,6 +375,7 @@ impl Render for Shell {
             .children(self.limit_controls(t, cx))
             .children(self.footer(t, cx))
             .child(monitor)
+            .children(self.project_menu(t, cx))
     }
 }
 impl Shell {
@@ -427,6 +424,9 @@ impl Shell {
         .absolute()
     }
     fn root_keys(&self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.picker.open() {
+            return root.capture_key_down(cx.listener(Self::picker_key));
+        }
         let root = root.capture_key_down(cx.listener(Self::text_key));
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))

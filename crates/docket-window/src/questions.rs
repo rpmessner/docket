@@ -113,7 +113,16 @@ impl Shell {
             .count()
     }
     pub(crate) fn questions(&self) -> &[Question] {
-        self.repo_questions(self.repo)
+        self.model
+            .as_ref()
+            .and_then(|m| m.questions.get(self.inbox_root()?))
+            .map_or(&[], Vec::as_slice)
+    }
+    pub(super) fn checkout_questions(&self, root: &std::path::Path) -> &[Question] {
+        self.model
+            .as_ref()
+            .and_then(|m| m.questions.get(root))
+            .map_or(&[], Vec::as_slice)
     }
     pub(super) fn repo_questions(&self, index: usize) -> &[Question] {
         self.model
@@ -122,7 +131,7 @@ impl Shell {
             .map_or(&[], Vec::as_slice)
     }
     pub(super) fn waiting_question(&self, id: &str) -> Option<&Question> {
-        self.questions()
+        self.repo_questions(self.repo)
             .iter()
             .find(|q| q.header.ticket.as_deref() == Some(id) && waiting(q))
     }
@@ -172,6 +181,14 @@ impl Shell {
         self.open_target(&target, Some(id), &siblings)
     }
     pub(super) fn question_action(&mut self, id: &str, cmd: Command) -> Result<(), String> {
+        if self.all_projects() {
+            if matches!(cmd, Command::Focus) {
+                self.leave_all();
+            } else if !matches!(self.combined_row(), crate::scope::Row::Question(_, selected) if selected == id)
+            {
+                return Err("Open the project’s question first.".into());
+            }
+        }
         let event = cmd.event();
         let from = self.desk.decision;
         let result: Result<(), String> = (|| {
@@ -258,7 +275,7 @@ impl Shell {
                 return Ok(());
             }
             Response::Resend => {
-                let root = &self.repo().ok_or("no repo")?.root;
+                let root = self.inbox_root().ok_or("no repo")?;
                 if !Questions::open(root)
                     .and_then(|store| store.show(id))
                     .is_ok_and(|latest| &latest == q)
@@ -287,7 +304,12 @@ impl Shell {
             Response::SetAside => Action::SetAside,
             Response::Reopen => Action::Reopen,
         };
-        let root = self.repo().ok_or("no repo")?.root.clone();
+        let root = self
+            .decision_checkout()
+            .and_then(crate::model::Checkout::readable)
+            .ok_or("no repo")?
+            .root
+            .clone();
         // A receipt belongs to one recorded action, not to the question forever.
         // Let the store validate a different action against the latest revision.
         if self.inbox.exiting(id) && q.history.last().is_some_and(|entry| entry.action == action) {

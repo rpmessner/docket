@@ -101,6 +101,9 @@ struct Destination {
 
 impl Shell {
     fn entry(&self) -> Option<Entry> {
+        if self.all_projects() {
+            return None;
+        }
         let place = Place {
             root: self.checkout_root()?.to_owned(),
             finder: self.finder(),
@@ -238,6 +241,7 @@ impl Shell {
         use desk::Event as Pane;
         self.selection.clear();
         let p = &entry.place;
+        self.leave_all();
         if self.repo != dest.index {
             self.save_view();
             self.repo = dest.index;
