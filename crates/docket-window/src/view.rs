@@ -284,6 +284,7 @@ impl Render for Shell {
         self.finish_visit();
         self.prepare_graph(start, window, cx);
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
+        self.selection.frame(t.border);
         self.prepare_editors(t, cx);
         self.prepare_search(t, window, cx);
         self.prepare_divider(window, cx);
@@ -321,11 +322,36 @@ impl Render for Shell {
                 .flex_1()
                 .children(model::loading(self.started.elapsed()));
         }
-        let this = cx.entity();
-        let monitor = gpui::canvas(
+        let monitor = Self::monitor(cx.entity(), start);
+        let root = stack().when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus);
+        self.root_keys(root, window, cx)
+            .size_full()
+            .gap_0()
+            .bg(rgb(t.background))
+            .text_color(rgb(t.foreground))
+            .text_size(px(13.))
+            .child(header)
+            .child(notices)
+            .child(body)
+            .children(self.limit_controls(t, cx))
+            .child(self.footer(t, cx))
+            .child(monitor)
+    }
+}
+impl Shell {
+    fn monitor(this: gpui::Entity<Self>, start: std::time::Instant) -> impl IntoElement {
+        gpui::canvas(
             |_, _, _| (),
             move |_, (), window, cx| {
                 this.read(cx).slow("frame", start);
+                this.read(cx).scroll_selection(window, this.downgrade());
+                let moving = this.clone();
+                window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture && !moving.read(cx).divider.dragging()
+                    {
+                        moving.update(cx, |s, cx| s.text_move(e, cx));
+                    }
+                });
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
                         if this.read(cx).divider.dragging() {
@@ -337,14 +363,21 @@ impl Render for Shell {
                 });
             },
         )
-        .absolute();
-        let root = stack().when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus);
+        .absolute()
+    }
+    fn root_keys(&self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let root = root
+            .capture_key_down(cx.listener(Self::text_key))
+            .capture_any_mouse_down(cx.listener(Self::text_down));
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))
             .on_key_down(cx.listener(Self::history_key))
             .capture_any_mouse_down(cx.listener(Self::history_button))
             .capture_any_mouse_up(cx.listener(|s, e: &gpui::MouseUpEvent, _, cx| {
                 if matches!(e.button, gpui::MouseButton::Navigate(_)) || s.divider.dragging() {
+                    return;
+                }
+                if s.text_up(e, cx) {
                     return;
                 }
                 s.flush_wheel();
@@ -357,17 +390,6 @@ impl Render for Shell {
                     }
                 });
             }))
-            .size_full()
-            .gap_0()
-            .bg(rgb(t.background))
-            .text_color(rgb(t.foreground))
-            .text_size(px(13.))
-            .child(header)
-            .child(notices)
-            .child(body)
-            .children(self.limit_controls(t, cx))
-            .child(self.footer(t, cx))
-            .child(monitor)
     }
 }
 

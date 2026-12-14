@@ -234,31 +234,44 @@ impl<'a> Prose<'a> {
                 runs.push(run);
             }
         }
-        let styled = StyledText::new(text).with_runs(runs);
         if links.is_empty() {
-            return styled.into_any_element();
+            return self.styled(text, runs, std::convert::identity);
         }
         let shell = self.cx.weak_entity();
         let siblings = Arc::clone(&self.siblings);
         let question = self.question.clone();
-        InteractiveText::new(gpui::SharedString::from(id), styled)
-            .on_click(ranges, move |i, _, cx| {
-                if let Some(name) = links.get(i)
-                    && let Some(s) = shell.upgrade()
-                {
-                    s.update(cx, |s, cx| {
-                        let result = s.open_target(name, question.as_deref(), &siblings);
-                        if let Some(id) = &question {
-                            s.inbox.error = result.err().map(|e| (id.clone(), e));
-                        } else {
-                            s.evidence.error = result.err();
-                        }
-                        s.evidence.launch(cx);
-                        cx.notify();
-                    });
-                }
-            })
-            .into_any_element()
+        self.styled(text, runs, move |styled| {
+            InteractiveText::new(gpui::SharedString::from(id), styled).on_click(
+                ranges,
+                move |i, _, cx| {
+                    if let Some(name) = links.get(i)
+                        && let Some(s) = shell.upgrade()
+                    {
+                        s.update(cx, |s, cx| {
+                            let result = s.open_target(name, question.as_deref(), &siblings);
+                            if let Some(id) = &question {
+                                s.inbox.error = result.err().map(|e| (id.clone(), e));
+                            } else {
+                                s.evidence.error = result.err();
+                            }
+                            s.evidence.launch(cx);
+                            cx.notify();
+                        });
+                    }
+                },
+            )
+        })
+    }
+    fn styled<E: Element>(
+        &self,
+        text: String,
+        runs: Vec<gpui::TextRun>,
+        wrap: impl FnOnce(StyledText) -> E + 'static,
+    ) -> AnyElement {
+        if self.remote || self.question.is_some() {
+            return wrap(StyledText::new(text).with_runs(runs)).into_any_element();
+        }
+        crate::selection::Pane::Reader.styled(self.cx, text.into(), Some(runs), wrap)
     }
     pub(super) fn block(&self, index: usize, block: &Block) -> Div {
         let indent = u8::try_from(block.depth)
@@ -327,7 +340,7 @@ impl<'a> Prose<'a> {
                         .bg(rgb(self.theme.background))
                         .p_2()
                         .font_family(self.mono)
-                        .child(StyledText::new(text.to_owned()).with_runs(runs)),
+                        .child(self.styled(text.to_owned(), runs, std::convert::identity)),
                 )
             }
             Kind::Table(rows) => row.child(self.table(area, index, rows)),

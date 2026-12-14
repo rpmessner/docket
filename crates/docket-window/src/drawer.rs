@@ -180,7 +180,7 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_color(rgb(t.accent))
-                        .child(id.to_owned()),
+                        .child(crate::selection::Pane::Title.plain(cx, id.to_owned())),
                 );
             }
         }
@@ -250,7 +250,7 @@ impl Shell {
                         .overflow_y_scroll()
                         .text_size(px(18.))
                         .font_weight(FontWeight::BOLD)
-                        .child(ticket.title.clone())
+                        .child(crate::selection::Pane::Title.plain(cx, ticket.title.clone()))
                 }))
             })
             .children(
@@ -307,29 +307,30 @@ impl Shell {
     }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_col().gap_1().pb_4();
+        let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
         let title = div().text_size(px(18.)).font_weight(FontWeight::BOLD);
         if let Some(name) = &self.document {
-            body = body.child(title.child(name.clone()));
+            body = body.child(title.child(text(name.clone())));
             if self.drawer.blocks.is_none() {
                 return body.child(format!("Could not read builds/{}/{name}. Check that the file exists and is readable text.",ticket.id));
             }
         } else {
-            body = body.child(format!(
+            body = body.child(text(format!(
                 "{} · {} · P{}",
                 self.claim_status(ticket),
                 ticket.ticket_type.as_str(),
                 ticket.priority
-            ));
+            )));
             body = body.children(Self::inherited_go(t, repo, ticket));
             if !ticket.labels.is_empty() {
-                body = body.child(ticket.labels.join(" · "));
+                body = body.child(text(ticket.labels.join(" · ")));
             }
             let mut dates = format!("Created {}", ticket.created);
             if let Some(date) = &ticket.closed {
                 dates.push_str(" · Closed ");
                 dates.push_str(date);
             }
-            body = body.child(div().text_xs().text_color(rgb(t.muted)).child(dates));
+            body = body.child(div().text_xs().text_color(rgb(t.muted)).child(text(dates)));
             if self.drawer.question {
                 body = body.children(self.question_link(&ticket.id, t, cx));
             }
