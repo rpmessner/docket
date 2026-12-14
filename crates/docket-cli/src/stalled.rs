@@ -1,0 +1,151 @@
+use crate::{CliError, output};
+use docket_core::{
+    Repository,
+    coordinator::Config,
+    forge::{self, Remote, mentions, pull_identity},
+    herdr,
+    question::Questions,
+    stalled::{Accounted, Evidence, account},
+    steps::Steps,
+};
+use docket_platform::checkout;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{self, Write},
+    path::Path,
+    time::Duration,
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pull {
+    number: u64,
+    url: String,
+    head_ref_name: String,
+    title: String,
+    body: String,
+}
+
+fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
+    let remote = Remote::parse(&checkout::remote_url(root)?);
+    let request = forge::open_pulls(remote.repo()?);
+    let Ok(bytes) = forge::response(checkout::run(
+        root,
+        None,
+        Duration::from_secs(12),
+        forge::LIST_LIMIT,
+        request,
+    )) else {
+        return None;
+    };
+    let Ok(pulls) = serde_json::from_slice::<Vec<Pull>>(&bytes) else {
+        return None;
+    };
+    let mut seen = BTreeSet::new();
+    let mut reviews = BTreeMap::new();
+    for p in pulls {
+        if pull_identity(&p.url)?.1 != p.number || !seen.insert(p.number) {
+            return None;
+        }
+        for text in [&p.head_ref_name, &p.title, &p.body] {
+            for id in mentions(text) {
+                reviews.insert(id, p.number);
+            }
+        }
+    }
+    Some(reviews)
+}
+
+#[derive(Serialize)]
+struct Row<'a> {
+    id: &'a str,
+    title: &'a str,
+    accounted: Accounted,
+}
+#[derive(Serialize)]
+struct Report<'a> {
+    tickets: Vec<Row<'a>>,
+    skipped: Vec<&'static str>,
+}
+
+impl Report<'_> {
+    fn human(&self, mut out: impl Write) -> io::Result<()> {
+        for note in &self.skipped {
+            writeln!(out, "{note}")?;
+        }
+        let mut groups = BTreeMap::new();
+        let mut count = 0_usize;
+        for row in &self.tickets {
+            if let Accounted::Stalled { root, why } = &row.accounted {
+                groups.entry(root).or_insert_with(Vec::new).push((row, why));
+                count = count.saturating_add(1);
+            }
+        }
+        for (root, mut group) in groups {
+            group.sort_by_key(|(row, _)| row.id != root);
+            let grouped = group.len() > 1;
+            if grouped && group.first().is_some_and(|(row, _)| row.id != root) {
+                writeln!(out, "Blocked by {root}:")?;
+            }
+            for (row, why) in group {
+                let indent = if grouped && row.id != root { "  " } else { "" };
+                writeln!(out, "{indent}{} {} — {why}", row.id, row.title)?;
+            }
+        }
+        writeln!(out, "{count} stalled")
+    }
+}
+
+pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
+    let mut skipped = Vec::new();
+    let holds = repo.observed_holds(&Config::read()?.repos);
+    let main = Repository::main_checkout(&repo.root)?;
+    let questions = if main.join("docket.toml").try_exists()? {
+        Questions::open(&repo.root)?.list()?
+    } else {
+        Vec::new()
+    };
+    let steps = if main.join("steps").try_exists()? || holds.values().any(|h| h.waits_on == "owner")
+    {
+        Steps::open(&main)?.list()?
+    } else {
+        Vec::new()
+    };
+    let pulls = reviews(&repo.root).unwrap_or_else(|| {
+        skipped.push("Pull request read skipped.");
+        BTreeMap::new()
+    });
+    let terminals = match herdr::snapshot() {
+        Ok(snapshot) => snapshot.ticket_terminals(),
+        Err(_unavailable) => {
+            skipped.push("Terminals were not read.");
+            BTreeMap::new()
+        }
+    };
+    let evidence = Evidence {
+        terminals,
+        questions: &questions,
+        steps: &steps,
+        holds: Some(&holds),
+        pulls,
+    };
+    let tickets = account(repo, &evidence)
+        .into_iter()
+        .filter_map(|(id, accounted)| {
+            let ticket = repo.get(&id)?;
+            Some(Row {
+                id: &ticket.id,
+                title: &ticket.title,
+                accounted,
+            })
+        })
+        .collect();
+    let report = Report { tickets, skipped };
+    if json {
+        output::json(&report)
+    } else {
+        report.human(io::stdout().lock())
+    }
+    .map_err(CliError::Stdout)
+}
