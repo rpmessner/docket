@@ -751,6 +751,86 @@ fn backlog_approval_refuses_an_unseen_edit() {
 }
 
 #[test]
+fn backlog_history_never_parks_or_brings_back() {
+    use gpui::{
+        EntityInputHandler,
+        NavigationDirection::{Back, Forward},
+    };
+    if !isolated("backlog_history_never_parks_or_brings_back") {
+        return;
+    }
+    let mut s = Session::sized(1198., 800.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let ticket = root.join("tickets/test-1.1.md");
+    let refresh = |s: &mut Session| {
+        let mut model = Model::default();
+        model.add_repo(docket_core::Repository::load(&root).expect("alpha"));
+        install(s, model);
+    };
+    s.hit("waiting go alpha");
+    s.hit("park go test-1.1");
+    let editor = s.shell.update(&mut s.app, |shell, _| {
+        shell.backlog.editor.clone().expect("reason")
+    });
+    let type_reason = |s: &mut Session, text: &str| {
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| {
+                editor.update(cx, |input, cx| {
+                    assert!(input.focus.is_focused(w));
+                    input.replace_text_in_range(None, text, w, cx);
+                });
+            })
+            .expect("type reason");
+        s.draw();
+    };
+    type_reason(&mut s, "Wat");
+    s.list_key("alt-left");
+    assert_eq!(s.state().screen, "Go");
+    type_reason(&mut s, "i");
+    s.list_key("enter");
+    refresh(&mut s);
+    assert_eq!(
+        docket_core::Repository::load(&root)
+            .expect("repo")
+            .backlog()
+            .first()
+            .expect("parked")
+            .reason,
+        Some("Wait")
+    );
+    let parked = fs::read(&ticket).expect("parked");
+    let sent = messages();
+    s.side(Back);
+    assert_eq!(s.state().history_position, 0);
+    assert_eq!(fs::read(&ticket).expect("still parked"), parked);
+    s.side(Forward);
+    s.hit("Backlog tab");
+    s.hit("read backlog test-1.1");
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+    s.side(Back);
+    assert_eq!(s.state().tickets, "Backlog");
+    assert_eq!(s.state().ticket_selection, None);
+    s.side(Forward);
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+    s.hit("Close");
+    assert_eq!(fs::read(&ticket).expect("unchanged"), parked);
+    assert_eq!(messages(), sent);
+    s.hit("Bring back");
+    refresh(&mut s);
+    let active = fs::read(&ticket).expect("active");
+    assert_ne!(active, parked);
+    let sent = messages();
+    s.side(Back);
+    assert_eq!(s.state().tickets, "Backlog");
+    assert_eq!(s.state().ticket_selection, None);
+    s.side(Forward);
+    assert_eq!(s.state().ticket_selection, None);
+    assert_eq!(fs::read(&ticket).expect("still active"), active);
+    assert_eq!(messages(), sent);
+}
+
+#[test]
 fn backlog_round_trip() {
     use gpui::EntityInputHandler;
     if !isolated("backlog_round_trip") {

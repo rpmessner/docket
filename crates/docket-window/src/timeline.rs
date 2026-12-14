@@ -99,6 +99,15 @@ pub(super) struct Viewport {
     press: i32,
     start: i32,
 }
+impl Viewport {
+    pub(super) fn resting(self) -> Self {
+        Self {
+            span: self.span,
+            near: self.near,
+            ..Self::default()
+        }
+    }
+}
 impl Default for Viewport {
     fn default() -> Self {
         Self {

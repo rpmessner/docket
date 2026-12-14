@@ -118,6 +118,7 @@ impl Shell {
     pub(super) fn pane(&mut self, event: Event) -> Result<(), String> {
         let next = step(self.desk.layout, event)
             .map_err(|_reason| "Use Tickets or Decisions in a narrow window.")?;
+        self.begin_visit();
         self.uncover()?;
         self.set_layout(next.to);
         Ok(())
@@ -218,6 +219,7 @@ impl Shell {
         Some((&mut view.inbox, &mut view.desk))
     }
     pub(super) fn change_repo(&mut self, index: usize) {
+        self.begin_visit();
         self.save_view();
         self.repo = index;
     }
@@ -300,6 +302,9 @@ impl Shell {
         let from = self.current();
         let previous = self.desk.decision;
         let next = navigation::step(previous, event).map_err(|e| format!("{e:?}"))?;
+        if !next.effects.contains(&Effect::Respond) {
+            self.begin_visit();
+        }
         self.uncover()?;
         if self.decision_image()
             && matches!(event, Nav::ShowQuestions | Nav::ShowPulls | Nav::ShowGo)

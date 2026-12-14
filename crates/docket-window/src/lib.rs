@@ -23,6 +23,7 @@ mod editor;
 mod evidence;
 mod go;
 mod graph;
+mod history;
 #[cfg(test)]
 mod input_tests;
 mod journal;
@@ -67,6 +68,7 @@ struct Shell {
     source: &'static str,
     started: Instant,
     repo: usize,
+    history: history::History,
     views: std::collections::BTreeMap<PathBuf, desk::RepoView>,
     last_write: Option<Instant>,
     graph: graph::Viewport,
@@ -216,6 +218,7 @@ impl Shell {
             alerts: alerts::Alerts::new(|_| Ok(())),
             active: false,
             repo: 0,
+            history: history::History::default(),
             views: std::collections::BTreeMap::default(),
             last_write: None,
             graph: graph::Viewport::default(),

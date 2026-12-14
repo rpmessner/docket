@@ -74,11 +74,11 @@ impl Shell {
             tabs = tabs.child(
                 tab(t, label, active)
                     .when(event == Event::ShowBacklog, |b| {
-                        t.counted_inline(
-                            b.map(crate::hit!("Backlog tab")),
-                            self.repo().map_or(0, |r| r.backlog().len()),
-                            t.muted,
-                        )
+                        // A plain count: parked work is not asking for attention.
+                        let parked = self.repo().map_or(0, |r| r.backlog().len());
+                        b.map(crate::hit!("Backlog tab")).when(parked > 0, |b| {
+                            b.child(div().text_color(rgb(t.muted)).child(format!("({parked})")))
+                        })
                     })
                     .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );

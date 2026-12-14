@@ -197,6 +197,7 @@ impl Shell {
                                     drop(s.viewer_event(crate::viewer::Event::Close, None));
                                 }
                                 if event == Event::ShowPulls {
+                                    s.begin_visit();
                                     s.desk.pull = None;
                                 }
                                 s.navigate(event, cx);
@@ -280,6 +281,7 @@ impl Render for Shell {
         }
         self.scale = window.scale_factor();
         self.prepare();
+        self.finish_visit();
         self.prepare_graph(start, window, cx);
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
         self.prepare_editors(t, cx);
@@ -339,8 +341,10 @@ impl Render for Shell {
         let root = stack().when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus);
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))
-            .capture_any_mouse_up(cx.listener(|s, _, _, cx| {
-                if s.divider.dragging() {
+            .on_key_down(cx.listener(Self::history_key))
+            .capture_any_mouse_down(cx.listener(Self::history_button))
+            .capture_any_mouse_up(cx.listener(|s, e: &gpui::MouseUpEvent, _, cx| {
+                if matches!(e.button, gpui::MouseButton::Navigate(_)) || s.divider.dragging() {
                     return;
                 }
                 s.flush_wheel();

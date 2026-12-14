@@ -398,6 +398,7 @@ impl Shell {
         panel.child(
             div()
                 .id("backlog-list")
+                .track_scroll(&self.scroll.backlog)
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()

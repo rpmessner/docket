@@ -79,7 +79,7 @@ impl Command {
         }
     }
 }
-fn waiting(q: &Question) -> bool {
+pub(super) fn waiting(q: &Question) -> bool {
     matches!(q.header.status, Status::Open | Status::SetAside)
 }
 impl Shell {
