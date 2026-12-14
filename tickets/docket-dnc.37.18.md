@@ -2,7 +2,7 @@
 id: docket-dnc.37.18
 title: "A step shows what it refers to and takes a result"
 type: feature
-status: open
+status: closed
 priority: 1
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Steps carry evidence links and open tickets and documents in the document view; Done takes an optional result that is stored, shown and sent; rendered tests and gate pass."
 ---
 
 Owner, 2026-12-13, on the first real step ('Run the first backup yourself: follow backup/README.md, then tell the coordinator the summary line', dot-ttt.32): 'I am not sure how I am supposed to act on something like this, there is no way to view the actual document.' Two gaps: the row names a file and a ticket but opens neither, and it asks for a result with nowhere to give one.
