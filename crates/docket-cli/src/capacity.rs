@@ -15,7 +15,6 @@ use std::{
 struct Report<'a> {
     #[serde(flatten)]
     capacity: Capacity,
-    ids: Option<Vec<&'a str>>,
     status: &'static str,
     next: Vec<&'a str>,
     excluded: Option<Excluded>,
@@ -37,15 +36,9 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds.as_deref());
     let status = match capacity.remaining {
         Some(0) => "limit reached",
-        None if builds.is_some() => "no limit configured",
+        None if capacity.limit.is_none() => "global limit unset",
         _ => status,
     };
-    let ids: Option<Vec<_>> = builds.as_ref().map(|labels| {
-        labels
-            .iter()
-            .filter_map(|label| herdr::ticket_ids(label).next())
-            .collect()
-    });
     let mut next = Vec::new();
     let excluded = if let Some(labels) = &builds {
         let live = herdr::building_ids(labels);
@@ -59,7 +52,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
                 Pickup::WaitingOnYou => &mut counts.waiting_on_you,
                 Pickup::Building => &mut counts.building,
                 Pickup::Unclaimed => {
-                    if capacity.remaining.is_none_or(|slots| next.len() < slots) {
+                    if capacity.remaining.is_some_and(|slots| next.len() < slots) {
                         next.push(ticket.id.as_str());
                     }
                     continue;
@@ -74,7 +67,6 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     if json {
         output::json(&Report {
             capacity,
-            ids,
             status,
             next,
             excluded,
@@ -94,14 +86,17 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             count(capacity.repo_running),
             limit(capacity.repo_limit)
         )?;
-        if let Some(ids) = ids {
+        if capacity.limit.is_none() {
+            writeln!(out, "Waiting for the owner to set the global build limit.")?;
+        }
+        if let Some(ids) = capacity.ids {
             writeln!(out, "Running: {}", ids.join(", "))?;
             writeln!(
                 out,
                 "Remaining: {}",
                 capacity
                     .remaining
-                    .map_or_else(|| "unlimited".into(), |n| n.to_string())
+                    .map_or_else(|| "global limit unset".into(), |n| n.to_string())
             )?;
         } else {
             writeln!(

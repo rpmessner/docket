@@ -423,7 +423,14 @@ Screen states and their words:
 
     Publish by atomic rename, clear by deletion. Stage the whole batch before publishing;
     roll back on failure. Undo checks timestamps. The open window watches the store and sends
-    one wake for newly ready approved IDs per batch. `capacity` applies both limits.
+    one wake for newly ready approved IDs per batch. `capacity` counts each distinct first
+    ticket ID once. A grouped build counts against each repo represented by its IDs.
+    The owner sets the global limit in Builds. Zero pauses dispatch; clearing the limit
+    restores the unset state. A repo cap can reduce capacity but never grants slots alone.
+    Without a global limit `capacity --json` reports `status: "global limit unset"`,
+    `limit: null`, `remaining: null` and `next: []` even if Herdr is unavailable.
+    Readiness is unchanged. Main-checkout `check` warns, the window prompts the owner
+    to set the limit, and Go identifies unclaimed work waiting only for this decision.
     `check` rejects malformed files and warns on stale closed-ticket marks in every checkout.
     Readers skip marks for tickets absent from the checkout. Only the main checkout warns
     about them on `check`: a linked worktree may predate the ticket. `check --clean-go --owner`

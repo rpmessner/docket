@@ -242,6 +242,7 @@ echo '{"terminals":[]}'
             self.assertEqual(self.run_cli('check', cwd=linked).returncode, 2)
 
     def test_obsolete_not_now_is_ignored(self):
+        self.read('build-limit', '1', '--owner')
         self.put('test-1', status='deferred')
         entry = self.root / '.git/docket/not-now/test-2'
         entry.parent.mkdir(parents=True, exist_ok=True)
@@ -253,6 +254,7 @@ echo '{"terminals":[]}'
         self.assertTrue(entry.exists())
 
     def test_store_check(self):
+        self.read('build-limit', '1', '--owner')
         self.put('test-1')
         mark = self.read('go', 'test-1', '--owner')['go']
         path = self.root / '.git/docket/go/test-1'
@@ -313,6 +315,33 @@ echo '{"terminals":[]}'
         (self.root / 'run').mkdir()
         (self.root / 'docket.toml').write_text('prefix = "test"\n')
 
+    def test_check_warns_only_until_global_limit_is_set(self):
+        self.capacity_fixture()
+        self.read('build-limit', '2', '--repo', '--owner')
+        warning = 'Global build limit unset. The owner can set it in Builds.'
+        self.assertIn(warning, self.read('check', '--json')['warnings'])
+        for limit in ['1', '0']:
+            self.read('build-limit', limit, '--owner')
+            self.assertFalse(self.read('check', '--json').get('warnings'))
+
+    def test_capacity_requires_global_limit(self):
+        self.capacity_fixture()
+        self.put('test-1')
+        self.read('go', 'test-1', '--owner')
+        for repo_limit in [None, 2]:
+            if repo_limit:
+                self.read('build-limit', str(repo_limit), '--repo', '--owner')
+            result = self.read('capacity', '--json')
+            self.assertEqual(result['status'], 'global limit unset')
+            self.assertIsNone(result['limit'])
+            self.assertIsNone(result['remaining'])
+            self.assertEqual(result['next'], [])
+        for limit, status, ids in [(1, 'available', ['test-1']), (0, 'limit reached', [])]:
+            self.read('build-limit', str(limit), '--owner')
+            result = self.read('capacity', '--json')
+            self.assertEqual((result['status'], result['remaining'], result['next']),
+                             (status, limit, ids))
+
     def test_capacity_filters_pickup_before_filling_slots(self):
         self.capacity_fixture()
         for ident in ['test-1', 'test-2', 'test-3', 'test-4', 'test-5', 'test-6']:
@@ -325,6 +354,7 @@ echo '{"terminals":[]}'
         self.read('update', 'test-4', '--status', 'in_progress')
         free = self.read('ready', '--go', '--unclaimed')
         self.assertEqual([t['id'] for t in free], ['test-5', 'test-6'])
+        self.read('build-limit', '4', '--owner')
         for slots, expected in [(1, ['test-5']), (0, [])]:
             self.read('build-limit', str(slots), '--repo', '--owner')
             result = self.read('capacity', '--json')
@@ -341,12 +371,13 @@ echo '{"terminals":[]}'
         (self.root / 'docket').mkdir()
         (self.root / 'docket/config.toml').write_text(f'repos = ["{other}"]\n')
         self.put('test-1', blocked_by=['other-1'])
+        self.read('build-limit', '1', '--owner')
         self.read('go', 'test-1', '--owner')
         self.assertEqual(self.read('capacity')['next'], [])
         self.read('close', 'other-1', '--reason', 'Done', cwd=other)
         self.assertEqual(self.read('capacity')['next'], ['test-1'])
 
-    def test_capacity_counts_terminals_and_applies_both_limits(self):
+    def test_capacity_counts_distinct_builds_and_applies_both_limits(self):
         from unittest.mock import patch
         for ident in ['test-1', 'test-2', 'test-3']:
             self.put(ident, priority=1 if ident == 'test-3' else 2,
@@ -367,11 +398,11 @@ esac
             result = self.read('capacity')
             self.assertIsNone(result['limit'])
             self.assertIsNone(result['remaining'])
-            self.assertEqual(result['running'], 3)
-            self.assertCountEqual(result['ids'], ['test-1', 'test-1', 'other-1'])
-            self.assertEqual(result['next'], ['test-3', 'test-2'])
+            self.assertEqual(result['running'], 2)
+            self.assertCountEqual(result['ids'], ['test-1', 'other-1'])
+            self.assertEqual(result['next'], [])
             self.assertEqual(result['excluded']['building'], 1)
-            self.assertEqual([t['id'] for t in self.read('ready', '--go')], result['next'])
+            self.assertEqual([t['id'] for t in self.read('ready', '--go')], ['test-3', 'test-2'])
             config = self.root / 'docket/config.toml'
             config.parent.mkdir()
             original = ('# Keep this\nrepos = ["~/demo"]\ncoordinator = "t1"\n'
@@ -379,15 +410,15 @@ esac
             config.write_text(original)
             self.assertIn('owner', self.run_cli('build-limit', '4').stderr)
             self.assertEqual(config.read_text(), original)
-            self.read('build-limit', '4', '--owner')
+            self.read('build-limit', '3', '--owner')
             result = self.read('capacity')
-            self.assertEqual((result['limit'], result['remaining'], result['next']), (4, 1, ['test-3']))
+            self.assertEqual((result['limit'], result['remaining'], result['next']), (3, 1, ['test-3']))
             self.read('build-limit', '1', '--repo', '--owner')
             expected = tomllib.loads(original)
-            expected['builds'] = {'global': 4}
+            expected['builds'] = {'global': 3}
             self.assertEqual(tomllib.loads(config.read_text()), expected)
             result = self.read('capacity')
-            self.assertEqual((result['repo_limit'], result['repo_running']), (1, 2))
+            self.assertEqual((result['repo_limit'], result['repo_running']), (1, 1))
             self.assertEqual((result['remaining'], result['next']), (0, []))
             self.read('build-limit', '--clear', '--repo', '--owner')
             self.read('build-limit', '0', '--owner')

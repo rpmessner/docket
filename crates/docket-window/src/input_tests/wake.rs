@@ -3055,11 +3055,12 @@ fn two_tickets_one_build() {
             .unwrap();
     }
     reload(&mut s, Some("t99"));
-    s.bounds("Builds 1 · no limit configured");
+    s.bounds("Set build limit · 1 running");
     assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
     s.hit("Go");
     s.bounds("building test-1.1");
     s.bounds("building test-2");
+    assert!(!s.visible("Approved work is waiting for a global build limit."));
     assert_eq!(messages(), "");
 }
 
@@ -3139,6 +3140,9 @@ fn pickup_rows() {
                 .unwrap()
                 .contains("Told t99")
         );
+        let button = s.bounds("Set build limit · 1 running");
+        assert!(button.right() <= gpui::px(width));
+        s.bounds("Approved work is waiting for a global build limit.");
         if let Some(dir) = env::var_os("DOCKET_PICKUP_SHOTS") {
             let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
             fs::File::create_new(Path::new(&dir).join(format!("pk-{width}.png")))
@@ -3146,6 +3150,15 @@ fn pickup_rows() {
                 .write_all(&png)
                 .unwrap();
         }
+        s.hit("Set build limit · 1 running");
+        s.bounds("Clear");
+        s.hit("Set build limit · 1 running");
+        let position = s.bounds("building test-1.1").center();
+        s.dispatch(gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-150.))),
+            ..Default::default()
+        }));
         s.hit("held test-3");
         assert_eq!(s.state().ticket_selection.as_deref(), Some("test-3"));
         if width > 1000. {

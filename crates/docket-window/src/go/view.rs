@@ -131,6 +131,7 @@ impl Shell {
         let stalled = self.stalled(repo);
         let ids: BTreeSet<_> = stalled.iter().map(|row| &row.id).collect();
         let mut approved = self.approved(repo);
+        panel = panel.children(self.limit_notice(repo, &approved, t));
         approved.retain(|row| !ids.contains(&row.ticket.id));
         let mut blocked = approved_foreign_waits(repo);
         blocked.retain(|(ticket, _)| !ids.contains(&ticket.id));
@@ -208,6 +209,34 @@ impl Shell {
                 .children(sections),
         )
     }
+    fn limit_notice(
+        &self,
+        repo: &Repository,
+        rows: &[super::pickup::Approved<'_>],
+        t: Theme,
+    ) -> Option<Div> {
+        if !rows
+            .iter()
+            .any(|row| row.state == docket_core::pickup::Pickup::Unclaimed)
+        {
+            return None;
+        }
+        let capacity = self.model.as_ref()?.limits.capacity(
+            repo.prefix(),
+            repo.repo_limit,
+            self.builds.as_deref(),
+        );
+        capacity.waiting_for_limit().then(|| {
+            let message = "Approved work is waiting for a global build limit.";
+            div()
+                .px_3()
+                .py_1()
+                .text_color(rgb(t.colors[0]))
+                .map(crate::hit!(message))
+                .child(message)
+        })
+    }
+
     fn stalled_row(
         &self,
         repo: &Repository,

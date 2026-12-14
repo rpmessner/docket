@@ -29,6 +29,19 @@ pub(super) fn run(args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
             .warnings
             .extend(config.deprecations().into_iter().map(str::to_owned));
     }
+    if Repository::main_checkout(&root).is_ok_and(|main| main == root) {
+        match docket_platform::window_config()
+            .and_then(|path| docket_core::capacity::Limits::read(&path))
+        {
+            Ok(limits) if limits.global.is_none() => report
+                .warnings
+                .push("Global build limit unset. The owner can set it in Builds.".into()),
+            Ok(_) => {}
+            Err(error) => report
+                .warnings
+                .push(format!("Cannot read build limits: {error}")),
+        }
+    }
     output::check(&report, args.json)?;
     Ok(if report.valid {
         ExitCode::SUCCESS

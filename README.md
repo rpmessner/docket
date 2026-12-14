@@ -277,7 +277,8 @@ to remove the mark.
 
 Label each Herdr build terminal with the ticket it works on. For two tickets, use
 `hc run --bg --label ticket=app-1,app-2 …` (one label, no spaces). Both tickets show as
-building, but the terminal takes one build slot. `docket capacity` lists the first ID.
+building, but the group takes one build slot. `docket capacity` counts each first ID once,
+even if several terminals share it. A repo cap applies if any ID belongs to that repo.
 
 The window sends the coordinator a one-line notice when a ticket enters the approved queue and
 when a listed pull request merges or closes. Docket never starts an agent automatically. `--owner` is an
@@ -377,6 +378,23 @@ For a repo, use **Start coordinator** in its status line. The session runs in th
 `docket ready --go --unclaimed` that fit the free slots. `excluded` counts otherwise ready
 approvals by reason: `held`, `waiting_on_you` or `building`. If Herdr is unavailable,
 `next` is empty and `excluded` is null. Wait before starting work.
+
+The owner chooses the global limit in **Set build limit** at the bottom of the window.
+Zero pauses builds. **Clear** returns to unset, not unlimited. A repo limit can only
+reduce the available slots. Until the owner chooses, `docket check` warns in the main
+checkout and **Go** flags approved work waiting for that choice.
+
+For example, with no global limit, a repo cap of two and no running builds,
+`docket capacity --json` returns:
+
+```json
+{"limit":null,"running":0,"ids":[],"repo_limit":2,"repo_running":0,"remaining":null,"status":"global limit unset","next":[],"excluded":{"held":0,"waiting_on_you":0,"building":0}}
+```
+
+`global limit unset` takes precedence even if Herdr is unavailable (`running`, `ids`,
+`repo_running` and `excluded` are then null). With a global limit, `status` is
+`running count unknown` when Herdr is unavailable, `limit reached` at zero slots,
+or `available` with positive `remaining`. Never launch on a null `remaining`.
 
 Click **Coordinator: name** to focus only that repo's coordinator. **Covered by global**
 means notices go to the global terminal and say the repo has no coordinator. Start still
