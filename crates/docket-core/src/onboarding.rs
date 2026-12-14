@@ -1,4 +1,6 @@
 //! Untrusted requests are snapshots, never a checkout registry.
+#[cfg(test)]
+mod tests;
 use crate::{Repository, coordinator::Config};
 use serde::{Deserialize, Serialize};
 use std::{

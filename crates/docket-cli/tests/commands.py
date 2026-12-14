@@ -106,7 +106,10 @@ echo '{"terminals":[]}'
             hc.chmod(0o755)
             os.environ['PATH'] = f'{self.root}:/usr/bin'
             self.read('go', 'test-1', '--owner')
-            hold = self.read('hold', 'test-1', '--reason', 'Wait', '--waits-on', 'test-2')
+            result = self.run_cli('hold', 'test-1', '--reason', 'Wait', '--waits-on', 'test-2')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr.count('docket repo request'), 1)
+            hold = json.loads(result.stdout)
             for rewrite in [{'status': 'in_progress'}, None,
                             {'status': 'in_progress', 'blocked_by': ['test-2']}]:
                 with self.subTest(rewrite=rewrite):

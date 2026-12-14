@@ -158,6 +158,7 @@ pub(super) struct Model {
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
     pub config_path: PathBuf,
+    pub requests: Vec<docket_core::onboarding::Request>,
     pub limits: docket_core::capacity::Limits,
     pub routing: docket_core::coordinator::Config,
     pub routes: BTreeMap<PathBuf, docket_core::coordinator::link::Link>,
@@ -291,12 +292,25 @@ impl Model {
         self.roots.insert(root.to_owned(), main);
         Ok(repo)
     }
+    fn read_requests(&mut self, data: &Config) {
+        let requests = docket_platform::data_dir().and_then(|dir| {
+            self.observe(&dir);
+            docket_core::onboarding::pending(&dir, &data.routing)
+        });
+        match requests {
+            Ok(entries) => self.requests = entries,
+            Err(e) => self
+                .notices
+                .push(format!("Could not read repo requests: {e}")),
+        }
+    }
     pub(super) fn read(config: &Path) -> Self {
         let mut model = Self::default();
         match Watch::new() {
             Ok(watch) => model.watch = Some(std::sync::Arc::new(watch)),
             Err(e) => model.notices.push(format!("Could not watch files: {e}.")),
         }
+        config.clone_into(&mut model.config_path);
         if let Some(parent) = config.parent() {
             model.observe(parent);
         }
@@ -318,17 +332,23 @@ impl Model {
                 }
             })
             .and_then(|s| toml::from_str::<Config>(&s).map_err(std::io::Error::other));
+        if let Ok(data) = &config_data
+            && docket_platform::window_config().is_ok_and(|p| p == config)
+        {
+            model.read_requests(data);
+        }
         match config_data {
             Ok(data) if data.routing.repos.is_empty() && data.routing.watch.is_empty() => {
-                model.notices.push(format!(
-                    "No repos yet. Add one to the config file at {}.",
-                    config.display()
-                ));
+                if model.requests.is_empty() {
+                    model.notices.push(format!(
+                        "No repos yet. Add one to the config file at {}.",
+                        config.display()
+                    ));
+                }
             }
             Ok(data) => {
                 model.owner_name = data.owner_name.filter(|name| !name.trim().is_empty());
                 model.routing = data.routing;
-                config.clone_into(&mut model.config_path);
                 model.limits = data.builds;
                 model.notifications = data.notifications;
                 model.unclaimed_minutes = data.unclaimed_minutes;

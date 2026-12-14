@@ -20,6 +20,7 @@ mod tests {
                 .env("XDG_DATA_HOME", root)
                 .env("XDG_CONFIG_HOME", root)
                 .env("PATH", "/usr/bin")
+                .env("HC_TERMINAL_ID", "t99")
                 .args(args)
                 .output()
                 .unwrap()
@@ -61,6 +62,9 @@ mod tests {
             .unwrap()
             .path();
         let original = fs::read(&ticket).unwrap();
+        for args in [&["question", "ls"][..], &["init"], &["repo", "request"]] {
+            assert_eq!(run(args).stderr, b"error: run docket init --adopt\n");
+        }
         let result = run(&["init", "--adopt"]);
         assert!(result.status.success(), "{:?}", result.stderr);
         assert_eq!(fs::read(&ticket).unwrap(), original);
@@ -69,5 +73,18 @@ mod tests {
         assert!(!run(&["repo", "add"]).status.success());
         assert!(!root.join("docket/config.toml").exists());
         assert!(run(&["repo", "withdraw"]).status.success());
+        let id = ticket.file_stem().unwrap().to_str().unwrap();
+        for args in [
+            &["step", "create", "Check settings", "--then", "Continue"][..],
+            &[
+                "question", "new", "--ticket", id, "--kind", "text", "--title", "Release", "--ask",
+                "When?",
+            ],
+        ] {
+            let out = run(args);
+            let err = String::from_utf8(out.stderr).unwrap();
+            assert!(out.status.success(), "{err}");
+            assert_eq!(err.matches("docket repo request").count(), 1, "{err}");
+        }
     }
 }
