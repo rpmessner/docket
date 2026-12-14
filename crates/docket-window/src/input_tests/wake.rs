@@ -856,13 +856,22 @@ fn epic_map() {
         return;
     }
     for width in [1198., 658., 480.] {
-        let mut s = Session::sized(width, 600.);
-        stub(s.dir.path(), "echo '[]'");
+        for count in [1, 2] {
+            let mut small = map_fixture(width, count);
+            assert_eq!(small.state().graph_mode.as_deref(), Some("focus"));
+            assert_eq!(small.state().epic.as_deref(), Some("test-1"));
+            small.hit("Epic map");
+            small.hit(&format!("tile-test-{count}"));
+            assert_eq!(small.state().epic, Some(format!("test-{count}")));
+            small.list_key("escape");
+            assert_eq!(small.state().graph_mode.as_deref(), Some("map"));
+            small.hit("Active");
+            resume_graph(&mut small);
+            small.graph();
+            assert_reset(&mut small);
+        }
+        let mut s = map_fixture(width, 20);
         let root = s.dir.path().join("alpha");
-        map_fixture(&mut s);
-        reload_override(&mut s);
-        s.hit("Board");
-        s.graph();
         check_map(&mut s);
         s.click_graph("Mark 17 go");
         verify_map_batch(&root, &mut s);
@@ -870,17 +879,12 @@ fn epic_map() {
     }
 }
 
-fn map_fixture(s: &mut Session) {
+fn map_fixture(width: f32, count: usize) -> Session {
+    let mut s = Session::sized(width, 600.);
+    stub(s.dir.path(), "echo '[]'");
     let tickets = s.dir.path().join("alpha/tickets");
     let template = fs::read_to_string(tickets.join("test-1.md")).expect("epic");
-    s.graph();
-    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-    s.hit("Epic map");
-    s.hit("tile-test-1");
-    assert_eq!(s.state().graph_mode.as_deref(), Some("focus"));
-    s.list_key("escape");
-    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
-    for i in 2..=20 {
+    for i in 2..=count {
         let id = format!("test-{i}");
         let epic = template.replace("test-1", &id);
         fs::File::create_new(tickets.join(format!("{id}.md")))
@@ -904,17 +908,35 @@ fn map_fixture(s: &mut Session) {
             .expect("new task")
             .write_all(task.as_bytes())
             .expect("task");
-        if i == 2 {
-            reload_override(s);
-            s.hit("Board");
-            s.graph();
-            assert_eq!(s.state().graph_mode.as_deref(), Some("focus"));
-            s.hit("Epic map");
-            s.hit("tile-test-2");
-            assert_eq!(s.state().epic.as_deref(), Some("test-2"));
-        }
     }
+    reload_override(&mut s);
+    s.graph();
+    s
 }
+
+fn resume_graph(s: &mut Session) {
+    let before = s.state();
+    s.hit("Board");
+    reload_override(s);
+    s.graph();
+    let after = s.state();
+    assert_eq!(after.graph_mode, before.graph_mode);
+    assert_eq!(after.graph_filter, before.graph_filter);
+    assert_eq!(after.map_scroll, before.map_scroll);
+    assert_eq!(
+        (after.epic, after.zoom, after.pan),
+        (before.epic, before.zoom, before.pan)
+    );
+}
+
+fn assert_reset(s: &mut Session) {
+    let state = s.state();
+    assert_eq!(state.graph_mode.as_deref(), Some("map"));
+    assert_eq!(state.graph_filter.as_deref(), Some("all"));
+    assert_eq!(state.map_scroll, Some(0.));
+    assert_eq!(state.epic, None);
+}
+
 fn check_map(s: &mut Session) {
     assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
     for i in 1..=20 {
@@ -973,6 +995,7 @@ fn scroll_map(s: &mut Session) {
     s.draw();
     let offset = s.state().map_scroll.expect("offset");
     assert!(offset < 0.);
+    resume_graph(s);
     let tile = (5..=20)
         .find(|i| {
             let y = s.bounds(&format!("tile-test-{i}")).center().y;
@@ -981,16 +1004,25 @@ fn scroll_map(s: &mut Session) {
         .expect("visible");
     s.hit(&format!("tile-test-{tile}"));
     assert_eq!(s.state().epic, Some(format!("test-{tile}")));
+    let fit = s.state().zoom;
+    s.wheel(210.);
+    s.draw();
+    assert_ne!(fit, s.state().zoom);
+    resume_graph(s);
     reload_override(s);
     s.hit("Epic map");
     assert_eq!(s.state().graph_filter.as_deref(), Some("active"));
     assert_eq!(s.state().map_scroll, Some(offset));
+    resume_graph(s);
     s.list_key("tab");
     s.list_key("tab");
     s.list_key("enter");
     assert_eq!(s.state().graph_mode.as_deref(), Some("focus"));
-    s.list_key("escape");
-    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    s.graph();
+    assert_reset(s);
+    s.hit("Idle");
+    s.graph();
+    assert_reset(s);
 }
 
 #[test]

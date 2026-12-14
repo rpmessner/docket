@@ -602,7 +602,10 @@ Screen states and their words:
     One or two pages open on the first page (unfinished first), with arrows for two.
     An explicit epic opens directly. Click a tile or press Enter or Space to focus its
     graph across the ticket pane. Escape or **Epic map** returns to the saved filter
-    and scroll position. Changing filters starts at the top. Keep this state on reload.
+    and scroll position. Changing filters starts at the top. Switching tabs and returning
+    restores Map with its filter and scroll or Focus with its epic and camera, even after
+    a reload while hidden. Reselecting the active Graph tab (decision 40) resets either
+    mode to the top of the map with All selected, even with one or two pages.
 
     Count direct children, as in Graph. All closed means **Finished** (name and total only).
     Otherwise any building, ready or Go child means **Active**, even with an outside blocker.

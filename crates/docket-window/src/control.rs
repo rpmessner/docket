@@ -357,10 +357,10 @@ impl Shell {
             if from.graph() && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut) {
                 self.cancel_gesture();
             }
-            if event == Event::Switch
-                || (event == Event::ShowGraph && (from.graph() || target.is_some()))
-            {
+            if event == Event::Switch || (event == Event::ShowGraph && target.is_some()) {
                 self.graph = graph::Viewport::default();
+            } else if event == Event::ShowGraph && from.graph() {
+                self.graph = graph::Viewport::at_map();
             } else if from.graph() && !next.to.graph() {
                 self.graph.park(self.selected.take());
             }

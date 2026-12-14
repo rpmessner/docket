@@ -57,6 +57,15 @@ impl Overview {
 }
 
 impl Viewport {
+    pub(crate) fn at_map() -> Self {
+        Self {
+            map: Overview {
+                mode: Some(State::Map),
+                ..Overview::default()
+            },
+            ..Self::default()
+        }
+    }
     pub(crate) fn on_map(&self) -> bool {
         self.map.mode == Some(State::Map)
     }
@@ -190,7 +199,7 @@ impl Viewport {
             .flex_none();
         for (label, group) in FILTERS {
             row = row.child(
-                t.button(label, label.into(), self.map.filter == group)
+                t.filter(label, self.map.filter == group)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         drop(s.epic_map(Some(label), None));
                         cx.notify();

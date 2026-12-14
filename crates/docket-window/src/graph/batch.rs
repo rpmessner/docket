@@ -100,14 +100,19 @@ impl Viewport {
         self.batch.focus = None;
         self.batch.handles.clear();
     }
-    pub(crate) fn prepare_batch(&mut self, window: &mut Window, cx: &mut Context<Shell>) {
+    pub(crate) fn prepare_batch(
+        &mut self,
+        window: &mut Window,
+        desk_focused: bool,
+        cx: &mut Context<Shell>,
+    ) {
         #[cfg(test)]
         self.graph_targets.clear();
         if self.capture_motion.is_some() {
             return;
         }
         let root = self.batch.root.get_or_insert_with(|| cx.focus_handle());
-        if window.focused(cx).is_none() {
+        if desk_focused || window.focused(cx).is_none() {
             root.focus(window, cx);
         }
         if self.batch.handles.is_empty() {

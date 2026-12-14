@@ -176,7 +176,8 @@ impl Viewport {
     // The shell reuses its selection for the other finder. Keep the epic by
     // ID, not diagram index: reloads can reorder epics while Graph is hidden.
     pub(super) fn park(&mut self, epic: Option<String>) {
-        self.parked_epic = epic;
+        // A map keeps its own filter and scroll, not the backing diagram's ID.
+        self.parked_epic = if self.on_map() { None } else { epic };
         self.selected = None;
         self.invalidate();
     }
@@ -631,7 +632,14 @@ impl Shell {
         let visible = self.finder_visible() && self.screen.graph() && self.repo().is_some();
         self.graph.animate(visible, self.started, start, cx);
         if visible {
-            self.graph.prepare_batch(window, cx);
+            // After a tab switch the desk may own the fallback focus. In narrow
+            // mode there is no divider to forward Tab into the Graph.
+            let desk_focused = self
+                .desk_focus
+                .as_ref()
+                .is_some_and(|h| h.is_focused(window))
+                && self.current() == crate::State::Graph;
+            self.graph.prepare_batch(window, desk_focused, cx);
             self.graph.prepare_tiles(window, cx);
         }
     }
