@@ -259,6 +259,7 @@ mod tests {
         assert!(
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(&repo.cwd)
+                .env("XDG_CONFIG_HOME", &repo.cwd)
                 .arg("check")
                 .output()
                 .expect("check")
@@ -288,6 +289,7 @@ mod tests {
             };
             let mut hook = Command::new("python3")
                 .arg(script)
+                .env("XDG_CONFIG_HOME", &repo.cwd)
                 .env("PATH", &path)
                 .current_dir(&repo.cwd)
                 .stdin(Stdio::piped())
@@ -355,6 +357,7 @@ mod tests {
         repo.ok(&["reopen", &id, "--owner"]);
         let copied = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(&repo.cwd)
+            .env("XDG_CONFIG_HOME", &repo.cwd)
             .arg("copy-records")
             .output()
             .unwrap();

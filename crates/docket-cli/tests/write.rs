@@ -40,6 +40,7 @@ mod tests {
                 .current_dir(self.0.path())
                 .env("TZ", "UTC")
                 .env("FOREMAN_CONFIG_DIR", self.0.path())
+                .env("XDG_CONFIG_HOME", self.0.path())
                 .env_remove("FOREMAN_ACTOR")
                 .output()
                 .expect("CLI")

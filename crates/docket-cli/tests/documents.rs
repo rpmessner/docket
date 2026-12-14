@@ -367,6 +367,7 @@ mod tests {
             Command::new("git")
                 .current_dir(root)
                 .env("PATH", &path)
+                .env("XDG_CONFIG_HOME", root)
                 .env("FOREMAN_CONFIG_DIR", root)
                 .args([
                     "-c",
@@ -385,11 +386,20 @@ mod tests {
         let file = root.join("tickets/test-1.md");
         put(&file, ticket.replace("status: open", "status: broken")).expect("invalid status");
         git(root, &["add", "tickets"]);
+        // Exercise the hook and direct check against the same deprecated setting.
+        fs::create_dir(root.join("docket")).expect("scratch config directory");
+        put(root.join("docket/config.toml"), "coordinator = 't77'\n").expect("scratch config");
         let rejected = commit();
         assert!(!rejected.status.success(), "{rejected:?}");
         let check = docket(root, &["check"]);
         assert_eq!(check.status.code(), Some(2));
         assert_eq!(rejected.stderr, check.stdout);
+        assert!(
+            result(&check, 2)
+                .warnings
+                .iter()
+                .any(|w| w.contains("role=global-coordinator"))
+        );
         put(file, ticket).expect("repair");
         git(root, &["add", "tickets"]);
         let accepted = commit();
@@ -550,6 +560,7 @@ mod tests {
         let resolve = |args: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(root)
+                .env("XDG_CONFIG_HOME", root)
                 .env("FOREMAN_CONFIG_DIR", root)
                 .env(
                     "GIT_CEILING_DIRECTORIES",

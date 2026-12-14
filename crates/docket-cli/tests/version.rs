@@ -4,7 +4,9 @@ mod tests {
 
     #[test]
     fn version_prints_package_version_and_succeeds() {
+        let config = tempfile::tempdir().expect("scratch config");
         let output = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .env("XDG_CONFIG_HOME", config.path())
             .arg("--version")
             .output()
             .expect("docket should launch");

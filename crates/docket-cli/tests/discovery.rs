@@ -57,6 +57,7 @@ mod tests {
             let out = Command::new("script")
                 .current_dir(self.0.path())
                 .env("DOCKET_BIN", BIN)
+                .env("XDG_CONFIG_HOME", self.0.path())
                 .env("PATH", "/usr/bin")
                 .env("SHELL", "/bin/sh")
                 .args(["-qec", &format!("\"$DOCKET_BIN\" {args}"), "/dev/null"])

@@ -34,6 +34,7 @@ mod tests {
         file.write_all(b"---\nid: test-1\ntitle: \"Read me\"\ntype: task\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-12\nclosed: null\nclose_reason: null\n---\n\nHello.\n").expect("fixture write");
         let output = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(&repo)
+            .env("XDG_CONFIG_HOME", &repo)
             .args(["show", "test-1", "--json"])
             .output()
             .expect("docket");
