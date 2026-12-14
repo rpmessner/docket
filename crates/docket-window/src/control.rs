@@ -357,12 +357,18 @@ impl Shell {
             if from.graph() && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut) {
                 self.cancel_gesture();
             }
-            if matches!(event, Event::Switch | Event::ShowGraph) {
+            if event == Event::Switch
+                || (event == Event::ShowGraph && (from.graph() || target.is_some()))
+            {
                 self.graph = graph::Viewport::default();
+            } else if from.graph() && !next.to.graph() {
+                self.graph.park(self.selected.take());
             }
-            if matches!(event, Event::Switch | Event::ShowTimeline) {
+            if event == Event::Switch || (event == Event::ShowTimeline && from.timeline()) {
                 self.time_view = crate::timeline::Viewport::default();
                 self.scroll.timeline = ScrollHandle::default();
+            } else if from.timeline() && !next.to.timeline() {
+                self.time_view = self.time_view.resting();
             }
             self.screen = next.to;
             for effect in next.effects {
@@ -392,7 +398,7 @@ impl Shell {
                 }
             }
             if event == Event::ShowGraph {
-                self.selected = target.map(str::to_owned);
+                self.selected = target.map(str::to_owned).or_else(|| self.graph.resume());
             }
             if event == Event::Switch {
                 self.restore_view()?;

@@ -612,6 +612,12 @@ Screen states and their words:
     Show **Stalled** before **Not ready yet**, without changing Go's badge, batch or controls.
     Show the nonzero count in the status line. Expose rows and counts by repo in `ui state`.
 
+40. (docket-dnc.37.4) Switching ticket tabs preserves the Graph epic and camera and
+    Timeline’s scroll position and date range, including across a reload while hidden.
+    Restore the epic by ID. If it disappeared, fit the first available epic. Selecting
+    an explicit epic still takes precedence. Reselecting the active Graph or Timeline
+    tab still resets that view. Ticket readers still close on a tab change.
+
 ## Acceptance checks
 
 1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show
