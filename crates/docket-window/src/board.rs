@@ -65,6 +65,14 @@ impl Shell {
         let scope = self.graph.board_epic().map_or(Scope::All, |id| {
             Scope::Project((id != UNASSIGNED).then_some(id))
         });
+        self.scoped_dashboard(repo, scope)
+    }
+
+    fn scoped_dashboard<'a>(
+        &self,
+        repo: &'a docket_core::Repository,
+        scope: Scope<'_>,
+    ) -> Dashboard<'a> {
         let mut board = project_board(repo, self.live.as_ref(), scope);
         let review: std::collections::BTreeSet<_> = repo.review_edges().map(|(_, id)| id).collect();
         let mut count = 0_usize;
@@ -152,7 +160,7 @@ impl Shell {
                         )),
                 );
             } else {
-                let board = project_board(repo, self.live.as_ref(), Scope::All);
+                let board = self.scoped_dashboard(repo, Scope::All);
                 let [blocked, _, _, closed] = &board.headers;
                 done = done.saturating_add(closed.count);
                 let count = board
