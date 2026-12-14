@@ -161,7 +161,16 @@ its address). If neither rule finds a session, the window tries the optional
 per-repo address, then the global one. It never saves a discovered address.
 
 Keep the window open. When a new coordinator appears, it gets one line listing
-ready Go marks. If notices are waiting, look for `!` on the repo button and the
+ready, unclaimed Go marks. For new work, the window checks again on the next
+full refresh (after about 15 seconds if nothing else changes). It sends one
+notice only if the ticket is still ready, approved and unclaimed. A live build,
+hold, linked open question or matching open pull request suppresses it.
+
+After the window delivers a pull request approval, it tells that coordinator
+once when it sees the merge: `[docket] alpha #7 is merged.` No action is needed.
+The window can’t tell who merged it.
+
+If notices are waiting, look for `!` on the repo button and the
 reason beside Builds on the bottom status line. `docket check` and `docket ui state` also report delivery warnings.
 
 The CLI and window send answers to the original asking agent first. If that
