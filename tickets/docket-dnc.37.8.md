@@ -2,7 +2,7 @@
 id: docket-dnc.37.8
 title: "Epic map: a Graph overview of epic tiles with state filters and focus"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: ["docket-dnc.37.3","docket-dnc.37.7"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "Graph opens on an epic map with groups, filters, focus and return; restores map or focus across tab changes; three rounds; gate exit 0 on the merged branch"
 ---
 
 ## What to build
