@@ -5,6 +5,8 @@ pub mod checkout;
 pub mod control;
 #[cfg(feature = "window")]
 mod desktop;
+#[cfg(feature = "window")]
+pub mod graph_input;
 #[cfg(feature = "client")]
 pub mod launcher;
 #[cfg(feature = "window")]

@@ -11,6 +11,7 @@ use crate::pulls::tests::HEAD;
 mod answered;
 mod divider;
 mod finished;
+mod graph_input;
 mod history;
 mod list;
 mod pane_pulls;
@@ -655,6 +656,9 @@ impl Session {
         self.shell.update(&mut self.app, |s, _| s.state())
     }
     fn wheel(&mut self, x: f32) {
+        self.scroll_at(x, ScrollDelta::Pixels(point(px(0.), px(12.))));
+    }
+    fn scroll_at(&mut self, x: f32, delta: ScrollDelta) {
         let position = point(px(x), px(350.));
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position,
@@ -662,7 +666,7 @@ impl Session {
         }));
         self.dispatch(PlatformInput::Scroll(ScrollEvent {
             position,
-            delta: ScrollDelta::Pixels(point(px(0.), px(12.))),
+            delta,
             ..Default::default()
         }));
     }
@@ -2638,12 +2642,12 @@ fn graph_wheel_logs_one_zoom_per_burst_and_no_tick_navigation() {
     let mut test = Session::open();
     test.graph();
     for x in [200., 210., 220.] {
-        test.wheel(x);
+        test.scroll_at(x, ScrollDelta::Lines(point(0., 1.)));
         test.wait(75);
     }
     test.wait(151);
     let first = test.state();
-    test.wheel(240.);
+    test.scroll_at(240., ScrollDelta::Lines(point(0., 1.)));
     test.wait(151);
     let last = test.state();
     assert_eq!((first.zoom, last.zoom), (Some(130), Some(140)));

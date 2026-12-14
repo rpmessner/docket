@@ -14,6 +14,7 @@ use docket_core::{
     Repository,
     graph::{self, State as Status},
 };
+use docket_platform::graph_input::{self, Input};
 use docket_wire::{Detail, Transition};
 use gpui::{
     Bounds, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
@@ -58,12 +59,15 @@ fn position(p: Point<Pixels>) -> Pos {
 pub(super) struct Camera {
     offset: Pos,
     percent: i64,
+    // Retain sub-percent magnification between small trackpad updates.
+    pinch_remainder: i64,
 }
 impl Default for Camera {
     fn default() -> Self {
         Self {
             offset: Pos::default(),
             percent: 100,
+            pinch_remainder: 0,
         }
     }
 }
@@ -81,6 +85,7 @@ impl Camera {
         Self {
             offset: slack.map(|v| v.max(0).div_euclid(2)),
             percent,
+            pinch_remainder: 0,
         }
     }
     fn project(self, p: Pos) -> Pos {
@@ -100,12 +105,31 @@ impl Camera {
         );
     }
     fn zoom(&mut self, anchor: Pos, inward: bool) {
-        let old = self.percent;
-        self.percent = if inward {
-            old.saturating_add(10).min(300)
-        } else {
-            old.saturating_sub(10).max(25)
+        self.pinch_remainder = 0;
+        self.zoom_to(
+            anchor,
+            self.percent.saturating_add(if inward { 10 } else { -10 }),
+        );
+    }
+    fn pinch(&mut self, anchor: Pos, basis_points: i64) {
+        let change = self
+            .percent
+            .saturating_mul(basis_points)
+            .saturating_add(self.pinch_remainder);
+        let steps = change.saturating_add(5000).div_euclid(10_000);
+        self.zoom_to(anchor, self.percent.saturating_add(steps));
+        self.pinch_remainder = match self.percent {
+            25 if change < 0 => 0,
+            300 if change > 0 => 0,
+            _ => change.saturating_sub(steps.saturating_mul(10_000)),
         };
+    }
+    fn zoom_to(&mut self, anchor: Pos, percent: i64) {
+        let old = self.percent;
+        self.percent = percent.clamp(25, 300);
+        if self.percent == old {
+            return;
+        }
         let center = anchor.map(|v| v.saturating_mul(100));
         let relative = difference(center, self.offset).map(|v| {
             v.saturating_mul(self.percent)
@@ -140,6 +164,7 @@ pub(super) struct Viewport {
     diagrams: Option<std::io::Result<Vec<Diagram>>>,
     playback: motion::Playback,
     pub(super) capture_motion: Option<bool>,
+    pub(super) controls: graph_input::Controls,
     anchor: Option<Pos>,
     current: usize,
     parked_epic: Option<String>,
@@ -163,6 +188,7 @@ impl Default for Viewport {
             diagrams: None,
             playback: motion::Playback::default(),
             capture_motion: None,
+            controls: graph_input::NATIVE,
             anchor: None,
             current: 0,
             parked_epic: None,
@@ -638,14 +664,20 @@ impl Viewport {
                 }
             }))
             .on_scroll(cx.listener(|s, e: &ScrollEvent, _, cx| {
-                let dy = e.delta.pixel_delta(px(20.)).y;
-                if dy != px(0.) {
-                    s.graph.anchor = Some(difference(position(e.position), s.graph.origin));
-                    s.wheel_zoom(if dy > px(0.) {
-                        Nav::ZoomIn
-                    } else {
-                        Nav::ZoomOut
-                    });
+                if let Some(input) = s.graph.controls.scroll(e) {
+                    if matches!(input, Input::Pan(_)) {
+                        cx.stop_propagation();
+                    }
+                    s.graph_input(input);
+                    cx.notify();
+                }
+            }))
+            .on_pinch(cx.listener(|s, e: &gpui::PinchEvent, _, cx| {
+                if !s.divider.dragging()
+                    && let Some(input) = s.graph.controls.pinch(e)
+                {
+                    s.graph_input(input);
+                    cx.stop_propagation();
                     cx.notify();
                 }
             }))
@@ -684,6 +716,30 @@ pub(super) struct Gesture {
     refused: bool,
 }
 impl Shell {
+    fn graph_input(&mut self, input: Input) {
+        match input {
+            Input::Pinch {
+                position: p,
+                basis_points,
+            } => {
+                let mut camera = self.graph.camera();
+                camera.pinch(difference(position(p), self.graph.origin), basis_points);
+                self.graph.manual = Some(camera);
+            }
+            Input::Pan(delta) => {
+                let mut camera = self.graph.camera();
+                camera.offset = sum(camera.offset, delta);
+                self.graph.manual = Some(camera);
+            }
+            Input::Wheel {
+                position: p,
+                inward,
+            } => {
+                self.graph.anchor = Some(difference(position(p), self.graph.origin));
+                self.wheel_zoom(if inward { Nav::ZoomIn } else { Nav::ZoomOut });
+            }
+        }
+    }
     pub(super) fn prepare_graph(
         &mut self,
         start: std::time::Instant,
@@ -811,8 +867,10 @@ fn legend(t: Theme) -> Div {
                 .child(label),
         );
     }
-    row.child(div().flex_1())
-        .child("Drag to pan · Scroll to zoom")
+    row.child(div().flex_1()).child(match graph_input::NATIVE {
+        graph_input::Controls::Trackpad => "Scroll or drag to pan · Pinch or wheel to zoom",
+        graph_input::Controls::Wheel => "Drag to pan · Scroll to zoom",
+    })
 }
 impl Camera {
     // Borrow at most three pixels per side from the row gap. Keep the card
