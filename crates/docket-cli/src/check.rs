@@ -28,7 +28,7 @@ pub(super) fn run(root: &std::path::Path, args: &crate::Args<'_>) -> Result<Exit
             .warnings
             .extend(config.deprecations().into_iter().map(str::to_owned));
     }
-    if Repository::main_checkout(&root).is_ok_and(|main| main == root) {
+    if Repository::main_checkout(root).is_ok_and(|main| main == root) {
         match docket_platform::window_config()
             .and_then(|path| docket_core::capacity::Limits::read(&path))
         {
