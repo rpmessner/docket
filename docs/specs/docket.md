@@ -96,6 +96,9 @@ read, or whose view disagrees with its command line.
     JSON when piped and readable text on a terminal; `--json` forces JSON.
     (Builder decision) In a new Git checkout, `docket init [--prefix P]` creates `tickets/` and
     `docket.toml` (default prefix `app`), reports both paths and refuses to overwrite either.
+    `docket init --adopt` infers one prefix from existing ticket IDs, rejecting empty or
+    mixed sets. Write only `docket.toml`. In a legacy checkout preserve working commands;
+    when setup is missing say `run docket init --adopt`.
 11. (user) `docket graph --json [<epic>]` gives, per epic: nodes with state, layer, row, unlock count and
     documents; edges with their waypoints. Node states are `closed`, `building`, `ready`, `blocked`.
 12. (agent call) `building` means a live Herdr terminal carries the label `ticket=<id>`, which the
@@ -107,6 +110,26 @@ read, or whose view disagrees with its command line.
     cut-over repo carries a small tracked `docket.toml` with its id prefix and its document allowances
     (the values foreman's config holds today). For a repo not yet cut over, docket infers the prefix from
     the existing tickets and reads foreman's config read-only, so the two cannot drift.
+
+### Repo requests (docket-ir2)
+
+`docket repo request` snapshots the main checkout path, requester, prefix and ticket
+count into `$XDG_DATA_HOME/docket/requests.json` (default `~/.local/share/docket`).
+The window watches that directory independently of config. Request data is untrusted:
+show an outlined Review button without selecting, probing or watching the checkout.
+Show the path and effect before Add. Only the window's Add click may validate the
+checkout and atomically append to `repos`, retaining config comments and other keys.
+Never infer membership from the request file. The config watch reloads the repo.
+
+| State | repo request | repo withdraw | Add | Decline |
+| --- | --- | --- | --- | --- |
+| Withdrawn or absent | Requested | refuse | refuse | refuse |
+| Requested | refuse | Withdrawn | Added | Declined |
+| Added or Declined | refuse | refuse | refuse | refuse |
+
+Not now leaves the request pending. The owner can still list a declined path manually.
+A changed request requires a fresh review. No command or window automation action
+accepts a request. `watch` alone does not count as a ticket repo.
 
 ### Documents
 
@@ -232,7 +255,8 @@ Rules, in the owner's terms:
     is `NotConfigured`, even with a named coordinator.
     Without a match, including when config is absent, resolution returns `NotConfigured`
     before checking live agents or addresses. The CLI saves the action, exits successfully
-    and prints `not a configured repo: no notice sent` once on stderr.
+    and prints `this repo is not in the owner's docket config; the window will not show this; run docket repo request`
+    once on stderr. The same warning applies to `question new`, `step create` and `hold` (not `--list`).
     For coordinator notices, prefer the live `role=coordinator` terminal in the main checkout,
     then the sole foreground agent there with no parent or ticket label. Multiple matches at either
     step stop delivery. Otherwise try the checkout path in `[coordinators]`, then top-level
@@ -290,7 +314,7 @@ Screen states and their words:
 | Screen | State | Shows |
 | --- | --- | --- |
 | Any | Loading | "Reading tickets…" (only if reading takes over 200 ms) |
-| Any | No repos configured | "No repos yet. Add one to the config file at <path>." |
+| Any | No repos configured or pending | "No repos yet. Run docket repo request in a checkout or edit <path>." |
 | Any | A repo fails to read | The other repos, plus "Could not read <repo>: <reason>." |
 | Dashboard | Nothing building | "Nothing is building." |
 | Dashboard | Nothing ready | "Nothing is ready." |

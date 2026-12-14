@@ -113,7 +113,7 @@ mod tests {
         };
         error(&["ready"], "docket init");
         fs::create_dir(root.join("tickets")).expect("tickets");
-        let example = "prefix = \"app\"";
+        let example = "run docket init --adopt";
         error(&["new", "First"], example);
         error(&["question", "ls"], example);
         error(&["doc", "path", "brief", "app-1"], example);
@@ -123,6 +123,7 @@ mod tests {
         )
         .expect("ambiguous registry");
         error(&["doc", "path", "brief", "app-1"], example);
+        let example = "prefix = \"app\"";
         put(root.join("docket.toml"), "prefix='other'").expect("different prefix");
         error(&["doc", "path", "brief", "app-1"], example);
         put(root.join("docket.toml"), "").expect("empty config");

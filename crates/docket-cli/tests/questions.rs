@@ -391,7 +391,7 @@ esac
             if expected {
                 assert!(fs::read_to_string(log).expect("notice").contains(id));
             } else {
-                assert_eq!(out.stderr, b"not a configured repo: no notice sent\n");
+                assert_eq!(out.stderr, b"this repo is not in the owner's docket config; the window will not show this; run docket repo request\n");
                 assert!(!log.exists());
             }
         };

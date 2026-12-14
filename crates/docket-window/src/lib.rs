@@ -72,6 +72,8 @@ struct Shell {
     source: &'static str,
     started: Instant,
     repo: usize,
+    review: Option<docket_core::onboarding::Request>,
+    review_error: Option<String>,
     history: history::History,
     views: std::collections::BTreeMap<PathBuf, desk::RepoView>,
     last_write: Option<Instant>,
@@ -227,6 +229,8 @@ impl Shell {
             alerts: alerts::Alerts::new(|_| Ok(())),
             active: false,
             repo: 0,
+            review: None,
+            review_error: None,
             history: history::History::default(),
             views: std::collections::BTreeMap::default(),
             last_write: None,
@@ -269,6 +273,14 @@ impl Shell {
             return false;
         }
         self.flush_wheel();
+        if self
+            .review
+            .as_ref()
+            .is_some_and(|shown| !model.requests.contains(shown))
+        {
+            self.review = None;
+            self.review_error = None;
+        }
         let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
         let current = old.and_then(|r| {
             model

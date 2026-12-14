@@ -3,6 +3,8 @@ use crate::pulls::tests::{SAMPLE, stub};
 use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
+mod onboarding;
+
 // Run against a recording hc without touching the parent test runner's PATH.
 fn isolated(test: &str) -> bool {
     if env::var_os("DOCKET_WAKE_TEST").is_some() {
@@ -45,10 +47,14 @@ esac"#,
             runner.env("DOCKET_STEP_SHOTS", dir);
         }
     }
+    if test.starts_with("onboarding::") {
+        super::isolated_homes(&mut runner, bin.path());
+    } else {
+        runner.envs(super::scratch_homes(bin.path()));
+    }
     let output = runner
         .args(["--exact", &format!("input_tests::wake::{test}")])
         .env("DOCKET_WAKE_TEST", "1")
-        .envs(super::scratch_homes(bin.path()))
         .env(
             "STATUS",
             if matches!(test, "pulls" | "approved_merge") {

@@ -83,7 +83,7 @@ class Commands(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 warnings = f'warning: {old} is deprecated; use --owner\n'
                 if 'question' in cmd:
-                    warnings += 'not a configured repo: no notice sent\n'
+                    warnings += "this repo is not in the owner's docket config; the window will not show this; run docket repo request\n"
                     self.assertIs(json.loads(result.stdout)['delivered'], False)
                 self.assertEqual(result.stderr, warnings)
                 if 'answer' in cmd:
@@ -106,7 +106,10 @@ echo '{"terminals":[]}'
             hc.chmod(0o755)
             os.environ['PATH'] = f'{self.root}:/usr/bin'
             self.read('go', 'test-1', '--owner')
-            hold = self.read('hold', 'test-1', '--reason', 'Wait', '--waits-on', 'test-2')
+            result = self.run_cli('hold', 'test-1', '--reason', 'Wait', '--waits-on', 'test-2')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr.count('docket repo request'), 1)
+            hold = json.loads(result.stdout)
             for rewrite in [{'status': 'in_progress'}, None,
                             {'status': 'in_progress', 'blocked_by': ['test-2']}]:
                 with self.subTest(rewrite=rewrite):

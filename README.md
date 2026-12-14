@@ -321,7 +321,27 @@ longer controls capacity. Verify with `docket ready --go` and `docket capacity -
 
 ## Configure
 
-`~/.config/docket/config.toml`:
+To bring a ticket repo into the window, run these commands in its main Git checkout:
+
+```sh
+docket init --adopt    # existing tickets/ without docket.toml
+docket check
+docket repo request
+```
+
+For a new repo use `docket init --prefix app` instead. Skip init if `docket.toml`
+already exists. Adoption writes only `docket.toml`. It needs at least one ticket
+and one common ID prefix. Fix any check failures before requesting access.
+
+In the repo row, click **Review** next to the proposed name. Check the full path:
+the requester, prefix and ticket count come from the request, not a verified identity.
+**Add** saves the path in `repos` and loads it without restarting. **Decline**
+suppresses future requests for that path. **Not now** leaves it pending.
+The requester can retract a pending request with `docket repo withdraw`.
+Questions, steps and holds stay out of the window until the repo is listed.
+For pull requests alone, use `watch` instead.
+
+The owner can also edit `~/.config/docket/config.toml` directly, even after declining:
 
 ```toml
 repos = ["~/code/app", "~/code/site"]

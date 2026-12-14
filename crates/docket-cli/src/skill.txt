@@ -5,8 +5,14 @@ Run inside the repository. Read its AGENTS.md before writing. Tickets live in
 Use `docket help` to list commands and `docket question new --help` for exact
 arguments. Replace the sample IDs below with IDs from command output.
 
-In a new Git repo, run `docket init --prefix app` to create `tickets/` and
-`docket.toml`, then `docket new 'First task'`. Init refuses existing paths.
+## Onboard a repo
+
+With the owner's permission, run `docket init --prefix app` in a new Git repo.
+If `tickets/` exists without `docket.toml`, use `docket init --adopt` instead.
+Run `docket check`, then `docket repo request` in the main checkout. The owner
+reviews the path and clicks Add or Decline in the window. Never edit the owner's
+config or file a question to ask for access: unlisted questions aren't visible.
+Use `docket repo withdraw` to retract a pending request.
 
 ## Pick and finish work
 
