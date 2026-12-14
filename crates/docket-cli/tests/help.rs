@@ -29,6 +29,7 @@ mod tests {
             "ages",
             "ready",
             "capacity",
+            "stalled",
             "build-limit",
             "tree",
             "graph",

@@ -8,6 +8,7 @@ mod graph;
 mod help;
 mod output;
 mod question;
+mod stalled;
 mod steps;
 mod ui;
 mod write;
@@ -205,6 +206,7 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
     let ticket_type = args.options.get("--type").copied();
     match args.cmd.path {
         "capacity" => return capacity::read(&repository, args.json),
+        "stalled" => return stalled::read(&repository, args.json),
         "show" => {
             let ticket = id
                 .and_then(|id| repository.get(id))

@@ -91,7 +91,19 @@ pub struct PendingRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct StalledTicket {
+    pub id: String,
+    pub title: String,
+    pub why: String,
+    pub root: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct WindowState {
+    #[serde(default)]
+    pub stalled: std::collections::BTreeMap<PathBuf, Vec<StalledTicket>>,
+    #[serde(default)]
+    pub stalled_by_repo: std::collections::BTreeMap<PathBuf, usize>,
     pub pid: u32,
     #[serde(default)]
     pub requests: Vec<PendingRequest>,

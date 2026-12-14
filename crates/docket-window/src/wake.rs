@@ -476,7 +476,7 @@ impl Shell {
             let (routes, builds) = cx
                 .background_spawn(async move {
                     let snapshot = docket_core::herdr::window_snapshot();
-                    (config.links(&snapshot), snapshot.map(|s| s.builds))
+                    (config.links(&snapshot), snapshot)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {

@@ -166,6 +166,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "stalled",
+        "List Go tickets with no visible progress.",
+        "",
+        "Groups stalled work under its blocker. Missing terminal or pull request data is reported, not fatal. Stalled tickets do not change the exit code.",
+        &[],
+        ["stalled", "stalled --json"],
+        "tickets: every open non-epic Go ticket with id, title and accounted.kind. skipped: unavailable reads."
+    ),
+    command!(
+        Read,
         "capacity",
         "Check build slots before dispatching go work.",
         "",
