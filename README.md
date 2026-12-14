@@ -253,7 +253,7 @@ docket go app-1 --owner          # approve a ticket, or an epic and everything u
 docket ready --go                # approved, unblocked, not yet started
 docket ready --unmarked --json   # should be empty after migration
 docket park-unmarked             # park all legacy unmarked work in this checkout
-docket ready --go --unclaimed    # no hold, open step or question; check pull requests separately
+docket ready --go --unclaimed    # excludes known slot waits; check capacity and pulls separately
 docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
@@ -374,9 +374,8 @@ choose **Resume** or **Start a new one**. A missing global coordinator doesn't s
 repo coordinators from working.
 
 For a repo, use **Start coordinator** in its status line. The session runs in the
-**main checkout** with `role=coordinator`. Start with `docket capacity --json`. `next` lists the first IDs from
-`docket ready --go --unclaimed` that fit the free slots. `excluded` counts otherwise ready
-approvals by reason: `held`, `waiting_on_you` or `building`. If Herdr is unavailable,
+**main checkout** with `role=coordinator`. Start with `docket capacity --json`. `next` lists the IDs that fit, in priority then ticket order. `excluded` counts otherwise ready
+approvals by reason: `held`, `waiting_on_you`, `building` or `waiting_for_slot`. If Herdr is unavailable,
 `next` is empty and `excluded` is null. Wait before starting work.
 
 The owner chooses the global limit in **Set build limit** at the bottom of the window.
@@ -384,12 +383,26 @@ Zero pauses builds. **Clear** returns to unset, not unlimited. A repo limit can 
 reduce the available slots. Until the owner chooses, `docket check` warns in the main
 checkout and **Go** flags approved work waiting for that choice.
 
-For example, with no global limit, a repo cap of two and no running builds,
+For example, with one ready approval, no global limit, a repo cap of two and no running builds,
 `docket capacity --json` returns:
 
 ```json
-{"limit":null,"running":0,"ids":[],"repo_limit":2,"repo_running":0,"remaining":null,"status":"global limit unset","next":[],"excluded":{"held":0,"waiting_on_you":0,"building":0}}
+{"limit":null,"running":0,"ids":[],"repo_limit":2,"repo_running":0,"remaining":null,"status":"global limit unset","next":[],"excluded":{"held":0,"waiting_on_you":0,"waiting_for_slot":1,"building":0}}
 ```
+
+The same ticket in `ready --go --json` and `stalled --json` (selected fields):
+
+```json
+{"id":"demo-1","pickup":"waiting_for_slot","why":"limit_unset"}
+```
+```json
+{"id":"demo-1","accounted":{"kind":"waiting_for_slot","why":"limit_unset"}}
+```
+
+With a global limit, `why` is `limit_reached` when either cap is full or earlier
+approvals take the remaining slots. The tickets in `next` stay `unclaimed` and
+show as stalled unless another observation, such as an open pull, accounts for them.
+Unknown liveness never counts as a slot wait.
 
 `global limit unset` takes precedence even if Herdr is unavailable (`running`, `ids`,
 `repo_running` and `excluded` are then null). With a global limit, `status` is

@@ -132,8 +132,14 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
     writeln!(out, "\n{}", ticket.body)
 }
 pub(crate) fn live_labels() -> io::Result<Option<std::collections::BTreeSet<String>>> {
-    match docket_core::herdr::live_tickets() {
-        Ok(ids) => Ok(Some(ids)),
+    Ok(live_builds()?
+        .as_deref()
+        .map(docket_core::herdr::building_ids))
+}
+
+fn live_builds() -> io::Result<Option<Vec<String>>> {
+    match docket_core::herdr::live_builds() {
+        Ok(labels) => Ok(Some(labels)),
         Err(_unavailable) => {
             writeln!(
                 io::stderr().lock(),
@@ -160,12 +166,15 @@ struct Ready<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pickup: Option<docket_core::pickup::Pickup>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    why: Option<docket_core::capacity::SlotWait>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     hold: Option<&'a docket_core::pickup::Hold>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pulls_checked: Option<bool>,
 }
 #[derive(Default)]
 pub(super) struct Facts {
+    waits: std::collections::BTreeMap<String, docket_core::capacity::SlotWait>,
     holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
     questions: Vec<docket_core::question::Question>,
     steps: std::collections::BTreeSet<String>,
@@ -195,12 +204,41 @@ impl Facts {
             Vec::new()
         };
         Ok(Self {
+            waits: std::collections::BTreeMap::new(),
             holds,
             questions,
             steps,
         })
     }
+    fn for_go(
+        repo: &Repository,
+        builds: Option<&[String]>,
+        live: Option<&std::collections::BTreeSet<String>>,
+    ) -> io::Result<Self> {
+        let facts = Self::read(repo)?;
+        let Some(ids) = live else { return Ok(facts) };
+        let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
+        let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds);
+        Ok(facts.with_slots(repo, &capacity, ids))
+    }
+    pub(super) fn with_slots(
+        mut self,
+        repo: &Repository,
+        capacity: &docket_core::capacity::Capacity,
+        live: &std::collections::BTreeSet<String>,
+    ) -> Self {
+        self.waits = capacity.slot_waits(repo, |t| {
+            self.base_pickup(t, live.contains(&t.id)) == docket_core::pickup::Pickup::Unclaimed
+        });
+        self
+    }
     pub(super) fn pickup(&self, ticket: &Ticket, live: bool) -> docket_core::pickup::Pickup {
+        if self.waits.contains_key(&ticket.id) {
+            return docket_core::pickup::Pickup::WaitingForSlot;
+        }
+        self.base_pickup(ticket, live)
+    }
+    fn base_pickup(&self, ticket: &Ticket, live: bool) -> docket_core::pickup::Pickup {
         let hold = self.holds.get(&ticket.id);
         docket_core::pickup::classify(
             docket_core::pickup::building(ticket, hold, live),
@@ -229,11 +267,12 @@ pub(crate) fn tickets(
     list: List,
     use_json: bool,
 ) -> io::Result<()> {
-    let snapshot = if matches!(list, List::All) {
+    let builds = if matches!(list, List::All) {
         None
     } else {
-        live_labels()?
+        live_builds()?
     };
+    let snapshot = builds.as_deref().map(docket_core::herdr::building_ids);
     let live = snapshot.as_ref();
     let mut tickets = match list {
         List::Unmarked => repo
@@ -249,7 +288,7 @@ pub(crate) fn tickets(
         List::All => repo.list(status, kind),
     };
     let facts = if matches!(list, List::Go { .. }) {
-        Facts::read(repo)?
+        Facts::for_go(repo, builds.as_deref(), live)?
     } else {
         Facts::default()
     };
@@ -269,6 +308,7 @@ pub(crate) fn tickets(
                     stale_claim: docket_core::graph::stale_claim(ticket, live)
                         && repo.owner_hold(&ticket.id, live).is_none(),
                     pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket, false)),
+                    why: facts.waits.get(&ticket.id).copied(),
                     hold: facts.holds.get(&ticket.id),
                     pulls_checked: matches!(list, List::Go { .. }).then_some(false),
                 })

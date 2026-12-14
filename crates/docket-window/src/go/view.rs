@@ -220,7 +220,7 @@ impl Shell {
     ) -> Option<Div> {
         if !rows
             .iter()
-            .any(|row| row.state == docket_core::pickup::Pickup::Unclaimed)
+            .any(|row| row.state == docket_core::pickup::Pickup::WaitingForSlot)
         {
             return None;
         }
@@ -230,7 +230,7 @@ impl Shell {
             self.builds.as_deref(),
         );
         capacity.waiting_for_limit().then(|| {
-            let message = "Approved work is waiting for a global build limit.";
+            let message = "Choose Set build limit below to let approved work start.";
             div()
                 .px_3()
                 .py_1()

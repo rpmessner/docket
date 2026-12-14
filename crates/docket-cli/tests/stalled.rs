@@ -240,6 +240,7 @@ echo '[{"number":7,"body":"Fixes docket-dnc.37.3.","files":[],"title":"Rebuild i
         );
         report(root, "asked");
         fs::File::create_new(root.join("live")).unwrap();
+        run(root, &["build-limit", "2", "--owner"]);
         let live = report(root, "building");
         assert!(
             live.tickets

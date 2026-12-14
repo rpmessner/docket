@@ -114,15 +114,20 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         skipped.push("Pull request read skipped.");
         BTreeMap::new()
     });
-    let terminals = match herdr::snapshot() {
-        Ok(snapshot) => snapshot.ticket_terminals(),
+    let (terminals, capacity) = match herdr::snapshot() {
+        Ok(snapshot) => {
+            let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
+            let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&snapshot.builds));
+            (snapshot.ticket_terminals(), Some(capacity))
+        }
         Err(_unavailable) => {
             skipped.push("Terminals were not read.");
-            BTreeMap::new()
+            (BTreeMap::new(), None)
         }
     };
     let evidence = Evidence {
         terminals,
+        capacity,
         questions: &questions,
         steps: &steps,
         holds: Some(&holds),

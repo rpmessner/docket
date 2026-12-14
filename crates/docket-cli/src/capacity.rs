@@ -24,6 +24,7 @@ struct Report<'a> {
 struct Excluded {
     held: usize,
     waiting_on_you: usize,
+    waiting_for_slot: usize,
     building: usize,
 }
 
@@ -42,7 +43,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let mut next = Vec::new();
     let excluded = if let Some(labels) = &builds {
         let live = herdr::building_ids(labels);
-        let facts = output::Facts::read(repo)?;
+        let facts = output::Facts::read(repo)?.with_slots(repo, &capacity, &live);
         let mut counts = Excluded::default();
         // Apply liveness at pickup, not readiness, so otherwise ready builds get counted.
         for ticket in repo.ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
@@ -51,10 +52,9 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
                 Pickup::Held => &mut counts.held,
                 Pickup::WaitingOnYou => &mut counts.waiting_on_you,
                 Pickup::Building => &mut counts.building,
+                Pickup::WaitingForSlot => &mut counts.waiting_for_slot,
                 Pickup::Unclaimed => {
-                    if capacity.remaining.is_some_and(|slots| next.len() < slots) {
-                        next.push(ticket.id.as_str());
-                    }
+                    next.push(ticket.id.as_str());
                     continue;
                 }
             };

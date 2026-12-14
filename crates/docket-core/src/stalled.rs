@@ -12,6 +12,7 @@ pub enum Accounted {
     Asked { id: String },
     Held { reason: String },
     InReview { pull: u64 },
+    WaitingForSlot { why: crate::capacity::SlotWait },
     BlockedBy { ticket: String, reason: String },
     Stalled { root: String, why: String },
 }
@@ -19,6 +20,7 @@ pub enum Accounted {
 #[derive(Debug, Default)]
 pub struct Evidence<'a> {
     pub terminals: BTreeMap<String, String>,
+    pub capacity: Option<crate::capacity::Capacity>,
     pub questions: &'a [Question],
     pub steps: &'a [steps::OwnerStep],
     pub holds: Option<&'a BTreeMap<String, Hold>>,
@@ -63,7 +65,7 @@ impl Evidence<'_> {
                 reason: hold.reason.clone(),
             });
         }
-        self.pulls.get(id).map(|&pull| Accounted::InReview { pull })
+        None
     }
 }
 
@@ -89,6 +91,7 @@ fn waiting(repo: &Repository, ticket: &Ticket, known: &BTreeMap<String, Accounte
             Some(Asked { id }) => format!("waiting for {id}"),
             Some(Held { reason }) => format!("held: {reason}"),
             Some(InReview { pull }) => format!("pull request #{pull}"),
+            Some(Accounted::WaitingForSlot { .. }) => "waiting for a slot".into(),
             Some(BlockedBy { ticket, .. }) => format!("blocked by {ticket}"),
             None => match repo.get(id).map(Ticket::decision) {
                 Some(Decision::Backlog { .. }) => "in Backlog".into(),
@@ -134,6 +137,11 @@ pub fn account_at(
     evidence: &Evidence<'_>,
     now: jiff::Timestamp,
 ) -> BTreeMap<String, Accounted> {
+    // Capacity does not read pulls. Keep its queue order, then let review
+    // evidence win for the ticket itself without reallocating its slot.
+    let waits = evidence.capacity.as_ref().map(|capacity| {
+        capacity.slot_waits(repo, |ticket| evidence.direct(&ticket.id, now).is_none())
+    });
     let mut known = BTreeMap::new();
     let mut visiting = BTreeSet::new();
     let mut stack: Vec<_> = repo.approved_work().map(|t| (t, false)).collect();
@@ -149,6 +157,10 @@ pub fn account_at(
             known.insert(id.clone(), waiting(repo, ticket, &known));
         } else if let Some(value) = evidence.direct(id, now) {
             known.insert(id.clone(), value);
+        } else if let Some(&pull) = evidence.pulls.get(id) {
+            known.insert(id.clone(), Accounted::InReview { pull });
+        } else if let Some(&why) = waits.as_ref().and_then(|map| map.get(id)) {
+            known.insert(id.clone(), Accounted::WaitingForSlot { why });
         } else if visiting.insert(id) {
             stack.push((ticket, true));
             stack.extend(

@@ -20,6 +20,7 @@ pub enum Pickup {
     Building,
     Held,
     WaitingOnYou,
+    WaitingForSlot,
     Unclaimed,
 }
 
@@ -28,6 +29,7 @@ impl Pickup {
     pub const fn key(self) -> &'static str {
         match self {
             Self::WaitingOnYou => "waiting_on_you",
+            Self::WaitingForSlot => "waiting_for_slot",
             Self::Building | Self::Held | Self::Unclaimed => self.label(),
         }
     }
@@ -37,6 +39,7 @@ impl Pickup {
             Self::Building => "building",
             Self::Held => "held",
             Self::WaitingOnYou => "waiting on you",
+            Self::WaitingForSlot => "waiting for a slot",
             Self::Unclaimed => "unclaimed",
         }
     }

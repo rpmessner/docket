@@ -342,6 +342,51 @@ echo '{"terminals":[]}'
             self.assertEqual((result['status'], result['remaining'], result['next']),
                              (status, limit, ids))
 
+    def test_slot_waits_agree_across_commands(self):
+        self.capacity_fixture()
+        ids = ['test-2', 'test-1']
+        for priority, ident in enumerate(ids):
+            self.put(ident, priority=priority)
+            self.read('go', ident, '--owner')
+        hc = self.root / 'hc'
+        hc.write_text('''#!/bin/sh
+case "$1" in
+ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
+get) echo '{"state":"live","labels":{"ticket":"test-9"}}' ;;
+esac
+''')
+        for limit, repo, slots, why in [
+            ('--clear', '--clear', 0, 'limit_unset'),
+            ('1', '--clear', 0, 'limit_reached'),
+            ('3', '1', 0, 'limit_reached'),
+            ('3', '--clear', 2, None),
+            ('2', '--clear', 1, 'limit_reached'),
+            ('--clear', '--clear', None, None),
+        ]:
+            with self.subTest(limit=limit, repo=repo, slots=slots):
+                self.read('build-limit', limit, '--owner')
+                self.read('build-limit', repo, '--repo', '--owner')
+                if slots is None:
+                    hc.write_text('#!/bin/sh\nexit 1\n')
+                cap = self.read('capacity', '--json')
+                ready = self.read('ready', '--go', '--json')
+                stalled = self.read('stalled', '--json')['tickets']
+                accounts = {r['id']: r['accounted'] for r in stalled}
+                self.assertEqual(cap['next'], ids[:slots or 0])
+                self.assertEqual([r['id'] for r in ready], ids)
+                for row in ready:
+                    account = accounts[row['id']]
+                    if row['id'] in ids[:slots]:
+                        self.assertEqual(row['pickup'], 'unclaimed')
+                        self.assertNotIn('why', row)
+                        self.assertEqual(account['kind'], 'stalled')
+                    else:
+                        self.assertEqual(row['pickup'], 'waiting_for_slot')
+                        self.assertEqual(row['why'], why)
+                        self.assertEqual(account, dict(kind='waiting_for_slot', why=why))
+                if slots is not None:
+                    self.assertEqual(cap['excluded']['waiting_for_slot'], len(ids) - slots)
+
     def test_capacity_filters_pickup_before_filling_slots(self):
         self.capacity_fixture()
         for ident in ['test-1', 'test-2', 'test-3', 'test-4', 'test-5', 'test-6']:
@@ -352,14 +397,16 @@ echo '{"terminals":[]}'
         self.read('step', 'create', 'Verify', '--then', 'Ship', '--ticket', 'test-3')
         self.read('hold', 'test-4', '--reason', 'Review')
         self.read('update', 'test-4', '--status', 'in_progress')
+        self.assertFalse(self.read('ready', '--go', '--unclaimed'))
+        self.read('build-limit', '4', '--owner')
         free = self.read('ready', '--go', '--unclaimed')
         self.assertEqual([t['id'] for t in free], ['test-5', 'test-6'])
-        self.read('build-limit', '4', '--owner')
         for slots, expected in [(1, ['test-5']), (0, [])]:
             self.read('build-limit', str(slots), '--repo', '--owner')
             result = self.read('capacity', '--json')
             self.assertEqual(result['next'], expected)
-            self.assertEqual(result['excluded'], dict(held=1, waiting_on_you=2, building=1))
+            self.assertEqual(result['excluded'], dict(held=1, waiting_on_you=2, building=1,
+                                                      waiting_for_slot=2 - slots))
 
     def test_capacity_respects_foreign_blocker(self):
         self.capacity_fixture()

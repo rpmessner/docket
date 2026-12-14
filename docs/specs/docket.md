@@ -430,7 +430,7 @@ Screen states and their words:
     Without a global limit `capacity --json` reports `status: "global limit unset"`,
     `limit: null`, `remaining: null` and `next: []` even if Herdr is unavailable.
     Readiness is unchanged. Main-checkout `check` warns, the window prompts the owner
-    to set the limit, and Go identifies unclaimed work waiting only for this decision.
+    to set the limit, and Go and the Board point waiting work to the Builds control.
     `check` rejects malformed files and warns on stale closed-ticket marks in every checkout.
     Readers skip marks for tickets absent from the checkout. Only the main checkout warns
     about them on `check`: a linked worktree may predate the ticket. `check --clean-go --owner`
@@ -449,6 +449,7 @@ Screen states and their words:
     | Other `in_progress` with a hold or without Herdr | building |
     | Re-scope or ticket hold | held |
     | Linked open owner step or question, or open pull request naming the ticket in its branch | waiting on you |
+    | Known live count, ready approval outside `capacity.next` | waiting for a slot |
     | None of these | unclaimed |
 
     `docket hold ID --reason TEXT [--waits-on owner|ID]` records a coordinator's statement,
@@ -498,7 +499,11 @@ Screen states and their words:
     `ready --go --json` keeps ready semantics (no running builds), adds `pickup` and any
     active `hold`, and reports `pulls_checked: false`. `capacity.next` takes only unclaimed
     `ready --go` IDs, in order, up to the free slots. `excluded` counts otherwise ready
-    approvals by pickup (`held`, `waiting_on_you`, `building`), independent of slot limits.
+    approvals by pickup (`held`, `waiting_on_you`, `building`, `waiting_for_slot`).
+    Rank before filtering by status or type. Only `waiting_for_slot` adds `why` to
+    `ready --go --json`: `limit_unset` without a global limit, otherwise `limit_reached`
+    when the global or repo cap binds, including overflow behind higher-ranked IDs.
+    Slot waits do not trigger unclaimed notices. Board counts them in Blocked.
     Without Herdr, `next` is empty and `excluded` is null. The CLI never calls GitHub. Its
     `--unclaimed` filter therefore cannot rule out a pull request. Only the window uses
     the existing pull listing, including already-approved pulls still open on GitHub.
@@ -649,6 +654,7 @@ Screen states and their words:
     | Re-scope hold older than one hour (strictly) | `stalled`: ticket ID as root, why includes hold reason |
     | Other active hold | `held`: reason |
     | Open pull naming the ID in head branch, title or body | `in_review`: pull number |
+    | Otherwise unclaimed ready approval outside `capacity.next` with known liveness | `waiting_for_slot`: why (`limit_unset` or `limit_reached` as above) |
     | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason |
     | Otherwise | `stalled`: root cause ID and why |
 

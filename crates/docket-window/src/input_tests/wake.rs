@@ -535,6 +535,11 @@ fn reload_override(s: &mut Session) {
     install(s, Model::read(config.path()));
 }
 fn install(s: &mut Session, mut model: Model) {
+    // Dispatch fixtures need room unless testing the unset control itself.
+    model.limits.global.get_or_insert(8);
+    install_with_limits(s, model);
+}
+fn install_with_limits(s: &mut Session, mut model: Model) {
     let builds = model.refresh_routes();
     s.shell.update(&mut s.app, |shell, cx| {
         shell.set_builds(builds);
@@ -3055,29 +3060,49 @@ fn two_tickets_one_build() {
             .unwrap();
     }
     reload(&mut s, Some("t99"));
-    s.bounds("Set build limit · 1 running");
+    s.bounds("Builds 1/8");
     assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
     s.hit("Go");
     s.bounds("building test-1.1");
     s.bounds("building test-2");
-    assert!(!s.visible("Approved work is waiting for a global build limit."));
+    assert!(!s.visible("Choose Set build limit below to let approved work start."));
     assert_eq!(messages(), "");
+}
+
+fn pickup_shot(s: &mut Session, width: f32, view: &str) {
+    if let Some(dir) = env::var_os("DOCKET_PICKUP_SHOTS") {
+        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+        fs::File::create_new(Path::new(&dir).join(format!("{view}-{width}.png")))
+            .unwrap()
+            .write_all(&png)
+            .unwrap();
+    }
 }
 
 fn check_limit_prompt(s: &mut Session, width: f32) {
     let label = "Set build limit · 1 running";
     assert!(s.bounds(label).right() <= gpui::px(width));
-    s.bounds("Approved work is waiting for a global build limit.");
-    if let Some(dir) = env::var_os("DOCKET_PICKUP_SHOTS") {
-        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-        fs::File::create_new(Path::new(&dir).join(format!("pk-{width}.png")))
-            .unwrap()
-            .write_all(&png)
-            .unwrap();
-    }
+    s.bounds("Choose Set build limit below to let approved work start.");
+    pickup_shot(s, width, "go");
     s.hit(label);
     s.bounds("Clear");
     s.hit(label);
+}
+
+fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
+    let mut full = Model::read(config);
+    full.limits.global = Some(1);
+    install_with_limits(s, full);
+    s.hit("Board");
+    s.hit("tile-test-1");
+    assert!(
+        s.visible("board test-4 · Waiting for a slot") || s.visible("board Waiting for a slot")
+    );
+    pickup_shot(s, width, "full");
+    install_with_limits(s, Model::read(config));
+    pickup_shot(s, width, "board");
+    assert!(s.visible("board test-4 · Builds: set limit") || s.visible("board Builds: set limit"));
+    assert_eq!(s.bounds("test-4").origin.x, s.bounds("test-2").origin.x);
 }
 
 #[test]
@@ -3132,7 +3157,7 @@ fn pickup_rows() {
             &[],
         )
         .unwrap();
-        install(&mut s, Model::read(&config));
+        check_slot_rows(&mut s, &config, width);
         s.hit("Backlog tab");
         // Owner steps are not in the Go count, so there is no count to click.
         if width < 880. {
@@ -3144,17 +3169,16 @@ fn pickup_rows() {
             "building test-1.1",
             "waiting on you test-2",
             "held test-3",
-            "unclaimed test-4",
+            "waiting for a slot test-4",
         ] {
             s.bounds(label);
         }
         let state = s.state();
-        assert!(
-            state.pickup_by_repo[&root]["test-4"]
-                .warning
-                .as_deref()
-                .unwrap()
-                .contains("Told t99")
+        assert_eq!(state.stalled_by_repo[&root], 0);
+        assert!(state.pickup_by_repo[&root]["test-4"].warning.is_none());
+        assert_eq!(
+            state.pickup_by_repo[&root]["test-4"].pickup,
+            "waiting_for_slot"
         );
         check_limit_prompt(&mut s, width);
         let position = s.bounds("building test-1.1").center();
@@ -3190,7 +3214,7 @@ fn pickup_edges() {
     let config = s.dir.path().join("config.toml");
     writeln!(
         fs::File::create_new(&config).unwrap(),
-        "repos = [{root:?}]\ncoordinator='t99'\nunclaimed_minutes=0"
+        "repos = [{root:?}]\ncoordinator='t99'\nunclaimed_minutes=0\n[builds]\nglobal=2"
     )
     .unwrap();
     let refresh = |s: &mut Session| install(s, Model::read(&config));
@@ -3574,7 +3598,7 @@ fn lone_mark_refreshes_without_more_file_changes() {
     let config = s.dir.path().join("config.toml");
     writeln!(
         fs::File::create_new(&config).unwrap(),
-        "repos = ['{}/alpha']\ncoordinator='t99'",
+        "repos = ['{}/alpha']\ncoordinator='t99'\n[builds]\nglobal=8",
         s.dir.path().display()
     )
     .unwrap();
