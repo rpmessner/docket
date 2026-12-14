@@ -15,7 +15,7 @@ fn projects(width: f32, total: usize) -> Session {
     s
 }
 
-fn capture(s: &mut Session, name: &str) {
+pub(super) fn capture(s: &mut Session, name: &str) {
     let Some(dir) = std::env::var_os("DOCKET_PICKER_SHOTS") else {
         return;
     };
@@ -111,6 +111,53 @@ fn three_projects(width: f32) -> Session {
 }
 
 #[test]
+fn ticket_filter_clicks() {
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 689.);
+        for label in ["Blocked only", "All work", "Show Done", "Hide Done"] {
+            s.hit(label);
+            s.draw();
+            assert!(!s.visible(label));
+        }
+        s.hit("Blocked only");
+        s.draw();
+        s.hit("Clear filters");
+        s.draw();
+        assert!(s.visible("Blocked only"));
+        let mut s = three_projects(width);
+        s.hit("List");
+        s.draw();
+        for label in ["Blocked", "Building"] {
+            s.hit(label);
+            s.draw();
+        }
+        assert!(s.visible("Status"));
+        s.hit("Ready");
+        s.draw();
+        assert!(!s.visible("Section alpha"));
+        s.hit("Done");
+        s.draw();
+        s.hit("Status");
+        s.draw();
+        assert!(s.visible("Section alpha"));
+        s.hit("Clear filters");
+        s.draw();
+        assert!(s.visible("Section alpha"));
+        for label in ["Age", "Last change", "Priority"] {
+            s.hit(label);
+            s.draw();
+        }
+        s.hit("Graph");
+        s.draw();
+        for label in ["Active", "Cross-blocked", "Idle", "Finished", "All"] {
+            s.hit(label);
+            s.draw();
+            assert_eq!(s.state().graph_filter, Some(label.to_ascii_lowercase()));
+        }
+    }
+}
+
+#[test]
 fn grouped_finders() {
     for (width, label) in [(658., "658"), (1198., "1198")] {
         let mut s = three_projects(width);
@@ -121,6 +168,7 @@ fn grouped_finders() {
             capture(&mut s, &format!("{label}-{tab}"));
             assert!(s.visible("Section alpha"), "{label} {tab}");
             let first = s.bounds("Section alpha");
+            assert_eq!(first.left(), px(16.), "{label} {tab}");
             assert!(
                 first.top() < s.bounds("Section beta").top(),
                 "{label} {tab}"

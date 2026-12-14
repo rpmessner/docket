@@ -14,7 +14,7 @@ fn strip() -> Div {
 
 // Leave room for centered date labels. Absolute row offsets start inside
 // the list gutter and status border, before the text padding.
-const GUTTER: i32 = 12;
+const GUTTER: i32 = 16;
 const BORDER: i32 = 3;
 const INSET: i32 = 40;
 const LINE: i32 = 41;

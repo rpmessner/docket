@@ -165,8 +165,13 @@ accepts a request. `watch` alone does not count as a ticket repo.
 
 The Decisions pane opens on **Questions**. The tab row keeps its normal height and 13 px labels. When tabs overflow, the wheel, drag and edge chevrons scroll by whole tabs without changing selection. Each chevron uses the underline color if it hides the selected tab and shows the sum of hidden pending counts (omit zero, cap at 99+, exclude Answered). Opening, selecting a tab or resizing reveals the selection.
 
+Board, List, Graph, Timeline, Backlog and Answered inset headers and rows 16 logical pixels
+from the pane edge. Filters use outlined pills; underlines mark the selected tab.
+
 Answered cards move to **Answered**. Its plain count in
-parentheses is hidden at zero and includes merge approvals, which the default filter hides. Filter by kind or press `/`
+parentheses is hidden at zero and includes merge approvals, which the default **No merges** filter hides. Choose **Multiple choice** (one or several options),
+**Approvals**, **Written answers**, **Merge approvals** or **All**. The selected pill shows the
+matching count. Filters describe the question, not how it was answered. Press `/`
 to search titles, asks, answers, ticket IDs and pull request numbers. Escape clears the search.
 
 Show the newest answer first. Each row shows the local date (include the year outside the current

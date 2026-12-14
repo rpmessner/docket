@@ -43,6 +43,57 @@ impl Session {
 }
 
 #[test]
+fn answer_filter_clicks() {
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 689.);
+        let (store, id) = s.ask(None);
+        let answer = store
+            .respond(&store.show(&id).unwrap(), Action::Accept)
+            .unwrap()
+            .question;
+        let merge = store
+            .approve_pull("https://github.com/demo/alpha/pull/932".into())
+            .unwrap();
+        let mut choice = answer.clone();
+        choice.header.kind = docket_core::question::Kind::Choice;
+        choice.header.id = "test-q-0000000000000001".into();
+        let mut text = answer.clone();
+        text.header.kind = docket_core::question::Kind::Text;
+        text.header.id = "test-q-0000000000000002".into();
+        let rows = [&choice, &answer, &text, &merge].map(|q| format!("answer {}", q.header.id));
+        s.reload_answers(&[answer.clone(), merge.clone()]);
+        if width < 800. {
+            s.hit("Decisions");
+            s.draw();
+        }
+        s.reveal("Answered", "›");
+        s.hit("Answered");
+        s.draw();
+        projects::capture(&mut s, &format!("{width}-Answered"));
+        s.reload_answers(&[answer, merge, choice, text]);
+        for (label, row) in [
+            "Multiple choice",
+            "Approvals",
+            "Written answers",
+            "Merge approvals",
+        ]
+        .into_iter()
+        .zip(rows)
+        {
+            s.hit(label);
+            s.draw();
+            assert_eq!(s.answer_rows(), [row]);
+        }
+        s.hit("All");
+        s.draw();
+        assert_eq!(s.answer_rows().len(), 4);
+        s.hit("No merges");
+        s.draw();
+        assert_eq!(s.answer_rows().len(), 3);
+    }
+}
+
+#[test]
 fn filters_and_search_are_not_history_visits() {
     let mut s = Session::open();
     let (store, id) = s.ask(None);
@@ -64,7 +115,7 @@ fn filters_and_search_are_not_history_visits() {
     let visits = s.state().history_length;
     let row = format!("answer {id}");
     assert_eq!(s.answer_rows(), std::slice::from_ref(&row));
-    s.hit("Merge");
+    s.hit("Merge approvals");
     s.draw();
     assert_eq!(s.answer_rows(), std::slice::from_ref(&approval));
     s.hit("All");
