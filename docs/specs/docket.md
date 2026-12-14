@@ -708,6 +708,13 @@ Screen states and their words:
     projects. Above five, show shortcuts for the first two pins below 860 logical
     pixels and the first four otherwise. All pins remain in the scrollable picker.
 
+    (docket-dnc.37.25) Above five projects, show the same counts on shortcuts.
+    After pins, show other projects with work waiting, highest total first, then
+    by name. The picker button already shows the current project. Fit whole
+    shortcuts on one line. If any waiting projects do not fit, reserve one
+    “+N more need you” button. N counts projects, not tasks. It opens the picker
+    with those projects first; the regular picker keeps its usual order.
+
     | Scope | Choose All projects | Choose a project |
     | --- | --- | --- |
     | Project | Save its decision view and show combined queues | Switch projects |
@@ -764,6 +771,15 @@ Screen states and their words:
     or is new and whose last modification was more than 24 hours ago. The warning names
     the ticket, gives its age and calls for a records pull request. It changes neither
     `valid` nor the exit code.
+
+**Window history (docket-7um).** Mouse Back and Forward and Alt+Left and Alt+Right
+share one history across both panes. Changing project scope (including All projects),
+tab, epic map filter, focused epic, ticket, question or drawer document adds one
+visit. A single click that changes several of these still adds only one visit.
+Returning to the map is a visit too. Reselecting the same place adds none.
+Scroll, pan, zoom and search text belong to the visit, not separate steps.
+A new visit after Back drops the forward branch. Skip unavailable destinations;
+never repeat a write when travelling.
 
 ## Acceptance checks
 

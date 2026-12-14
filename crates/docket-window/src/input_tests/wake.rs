@@ -903,6 +903,97 @@ fn preview_all(s: &mut Session) {
 }
 
 #[test]
+fn history_restores_map_scroll_and_graph_camera() {
+    use gpui::NavigationDirection::{Back, Forward};
+    if !isolated("history_restores_map_scroll_and_graph_camera") {
+        return;
+    }
+    let mut s = board_fixture(1198., 20);
+    s.hit("Cross-blocked");
+    s.hit("tile-test-2");
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.side(Back);
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    s.side(Forward);
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.graph();
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.hit("Epic map");
+    s.hit("All");
+    let visits = s.state().history_length;
+    let offset = wheel_map(&mut s);
+    let tile = (5..=20)
+        .find(|i| {
+            let y = s.bounds(&format!("tile-test-{i}")).center().y;
+            y > gpui::px(310.) && y < gpui::px(500.)
+        })
+        .expect("visible tile");
+    s.hit(&format!("tile-test-{tile}"));
+    let fit = s.state().zoom;
+    s.wheel(210.);
+    s.draw();
+    let focused = s.state();
+    assert_ne!(focused.zoom, fit);
+    assert_eq!(focused.history_length, visits.saturating_add(1));
+    s.hit("→");
+    let next = s.state().epic;
+    assert_ne!(next, focused.epic);
+    s.side(Back);
+    assert_eq!(s.state().epic, focused.epic);
+    assert_eq!(s.state().zoom, focused.zoom);
+    assert_eq!(s.state().pan, focused.pan);
+    s.side(Back);
+    assert_eq!(s.state().map_scroll, Some(offset));
+    s.side(Forward);
+    assert_eq!(s.state().zoom, focused.zoom);
+    s.side(Forward);
+    assert_eq!(s.state().epic, next);
+}
+
+#[test]
+fn graph_first_history() {
+    use gpui::NavigationDirection::{Back, Forward};
+    if !isolated("graph_first_history") {
+        return;
+    }
+    let mut s = board_fixture(1198., 5);
+    let start = s.state().history_position;
+    s.graph();
+    let first = s.state();
+    assert_eq!(first.history_position, start.saturating_add(1));
+    assert_eq!(first.epic.as_deref(), Some("test-1"));
+    s.graph();
+    assert_eq!(s.state().history_length, first.history_length);
+    s.wheel(210.);
+    s.draw();
+    let zoom = s.state().zoom;
+    assert_ne!(zoom, first.zoom);
+    s.hit("Epic map");
+    let map = s.state();
+    assert_eq!(map.history_position, start.saturating_add(2));
+    s.side(Back);
+    assert_eq!(s.state().epic, first.epic);
+    s.graph();
+    s.side(Forward);
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    s.list_key("escape");
+    assert_eq!(s.state().epic, first.epic);
+    assert_eq!(s.state().history_position, start.saturating_add(3));
+    s.side(Back);
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    s.hit("tile-test-2");
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.side(Back);
+    s.list_key("escape");
+    assert_eq!(s.state().epic, first.epic);
+    assert_eq!(s.state().zoom, zoom);
+    s.side(Forward);
+    assert_eq!(s.state().epic, first.epic);
+    s.hit("Board");
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+}
+
+#[test]
 fn graph_first() {
     if !isolated("graph_first") {
         return;
@@ -1101,6 +1192,10 @@ fn board_finished_and_unassigned() {
     s.hit("tile-@none");
     assert!(s.visible("test-5"));
     assert!(!s.visible("test-1.1"));
+    s.graph();
+    assert_eq!(s.state().epic, last);
+    s.side(gpui::NavigationDirection::Back);
+    assert!(s.visible("test-5"));
     s.graph();
     assert_eq!(s.state().epic, last);
     s.hit("Board");

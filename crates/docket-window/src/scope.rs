@@ -53,7 +53,7 @@ pub(super) struct Combined {
     scroll: [ScrollHandle; 4],
     row: Row,
 }
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(super) enum Row {
     #[default]
     List,
@@ -88,6 +88,10 @@ impl Shell {
         }
     }
     pub(super) fn set_row(&mut self, row: Row) {
+        self.begin_visit();
+        self.apply_row(row);
+    }
+    fn apply_row(&mut self, row: Row) {
         let old = self.inbox_root().map(Path::to_owned);
         let Scope::All(all) = &mut self.scope else {
             return;
@@ -128,7 +132,7 @@ impl Shell {
                     }));
                 }
                 Effect::Restore => {
-                    self.set_row(Row::List);
+                    self.apply_row(Row::List);
                     if let Scope::All(mut saved) =
                         std::mem::replace(&mut self.scope, Scope::Project)
                     {
@@ -145,14 +149,26 @@ impl Shell {
             }
         }
     }
+    pub(super) fn restore_scope(&mut self, row: Option<&Row>) {
+        if let Some(row) = row {
+            self.scope_event(Event::Combine);
+            self.apply_row(row.clone());
+        } else {
+            self.scope_event(Event::Choose);
+        }
+    }
     pub(super) fn leave_all(&mut self) {
-        self.scope_event(Event::Choose);
+        if self.all_projects() {
+            self.begin_visit();
+            self.scope_event(Event::Choose);
+        }
     }
     pub(super) fn show_all(&mut self) -> Result<(), String> {
         self.checkout_root().ok_or("No project selected")?;
         if self.all_projects() {
             return Ok(());
         }
+        self.begin_visit();
         let pulls = self.desk.decision.pulls();
         self.uncover()?;
         self.viewer = None;

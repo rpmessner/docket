@@ -37,6 +37,7 @@ impl Shell {
         cx.notify();
     }
     pub(crate) fn view_all(&mut self, epic: Option<&str>, state: State, cx: &mut Context<Self>) {
+        self.begin_visit();
         self.edit_filters(|f| f.preset(epic, state));
         self.search = None;
         self.list_scroll = gpui::UniformListScrollHandle::default();

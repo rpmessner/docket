@@ -308,6 +308,7 @@ impl Shell {
         })
     }
     pub(super) fn open_step_link(&mut self, name: &str) {
+        self.begin_visit();
         self.desk.step_preview.clear();
         match self.page(name, true) {
             Ok(page) => self.desk.step_preview.page = Some(page),
@@ -328,6 +329,7 @@ impl Shell {
                 div().flex().child(
                     t.button("step-back", "Back to steps".into(), false)
                         .on_click(cx.listener(|s, _, _, cx| {
+                            s.begin_visit();
                             s.desk.step_preview.clear();
                             cx.notify();
                         })),
