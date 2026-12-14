@@ -394,7 +394,8 @@ Screen states and their words:
     A request may stand alone or name any non-closed ticket.
     Open → Done or Cannot do (reason required) publishes before notifying the coordinator;
     Open → Withdrawn is for the asker and sends nothing. All three outcomes are final.
-    Read each active owner hold as a step keyed by ticket and hold timestamp. On resolution,
+    Read each active `--waits-on owner` hold as a step keyed by ticket and hold timestamp.
+    A hold targeting a question or step ID never adds a step. On resolution of an owner hold,
     save its history before retiring that exact hold under the shared writer lock. Until
     then it follows the hold rules in 33a. Steps never add to the Go badge.
 
@@ -461,11 +462,22 @@ Screen states and their words:
     by default), session address, UTC time and effective approval timestamp. `release ID`
     removes it, not Go. `hold --list --json` shows active holds. (docket-lpu)
 
+    (docket-s1m) Refuse `owner` with exit 2 if the ticket already has an open question or
+    step. Name the ask. Also refuse instructions beginning with waits, waiting, blocked or
+    pending (case insensitive). The owner needs what to do and what to expect. Use `step
+    create --copy` without a hold for a command to copy.
+
+    `waits_on` may instead name an open question or step in a configured repo. Keep `reason`
+    as the coordinator's note. Join `ask_text` (question title or step instruction) on read,
+    never on disk. The list adds `other_open_ask` with one other open ask ID on the ticket,
+    excluding the hold's own step or target. Omit absent fields. Do not migrate old holds.
+
     | Evidence | Action |
     | --- | --- |
     | Agent releases the hold | Remove immediately |
     | Held ticket closes | Remove after confirmation |
     | Awaited ticket closes in a configured repo | Remove after confirmation |
+    | Awaited question answered or withdrawn, or step done, cannot do or withdrawn | Remove after confirmation |
     | Owner marks the hold’s step Done or Cannot do | Save outcome, then remove immediately in the main checkout |
     | Owner revokes the Go identified by the stored timestamp | Remove after confirmation |
     | Anything else, including blocked, missing or unreadable tickets | Keep |
@@ -666,6 +678,7 @@ Screen states and their words:
     | --- | --- | --- |
     | Running build (12), including a live terminal without status | `building`: terminal | omitted from ready; `building` in capacity and window |
     | Owner hold, even on `in_progress` or without Herdr | — | `waiting_on_you` with the instruction, not a stale claim |
+    | Hold pointing to a question or step ID, including `in_progress` | `asked`: target ID if no direct ask | `waiting_on_you` with `hold.ask_text` |
     | No live build terminal and other `in_progress` with a hold or without Herdr | — | `building` fallback when shown |
     | Open question, then open owner step (including an active owner hold) | `asked`: id | `waiting_on_you` (`held` if also held for a ticket or re-scope) |
     | Re-scope hold without a wait target, strictly older than 60 minutes | `stalled`: ticket ID as root, why includes hold reason | `held` |

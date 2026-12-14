@@ -26,6 +26,7 @@ mod tests {
                 "test-1".into(),
                 Hold {
                     reason: "Check layout".into(),
+                    ask_text: None,
                     waits_on: target.into(),
                     by: "t1".into(),
                     at: "2026-12-13T02:00:00Z".into(),

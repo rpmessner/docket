@@ -278,7 +278,7 @@ impl Steps {
             Ok(record)
         })
     }
-    fn records(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
+    pub(super) fn records(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
         let mut rows = Vec::new();
         for id in Records::Steps.joined(&self.root)? {
             let path = Records::Steps.source(&self.root, &id)?;

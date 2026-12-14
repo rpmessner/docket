@@ -99,6 +99,12 @@ wait for a fresh Approve on the tab. Never ask for approval or file a question a
 9. For a ticket left open for a trial, finish in the main checkout with
    `docket hold <id> --waits-on owner --reason 'Open Filters and choose Saved. You should see your last search.'`
    Replace the example with what to do and what to expect. Never use a bare hold or status note.
+   For a command to copy, use `docket step create --copy` with no hold.
+   If a question or step is open on the ticket, it already accounts for the wait. To record why,
+   use `--waits-on <question-id|step-id>` instead of `owner`. Pickup shows `hold.ask_text`;
+   answering, completing or withdrawing the ask ends the hold on refresh.
+   Check `docket hold --list --json` for `other_open_ask`. Verify the named ask covers the
+   work before releasing a duplicate with `docket release <ticket-id>`.
    Check `docket ready --go --json` for `waiting_on_you` and the instruction. Read the step outcome
    before closing: verify success or follow up on the owner's reason.
 

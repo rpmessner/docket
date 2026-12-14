@@ -3032,12 +3032,16 @@ fn step_tickets(alpha: &Path) {
 }
 
 fn step_fixture(s: &mut Session) {
+    trial_fixture(s, false);
+}
+fn trial_fixture(s: &mut Session, linked: bool) {
     let alpha = s.dir.path().join("alpha");
     let beta = s.dir.path().join("beta");
     step_questions(s);
     writeln!(
         fs::File::create_new(beta.join("docket.toml")).unwrap(),
-        "prefix='test'"
+        "prefix='{}'",
+        if linked { "beta" } else { "test" }
     )
     .unwrap();
     step_tickets(&alpha);
@@ -3101,7 +3105,22 @@ fn step_fixture(s: &mut Session) {
     repo.edit_go("test-6", true, Some(docket_core::Role::Owner))
         .unwrap();
     let trial = "Connect the second monitor. You should see the desktop on both screens.";
-    repo.hold("test-6", trial, "owner", "t99", &[]).unwrap();
+    if linked {
+        let step = docket_core::steps::Steps::open(&alpha)
+            .unwrap()
+            .create(Some("test-6"), trial, "Check the layout.", None, "t99")
+            .unwrap();
+        repo.hold(
+            "test-6",
+            "Waiting on the owner's answer",
+            &step.id,
+            "t99",
+            std::slice::from_ref(&alpha),
+        )
+        .unwrap();
+    } else {
+        repo.hold("test-6", trial, "owner", "t99", &[]).unwrap();
+    }
     let config = docket_platform::window_config().unwrap();
     assert!(config.starts_with(env::temp_dir()));
     fs::create_dir_all(config.parent().unwrap()).unwrap();
