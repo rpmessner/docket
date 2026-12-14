@@ -7,6 +7,54 @@ mod tests {
     use std::{fs, io::Write};
 
     #[test]
+    fn only_untargeted_holds_older_than_an_hour_stall() {
+        use docket_core::pickup::Hold;
+        use std::collections::BTreeMap;
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("tickets")).unwrap();
+        let text = include_str!("fixtures/canonical.ticket").replace(
+            "close_reason: null",
+            "close_reason: null\ngo: {by: owner, at: '2026-12-13T01:02:03Z'}",
+        );
+        fs::File::create_new(dir.path().join("tickets/test-1.md"))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        let repo = Repository::load_with(dir.path(), Some(&[])).unwrap();
+        let read = |target: &str, now: &str| {
+            let holds = BTreeMap::from([(
+                "test-1".into(),
+                Hold {
+                    reason: "Check layout".into(),
+                    waits_on: target.into(),
+                    by: "t1".into(),
+                    at: "2026-12-13T02:00:00Z".into(),
+                    approved_at: "2026-12-13T01:02:03Z".into(),
+                },
+            )]);
+            let evidence = Evidence {
+                holds: Some(&holds),
+                ..Evidence::default()
+            };
+            docket_core::stalled::account_at(&repo, &evidence, now.parse().unwrap())
+                .remove("test-1")
+                .unwrap()
+        };
+        let later = "2026-12-13T03:00:01Z";
+        assert!(matches!(
+            read("rescope", "2026-12-13T03:00:00Z"),
+            Accounted::Held { .. }
+        ));
+        for target in ["owner", "test-2"] {
+            assert!(matches!(read(target, later), Accounted::Held { .. }));
+        }
+        assert!(
+            matches!(read("rescope", later), Accounted::Stalled { root, why }
+            if root == "test-1" && why.contains("Check layout"))
+        );
+    }
+
+    #[test]
     fn foreign_backlog_counts_but_a_missing_checkout_does_not() {
         let local = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();

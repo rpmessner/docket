@@ -60,9 +60,10 @@ conflicts are fixed at integration, not avoided by running one at a time.
    and in order.
 6. Copy the brief, reports and evidence into `builds/<ticket>/` on the build branch. Commit the captures
    to `pr-assets` and link them by commit, so the links survive.
-7. `docket close <id> --reason "<evidence>"` on the build branch, commit, push the branch by name, open
-   the pull request into the integration branch with the `pr` skill's body.
-8. Bring the closed ticket and any child files parked by the close back to the main checkout,
+7. If the owner needs to try the installed change, keep the ticket open through review and installation.
+   Otherwise run `docket close <id> --reason "<evidence>"` on the build branch. Commit, push the branch
+   by name and open the pull request into the integration branch with the `pr` skill's body.
+8. For closed tickets, bring the closed ticket and any child files parked by the close back to the main checkout,
    then run `docket check --clean-closed <id>` in the main checkout before ending the build's
    terminal. This clears the shared Go mark kept by the linked close. It is safe to repeat and
    refuses a linked checkout or a missing or non-closed ticket. Do not pass `--owner`.
@@ -87,6 +88,11 @@ ask for approval, and never file a question about a pull request.
 7. Launch whatever the merge unblocked.
 8. Tell any other repo's coordinator that was waiting on the change, with the exact command or output
    shape it needs.
+9. For a ticket left open for a trial, finish in the main checkout with
+   `docket hold <id> --waits-on owner --reason 'Open Filters and choose Saved. You should see your last search.'`
+   Replace the example with what to do and what to expect. Never use a bare hold or status note.
+   Check `docket ready --go --json` for `waiting_on_you` and the instruction. Read the step outcome
+   before closing: verify success or follow up on the owner's reason.
 
 ## Guards that refuse commands
 
@@ -105,7 +111,8 @@ rephrase a command to get past it.
 Every ticket with Go is either building, in an open pull request, or has a recorded hold, question or
 owner step that says what it waits on. If none is true it is stalled: launch it, or record why not,
 before ending a turn. A decision waited on is filed with `docket question new`; something only the
-owner can do is `docket step create`. Chat is not a record.
+owner can do is `docket step create` (or the trial hold above). A re-scope hold older than an hour
+is stalled. Run `docket stalled` before stopping. Chat is not a record.
 
 New tickets are named to the owner in the same message that files them: id, repo, and whether it needs
 his Go.

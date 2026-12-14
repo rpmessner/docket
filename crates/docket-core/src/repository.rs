@@ -460,8 +460,12 @@ impl Repository {
         ticket_type: Option<&str>,
         live: Option<&BTreeSet<String>>,
     ) -> Vec<&Ticket> {
-        let mut tickets = self.ready_with_live(status, ticket_type, live);
-        tickets.retain(|t| self.go_source(&t.id).is_some());
+        let mut tickets = self.list(status, ticket_type);
+        tickets.retain(|t| {
+            t.ticket_type != TicketType::Epic
+                && self.go_source(&t.id).is_some()
+                && crate::graph::eligibility(self, t, live) == crate::graph::State::Ready
+        });
         tickets.sort_by(|a, b| {
             a.priority
                 .cmp(&b.priority)

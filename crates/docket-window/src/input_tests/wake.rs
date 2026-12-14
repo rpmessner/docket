@@ -3013,8 +3013,8 @@ fn step_fixture(s: &mut Session) {
     let mut repo = docket_core::Repository::load(&alpha).unwrap();
     repo.edit_go("test-6", true, Some(docket_core::Role::Owner))
         .unwrap();
-    repo.hold("test-6", "Connect the second monitor.", "owner", "t99", &[])
-        .unwrap();
+    let trial = "Connect the second monitor. You should see the desktop on both screens.";
+    repo.hold("test-6", trial, "owner", "t99", &[]).unwrap();
     let config = docket_platform::window_config().unwrap();
     assert!(config.starts_with(env::temp_dir()));
     fs::create_dir_all(config.parent().unwrap()).unwrap();

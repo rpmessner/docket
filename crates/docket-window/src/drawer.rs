@@ -334,13 +334,19 @@ impl Shell {
                 return body.child(format!("Could not read builds/{}/{name}. Check that the file exists and is readable text.",ticket.id));
             }
         } else {
+            let trial = self.trial_card(&ticket.id, crate::selection::Pane::Reader, t, cx);
+            let status = if trial.is_some() {
+                "Waiting on you".to_owned()
+            } else {
+                self.claim_status(ticket)
+            };
             body = body.child(text(format!(
                 "{} · {} · P{}",
-                self.claim_status(ticket),
+                status,
                 ticket.ticket_type.as_str(),
                 ticket.priority
             )));
-            body = body.children(Self::go_status(t, ticket, cx));
+            body = body.children(trial.or_else(|| Self::go_status(t, ticket, cx)));
             if !ticket.labels.is_empty() {
                 body = body.child(text(ticket.labels.join(" · ")));
             }
@@ -405,6 +411,12 @@ impl Shell {
     ) -> Div {
         let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
         for (label, ids) in self.drawer.groups() {
+            if label == "Waiting on"
+                && ids.is_empty()
+                && repo.owner_hold(&ticket.id, self.live.as_ref()).is_some()
+            {
+                continue;
+            }
             body = body.child(heading(label, t, cx));
             if ids.is_empty() {
                 body = body.child(text("None".into()));

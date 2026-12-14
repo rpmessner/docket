@@ -2,17 +2,17 @@
 id: docket-fow
 title: "Built work waiting for the owner to try it looks like approved work nobody is building"
 type: bug
-status: deferred
+status: closed
 priority: 2
-parent: null
+parent: docket-akf
 blocked_by: []
 related: ["docket-cl2"]
 supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "A ticket waiting for the owner to try it reads waiting_on_you with the instruction in ready --go, the Board, Go Approved and the ticket reader, with Done and Cannot do inline; a hold with no wait target is stalled after one hour; gate exits 0 on the integration tip. Open: owner trial after install; existing prose holds are re-filed by coordinators."
 ---
 
 ## What happens
