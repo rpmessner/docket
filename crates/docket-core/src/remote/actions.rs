@@ -312,6 +312,27 @@ impl Book {
         save_private(&path, &row)?;
         Ok(self.receipt(&r.id, row.outcome))
     }
+    fn saved_notice(&self, r: &Request, q: &Question) -> io::Result<Option<String>> {
+        let Some(original) = q.history.last().and_then(|e| e.remote_id.as_deref()) else {
+            return Ok(None);
+        };
+        let Some(saved) = self.record(original)? else {
+            return Ok(None);
+        };
+        if !matches!(
+            saved.outcome,
+            Outcome::Confirmed {
+                notice: Notice::Failed | Notice::Unknown,
+                ..
+            }
+        ) {
+            return Ok(None);
+        }
+        Ok(saved
+            .proof
+            .filter(|p| p.version == r.version && p.project == r.project && p.target == r.target)
+            .and_then(|p| p.message))
+    }
     fn execute(&self, r: &Request, row: &mut Record, path: &Path) -> io::Result<Outcome> {
         let Ok(action) = r.action() else {
             return Ok(refused("Unsupported question response"));
@@ -368,27 +389,10 @@ impl Book {
         let (at, message) = if let Some(proof) = &row.proof {
             (proof.at.clone(), change.notification)
         } else {
-            let Some(original) = q.history.last().and_then(|e| e.remote_id.as_deref()) else {
-                return Ok(refused("No saved notice"));
+            let Some(message) = self.saved_notice(r, &q)? else {
+                return Ok(refused("No matching undelivered notice"));
             };
-            let Some(saved) = self.record(original)? else {
-                return Ok(refused("No saved notice"));
-            };
-            if !matches!(
-                saved.outcome,
-                Outcome::Confirmed {
-                    notice: Notice::Failed | Notice::Unknown,
-                    ..
-                }
-            ) {
-                return Ok(refused("No undelivered notice"));
-            }
-            let Some(proof) = saved.proof.filter(|p| {
-                p.version == r.version && p.project == r.project && p.message.is_some()
-            }) else {
-                return Ok(refused("No matching notice"));
-            };
-            (now(), proof.message)
+            (now(), Some(message))
         };
         let version = version(&q)?;
         let notice = if let Some(message) = message {

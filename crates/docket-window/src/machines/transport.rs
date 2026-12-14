@@ -107,6 +107,8 @@ fn unpack(reply: &Reply) -> Result<Overview, Problem> {
     struct Version {
         v: Option<u32>,
         error: Option<String>,
+        as_of: Option<String>,
+        store: Option<String>,
     }
     const INVALID: Problem = Problem::Failed("Incomplete reply from docket");
     if reply.timed_out || reply.truncated {
@@ -133,6 +135,9 @@ fn unpack(reply: &Reply) -> Result<Overview, Problem> {
     if value.error.as_deref() == Some("unsupported") || value.v.is_some_and(|v| v != 1) {
         return Err(Problem::Old);
     }
+    if value.v == Some(1) && value.as_of.is_some() && value.store.is_none() {
+        return Err(Problem::Old);
+    }
     let data: Overview = serde_json::from_slice(&bytes).map_err(|_error| INVALID)?;
     let mut keys = BTreeSet::new();
     if data.as_of.is_empty()
@@ -140,15 +145,16 @@ fn unpack(reply: &Reply) -> Result<Overview, Problem> {
         || (data.config == Config::Error && data.reason.is_none())
         || data.projects.iter().any(|p| {
             let s = &p.sections;
+            let mut targets = BTreeSet::new();
             p.key.is_empty()
                 || p.name.is_empty()
                 || !keys.insert(&p.key)
                 || !s.questions.valid()
-                || s.questions
-                    .rows
-                    .iter()
-                    .flatten()
-                    .any(|q| q.version.is_empty() || q.question.header.id.is_empty())
+                || s.questions.rows.iter().flatten().any(|q| {
+                    q.version.is_empty()
+                        || q.question.header.id.is_empty()
+                        || !targets.insert(&q.question.header.id)
+                })
                 || !s.steps.valid()
                 || !s.go.valid()
                 || !s.pulls.valid()

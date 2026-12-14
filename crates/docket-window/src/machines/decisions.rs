@@ -91,7 +91,8 @@ impl Decision {
             ..
         }) = reply
         {
-            reply = self.matching(original).then_some(original.as_ref());
+            reply = (self.matching(original) && original.outcome != Outcome::Absent)
+                .then_some(original.as_ref());
         }
         let event = match reply.map(|r| &r.outcome) {
             Some(Outcome::Confirmed { at, version, .. })
@@ -252,17 +253,20 @@ impl Machines {
             return vec![];
         };
         let mut retire = vec![];
-        let mut dirty = false;
+        let mut previous = Vec::new();
         for d in self
             .answers
             .rows
             .iter_mut()
             .filter(|d| d.target.machine == *key)
         {
-            let previous = d.phase;
+            if !matches!(d.phase, State::Draft | State::Unknown | State::Retryable) {
+                continue;
+            }
+            let before = d.clone();
             let next = d.reconcile(s);
-            if previous != d.phase {
-                dirty = true;
+            if before.phase != d.phase {
+                previous.push(before);
                 self.answers.editors.remove(&d.target);
             }
             if next == Some(Effect::Retire)
@@ -271,14 +275,12 @@ impl Machines {
                 retire.push(req.clone());
             }
         }
-        if dirty && !self.answers.save() {
-            for d in self
-                .answers
-                .rows
-                .iter_mut()
-                .filter(|d| d.phase == State::Retiring)
-            {
-                d.transition(Event::Lost);
+        if !previous.is_empty() && !self.answers.save() {
+            for mut d in previous {
+                if d.pending() {
+                    d.disconnect();
+                    self.answers.replace(d);
+                }
             }
             retire.clear();
         }
@@ -446,9 +448,13 @@ impl Shell {
                 if let Some(d) = m.answers.rows.iter_mut().find(|d| {
                     d.target.machine == key && d.request.as_ref().is_some_and(|r| r.id == id)
                 }) {
+                    let mut before = d.clone();
                     d.resolve(result.as_ref(), None);
                     m.answers.editors.remove(&d.target);
-                    m.answers.save();
+                    if !m.answers.save() && before.pending() {
+                        before.disconnect();
+                        m.answers.replace(before);
+                    }
                 }
                 if let Some(s) = m.sessions.get_mut(&key) {
                     s.generation = s.generation.wrapping_add(1);

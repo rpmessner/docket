@@ -145,6 +145,61 @@ fn finish_answer(
 }
 
 #[test]
+fn a_lost_send_is_retired_only_after_a_complete_changed_read() {
+    use docket_core::remote::Outcome;
+    let mut s = Session::sized(658., 720.);
+    let (store, id) = s.ask(None);
+    let mut q = store.show(&id).unwrap();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.restart_answers(s.dir.path());
+        shell.machines.fixture("list", vec![]);
+    });
+    s.draw();
+    s.hit("work_mac");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("connected", vec![q.clone()]);
+    });
+    s.draw();
+    s.hit("Accept");
+    assert!(s.visible("Sent"));
+    q.evidence.push("test-12".into());
+    s.shell.update(&mut s.app, |shell, _| {
+        let m = &mut shell.machines;
+        m.fixture("offline", vec![]);
+        m.fixture("stale", vec![]);
+        assert!(m.lookup_answer(&q, Outcome::Pending).is_empty());
+        let retire = m.lookup_answer(&q, Outcome::Absent);
+        assert_eq!(retire.len(), 1);
+        assert_eq!(
+            serde_json::to_string(retire.first().unwrap()).unwrap(),
+            m.intent()
+        );
+    });
+    s.draw();
+    assert!(!s.visible("Send again") && !s.visible("Review question"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.restart_answers(s.dir.path());
+        assert!(
+            shell
+                .machines
+                .lookup_answer(
+                    &q,
+                    Outcome::Changed {
+                        reason: "retired".into()
+                    }
+                )
+                .is_empty()
+        );
+    });
+    s.draw();
+    assert!(s.visible("Review question") && !s.visible("Accept"));
+    assert_eq!(
+        store.show(&id).unwrap().header.status,
+        docket_core::question::State::Open
+    );
+}
+
+#[test]
 fn machine_switch() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 720.);

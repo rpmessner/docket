@@ -274,6 +274,9 @@ impl Questions {
         let id = question.header.id.clone();
         let path = self.directory()?.join(format!("{id}.md"));
         let next = question.apply(action, role).map_err(|e| io(&path, e))?;
+        if !next.effects.contains(&Effect::Publish) {
+            return Err(invalid(&path, "question transition does not publish"));
+        }
         let mut notification = None;
         for effect in next.effects {
             match effect {

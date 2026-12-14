@@ -332,10 +332,26 @@ fn run<T: DeserializeOwned>(
         .stdout(Stdio::piped())
         .spawn()?;
     let result = match (input, child.stdin.take()) {
-        (Some(data), Some(mut pipe)) => pipe.write_all(data).and_then(|()| {
-            drop(pipe);
-            read_reply(&mut child, deadline, 12_000_000)
-        }),
+        (Some(data), Some(mut pipe)) => {
+            // An answer can exceed the pipe buffer. A stalled client must not
+            // keep the card in Sent past the same deadline as the reply.
+            let bytes = data.to_owned();
+            let (tx, rx) = mpsc::channel();
+            thread::Builder::new()
+                .spawn(move || {
+                    drop(tx.send(pipe.write_all(&bytes)));
+                })
+                .and_then(|_writer| {
+                    rx.recv_timeout(remaining(deadline)?)
+                        .map_err(|error| match error {
+                            mpsc::RecvTimeoutError::Timeout => {
+                                io::Error::from(io::ErrorKind::TimedOut)
+                            }
+                            mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
+                        })??;
+                    read_reply(&mut child, deadline, 12_000_000)
+                })
+        }
         (None, _) => read_reply(&mut child, deadline, 1_048_576),
         (Some(_), None) => Err(io::Error::other("missing hc stdin")),
     };
