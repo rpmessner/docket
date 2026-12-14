@@ -103,6 +103,7 @@ impl Shell {
     pub(crate) fn section(root: &std::path::Path, count: usize, t: Theme) -> Div {
         let name = model::name(root);
         div()
+            .w_full()
             .flex()
             .flex_none()
             .items_center()
@@ -110,8 +111,16 @@ impl Shell {
             .px_2()
             .py_2()
             .bg(rgb(t.surface))
+            .border_b_1()
+            .border_color(rgb(t.border))
             .map(crate::hit!(format!("Section {name}")))
-            .child(div().truncate().child(name))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(name),
+            )
             .child(
                 div()
                     .text_sm()

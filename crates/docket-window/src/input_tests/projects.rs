@@ -139,11 +139,64 @@ fn grouped_finders() {
         s.hit("tile-alpha-1");
         s.draw();
         assert_eq!(s.state().epic.as_deref(), Some("alpha-1"));
+        s.side(gpui::NavigationDirection::Back);
+        assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+        s.side(gpui::NavigationDirection::Forward);
+        assert_eq!(s.state().epic.as_deref(), Some("alpha-1"));
         s.hit("gamma");
         s.draw();
         assert!(!s.state().all_projects);
         assert_eq!(s.state().tickets, "Dashboard");
     }
+}
+
+#[test]
+fn grouped_board_mixes_lanes_and_epic_tiles() {
+    let mut s = three_projects(1198.);
+    let root = s.dir.path().join("alpha");
+    for n in [3, 4] {
+        for suffix in ["", ".1"] {
+            let source = root.join(format!("tickets/alpha-1{suffix}.md"));
+            let text = fs::read_to_string(source)
+                .expect("template")
+                .replace("alpha-1", &format!("alpha-{n}"));
+            fs::File::create_new(root.join(format!("tickets/alpha-{n}{suffix}.md")))
+                .expect("new")
+                .write_all(text.as_bytes())
+                .expect("ticket");
+        }
+    }
+    s.shell.update(&mut s.app, |shell, cx| {
+        let mut model = Model::default();
+        for name in ["gamma", "alpha", "beta"] {
+            model.add_repo(docket_core::Repository::load(&s.dir.path().join(name)).expect("load"));
+        }
+        shell.model = Some(model);
+        shell.graph.invalidate();
+        cx.notify();
+    });
+    s.draw();
+    assert!(s.visible("beta-1.1"));
+    assert!(!s.visible("alpha-1.1"));
+    s.hit("tile-alpha-1");
+    s.draw();
+    assert!(s.visible("alpha-1.1"));
+    s.hit("Epic map");
+    s.draw();
+    assert!(s.visible("Section beta"));
+}
+
+#[test]
+fn grouped_board_reader_keeps_its_checkout_through_history() {
+    let mut s = three_projects(1198.);
+    s.hit("alpha-1.1");
+    s.draw();
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("alpha-1.1"));
+    s.side(gpui::NavigationDirection::Back);
+    s.side(gpui::NavigationDirection::Forward);
+    s.hit("Mark go");
+    assert!(s.dir.path().join("alpha/.git/docket/go/alpha-1.1").exists());
+    assert!(!s.dir.path().join("gamma/.git/docket/go/alpha-1.1").exists());
 }
 
 #[test]

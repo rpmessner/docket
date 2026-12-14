@@ -77,13 +77,37 @@ pub(super) fn receipt(action: &Action) -> String {
 }
 
 impl Shell {
+    pub(crate) fn ticket_question(
+        &mut self,
+        root: &std::path::Path,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.all_projects() {
+            if self.transition(crate::Event::ShowQuestions, None).is_ok() {
+                self.set_row(crate::scope::Row::Question(root.to_owned(), id.to_owned()));
+                self.scroll.questions = gpui::ScrollHandle::default();
+                cx.notify();
+            }
+        } else if self.checkout_root() == Some(root) {
+            self.click_question(id, Command::Focus, cx);
+        }
+    }
     pub(crate) fn badge(
         &self,
+        repo: &docket_core::Repository,
         ticket: &str,
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
-        let id = self.waiting_question(ticket)?.header.id.clone();
+        let id = self
+            .checkout_questions(&repo.root)
+            .iter()
+            .find(|q| q.header.ticket.as_deref() == Some(ticket) && waiting(q))?
+            .header
+            .id
+            .clone();
+        let root = repo.root.clone();
         Some(
             div()
                 .id(SharedString::from(format!("badge-{ticket}")))
@@ -101,7 +125,7 @@ impl Shell {
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |s, _, _, cx| {
                     cx.stop_propagation();
-                    s.click_question(&id, Command::Focus, cx);
+                    s.ticket_question(&root, &id, cx);
                 })),
         )
     }

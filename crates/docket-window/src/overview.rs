@@ -301,7 +301,7 @@ impl Overview {
                     .flex_none();
                 for d in chunk {
                     line = line.child(
-                        self.tile(*d, None, t, cx)
+                        self.tile(*d, None, d.content(t), t, cx)
                             .when_some(links(d), |tile, needs| tile.gap_1().child(needs)),
                     );
                 }
@@ -313,6 +313,7 @@ impl Overview {
     pub(crate) fn group_tiles(
         &self,
         items: &[crate::board::Project],
+        content: impl Fn(&crate::board::Project) -> Div,
         root: &std::path::Path,
         width: u32,
         t: Theme,
@@ -334,7 +335,7 @@ impl Overview {
                         .grid_cols(u16::try_from(columns).unwrap_or(1))
                         .gap_2()
                         .children(chunk.iter().map(|d| {
-                            let mut tile = self.tile(*d, Some(root), t, cx);
+                            let mut tile = self.tile(*d, Some(root), content(d), t, cx);
                             for blocker in &d.summary.blockers {
                                 let prefix = blocker
                                     .repo
@@ -358,6 +359,7 @@ impl Overview {
         &self,
         d: &impl Item,
         root: Option<&std::path::Path>,
+        content: Div,
         t: Theme,
         cx: &Context<Shell>,
     ) -> gpui::Stateful<Div> {
@@ -407,7 +409,7 @@ impl Overview {
                 s.open_tile(click.as_deref(), &id);
                 cx.notify();
             }))
-            .child(d.content(t))
+            .child(content)
     }
 }
 

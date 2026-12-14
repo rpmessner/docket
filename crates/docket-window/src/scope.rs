@@ -97,10 +97,20 @@ impl Shell {
         Some(self.repo)
     }
     pub(super) fn target_project(&mut self, root: &Path) -> bool {
+        if self.repo().is_some_and(|r| r.root == root) {
+            return true;
+        }
+        if !self.all_projects() || !self.ticket_repos().iter().any(|r| r.root == root) {
+            return false;
+        }
+        self.begin_visit();
         if let Scope::All(all) = &mut self.scope {
             all.target = Some(root.to_owned());
         }
-        self.repo().is_some_and(|r| r.root == root)
+        let map = std::mem::take(&mut self.graph.map);
+        self.graph = crate::graph::Viewport::default();
+        self.graph.map = map;
+        true
     }
     pub(super) fn combined_row(&self) -> &Row {
         match &self.scope {
@@ -172,7 +182,16 @@ impl Shell {
                             take(&mut self.scroll.timeline),
                             take(&mut self.scroll.backlog),
                         ],
-                        target: None,
+                        target: self
+                            .repo()
+                            .or_else(|| {
+                                self.model
+                                    .as_ref()?
+                                    .repos
+                                    .iter()
+                                    .find_map(crate::model::Checkout::readable)
+                            })
+                            .map(|r| r.root.clone()),
                         filters: crate::list::Filters::default(),
                         scroll: [
                             take(&mut self.scroll.questions),

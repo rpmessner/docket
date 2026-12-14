@@ -273,6 +273,7 @@ impl Shell {
                         .filter_map(|i| {
                             Some(match entries.get(i)? {
                                 Entry::Section(root, count) => div()
+                                    .w_full()
                                     .h(px(64.))
                                     .flex()
                                     .flex_col()

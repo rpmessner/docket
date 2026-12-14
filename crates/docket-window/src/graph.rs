@@ -645,7 +645,9 @@ impl Viewport {
             });
             let preview = self.batch.previewing();
             let highlighted = self.batch.ready.contains(&card.id);
-            let badge = view.badge(&card.id, t, cx);
+            let badge = view
+                .repo()
+                .and_then(|repo| view.badge(repo, &card.id, t, cx));
             let mut node = if preview {
                 camera.card(t, card, highlighted, !highlighted, badge.is_some())
             } else {
@@ -674,7 +676,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let visible = self.finder_visible() && self.screen.graph() && self.repo().is_some();
-        self.graph.animate(visible, self.started, start, cx);
+        // Combined tiles use summaries, not the hidden project’s animated diagrams.
+        let animate = visible && !(self.all_projects() && self.graph.on_map());
+        self.graph.animate(animate, self.started, start, cx);
         let board = self.finder_visible()
             && self.finder() == crate::State::Dashboard
             && (self.graph.on_map() || self.graph.board_epic().is_some());

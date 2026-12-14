@@ -29,6 +29,7 @@ docket_fsm::machine! {
 struct Place {
     root: PathBuf,
     combined: Option<crate::scope::Row>,
+    ticket_root: Option<PathBuf>,
     on_map: bool,
     filter: Option<docket_core::graph::EpicGroup>,
     highlight: Option<String>,
@@ -121,6 +122,15 @@ impl Shell {
     fn entry(&self) -> Option<Entry> {
         let place = Place {
             combined: self.all_projects().then(|| self.combined_row().clone()),
+            ticket_root: self
+                .repo()
+                .filter(|_| {
+                    self.all_projects()
+                        && (self.screen.drawer()
+                            || (self.screen.graph() && !self.graph.on_map())
+                            || self.graph.board_epic().is_some())
+                })
+                .map(|r| r.root.clone()),
             on_map: self.graph.on_map(),
             filter: self.graph.map.filter,
             highlight: self.graph.highlighted_epic(),
@@ -192,13 +202,10 @@ impl Shell {
     fn destination(&self, entry: &Entry) -> Option<Destination> {
         use crate::scope::Row;
         let p = &entry.place;
-        let index = self
-            .model
-            .as_ref()?
-            .repos
-            .iter()
-            .position(|r| r.root == p.root)?;
-        let checkout = self.model.as_ref()?.repos.get(index)?;
+        let repos = &self.model.as_ref()?.repos;
+        let locate = |root: &PathBuf| repos.iter().position(|r| &r.root == root);
+        let index = locate(&p.root)?;
+        let checkout = repos.get(index)?;
         if p.combined.is_none()
             && checkout.watched()
             && (!p.decision.pulls() || !p.layout.decisions())
@@ -208,6 +215,11 @@ impl Shell {
         if !checkout.lists_pulls() {
             return None;
         }
+        let ticket_index = match &p.ticket_root {
+            Some(root) => locate(root)?,
+            None => index,
+        };
+        let checkout = self.model.as_ref()?.repos.get(ticket_index)?;
         if let Some(board) = &p.board
             && p.finder == Screen::Dashboard
         {
@@ -253,12 +265,7 @@ impl Shell {
             }
         }
         let decision = match &p.combined {
-            Some(Row::Question(root, _) | Row::Pull(root, _)) => self
-                .model
-                .as_ref()?
-                .repos
-                .iter()
-                .position(|r| &r.root == root)?,
+            Some(Row::Question(root, _) | Row::Pull(root, _)) => locate(root)?,
             Some(Row::List) | None => index,
         };
         let questions = self.repo_questions(decision);
@@ -287,7 +294,7 @@ impl Shell {
         }
         Some(Destination {
             index,
-            page: self.history_page(index, p.page.as_deref(), false)?,
+            page: self.history_page(ticket_index, p.page.as_deref(), false)?,
             preview: self.history_page(decision, p.preview.as_deref(), true)?,
             step_page: self.history_page(index, p.step_page.as_deref(), true)?,
         })
@@ -301,7 +308,16 @@ impl Shell {
             self.apply_transition(Nav::Switch, None)?;
         }
         self.restore_scope(p.combined.as_ref());
-        self.filters.insert(p.root.clone(), entry.filters.clone());
+        if let crate::scope::Scope::All(all) = &mut self.scope {
+            all.filters = entry.filters.clone();
+            if let Some(root) = &p.ticket_root
+                && !self.target_project(root)
+            {
+                return Err("Ticket project unavailable".into());
+            }
+        } else {
+            self.filters.insert(p.root.clone(), entry.filters.clone());
+        }
         self.search = None;
         self.restore_finder(p)?;
         self.graph.restore_map(&entry.map);

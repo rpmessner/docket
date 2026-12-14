@@ -131,7 +131,7 @@ impl Shell {
             .map_or(&[], Vec::as_slice)
     }
     pub(super) fn waiting_question(&self, id: &str) -> Option<&Question> {
-        self.repo_questions(self.repo)
+        self.repo_questions(self.ticket_index()?)
             .iter()
             .find(|q| q.header.ticket.as_deref() == Some(id) && waiting(q))
     }

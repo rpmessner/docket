@@ -101,15 +101,26 @@ impl Shell {
         let mut done = 0_usize;
         let mode = self.filters().board;
         for repo in self.ticket_repos() {
-            let tiles = projects(repo, self.live.as_ref());
+            let mut tiles = projects(repo, self.live.as_ref());
             let pages = tiles.iter().filter(|p| p.id.is_some()).count();
             let section = div().id(SharedString::from(repo.root.to_string_lossy().into_owned()));
             if pages >= 3 {
+                for tile in &tiles {
+                    let [_, _, _, closed] = tile.counts;
+                    done = done.saturating_add(closed);
+                }
+                if !mode.visible(State::Ready) {
+                    tiles.retain(|tile| tile.counts.first().is_some_and(|n| *n > 0));
+                    if tiles.is_empty() {
+                        continue;
+                    }
+                }
                 list = list.child(
                     section
                         .child(Self::section(&repo.root, tiles.len(), t))
                         .child(self.graph.map.group_tiles(
                             &tiles,
+                            |p| p.content(t),
                             &repo.root,
                             self.ticket_width(),
                             t,
@@ -512,9 +523,7 @@ impl Theme {
                     .items_center()
                     .child(div().flex_1().min_w_0().child(self.metadata(card, cx)))
                     .children(Shell::go_marker(repo, &card.ticket.id, self))
-                    .when(!shell.all_projects(), |d| {
-                        d.children(shell.badge(&card.ticket.id, self, cx))
-                    }),
+                    .children(shell.badge(repo, &card.ticket.id, self, cx)),
             )
     }
 

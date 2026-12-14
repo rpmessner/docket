@@ -103,9 +103,6 @@ impl Shell {
             if !self.all_projects() || !self.target_project(root) {
                 return;
             }
-            let map = std::mem::take(&mut self.graph.map);
-            self.graph = Viewport::default();
-            self.graph.map = map;
             self.prepare();
         }
         drop(self.epic_map(None, Some(id)));
@@ -133,7 +130,14 @@ impl Shell {
                         repo.root.to_string_lossy().into_owned(),
                     ))
                     .child(Self::section(&repo.root, tiles.len(), t))
-                    .child(map.group_tiles(&tiles, &repo.root, self.ticket_width(), t, cx)),
+                    .child(map.group_tiles(
+                        &tiles,
+                        |p| graph_tile(&p.summary, p.title.clone(), 100, t),
+                        &repo.root,
+                        self.ticket_width(),
+                        t,
+                        cx,
+                    )),
             );
         }
         self.graph.map_keys(
@@ -248,39 +252,41 @@ impl Item for Diagram {
         self.summary.group
     }
     fn content(&self, t: Theme) -> Div {
-        let summary = &self.summary;
-        let mut heading = div().flex().items_center().gap_2();
-        if summary.group == EpicGroup::Active {
-            let opacity = std::time::Duration::from_millis(self.light)
-                .div_duration_f32(std::time::Duration::from_millis(100));
-            heading = heading.child(
-                div()
-                    .flex_none()
-                    .size_2()
-                    .rounded_full()
-                    .bg(rgb(t.accent))
-                    .opacity(opacity),
-            );
-        }
-        heading = heading.child(div().flex_1().min_w_0().child(self.title.clone()));
-        if summary.group == EpicGroup::Finished {
-            heading.child(
-                div()
-                    .text_color(rgb(t.muted))
-                    .child(summary.total.to_string()),
-            )
-        } else {
-            div().flex().flex_col().gap_1().child(heading).child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .child(format!("{}/{} done", summary.closed, summary.total))
-                    .child(format!("{} ready", summary.ready))
-                    .child(format!("{} Go", summary.go)),
-            )
-        }
+        graph_tile(&self.summary, self.title.clone(), self.light, t)
+    }
+}
+fn graph_tile(summary: &docket_core::graph::Summary, title: String, light: u64, t: Theme) -> Div {
+    let mut heading = div().flex().items_center().gap_2();
+    if summary.group == EpicGroup::Active {
+        let opacity = std::time::Duration::from_millis(light)
+            .div_duration_f32(std::time::Duration::from_millis(100));
+        heading = heading.child(
+            div()
+                .flex_none()
+                .size_2()
+                .rounded_full()
+                .bg(rgb(t.accent))
+                .opacity(opacity),
+        );
+    }
+    heading = heading.child(div().flex_1().min_w_0().child(title));
+    if summary.group == EpicGroup::Finished {
+        heading.child(
+            div()
+                .text_color(rgb(t.muted))
+                .child(summary.total.to_string()),
+        )
+    } else {
+        div().flex().flex_col().gap_1().child(heading).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .text_xs()
+                .text_color(rgb(t.muted))
+                .child(format!("{}/{} done", summary.closed, summary.total))
+                .child(format!("{} ready", summary.ready))
+                .child(format!("{} Go", summary.go)),
+        )
     }
 }

@@ -257,6 +257,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         let id = self.waiting_question(ticket)?.header.id.clone();
+        let root = self.repo()?.root.clone();
         Some(
             div()
                 .id("question")
@@ -266,7 +267,11 @@ impl Shell {
                 .hover(Styled::underline)
                 .child("View open question →")
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    s.activate(Event::ShowQuestions, Some(id.clone()), cx);
+                    if s.all_projects() {
+                        s.ticket_question(&root, &id, cx);
+                    } else {
+                        s.activate(Event::ShowQuestions, Some(id.clone()), cx);
+                    }
                 })),
         )
     }
