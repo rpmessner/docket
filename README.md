@@ -241,7 +241,10 @@ no Herdr notices, even to the original asker or a labeled coordinator. The CLI s
 saves answers and prints `not a configured repo: no notice sent`.
 
 Open one top-level Herdr agent session in the repo’s **main checkout**, not a linked
-worktree. Start with `docket capacity --json` to see which approved tickets fit.
+worktree. Start with `docket capacity --json`. `next` lists the first IDs from
+`docket ready --go --unclaimed` that fit the free slots. `excluded` counts otherwise ready
+approvals by reason: `held`, `waiting_on_you` or `building`. If Herdr is unavailable,
+`next` is empty and `excluded` is null. Wait before starting work.
 No terminal address or label is needed. Run `docket coordinator --json` to see which
 terminal the window will notify and why.
 

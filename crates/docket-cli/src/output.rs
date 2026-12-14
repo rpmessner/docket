@@ -140,13 +140,13 @@ struct Ready<'a> {
     pulls_checked: Option<bool>,
 }
 #[derive(Default)]
-struct Facts {
+pub(super) struct Facts {
     holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
     questions: Vec<docket_core::question::Question>,
     steps: std::collections::BTreeSet<String>,
 }
 impl Facts {
-    fn read(repo: &Repository) -> io::Result<Self> {
+    pub(super) fn read(repo: &Repository) -> io::Result<Self> {
         let holds = repo
             .active_holds(&docket_core::coordinator::Config::read()?.repos)
             .map_err(io::Error::other)?;
@@ -175,10 +175,10 @@ impl Facts {
             steps,
         })
     }
-    fn pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
+    pub(super) fn pickup(&self, ticket: &Ticket, live: bool) -> docket_core::pickup::Pickup {
         let hold = self.holds.get(&ticket.id);
         docket_core::pickup::classify(
-            docket_core::pickup::building(ticket, hold, false),
+            docket_core::pickup::building(ticket, hold, live),
             hold.map(|h| h.waits_on.as_str()),
             self.steps.contains(&ticket.id)
                 || docket_core::pickup::open_question(&self.questions, &ticket.id).is_some(),
@@ -218,7 +218,8 @@ pub(crate) fn tickets(
         Facts::default()
     };
     if matches!(list, List::Go { unclaimed: true }) {
-        tickets.retain(|ticket| facts.pickup(ticket) == docket_core::pickup::Pickup::Unclaimed);
+        tickets
+            .retain(|ticket| facts.pickup(ticket, false) == docket_core::pickup::Pickup::Unclaimed);
     }
     if use_json {
         if matches!(list, List::All) {
@@ -230,7 +231,7 @@ pub(crate) fn tickets(
                 .map(|ticket| Ready {
                     ticket,
                     stale_claim: docket_core::graph::stale_claim(ticket, live),
-                    pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
+                    pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket, false)),
                     hold: facts.holds.get(&ticket.id),
                     pulls_checked: matches!(list, List::Go { .. }).then_some(false),
                 })

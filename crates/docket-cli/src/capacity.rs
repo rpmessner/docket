@@ -3,6 +3,7 @@ use docket_core::{
     Repository,
     capacity::{Capacity, Limits},
     herdr,
+    pickup::Pickup,
 };
 use serde::Serialize;
 use std::{
@@ -17,6 +18,14 @@ struct Report<'a> {
     ids: Option<Vec<&'a str>>,
     status: &'static str,
     next: Vec<&'a str>,
+    excluded: Option<Excluded>,
+}
+
+#[derive(Default, Serialize)]
+struct Excluded {
+    held: usize,
+    waiting_on_you: usize,
+    building: usize,
 }
 
 pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
@@ -37,20 +46,38 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             .filter_map(|label| herdr::ticket_ids(label).next())
             .collect()
     });
-    let next = builds.as_ref().map_or_else(Vec::new, |labels| {
+    let mut next = Vec::new();
+    let excluded = if let Some(labels) = &builds {
         let live = herdr::building_ids(labels);
-        repo.ready_go_with_live(None, None, Some(&live))
-            .into_iter()
-            .take(capacity.remaining.unwrap_or(usize::MAX))
-            .map(|ticket| ticket.id.as_str())
-            .collect()
-    });
+        let facts = output::Facts::read(repo)?;
+        let mut counts = Excluded::default();
+        // Apply liveness at pickup, not readiness, so otherwise ready builds get counted.
+        for ticket in repo.ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
+        {
+            let count = match facts.pickup(ticket, live.contains(&ticket.id)) {
+                Pickup::Held => &mut counts.held,
+                Pickup::WaitingOnYou => &mut counts.waiting_on_you,
+                Pickup::Building => &mut counts.building,
+                Pickup::Unclaimed => {
+                    if capacity.remaining.is_none_or(|slots| next.len() < slots) {
+                        next.push(ticket.id.as_str());
+                    }
+                    continue;
+                }
+            };
+            *count = count.saturating_add(1);
+        }
+        Some(counts)
+    } else {
+        None
+    };
     if json {
         output::json(&Report {
             capacity,
             ids,
             status,
             next,
+            excluded,
         })
     } else {
         let mut out = io::stdout().lock();
