@@ -12,6 +12,7 @@ pub mod graph;
 pub mod herdr;
 mod layout;
 pub mod pickup;
+pub mod pull;
 pub mod question;
 mod repository;
 pub mod status;

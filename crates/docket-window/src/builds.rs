@@ -87,6 +87,7 @@ impl Shell {
                                 Some(repo)
                             }
                             crate::model::Health::Readable(_)
+                            | crate::model::Health::Watched
                             | crate::model::Health::Unreadable { .. } => None,
                         })
                         .ok_or_else(|| std::io::Error::other("repository changed"))

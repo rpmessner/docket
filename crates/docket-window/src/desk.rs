@@ -118,6 +118,9 @@ impl Default for Desk {
 }
 impl Shell {
     pub(super) fn pane(&mut self, event: Event) -> Result<(), String> {
+        if self.watched() && event != Event::Decisions {
+            return Err("Watched for pull requests only.".into());
+        }
         let next = step(self.desk.layout, event)
             .map_err(|_reason| "Use Tickets or Decisions in a narrow window.")?;
         self.begin_visit();
@@ -200,6 +203,12 @@ impl Shell {
         } else {
             format!("{:?}", self.desk.decision)
         })
+    }
+    pub(super) fn watched(&self) -> bool {
+        self.model
+            .as_ref()
+            .and_then(|m| m.repos.get(self.repo))
+            .is_some_and(crate::model::Checkout::watched)
     }
     pub(super) fn checkout_root(&self) -> Option<&std::path::Path> {
         Some(&self.model.as_ref()?.repos.get(self.repo)?.root)
@@ -290,6 +299,15 @@ impl Shell {
                 .map_err(|e| format!("{e:?}"))?
                 .to;
         }
+        if self.watched() {
+            self.layout(Event::Decisions);
+            if !self.desk.decision.pulls() {
+                self.desk.decision =
+                    navigation::step(self.desk.decision, navigation::Event::ShowPulls)
+                        .map_err(|e| format!("{e:?}"))?
+                        .to;
+            }
+        }
         if self.desk.decision.pulls() {
             self.pulls.navigate(event);
         }
@@ -304,6 +322,9 @@ impl Shell {
         let from = self.current();
         let previous = self.desk.decision;
         let next = navigation::step(previous, event).map_err(|e| format!("{e:?}"))?;
+        if self.watched() && !next.to.pulls() {
+            return Err("Watched for pull requests only.".into());
+        }
         if !next.effects.contains(&Effect::Respond) {
             self.begin_visit();
         }
@@ -401,7 +422,7 @@ impl Shell {
     }
     fn set_layout(&mut self, layout: State) {
         self.desk.layout = layout;
-        if !layout.split() {
+        if !self.split_visible() {
             self.cancel_divider();
         }
     }
@@ -423,7 +444,10 @@ impl Shell {
             )
     }
     pub(super) fn tickets_visible(&self) -> bool {
-        self.desk.layout != State::NarrowDecisions
+        !self.watched() && self.desk.layout != State::NarrowDecisions
+    }
+    pub(super) fn split_visible(&self) -> bool {
+        !self.watched() && self.desk.layout.split()
     }
     pub(super) fn current(&self) -> navigation::State {
         if self.desk.layout.decisions() {
@@ -434,7 +458,7 @@ impl Shell {
     }
     pub(super) fn ticket_width(&self) -> u32 {
         let width = u32::from(self.size.width);
-        if self.desk.layout.split() {
+        if self.split_visible() {
             self.divider.width(width)
         } else {
             width

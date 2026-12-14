@@ -10,6 +10,7 @@ Locations are pinned to `0c97dcb` under `crates/docket-<crate>/src/` so they rem
 |---|---|---|
 | Watch | window/watch.rs:4,10,26,35 Linux inotify via rustix, nonblocking fd, nearest existing ancestor, wake on edit or replacement | Replace with a directory watcher (e.g. kqueue); preserve arming before reads, missing directories and rename wakeups. |
 | Open beneath repo | window/drawer.rs:32–42, evidence.rs:50,96 Linux openat2, beneath root without symlinks, nonblocking | Implement equivalent race-safe descriptor-relative traversal; don't substitute a path check followed by open. |
+| Watched approvals | `docket_platform::data_dir()` uses absolute XDG_DATA_HOME or ~/.local/share, then docket/. | Keep durable records separate from caches and shared by CLI and window. |
 | Config and registry | window/lib.rs:283 absolute XDG_CONFIG_HOME or ~/.config; core/config.rs:58 FOREMAN_CONFIG_DIR or ~/.config/foreman independently. Portable home lookup for `~`: core/config.rs:51, window/model.rs:127. | Choose a user config location, retain overrides and legacy lookup. |
 | Journal | window/journal.rs:35 XDG_STATE_HOME or ~/.local/state; :26,108,118 Unix 0600, no-follow and inode cursor; :50 portable file lock | Choose persistent state directory; verify no-follow, locking and identity across rotation. |
 | Theme source | window/theme.rs:28, model.rs:101 Omarchy colors.toml under the same state base (Linux desktop convention) | Supply a watchable palette or use the existing dark fallback. |

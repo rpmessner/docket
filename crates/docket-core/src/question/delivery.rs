@@ -55,6 +55,18 @@ pub fn coordinator(address: String, id: &str) -> Result<(), String> {
     tell(address, id, State::Answered, "answered accept")
 }
 
+/// Notify the coordinator without including any pull title or body.
+/// # Errors
+/// Refuses malformed URLs and reports failed delivery.
+pub fn watched_pull(address: String, url: &str) -> Result<(), String> {
+    if crate::forge::pull_identity(url).is_none() || url.len() > 4000 {
+        return Err("Invalid pull URL".into());
+    }
+    let line = format!("[docket pull] Approved. Verify: docket pull show {url} --json");
+    let name = get(&address)?.name;
+    guarded(&Asker { name, address }, &line, &line).map_err(DeliveryError::reason)
+}
+
 /// Choose the recipient after publication. Fall back only before attempting a send:
 /// a timeout is not evidence that the first paste failed.
 pub fn answer(

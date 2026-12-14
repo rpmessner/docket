@@ -208,7 +208,7 @@ impl Shell {
         if let Some(log) = &self.journal {
             log.record(
                 self.source,
-                self.repo().map(|r| model::name(&r.root)),
+                self.checkout_root().map(model::name),
                 self.epic(),
                 detail,
             );
@@ -277,8 +277,11 @@ impl Shell {
             return self.decision_transition(event, target);
         }
         let from = self.current();
+        if self.watched() && event != Event::Switch {
+            return Err("Watched for pull requests only.".into());
+        }
         let target = if event == Event::Switch {
-            self.repo().map(|r| model::name(&r.root))
+            self.checkout_root().map(model::name)
         } else {
             target
         };

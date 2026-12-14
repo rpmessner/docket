@@ -86,6 +86,12 @@ impl Shell {
     }
 
     pub(super) fn connection_text(&self, root: &Path, detail: bool) -> Option<String> {
+        if let Some(contact) = self.model.as_ref()?.watched_contacts.get(root) {
+            return contact
+                .name
+                .as_ref()
+                .map(|name| format!("Coordinator: {name}"));
+        }
         let link = self.link(root)?;
         if self.starting(link) {
             return Some("Starting coordinator…".into());
