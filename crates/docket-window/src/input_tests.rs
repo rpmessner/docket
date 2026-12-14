@@ -9,6 +9,7 @@ use std::{fs, io::Write, time::Duration};
 
 mod answered;
 mod divider;
+mod finished;
 mod history;
 mod list;
 mod pane_pulls;

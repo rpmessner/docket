@@ -116,7 +116,10 @@ impl Shell {
                 .flex_col()
                 .size_full()
                 .child(map.map_bar(t, cx))
-                .child(map.tiles(projects, self.ticket_width(), t, cx, |_| None))
+                .children(self.epic_message(repo, t, cx))
+                .child(map.tiles(projects, self.ticket_width(), t, cx, |p| {
+                    self.finished_action(repo, p.id(), t, cx)
+                }))
         } else {
             t.board(&self.dashboard(repo), repo, self, false, cx)
         };
@@ -150,9 +153,17 @@ impl Shell {
                 list = list.child(
                     section
                         .child(Self::section(&repo.root, tiles.len(), t))
+                        .children(self.epic_message(repo, t, cx))
                         .child(self.graph.map.group_tiles(
                             &tiles,
-                            |p| p.content(t),
+                            |p| {
+                                div().child(p.content(t)).children(self.finished_action(
+                                    repo,
+                                    p.id(),
+                                    t,
+                                    cx,
+                                ))
+                            },
                             &repo.root,
                             self.ticket_width(),
                             t,
@@ -410,8 +421,14 @@ impl Theme {
                     .border_t_1()
                     .border_color(rgb(self.border))
                     .pb_3()
-                    .child(self.project(row, colors, &repo.root, cx))
-                    .child(cards),
+                    .child(self.project(row, &repo.root, cx))
+                    .children(
+                        row.epic_id
+                            .and_then(|id| shell.finished_action(repo, id, self, cx)),
+                    )
+                    .when(row.done != row.total || mode.visible(State::Closed), |d| {
+                        d.child(cards)
+                    }),
             );
         }
         if mode.visible(State::Ready)
@@ -440,17 +457,12 @@ impl Theme {
                     cx,
                 ))
             })
+            .children(shell.epic_message(repo, self, cx))
             .child(headings)
             .child(rows)
     }
 
-    fn project(
-        self,
-        row: &Row<'_>,
-        colors: [u32; 4],
-        root: &std::path::Path,
-        cx: &Context<Shell>,
-    ) -> Div {
+    fn project(self, row: &Row<'_>, root: &std::path::Path, cx: &Context<Shell>) -> Div {
         let mut bar = div()
             .flex()
             .h(px(BAR_HEIGHT))
@@ -458,12 +470,20 @@ impl Theme {
             .max_w(gpui::relative(BAR_MAX_FRACTION))
             .rounded_full()
             .overflow_hidden();
-        for (cell, color) in row.cells.iter().zip(colors).rev() {
+        for (count, color, part) in [
+            (row.done, self.closed, "done"),
+            (row.total.saturating_sub(row.done), self.border, "remaining"),
+        ] {
             bar = bar.child(
                 div()
                     .h_full()
                     .flex_basis(px(0.))
-                    .flex_grow(f32::from(u16::try_from(cell.count).unwrap_or(u16::MAX)))
+                    .flex_grow(f32::from(u16::try_from(count).unwrap_or(u16::MAX)))
+                    .map(crate::hit!(format!("progress {} {part}", row.title)))
+                    .id(SharedString::from(format!(
+                        "{}-{part}",
+                        row.epic_id.unwrap_or(UNASSIGNED)
+                    )))
                     .bg(rgb(color)),
             );
         }

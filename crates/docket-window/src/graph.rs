@@ -545,17 +545,31 @@ impl Viewport {
             .child(bar)
             .map(|el| self.map_keys(el, cx))
             .children(self.back_link(t, cx))
+            .children(
+                shell
+                    .repo()
+                    .and_then(|repo| shell.epic_message(repo, t, cx)),
+            )
             .child(self.batch_bar(t, diagram, cx))
             .map(|el| {
                 if self.on_map() {
                     el.child(
                         self.map
                             .tiles(self.diagrams(), shell.ticket_width(), t, cx, |d| {
-                                self.needs(d, t, cx)
+                                shell
+                                    .repo()
+                                    .and_then(|repo| shell.finished_action(repo, &d.id, t, cx))
+                                    .or_else(|| self.needs(d, t, cx))
                             }),
                     )
                 } else {
-                    el.when_some(self.needs(diagram, t, cx), |el, needs| {
+                    el.children(
+                        shell
+                            .repo()
+                            .and_then(|repo| shell.finished_action(repo, &diagram.id, t, cx))
+                            .map(Styled::px_4),
+                    )
+                    .when_some(self.needs(diagram, t, cx), |el, needs| {
                         el.child(
                             div()
                                 .id(("focus-needs", self.current))
@@ -816,13 +830,12 @@ impl Camera {
         (top, point(right, top.y.saturating_add(height)))
     }
     fn card(self, t: Theme, card: &diagram::Card, chosen: bool, faded: bool, badge: bool) -> Div {
-        let [building, ready, blocked] = t.colors;
-        let color = match card.state {
-            Status::Building => building,
-            Status::Ready if card.in_review => t.accent,
-            Status::Ready => ready,
-            Status::Blocked => blocked,
-            Status::Closed => t.closed,
+        let color = if card.finished {
+            t.closed
+        } else if card.state == Status::Ready && card.in_review {
+            t.accent
+        } else {
+            t.color(card.state)
         };
         let closed = matches!(card.state, Status::Closed);
         let (min, max) = self.card_bounds(card.origin);
