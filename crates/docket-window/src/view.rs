@@ -100,12 +100,40 @@ impl Theme {
 }
 
 impl Shell {
+    pub(crate) fn section(root: &std::path::Path, count: usize, t: Theme) -> Div {
+        let name = model::name(root);
+        div()
+            .w_full()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_2()
+            .bg(rgb(t.surface))
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .map(crate::hit!(format!("Section {name}")))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(name),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.muted))
+                    .child(count.to_string()),
+            )
+    }
     fn body(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_1().min_h_0();
         if self.screen.list() {
             body = body.child(self.list_view(t, cx));
         } else if self.screen.backlog() {
-            body = body.child(self.backlog_view(repo, t, cx));
+            body = body.child(self.backlog_view(t, cx));
         } else if self.screen.timeline() {
             body = body.child(self.timeline_view(t, cx));
         } else if self.screen.graph() {

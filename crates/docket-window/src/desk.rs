@@ -210,10 +210,12 @@ impl Shell {
         })
     }
     pub(super) fn watched(&self) -> bool {
-        self.model
-            .as_ref()
-            .and_then(|m| m.repos.get(self.repo))
-            .is_some_and(crate::model::Checkout::watched)
+        !self.all_projects()
+            && self
+                .model
+                .as_ref()
+                .and_then(|m| m.repos.get(self.repo))
+                .is_some_and(crate::model::Checkout::watched)
     }
     pub(super) fn checkout_root(&self) -> Option<&std::path::Path> {
         Some(&self.model.as_ref()?.repos.get(self.repo)?.root)

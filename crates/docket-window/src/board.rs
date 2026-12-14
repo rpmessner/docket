@@ -73,6 +73,9 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
+        if self.all_projects() && self.graph.board_epic().is_none() {
+            return self.grouped_board(t, cx);
+        }
         let map = &self.graph.map;
         let projects = self.graph.projects();
         let content = if self.graph.on_map() && !projects.is_empty() {
@@ -83,8 +86,78 @@ impl Shell {
                 .child(map.map_bar(t, cx))
                 .child(map.tiles(projects, self.ticket_width(), t, cx, |_| None))
         } else {
-            t.board(&self.dashboard(repo), self, cx)
+            t.board(&self.dashboard(repo), repo, self, false, cx)
         };
+        self.graph.map_keys(content, cx)
+    }
+    fn grouped_board(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let mut list = div()
+            .id("all-boards")
+            .size_full()
+            .track_scroll(&self.scroll.board)
+            .overflow_y_scroll()
+            .px_4();
+        let mut empty = true;
+        let mut done = 0_usize;
+        let mode = self.filters().board;
+        for repo in self.ticket_repos() {
+            let mut tiles = projects(repo, self.live.as_ref());
+            let pages = tiles.iter().filter(|p| p.id.is_some()).count();
+            let section = div().id(SharedString::from(repo.root.to_string_lossy().into_owned()));
+            if pages >= 3 {
+                for tile in &tiles {
+                    let [_, _, _, closed] = tile.counts;
+                    done = done.saturating_add(closed);
+                }
+                if !mode.visible(State::Ready) {
+                    tiles.retain(|tile| tile.counts.first().is_some_and(|n| *n > 0));
+                    if tiles.is_empty() {
+                        continue;
+                    }
+                }
+                list = list.child(
+                    section
+                        .child(Self::section(&repo.root, tiles.len(), t))
+                        .child(self.graph.map.group_tiles(
+                            &tiles,
+                            |p| p.content(t),
+                            &repo.root,
+                            self.ticket_width(),
+                            t,
+                            cx,
+                        )),
+                );
+            } else {
+                let board = project_board(repo, self.live.as_ref(), Scope::All);
+                let [blocked, _, _, closed] = &board.headers;
+                done = done.saturating_add(closed.count);
+                let count = board
+                    .headers
+                    .iter()
+                    .map(|h| h.count)
+                    .fold(0, usize::saturating_add);
+                if count == 0 || (!mode.visible(State::Ready) && blocked.count == 0) {
+                    continue;
+                }
+                list = list.child(
+                    section
+                        .child(Self::section(&repo.root, count, t))
+                        .child(t.board(&board, repo, self, true, cx)),
+                );
+            }
+            empty = false;
+        }
+        let content = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(
+                div()
+                    .px_4()
+                    .pb_2()
+                    .child(t.board_heading(mode, done, false, cx)),
+            )
+            .child(list.when(empty, |d| d.child("No matching tickets.")));
         self.graph.map_keys(content, cx)
     }
 }
@@ -190,13 +263,14 @@ impl Theme {
         cell: &docket_core::graph::dashboard::Cell<'_>,
         epic: Option<&str>,
         state: State,
+        repo: &docket_core::Repository,
         shell: &Shell,
         cx: &Context<Shell>,
     ) -> Div {
         let cards = column().flex_col().gap(px(CARD_GAP)).children(
             cell.cards
                 .iter()
-                .map(|card| self.card(card, self.color(state), shell, cx)),
+                .map(|card| self.card(card, self.color(state), repo, shell, cx)),
         );
         let hidden = cell.count.saturating_sub(cell.cards.len());
         if hidden == 0 {
@@ -221,11 +295,7 @@ impl Theme {
                 .on_click(cx.listener(move |s, _, _, cx| s.view_all(epic.as_deref(), state, cx))),
         )
     }
-    pub(super) fn board(self, board: &Dashboard<'_>, shell: &Shell, cx: &Context<Shell>) -> Div {
-        let mode = shell.filters().board;
-        let [blocked, _, _, done] = &board.headers;
-        let scroll = &shell.scroll;
-        let colors = board.headers.each_ref().map(|h| self.color(h.state));
+    fn lane_titles(self, board: &Dashboard<'_>, mode: mode::State, colors: [u32; 4]) -> Div {
         let mut headings = columns()
             .flex_none()
             .py_3()
@@ -253,12 +323,29 @@ impl Theme {
                     ),
             );
         }
+        headings
+    }
+    fn board(
+        self,
+        board: &Dashboard<'_>,
+        repo: &docket_core::Repository,
+        shell: &Shell,
+        inline: bool,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let mode = shell.filters().board;
+        let [blocked, _, _, done] = &board.headers;
+        let scroll = &shell.scroll;
+        let colors = board.headers.each_ref().map(|h| self.color(h.state));
+        let headings = self.lane_titles(board, mode, colors);
         let mut rows = div()
             .id("projects")
-            .track_scroll(&scroll.board)
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
+            .when(!inline, |d| {
+                d.track_scroll(&scroll.board)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+            })
             .pb_4();
         if !mode.visible(State::Ready) && blocked.count == 0 {
             rows = rows.child(
@@ -282,7 +369,8 @@ impl Theme {
             }
             for (cell, header) in row.cells.iter().zip(&board.headers) {
                 if mode.visible(header.state) {
-                    cards = cards.child(self.cell(cell, row.epic_id, header.state, shell, cx));
+                    cards =
+                        cards.child(self.cell(cell, row.epic_id, header.state, repo, shell, cx));
                 }
             }
             rows = rows.child(
@@ -290,7 +378,7 @@ impl Theme {
                     .border_t_1()
                     .border_color(rgb(self.border))
                     .pb_3()
-                    .child(self.project(row, colors, cx))
+                    .child(self.project(row, colors, &repo.root, cx))
                     .child(cards),
             );
         }
@@ -300,7 +388,7 @@ impl Theme {
             rows = rows.child(
                 div()
                     .id("finished")
-                    .track_scroll(&scroll.finished)
+                    .when(!inline, |d| d.track_scroll(&scroll.finished))
                     .overflow_x_scroll()
                     .whitespace_nowrap()
                     .text_xs()
@@ -312,14 +400,25 @@ impl Theme {
         div()
             .flex()
             .flex_col()
-            .size_full()
-            .px_4()
-            .child(self.board_heading(mode, done.count, !shell.graph.projects().is_empty(), cx))
+            .when(!inline, |d| {
+                d.size_full().px_4().child(self.board_heading(
+                    mode,
+                    done.count,
+                    !shell.graph.projects().is_empty(),
+                    cx,
+                ))
+            })
             .child(headings)
             .child(rows)
     }
 
-    fn project(self, row: &Row<'_>, colors: [u32; 4], cx: &Context<Shell>) -> Div {
+    fn project(
+        self,
+        row: &Row<'_>,
+        colors: [u32; 4],
+        root: &std::path::Path,
+        cx: &Context<Shell>,
+    ) -> Div {
         let mut bar = div()
             .flex()
             .h(px(BAR_HEIGHT))
@@ -343,13 +442,16 @@ impl Theme {
         let mut heading = columns().py_2().items_center();
         if let Some(id) = row.epic_id {
             let id = id.to_owned();
+            let root = root.to_owned();
             heading = heading.child(
                 title
                     .id(SharedString::from(id.clone()))
                     .cursor_pointer()
                     .hover(|s| s.text_color(rgb(self.accent)))
                     .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.activate(Event::ShowGraph, Some(id.clone()), cx);
+                        if shell.target_project(&root) {
+                            shell.activate(Event::ShowGraph, Some(id.clone()), cx);
+                        }
                     })),
             );
         } else {
@@ -369,10 +471,12 @@ impl Theme {
         self,
         card: &Card<'_>,
         color: u32,
+        repo: &docket_core::Repository,
         shell: &Shell,
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
         let id = card.ticket.id.clone();
+        let root = repo.root.clone();
         div()
             .id(SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
@@ -392,7 +496,9 @@ impl Theme {
                 card.hover(|s| s.bg(rgb(self.border)))
             })
             .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.activate(Event::Pick, Some(id.clone()), cx);
+                if shell.target_project(&root) {
+                    shell.activate(Event::Pick, Some(id.clone()), cx);
+                }
             }))
             .child(
                 div()
@@ -416,8 +522,8 @@ impl Theme {
                     .flex()
                     .items_center()
                     .child(div().flex_1().min_w_0().child(self.metadata(card, cx)))
-                    .children(shell.go_marker(&card.ticket.id, self))
-                    .children(shell.badge(&card.ticket.id, self, cx)),
+                    .children(Shell::go_marker(repo, &card.ticket.id, self))
+                    .children(shell.badge(repo, &card.ticket.id, self, cx)),
             )
     }
 

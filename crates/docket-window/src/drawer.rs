@@ -133,10 +133,11 @@ impl Shell {
         let id = target
             .filter(|id| Some(*id) == self.ticket_id())
             .ok_or("Open that ticket first.")?;
+        let index = self.ticket_index().ok_or("Repository unavailable.")?;
         let checkout = self
             .model
             .as_mut()
-            .and_then(|model| model.repos.get_mut(self.repo))
+            .and_then(|model| model.repos.get_mut(index))
             .ok_or("Repository unavailable.")?;
         let crate::model::Health::Readable(repo) = &mut checkout.health else {
             return Err("Repository unavailable.".into());
@@ -146,8 +147,8 @@ impl Shell {
             .map_err(|e| format!("Go not saved. {}. Try again.", crate::model::cause(&e)))
     }
 
-    pub(super) fn go_marker(&self, id: &str, t: Theme) -> Option<Div> {
-        let label = crate::go::wording(self.repo()?.get(id)?).label?;
+    pub(super) fn go_marker(repo: &Repository, id: &str, t: Theme) -> Option<Div> {
+        let label = crate::go::wording(repo.get(id)?).label?;
         Some(
             div()
                 .min_w_0()
@@ -256,6 +257,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         let id = self.waiting_question(ticket)?.header.id.clone();
+        let root = self.repo()?.root.clone();
         Some(
             div()
                 .id("question")
@@ -265,7 +267,11 @@ impl Shell {
                 .hover(Styled::underline)
                 .child("View open question →")
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    s.activate(Event::ShowQuestions, Some(id.clone()), cx);
+                    if s.all_projects() {
+                        s.ticket_question(&root, &id, cx);
+                    } else {
+                        s.activate(Event::ShowQuestions, Some(id.clone()), cx);
+                    }
                 })),
         )
     }

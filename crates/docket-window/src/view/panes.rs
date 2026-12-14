@@ -79,7 +79,11 @@ impl Shell {
                 tab(t, label, active && !self.desk.step_preview.is_open())
                     .when(event == Event::ShowBacklog, |b| {
                         // A plain count: parked work is not asking for attention.
-                        let parked = self.repo().map_or(0, |r| r.backlog().len());
+                        let parked = self
+                            .ticket_repos()
+                            .iter()
+                            .map(|r| r.backlog().len())
+                            .fold(0, usize::saturating_add);
                         b.map(crate::hit!("Backlog tab")).when(parked > 0, |b| {
                             b.child(div().text_color(rgb(t.muted)).child(format!("({parked})")))
                         })
@@ -339,22 +343,13 @@ impl Shell {
                         p.flex_1()
                     }
                 })
-                .when(self.all_projects(), |p| {
-                    p.child(
-                        div()
-                            .px_3()
-                            .pt_1()
-                            .truncate()
-                            .text_color(rgb(t.muted))
-                            .child(format!(
-                                "Tickets · {}",
-                                self.checkout_root()
-                                    .map_or_else(String::new, crate::model::name)
-                            )),
-                    )
-                })
                 .child(self.ticket_tabs(t, cx));
-            if let Some(repo) = self.repo() {
+            if let Some(repo) = self.repo().or_else(|| {
+                self.ticket_repos()
+                    .first()
+                    .copied()
+                    .filter(|_| self.finder_visible())
+            }) {
                 left = left.child(
                     if self.decisions_visible()
                         && self.desk.decision == State::Steps

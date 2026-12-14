@@ -13,7 +13,7 @@ impl Shell {
             model: self.model.take(),
             started: self.started,
             repo: self.repo,
-            scope: self.scope.clone(),
+            scope: std::mem::replace(&mut self.scope, crate::scope::Scope::Project),
             picker: self.picker.clone(),
             review: self.review.clone(),
             review_error: self.review_error.clone(),
@@ -50,6 +50,7 @@ impl Shell {
         docket_platform::capture(snapshot, self.size, self.scale, |snapshot| {
             self.inbox.restore_exits(&mut snapshot.inbox);
             self.model = snapshot.model.take();
+            self.scope = std::mem::replace(&mut snapshot.scope, crate::scope::Scope::Project);
             self.views = std::mem::take(&mut snapshot.views);
             self.drawer = std::mem::take(&mut snapshot.drawer);
             self.graph = std::mem::take(&mut snapshot.graph);

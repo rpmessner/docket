@@ -223,7 +223,7 @@ impl Shell {
                 })
                 .ok_or("No decision project")?
         } else {
-            self.repo
+            self.ticket_index().ok_or("No ticket project")?
         };
         self.page_at(index, name, decision)
     }

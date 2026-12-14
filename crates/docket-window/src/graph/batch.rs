@@ -330,10 +330,11 @@ impl Shell {
         effect: Effect,
         ids: &BTreeSet<String>,
     ) -> Result<Option<GoReceipt>, BatchError> {
+        let index = self.ticket_index().ok_or("Repository unavailable")?;
         let checkout = self
             .model
             .as_mut()
-            .and_then(|model| model.repos.get_mut(self.repo))
+            .and_then(|model| model.repos.get_mut(index))
             .ok_or("Repository unavailable")?;
         let Health::Readable(repo) = &mut checkout.health else {
             return Err("Repository unavailable".into());
