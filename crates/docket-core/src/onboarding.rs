@@ -148,10 +148,30 @@ fn update(dir: &Path, change: impl FnOnce(&mut Vec<Request>) -> io::Result<()>) 
     Ok(())
 }
 
-/// Submit or retract a request for the caller's checkout. Never edits config.
+/// Read this checkout's request. Only config establishes current membership.
+/// # Errors
+/// Fails outside a checkout or if config or request data cannot be read.
+pub fn status(root: &Path) -> io::Result<Option<State>> {
+    let main = Repository::main_checkout(root)
+        .map_err(Error::other)?
+        .canonicalize()?;
+    // Parser errors can quote unrelated paths and coordinator addresses.
+    let config = Config::read().map_err(|_private| Error::other("cannot read docket config"))?;
+    if config.contains(&main) {
+        return Ok(Some(State::Added));
+    }
+    let entries = read(&docket_platform::data_dir()?)
+        .map_err(|_private| Error::other("cannot read repo requests"))?;
+    Ok(entries
+        .iter()
+        .find(|r| r.root == main && r.state != State::Added)
+        .map(|r| r.state))
+}
+
+/// Submit or retract a request and return the main checkout. Never edits config.
 /// # Errors
 /// Refuses duplicate requests and invalid checkouts.
-pub fn submit(root: &Path, withdraw: bool) -> io::Result<()> {
+pub fn submit(root: &Path, withdraw: bool) -> io::Result<PathBuf> {
     let main = Repository::main_checkout(root)
         .map_err(Error::other)?
         .canonicalize()?;
@@ -161,13 +181,10 @@ pub fn submit(root: &Path, withdraw: bool) -> io::Result<()> {
         Event::Request
     };
     update(&docket_platform::data_dir()?, |entries| {
-        let old = entries
-            .iter()
-            .find(|r| r.root == main)
-            .map_or(State::Withdrawn, |r| r.state);
+        let current = entries.iter_mut().find(|r| r.root == main);
+        let old = current.as_ref().map_or(State::Withdrawn, |r| r.state);
         let next =
             step(old, event).map_err(|_refused| Error::other(format!("repo request: {old:?}")))?;
-        entries.retain(|r| r.root != main);
         if next.to == State::Requested {
             if Config::read()?.contains(&main) {
                 return Err(Error::other("repo already configured"));
@@ -175,10 +192,18 @@ pub fn submit(root: &Path, withdraw: bool) -> io::Result<()> {
             let requester = std::env::var("HC_TERMINAL_ID")
                 .or_else(|_| std::env::var("USER"))
                 .unwrap_or_else(|_| "local".into());
-            entries.push(Request::snapshot(&main, requester)?);
+            let snapshot = Request::snapshot(&main, requester)?;
+            if let Some(entry) = current {
+                *entry = snapshot;
+            } else {
+                entries.push(snapshot);
+            }
+        } else if let Some(entry) = current {
+            entry.state = next.to;
         }
         Ok(())
-    })
+    })?;
+    Ok(main)
 }
 
 /// Window only: act on exactly the snapshot shown to the owner.
