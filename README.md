@@ -81,6 +81,20 @@ Repo buttons show nonzero counts for questions, pull requests and Go in that ord
 Click a count to open that tab, even when Decisions is hidden. New questions and pull
 requests also raise desktop notifications while the window is open.
 
+## Merge approval on the Pull requests screen
+
+Open the pull request with “What to try” steps in the body, then stop. The owner
+clicks **Approve** on the **Pull requests** screen. Do not run `docket question new --pull`
+or file a question for a merge. The window records a `confirm` question with the
+pull request URL in `pull` and `evidence`. The owner's `accept` answer satisfies
+the merge-approval hook.
+
+The repo's coordinator receives `[docket question <id>] answered accept. Run: docket question show <id>`.
+For terminals in `done` or `error`, the notice says `answered.` without the answer.
+Run `docket question show <id> --json` before merging. Merge only if `kind` is
+`confirm`, `status` is `answered`, `answer` is `accept` and `pull` exactly matches
+the pull request URL.
+
 ## Keeping work moving
 
 The owner approves work ahead of time; a coordinating agent picks it up.
