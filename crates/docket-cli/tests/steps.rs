@@ -65,7 +65,6 @@ esac
         let s = serde_json::from_slice::<Item>(&run(&create, true)).unwrap();
         run(&["step", "withdraw", &s.id, "--owner"], false);
         run(&["step", "cannot-do", &s.id, "--reason", "Busy"], false);
-        run(&["step", "done", &s.id, "--ryan"], false);
         assert!(!root.join("messages").exists());
     }
     fn invoke(root: &std::path::Path, who: &str, args: &[&str], ok: bool) -> Vec<u8> {

@@ -70,6 +70,10 @@ class Commands(unittest.TestCase):
         old = '--ryan'
         with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), PATH='/usr/bin'):
             os.environ.pop('HC_TERMINAL_ID', None)
+            for verb in ['done', 'cannot-do']:
+                result = self.run_cli('step', verb, 'test-s-0123456789abcdef', old)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('unknown option', result.stderr)
             question = self.read('question', 'new', '--ticket', 'test-1', '--kind', 'text',
                                  '--title', 'Release', '--ask', 'When?')['id']
             for cmd, args in [(['go'], ['test-1', old]), (['build-limit'], ['2', old]),
