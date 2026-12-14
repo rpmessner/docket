@@ -1,0 +1,197 @@
+use super::*;
+use crate::pulls::tests::{SAMPLE, stub};
+
+fn projects(width: f32, total: usize) -> Session {
+    let mut s = Session::sized(width, 689.);
+    s.shell.update(&mut s.app, |shell, _| {
+        let model = shell.model.as_mut().expect("model");
+        for n in 2..total {
+            let path = s.dir.path().join(format!("project-{n:02}"));
+            fs::create_dir_all(path.join("tickets")).expect("tickets");
+            model.add_repo(docket_core::Repository::load(&path).expect("project"));
+        }
+    });
+    s.draw();
+    s
+}
+
+fn capture(s: &mut Session, name: &str) {
+    let Some(dir) = std::env::var_os("DOCKET_PICKER_SHOTS") else {
+        return;
+    };
+    let png = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
+    fs::File::create_new(std::path::Path::new(&dir).join(format!("{name}.png")))
+        .expect("new capture")
+        .write_all(&png)
+        .expect("png");
+}
+
+#[test]
+fn control_keeps_the_ticket_project_until_repo_selection() {
+    use docket_wire::{Action, Request};
+    let mut s = projects(658., 5);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.request(Request::Send(Action::AllProjects));
+    });
+    s.draw();
+    let state = s.state();
+    assert!(state.all_projects);
+    assert_eq!(state.repo.as_deref(), Some("alpha"));
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.request(Request::Send(Action::Repo("beta".into())));
+    });
+    s.draw();
+    assert!(!s.state().all_projects);
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+}
+
+#[test]
+fn twenty_projects() {
+    for (width, label) in [(658., "658"), (1198., "1198")] {
+        let mut s = projects(width, 20);
+        capture(&mut s, &format!("{label}-closed"));
+        s.hit("Project picker");
+        s.draw();
+        capture(&mut s, &format!("{label}-open"));
+        s.list_key("1");
+        s.list_key("9");
+        assert!(!s.visible("Pin project-18"));
+        capture(&mut s, &format!("{label}-filtered"));
+        s.hit("Pin project-19");
+        s.draw();
+        s.list_key("escape");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.picker = crate::view::Picker::load(shell.journal.as_ref());
+        });
+        s.draw();
+        capture(&mut s, &format!("{label}-pinned"));
+        s.hit("project-19");
+        assert_eq!(s.state().repo.as_deref(), Some("project-19"));
+        s.hit("Project picker");
+        s.draw();
+        s.hit("Unpin project-19");
+        s.list_key("down");
+        s.list_key("enter");
+        assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+        assert!(!s.visible("project-19"));
+        s.hit("Project picker");
+        s.draw();
+        for _ in 0..20 {
+            s.list_key("down");
+        }
+        let last = s.bounds("Choose project-19");
+        assert!(last.bottom() < px(620.));
+        s.list_key("enter");
+        assert_eq!(s.state().repo.as_deref(), Some("project-19"));
+    }
+}
+
+#[test]
+fn all_projects_restores_the_project_card_and_draft() {
+    use gpui::EntityInputHandler;
+    let mut s = projects(1198., 5);
+    let (_, id) = s.ask(None);
+    s.hit("question badge");
+    let editor = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            editor.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "unfinished", w, cx);
+            });
+        })
+        .expect("draft");
+    s.hit("beta");
+    let listing = SAMPLE.replace("alpha", "beta").replace(
+        r#""body":"""#,
+        &format!(r#""body":"{}""#, "Read me.\\n\\n".repeat(50)),
+    );
+    stub(s.dir.path(), &format!("echo '{listing}'"));
+    s.hit("Pull requests");
+    s.draw();
+    s.hit("pull row");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.scroll.pull_card.set_offset(point(px(0.), px(-60.)));
+    });
+    s.draw();
+    s.hit("Project picker");
+    s.draw();
+    s.hit("All projects");
+    s.draw();
+    s.hit("Questions");
+    s.draw();
+    s.hit("Question alpha");
+    s.draw();
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert_eq!(shell.inbox.editors[&id].read(cx).text, "unfinished");
+    });
+    s.hit("beta");
+    s.draw();
+    assert!(!s.state().all_projects);
+    assert_eq!(s.state().decisions, "PullReading");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(shell.scroll.pull_card.offset().y, px(-60.));
+    });
+    s.hit("alpha");
+    s.draw();
+    assert_eq!(s.state().question.as_ref(), Some(&id));
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert_eq!(shell.inbox.editors[&id].read(cx).text, "unfinished");
+    });
+}
+
+#[test]
+fn all_projects_keeps_ticket_project_and_routes_decisions() {
+    let mut s = projects(1198., 5);
+    let (store, id) = s.ask(None);
+    s.hit("beta");
+    s.draw();
+    s.hit("Project picker");
+    s.draw();
+    s.hit("All projects");
+    s.draw();
+    assert!(s.state().all_projects);
+    capture(&mut s, "all-questions");
+    s.hit("Question alpha");
+    s.draw();
+    s.hit("Accept");
+    assert!(store.show(&id).expect("answer").header.answer.is_some());
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    s.hit("alpha");
+    s.draw();
+    fs::File::create_new(s.dir.path().join("beta/docket.toml"))
+        .expect("config")
+        .write_all(b"prefix='test'\n")
+        .expect("write");
+    let beta = SAMPLE.replace("alpha", "beta");
+    stub(
+        s.dir.path(),
+        &format!("case \"$PWD\" in */beta) echo '{beta}';; *) echo '{SAMPLE}';; esac"),
+    );
+    s.hit("Project picker");
+    s.draw();
+    s.hit("All projects");
+    s.draw();
+    s.hit("Pull requests");
+    s.draw();
+    assert!(s.visible("Pull alpha #7"));
+    capture(&mut s, "all-pulls");
+    s.hit("Pull beta #7");
+    s.draw();
+    capture(&mut s, "beta-pull");
+    s.hit("Approve");
+    s.draw();
+    let other = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
+    assert!(
+        other
+            .list()
+            .expect("cards")
+            .iter()
+            .any(|q| q.approves("https://github.com/demo/beta/pull/7"))
+    );
+    assert_eq!(store.list().expect("alpha").len(), 1);
+    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+}

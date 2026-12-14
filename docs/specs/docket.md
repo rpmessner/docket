@@ -598,6 +598,28 @@ Screen states and their words:
     an explicit epic still takes precedence. Reselecting the active Graph or Timeline
     tab still resets that view. Ticket readers still close on a tab change.
 
+44. (docket-dnc.37.5) The picker starts with All projects, then pinned projects,
+    then the rest. Each group sorts by name. Filter by name, move with ↑ and ↓,
+    choose with Enter and cancel with Escape. Project rows show nonzero Questions,
+    Your steps, Pull requests and Go counts in that order. Pins use checkout paths
+    in window state, not repo files or config. Keep direct buttons through five
+    projects. Above five, show shortcuts for the first two pins below 860 logical
+    pixels and the first four otherwise. All pins remain in the scrollable picker.
+
+    | Scope | Choose All projects | Choose a project |
+    | --- | --- | --- |
+    | Project | Save its decision view and show combined queues | Switch projects |
+    | All projects | Keep the current view | Restore the saved view, then switch |
+
+    All projects combines Questions and Pull requests only. Each queue sorts by
+    creation time, oldest first, then checkout path and question ID or pull number.
+    Each row names its project. Bind a question to its checkout and ID, a pull to
+    its checkout and URL. Use the same receipts and delivery as a project view.
+    The ticket pane keeps the last selected project and names it in its header.
+    Reading a decision never switches tickets. Choose a project for Your steps,
+    Go and Answered. Switching closes the previous reading without an overlay;
+    returning restores the project's tab, card, scroll and unsent answer.
+
 ## Acceptance checks
 
 1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show

@@ -91,9 +91,20 @@ docket triage --backlog --json
 docket triage app-1 bring-back --owner
 ```
 
-Repo buttons show nonzero counts for Questions, Your steps, Pull requests and Go in that order.
-Click a count to open that tab, even when Decisions is hidden. New questions and pull
-requests also raise desktop notifications while the window is open.
+Open the project picker at the top right. Type part of a name, use ↑ and ↓ to move,
+then press Enter to choose or Escape to cancel. **Pin** puts a project at the top of the
+list. With up to five projects you also get the original buttons. With more, the first
+two pinned projects (four at 860 pixels or wider) have shortcut buttons. Other pins
+stay at the top of the picker. Pins are saved with window state, not in the repos.
+
+Project counts omit zeros and show Questions, Your steps, Pull requests and Go in that
+order. Click a count on an original button to open that tab, even when Decisions is hidden.
+New questions and pull requests also raise desktop notifications while the window is open.
+
+Choose **All projects** to see Questions and Pull requests across projects, oldest first.
+Open a row to answer, approve or send back in the project named there. The ticket pane
+still shows the last project you chose. Choose a project to change it or to see that
+project’s Your steps, Go and Answered tabs.
 
 ## Merge approval on the Pull requests screen
 
@@ -443,6 +454,10 @@ docket ui events --summary --follow
 `docket ui send split 60` gives Tickets 60% of the width, subject to the pane minimums.
 Use a whole percentage from 1 to 99 or `docket ui send split reset` for the default.
 `ui state` reports the requested share as `split_basis_points` (6000 for 60%).
+
+`docket ui send all-projects` combines decision queues. `docket ui send repo NAME`
+returns to a single project. In `ui state`, `all_projects` reports the scope and
+`repo` still identifies the ticket project.
 
 `docket ui send pulls` and `docket ui send questions` target Decisions without changing Tickets.
 `docket ui state` reports both views in `tickets` and `decisions`, plus the active `screen` and
