@@ -430,6 +430,7 @@ fn foreign_blocker_opens_from_go_and_ticket_reader() {
             );
             let text = include_str!("../../docket-core/tests/fixtures/canonical.ticket")
                 .replace("test-1", id)
+                .replace("Read me", &format!("Work in {name}"))
                 .replace("blocked_by: []", &format!("blocked_by: {blockers}"));
             fs::File::create_new(root.join(format!("tickets/{id}.md")))
                 .expect("fixture")
@@ -438,10 +439,15 @@ fn foreign_blocker_opens_from_go_and_ticket_reader() {
             model.routing.repos.push(root);
         }
         for root in model.routing.repos.clone() {
-            model.add_repo(
-                docket_core::Repository::load_with(&root, Some(&model.routing.repos))
-                    .expect("load"),
-            );
+            let repo = docket_core::Repository::load_with(&root, Some(&model.routing.repos))
+                .expect("load");
+            if let Some(ticket) = repo.get("aa-1") {
+                assert_eq!(
+                    ticket.foreign_blockers["bb-1"].title.as_deref(),
+                    Some("Work in beta")
+                );
+            }
+            model.add_repo(repo);
         }
         let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
         shell.model = Some(model);

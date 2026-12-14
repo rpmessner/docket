@@ -12,6 +12,8 @@ pub struct ForeignBlocker {
     pub error: Option<String>,
     #[serde(skip)]
     pub label: String,
+    #[serde(skip)]
+    pub title: Option<String>,
 }
 
 impl Ticket {
@@ -95,14 +97,13 @@ impl Catalog {
             .and_then(|s| s.to_str())
             .unwrap_or("unresolved");
         let label = format!("{name} · {id}");
-        let status = target.and_then(|r| {
+        let blocker = target.and_then(|r| {
             r.get(id)
-                .map(Ticket::status)
                 .ok_or_else(|| format!("missing blocker: {id} in {}", r.root.display()))
         });
-        let (status, error) = match status {
-            Ok(s) => (Some(s), None),
-            Err(reason) => (None, Some(reason)),
+        let (status, title, error) = match blocker {
+            Ok(t) => (Some(t.status()), Some(t.title.clone()), None),
+            Err(reason) => (None, None, Some(reason)),
         };
         ForeignBlocker {
             id: id.to_owned(),
@@ -110,6 +111,7 @@ impl Catalog {
             status,
             error,
             label,
+            title,
         }
     }
     fn cycle(&self, local: &Repository, start: &Ticket) -> bool {

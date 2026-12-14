@@ -55,7 +55,9 @@ fn wait_line(repo: &Repository, ticket: &Ticket, state: State) -> Option<String>
                 .filter(|id| !repo.blocker_closed(ticket, id))
                 .map(|id| {
                     repo.get(id)
-                        .map_or_else(|| ticket.blocker_label(id), |t| t.title.as_str())
+                        .map(|t| t.title.as_str())
+                        .or_else(|| ticket.foreign_blockers.get(id)?.title.as_deref())
+                        .unwrap_or_else(|| ticket.blocker_label(id))
                 })
                 .collect::<Vec<_>>();
             if labels.is_empty() {
