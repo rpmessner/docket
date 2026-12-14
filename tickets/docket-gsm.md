@@ -2,7 +2,7 @@
 id: docket-gsm
 title: "Window test gh_failures_are_bounded_and_redacted depends on a 300 ms timing and fails under load"
 type: bug
-status: deferred
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: docket-gjv
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "The gh failure test passes its own deadlines instead of sharing a 300 ms budget; reproduced without load, passes with a 3 s fixture, still fails on a broken bound or redaction; gate exits 0. Production timeout issue found alongside filed as docket-qki."
 ---
 
 ## What happens
