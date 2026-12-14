@@ -11,6 +11,7 @@ pub(super) struct Args<'a> {
     pub cmd: &'static Command,
     pub json: bool,
     pub words: Vec<&'a str>,
+    pub step_evidence: Vec<String>,
     pub options: BTreeMap<&'a str, &'a str>,
 }
 
@@ -118,6 +119,7 @@ fn options<'a>(
             || (!matches!(cmd.job, Job::Documents | Job::Window) && !io::stdout().is_terminal()),
         words: Vec::new(),
         options: BTreeMap::new(),
+        step_evidence: vec![],
     };
     let mut tail = args.peekable();
     let mut warned = false;
@@ -182,6 +184,8 @@ fn options<'a>(
                         result.words.extend(tail);
                         break;
                     }
+                } else if key == "--evidence" {
+                    result.step_evidence.push(value.to_owned());
                 } else if result
                     .options
                     .insert(

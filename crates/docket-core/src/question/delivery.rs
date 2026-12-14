@@ -212,6 +212,7 @@ pub(crate) fn owner_step(
     address: &str,
     id: &str,
     state: crate::steps::State,
+    result: Option<&str>,
 ) -> Result<(), DeliveryError> {
     let outcome = match state {
         crate::steps::State::Done => "done",
@@ -225,7 +226,8 @@ pub(crate) fn owner_step(
         address: address.into(),
     };
     let pointer = format!("[docket step {id}] {outcome}. Run: docket step show {id}");
-    guarded(&asker, &pointer, &pointer)
+    let message = result.map(|text| format!("{pointer}\nResult: {text}"));
+    guarded(&asker, message.as_deref().unwrap_or(&pointer), &pointer)
 }
 
 fn guarded(asker: &Asker, message: &str, pointer: &str) -> Result<(), DeliveryError> {

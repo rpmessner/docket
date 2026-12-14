@@ -450,7 +450,9 @@ impl Shell {
             let target = root.clone();
             let result = cx
                 .background_spawn(async move {
-                    let action = reason.as_deref().map_or(Action::Done, Action::CannotDo);
+                    let action = reason
+                        .as_deref()
+                        .map_or(Action::Done(None), Action::CannotDo);
                     Steps::open(&target)?.respond(&seen, action, Role::Owner)
                 })
                 .await;
