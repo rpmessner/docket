@@ -266,10 +266,10 @@ Rules, in the owner's terms:
     before checking live agents or addresses. The CLI saves the action, exits successfully
     and prints `this repo is not in the owner's docket config; the window will not show this; run docket repo request`
     once on stderr. The same warning applies to `question new`, `step create` and `hold` (not `--list`).
-    For coordinator notices, prefer the live `role=coordinator` terminal in the main checkout,
-    then the sole foreground agent there with no parent or ticket label. Multiple matches at either
-    step stop delivery. Otherwise try the checkout path in `[coordinators]`, then top-level
-    `coordinator`. Both paths and `repos` expand `~`. Without a coordinator approvals stay local.
+    For coordinator notices, follow decision 43: the checkout's own coordinator first,
+    then global coverage, never an implicit foreground agent. Multiple matches for the
+    requested role stop delivery. Both paths and `repos` expand `~`. Without a coordinator
+    approvals stay local.
     The window catches up a new coordinator with one wake for the ready, approved, unclaimed queue.
     On disappearance from the open list, check the pull outcome. For a merge, send
     `[docket] <repo> #N is merged.` once per URL in this window, only to the current
