@@ -93,6 +93,62 @@ class Commands(unittest.TestCase):
                 self.assertIn('--owner', help_text)
         self.assertNotIn(old, self.run_cli('--skill').stdout)
 
+    def test_hold_survives_sync(self):
+        self.put('test-1')
+        self.put('test-2', status='in_progress')
+        path = self.root / 'tickets/test-1.md'
+        with unittest.mock.patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), HC_TERMINAL_ID='t8'):
+            hc = self.root / 'hc'
+            hc.write_text('''#!/bin/sh
+echo "$@" >> calls
+echo '{"terminals":[]}'
+''')
+            hc.chmod(0o755)
+            os.environ['PATH'] = f'{self.root}:/usr/bin'
+            self.read('go', 'test-1', '--owner')
+            hold = self.read('hold', 'test-1', '--reason', 'Wait', '--waits-on', 'test-2')
+            for rewrite in [{'status': 'in_progress'}, None,
+                            {'status': 'in_progress', 'blocked_by': ['test-2']}]:
+                with self.subTest(rewrite=rewrite):
+                    if rewrite is None:
+                        path.unlink()
+                    else:
+                        self.put('test-1', **rewrite)
+                    rows = self.read('ready', '--go')
+                    if rewrite == {'status': 'in_progress'}:
+                        self.assertEqual(rows[0]['pickup'], 'building')
+                    self.put('test-1')
+                    self.assertEqual(self.read('hold', '--list'), {'test-1': hold})
+                    self.assertFalse(self.read('ready', '--go', '--unclaimed'))
+
+    def test_owner_hold_outcomes_require_main_and_retire_immediately(self):
+        self.put('test-1')
+        (self.root / 'docket.toml').write_text('prefix = "test"\n')
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Demo', '-c', 'user.email=t@example.org',
+                            *args], cwd=self.root, check=True)
+        git('add', '.')
+        git('commit', '-qm', 'base')
+        with tempfile.TemporaryDirectory() as linked, unittest.mock.patch.dict(
+                os.environ, XDG_CONFIG_HOME=str(self.root), HC_TERMINAL_ID='t8'):
+            git('worktree', 'add', '-q', '-b', 'other', linked)
+            self.read('go', 'test-1', '--owner')
+            path = self.root / '.git/docket/hold/test-1'
+            for verb, extra in [('done', []), ('cannot-do', ['--reason', 'Unavailable'])]:
+                with self.subTest(verb=verb):
+                    self.read('hold', 'test-1', '--reason', 'Try it', '--waits-on', 'owner')
+                    step, = self.read('step', 'list', cwd=linked)
+                    args = ['step', verb, step['id'], '--owner', *extra]
+                    refused = self.run_cli(*args, cwd=linked)
+                    self.assertNotEqual(refused.returncode, 0)
+                    self.assertIn('main checkout', refused.stderr)
+                    self.assertTrue(path.is_file())
+                    self.assertEqual(self.read('step', 'list'), [step])
+                    outcome = self.read(*args)
+                    self.assertFalse(path.exists())  # no intervening refresh
+                    self.assertEqual(outcome['state'], verb.replace('-', '_'))
+                    self.assertEqual(self.read('step', 'show', step['id'])['state'], outcome['state'])
+
     def test_linked_store(self):
         self.put('test-1')
         def git(*args, cwd=self.root):
@@ -117,7 +173,12 @@ class Commands(unittest.TestCase):
             self.assertEqual(self.read('show', 'test-1')['go'], mark['go'])
             self.assertNotIn('go:', (self.root / 'tickets/test-1.md').read_text())
             self.read('go', 'test-1', '--clear', '--owner', cwd=linked)
+            record = self.root / '.git/docket/hold/test-1'
+            for _ in range(2):
+                self.assertFalse(self.read('hold', '--list', cwd=linked))
+                self.assertTrue(record.exists())
             self.assertFalse(self.read('ready', '--go'))
+            self.assertFalse(record.exists())
             self.assertFalse(self.read('hold', '--list'))
             # A competing writer either sees the first timestamp or refuses a stale edit.
             from concurrent.futures import ThreadPoolExecutor

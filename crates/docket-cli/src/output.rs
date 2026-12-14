@@ -176,9 +176,10 @@ impl Facts {
         })
     }
     fn pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
+        let hold = self.holds.get(&ticket.id);
         docket_core::pickup::classify(
-            false,
-            self.holds.get(&ticket.id).map(|h| h.waits_on.as_str()),
+            docket_core::pickup::building(ticket, hold, false),
+            hold.map(|h| h.waits_on.as_str()),
             self.steps.contains(&ticket.id)
                 || docket_core::pickup::open_question(&self.questions, &ticket.id).is_some(),
             false,

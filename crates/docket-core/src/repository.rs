@@ -55,6 +55,12 @@ pub(crate) fn io(path: &Path, source: std::io::Error) -> RepositoryError {
     }
 }
 
+#[derive(Debug, Default)]
+struct HoldSnapshot {
+    records: BTreeMap<String, crate::pickup::Hold>,
+    approvals: BTreeSet<String>,
+}
+
 /// One validated checkout snapshot, including live steering at read time.
 #[derive(Debug)]
 pub struct Repository {
@@ -64,7 +70,7 @@ pub struct Repository {
     legacy: BTreeMap<String, ticket::GoMark>,
     stale: Vec<String>,
     unknown: Vec<String>,
-    holds: BTreeMap<String, crate::pickup::Hold>,
+    holds: Box<HoldSnapshot>,
     hashes: BTreeMap<String, String>,
     pub repo_limit: Option<u32>,
     pub(crate) dependency_errors: Vec<(String, String)>,
@@ -215,7 +221,7 @@ impl Repository {
             legacy: BTreeMap::new(),
             stale: Vec::new(),
             unknown: Vec::new(),
-            holds: BTreeMap::new(),
+            holds: Box::default(),
             hashes,
             repo_limit: None,
             dependency_errors: Vec::new(),
