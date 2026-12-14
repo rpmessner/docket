@@ -8,6 +8,7 @@ mod graph;
 mod help;
 mod output;
 mod question;
+mod steps;
 mod ui;
 mod write;
 
@@ -81,6 +82,7 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
         }
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
         Job::Window => ui::run(&args)?,
+        Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,
         Job::Write if args.cmd.path == "triage" => {
             ages::triage(&Repository::discover(&env::current_dir()?)?, &args)?;
         }

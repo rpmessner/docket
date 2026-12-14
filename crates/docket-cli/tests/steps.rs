@@ -1,0 +1,144 @@
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    #[derive(Deserialize)]
+    struct Item {
+        id: String,
+        state: String,
+        delivered: Option<bool>,
+    }
+    #[derive(Deserialize)]
+    struct Ticket {
+        id: String,
+    }
+    fn setup(root: &std::path::Path) {
+        use std::io::Write;
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::create_dir(root.join("docket")).unwrap();
+        writeln!(
+            fs::File::create_new(root.join("docket/config.toml")).unwrap(),
+            "repos = [{root:?}]\ncoordinator = 't8'"
+        )
+        .unwrap();
+        let hc = root.join("hc");
+        fs::File::create_new(&hc).unwrap().write_all(br#"#!/bin/sh
+case "$1" in
+ls) echo '{"terminals":[{"address":"t8","labels":{},"name":"desk","foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"},"state":"live"}]}';;
+get) echo '{"address":"t8","labels":{},"name":"desk","foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"},"state":"live"}';;
+send) echo "$*" >> messages; test ! -f fail || exit 1; echo '{}';;
+esac
+"#).unwrap();
+        fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    #[test]
+    fn owner_steps() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let call = |who: &str, args: &[&str], ok: bool| {
+            let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .current_dir(root)
+                .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+                .env("XDG_CONFIG_HOME", root)
+                .env("HC_TERMINAL_ID", who)
+                .args(args)
+                .arg("--json")
+                .output()
+                .unwrap();
+            assert_eq!(
+                out.status.success(),
+                ok,
+                "{args:?} {}",
+                String::from_utf8(out.stderr).unwrap()
+            );
+            out.stdout
+        };
+        let run = |args: &[&str]| call("t42", args, true);
+        let item = |args: &[&str]| serde_json::from_slice::<Item>(&run(args)).unwrap();
+        run(&["init", "--prefix", "app"]);
+        let s = item(&[
+            "step",
+            "create",
+            "Attach drive",
+            "--then",
+            "Run backup",
+            "--copy",
+            "/mnt/backup",
+        ]);
+        assert_eq!(s.state, "open");
+        call("t7", &["step", "withdraw", &s.id], false);
+        call("t42", &["step", "done", &s.id], false);
+        call(
+            "t42",
+            &["step", "cannot-do", &s.id, "--owner", "--reason", " "],
+            false,
+        );
+        assert_eq!(
+            item(&["step", "cannot-do", &s.id, "--owner", "--reason", "private"]).delivered,
+            Some(true)
+        );
+        call("t42", &["step", "done", &s.id, "--owner"], false);
+        assert_eq!(item(&["step", "show", &s.id]).state, "cannot_do");
+        let s = item(&["step", "create", "Check theme", "--then", "Ship"]);
+        assert_eq!(item(&["step", "withdraw", &s.id]).state, "withdrawn");
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Backup"]))
+            .unwrap()
+            .id;
+        let create = [
+            "step",
+            "create",
+            "Mount drive",
+            "--then",
+            "Verify",
+            "--ticket",
+            &id,
+        ];
+        let s = item(&create);
+        run(&["go", &id, "--owner"]);
+        let pickup = || String::from_utf8(run(&["ready", "--go"])).unwrap();
+        assert!(pickup().contains("waiting_on_you"));
+        assert_eq!(
+            item(&["step", "done", &s.id, "--owner"]).delivered,
+            Some(true)
+        );
+        run(&[
+            "hold",
+            &id,
+            "--reason",
+            "Check results",
+            "--waits-on",
+            "owner",
+        ]);
+        let list = || serde_json::from_slice::<Vec<Item>>(&run(&["step", "list"])).unwrap();
+        assert_eq!(list().len(), 1);
+        let legacy = &list()[0].id;
+        assert!(pickup().contains("waiting_on_you"));
+        assert_eq!(item(&["step", "done", legacy, "--owner"]).state, "done");
+        assert!(list().is_empty());
+        assert!(pickup().contains("unclaimed"));
+        assert_eq!(item(&["step", "show", legacy]).state, "done");
+        run(&["update", &id, "--status", "in_progress"]);
+        let started = item(&create);
+        fs::File::create_new(root.join("fail")).unwrap();
+        assert_eq!(
+            item(&["step", "done", &started.id, "--owner"]).delivered,
+            Some(false)
+        );
+        assert_eq!(item(&["step", "show", &started.id]).state, "done");
+        call("t42", &["step", "done", &started.id, "--owner"], false);
+        run(&["close", &id, "--reason", "finished"]);
+        call("t42", &create, false);
+        let sent = fs::read_to_string(root.join("messages")).unwrap();
+        assert_eq!(sent.lines().count(), 4);
+        assert!(!sent.contains("private"));
+        assert!(sent.contains("docket step show"));
+    }
+}

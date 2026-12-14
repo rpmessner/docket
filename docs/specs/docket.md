@@ -280,6 +280,15 @@ Screen states and their words:
     `<git common dir>/docket/`. Derived data (indexes, caches) may use other storage later,
     but must be rebuildable and is never the source of truth.
 
+    Owner steps are records: the instruction, next action and outcome must survive the
+    session. Keep `steps/<id>.json` beside questions in the main checkout, not in the
+    steering store or a cache. A request may stand alone or name any non-closed ticket.
+    Open → Done or Cannot do (reason required) publishes before notifying the coordinator;
+    Open → Withdrawn is for the asker and sends nothing. All three outcomes are final.
+    Read each active owner hold as a step keyed by ticket and hold timestamp. On resolution,
+    save its history before retiring that exact hold under the shared writer lock. Until
+    then it retains the old approval and expiry rules. Steps never add to the Go badge.
+
     Worktrees share `go/<ticket-id>` (the JSON object above) and `build-limit` (a nonnegative
     integer). The global limit stays in user config. Unlike tracked files or a records branch,
     these files need no commit or sync, cannot block a fast-forward and survive ticket merges.
