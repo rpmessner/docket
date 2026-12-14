@@ -90,8 +90,9 @@ mod tests {
         assert!(
             !docket()
                 .args(["remote", "act", "--json"])
-                .status()
+                .output()
                 .unwrap()
+                .status
                 .success()
         );
     }

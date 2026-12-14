@@ -52,10 +52,21 @@ fn machine_switch() {
         capture(&mut s, width, "local");
         s.hit("work_mac");
         assert_eq!(s.state().screen, "Go");
-        for mode in ["stale", "offline", "missing", "old"] {
+        for (mode, status) in [
+            ("stale", "Stale · 9"),
+            ("offline", "Not connected to work_mac since"),
+            ("missing", "Install docket on work_mac"),
+            ("old", "Update docket on work_mac"),
+        ] {
             s.shell
                 .update(&mut s.app, |shell, _| shell.machines.fixture(mode, vec![]));
             s.draw();
+            assert!(s.app.update(|cx| {
+                cx.global::<super::Targets>()
+                    .0
+                    .keys()
+                    .any(|text| text.contains(status) && text.contains("s old"))
+            }));
             assert!(s.visible("Retry"));
             assert!(s.visible("work_mac  2"));
             capture(&mut s, width, mode);

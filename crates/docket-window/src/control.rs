@@ -257,6 +257,14 @@ impl Shell {
     }
     pub(super) fn record(&self, detail: Detail) {
         if let Some(log) = &self.journal {
+            if let Some(state) = self
+                .machines
+                .state([self.size.width.into(), self.size.height.into()])
+                && matches!(detail, Detail::Click { .. } | Detail::Resize { .. })
+            {
+                log.record_on(&state.machine, self.source, state.repo, None, detail);
+                return;
+            }
             log.record(
                 self.source,
                 self.checkout_root().map(model::name),

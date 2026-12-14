@@ -161,3 +161,31 @@ fn decode(text: &str) -> Option<Vec<u8>> {
     }
     (bits == 0 && count < 6).then_some(bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Problem, Reply, unpack};
+    #[test]
+    fn only_complete_compatible_replies_install() {
+        let mut r:Reply=serde_json::from_str(r#"{"code":0,"signal":null,"timed_out":false,"truncated":false,"stdout":"eyJ2IjoxLCJhc19vZiI6IjIwMjYtMTItMTRUMDA6MDA6MDBaIiwiY29uZmlnIjoib2siLCJyZWFzb24iOm51bGwsInByb2plY3RzIjpbXSwibmV4dCI6bnVsbH0=","stderr":""}"#).unwrap();
+        assert!(unpack(&r).unwrap().projects.is_empty());
+        r.truncated = true;
+        assert!(matches!(unpack(&r), Err(Problem::Failed(_))));
+        r.truncated = false;
+        r.timed_out = true;
+        assert!(unpack(&r).is_err());
+        r.timed_out = false;
+        for body in ["!!!!", "e30=", "eyJ2IjoxfQ=="] {
+            body.clone_into(&mut r.stdout);
+            assert!(matches!(unpack(&r), Err(Problem::Failed(_))));
+        }
+        "eyJ2IjoyfQ==".clone_into(&mut r.stdout);
+        assert_eq!(unpack(&r).unwrap_err(), Problem::Old);
+        r.code = 2;
+        "ZXJyb3I6IHVua25vd24gY29tbWFuZCAncmVtb3RlJw==".clone_into(&mut r.stderr);
+        assert_eq!(unpack(&r).unwrap_err(), Problem::Old);
+        r.code = 127;
+        "ZG9ja2V0OiBjb21tYW5kIG5vdCBmb3VuZA==".clone_into(&mut r.stderr);
+        assert_eq!(unpack(&r).unwrap_err(), Problem::Missing);
+    }
+}

@@ -215,7 +215,13 @@ impl Shell {
         };
         Self {
             started,
-            alerts: alerts::Alerts::new(docket_platform::notify),
+            alerts: alerts::Alerts::new(|notice| {
+                docket_platform::notify(&docket_platform::Notification {
+                    title: format!("Local · {}", notice.title),
+                    key: notice.key.clone(),
+                    body: notice.body.clone(),
+                })
+            }),
             active: window.is_window_active(),
             ..Self::empty(journal)
         }

@@ -1,8 +1,8 @@
 //! Local owns its existing Shell. A visited identity owns an independent,
 //! memory-only read model. No far checkout ever enters a local action handler.
-#[cfg(test)]
-mod fixtures;
 mod link;
+#[cfg(test)]
+mod tests;
 mod transport;
 mod view;
 use crate::Shell;
@@ -173,6 +173,7 @@ pub(super) struct Machines {
     unknown_since: Option<SystemTime>,
     menu: bool,
     filter: String,
+    first: Vec<String>,
     cursor: usize,
 }
 

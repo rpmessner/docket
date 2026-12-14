@@ -56,18 +56,27 @@ fn badge(p: &Project) -> String {
     }
     text
 }
-fn total(s: &Session) -> Option<usize> {
-    let data = s.data.as_ref()?;
-    if data.config != Config::Ok {
-        return None;
-    }
+fn tally(counts: impl Iterator<Item = Option<usize>>) -> String {
+    let mut partial = false;
     let mut total = 0_usize;
-    for p in &data.projects {
-        for n in counts(p) {
-            total = total.saturating_add(n?);
+    for count in counts {
+        if let Some(n) = count {
+            total = total.saturating_add(n);
+        } else {
+            partial = true;
         }
     }
-    Some(total)
+    match (total, partial) {
+        (0, true) => "?".into(),
+        (n, true) => format!("{n}+"),
+        (n, false) => n.to_string(),
+    }
+}
+fn total(s: &Session) -> String {
+    let Some(data) = s.data.as_ref().filter(|d| d.config == Config::Ok) else {
+        return "?".into();
+    };
+    tally(data.projects.iter().flat_map(counts))
 }
 impl Shell {
     fn switch(&mut self, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -76,6 +85,7 @@ impl Shell {
         self.machines.menu = false;
         self.machines.selected = name;
         self.machines.visit();
+        self.click(Some("Switch machine"));
         if let Some(focus) = &self.desk_focus {
             focus.focus(window, cx);
         }
@@ -85,16 +95,14 @@ impl Shell {
     pub(crate) fn machine_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
         let selected = &self.machines.selected;
         let local = self.model.as_ref().map(|m| {
-            (0..m.repos.len())
-                .flat_map(|i| {
-                    [
-                        self.waiting_count(i),
-                        self.step_badge(i),
-                        self.pull_count(i).unwrap_or_default(),
-                        self.go_count(i),
-                    ]
-                })
-                .fold(0_usize, usize::saturating_add)
+            tally(m.repos.iter().enumerate().flat_map(|(i, repo)| {
+                [
+                    (!m.unreadable_questions.contains(&repo.root)).then(|| self.waiting_count(i)),
+                    (!m.unreadable_steps.contains(&repo.root)).then(|| self.step_badge(i)),
+                    self.pull_count(i),
+                    Some(self.go_count(i)),
+                ]
+            }))
         });
         let label = local.map_or_else(|| "Local".into(), |n| format!("Local  {n}"));
         let mut bar = row().flex_none().gap_1().child(
@@ -127,10 +135,7 @@ impl Shell {
                 .iter()
                 .find(|m| m.name == name)
                 .and_then(|m| self.machines.sessions.get(&m.key));
-            let label = session.map_or_else(
-                || name.clone(),
-                |s| total(s).map_or_else(|| format!("{name}  ?"), |n| format!("{name}  {n}")),
-            );
+            let label = session.map_or_else(|| name.clone(), |s| format!("{name}  {}", total(s)));
             buttons = buttons.child(
                 t.button(("machine", i), label, selected.as_ref() == Some(&name))
                     .map(crate::hit!(name.clone()))
@@ -156,6 +161,7 @@ impl Shell {
             }
             s.scroll = ScrollHandle::default();
             self.save_machine();
+            self.click(Some("Change machine view"));
         }
         cx.notify();
     }
@@ -180,14 +186,22 @@ impl Shell {
             return vec![];
         };
         let query = self.machines.filter.to_lowercase();
-        std::iter::once(("All projects".into(), None))
+        let mut choices: Vec<_> = std::iter::once(("All projects".into(), None))
             .chain(
                 s.projects()
                     .into_iter()
                     .map(|p| (badge(p), Some(p.key.clone()))),
             )
             .filter(|(name, _)| name.to_lowercase().contains(&query))
-            .collect()
+            .collect();
+        choices.sort_by_key(|(_, key)| {
+            self.machines
+                .first
+                .iter()
+                .position(|id| Some(id) == key.as_ref())
+                .unwrap_or(usize::MAX)
+        });
+        choices
     }
     fn machine_key(&mut self, e: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
         let key = &e.keystroke;
@@ -280,6 +294,95 @@ impl Shell {
         }
         div().child(menu)
     }
+    fn machine_shortcuts(
+        &self,
+        mut header: Div,
+        label: &str,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use crate::view::header_width;
+        let Some(s) = self.machines.session() else {
+            return header;
+        };
+        let mut projects = s.projects();
+        let direct = projects.len() <= 5;
+        let limit = if self.size.width < px(860.) { 2 } else { 4 };
+        let waiting = |p: &Project| {
+            counts(p)
+                .into_iter()
+                .flatten()
+                .fold(0_usize, usize::saturating_add)
+        };
+        let pins: Vec<_> = projects
+            .iter()
+            .filter(|p| s.prefs.pins.contains(&p.key))
+            .take(limit)
+            .map(|p| &p.key)
+            .collect();
+        projects.retain(|p| {
+            Some(&p.key) != s.prefs.page.project.as_ref()
+                && (direct || pins.contains(&&p.key) || waiting(p) > 0)
+        });
+        if !direct {
+            projects.sort_by_key(|p| {
+                if pins.contains(&&p.key) {
+                    (false, 0)
+                } else {
+                    (true, usize::MAX.saturating_sub(waiting(p)))
+                }
+            });
+        }
+        let fixed = row().child(self.machine_bar(t, cx)).child(t.button(
+            "measure-project",
+            format!("{label}  ▾"),
+            false,
+        ));
+        let mut remaining = u32::from(self.size.width)
+            .saturating_sub(header_width(fixed, window, cx))
+            .saturating_sub(32);
+        let mut hidden: Vec<_> = projects
+            .iter()
+            .filter(|p| waiting(p) > 0)
+            .map(|p| p.key.clone())
+            .collect();
+        let more = |n| t.button("far-more", format!("+{n} more need you"), false);
+        for (i, p) in projects.iter().enumerate() {
+            let button = || t.button(("quick-project", i), badge(p), false).flex_none();
+            let width = header_width(row().child(button()), window, cx).saturating_add(8);
+            let after = hidden.len().saturating_sub(usize::from(waiting(p) > 0));
+            let reserve = if after == 0 {
+                0
+            } else {
+                header_width(row().child(more(after)), window, cx).saturating_add(8)
+            };
+            if remaining < width.saturating_add(reserve) {
+                break;
+            }
+            remaining = remaining.saturating_sub(width);
+            hidden.retain(|id| *id != p.key);
+            let page = Page {
+                project: Some(p.key.clone()),
+                tab: s.prefs.page.tab.clone(),
+            };
+            header = header.child(button().on_click(
+                cx.listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
+            ));
+        }
+        if !hidden.is_empty() {
+            header = header.child(more(hidden.len()).on_click(cx.listener(
+                move |shell, _, _, cx| {
+                    shell.machines.menu = true;
+                    shell.machines.first.clone_from(&hidden);
+                    shell.machines.filter.clear();
+                    shell.machines.cursor = 0;
+                    cx.notify();
+                },
+            )));
+        }
+        header
+    }
     pub(crate) fn machine_screen(
         &mut self,
         name: &str,
@@ -309,6 +412,7 @@ impl Shell {
         let project = projects.iter().find(|p| Some(&p.key) == selected);
         if !projects.is_empty() {
             let label = project.map_or_else(|| "All projects".into(), |p| badge(p));
+            header = self.machine_shortcuts(header, &label, t, window, cx);
             header = header.child(
                 t.button("far-project", format!("{label}  ▾"), false)
                     .map(crate::hit!("Project picker"))
@@ -316,6 +420,7 @@ impl Shell {
                     .truncate()
                     .on_click(cx.listener(|shell, _, _, cx| {
                         shell.machines.menu = !shell.machines.menu;
+                        shell.machines.first.clear();
                         shell.machines.filter.clear();
                         shell.machines.cursor = 0;
                         cx.notify();

@@ -1,6 +1,6 @@
 mod panes;
 mod picker;
-pub(super) use picker::Picker;
+pub(super) use picker::{Picker, width as header_width};
 mod requests;
 mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};

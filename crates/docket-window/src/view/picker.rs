@@ -7,6 +7,7 @@ use std::{
 };
 
 mod shortcuts;
+pub(crate) use shortcuts::width;
 
 const FILE: &str = "pinned-projects.json";
 #[derive(Clone, Default)]
@@ -292,7 +293,7 @@ impl Shell {
         // Two 12px gutters and two 8px gaps around the flexible spacer.
         let available = u32::from(self.size.width)
             .saturating_sub(40)
-            .saturating_sub(shortcuts::width(fixed, window, cx));
+            .saturating_sub(width(fixed, window, cx));
         let header = header.child(switcher).child(div().flex_1());
         self.shortcuts(header, model, available, window, cx)
             .child(button(cx))
