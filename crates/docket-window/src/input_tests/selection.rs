@@ -133,6 +133,7 @@ fn answered_row_drag_copies_without_opening_and_click_opens_selectable_card() {
     let mut s = Session::sized(1198., 720.);
     let (_, id) = s.ask(None);
     s.hit("Accept");
+    s.reveal("Answered", "›");
     s.hit("Answered");
     let visits = s.state().history_length;
     let start = s.text_at("Yes", 0);

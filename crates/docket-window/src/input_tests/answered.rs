@@ -58,6 +58,7 @@ fn filters_and_search_are_not_history_visits() {
         .unwrap();
     let approval = format!("answer {}", merge.header.id);
     s.reload_answers(&[answer, merge]);
+    s.reveal("Answered", "›");
     s.hit("Answered");
     s.draw();
     let visits = s.state().history_length;
@@ -100,6 +101,7 @@ fn five_hundred_answers_keep_the_visible_range_through_reload_and_travel() {
         })
         .collect();
     s.reload_answers(&questions);
+    s.reveal("Answered", "›");
     s.hit("Answered");
     s.draw();
     let first = s.answer_rows();
@@ -181,6 +183,7 @@ fn answered_views_at_both_widths() {
             s.hit("Decisions");
             s.draw();
         }
+        s.reveal("Answered", "›");
         s.hit("Answered");
         s.draw();
         shot(&mut s, "empty");
@@ -212,6 +215,7 @@ fn answer_detail_is_a_visit_and_change_answer_returns_to_questions() {
     // The user can open the row before the receipt in Questions finishes leaving.
     s.draw();
     assert_eq!(s.state().decisions, "Questions");
+    s.reveal("Answered", "›");
     s.hit("Answered");
     s.draw();
     assert_eq!(s.state().decisions, "Answered");

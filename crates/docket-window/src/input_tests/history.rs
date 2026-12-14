@@ -52,6 +52,7 @@ fn alt_arrows_branch_and_defer_to_the_editor() {
     assert_eq!(s.state().tickets, "List");
     assert_eq!(s.state().history_length, 3);
     s.side(Back);
+    s.reveal("Go", "›");
     s.hit("Go");
     s.side(Forward);
     let state = s.state();
@@ -120,6 +121,7 @@ fn selected_question_scroll_and_removed_target() {
     s.draw();
     let offset = s.state().scroll.questions;
     assert!(offset[1] < 0.);
+    s.reveal("Go", "›");
     s.hit("Go");
     s.shell.update(&mut s.app, |shell, _| {
         shell.scroll.questions.set_offset(point(px(0.), px(0.)));
@@ -226,6 +228,7 @@ fn graph_reader_and_go_return_across_repos() {
     let mut s = Session::open();
     s.graph();
     let epic = s.state().epic.expect("epic");
+    s.reveal("Go", "›");
     s.hit("Go");
     s.hit("read go test-1.1");
     s.hit("beta");

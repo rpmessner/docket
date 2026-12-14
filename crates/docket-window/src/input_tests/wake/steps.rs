@@ -152,12 +152,14 @@ fn clicks() {
         capture(&mut s, width, "list");
         let top = s.bounds("Questions").origin.y;
         for label in ["Your steps", "Pull requests", "Go", "Answered"] {
+            s.reveal(label, "›");
             let bounds = s.bounds(label);
             assert_eq!(bounds.origin.y, top, "{width}: {label}");
             assert!(bounds.right() <= gpui::px(width));
         }
         s.hit("Answered");
         assert_eq!(s.state().decisions, "Answered");
+        s.reveal("Your steps", "‹");
         s.hit("Your steps");
         assert_eq!(s.state().decisions, "Steps");
         s.hit(&format!("Copy {first}"));
@@ -192,6 +194,7 @@ fn clicks() {
         s.draw();
         s.bounds("Delivered");
         assert_eq!(store.list().unwrap()[0].state, State::Done);
+        s.reveal("Go", "›");
         s.hit("Go");
         s.bounds("waiting on you test-6");
         s.hit("View step test-6");
@@ -206,6 +209,7 @@ fn clicks() {
         }
         s.bounds("tab Your steps 0");
         s.bounds("Nothing needs you here.");
+        s.reveal("Questions", "‹");
         s.hit("Questions");
         s.hit("Your steps");
         capture(&mut s, width, "empty");
@@ -284,26 +288,43 @@ fn selection() {
     assert_eq!(s.copied(), Some(format!("{title}\nReason: Drive")));
 }
 #[test]
-fn compact_tabs() {
-    if !isolated("steps::compact_tabs") {
+fn decision_strip() {
+    if !isolated("steps::decision_strip") {
         return;
     }
-    let (mut wide, _) = open(1198.);
-    let divider = wide.bounds("Divider").center().x;
-    wide.press(divider.into(), 350.);
-    wide.drag_to(1100.);
-    wide.release(1100., 350.);
-    wide.draw();
-    assert_eq!(wide.bounds("Divider").center().x, gpui::px(898.));
-    capture(&mut wide, 1198., "minimum");
-    wide.hit("Answered");
-    assert_eq!(wide.state().decisions, "Answered");
-    let (mut s, _) = open(860.);
-    let top = s.bounds("Questions").origin.y;
-    for label in ["Your steps", "Pull requests", "Go"] {
-        assert_eq!(s.bounds(label).origin.y, top, "{label}");
-        assert!(s.bounds(label).right() <= gpui::px(860.));
-    }
+    let (mut s, _) = open(1880.);
+    s.hit("Questions");
+    assert!(!s.visible("›"));
+    capture(&mut s, 658., "strip");
+    let divider = s.bounds("Divider").center().x;
+    s.press(divider.into(), 350.);
+    s.drag_to(1390.);
+    assert_eq!(s.bounds("Divider").center().x, gpui::px(1390.));
+    capture(&mut s, 490., "strip");
+    s.drag_to(1580.);
+    s.release(1580., 350.);
+    assert_eq!(s.bounds("Divider").center().x, gpui::px(1580.));
+    capture(&mut s, 300., "strip");
+    s.bounds("› pending 4");
+    assert!(!s.visible("Answered"));
+    s.hit("›");
+    assert_eq!(s.state().decisions, "Questions");
+    assert!(!s.visible("Questions"));
+    s.bounds("Your steps");
+    s.bounds("‹ active true");
+    s.bounds("‹ pending 1");
+    capture(&mut s, 300., "strip-scrolled");
+    s.reveal("Answered", "›");
+    s.hit("Answered");
+    assert_eq!(s.state().decisions, "Answered");
+    s.bounds("‹ pending 8");
+    capture(&mut s, 300., "strip-last");
+    s.list_key("alt-left");
+    assert_eq!(s.state().decisions, "Questions");
+    s.bounds("Questions");
+    assert!(!s.visible("Answered"));
+    s.list_key("alt-right");
+    s.bounds("Answered");
 }
 #[test]
 fn offline_receipt_leaves_connection_detail_to_footer() {

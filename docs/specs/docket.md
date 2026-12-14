@@ -162,7 +162,9 @@ accepts a request. `watch` alone does not count as a ticket repo.
 
 ### Questions
 
-The Decisions pane opens on **Questions**. Answered cards move to **Answered**. Its plain count in
+The Decisions pane opens on **Questions**. The tab row keeps its normal height and 13 px labels. When tabs overflow, the wheel, drag and edge chevrons scroll by whole tabs without changing selection. Each chevron uses the underline color if it hides the selected tab and shows the sum of hidden pending counts (omit zero, cap at 99+, exclude Answered). Opening, selecting a tab or resizing reveals the selection.
+
+Answered cards move to **Answered**. Its plain count in
 parentheses is hidden at zero and includes merge approvals, which the default filter hides. Filter by kind or press `/`
 to search titles, asks, answers, ticket IDs and pull request numbers. Escape clears the search.
 
