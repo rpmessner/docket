@@ -46,6 +46,7 @@ pub struct Project {
 pub struct Sections {
     pub questions: Section<Card>,
     pub steps: Section<OwnerStep>,
+    pub step_versions: Option<std::collections::BTreeMap<String, String>>,
     pub go: Section<Work>,
     pub pulls: Section<Pull>,
 }
