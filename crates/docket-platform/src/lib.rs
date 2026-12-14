@@ -5,6 +5,8 @@ pub mod checkout;
 pub mod control;
 #[cfg(feature = "window")]
 mod desktop;
+#[cfg(feature = "client")]
+pub mod launcher;
 #[cfg(feature = "window")]
 mod notification;
 #[cfg(feature = "window")]

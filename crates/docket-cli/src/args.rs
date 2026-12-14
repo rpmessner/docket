@@ -215,8 +215,20 @@ fn options<'a>(
 impl Args<'_> {
     fn validate(&self) -> io::Result<()> {
         let valid = match self.cmd.path {
-            "repo request" | "repo status" | "repo withdraw" | "init" | "capacity" | "stalled"
-            | "ls" | "copy-records" | "ages" | "ready" | "check" | "ui" | "ui state"
+            "repo request"
+            | "repo status"
+            | "repo withdraw"
+            | "init"
+            | "capacity"
+            | "stalled"
+            | "ls"
+            | "copy-records"
+            | "ages"
+            | "ready"
+            | "check"
+            | "ui"
+            | "ui install-launcher"
+            | "ui state"
             | "ui events" => self.words.is_empty(),
             "ui send" => !self.words.is_empty(),
             "tree" | "graph" | "pull sent-back" => self.words.len() <= 1,

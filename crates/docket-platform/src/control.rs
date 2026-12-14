@@ -30,13 +30,19 @@ pub fn runtime() -> io::Result<PathBuf> {
 /// # Errors
 /// Fails if discovery or connection fails, or the selection is ambiguous.
 pub fn connect(pid: Option<u32>) -> io::Result<(u32, Connection)> {
-    let missing = || io::Error::other("no running docket window; start docket ui");
+    discover(pid)?.ok_or_else(|| io::Error::other("no running docket window; start docket ui"))
+}
+
+/// # Errors
+/// Fails on ambiguous selection or discovery errors, not on absence.
+pub fn discover(pid: Option<u32>) -> io::Result<Option<(u32, Connection)>> {
     let dir = runtime()?;
     let mut found = Vec::new();
-    if !dir.is_dir() {
-        return Err(missing());
-    }
-    for file in fs::read_dir(dir)? {
+    let entries = match fs::read_dir(dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    for file in entries {
         let file = file?;
         if let Some(name) = file
             .file_name()
@@ -63,7 +69,7 @@ pub fn connect(pid: Option<u32>) -> io::Result<(u32, Connection)> {
             found.iter().map(|(id, _)| id).collect::<Vec<_>>()
         )));
     }
-    found.pop().ok_or_else(missing)
+    Ok(found.pop())
 }
 
 #[cfg(feature = "window")]

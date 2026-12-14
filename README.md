@@ -20,6 +20,16 @@ docket check
 The hook setting applies to all worktrees of this clone.
 The existing hook directory keeps its name; its pre-commit hook runs `docket check`.
 
+## Open the window
+
+Run `docket ui` or, on Linux, run `docket ui install-launcher` once after installing
+and choose **Docket** in the app menu. The launcher starts `docket ui` from your home
+folder. Run the install command again if you move the binary. It writes
+`$XDG_DATA_HOME/applications/docket.desktop` (normally `~/.local/share/applications/docket.desktop`).
+
+On Linux, launching again reuses the open window. On Hyprland, docket asks `hyprctl`
+to focus it. If focus is unavailable, the command reports that the window is already open.
+
 ## Set up repos on a Mac through Herdr
 
 Once `work_mac` is connected and has the `docket` CLI, run [the setup wizard](setup/work-mac.sh)
