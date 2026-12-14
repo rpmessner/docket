@@ -266,6 +266,9 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
                     command: None,
                 });
             }
+            if let Err(e) = repo.check_records() {
+                errors.push(ticket_error(root, e));
+            }
             if let Err(e) = warn_missing_steering(&repo, &mut warnings) {
                 errors.push(ticket_error(root, e));
             }
@@ -322,15 +325,8 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
     let stage = repo
         .as_ref()
         .is_some_and(|repo| repo.list(None, None).iter().any(|t| t.stage.is_some()));
-    let questions = root.join("questions").is_dir();
-    if (stage || questions) && foreman_hook(root) {
-        if stage {
-            warnings
-                .push("foreman check rejects the stage key; switch hooks to docket check".into());
-        }
-        if questions {
-            warnings.push("foreman check rejects questions/; switch hooks to docket check".into());
-        }
+    if stage && foreman_hook(root) {
+        warnings.push("foreman check rejects the stage key; switch hooks to docket check".into());
     }
     let legacy_skipped = check_documents(root, all, repo.as_ref(), &mut errors, &mut warnings);
     Report {

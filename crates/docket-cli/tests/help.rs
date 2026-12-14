@@ -46,6 +46,7 @@ mod tests {
             "doc",
             "doc path",
             "question",
+            "copy-records",
             "question new",
             "question ls",
             "question show",
