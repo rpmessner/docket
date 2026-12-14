@@ -879,7 +879,139 @@ fn epic_map() {
     }
 }
 
+#[test]
+fn board_map() {
+    if !isolated("board_map") {
+        return;
+    }
+    for width in [1198., 658., 480.] {
+        let mut s = board_fixture(width, 20);
+        assert_reset(&mut s);
+        for i in 1..=20 {
+            assert!(s.visible(&format!("tile-test-{i}")), "{width} {i}");
+        }
+        for (label, id) in [
+            ("Active", 1),
+            ("Cross-blocked", 2),
+            ("Idle", 3),
+            ("Finished", 4),
+            ("All", 1),
+        ] {
+            s.hit(label);
+            assert_eq!(s.state().graph_filter, Some(label.to_ascii_lowercase()));
+            assert!(s.visible(&format!("tile-test-{id}")));
+            assert_eq!(
+                s.visible("tile-test-2"),
+                matches!(label, "All" | "Cross-blocked")
+            );
+        }
+        // All has enough rows for this offset in both tile layouts.
+        let offset = wheel_map(&mut s);
+        s.graph();
+        assert_eq!(s.state().map_scroll, Some(offset));
+        s.hit("Board");
+        assert_eq!(s.state().map_scroll, Some(offset));
+        // Graph's shorter rows may hit the bottom before Board does. That
+        // layout clamp must not overwrite the owner's position on return.
+        s.hit("Active");
+        let offset = wheel_map(&mut s);
+        s.graph();
+        s.hit("Board");
+        assert_eq!(s.state().map_scroll, Some(offset));
+        s.hit("Cross-blocked");
+        s.graph();
+        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
+        s.hit("Board");
+        s.hit("tile-test-2");
+        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        s.hit("Blocked only");
+        assert!(s.visible("test-2.1"));
+        s.hit("All work");
+        s.graph();
+        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        s.hit("Board");
+        assert!(s.visible("test-2.1"));
+        s.list_key("escape");
+        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
+        s.list_key("tab");
+        s.list_key("enter");
+        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        s.hit("Epic map");
+        s.hit("List");
+        reload_override(&mut s);
+        s.hit("Board");
+        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
+        s.hit("Board");
+        assert_reset(&mut s);
+        for n in [1, 2] {
+            let mut small = board_fixture(width, n);
+            assert!(small.visible("test-1.1"));
+            assert_eq!(small.visible("test-2.1"), n == 2);
+            small.hit("Board");
+            assert_reset(&mut small);
+            small.hit("tile-test-1");
+            assert!(!small.visible("test-2.1"));
+        }
+    }
+}
+
+#[test]
+fn board_finished_and_unassigned() {
+    if !isolated("board_finished_and_unassigned") {
+        return;
+    }
+    let mut s = board_fixture(658., 4);
+    let tickets = s.dir.path().join("alpha/tickets");
+    let template = fs::read_to_string(tickets.join("test-4.1.md")).expect("done");
+    for i in 2..=6 {
+        fs::File::create_new(tickets.join(format!("test-4.{i}.md")))
+            .expect("ticket")
+            .write_all(
+                template
+                    .replace("test-4.1", &format!("test-4.{i}"))
+                    .as_bytes(),
+            )
+            .expect("task");
+    }
+    let task = fs::read_to_string(tickets.join("test-1.1.md")).expect("task");
+    fs::File::create_new(tickets.join("test-5.md"))
+        .expect("ticket")
+        .write_all(
+            task.replace("test-1.1", "test-5")
+                .replace("parent: test-1", "parent: null")
+                .as_bytes(),
+        )
+        .expect("unassigned");
+    reload_override(&mut s);
+    s.hit("Active");
+    s.hit("tile-@none");
+    assert!(s.visible("test-5"));
+    assert!(!s.visible("test-1.1"));
+    s.hit("Epic map");
+    s.hit("Finished");
+    s.hit("tile-test-4");
+    assert!(!s.visible("View all"));
+    s.hit("Show Done");
+    s.hit("View all");
+    assert_eq!(s.state().screen, "List");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(!shell.list_contains("test-1.1"));
+        for i in 1..=6 {
+            assert!(shell.list_contains(&format!("test-4.{i}")));
+        }
+    });
+    s.hit("Board");
+    assert_eq!(s.state().epic.as_deref(), Some("test-4"));
+    assert!(s.visible("View all"));
+}
+
 fn map_fixture(width: f32, count: usize) -> Session {
+    let mut s = board_fixture(width, count);
+    s.graph();
+    s
+}
+
+fn board_fixture(width: f32, count: usize) -> Session {
     let mut s = Session::sized(width, 600.);
     stub(s.dir.path(), "echo '[]'");
     let tickets = s.dir.path().join("alpha/tickets");
@@ -910,7 +1042,6 @@ fn map_fixture(width: f32, count: usize) -> Session {
             .expect("task");
     }
     reload_override(&mut s);
-    s.graph();
     s
 }
 
@@ -980,7 +1111,7 @@ fn verify_map_batch(root: &Path, s: &mut Session) {
         0
     );
 }
-fn scroll_map(s: &mut Session) {
+fn wheel_map(s: &mut Session) -> f32 {
     use gpui::{MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px};
     let position = point(px(150.), px(400.));
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
@@ -995,6 +1126,12 @@ fn scroll_map(s: &mut Session) {
     s.draw();
     let offset = s.state().map_scroll.expect("offset");
     assert!(offset < 0.);
+    offset
+}
+
+fn scroll_map(s: &mut Session) {
+    use gpui::px;
+    let offset = wheel_map(s);
     resume_graph(s);
     let tile = (5..=20)
         .find(|i| {

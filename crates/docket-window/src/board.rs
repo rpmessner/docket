@@ -1,10 +1,93 @@
 //! Keep the column headings outside the single scrolling stack of project rows.
-use crate::{Event, Shell, list::mode, theme::Theme};
+use crate::{Event, Shell, list::mode, overview::Item, theme::Theme};
 use docket_core::graph::{
-    State,
-    dashboard::{Card, Dashboard, Row},
+    EpicGroup, State,
+    dashboard::{Card, Dashboard, Row, Scope, project_board},
 };
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
+
+// Not a legal ticket ID. Keep an unassigned focus distinct from the whole board.
+pub(crate) const UNASSIGNED: &str = "@none";
+
+pub(crate) use docket_core::graph::dashboard::{Project, projects};
+
+impl Item for Project {
+    fn id(&self) -> &str {
+        self.id.as_deref().unwrap_or(UNASSIGNED)
+    }
+    fn group(&self) -> EpicGroup {
+        self.summary.group
+    }
+    fn content(&self, t: Theme) -> Div {
+        let total = self.summary.total;
+        let done = self.summary.closed;
+        let title = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w_0().child(self.title.clone()));
+        let number = div().flex_none().text_color(rgb(t.muted));
+        if self.group() == EpicGroup::Finished {
+            return title.child(number.child(total.to_string()));
+        }
+        let mut lanes = div().grid().grid_cols(2).gap_1().text_xs();
+        for ((state, label), count) in crate::list::COLUMNS
+            .into_iter()
+            .zip(["Blocked", "Ready", "Building", "Done"])
+            .zip(self.counts)
+        {
+            lanes = lanes.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_none()
+                            .size_2()
+                            .rounded_full()
+                            .bg(rgb(t.color(state))),
+                    )
+                    .child(format!("{label} {count}")),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(title.child(number.text_xs().child(format!("{done}/{total} done"))))
+            .child(lanes)
+    }
+}
+
+impl Shell {
+    pub(crate) fn dashboard<'a>(&self, repo: &'a docket_core::Repository) -> Dashboard<'a> {
+        let scope = self.graph.board_epic().map_or(Scope::All, |id| {
+            Scope::Project((id != UNASSIGNED).then_some(id))
+        });
+        project_board(repo, self.live.as_ref(), scope)
+    }
+    pub(crate) fn board_view(
+        &self,
+        repo: &docket_core::Repository,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let map = &self.graph.map;
+        let projects = self.graph.projects();
+        let content = if self.graph.on_map() && !projects.is_empty() {
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(map.map_bar(t, cx))
+                .child(map.tiles(projects, self.ticket_width(), t, cx))
+        } else {
+            t.board(&self.dashboard(repo), self, cx)
+        };
+        self.graph.map_keys(content, cx)
+    }
+}
 
 const COLUMN_GAP: f32 = 12.;
 const CARD_GAP: f32 = 8.;
@@ -52,7 +135,13 @@ impl Theme {
             .hover(|d| d.underline().border_color(rgb(self.accent)))
             .child(label)
     }
-    fn board_heading(self, mode: mode::State, done: usize, cx: &Context<Shell>) -> Div {
+    fn board_heading(
+        self,
+        mode: mode::State,
+        done: usize,
+        has_projects: bool,
+        cx: &Context<Shell>,
+    ) -> Div {
         let blocked = !mode.visible(State::Ready);
         let shown = mode.visible(State::Closed);
         let mut bar = div()
@@ -61,7 +150,13 @@ impl Theme {
             .gap_2()
             .pt_3()
             .flex_wrap()
-            .child("Board")
+            .map(|el| {
+                if has_projects {
+                    el.child(self.map_return(cx))
+                } else {
+                    el.child("Board")
+                }
+            })
             .child(div().flex_1())
             .when(!shown, |d| {
                 d.child(
@@ -219,7 +314,7 @@ impl Theme {
             .flex_col()
             .size_full()
             .px_4()
-            .child(self.board_heading(mode, done.count, cx))
+            .child(self.board_heading(mode, done.count, !shell.graph.projects().is_empty(), cx))
             .child(headings)
             .child(rows)
     }

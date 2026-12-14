@@ -115,6 +115,8 @@ impl Shell {
     }
     pub(super) fn state(&self) -> WindowState {
         let graph = self.screen.graph();
+        let overview =
+            graph || (self.finder() == State::Dashboard && !self.graph.projects().is_empty());
         let (selection, zoom, pan) = self.graph.state();
         let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
         let backlog = self.backlog_ids();
@@ -199,9 +201,9 @@ impl Shell {
                 .map(|(index, repo)| (repo.root.clone(), self.waiting_count(index)))
                 .collect(),
             epic: self.epic(),
-            graph_mode: graph.then(|| if self.graph.on_map() { "map" } else { "focus" }.into()),
-            graph_filter: graph.then(|| self.graph.map_filter().to_ascii_lowercase()),
-            map_scroll: graph.then(|| self.graph.map_offset()),
+            graph_mode: overview.then(|| if self.graph.on_map() { "map" } else { "focus" }.into()),
+            graph_filter: overview.then(|| self.graph.map.filter().to_ascii_lowercase()),
+            map_scroll: overview.then(|| self.graph.map.offset()),
             zoom: (graph && !self.graph.on_map()).then_some(zoom),
             pan: (graph && !self.graph.on_map()).then_some(pan),
             scroll: self.scroll_state(),
@@ -226,6 +228,8 @@ impl Shell {
                 return None;
             }
             self.selected.clone()
+        } else if self.finder() == State::Dashboard && self.graph.board_epic().is_some() {
+            self.graph.board_epic().map(str::to_owned)
         } else {
             self.repo()?.get(self.selected.as_deref()?)?.parent.clone()
         }
@@ -279,11 +283,16 @@ impl Shell {
         result
     }
     pub(super) fn prepare(&mut self) {
-        if self.screen.graph()
-            && let Some(repo) = self
-                .model
-                .as_ref()
-                .and_then(|m| m.repos.get(self.repo)?.readable())
+        let Some(repo) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.repos.get(self.repo)?.readable())
+        else {
+            return;
+        };
+        if self.finder() == State::Dashboard {
+            self.graph.prepare_board(repo, self.live.as_ref());
+        } else if self.screen.graph()
             && let Some(cancelled) =
                 self.graph
                     .prepare(repo, self.live.as_ref(), &mut self.selected)
@@ -363,9 +372,15 @@ impl Shell {
             if from.graph() && !matches!(event, Event::Toggle | Event::ZoomIn | Event::ZoomOut) {
                 self.cancel_gesture();
             }
-            if event == Event::Switch || (event == Event::ShowGraph && target.is_some()) {
+            if event == Event::Switch
+                || (event == Event::ShowGraph
+                    && target.is_some()
+                    && self.graph.board_epic() != target)
+            {
                 self.graph = graph::Viewport::default();
-            } else if event == Event::ShowGraph && from.graph() {
+            } else if (event == Event::ShowGraph && from.graph())
+                || (event == Event::Home && self.finder() == State::Dashboard)
+            {
                 self.graph = graph::Viewport::at_map();
             } else if from.graph() && !next.to.graph() {
                 self.graph.park(self.selected.take());
@@ -402,6 +417,9 @@ impl Shell {
                     Effect::WriteGo => return self.write_go(target, event == Event::Go),
                     Effect::Respond => (),
                 }
+            }
+            if matches!(event, Event::Home | Event::ShowGraph) {
+                self.graph.map.transfer_scroll();
             }
             if event == Event::ShowGraph {
                 self.selected = target.map(str::to_owned).or_else(|| self.graph.resume());
@@ -516,26 +534,24 @@ impl Shell {
                 }
                 return Err("not a timeline target".into());
             }
-            let board = self.finder_visible() && self.finder() == State::Dashboard;
+            let board =
+                self.finder_visible() && self.finder() == State::Dashboard && !self.graph.on_map();
             if !board
                 || !self.repo().is_some_and(|r| {
-                    docket_core::graph::dashboard(r, self.live.as_ref())
-                        .rows
-                        .iter()
-                        .any(|row| {
-                            let mode = self.filters().board;
-                            row.cells
-                                .iter()
-                                .zip(crate::list::COLUMNS)
-                                .any(|(cell, state)| {
-                                    mode.visible(state)
-                                        && if event == Event::ShowGraph {
-                                            cell.count > 0 && row.epic_id == Some(id)
-                                        } else {
-                                            cell.cards.iter().any(|c| c.ticket.id == id)
-                                        }
-                                })
-                        })
+                    self.dashboard(r).rows.iter().any(|row| {
+                        let mode = self.filters().board;
+                        row.cells
+                            .iter()
+                            .zip(crate::list::COLUMNS)
+                            .any(|(cell, state)| {
+                                mode.visible(state)
+                                    && if event == Event::ShowGraph {
+                                        cell.count > 0 && row.epic_id == Some(id)
+                                    } else {
+                                        cell.cards.iter().any(|c| c.ticket.id == id)
+                                    }
+                            })
+                    })
                 })
             {
                 return Err("not a board target".into());

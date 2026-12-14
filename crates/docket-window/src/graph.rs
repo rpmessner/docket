@@ -132,7 +132,8 @@ docket_fsm::machine! {
 
 pub(super) struct Viewport {
     batch: batch::Batch,
-    map: map::Overview,
+    pub(crate) map: crate::overview::Overview,
+    projects: Option<Vec<crate::board::Project>>,
     #[cfg(test)]
     pub(crate) graph_targets: std::collections::BTreeMap<String, Point<Pixels>>,
     diagrams: Option<std::io::Result<Vec<Diagram>>>,
@@ -153,7 +154,8 @@ impl Default for Viewport {
     fn default() -> Self {
         Self {
             batch: batch::Batch::default(),
-            map: map::Overview::default(),
+            map: crate::overview::Overview::default(),
+            projects: None,
             #[cfg(test)]
             graph_targets: std::collections::BTreeMap::new(),
             diagrams: None,
@@ -186,6 +188,29 @@ impl Viewport {
     }
     pub(super) fn invalidate(&mut self) {
         self.diagrams = None;
+        self.projects = None;
+    }
+    pub(crate) fn projects(&self) -> &[crate::board::Project] {
+        self.projects.as_deref().unwrap_or_default()
+    }
+    pub(crate) fn prepare_board(&mut self, repo: &Repository, live: Option<&BTreeSet<String>>) {
+        if self.projects.is_some() {
+            return;
+        }
+        let projects = crate::board::projects(repo, live);
+        if let Some(id) = self.board_epic()
+            && !projects
+                .iter()
+                .any(|p| p.id.as_deref().unwrap_or(crate::board::UNASSIGNED) == id)
+        {
+            self.parked_epic = None;
+            self.manual = None;
+            drop(self.map.navigate(None, None));
+        }
+        if projects.iter().filter(|p| p.id.is_some()).count() >= 3 {
+            self.map.load(projects.len(), self.parked_epic.is_some());
+        }
+        self.projects = Some(projects);
     }
     // Never re-read documents or run layout on mouse movement. The shell
     // invalidates the projection on repo, file and live-status changes.
@@ -212,6 +237,9 @@ impl Viewport {
                     cancelled = self.pointer(Event::Cancel, Point::default());
                 }
                 self.manual = None;
+            }
+            if requested.as_deref() == Some(crate::board::UNASSIGNED) {
+                drop(self.map.navigate(None, None));
             }
             self.map.load(graph.epics.len(), prior.is_some());
             self.current = prior.unwrap_or_default();
@@ -411,7 +439,7 @@ impl Viewport {
                 .child("This repo has no epics. Tickets without a parent are on the Board.");
         };
         let bar = if self.on_map() {
-            self.map_bar(t, cx)
+            self.map.map_bar(t, cx)
         } else {
             self.focus_bar(t, diagram, shell.ticket_width(), cx)
         };
@@ -426,13 +454,7 @@ impl Viewport {
             .gap_2()
             .px_4()
             .py_2();
-        bar = bar.child(
-            t.button("epic-map-return", "Epic map".into(), false)
-                .on_click(cx.listener(|s, _, _, cx| {
-                    drop(s.epic_map(None, None));
-                    cx.notify();
-                })),
-        );
+        bar = bar.child(t.map_return(cx));
         if count > 1 {
             for (label, event) in [("←", Nav::Previous), ("→", Nav::Next)] {
                 bar = bar.child(t.button(label, label.into(), false).on_click(cx.listener(
@@ -500,25 +522,11 @@ impl Viewport {
             .flex_col()
             .size_full()
             .child(bar)
-            .when_some(self.batch.root.as_ref(), InteractiveElement::track_focus)
-            .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
-                if e.keystroke.key == "escape" && !s.graph.on_map() && !s.divider.dragging() {
-                    drop(s.epic_map(None, None));
-                    cx.notify();
-                } else if e.keystroke.key == "tab" {
-                    if e.keystroke.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
-                    s.graph.reveal_tile(window, s.ticket_width());
-                    cx.notify();
-                }
-            }))
+            .map(|el| self.map_keys(el, cx))
             .child(self.batch_bar(t, diagram, cx))
             .map(|el| {
                 if self.on_map() {
-                    el.child(self.tiles(shell.ticket_width(), t, cx))
+                    el.child(self.map.tiles(self.diagrams(), shell.ticket_width(), t, cx))
                 } else {
                     el.child(self.surface(t, diagram, shell, cx))
                         .child(legend(t))
@@ -631,16 +639,35 @@ impl Shell {
     ) {
         let visible = self.finder_visible() && self.screen.graph() && self.repo().is_some();
         self.graph.animate(visible, self.started, start, cx);
-        if visible {
+        let board = self.finder_visible()
+            && self.finder() == crate::State::Dashboard
+            && (self.graph.on_map() || self.graph.board_epic().is_some());
+        if visible || board {
             // After a tab switch the desk may own the fallback focus. In narrow
             // mode there is no divider to forward Tab into the Graph.
             let desk_focused = self
                 .desk_focus
                 .as_ref()
                 .is_some_and(|h| h.is_focused(window))
-                && self.current() == crate::State::Graph;
-            self.graph.prepare_batch(window, desk_focused, cx);
-            self.graph.prepare_tiles(window, cx);
+                && matches!(
+                    self.current(),
+                    crate::State::Graph | crate::State::Dashboard
+                );
+            let g = &mut self.graph;
+            g.prepare_batch(window, desk_focused, cx);
+            if g.capture_motion.is_none() {
+                if board {
+                    g.map.prepare_tiles(
+                        g.projects.as_deref().unwrap_or_default(),
+                        g.batch.root.as_ref(),
+                        window,
+                        cx,
+                    );
+                } else if let Some(Ok(diagrams)) = &g.diagrams {
+                    g.map
+                        .prepare_tiles(diagrams, g.batch.root.as_ref(), window, cx);
+                }
+            }
         }
     }
     pub(super) fn cancel_gesture(&mut self) {

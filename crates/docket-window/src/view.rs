@@ -2,7 +2,7 @@ mod panes;
 mod requests;
 mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
-use docket_core::{Repository, graph};
+use docket_core::Repository;
 use gpui::{Div, Window, div, prelude::*, px, rgb};
 pub(super) use strip::Strip;
 
@@ -116,7 +116,7 @@ impl Shell {
                     .child(self.graph.render(t, self, cx)),
             );
         } else {
-            let content = t.board(&graph::dashboard(repo, self.live.as_ref()), self, cx);
+            let content = self.board_view(repo, t, cx);
             body = body.child(
                 div()
                     .id(("body", self.repo))
