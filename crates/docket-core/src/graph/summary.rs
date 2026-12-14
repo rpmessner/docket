@@ -30,28 +30,46 @@ fn group(done: bool, building: bool, ready: usize, go: usize, outside: bool) -> 
     }
 }
 
+fn outside(repo: &Repository, epic: Option<&str>, ticket: &crate::Ticket) -> bool {
+    ticket.blocked_by.iter().any(|id| {
+        repo.get(id).is_some_and(|t| {
+            t.parent
+                .as_deref()
+                .is_some_and(|parent| Some(parent) != epic)
+                || (t.ticket_type == TicketType::Epic
+                    && Some(t.id.as_str()) != epic
+                    && t.parent.is_none())
+        }) && !repo.blocker_closed(ticket, id)
+    })
+}
+
 impl Epic<'_> {
     #[must_use]
     pub fn summary(&self, repo: &Repository) -> Summary {
-        let total = self.nodes.len();
-        let count = |state| self.nodes.iter().filter(|n| n.state == state).count();
+        Summary::of(
+            repo,
+            Some(self.id),
+            &self.nodes.iter().map(|n| (n.ticket, n.state)),
+        )
+    }
+}
+
+impl Summary {
+    pub(super) fn of<'a>(
+        repo: &Repository,
+        epic: Option<&str>,
+        children: &(impl ExactSizeIterator<Item = (&'a crate::Ticket, State)> + Clone),
+    ) -> Self {
+        let total = children.len();
+        let count = |state| children.clone().filter(|(_, s)| *s == state).count();
         let closed = count(State::Closed);
         let ready = count(State::Ready);
-        let remaining = || self.nodes.iter().filter(|n| n.state != State::Closed);
+        let remaining = || children.clone().filter(|(_, s)| *s != State::Closed);
         let go = remaining()
-            .filter(|n| matches!(n.ticket.decision(), Decision::Go(_)))
+            .filter(|(t, _)| matches!(t.decision(), Decision::Go(_)))
             .count();
-        let outside = remaining().any(|n| {
-            n.ticket.blocked_by.iter().any(|id| {
-                repo.get(id).is_some_and(|t| {
-                    t.parent.as_deref().is_some_and(|parent| parent != self.id)
-                        || (t.ticket_type == TicketType::Epic
-                            && t.id != self.id
-                            && t.parent.is_none())
-                }) && !repo.blocker_closed(n.ticket, id)
-            })
-        });
-        Summary {
+        let outside = remaining().any(|(t, _)| outside(repo, epic, t));
+        Self {
             group: group(
                 closed == total,
                 count(State::Building) > 0,

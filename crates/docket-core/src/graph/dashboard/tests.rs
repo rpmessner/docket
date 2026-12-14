@@ -161,6 +161,35 @@ fn building_cards_show_impact_not_open_blockers() {
 }
 
 #[test]
+fn tile_lanes_match_the_focused_board_and_keep_finished_work() {
+    let repo = fixture(&[
+        ("test-a", "epic", "", ""),
+        ("test-b", "test-a", "test-c", ""),
+        ("test-c", "test-a", "", ""),
+        ("test-d", "test-a", "", ""),
+        ("test-e", "test-a", "", "2026-12-13"),
+        ("test-f", "test-a", "", "2026-12-14"),
+        ("test-g", "", "test-c", ""),
+        ("test-h", "epic", "", ""),
+        ("test-i", "test-h", "", "2026-12-14"),
+    ]);
+    let live = BTreeSet::from([String::from("test-d")]);
+    let tiles = projects(&repo, Some(&live));
+    assert_eq!(tiles.len(), 3);
+    assert_eq!(tiles[0].counts, [1, 1, 1, 2]);
+    assert_eq!(tiles[1].summary.group, crate::graph::EpicGroup::Finished);
+    assert_eq!(
+        tiles[2].summary.group,
+        crate::graph::EpicGroup::CrossBlocked
+    );
+    for tile in tiles {
+        let board = project_board(&repo, Some(&live), Scope::Project(tile.id.as_deref()));
+        assert_eq!(board.rows.len(), 1);
+        assert_eq!(board.headers.map(|h| h.count), tile.counts);
+    }
+}
+
+#[test]
 fn projects_precede_unassigned_work_and_share_counts() {
     let repo = fixture(&[
         ("test-a", "epic", "", ""),
