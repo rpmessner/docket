@@ -51,9 +51,42 @@ pub(crate) struct Status {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Labels {
     pub(crate) ticket: Option<String>,
+    pub(crate) scratch: Option<String>,
     pub(crate) role: Option<String>,
 }
+/// Higher variants win when several live terminals name the same ticket.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Turn {
+    Ended,
+    Blocked,
+    Error,
+    Building,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Build {
+    pub terminal: String,
+    pub turn: Turn,
+}
+
 impl Terminal {
+    fn build(&self) -> Option<(&str, Turn)> {
+        let labels = self.labels.as_ref()?;
+        if !self.live() || labels.scratch.as_deref() == Some("1") {
+            return None;
+        }
+        let label = labels.ticket.as_deref()?;
+        ticket_ids(label).next()?;
+        let turn = match self.status.as_ref().map(|s| s.state.as_str()) {
+            Some("done" | "idle") => Turn::Ended,
+            Some("blocked") => Turn::Blocked,
+            Some("error") => Turn::Error,
+            // Working, plain programs and unrecognised future words retain the claim.
+            _ => Turn::Building,
+        };
+        Some((label, turn))
+    }
+
     pub(crate) fn live(&self) -> bool {
         matches!(self.state, State::Live)
     }
@@ -90,16 +123,21 @@ pub struct Snapshot {
 
 impl Snapshot {
     #[must_use]
-    pub fn ticket_terminals(&self) -> BTreeMap<String, String> {
-        let mut result = BTreeMap::new();
+    pub fn ticket_terminals(&self) -> BTreeMap<String, Build> {
+        let mut result = BTreeMap::<String, Build>::new();
         for (address, terminal) in &self.terminals {
-            if terminal.live()
-                && let Some(label) = terminal.labels.as_ref().and_then(|l| l.ticket.as_deref())
-            {
-                for id in ticket_ids(label) {
-                    result
-                        .entry(id.to_owned())
-                        .or_insert_with(|| address.clone());
+            let Some((label, turn)) = terminal.build() else {
+                continue;
+            };
+            for id in ticket_ids(label) {
+                if result.get(id).is_none_or(|old| old.turn < turn) {
+                    result.insert(
+                        id.to_owned(),
+                        Build {
+                            terminal: address.clone(),
+                            turn,
+                        },
+                    );
                 }
             }
         }
@@ -144,7 +182,7 @@ pub fn building_ids(labels: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
-/// One ticket label per live terminal, including repeated IDs.
+/// One ticket label per running build, including repeated IDs.
 /// # Errors
 /// Returns an error rather than a partial count if any query fails.
 pub fn live_builds() -> io::Result<Vec<String>> {
@@ -199,11 +237,9 @@ pub fn snapshot() -> io::Result<Snapshot> {
         if matches!(entry.state, State::Live) {
             let terminal: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
             if terminal.live() {
-                let labels = terminal.labels.as_ref().ok_or(io::ErrorKind::InvalidData)?;
-                if let Some(label) = &labels.ticket
-                    && ticket_ids(label).next().is_some()
-                {
-                    result.builds.push(label.clone());
+                terminal.labels.as_ref().ok_or(io::ErrorKind::InvalidData)?;
+                if let Some((label, Turn::Building)) = terminal.build() {
+                    result.builds.push(label.to_owned());
                 }
                 if terminal
                     .address

@@ -26,15 +26,18 @@ struct Excluded {
     held: usize,
     waiting_on_you: usize,
     building: usize,
+    #[serde(flatten)]
+    stopped: std::collections::BTreeMap<&'static str, usize>,
 }
 
 pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let limits = Limits::read(&docket_platform::window_config()?)?;
-    let (builds, status) = match herdr::live_builds() {
-        Ok(labels) => (Some(labels), "available"),
+    let (snapshot, status) = match herdr::snapshot() {
+        Ok(observed) => (Some(observed), "available"),
         Err(_unavailable) => (None, "running count unknown"),
     };
-    let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds.as_deref());
+    let builds = snapshot.as_ref().map(|s| s.builds.as_slice());
+    let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds);
     let status = match capacity.remaining {
         Some(0) => "limit reached",
         None if builds.is_some() => "no limit configured",
@@ -47,14 +50,16 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             .collect()
     });
     let mut next = Vec::new();
-    let excluded = if let Some(labels) = &builds {
-        let live = herdr::building_ids(labels);
-        let facts = output::Facts::read(repo)?;
+    let excluded = if let Some(observed) = &snapshot {
+        let facts = output::Facts::read(repo, Some(observed))?;
         let mut counts = Excluded::default();
         // Apply liveness at pickup, not readiness, so otherwise ready builds get counted.
         for ticket in repo.ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
         {
-            let count = match facts.pickup(ticket, live.contains(&ticket.id)) {
+            let count = match facts.pickup(ticket) {
+                stopped @ (Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError) => {
+                    counts.stopped.entry(stopped.key()).or_default()
+                }
                 Pickup::Held => &mut counts.held,
                 Pickup::WaitingOnYou => &mut counts.waiting_on_you,
                 Pickup::Building => &mut counts.building,
