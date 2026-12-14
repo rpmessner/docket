@@ -528,6 +528,16 @@ Screen states and their words:
     `triage --backlog --json`. Window state exposes ordered IDs in `backlog` and counts in
     `backlog_by_repo`, both keyed by checkout.
 
+35. (owner, docket-dnc.37.20) For repos in `repos`, the status line focuses the resolved
+    coordinator, naming a global fallback as such. After verifying no local session, offer
+    Start there too. Keep Go’s Start when no coordinator exists. Choose, Trouble, Offline
+    and watch-only contacts retain their existing behavior. Use one request per main
+    checkout. Recheck the route before invoking the configured launcher or `coordinator-start`
+    on PATH. Start passes `--focus REPO`. Focus passes `--focus --expect ADDRESS REPO`
+    and must never start a session, even if the address disappears. Show failures beside
+    the control and use a fresh Herdr observation to restore available actions. See the
+    README for launcher replies and deadlines.
+
 ## Acceptance checks
 
 1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show

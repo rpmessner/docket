@@ -255,9 +255,13 @@ match, it checks the per-repo address, then the global one, against live Herdr s
 If several sessions qualify or none can receive notices, open **Go** and choose
 **Use this one**. This moves the coordinator label in Herdr.
 
-When Herdr confirms there’s no agent in the main checkout, **Go → Start coordinator**
-runs your configured executable with the repo path as its only argument, without a shell.
-Set `coordinator_start` at the top of `config.toml` or override it by repo:
+Click **Coordinator: name** in the status line to bring that terminal to the front in Herdr.
+**(global)** means the repo sends notices to your global coordinator. Click **Start one for
+repo** to give the repo its own coordinator. When there’s no coordinator, click **Start
+coordinator** here or in **Go**. Docket checks Herdr again before starting anything.
+
+Docket looks up `coordinator-start` on `PATH` when you click. To use another executable,
+set `coordinator_start` at the top of `config.toml` or override it by repo:
 
 ```toml
 coordinator_start = "~/bin/coordinator-start"
@@ -266,9 +270,22 @@ coordinator_start = "~/bin/coordinator-start"
 "~/code/site" = "~/bin/site-coordinator"
 ```
 
-The launcher should print `repo: started at ADDRESS` or `repo: already running at ADDRESS`
-and exit 0, or explain the failure on stderr and exit 1. Docket waits up to 60 seconds
-for the command, then 15 seconds for the labelled agent. A timeout does not stop the
+Docket passes separate arguments, without a shell. `REPO` is the checkout path.
+
+- `coordinator-start REPO` starts or reuses a coordinator. The window passes **`--focus REPO`**
+  for Start so Herdr also shows the new terminal. Print `repo: started at ADDRESS` or
+  `repo: already running at ADDRESS` and exit 0.
+- **`--focus --expect ADDRESS REPO`** focuses only the indicated coordinator. For a global
+  fallback, `ADDRESS` is the global session and `REPO` is still the selected checkout.
+  Never start a terminal in this form. On success, print exactly one line, `repo: focused ADDRESS`
+  or `repo: already running at ADDRESS`, with the requested address and exit 0. If the address
+  is gone, no longer the coordinator, or Herdr is unavailable, exit nonzero and explain why
+  on the first line of stderr.
+
+Launchers must reject unknown options before doing anything. Docket treats an option error
+(exit 2 or a diagnostic naming `--expect`) as an outdated launcher. It never retries Focus
+as Start. Docket waits up to 60 seconds for the command, then 15 seconds for Herdr to
+confirm the address (and `role=coordinator` for Start). A timeout does not stop the
 command. Check Herdr before trying again.
 
 Keep the window open. When a new coordinator appears, it gets one line listing

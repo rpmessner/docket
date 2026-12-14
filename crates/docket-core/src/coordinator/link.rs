@@ -9,22 +9,28 @@ use std::{
 };
 
 docket_fsm::machine! {
-    states { Offline, Connected, Choose, Trouble, None }
-    events { Unavailable, Found, Candidates, DeliveryProblem, Empty, Start, Select }
-    effects { Launch, Label }
-    refusals { NotEmpty, NotChoosing }
+    states { Offline, Connected, Global, Choose, Trouble, None, Starting, Focusing }
+    events { Unavailable, Found, Fallback, Candidates, DeliveryProblem, Empty, Start, Focus, Select }
+    effects { Launch, FocusTerminal, Label }
+    refusals { NotEmpty, NotConnected, NotChoosing, Busy }
     transitions {
-        Offline | Connected | Choose | Trouble | None + Unavailable => Offline;
-        Offline | Connected | Choose | Trouble | None + Found => Connected;
-        Offline | Connected | Choose | Trouble | None + Candidates => Choose;
-        Offline | Connected | Choose | Trouble | None + DeliveryProblem => Trouble;
-        Offline | Connected | Choose | Trouble | None + Empty => None;
-        None + Start => None / [Launch];
+        Offline | Connected | Global | Choose | Trouble | None | Starting | Focusing + Unavailable => Offline;
+        Offline | Connected | Global | Choose | Trouble | None | Starting | Focusing + Found => Connected;
+        Offline | Connected | Global | Choose | Trouble | None | Starting | Focusing + Fallback => Global;
+        Offline | Connected | Global | Choose | Trouble | None | Starting | Focusing + Candidates => Choose;
+        Offline | Connected | Global | Choose | Trouble | None | Starting | Focusing + DeliveryProblem => Trouble;
+        Offline | Connected | Global | Choose | Trouble | None | Starting | Focusing + Empty => None;
+        None | Global + Start => Starting / [Launch];
+        Connected | Global + Focus => Focusing / [FocusTerminal];
         Choose + Select => Choose / [Label];
     }
     refuse {
         Offline | Connected | Choose | Trouble + Start => NotEmpty;
-        Offline | Connected | Trouble | None + Select => NotChoosing;
+        Offline | Choose | Trouble | None + Focus => NotConnected;
+        Offline | Connected | Global | Trouble | None + Select => NotChoosing;
+        Starting | Focusing + Start => Busy;
+        Starting | Focusing + Focus => Busy;
+        Starting | Focusing + Select => Busy;
     }
 }
 
@@ -47,15 +53,22 @@ pub struct Link {
     observation: Event,
 }
 
-impl Link {
+impl State {
     #[must_use]
-    pub fn can_start(&self) -> bool {
-        step(self.state(false), Event::Start).is_ok_and(|s| s.effects.contains(&Effect::Launch))
+    pub fn can_start(self) -> bool {
+        step(self, Event::Start).is_ok_and(|s| s.effects.contains(&Effect::Launch))
     }
 
     #[must_use]
+    pub fn can_focus(self) -> bool {
+        step(self, Event::Focus).is_ok_and(|s| s.effects.contains(&Effect::FocusTerminal))
+    }
+}
+
+impl Link {
+    #[must_use]
     pub fn state(&self, failed: bool) -> State {
-        let event = if failed && self.observation == Event::Found {
+        let event = if failed && matches!(self.observation, Event::Found | Event::Fallback) {
             Event::DeliveryProblem
         } else {
             self.observation
@@ -146,9 +159,21 @@ impl Config {
                 link.stale.push(hint.clone());
             }
         }
+        let verified = main.is_some()
+            && !terminals.values().any(|t| {
+                !t.cwd
+                    .iter()
+                    .chain(t.foreground.iter().filter_map(|p| p.cwd.as_ref()))
+                    .any(|p| p.is_absolute())
+                    && session("", t).is_some()
+            });
         link.observation = if let Some(address) = link.route.address() {
             link.name = terminals.get(address).and_then(|t| t.name.clone());
-            Event::Found
+            if matches!(link.route, Route::Global { .. }) && verified && link.sessions.is_empty() {
+                Event::Fallback
+            } else {
+                Event::Found
+            }
         } else if !link.sessions.is_empty() {
             if matches!(link.route, Route::Unreachable { .. }) {
                 link.route = Route::Unreachable {
@@ -156,15 +181,7 @@ impl Config {
                 };
             }
             Event::Candidates
-        } else if main.is_none()
-            || terminals.values().any(|t| {
-                !t.cwd
-                    .iter()
-                    .chain(t.foreground.iter().filter_map(|p| p.cwd.as_ref()))
-                    .any(|p| p.is_absolute())
-                    && session("", t).is_some()
-            })
-        {
+        } else if !verified {
             link.route = Route::Unreachable {
                 reason: "Cannot verify Herdr sessions",
             };
@@ -222,7 +239,16 @@ mod tests {
             for &from in row.from {
                 let launches =
                     step(from, row.event).is_ok_and(|s| s.effects.contains(&Effect::Launch));
-                assert_eq!(launches, from == State::None && row.event == Event::Start);
+                assert_eq!(
+                    launches,
+                    matches!(from, State::None | State::Global) && row.event == Event::Start
+                );
+                let focuses =
+                    step(from, row.event).is_ok_and(|s| s.effects.contains(&Effect::FocusTerminal));
+                assert_eq!(
+                    focuses,
+                    matches!(from, State::Connected | State::Global) && row.event == Event::Focus
+                );
             }
         }
     }
