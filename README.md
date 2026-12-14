@@ -249,9 +249,9 @@ docket step withdraw ID          # only the asking terminal
 docket step list --all --json    # include past outcomes
 ```
 
-Commit `steps/*.json` in the main checkout like question records. The owner can also run
+Steps are shared by worktrees. Do not commit them. The owner can also run
 `docket step done ID --owner` (optionally with `--result '42 files copied'`) or
-`docket step cannot-do ID --reason 'Drive missing' --owner`. Results go into Git and the
+`docket step cannot-do ID --reason 'Drive missing' --owner`. Results go into the local record and the
 coordinator notice, so leave out secrets. An unguarded notice carries only a pointer to the
 record. Decline reasons never go in notices. The window retries only a confirmed refusal.
 If delivery fails or is uncertain, the outcome stays saved. Check `step show ID` before acting.
@@ -386,7 +386,20 @@ before the paste or Herdr explicitly refuses it, the window retries a ready Go
 notice after 1, 2 and 4 seconds. If the paste might have happened, Docket won’t
 repeat it. Ask the coordinator to run `docket capacity --json` to see the queue.
 
-### Where approvals live
+### Where approvals and steps live
+
+Questions, including pull approvals, and owner steps live under `docket/questions/` and
+`docket/steps/` in the Git common directory. All worktrees see the same files. Answering
+or completing a step leaves the checkout clean. Ticket edits such as parking or reopening
+work still need a commit. Docket does not back up these records. Deleting the clone loses
+local decisions, and another machine does not receive them.
+
+**Upgrading questions and steps:** Update the CLI and window together. Run `docket copy-records`
+in each repo, then `docket check`. The command lists the legacy files it copied, skips existing
+local IDs and leaves the checkout untouched. Until copied, old files in the main checkout still
+work. A local record always wins, even if a merge changes its old copy. Old binaries and other
+clones may show stale approvals. Verify decisions with the updated `docket question show ID`
+in the clone where the owner answered.
 
 All worktrees of one clone share Go marks and the repo build limit. Git does not track them.
 A fresh clone or a second machine gets **no marks and no repo limit**. The global limit stays

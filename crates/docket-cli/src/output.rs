@@ -176,7 +176,7 @@ impl Facts {
             .active_holds(&docket_core::coordinator::Config::read()?.repos)
             .map_err(io::Error::other)?;
         let main = Repository::main_checkout(&repo.root).map_err(io::Error::other)?;
-        let steps = if main.join("steps").is_dir() {
+        let steps = if docket_core::steps::Steps::may_have_records(&main) {
             docket_core::steps::Steps::open(&main)
                 .and_then(|s| s.list())
                 .map_err(io::Error::other)?

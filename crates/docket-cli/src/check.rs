@@ -14,9 +14,7 @@ pub(super) fn run(args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
     }
     let mut report = check::check_claims(&root, args.options.contains_key("--all"));
     // Only the open window has delivery receipts. Never infer them from saved answers.
-    if root.join("questions").is_dir()
-        && let Some(warning) = answer_warning(&root)
-    {
+    if let Some(warning) = answer_warning(&root) {
         report.warnings.push(warning);
     }
     output::check(&report, args.json)?;

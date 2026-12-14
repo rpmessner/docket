@@ -101,16 +101,14 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let mut skipped = Vec::new();
     let holds = repo.observed_holds(&Config::read()?.repos);
     let main = Repository::main_checkout(&repo.root)?;
-    let questions = if main.join("docket.toml").try_exists()? {
-        Questions::open(&repo.root)?.list()?
+    // Questions and steps live in the clone store, so a checkout folder says nothing.
+    let (questions, steps) = if main.join("docket.toml").try_exists()? {
+        (
+            Questions::open(&repo.root)?.list()?,
+            Steps::open(&main)?.list()?,
+        )
     } else {
-        Vec::new()
-    };
-    let steps = if main.join("steps").try_exists()? || holds.values().any(|h| h.waits_on == "owner")
-    {
-        Steps::open(&main)?.list()?
-    } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     let pulls = reviews(&repo.root).unwrap_or_else(|| {
         skipped.push("Pull request read skipped.");
