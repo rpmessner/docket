@@ -250,7 +250,7 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         // Six text cells per virtual row, independent of the visible range.
         let cell = |column, text| {
-            crate::selection::Pane::list_cell(
+            crate::selection::Pane::List.list_cell(
                 cx,
                 index.saturating_mul(6).saturating_add(column),
                 text,

@@ -94,6 +94,7 @@ pub(super) struct Desk {
     pub layout: State,
     pub decision: navigation::State,
     pub question: Option<String>,
+    pub answers: crate::answered::State,
     pub engaged: Option<String>,
     pub preview: crate::evidence::Evidence,
     pub image_question: Option<String>,
@@ -106,6 +107,7 @@ impl Default for Desk {
             layout: State::SplitTickets,
             decision: navigation::State::Questions,
             question: None,
+            answers: crate::answered::State::Waiting,
             engaged: None,
             preview: crate::evidence::Evidence::default(),
             image_question: None,
@@ -116,6 +118,9 @@ impl Default for Desk {
 }
 impl Shell {
     pub(super) fn pane(&mut self, event: Event) -> Result<(), String> {
+        if self.watched() && event != Event::Decisions {
+            return Err("Watched for pull requests only.".into());
+        }
         let next = step(self.desk.layout, event)
             .map_err(|_reason| "Use Tickets or Decisions in a narrow window.")?;
         self.begin_visit();
@@ -198,6 +203,12 @@ impl Shell {
         } else {
             format!("{:?}", self.desk.decision)
         })
+    }
+    pub(super) fn watched(&self) -> bool {
+        self.model
+            .as_ref()
+            .and_then(|m| m.repos.get(self.repo))
+            .is_some_and(crate::model::Checkout::watched)
     }
     pub(super) fn checkout_root(&self) -> Option<&std::path::Path> {
         Some(&self.model.as_ref()?.repos.get(self.repo)?.root)
@@ -288,6 +299,15 @@ impl Shell {
                 .map_err(|e| format!("{e:?}"))?
                 .to;
         }
+        if self.watched() {
+            self.layout(Event::Decisions);
+            if !self.desk.decision.pulls() {
+                self.desk.decision =
+                    navigation::step(self.desk.decision, navigation::Event::ShowPulls)
+                        .map_err(|e| format!("{e:?}"))?
+                        .to;
+            }
+        }
         if self.desk.decision.pulls() {
             self.pulls.navigate(event);
         }
@@ -302,18 +322,44 @@ impl Shell {
         let from = self.current();
         let previous = self.desk.decision;
         let next = navigation::step(previous, event).map_err(|e| format!("{e:?}"))?;
+        if self.watched() && !next.to.pulls() {
+            return Err("Watched for pull requests only.".into());
+        }
         if !next.effects.contains(&Effect::Respond) {
             self.begin_visit();
         }
         self.uncover()?;
         if self.decision_image()
-            && matches!(event, Nav::ShowQuestions | Nav::ShowPulls | Nav::ShowGo)
+            && matches!(
+                event,
+                Nav::ShowQuestions | Nav::ShowSteps | Nav::ShowPulls | Nav::ShowGo
+            )
         {
             self.viewer = None;
             self.desk.image_question = None;
         }
         self.layout(Event::Decisions);
         self.desk.decision = next.to;
+        if event == Nav::ShowSteps {
+            self.steps.focus(target.clone());
+        } else if event == Nav::ShowQuestions {
+            let answered = target.as_ref().filter(|id| {
+                self.questions().iter().any(|q| {
+                    &q.header.id == *id && q.header.status == docket_core::question::State::Answered
+                })
+            });
+            if self.desk.answers != crate::answered::State::Waiting {
+                self.desk.question = None;
+                self.desk.engaged = None;
+                self.desk.preview.clear();
+            }
+            if let Some(id) = answered {
+                self.inbox.finish_receipt(id);
+                self.answer_view(crate::answered::Event::Open);
+            } else {
+                self.answer_view(crate::answered::Event::Questions);
+            }
+        }
         // Switching tabs resumes the other tab's selection; reselecting Pull requests returns to its list.
         if next.to.pulls() {
             self.pulls.navigate(event);
@@ -339,7 +385,7 @@ impl Shell {
             && (previous.pulls()
                 || matches!(
                     previous,
-                    navigation::State::Go | navigation::State::GoReading
+                    navigation::State::Go | navigation::State::GoReading | navigation::State::Steps
                 ))
         {
             if self.desk.preview.is_open() {
@@ -347,11 +393,14 @@ impl Shell {
                     .map_err(|e| format!("{e:?}"))?
                     .to;
             }
-        } else if next.to != navigation::State::Go {
+        } else if !matches!(next.to, navigation::State::Go | navigation::State::Steps) {
             if next.effects.contains(&Effect::Clear) || next.effects.contains(&Effect::Preview) {
                 self.desk.engaged = None;
                 self.desk.question.clone_from(&target);
-                if event == Nav::ShowQuestions && target.is_some() {
+                if event == Nav::ShowQuestions
+                    && target.is_some()
+                    && self.desk.answers == crate::answered::State::Waiting
+                {
                     self.scroll.questions = gpui::ScrollHandle::default();
                 }
             }
@@ -373,7 +422,7 @@ impl Shell {
     }
     fn set_layout(&mut self, layout: State) {
         self.desk.layout = layout;
-        if !layout.split() {
+        if !self.split_visible() {
             self.cancel_divider();
         }
     }
@@ -395,7 +444,10 @@ impl Shell {
             )
     }
     pub(super) fn tickets_visible(&self) -> bool {
-        self.desk.layout != State::NarrowDecisions
+        !self.watched() && self.desk.layout != State::NarrowDecisions
+    }
+    pub(super) fn split_visible(&self) -> bool {
+        !self.watched() && self.desk.layout.split()
     }
     pub(super) fn current(&self) -> navigation::State {
         if self.desk.layout.decisions() {
@@ -406,7 +458,7 @@ impl Shell {
     }
     pub(super) fn ticket_width(&self) -> u32 {
         let width = u32::from(self.size.width);
-        if self.desk.layout.split() {
+        if self.split_visible() {
             self.divider.width(width)
         } else {
             width

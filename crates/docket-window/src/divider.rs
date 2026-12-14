@@ -85,7 +85,7 @@ impl Divider {
 
 impl Shell {
     pub(super) fn prepare_divider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.desk.layout.split() {
+        if self.split_visible() {
             self.divider_focus
                 .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
         }
@@ -111,6 +111,9 @@ impl Shell {
         }
     }
     pub(super) fn set_split(&mut self, percent: Option<u8>) -> Result<(), String> {
+        if self.watched() {
+            return Err("Watched for pull requests only.".into());
+        }
         let share = match percent {
             None => DEFAULT,
             Some(p @ 1..=99) => u32::from(p).saturating_mul(100),
@@ -160,11 +163,7 @@ impl Shell {
         }
     }
     pub(super) fn divider_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(focus) = self
-            .divider_focus
-            .as_ref()
-            .filter(|_| self.desk.layout.split())
-        else {
+        let Some(focus) = self.divider_focus.as_ref().filter(|_| self.split_visible()) else {
             return;
         };
         match e.keystroke.key.as_str() {

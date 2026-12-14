@@ -55,6 +55,18 @@ pub fn coordinator(address: String, id: &str) -> Result<(), String> {
     tell(address, id, State::Answered, "answered accept")
 }
 
+/// Notify the coordinator without including any pull title or body.
+/// # Errors
+/// Refuses malformed URLs and reports failed delivery.
+pub fn watched_pull(address: String, url: &str) -> Result<(), String> {
+    if crate::forge::pull_identity(url).is_none() || url.len() > 4000 {
+        return Err("Invalid pull URL".into());
+    }
+    let line = format!("[docket pull] Approved. Verify: docket pull show {url} --json");
+    let name = get(&address)?.name;
+    guarded(&Asker { name, address }, &line, &line).map_err(DeliveryError::reason)
+}
+
 /// Choose the recipient after publication. Fall back only before attempting a send:
 /// a timeout is not evidence that the first paste failed.
 pub fn answer(
@@ -194,6 +206,26 @@ impl Wake {
         let name = get(&address).map_err(DeliveryError::Refused)?.name;
         guarded(&Asker { name, address }, &line, &line)
     }
+}
+
+pub(crate) fn owner_step(
+    address: &str,
+    id: &str,
+    state: crate::steps::State,
+) -> Result<(), DeliveryError> {
+    let outcome = match state {
+        crate::steps::State::Done => "done",
+        crate::steps::State::CannotDo => "cannot do",
+        crate::steps::State::Open | crate::steps::State::Withdrawn => {
+            return Err(DeliveryError::Invalid("not an owner outcome".into()));
+        }
+    };
+    let asker = Asker {
+        name: get(address).map_err(DeliveryError::Refused)?.name,
+        address: address.into(),
+    };
+    let pointer = format!("[docket step {id}] {outcome}. Run: docket step show {id}");
+    guarded(&asker, &pointer, &pointer)
 }
 
 fn guarded(asker: &Asker, message: &str, pointer: &str) -> Result<(), DeliveryError> {

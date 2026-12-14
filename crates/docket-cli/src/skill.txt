@@ -22,7 +22,9 @@ not a replay. A new coordinator gets the ready Go queue once. Notices can fail. 
 CLI edits send nothing. Read `docket ready --go --json` at every wake.
 
 Before each go dispatch, coordinators run `docket capacity --json`. Start only
-an ID in `next`, label its terminal `ticket=<id>`, then recheck. This is a
+IDs in `next`, label the terminal `ticket=<id>`, then recheck. For two tickets
+on one terminal use `--label ticket=app-1,app-2` (no spaces). Both count as
+building, using one slot. Capacity lists the first ID. This is a
 snapshot, not a reservation. Both global and repo limits apply. `remaining`
 null with known `running` means no limit configured. If `running` is null,
 Herdr is unavailable: wait and retry. Never change build limits as an agent.
@@ -51,7 +53,12 @@ requires `--ticket`. A GitHub pull request URL in the title, ask or evidence is
 allowed for other decisions unless the title or ask includes the whole word
 merge, approve, land or ship (case-insensitive).
 
-Approve records a confirm question with the pull request URL as `pull` and in
+For `watch`-only repos, Approve writes a local record, never a question. Run
+`docket pull show <url> --json` before merging. Require approved=true, by=owner,
+source=window, a timestamp at and an exact pull URL. On error or missing approval,
+stop. Never substitute this command for question verification in `repos`.
+
+For `repos`, Approve records a confirm question with the pull request URL as `pull` and in
 `evidence`. The owner's `accept` answer satisfies the merge-approval hook.
 The window sends the repo's coordinator this notice:
 

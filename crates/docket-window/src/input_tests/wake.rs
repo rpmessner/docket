@@ -18,21 +18,37 @@ fn isolated(test: &str) -> bool {
         bin.path(),
         r#"case "$1" in
 ls) if test -f "$TMPDIR/parallel"; then echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/two"; then echo '{"terminals":[{"address":"t42","state":"live"},{"address":"t43","state":"live"}]}'; elif test -f "$TMPDIR/root"; then echo '{"terminals":[{"address":"t99","state":"finished"},{"address":"t42","state":"live"}]}'; elif test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/offline"; then exit 1; else echo '{"terminals":[{"address":"t99","state":"live"}]}'; fi ;;
+label) echo "$*" >> "$TMPDIR/labels"; test "$3" != role= || touch "$TMPDIR/unlabelled-$2"; exec "$0" get "$2" --json ;;
 get) if test -f "$TMPDIR/root"; then
   test "$2" = t42 || test "$2" = t43 || exit 11
   read -r root < "$TMPDIR/root"
-  echo '{"address":"'"$2"'","state":"live","labels":{"role":"coordinator"},"foreground":{"cwd":"'"$root"'","name":"pi"},"status":{"app":"pi","state":"done"}}'
+  labels='{"role":"coordinator"}'
+  test ! -f "$TMPDIR/unlabelled-$2" || labels='{}'
+  echo '{"address":"'"$2"'","state":"live","labels":'"$labels"',"foreground":{"cwd":"'"$root"'","name":"pi"},"status":{"app":"pi","state":"done"}}'
   exit 0
 fi
-if test "$2" = t55; then echo '{"state":"live","labels":{"ticket":"test-1.1"}}'; exit 0; fi; echo '{"labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
+if test "$2" = t55; then
+  tickets=test-1.1
+  if test -s "$TMPDIR/build"; then read -r tickets < "$TMPDIR/build"; fi
+  echo '{"state":"live","labels":{"ticket":"'"$tickets"'"}}'
+  exit 0
+fi
+echo '{"cwd":"'"$TMPDIR"'","labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
 send) if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
 esac"#,
     );
     fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc");
-    let output = Command::new(env::current_exe().expect("runner"))
+    let mut runner = Command::new(env::current_exe().expect("runner"));
+    if test.starts_with("steps::") {
+        runner.env_clear().env("HOME", bin.path());
+        if let Some(dir) = env::var_os("DOCKET_STEP_SHOTS") {
+            runner.env("DOCKET_STEP_SHOTS", dir);
+        }
+    }
+    let output = runner
         .args(["--exact", &format!("input_tests::wake::{test}")])
-        .env_clear()
         .env("DOCKET_WAKE_TEST", "1")
+        .envs(super::scratch_homes(bin.path()))
         .env(
             "STATUS",
             if matches!(test, "pulls" | "approved_merge") {
@@ -56,6 +72,372 @@ esac"#,
             .contains("1 passed")
     );
     false
+}
+fn tree(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(dir).expect("tree") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            files.extend(tree(&path));
+            files.insert(path, Vec::new());
+        } else {
+            files.insert(path.clone(), fs::read(path).expect("read"));
+        }
+    }
+    files
+}
+
+fn watch_shot(s: &mut Session, name: &str) {
+    if let Some(dir) = env::var_os("DOCKET_WATCH_SHOTS") {
+        let png = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
+        fs::File::create_new(Path::new(&dir).join(format!("watch-{name}.png")))
+            .expect("file")
+            .write_all(&png)
+            .expect("png");
+    }
+}
+
+fn watched_checkouts(s: &Session) {
+    for name in ["gamma", "delta"] {
+        let root = s.dir.path().join(name);
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .arg(&root)
+                .status()
+                .expect("git")
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .current_dir(&root)
+                .args([
+                    "remote",
+                    "add",
+                    "origin",
+                    &format!("git@github.com:demo/{name}.git")
+                ])
+                .status()
+                .expect("remote")
+                .success()
+        );
+    }
+}
+
+fn assert_pull_only(s: &mut Session) {
+    s.app.update(|cx| {
+        let targets = &cx.global::<super::Targets>().0;
+        assert!(targets.contains_key("Pull requests"));
+        for label in [
+            "Answered",
+            "Questions",
+            "Go",
+            "Start coordinator",
+            "Use this one",
+            "choose t42",
+            "choose t43",
+        ] {
+            assert!(
+                !targets.contains_key(label),
+                "unexpected {label}: {:?}",
+                targets.keys()
+            );
+        }
+    });
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(
+            shell
+                .decision_transition(crate::Event::ShowGo, None)
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn watched_connections_never_offer_start_or_choice() {
+    if !isolated("watched_connections_never_offer_start_or_choice") {
+        return;
+    }
+    let mut s = Session::sized(1198., 720.);
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "watch = [{root:?}]\nnotifications = false\ncoordinator_start = '/bin/false'"
+    )
+    .expect("write");
+    stub(s.dir.path(), "echo '[]'");
+    for ambiguous in [false, true] {
+        if ambiguous {
+            coordinator_at(&root);
+            fs::File::create_new(env::temp_dir().join("two")).expect("two");
+        }
+        install(&mut s, Model::read(config.path()));
+        s.draw();
+        assert_pull_only(&mut s);
+        s.shell.update(&mut s.app, |shell, _| {
+            assert_eq!(shell.connection_text(&root, false), None);
+            assert_eq!(shell.connection_text(&root, true), None);
+        });
+    }
+}
+
+#[test]
+fn watched_repo_with_an_open_step_shows_only_pulls() {
+    if !isolated("watched_repo_with_an_open_step_shows_only_pulls") {
+        return;
+    }
+    let mut s = Session::sized(1198., 720.);
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    writeln!(
+        fs::File::create_new(root.join("docket.toml")).unwrap(),
+        "prefix='test'"
+    )
+    .unwrap();
+    fs::create_dir(root.join("tickets")).unwrap();
+    let steps = docket_core::steps::Steps::open(&root).unwrap();
+    steps
+        .create(None, "Connect the display", "I will check it", None, "t99")
+        .unwrap();
+    assert_eq!(steps.list().unwrap().len(), 1);
+    let mut config = tempfile::NamedTempFile::new().unwrap();
+    writeln!(config, "watch = [{root:?}]\nnotifications = false").unwrap();
+    stub(s.dir.path(), "echo '[]'");
+    let model = Model::read(config.path());
+    assert!(!model.steps.contains_key(&root));
+    install(&mut s, model);
+    s.draw();
+    assert_pull_only(&mut s);
+    s.app.update(|cx| {
+        let targets = &cx.global::<super::Targets>().0;
+        for label in ["Your steps", "waiting steps gamma", "Divider"] {
+            assert!(!targets.contains_key(label), "unexpected {label}");
+        }
+    });
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(
+            shell
+                .decision_transition(crate::Event::ShowSteps, None)
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn watch_only_startup() {
+    if !isolated("watch_only_startup") {
+        return;
+    }
+    let mut s = Session::sized(658., 720.);
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "watch = ['{}']\nnotifications = false",
+        root.display()
+    )
+    .expect("write");
+    let model = Model::read(config.path());
+    assert!(model.notices.is_empty(), "{:?}", model.notices);
+    assert!(model.questions.is_empty());
+    stub(
+        s.dir.path(),
+        &format!("echo '{}'", SAMPLE.replace("alpha", "gamma")),
+    );
+    install(&mut s, model);
+    s.draw();
+    assert_eq!(s.state().screen, "Pulls");
+    assert_pull_only(&mut s);
+    s.check_selectable("Watched for pull requests only.", "Watched");
+    s.hit("Approve");
+    s.draw();
+    assert_eq!(s.state().pulls_by_repo[&root], 0);
+    assert_eq!(messages(), "");
+}
+
+fn watch_listing(with_new_pull: bool) -> String {
+    let original = SAMPLE.replace("alpha", "gamma");
+    let gamma = if with_new_pull {
+        let next = original
+            .replace("pull/7", "pull/8")
+            .replace("number\":7", "number\":8")
+            .replace("Rebuild index", "Refresh daily rewards")
+            .replace("test-1.1-index", "daily-rewards");
+        format!(
+            "{},{}",
+            next.trim_end_matches(']'),
+            original.trim_start_matches('[')
+        )
+    } else {
+        original
+    };
+    format!(
+        "case $4 in */gamma) echo '{gamma}' ;; */delta) echo '{}' ;; *) echo '[]' ;; esac",
+        SAMPLE.replace("alpha", "delta")
+    )
+}
+
+#[test]
+fn watched_close_rechecks_pull_scope() {
+    if !isolated("watched_close_rechecks_pull_scope") {
+        return;
+    }
+    let mut s = Session::open();
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "watch = [{root:?}]\nnotifications = false\ncoordinator = 't99'"
+    )
+    .expect("write");
+    stub(s.dir.path(), &watch_listing(false));
+    install(&mut s, Model::read(config.path()));
+    assert_eq!(s.state().pulls_by_repo[&root], 1);
+    coordinator_at(&root);
+    stub(
+        s.dir.path(),
+        r#"case "$2" in
+list) echo '[]' ;;
+view) echo '{"state":"CLOSED"}' ;;
+esac"#,
+    );
+    s.wait(120_000);
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+    assert_eq!(
+        messages(),
+        "send --json t42 [docket] gamma #7 closed without merge\n"
+    );
+}
+
+#[test]
+fn watched_merge_stays_with_the_approval_recipient() {
+    if !isolated("watched_merge_stays_with_the_approval_recipient") {
+        return;
+    }
+    let mut s = Session::open();
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let mut config = tempfile::NamedTempFile::new().unwrap();
+    writeln!(
+        config,
+        "watch = [{root:?}]\nnotifications = false\ncoordinator = 't99'"
+    )
+    .unwrap();
+    stub(s.dir.path(), &watch_listing(false));
+    install(&mut s, Model::read(config.path()));
+    s.hit("Approve");
+    s.draw();
+    let approval = messages();
+    assert!(approval.contains("t99") && approval.contains("docket pull show"));
+    coordinator_at(&root);
+    stub(
+        s.dir.path(),
+        r#"case "$2" in
+list) echo '[]' ;;
+view) echo '{"state":"MERGED"}' ;;
+esac"#,
+    );
+    s.wait(120_000);
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+    assert_eq!(messages(), approval);
+}
+
+#[test]
+fn watched_approval() {
+    if !isolated("watched_approval") {
+        return;
+    }
+    let mut s = Session::sized(1198., 720.);
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let before = tree(&root);
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(config, "repos = ['{0}/alpha','{0}/beta']\nwatch = ['{0}/alpha','{0}/gamma','{0}/delta']\nnotifications = false\n[coordinators]\n'{0}/gamma' = 't99'", s.dir.path().display()).expect("write");
+    let model = Model::read(config.path());
+    assert_eq!(model.repos.len(), 4);
+    assert!(model.repos[0].readable().is_some());
+    assert!(model.repos[2].message().is_none());
+    assert!(model.notices.is_empty(), "{:?}", model.notices);
+    assert_eq!(
+        model
+            .routing
+            .resolve(&root, &docket_core::herdr::snapshot()),
+        docket_core::coordinator::Route::NotConfigured
+    );
+    stub(s.dir.path(), &watch_listing(false));
+    install(&mut s, model);
+    s.hit("gamma");
+    assert_eq!(s.state().screen, "Pulls");
+    s.hit("Approve");
+    s.draw();
+    assert_eq!(s.state().pulls_by_repo[&root], 0);
+    assert_eq!(messages().lines().count(), 1);
+    assert!(messages().contains("docket pull show https://github.com/demo/gamma/pull/7 --json"));
+    let listing = watch_listing(true);
+    for width in [658., 1198.] {
+        let mut fresh = Session::sized(width, 720.);
+        fresh
+            .app
+            .simulate_window_scale_factor_change(fresh.handle.into(), 1.);
+        stub(fresh.dir.path(), &listing);
+        install(&mut fresh, Model::read(config.path()));
+        fresh.draw();
+        fresh.shell.update(&mut fresh.app, |shell, _| {
+            shell.set_split(Some(55)).expect("split");
+        });
+        fresh.draw();
+        watch_shot(&mut fresh, &format!("strip-{width}"));
+        fresh.hit("gamma");
+        fresh.draw();
+        assert_eq!(fresh.state().pulls_by_repo[&root], 1);
+        assert_eq!(fresh.state().screen, "Pulls");
+        assert_pull_only(&mut fresh);
+        fresh.shell.update(&mut fresh.app, |shell, _| {
+            assert_eq!(
+                shell.connection_text(&root, false).as_deref(),
+                Some("Coordinator: lead")
+            );
+            assert!(!shell.split_visible());
+            assert!(!shell.tickets_visible());
+            assert!(shell.set_split(Some(60)).is_err());
+            assert!(shell.transition(crate::Event::ShowQuestions, None).is_err());
+            assert!(shell.transition(crate::Event::ShowBacklog, None).is_err());
+        });
+        watch_shot(&mut fresh, &format!("selected-{width}"));
+        fresh.hit("pull row");
+        assert_eq!(fresh.state().screen, "PullReading");
+        fresh.hit("Close");
+        fresh.hit("alpha");
+        fresh.shell.update(&mut fresh.app, |shell, cx| {
+            shell.travel(gpui::NavigationDirection::Back, cx);
+        });
+        assert_eq!(fresh.state().repo.as_deref(), Some("gamma"));
+        fresh.shell.update(&mut fresh.app, |shell, cx| {
+            shell.travel(gpui::NavigationDirection::Forward, cx);
+        });
+        assert_eq!(fresh.state().repo.as_deref(), Some("alpha"));
+        assert_eq!(fresh.state().split_basis_points, 5500);
+        fresh.shell.update(&mut fresh.app, |shell, _| {
+            assert_eq!(shell.split_visible(), width > 860.);
+        });
+    }
+    assert_eq!(messages().lines().count(), 1);
+    assert_eq!(tree(&root), before);
+    let url = "https://github.com/demo/gamma/pull/7";
+    assert!(
+        docket_core::pull::Approval::read(url)
+            .expect("verify")
+            .is_some()
+    );
+    assert!(docket_core::pull::Approval::publish(&root, url).is_err());
 }
 fn messages() -> String {
     let path = env::temp_dir().join("messages");
@@ -545,6 +927,167 @@ fn coordinator_at(root: &Path) {
 }
 
 #[test]
+fn session_before_start() {
+    if !isolated("session_before_start") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "repos = [{root:?}]\ncoordinator_start = '/bin/false'"
+    )
+    .expect("write");
+    install(&mut s, Model::read(config.path()));
+    coordinator_at(&root);
+    s.hit("Go");
+    s.draw();
+    assert_eq!(s.state().coordinators[&root], "t42 (role=coordinator)");
+    s.app.update(|cx| {
+        assert!(
+            !cx.global::<super::Targets>()
+                .0
+                .contains_key("Start coordinator")
+        );
+    });
+}
+
+#[test]
+fn session_between_render_and_click() {
+    if !isolated("session_between_render_and_click") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let bin = env::temp_dir();
+    stub(&bin, "touch \"$TMPDIR/unexpected\"");
+    let launcher = bin.join("probe");
+    fs::rename(bin.join("gh"), &launcher).expect("launcher");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "repos = [{root:?}]\ncoordinator_start = {launcher:?}"
+    )
+    .expect("config");
+    install(&mut s, Model::read(config.path()));
+    s.hit("Go");
+    s.hit("Mark go");
+    install(&mut s, Model::read(config.path()));
+    coordinator_at(&root);
+    s.hit("Start coordinator");
+    assert!(!bin.join("unexpected").exists());
+    assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
+}
+
+#[test]
+fn start_live_session() {
+    if !isolated("start_live_session") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    let bin = env::temp_dir();
+    stub(
+        &bin,
+        r#"echo "$1" >> "$TMPDIR/launches"
+if test -f "$TMPDIR/fail-start"; then echo 'cannot start probe' >&2; exit 1; fi
+echo "$1" > "$TMPDIR/root"
+echo 'alpha: started at t42'"#,
+    );
+    let launcher = bin.join("launch probe");
+    fs::rename(bin.join("gh"), &launcher).expect("launcher");
+    stub(s.dir.path(), "echo '[]'");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(config, "repos = [{root:?}]\ncoordinator_start = 'wrong'\n[coordinator_starts]\n{root:?} = {launcher:?}").expect("write");
+    let load = || Model::read(config.path());
+    fs::File::create_new(bin.join("offline")).expect("offline");
+    install(&mut s, load());
+    s.hit("Go");
+    s.app.update(|cx| {
+        assert!(
+            !cx.global::<super::Targets>()
+                .0
+                .contains_key("Start coordinator")
+        );
+    });
+    fs::remove_file(bin.join("offline")).expect("online");
+    install(&mut s, load());
+    s.hit("Mark go");
+    install(&mut s, load());
+    s.bounds("No coordinator is running for alpha.");
+    s.bounds("Runs launch probe");
+    s.check_selectable("No coordinator is running for alpha.", "No coordinator");
+    s.check_selectable("Runs launch probe", "Runs launch");
+    s.app.update(|cx| {
+        assert!(
+            !cx.global::<super::TextTargets>()
+                .0
+                .contains_key("Start coordinator")
+        );
+    });
+    fs::File::create_new(bin.join("fail-start")).expect("fail");
+    s.hit("Start coordinator");
+    s.bounds("cannot start probe");
+    fs::remove_file(bin.join("fail-start")).expect("success");
+    s.hit("Start coordinator");
+    install(&mut s, load());
+    assert_eq!(
+        fs::read_to_string(bin.join("launches")).expect("launches"),
+        format!("{0}\n{0}\n", root.display())
+    );
+    assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
+}
+
+#[test]
+fn choose_live_session() {
+    use docket_core::coordinator::link::State;
+    if !isolated("choose_live_session") {
+        return;
+    }
+    let mut s = Session::sized(658., 689.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    coordinator_at(&root);
+    fs::File::create_new(env::temp_dir().join("two")).expect("two");
+    reload(&mut s, Some("t999"));
+    let config = s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_ref().expect("model").routing.clone()
+    });
+    let observe = || {
+        config
+            .link(&root, &docket_core::herdr::snapshot())
+            .expect("configured")
+    };
+    assert_eq!(observe().state(false), State::Choose);
+    s.shell.update(&mut s.app, |shell,_| {
+        assert_eq!(shell.connection_text(&root,false).as_deref(),Some("Two agent sessions are running for alpha (t42, t43). Choose one in Go. · Configured address unavailable: t999"));
+    });
+    assert_eq!(observe().stale, ["t999"]);
+    s.hit("Decisions");
+    s.hit("Go");
+    s.check_selectable("t43 · t43 · pi · age unknown", "t43");
+    s.app.update(|cx| {
+        assert!(
+            !cx.global::<super::TextTargets>()
+                .0
+                .contains_key("Use this one")
+        );
+    });
+    s.hit("choose t43");
+    assert_eq!(
+        fs::read_to_string(env::temp_dir().join("labels")).expect("labels"),
+        "label t43 role=coordinator --json\nlabel t42 role= --json\n"
+    );
+    let link = observe();
+    assert_eq!(link.route.address(), Some("t43"));
+    assert_eq!(link.state(false), State::Connected);
+    assert_eq!(link.state(true), State::Trouble);
+}
+
+#[test]
 fn catch_up_once() {
     if !isolated("catch_up_once") {
         return;
@@ -561,29 +1104,29 @@ fn catch_up_once() {
             .coordinator_warnings
             .get(&root)
             .map(String::as_str),
-        Some("No coordinator is running for alpha: 1 Go mark is waiting")
+        Some("No coordinator is running for alpha. 1 Go mark is waiting.")
+    );
+    s.check_selectable(
+        "No coordinator is running for alpha. 1 Go mark is waiting.",
+        "No coordinator",
     );
     let offline = env::temp_dir().join("offline");
     fs::File::create_new(&offline).expect("offline");
     reload_override(&mut s);
-    assert!(
-        s.state()
-            .coordinator_warnings
-            .get(&root)
-            .expect("offline")
-            .contains("Herdr is unavailable")
-    );
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(
+            shell.connection_text(&root, false).as_deref(),
+            Some("Herdr is unavailable for alpha. 1 Go mark is waiting.")
+        );
+    });
     fs::remove_file(offline).expect("online");
     coordinator_at(&root);
     let two = env::temp_dir().join("two");
     fs::File::create_new(&two).expect("two");
     reload_override(&mut s);
-    assert!(
-        s.state()
-            .coordinator_warnings
-            .get(&root)
-            .expect("conflict")
-            .contains("t42, t43")
+    assert_eq!(
+        s.state().coordinator_warnings[&root],
+        "Two agent sessions are running for alpha (t42, t43). Choose one in Go."
     );
     assert_eq!(messages(), "");
     fs::remove_file(two).expect("unique");
@@ -595,7 +1138,6 @@ fn catch_up_once() {
 
 #[test]
 fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
-    use docket_core::coordinator::Route;
     use docket_wire::{Action, Reply, Request, Response};
     let mut s = Session::sized(658., 689.);
     let alpha = s.dir.path().join("alpha");
@@ -612,14 +1154,10 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         model
             .questions
             .insert(beta.clone(), model.questions[&alpha].clone());
-        for root in [&alpha, &beta] {
-            model.routes.insert(
-                root.clone(),
-                Route::Unreachable {
-                    reason: "No coordinator is running",
-                },
-            );
-        }
+        model.routing.repos = vec![alpha.clone(), beta.clone()];
+        model.routes = model
+            .routing
+            .links(&Ok(docket_core::herdr::Snapshot::default()));
         shell.deliver_using(cx, |_, _, _, _, _| {
             ("coordinator".into(), Err("offline".into()))
         });
@@ -664,13 +1202,15 @@ fn unlisted_repo_has_no_wake_target() {
     }
     let mut s = Session::open();
     let root = s.dir.path().join("alpha");
-    let mut model = Model::default();
-    model.routing.coordinator = Some("t99".into());
-    let route = model
-        .routing
-        .resolve(&root, &docket_core::herdr::snapshot());
-    model.routes.insert(root.clone(), route);
-    s.shell.update(&mut s.app, |_, cx| {
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().expect("model");
+        model.routing.repos = vec![s.dir.path().join("beta")];
+        model.routing.coordinator = Some("t99".into());
+        model.routing.coordinator_start = Some("launcher".into());
+        let snapshot = docket_core::herdr::snapshot();
+        assert!(model.routing.link(&root, &snapshot).is_none());
+        model.routes = model.routing.links(&snapshot);
+        assert!(!model.routes.contains_key(&root));
         for wake in [
             Wake::Ready(vec!["test-1".into()]),
             Wake::Merged("alpha".into(), 7),
@@ -679,6 +1219,12 @@ fn unlisted_repo_has_no_wake_target() {
         ] {
             crate::Shell::wake(&root, model.coordinator(&root), wake, cx);
         }
+        assert!(shell.connection_text(&root, false).is_none());
+        assert!(
+            shell
+                .connection_panel(&root, crate::theme::Theme::default(), cx)
+                .is_none()
+        );
     });
     s.app.run_until_parked();
     assert_eq!(messages(), "");
@@ -1017,6 +1563,151 @@ esac"#,
     s.draw();
     reload(&mut s, Some("t99"));
     assert_eq!(messages().matches("ready: test-1.1").count(), 1);
+}
+
+fn step_questions(s: &mut Session) {
+    let (questions, id) = s.ask(None);
+    questions
+        .respond(
+            &questions.show(&id).unwrap(),
+            docket_core::question::Action::Accept,
+        )
+        .unwrap();
+    let _question = s.ask(None);
+}
+fn step_fixture(s: &mut Session) {
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    step_questions(s);
+    writeln!(
+        fs::File::create_new(beta.join("docket.toml")).unwrap(),
+        "prefix='test'"
+    )
+    .unwrap();
+    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+    for (id, title, status) in [
+        ("test-2", "Verify the first backup", "open"),
+        ("test-3", "Retire the old drive", "deferred"),
+        ("test-4", "Check the theme in daylight", "deferred"),
+        ("test-5", "Move settings to the new layout", "open"),
+        ("test-6", "Verify the new display", "open"),
+    ] {
+        let text = template
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("status: open", &format!("status: {status}"));
+        fs::File::create_new(alpha.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+    let rows = [
+        (
+            Some("test-2"),
+            "Attach the backup drive and run the first backup.",
+            "I'll verify the archive and schedule nightly runs.",
+            Some("just backup --first"),
+        ),
+        (
+            None,
+            "Check the new theme in daylight.",
+            "I'll publish the palette.",
+            None,
+        ),
+        (
+            Some("test-1.1"),
+            "Close the app and run the cutover.",
+            "I'll compare the old and new indexes.",
+            Some("just cutover"),
+        ),
+        (
+            None,
+            "Link the shared settings folder.",
+            "I'll check that sync picks it up.",
+            Some("ln -s ~/Shared/settings ~/.settings"),
+        ),
+        (
+            Some("test-5"),
+            "Run the migration in the main checkout.",
+            "I'll check the migrated settings.",
+            Some("just migrate"),
+        ),
+        (
+            None,
+            "Connect the second display.",
+            "I'll verify the layout.",
+            None,
+        ),
+        (
+            None,
+            "Sign in to the preview build.",
+            "I'll check the account sync.",
+            None,
+        ),
+        (
+            None,
+            "Open the sample project.",
+            "I'll check the import report.",
+            Some("~/Samples/Maps"),
+        ),
+    ];
+    for (root, items) in [(&alpha, &rows[..5]), (&beta, &rows[5..])] {
+        let store = docket_core::steps::Steps::open(root).unwrap();
+        for &(ticket, what, then, copy) in items {
+            store.create(ticket, what, then, copy, "t99").unwrap();
+        }
+    }
+    let mut repo = docket_core::Repository::load(&alpha).unwrap();
+    repo.edit_go("test-6", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    repo.hold("test-6", "Connect the second monitor.", "owner", "t99", &[])
+        .unwrap();
+    let config = docket_platform::window_config().unwrap();
+    assert!(config.starts_with(env::temp_dir()));
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    writeln!(
+        fs::File::create(&config).unwrap(),
+        "repos = [{alpha:?},{beta:?}]\ncoordinator = 't99'"
+    )
+    .unwrap();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    install(s, Model::read(&config));
+    s.shell.update(&mut s.app, crate::Shell::start_pulls);
+    s.draw();
+    s.draw();
+}
+mod steps;
+
+#[test]
+fn two_tickets_one_build() {
+    if !isolated("two_tickets_one_build") {
+        return;
+    }
+    fs::File::create_new(env::temp_dir().join("build"))
+        .unwrap()
+        .write_all(b"test-1.1,test-2\n")
+        .unwrap();
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").unwrap().clone();
+        ticket.id = "test-2".into();
+        Ok(ticket)
+    })
+    .unwrap();
+    let mut repo = docket_core::Repository::load(&root).unwrap();
+    for id in ["test-1.1", "test-2"] {
+        repo.edit_go(id, true, Some(docket_core::Role::Owner))
+            .unwrap();
+    }
+    reload(&mut s, Some("t99"));
+    s.bounds("Builds 1 · no limit configured");
+    assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
+    s.hit("Go");
+    s.bounds("building test-1.1");
+    s.bounds("building test-2");
+    assert_eq!(messages(), "");
 }
 
 #[test]
@@ -1422,6 +2113,18 @@ fn ambiguous_until_claimed() {
     s.draw();
     assert_eq!(s.state().repo.as_deref(), Some("beta"));
     s.bounds("warning alpha");
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, _| {
+        let link = &shell.model.as_ref().expect("model").routes[&root];
+        assert_eq!(
+            link.state(shell.delivery_trouble(&root)),
+            docket_core::coordinator::link::State::Trouble
+        );
+        assert!(!link.can_start());
+        let text = shell.connection_text(&root, false).expect("trouble status");
+        assert_eq!(text.matches("may not have reached").count(), 1);
+        assert!(!text.contains("Coordinator:"));
+    });
     assert_eq!(s.state().coordinator_warnings.len(), 1);
     assert!(
         s.state()

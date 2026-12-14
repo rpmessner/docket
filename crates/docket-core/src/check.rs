@@ -219,7 +219,7 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
         let snapshot = crate::herdr::snapshot();
         let ids = snapshot
             .as_ref()
-            .map(|s| s.builds.iter().cloned().collect());
+            .map(|s| crate::herdr::building_ids(&s.builds));
         let marks = match &ids {
             Ok(live) => repo.ready_go_with_live(None, None, Some(live)).len(),
             Err(_) => repo.ready_go(None, None).len(),

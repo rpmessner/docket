@@ -1,7 +1,7 @@
 use super::*;
 use gpui::{Pixels, Point};
 impl Session {
-    fn text_at(&mut self, text: &str, index: usize) -> Point<Pixels> {
+    pub(super) fn text_at(&mut self, text: &str, index: usize) -> Point<Pixels> {
         self.app.update(|cx| {
             let targets = &cx.global::<TextTargets>().0;
             let layout = targets
@@ -13,7 +13,7 @@ impl Session {
             p
         })
     }
-    fn select_text(&mut self, start: Point<Pixels>, end: Point<Pixels>) {
+    pub(super) fn select_text(&mut self, start: Point<Pixels>, end: Point<Pixels>) {
         self.press(start.x.into(), start.y.into());
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position: end,
@@ -38,7 +38,13 @@ impl Session {
         }));
         self.release(position.x.into(), position.y.into());
     }
-    fn copied(&mut self) -> Option<String> {
+    pub(super) fn check_selectable(&mut self, text: &str, prefix: &str) {
+        let start = self.text_at(text, 0);
+        let end = self.text_at(text, prefix.len());
+        self.select_text(start, end);
+        assert_eq!(self.copied().as_deref(), Some(prefix));
+    }
+    pub(super) fn copied(&mut self) -> Option<String> {
         self.app
             .update(|cx| docket_platform::copy_text(cx, "unchanged"));
         self.list_key("ctrl-c");
@@ -121,6 +127,29 @@ fn list_id_selects_without_opening() {
     assert_eq!(s.copied().as_deref(), Some("test-1.1"));
     s.click(pos.x.into(), pos.y.into());
     assert_eq!(s.state().screen, "ListReading");
+}
+#[test]
+fn answered_row_drag_copies_without_opening_and_click_opens_selectable_card() {
+    let mut s = Session::sized(1198., 720.);
+    let (_, id) = s.ask(None);
+    s.hit("Accept");
+    s.hit("Answered");
+    let visits = s.state().history_length;
+    let start = s.text_at("Yes", 0);
+    let end = s.text_at("Yes", 3);
+    s.select_text(start, end);
+    assert_eq!(s.copied().as_deref(), Some("Yes"));
+    assert_eq!(s.state().question, None);
+    assert_eq!(s.state().history_length, visits);
+    s.click(start.x.into(), start.y.into());
+    assert_eq!(s.state().question, Some(id));
+    let before = s.state().history_length;
+    let start = s.text_at("Publish?", 0);
+    let end = s.text_at("Publish?", 7);
+    s.select_text(start, end);
+    assert_eq!(s.copied().as_deref(), Some("Publish"));
+    assert_eq!(s.state().history_length, before);
+    s.bounds("Change answer");
 }
 #[test]
 fn copy_question_and_pull_without_visiting() {

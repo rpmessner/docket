@@ -136,7 +136,10 @@ fn options<'a>(
                 if cmd.path == "question new" && key == "--pull" {
                     return Err(help::error(current, &crate::question::PULL_REFUSAL));
                 }
-                let key = if arg == "--ryan" && cmd.flags.iter().any(|f| f.0 == "--owner") {
+                let key = if arg == "--ryan"
+                    && !cmd.path.starts_with("step ")
+                    && cmd.flags.iter().any(|f| f.0 == "--owner")
+                {
                     if !warned {
                         writeln!(
                             io::stderr().lock(),
@@ -215,7 +218,9 @@ impl Args<'_> {
             "go" if self.options.contains_key("--migrate") => {
                 self.words.is_empty() && !self.options.contains_key("--clear")
             }
-            "ui shot" | "show" | "update" | "reopen" | "go" | "close" => self.words.len() == 1,
+            "pull show" | "ui shot" | "show" | "update" | "reopen" | "go" | "close" => {
+                self.words.len() == 1
+            }
             "stage" => {
                 matches!(self.words.as_slice(), [_] if self.options.contains_key("--clear"))
                     || matches!(self.words.as_slice(), [_,_] if self.options.is_empty())

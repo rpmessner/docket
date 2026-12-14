@@ -29,6 +29,7 @@ struct Place {
     finder: Screen,
     layout: desk::State,
     decision: Screen,
+    answers: crate::answered::State,
     epic: Option<String>,
     ticket: Option<String>,
     document: Option<String>,
@@ -43,6 +44,7 @@ struct Entry {
     place: Place,
     scroll: crate::control::Scroll,
     list: Point<Pixels>,
+    answers: crate::answered::Position,
     go: Point<Pixels>,
     camera: Option<crate::graph::Camera>,
     timeline: crate::timeline::Viewport,
@@ -106,6 +108,7 @@ impl Shell {
             layout: desk::step(self.desk.layout, desk::Event::Wide)
                 .map_or(self.desk.layout, |s| s.to),
             decision: self.desk.decision,
+            answers: self.desk.answers,
             epic: self.screen.graph().then(|| self.selected.clone()).flatten(),
             ticket: self
                 .screen
@@ -129,6 +132,7 @@ impl Shell {
             place,
             scroll: self.scroll.copy(),
             list: self.list_scroll.0.borrow().base_handle.offset(),
+            answers: self.inbox.answers.position(),
             go: self.go.scroll.offset(),
             camera: self.graph.manual,
             timeline: self.time_view.resting(),
@@ -162,17 +166,26 @@ impl Shell {
             .repos
             .iter()
             .position(|r| r.root == p.root)?;
-        let repo = self.model.as_ref()?.repos.get(index)?.readable()?;
-        if let Some(epic) = &p.epic
-            && (repo.get(epic)?.ticket_type != docket_core::TicketType::Epic
+        let checkout = self.model.as_ref()?.repos.get(index)?;
+        if checkout.watched() && (!p.decision.pulls() || !p.layout.decisions()) {
+            return None;
+        }
+        if !checkout.lists_pulls() {
+            return None;
+        }
+        if let Some(epic) = &p.epic {
+            let repo = checkout.readable()?;
+            if repo.get(epic)?.ticket_type != docket_core::TicketType::Epic
                 || !repo
                     .list(None, None)
                     .iter()
-                    .any(|t| t.parent.as_ref() == Some(epic)))
-        {
-            return None;
+                    .any(|t| t.parent.as_ref() == Some(epic))
+            {
+                return None;
+            }
         }
         if let Some(id) = &p.ticket {
+            let repo = checkout.readable()?;
             let ticket = repo.get(id)?;
             // A Go reader can cover any finder, including an empty Backlog.
             if p.finder.backlog()
@@ -202,9 +215,14 @@ impl Shell {
         if let Some(id) = p.engaged.as_ref().or(p.question.as_ref())
             && matches!(p.decision, Screen::Questions | Screen::Evidence)
         {
-            questions
-                .iter()
-                .find(|q| q.header.id == *id && crate::questions::waiting(q))?;
+            questions.iter().find(|q| {
+                q.header.id == *id
+                    && if p.answers == crate::answered::State::Detail {
+                        q.header.status == docket_core::question::State::Answered
+                    } else {
+                        crate::questions::waiting(q)
+                    }
+            })?;
         }
         if let Some(url) = &p.pull
             && p.decision.pulls()
@@ -241,6 +259,7 @@ impl Shell {
             | Screen::GraphReading
             | Screen::GraphDocument
             | Screen::Questions
+            | Screen::Steps
             | Screen::Evidence
             | Screen::TimelineReading
             | Screen::TimelineDocument
@@ -251,7 +270,9 @@ impl Shell {
             | Screen::ListReading
             | Screen::ListDocument => return Err("Not a ticket view".into()),
         };
-        self.apply_transition(finder, p.epic.as_deref())?;
+        if !self.watched() {
+            self.apply_transition(finder, p.epic.as_deref())?;
+        }
         self.viewer = None;
         self.desk.image_question = None;
         // Rebuild the return destination before covering it with a reader.
@@ -269,6 +290,8 @@ impl Shell {
             Nav::ShowPulls
         } else if matches!(p.decision, Screen::Go | Screen::GoReading) {
             Nav::ShowGo
+        } else if p.decision == Screen::Steps {
+            Nav::ShowSteps
         } else {
             Nav::ShowQuestions
         };
@@ -286,19 +309,19 @@ impl Shell {
                 .to;
         }
         self.desk.decision = decision;
+        self.desk.answers = p.answers;
+        self.inbox.answers = crate::answered::Panel::restore(&entry.answers);
         self.desk.question.clone_from(&p.question);
         self.desk.engaged.clone_from(&p.engaged);
         self.desk.pull.clone_from(&p.pull);
         self.desk.preview = dest.preview;
         if let Some(ticket) = &p.ticket {
-            self.apply_transition(
-                if p.finder.graph() {
-                    Nav::Toggle
-                } else {
-                    Nav::Pick
-                },
-                Some(ticket),
-            )?;
+            let select = if p.finder.graph() {
+                Nav::Toggle
+            } else {
+                Nav::Pick
+            };
+            self.apply_transition(select, Some(ticket))?;
             if let Some(name) = &p.document {
                 self.apply_transition(Nav::OpenDocument, Some(name))?;
             }
@@ -315,6 +338,22 @@ impl Shell {
         self.graph.manual = entry.camera;
         self.time_view = entry.timeline;
         Ok(())
+    }
+    pub(super) fn back_to_answers(&mut self, cx: &mut Context<Self>) {
+        let previous = self
+            .history
+            .position
+            .checked_sub(1)
+            .and_then(|i| self.history.entries.get(i));
+        if previous.is_some_and(|e| {
+            e.place.answers == crate::answered::State::List
+                && e.place.decision == Screen::Questions
+                && self.checkout_root() == Some(&e.place.root)
+        }) {
+            self.travel(NavigationDirection::Back, cx);
+        } else {
+            self.show_answers(cx);
+        }
     }
     pub(super) fn travel(&mut self, direction: NavigationDirection, cx: &mut Context<Self>) {
         self.flush_wheel();

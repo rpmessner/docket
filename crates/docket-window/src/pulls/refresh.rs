@@ -37,6 +37,8 @@ pub(crate) enum Trigger {
 #[derive(Clone)]
 pub(super) struct Cache {
     pub(super) remote: Remote,
+    pub(super) watched: bool,
+    pub(super) approvals: std::collections::BTreeSet<String>,
     state: State,
     started: Instant,
     read: Option<Instant>,
@@ -49,6 +51,8 @@ impl Cache {
     pub(super) fn new(now: Instant) -> Self {
         Self {
             remote: Remote::Missing,
+            watched: false,
+            approvals: std::collections::BTreeSet::new(),
             state: State::Idle,
             started: now,
             read: None,
@@ -59,13 +63,21 @@ impl Cache {
     }
     // A checkout can change upstream while its old reader is still running.
     // Replace the displayed data immediately, not the single-flight guard.
-    pub(super) fn retarget(&mut self, remote: &Remote) {
-        if &self.remote != remote {
+    pub(super) fn retarget(&mut self, remote: &Remote, watched: bool) {
+        if &self.remote != remote || self.watched != watched {
             *self = Self {
                 remote: remote.clone(),
+                watched,
                 state: self.state,
                 ..Self::new(self.started)
             };
+        }
+    }
+    pub(super) fn approved(&self, url: &str, questions: &[super::Question]) -> bool {
+        if self.watched {
+            self.approvals.contains(url)
+        } else {
+            questions.iter().any(|q| q.approves(url))
         }
     }
     pub(super) fn discard(&mut self, now: Instant) -> bool {

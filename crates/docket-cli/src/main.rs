@@ -8,6 +8,7 @@ mod graph;
 mod help;
 mod output;
 mod question;
+mod steps;
 mod ui;
 mod write;
 
@@ -81,11 +82,38 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
         }
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
         Job::Window => ui::run(&args)?,
+        Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,
         Job::Write if args.cmd.path == "triage" => {
             ages::triage(&Repository::discover(&env::current_dir()?)?, &args)?;
         }
         Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
         Job::Write => write::run(&Repository::discover(&env::current_dir()?)?, args)?,
+        Job::Read if args.cmd.path == "pull show" => {
+            #[derive(serde::Serialize)]
+            struct Missing<'a> {
+                pull: &'a str,
+                approved: bool,
+            }
+            let url = args
+                .words
+                .first()
+                .ok_or_else(|| usage("missing pull URL"))?;
+            let record = docket_core::pull::Approval::read(url)?;
+            match (json, record) {
+                (true, Some(record)) => output::json(&record),
+                (true, None) => output::json(&Missing {
+                    pull: url,
+                    approved: false,
+                }),
+                (false, Some(record)) => writeln!(
+                    io::stdout().lock(),
+                    "{url}: approved by owner in window at {}",
+                    record.at
+                ),
+                (false, None) => writeln!(io::stdout().lock(), "{url}: not approved"),
+            }
+            .map_err(CliError::Stdout)?;
+        }
         Job::Read if args.cmd.path == "check" => {
             return check::run(&args);
         }

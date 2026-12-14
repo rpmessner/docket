@@ -12,11 +12,13 @@ pub mod graph;
 pub mod herdr;
 mod layout;
 pub mod pickup;
+pub mod pull;
 pub mod question;
 mod repository;
 pub mod status;
 mod ticket;
 
 pub use codec::{ParseError, parse, print};
+pub use repository::steps;
 pub use repository::{GoReceipt, Repository, RepositoryError, Tree, Triage, TriageReceipt};
 pub use ticket::{Role, Status, Ticket, TicketType, natural_cmp, valid_id};

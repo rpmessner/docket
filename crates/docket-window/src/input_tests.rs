@@ -7,10 +7,19 @@ use gpui::{
 };
 use std::{fs, io::Write, time::Duration};
 
+mod answered;
 mod divider;
 mod history;
 mod list;
 mod selection;
+
+fn scratch_homes(dir: &std::path::Path) -> [(&'static str, &std::path::Path); 3] {
+    [
+        ("XDG_DATA_HOME", dir),
+        ("XDG_CONFIG_HOME", dir),
+        ("XDG_STATE_HOME", dir),
+    ]
+}
 
 #[derive(Default)]
 pub(super) struct Targets(std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>>);

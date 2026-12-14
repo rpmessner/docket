@@ -11,7 +11,7 @@ use std::{
 pub(crate) struct Approved<'a> {
     pub ticket: &'a Ticket,
     pub state: Pickup,
-    pub owner_step: bool,
+    pub owner_step: Option<String>,
     pub reason: Option<String>,
     pub warning: Option<String>,
     pulls_checked: bool,
@@ -43,18 +43,33 @@ impl Model {
             .and_then(|qs| open_question(qs, id));
         let pull = pulls.branch_pull(root, id);
         let target = hold.map(|h| h.waits_on.as_str());
-        let state = classify(building, target, question.is_some(), pull.is_some());
+        let step = self.steps.get(root).and_then(|rows| {
+            rows.iter()
+                .filter(|s| {
+                    s.state == docket_core::steps::State::Open && s.ticket.as_ref() == Some(id)
+                })
+                .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created))
+        });
+        let state = classify(
+            building,
+            target,
+            question.is_some() || step.is_some(),
+            pull.is_some(),
+        );
         let reason = if building {
             None
         } else {
             hold.map(|h| h.reason.clone())
+                .or_else(|| step.map(|s| s.instruction.clone()))
                 .or_else(|| question.map(|q| q.header.title.clone()))
                 .or_else(|| pull.map(|n| format!("Pull request #{n}")))
         };
         Approved {
             ticket,
             state,
-            owner_step: !building && target == Some("owner"),
+            owner_step: step
+                .filter(|_| state == Pickup::WaitingOnYou)
+                .map(|s| s.id.clone()),
             reason,
             warning: None,
             pulls_checked: pulls.checked(root),

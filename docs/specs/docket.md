@@ -118,6 +118,17 @@ read, or whose view disagrees with its command line.
 
 ### Questions
 
+The Decisions pane opens on **Questions**. Answered cards move to **Answered**. Its plain count in
+parentheses is hidden at zero and includes merge approvals, which the default filter hides. Filter by kind or press `/`
+to search titles, asks, answers, ticket IDs and pull request numbers. Escape clears the search.
+
+Show the newest answer first. Each row shows the local date (include the year outside the current
+year), title, short answer and ticket ID or pull request number. Show the kind when space permits.
+Lay out only the visible rows. Opening a row shows the full card, including evidence and **Change
+answer**. Changing the answer reopens the question in Questions. The tab and the opened row each
+create a history entry. Typing or changing the filter does not. Keep the list position on reload,
+**Back to list**, and history back and forward.
+
 16. (user) A question is a first-class record, one Markdown file per question in `questions/`, kept
     forever. Answered questions are history, not deleted. (agent call) Question files live in the main
     checkout of the repo, never in a build's worktree: every `question` command
@@ -134,7 +145,7 @@ read, or whose view disagrees with its command line.
     request. Only `confirm` may concern a `pull`, a canonical `https://github.com/OWNER/REPO/pull/NUMBER`
     URL. Creation adds it to evidence. A second pull request URL would authorize another merge
     and is refused. Files omit the unused field; JSON returns it as null.
-19. (agent call) Commands: `docket question new` (requires `--ticket` or `--pull`, kind, title and ask; evidence and
+19. (agent call) Commands: `docket question new` (requires `--ticket`, kind, title and ask; refuses `--pull`; evidence and
     recommendation strongly expected and warned about when missing), `ls`, `show`, `answer`, `withdraw`,
     `evidence` (the asker adds evidence, returning a `needs evidence` question to `open`), `reopen`
     (the owner's "change answer"), and `wait <id> [--timeout]`. `wait` returns when the question is
@@ -198,11 +209,13 @@ Rules, in the owner's terms:
     repeat an attempted send. Missing Herdr never undoes an answer. The interim tickets view inside
     Herdr is retired at cutover.
 22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
-    checkout. GitHub stays the source of truth. Approve records only an accepted confirm question
+    checkout. GitHub stays the source of truth. For `repos`, Approve records an accepted confirm question
     about the pull request in one click, reusing an open or accepted confirmation for its URL.
     An inferred ticket is a hint, never required or created. Approve never reviews or merges on GitHub.
-    All Herdr notices (answers including direct replies in 22b, Go, pull requests and triage)
-    require a match in `repos` by canonical Git common directory. Linked worktrees count.
+    Herdr notices require a match by canonical Git common directory. Linked worktrees count.
+    Answers (including direct replies in 22b), Go and triage require `repos`. Only pull notices
+    (approval, merged, closed) also accept `watch`. For all other notices a watch-only match
+    is `NotConfigured`, even with a named coordinator.
     Without a match, including when config is absent, resolution returns `NotConfigured`
     before checking live agents or addresses. The CLI saves the action, exits successfully
     and prints `not a configured repo: no notice sent` once on stderr.
@@ -216,6 +229,29 @@ Rules, in the owner's terms:
     coordinator if this window delivered the approval to it. If the forced refresh sees
     the merge before approval delivery completes, wait for successful delivery. The window
     cannot identify the merging session. Closed-without-merge notices are unchanged.
+
+    **Pull-only checkouts** (owner, docket-q-512fbc46dc65747f). Top-level config:
+
+    ```toml
+    watch = ["~/dev/games/gw2", "~/dev/games/wow-addons/we_go_next_dev"]
+    ```
+
+    Expand `~` and prefer `repos` on overlap. A watched Git checkout needs a GitHub remote,
+    not tickets. Never initialize it, read its ticket or question stores, or write into it.
+    Its muted button counts only waiting pulls. Selecting it shows Pull requests full width
+    with “Watched for pull requests only.” above the list. No divider, Tickets, Decisions,
+    Go, Backlog, Questions, Answered or ticket health warning. The watch sentence is selectable.
+    Show only a resolved coordinator's name in the status line, never Start or Choose controls.
+    Preserve the normal split preference.
+
+    Approve publishes once before sending the coordinator a pointer. Unlike decision 21,
+    this is never a question. Read `docket pull show <url> --json` before merging a watched
+    pull. Require `approved: true`, `by: "owner"`, `source: "window"`, a timestamp `at`,
+    `kind: "confirm"`, `status: "answered"`, `answer: "accept"`, exact `pull` and that URL
+    alone in `evidence`. Missing means `approved: false`; invalid records fail. Neither a
+    message nor a successful exit alone authorizes merging. This trusts local files, not
+    authenticated authorship. It does not change external merge hooks.
+
 22d. While the window runs, new open questions and unapproved pull requests raise normal desktop
     notifications with the repo and title (plus the pull number). Startup sends at most one count
     summary. Repeat reads, local actions and the active window's current list in the same repo
@@ -246,7 +282,9 @@ Screen states and their words:
 | Dashboard | Nothing ready | "Nothing is ready." |
 | Dashboard | Nothing blocked | "Nothing is blocked." |
 | Graph | Repo has no epics | "This repo has no epics. Tickets without a parent are on the Dashboard." |
-| Questions | None waiting | "Nothing is waiting on you. Answered questions are kept below." |
+| Questions | None waiting | "Nothing is waiting on you. See Answered for past decisions." |
+| Answered | No answers | "No answers yet. Questions you answer will appear here." |
+| Answered | No matches | "No matching answers. Clear the search or choose All." |
 | Questions | Answer recorded and sent | "Answered · sent to <asker>" |
 | Questions | Answer recorded, send failed | "Answered · not delivered: <reason>. The answer is saved." |
 | Drawer | Nothing selected | "Pick a ticket to read it here." |
@@ -290,6 +328,36 @@ Screen states and their words:
     `<git common dir>/docket/`. Derived data (indexes, caches) may use other storage later,
     but must be rebuildable and is never the source of truth.
 
+    Owner steps are records: the instruction, next action and outcome must survive the
+    session. Keep `steps/<id>.json` beside questions in the main checkout, not in the
+    steering store or a cache. A request may stand alone or name any non-closed ticket.
+    Open → Done or Cannot do (reason required) publishes before notifying the coordinator;
+    Open → Withdrawn is for the asker and sends nothing. All three outcomes are final.
+    Read each active owner hold as a step keyed by ticket and hold timestamp. On resolution,
+    save its history before retiring that exact hold under the shared writer lock. Until
+    then it retains the old approval and expiry rules. Steps never add to the Go badge.
+
+    (Owner choice docket-q-351032bf3c85f255.) For normal repos, Decisions shows Questions,
+    Your steps, Pull requests, Go and Answered, in that order. Show the open step count on its
+    tab and the repo button only when positive. Watch-only repos show Pull requests at full
+    width, with no Your steps tab or step count. Copy takes the optional command or path as text and briefly
+    says Copied. Done and Cannot do (one-line reason, cancelable) use the owner path.
+    Show done (n) discloses one row per resolved step with outcome and local date.
+    Cannot do shows the muted reason after the instruction, wrapping if needed. Instructions,
+    Then lines, commands and history are selectable; dragging never submits a response.
+    An empty list says “Nothing needs you here.”
+
+    Coordinators use `docket step create INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT]`,
+    `docket step list [--all] --json`, `docket step show ID` and, from the asking terminal,
+    `docket step withdraw ID`. Only the owner uses `docket step done ID --owner` or
+    `docket step cannot-do ID --reason TEXT --owner`. Resolve the configured repo's coordinator
+    for each notice attempt. Send only the ID and outcome pointer. The window's receipt table
+    retries confirmed refusals, never uncertain sends. Failed delivery cannot undo a save.
+
+    Exception for 22c: a watched approval is a durable audit record, not live steering or a
+    rebuildable cache. It belongs outside Git in `$XDG_DATA_HOME/docket/pulls/OWNER/REPO/NUMBER.json`
+    (default `~/.local/share/docket/pulls/…`). Read it again when listing pulls after restart.
+
     Worktrees share `go/<ticket-id>` (the JSON object above) and `build-limit` (a nonnegative
     integer). The global limit stays in user config. Unlike tracked files or a records branch,
     these files need no commit or sync, cannot block a fast-forward and survive ticket merges.
@@ -314,7 +382,7 @@ Screen states and their words:
     | --- | --- |
     | Live ticket label (existing `in_progress` fallback without Herdr) | building |
     | Re-scope or ticket hold | held |
-    | Owner hold, linked open owner question or open pull request naming the ticket in its branch | waiting on you |
+    | Owner hold, linked open owner step or question, or open pull request naming the ticket in its branch | waiting on you |
     | None of these | unclaimed |
 
     `docket hold ID --reason TEXT [--waits-on owner|ID]` records a coordinator's statement,
@@ -323,10 +391,11 @@ Screen states and their words:
     removes it, not Go. `hold --list --json` shows active holds. On refresh, loss of ready
     approval or a closed target in any configured repo expires the hold. Missing targets do
     not prove closure. Only the main checkout removes expired files or warns about absent
-    source tickets. An owner hold shows its instruction below
-    “Approved, waiting on you”. Other approved rows follow under “Approved”.
+    source tickets. Keep all approved rows under “Approved”. A ticket waiting on a step
+    retains its waiting-on-you state and links to that request in Your steps.
 
-    Holds, open linked questions and branch pulls suppress ready notices, including catch-up.
+    Holds, open linked steps and questions, and branch pulls suppress ready notices, including catch-up.
+    Step outcomes, like answers, notify immediately after publication, without waiting for a refresh.
     When the last condition ends, or an approval or dependency change makes work ready,
     the window records Seen. Only the next full ticket and Herdr read can settle it.
     If no files change, check for pending work every 15 seconds and force that read.

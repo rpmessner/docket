@@ -126,6 +126,26 @@ macro_rules! command {
 pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
+        "pull",
+        "Verify local approval for watched pull requests.",
+        "show <url>",
+        "Read the owner's decision outside the checkout.",
+        &[],
+        ["pull show \"$url\"", "pull show \"$url\" --json"],
+        "Approval for the exact URL."
+    ),
+    command!(
+        Read,
+        "pull show",
+        "Read a watched pull request's approval.",
+        "<url>",
+        "Only for watch entries. For repos with tickets verify the answered question instead.",
+        &[],
+        ["pull show \"$url\"", "pull show \"$url\" --json"],
+        "approved, pull and, if accepted, at, by, source and confirmation evidence."
+    ),
+    command!(
+        Read,
         "coordinator",
         "Find the live coordinator for each configured repo.",
         "",
@@ -496,6 +516,98 @@ pub(crate) static COMMANDS: &[Command] = &[
             "doc path note research search-index"
         ],
         "Bare path on a terminal or when piped. --json gives an object with path."
+    ),
+    command!(
+        Write,
+        "step",
+        "Track work only the owner can do.",
+        "<command>",
+        GROUP,
+        &[],
+        ["step list", "step list --all"],
+        GROUP_OUT
+    ),
+    command!(
+        Write,
+        "step create",
+        "Request an owner action.",
+        "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT]",
+        "Run from the asking Herdr terminal. Use one line per field.",
+        &[
+            ("--then", "TEXT", "What you will do next."),
+            ("--ticket", "ID", "Any non-closed ticket."),
+            ("--copy", "TEXT", "Command or path to copy.")
+        ],
+        [
+            "step create 'Attach drive' --then 'Run backup'",
+            "step create 'Check theme' --ticket app-1 --then 'Publish'"
+        ],
+        "Saved step."
+    ),
+    command!(
+        Write,
+        "step list",
+        "List open owner steps.",
+        "[--all]",
+        "Includes active owner holds.",
+        &[("--all", "", "Include history.")],
+        ["step list --json", "step list --all"],
+        "Steps oldest first."
+    ),
+    command!(
+        Write,
+        "step show",
+        "Read an owner step.",
+        "ID",
+        "Includes the outcome if closed.",
+        &[],
+        [
+            "step show app-s-0123456789abcdef",
+            "step show app-s-0123456789abcdef --json"
+        ],
+        "Saved step."
+    ),
+    command!(
+        Write,
+        "step withdraw",
+        "Withdraw your request.",
+        "ID",
+        "Only the asking terminal can withdraw.",
+        &[],
+        [
+            "step withdraw app-s-0123456789abcdef",
+            "step withdraw app-s-0123456789abcdef --json"
+        ],
+        "Withdrawn step."
+    ),
+    command!(
+        Write,
+        "step done",
+        "Mark a step done.",
+        "ID --owner",
+        "Owner only. Notifies the coordinator.",
+        &[("--owner", "", "Required. Owner only.")],
+        [
+            "step done app-s-0123456789abcdef --owner",
+            "step done app-s-0123456789abcdef --owner --json"
+        ],
+        "Step and delivery receipt."
+    ),
+    command!(
+        Write,
+        "step cannot-do",
+        "Explain why a step cannot be done.",
+        "ID --reason TEXT --owner",
+        "Owner only. Notifies the coordinator.",
+        &[
+            ("--owner", "", "Required. Owner only."),
+            ("--reason", "TEXT", "Required. One line explaining why.")
+        ],
+        [
+            "step cannot-do app-s-0123456789abcdef --reason 'Drive missing' --owner",
+            "step cannot-do app-s-0123456789abcdef --reason 'Busy' --owner --json"
+        ],
+        "Step and delivery receipt."
     ),
     command!(
         Questions,

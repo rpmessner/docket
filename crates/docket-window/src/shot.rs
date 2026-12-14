@@ -25,6 +25,7 @@ impl Shell {
             document: self.document.clone(),
             drawer: std::mem::take(&mut self.drawer),
             inbox: self.inbox.snapshot(),
+            steps: self.steps.snapshot(),
             viewer: self.viewer.clone(),
             evidence: self.evidence.clone(),
             screen: self.screen,
@@ -34,6 +35,7 @@ impl Shell {
             live: self.live.clone(),
             builds: self.builds.clone(),
             wakes: self.wakes.clone(),
+            connections: std::mem::take(&mut self.connections),
             limits: self.limits,
             limit_error: self.limit_error.clone(),
             scroll: self.scroll.copy(),
@@ -46,6 +48,7 @@ impl Shell {
             self.drawer = std::mem::take(&mut snapshot.drawer);
             self.graph = std::mem::take(&mut snapshot.graph);
             self.go = std::mem::take(&mut snapshot.go);
+            self.connections = std::mem::take(&mut snapshot.connections);
         })
     }
 }

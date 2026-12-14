@@ -1,7 +1,9 @@
 //! Native board and shell.
 mod alerts;
+mod answered;
 mod board;
 mod builds;
+mod connection;
 mod control;
 // HeadlessAppContext has no TestAppContext::debug_bounds. Observe real painted
 // bounds without adding a hitbox or a layout child to production windows.
@@ -37,6 +39,7 @@ mod questions;
 mod selection;
 mod server;
 mod shot;
+mod steps;
 mod theme;
 mod timeline;
 mod view;
@@ -84,6 +87,7 @@ struct Shell {
     document: Option<String>,
     drawer: drawer::Sections,
     inbox: questions::Inbox,
+    steps: steps::Panel,
     go: go::Panel,
     backlog: backlog::Panel,
     evidence: evidence::Evidence,
@@ -99,6 +103,7 @@ struct Shell {
     limits: builds::State,
     limit_error: Option<(Option<String>, String)>,
     wakes: wake::Ledger,
+    connections: connection::Actions,
     installed: Option<Instant>,
 }
 impl Shell {
@@ -236,6 +241,7 @@ impl Shell {
             document: None,
             drawer: drawer::Sections::default(),
             inbox: questions::Inbox::default(),
+            steps: steps::Panel::default(),
             go: go::Panel::default(),
             backlog: backlog::Panel::default(),
             evidence: evidence::Evidence::default(),
@@ -247,6 +253,7 @@ impl Shell {
             limits: builds::State::Closed,
             limit_error: None,
             wakes: wake::Ledger::default(),
+            connections: connection::Actions::default(),
             installed: None,
         }
     }
@@ -261,7 +268,12 @@ impl Shell {
         }
         self.flush_wheel();
         let old = self.model.as_ref().and_then(|m| m.repos.get(self.repo));
-        let current = old.and_then(|r| model.repos.iter().position(|new| new.root == r.root));
+        let current = old.and_then(|r| {
+            model
+                .repos
+                .iter()
+                .position(|new| new.root == r.root && new.watched() == r.watched())
+        });
         self.update_health(&mut model, cx);
         let startup = self.model.is_none();
         self.installed = Some(Instant::now());
@@ -364,9 +376,9 @@ impl Shell {
     }
     fn set_builds(&mut self, snapshot: io::Result<Vec<String>>) -> bool {
         match snapshot {
-            Ok(ids) if self.builds.as_ref() != Some(&ids) => {
-                self.live = Some(ids.iter().cloned().collect());
-                self.builds = Some(ids);
+            Ok(labels) if self.builds.as_ref() != Some(&labels) => {
+                self.live = Some(docket_core::herdr::building_ids(&labels));
+                self.builds = Some(labels);
             }
             Err(_) if self.live.is_some() => {
                 self.live = None;
@@ -380,9 +392,7 @@ impl Shell {
     fn poll(cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_secs(15))
-                    .await;
+                cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
                 let config = match this.update(cx, |shell, _| {
                     shell.model.as_ref().map(|m| m.routing.clone())
@@ -391,10 +401,14 @@ impl Shell {
                     Ok(None) => continue,
                     Err(_) => break,
                 };
-                let (routes, builds) = cx
+                let (routes, watched_contacts, builds) = cx
                     .background_spawn(async move {
                         let snapshot = docket_core::herdr::snapshot();
-                        (config.routes(&snapshot), snapshot.map(|s| s.builds))
+                        (
+                            config.links(&snapshot),
+                            config.watched_contacts(&snapshot),
+                            snapshot.map(|s| s.builds),
+                        )
                     })
                     .await;
                 if this
@@ -404,9 +418,12 @@ impl Shell {
                         }
                         let changed = shell.set_builds(builds);
                         if let Some(model) = &mut shell.model
-                            && (changed || model.routes != routes)
+                            && (changed
+                                || model.routes != routes
+                                || model.watched_contacts != watched_contacts)
                         {
                             model.routes = routes;
+                            model.watched_contacts = watched_contacts;
                             shell.wake_ready(cx);
                             cx.notify();
                         } else if !shell.wakes.is_empty() {

@@ -188,7 +188,7 @@ impl Shell {
             v.paths.len(),
             v.path()?
         );
-        let narrow = self.size.width < px(860.) || self.desk.layout.split();
+        let narrow = self.size.width < px(860.) || self.split_visible();
         let bar = div()
             .flex()
             .items_center()

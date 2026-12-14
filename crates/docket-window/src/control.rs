@@ -9,6 +9,7 @@ pub(super) struct Scroll {
     pub board: ScrollHandle,
     pub backlog: ScrollHandle,
     pub questions: ScrollHandle,
+    pub answer: ScrollHandle,
     pub pulls: ScrollHandle,
     pub pull_card: ScrollHandle,
     pub preview: ScrollHandle,
@@ -29,6 +30,7 @@ impl Scroll {
             board: copy(&self.board),
             backlog: copy(&self.backlog),
             questions: copy(&self.questions),
+            answer: copy(&self.answer),
             pulls: copy(&self.pulls),
             pull_card: copy(&self.pull_card),
             preview: copy(&self.preview),
@@ -49,6 +51,7 @@ pub(super) fn control(event: Event) -> Option<&'static str> {
         Event::Close => "Close",
         Event::ShowGraph => "Graph",
         Event::ShowQuestions => "Questions",
+        Event::ShowSteps => "Your steps",
         Event::ShowTimeline => "Timeline",
         Event::ShowBacklog => "Backlog",
         Event::ShowList => "List",
@@ -81,6 +84,13 @@ impl Shell {
     pub(super) fn repo(&self) -> Option<&docket_core::Repository> {
         self.model.as_ref()?.repos.get(self.repo)?.readable()
     }
+    fn screen_name(&self, state: State) -> String {
+        if state == State::Questions && self.desk.answers != crate::answered::State::Waiting {
+            "Answered".into()
+        } else {
+            format!("{state:?}")
+        }
+    }
     pub(super) fn state(&self) -> WindowState {
         let graph = self.screen.graph();
         let (selection, zoom, pan) = self.graph.state();
@@ -92,7 +102,7 @@ impl Shell {
             pid: std::process::id(),
             history_length: self.history.len(),
             history_position: self.history.position,
-            screen: format!("{:?}", self.current()),
+            screen: self.screen_name(self.current()),
             layout: format!("{:?}", self.desk.layout),
             split_basis_points: self.divider.share,
             tickets: format!("{:?}", self.finder()),
@@ -105,7 +115,7 @@ impl Shell {
                 }
                 .into()
             } else {
-                format!("{:?}", self.desk.decision)
+                self.screen_name(self.desk.decision)
             },
             close_to: self.reader_return(),
             question: self
@@ -140,7 +150,7 @@ impl Shell {
                 .model
                 .iter()
                 .flat_map(|m| &m.routes)
-                .map(|(root, route)| (root.clone(), route.to_string()))
+                .map(|(root, route)| (root.clone(), route.route.to_string()))
                 .collect(),
             coordinator_warnings: self
                 .model
@@ -198,7 +208,7 @@ impl Shell {
         if let Some(log) = &self.journal {
             log.record(
                 self.source,
-                self.repo().map(|r| model::name(&r.root)),
+                self.checkout_root().map(model::name),
                 self.epic(),
                 detail,
             );
@@ -262,13 +272,16 @@ impl Shell {
     ) -> Result<(), String> {
         if matches!(
             event,
-            Event::ShowQuestions | Event::ShowPulls | Event::ShowGo
+            Event::ShowQuestions | Event::ShowSteps | Event::ShowPulls | Event::ShowGo
         ) {
             return self.decision_transition(event, target);
         }
         let from = self.current();
+        if self.watched() && event != Event::Switch {
+            return Err("Watched for pull requests only.".into());
+        }
         let target = if event == Event::Switch {
-            self.repo().map(|r| model::name(&r.root))
+            self.checkout_root().map(model::name)
         } else {
             target
         };

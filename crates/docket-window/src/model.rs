@@ -73,6 +73,7 @@ impl QuestionFeed {
 
 pub(super) enum Health {
     Readable(docket_core::Repository),
+    Watched,
     Unreadable { reason: String, since: String },
 }
 
@@ -82,10 +83,16 @@ pub(super) struct Checkout {
 }
 
 impl Checkout {
+    pub(super) fn watched(&self) -> bool {
+        matches!(self.health, Health::Watched)
+    }
+    pub(super) fn lists_pulls(&self) -> bool {
+        !matches!(self.health, Health::Unreadable { .. })
+    }
     pub(super) fn readable(&self) -> Option<&docket_core::Repository> {
         match &self.health {
             Health::Readable(repo) => Some(repo),
-            Health::Unreadable { .. } => None,
+            Health::Watched | Health::Unreadable { .. } => None,
         }
     }
 
@@ -153,7 +160,8 @@ pub(super) struct Model {
     pub config_path: PathBuf,
     pub limits: docket_core::capacity::Limits,
     pub routing: docket_core::coordinator::Config,
-    pub routes: BTreeMap<PathBuf, docket_core::coordinator::Route>,
+    pub routes: BTreeMap<PathBuf, docket_core::coordinator::link::Link>,
+    pub watched_contacts: BTreeMap<PathBuf, docket_core::coordinator::PullContact>,
     pub notifications: Option<bool>,
     // Compare disk candidates before checking liveness. A poll failure or an
     // optimistic drawer edit must not manufacture a second Go edge.
@@ -161,7 +169,9 @@ pub(super) struct Model {
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
+    pub steps: BTreeMap<PathBuf, Vec<docket_core::steps::OwnerStep>>,
     pub question_notices: Vec<String>,
+    pub unreadable_steps: std::collections::BTreeSet<PathBuf>,
     pub unreadable_questions: std::collections::BTreeSet<PathBuf>,
     pub feed: QuestionFeed,
     pub roots: BTreeMap<PathBuf, PathBuf>,
@@ -170,11 +180,19 @@ pub(super) struct Model {
 }
 impl Model {
     pub(super) fn coordinator(&self, root: &Path) -> Option<&str> {
-        self.routes.get(root)?.address()
+        self.routes.get(root)?.route.address()
+    }
+    pub(super) fn pull_coordinator(&self, root: &Path) -> Option<&str> {
+        self.coordinator(root).or_else(|| {
+            self.watched_contacts
+                .get(root)
+                .map(|contact| contact.address.as_str())
+        })
     }
     pub(super) fn refresh_routes(&mut self) -> std::io::Result<Vec<String>> {
         let snapshot = docket_core::herdr::snapshot();
-        self.routes = self.routing.routes(&snapshot);
+        self.routes = self.routing.links(&snapshot);
+        self.watched_contacts = self.routing.watched_contacts(&snapshot);
         snapshot.map(|s| s.builds)
     }
     pub(super) fn add_repo(&mut self, repo: docket_core::Repository) {
@@ -200,6 +218,26 @@ impl Model {
                     },
                 });
                 return;
+            }
+        }
+        let main = self.roots.get(&repo.root).unwrap_or(&repo.root);
+        if !matches!(main.join("steps").try_exists(), Ok(false))
+            || self
+                .holds
+                .get(&repo.root)
+                .is_some_and(|h| h.values().any(|hold| hold.waits_on == "owner"))
+        {
+            match docket_core::steps::Steps::open(&repo.root).and_then(|s| s.list()) {
+                Ok(records) => {
+                    self.steps.insert(repo.root.clone(), records);
+                }
+                Err(e) => {
+                    self.unreadable_steps.insert(repo.root.clone());
+                    self.notices.push(format!(
+                        "Could not read owner steps for {}: {e}",
+                        name(&repo.root)
+                    ));
+                }
             }
         }
         self.queue.insert(
@@ -230,6 +268,7 @@ impl Model {
         self.observe(&store);
         self.observe(&store.join("go"));
         self.observe(&store.join("hold"));
+        self.observe(&main.join("steps"));
         self.observe(&store.join("migrated"));
         if main != root {
             self.observe(&Repository::git_dir(root)?);
@@ -280,10 +319,12 @@ impl Model {
             })
             .and_then(|s| toml::from_str::<Config>(&s).map_err(std::io::Error::other));
         match config_data {
-            Ok(data) if data.routing.repos.is_empty() => model.notices.push(format!(
-                "No repos yet. Add one to the config file at {}.",
-                config.display()
-            )),
+            Ok(data) if data.routing.repos.is_empty() && data.routing.watch.is_empty() => {
+                model.notices.push(format!(
+                    "No repos yet. Add one to the config file at {}.",
+                    config.display()
+                ));
+            }
             Ok(data) => {
                 model.owner_name = data.owner_name.filter(|name| !name.trim().is_empty());
                 model.routing = data.routing;
@@ -291,6 +332,7 @@ impl Model {
                 model.limits = data.builds;
                 model.notifications = data.notifications;
                 model.unclaimed_minutes = data.unclaimed_minutes;
+                model.routing.watch = model.routing.watched_roots();
                 for path in model.routing.repos.clone() {
                     let root = docket_platform::expand_home(path);
                     match model.load_checkout(&root) {
@@ -318,6 +360,17 @@ impl Model {
                             });
                         }
                     }
+                }
+                for root in &model.routing.watch {
+                    if root.join(".git").exists() {
+                        model
+                            .remotes
+                            .insert(root.clone(), crate::pulls::checkout(root));
+                    }
+                    model.repos.push(Checkout {
+                        root: root.clone(),
+                        health: Health::Watched,
+                    });
                 }
             }
             Err(e) => model

@@ -1,6 +1,9 @@
 //! Keep a window-local receipt per ready ID and destination. Never persist a route.
 use crate::{Shell, model};
-use docket_core::question::delivery::{DeliveryError, Wake};
+use docket_core::{
+    pickup::Pickup,
+    question::delivery::{DeliveryError, Wake},
+};
 use gpui::{AppContext, Context};
 use std::{
     collections::BTreeMap,
@@ -16,8 +19,20 @@ pub(super) struct Receipts {
     ids: BTreeMap<String, Entry>,
     unclaimed: BTreeMap<String, jiff::Timestamp>,
 }
+impl Receipts {
+    fn sync(&mut self, address: Option<&str>, queue: &std::collections::BTreeSet<String>) -> bool {
+        let catch_up = address.is_some() && self.address.as_deref() != address;
+        if catch_up {
+            self.address = address.map(str::to_owned);
+            self.ids.clear();
+        }
+        self.ids.retain(|id, _| queue.contains(id));
+        self.unclaimed.retain(|id, _| queue.contains(id));
+        catch_up
+    }
+}
 mod pending;
-mod receipt;
+pub(super) mod receipt;
 use pending::{Event as Notice, State as Pending};
 use receipt::{Effect as Action, Event as Response, State as Receipt};
 
@@ -69,7 +84,15 @@ impl Entry {
     }
 }
 
-const BACKOFF: &[u64] = &[1, 2, 4];
+pub(super) const BACKOFF: &[u64] = &[1, 2, 4];
+pub(super) fn response(result: &Result<(), DeliveryError>, retry: bool) -> Response {
+    match result {
+        Ok(()) => Response::Success,
+        Err(DeliveryError::Refused(_)) if retry => Response::Refused,
+        Err(DeliveryError::Uncertain(_)) => Response::Ambiguous,
+        Err(_) => Response::Failure,
+    }
+}
 
 docket_fsm::machine! {
     states { Absent, Seen }
@@ -141,17 +164,26 @@ impl Shell {
         })
     }
 
+    fn failed_wake(&self, root: &Path) -> Option<&Entry> {
+        self.wakes
+            .get(root)?
+            .ids
+            .values()
+            .find(|e| matches!(e.state, Receipt::Failed | Receipt::Uncertain))
+    }
+
+    pub(super) fn delivery_trouble(&self, root: &Path) -> bool {
+        self.failed_wake(root).is_some() || self.failed_answers(root) > 0
+    }
+
     pub(super) fn coordinator_warning(&self, root: &Path) -> Option<String> {
         let model = self.model.as_ref()?;
-        let route = model.routes.get(root)?;
+        let link = model.routes.get(root)?;
+        let route = &link.route;
         let answers = self.failed_answers(root);
         let name = model::name(root);
         if route.address().is_some() {
-            if let Some(entry) = self.wakes.get(root).and_then(|r| {
-                r.ids
-                    .values()
-                    .find(|e| matches!(e.state, Receipt::Failed | Receipt::Uncertain))
-            }) {
+            if let Some(entry) = self.failed_wake(root) {
                 let reason = entry.reason.as_deref().unwrap_or("no reply");
                 return Some(if entry.state == Receipt::Uncertain {
                     format!(
@@ -183,10 +215,11 @@ impl Shell {
                 })
                 .count()
         });
-        if marks == 0 && answers == 0 {
-            return None;
+        let waiting = docket_core::coordinator::Route::waiting(marks, answers)?;
+        if link.state(false) == docket_core::coordinator::link::State::Choose {
+            return Some(crate::connection::choice(&name, link));
         }
-        route.warning(&name, marks, answers)
+        Some(format!("{route} for {name}. {waiting}."))
     }
 
     pub(super) fn pending_ready(&self) -> bool {
@@ -214,15 +247,16 @@ impl Shell {
         self.wakes
             .retain(|root, _| model.repos.iter().any(|r| &r.root == root));
         for (root, queue) in &model.queue {
+            if model
+                .routes
+                .get(root)
+                .is_some_and(|link| self.starting(link))
+            {
+                continue;
+            }
             let address = model.coordinator(root);
             let receipts = self.wakes.entry(root.clone()).or_default();
-            let catch_up = address.is_some() && receipts.address.as_deref() != address;
-            if catch_up {
-                receipts.address = address.map(str::to_owned);
-                receipts.ids.clear();
-            }
-            receipts.ids.retain(|id, _| queue.contains(id));
-            receipts.unclaimed.retain(|id, _| queue.contains(id));
+            let catch_up = receipts.sync(address, queue);
             let Some(repo) = model
                 .repos
                 .iter()
@@ -238,7 +272,7 @@ impl Shell {
                 let Some(ticket) = repo.get(id) else { continue };
                 let building = docket_core::graph::building(ticket, self.live.as_ref());
                 let row = model.pickup(&self.pulls, root, ticket, building);
-                if row.state != docket_core::pickup::Pickup::Unclaimed {
+                if row.state != Pickup::Unclaimed {
                     receipts.unclaimed.remove(id);
                     if let Some(entry) = receipts.ids.get_mut(id) {
                         entry.advance(Notice::Withdraw);
@@ -261,7 +295,8 @@ impl Shell {
                     .entry(id.clone())
                     .or_insert_with(|| Entry::new(ticket.status, &batch, startup, catch_up));
                 // Keep startup baselines, but defer a new paste until the first PR read.
-                if model.unreadable_questions.contains(root)
+                if model.unreadable_steps.contains(root)
+                    || model.unreadable_questions.contains(root)
                     || (!self.pulls.settled(root) && address.is_some())
                 {
                     // A failed read is not a release. Re-arm refused batches for
@@ -334,22 +369,48 @@ impl Shell {
         };
         let root = root.to_owned();
         cx.spawn(async move |this, cx| {
+            let Ok(Some(config)) =
+                this.update(cx, |s, _| s.model.as_ref().map(|m| m.routing.clone()))
+            else {
+                return;
+            };
+            let checkout = root.clone();
             let (notice, address, result) = cx
                 .background_spawn(async move {
-                    let result = address
-                        .clone()
-                        .ok_or_else(|| DeliveryError::Invalid("no reachable coordinator".into()))
-                        .and_then(|a| notice.attempt(a));
+                    let snapshot = docket_core::herdr::snapshot();
+                    let live = match &notice {
+                        Wake::Merged(..) | Wake::Closed(..) => {
+                            config.resolve_pull(&checkout, &snapshot)
+                        }
+                        Wake::Ready(_) | Wake::Triage(..) => config.resolve(&checkout, &snapshot),
+                    };
+                    // Ready receipts belong to a specific destination. A changed route
+                    // gets its own catch-up batch on refresh, never this paste as well.
+                    let result = match live.address() {
+                        // A replacement never received the approval. There is no
+                        // merge update due, and no delivery failure to report.
+                        current
+                            if matches!(notice, Wake::Merged(..))
+                                && current != address.as_deref() =>
+                        {
+                            Ok(())
+                        }
+                        Some(a)
+                            if !matches!(notice, Wake::Ready(_))
+                                || Some(a) == address.as_deref() =>
+                        {
+                            notice.attempt(a.to_owned())
+                        }
+                        _ if address.is_some() => Err(DeliveryError::Refused(
+                            "Coordinator changed or unavailable".into(),
+                        )),
+                        _ => Err(DeliveryError::Invalid("no reachable coordinator".into())),
+                    };
                     (notice, address, result)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
-                let event = match &result {
-                    Ok(()) => Response::Success,
-                    Err(DeliveryError::Refused(_)) if !delays.is_empty() => Response::Refused,
-                    Err(DeliveryError::Uncertain(_)) => Response::Ambiguous,
-                    Err(_) => Response::Failure,
-                };
+                let event = response(&result, !delays.is_empty());
                 let reason = result.err().map(DeliveryError::reason);
                 if let Wake::Ready(batch) = notice
                     && address.is_some()
@@ -415,7 +476,7 @@ impl Shell {
             let (routes, builds) = cx
                 .background_spawn(async move {
                     let snapshot = docket_core::herdr::snapshot();
-                    (config.routes(&snapshot), snapshot.map(|s| s.builds))
+                    (config.links(&snapshot), snapshot.map(|s| s.builds))
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
