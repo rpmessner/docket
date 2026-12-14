@@ -1,33 +1,30 @@
 ## Summary
 
-A draft spec for running the docket window on macOS: `docs/specs/macos.md`, requirements M1 to M17, each with how it will be checked and whether that needs a real Mac. The main spec's line listing a macOS window as a non-goal is changed to point here. No code.
+The macOS window spec with the owner's five answers written in; nothing is pending any more. The draft merged as pull request 137; this is the reconciliation.
 
-```text
-docs/specs/macos.md
-  Owner questions      five choices, pending, each with a recommendation
-  M1–M2    first window: one window crate, platform differences behind the existing boundary
-  M3–M8    host services: paths, addressing a window from the CLI, launch, file watch, protected reads, journal
-  M9       tools: git, gh and Herdr optional
-  M10–M12  input: Command keys, swipe for history, pan and pinch in the Graph
-  M13–M15  desktop: fonts and chrome, light and dark, notifications, captures
-  M16–M17  hosted checks and installation from dotfiles
+```diff
+ docs/specs/macos.md
+-  five choices marked pending, each using the builder's recommendation
++  M3  files: the same folders as on Linux, with a private runtime folder where the Mac has none
++  M5  launch: `docket ui` from the terminal first; later a locally installed Docket app for the Dock and notifications
++  M10 keys: Command-A/C/X/V, Command-[ and Command-] for history, Command-W and Command-Q
++  M15 captures: the owner takes Mac screenshots by hand when asked; builds never open or capture a window on the Mac
++  M16 checks: a hosted Mac job builds and runs the tests that need no display, beside Linux
 ```
 
-Five requirements depend on answers the owner has not given yet (they are on his Questions tab): where files live (M3), how the window is launched (M5), shortcuts (M10), how builds capture (M15), hosted checks (M16). The spec marks them pending and uses the recommendation; the pending choices block only the work that depends on them, not the first trial.
+M15 is the one answer that differs from the recommendation (it proposed offscreen captures by builds). The consequence is written through the spec: every interactive check on the Mac, including the first launch, is the owner's; a build that needs to see a native screen asks for one exact screenshot (which screen, which state, where the file goes) and reviews what it gets; rendered fixture tests still run where no desktop is needed, and are never presented as native evidence.
 
-The report proposes twenty slices (A to T). The first is the smallest thing the owner can run on the Mac: build from source, open a real ticket, compare with the command line. Tickets are filed after this spec is accepted.
+The report's slice table (A to T) is updated to match. Tickets are filed after this is accepted.
 
 ## Evidence
 
 Nothing can be tried: this is a document.
 
-- Each of M1 to M17 carries a labelled check; every item in the epic's list maps to a requirement.
-- Read from the pinned GPUI source, not from memory: offscreen drawing is available on macOS; notifications need an app bundle; a finished swipe maps to navigation, but whether the system two-finger gesture arrives is unproven and is a hardware test.
+- No "pending" marks remain in `docs/specs/macos.md`; each of the five question IDs is cited beside its answer.
 - Gate: `scripts/gate.sh` exits 0 on this branch, which contains the integration tip (re-run by the coordinator).
 
 **Not verified:**
-- Nothing was run on a Mac. Every native behaviour in the spec is a requirement with a check, not an observation.
-- The five owner answers are outstanding; the affected sections will be reconciled when they arrive.
+- Nothing was run on a Mac.
 
 ## Merge Danger
 
@@ -35,6 +32,6 @@ Nothing can be tried: this is a document.
 
 **Blast Radius:** none
 
-Documents only. It does change the stated scope of the project: the window on macOS stops being a non-goal.
+Documents only.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
