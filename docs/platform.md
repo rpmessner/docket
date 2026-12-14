@@ -2,6 +2,14 @@
 
 `docket-platform` serves four callers: core finds the legacy registry, the CLI finds a window, wire frames its messages and the window serves them. Putting this in the window would make headless builds depend on it. Core needs only the dependency-free path functions. CLI and wire enable `client` for Unix control connections, local date and private PNG files. Only the window enables `window` (GPUI, async I/O and rustix). Policy such as which evidence is safe to launch, which directories to watch, journal rotation and snapshot restoration stays with the caller. `docket_platform::notify` sends normal-urgency desktop notices via the existing `notify-rust` session bus backend on Linux. The window deduplicates by key and sends on a background worker. A macOS backend can replace the unsupported fallback without changing that policy.
 
+## First macOS window
+
+Build from the checkout with Rust stable, full Xcode and the Metal toolchain. Check `xcodebuild -version`, `xcrun --sdk macosx --show-sdk-path`, `xcrun --sdk macosx metal --version` and `xcrun --sdk macosx --find metallib` first. GPUI 0.3.0 builds its shader library on an Apple host. A Linux cross-check alone cannot produce it.
+
+Run `cargo run --locked -p docket-cli -- ui` with a local checkout listed in `repos` in `$XDG_CONFIG_HOME/docket/config.toml` (default `~/.config/docket/config.toml`). Git is required, Herdr is not. Select the repo and open a ticket in List. Close the window to exit. GPUI asks AppKit to terminate, so window-open failures must be printed before quitting.
+
+The Mac build selects GPUI's native backend without Wayland or notify-rust. It loads a snapshot without a watcher; reopen to see edits. Protected document, evidence and cache reads and desktop notifications return `Unsupported`. Selecting text leaves the clipboard alone; explicit copy and paste still use GPUI. Without an absolute `XDG_RUNTIME_DIR` the control socket reports an error but the window still opens. There is no app bundle or window reuse yet. The [macOS spec](specs/macos.md) tracks the remaining checks.
+
 ## Inventory before the move
 
 Locations are pinned to `0c97dcb` under `crates/docket-<crate>/src/` so they remain searchable with `git show` after moves. Unix means shared with macOS, not portable to every Rust target.

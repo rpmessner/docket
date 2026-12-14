@@ -17,11 +17,12 @@ window = ["client", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:image"
 tempfile = { version = "3.27", optional = true }
 async-io = { version = "2.6", optional = true }
 gpui = { version = "0.3", optional = true }
-gpui_platform = { version = "0.3", features = ["wayland", "test-support"], optional = true }
+gpui_platform = { version = "0.3", features = ["test-support"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 rustix = { version = "1.1", features = ["fs"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3", features = ["wayland"], optional = true }
 notify-rust = { version = "4.19", optional = true }
 
 [dev-dependencies]
