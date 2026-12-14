@@ -11,7 +11,7 @@ categories.workspace = true
 
 [features]
 client = ["dep:tempfile"]
-window = ["client", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:image", "dep:notify-rust", "dep:rustix"]
+window = ["client", "dep:docket-fsm", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:image", "dep:notify-rust", "dep:rustix"]
 
 [dependencies]
 tempfile = { version = "3.27", optional = true }
@@ -27,9 +27,11 @@ notify-rust = { version = "4.19", optional = true }
 
 # Without font-kit the macOS platform installs a no-op text system and draws no text.
 [target.'cfg(target_os = "macos")'.dependencies]
+docket-fsm = { version = "0.1.0", path = "../docket-fsm", optional = true }
 gpui_platform = { version = "0.3", features = ["font-kit"], optional = true }
 
 [dev-dependencies]
+docket-fsm = { version = "0.1.0", path = "../docket-fsm" }
 tempfile = "3.27"
 
 [lints]

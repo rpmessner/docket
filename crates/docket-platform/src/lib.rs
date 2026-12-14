@@ -13,6 +13,8 @@ mod notification;
 pub use notification::Notification;
 #[cfg(all(feature = "window", target_os = "linux"))]
 pub use notification::notify;
+#[cfg(all(feature = "window", test, not(target_os = "macos")))]
+pub mod mac_watch;
 #[cfg(all(feature = "window", not(target_os = "linux")))]
 mod unavailable;
 #[cfg(all(test, feature = "window", target_os = "linux"))]

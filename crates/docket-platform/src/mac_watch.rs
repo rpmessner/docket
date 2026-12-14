@@ -1,0 +1,260 @@
+//! One snapshot, one waiter. Any edit, root change or overflow asks the caller
+//! to replace the entire snapshot. Dropping it stops the native streams.
+use std::{
+    collections::BTreeSet,
+    fs,
+    future::poll_fn,
+    io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    task::{Poll, Waker},
+};
+
+docket_fsm::machine! {
+    states { Watching, Dirty, Failed }
+    events { Change, Fail, Check }
+    effects { Wake, Rescan, Report }
+    refusals {}
+    transitions {
+        Watching + Change => Dirty / [Wake];
+        Dirty + Change => Dirty;
+        Failed + Change => Failed;
+        Watching | Dirty + Fail => Failed / [Wake];
+        Failed + Fail => Failed;
+        Watching + Check => Watching;
+        Dirty + Check => Watching / [Rescan];
+        Failed + Check => Failed / [Report];
+    }
+    refuse {}
+}
+
+#[derive(Debug)]
+struct Pending {
+    directories: BTreeSet<PathBuf>,
+    state: State,
+    waiter: Option<Waker>,
+    failure: Option<io::Error>,
+}
+
+impl Pending {
+    fn apply(&mut self, event: Event) -> &'static [Effect] {
+        let Ok(next) = step(self.state, event);
+        self.state = next.to;
+        next.effects
+    }
+}
+
+#[derive(Debug)]
+struct Signal(Mutex<Pending>);
+
+impl Signal {
+    fn paths(&self, paths: &[PathBuf]) {
+        let pending = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Native streams are recursive. Match inotify's directory and immediate
+        // children only, not every build output or git object in a checkout.
+        if paths.iter().any(|path| {
+            pending.directories.contains(path)
+                || path
+                    .parent()
+                    .is_some_and(|parent| pending.directories.contains(parent))
+        }) {
+            drop(pending);
+            self.receive(Ok(()));
+        }
+    }
+
+    fn receive(&self, result: io::Result<()>) {
+        let mut pending = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let event = match result {
+            Ok(()) => Event::Change,
+            Err(error) => {
+                pending.failure.get_or_insert(error);
+                Event::Fail
+            }
+        };
+        if pending.apply(event).contains(&Effect::Wake)
+            && let Some(waiter) = pending.waiter.take()
+        {
+            drop(pending);
+            waiter.wake();
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Watch {
+    signal: Arc<Signal>,
+}
+
+impl Watch {
+    /// # Errors
+    /// Directory registration reports native stream errors.
+    pub fn new() -> io::Result<Self> {
+        Ok(Self {
+            signal: Arc::new(Signal(Mutex::new(Pending {
+                directories: BTreeSet::new(),
+                state: State::Watching,
+                waiter: None,
+                failure: None,
+            }))),
+        })
+    }
+
+    fn register(&self, root: &Path) -> io::Result<()> {
+        self.signal
+            .0
+            .lock()
+            .map_err(|_poison| io::Error::other("watch poisoned"))?
+            .directories
+            .insert(root.to_owned());
+        Ok(())
+    }
+
+    /// # Errors
+    /// Fails when the nearest existing directory cannot be watched.
+    pub fn directory(&self, path: &Path) -> io::Result<()> {
+        let requested = std::path::absolute(path)?;
+        for ancestor in requested.ancestors() {
+            let before = match fs::metadata(ancestor) {
+                Ok(meta) if meta.is_dir() => meta,
+                Ok(_) => return Err(io::ErrorKind::NotADirectory.into()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            self.register(&ancestor.canonicalize()?)?;
+            // Close the discovery-to-arm race: a new intermediate component
+            // or replacement means this snapshot needs a fresh watch set.
+            let replaced = !fs::metadata(ancestor)
+                .is_ok_and(|now| (before.dev(), before.ino()) == (now.dev(), now.ino()));
+            let appeared = requested
+                .strip_prefix(ancestor)
+                .map_err(io::Error::other)?
+                .components()
+                .next()
+                .is_some_and(|child| ancestor.join(child).exists());
+            if replaced || appeared {
+                self.signal.receive(Ok(()));
+            }
+            return Ok(());
+        }
+        Err(io::ErrorKind::NotFound.into())
+    }
+
+    /// # Errors
+    /// Returns a stream failure instead of silently waiting forever.
+    pub async fn changed(&self) -> io::Result<()> {
+        poll_fn(|cx| {
+            let mut pending = self
+                .signal
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let effects = pending.apply(Event::Check);
+            if effects.contains(&Effect::Report) {
+                Poll::Ready(Err(pending
+                    .failure
+                    .take()
+                    .unwrap_or_else(|| io::Error::other("watch stopped"))))
+            } else if effects.contains(&Effect::Rescan) {
+                Poll::Ready(Ok(()))
+            } else {
+                pending.waiter = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod signal_tests {
+    use super::*;
+    use std::task::Context;
+
+    fn poll(watch: &Watch) -> Poll<io::Result<()>> {
+        std::pin::pin!(watch.changed()).poll(&mut Context::from_waker(Waker::noop()))
+    }
+
+    #[test]
+    fn nearest_ancestor_then_new_snapshot_tracks_recreated_root() {
+        let tmp = tempfile::tempdir().expect("fixture");
+        let root = tmp.path().canonicalize().expect("fixture path");
+        let tickets = root.join("checkout/tickets");
+        let watch = Watch::new().expect("watch");
+        watch.directory(&tickets).expect("ancestor");
+        watch.signal.paths(&[root.join("checkout")]);
+        assert!(matches!(poll(&watch), Poll::Ready(Ok(()))));
+        fs::create_dir_all(&tickets).expect("tickets");
+        let next = Watch::new().expect("new snapshot");
+        next.directory(&tickets).expect("existing root");
+        next.signal.paths(&[root.join("unrelated")]);
+        assert!(poll(&next).is_pending());
+        next.signal.paths(&[tickets.join("test.md")]);
+        next.signal.paths(&[tickets]);
+        assert!(matches!(poll(&next), Poll::Ready(Ok(()))));
+        assert!(poll(&next).is_pending());
+    }
+
+    #[test]
+    fn stream_failure_is_not_overwritten_by_later_events() {
+        let watch = Watch::new().expect("watch");
+        watch
+            .signal
+            .receive(Err(io::ErrorKind::PermissionDenied.into()));
+        watch.signal.receive(Ok(()));
+        assert!(
+            matches!(poll(&watch), Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::PermissionDenied)
+        );
+    }
+
+    #[test]
+    fn a_burst_wakes_the_idle_reader_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        #[derive(Default)]
+        struct Counter(AtomicUsize);
+        impl std::task::Wake for Counter {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let watch = Watch::new().expect("watch");
+        let count = Arc::new(Counter::default());
+        let waker = Waker::from(Arc::clone(&count));
+        let mut cx = Context::from_waker(&waker);
+        let mut changed = std::pin::pin!(watch.changed());
+        assert!(changed.as_mut().poll(&mut cx).is_pending());
+        for _ in 0..100 {
+            watch.signal.receive(Ok(()));
+        }
+        assert_eq!(count.0.load(Ordering::Relaxed), 1);
+        assert!(matches!(changed.poll(&mut cx), Poll::Ready(Ok(()))));
+        assert!(poll(&watch).is_pending());
+    }
+
+    #[test]
+    fn table_covers_every_pair() {
+        for row in TABLE {
+            for &state in row.from {
+                assert_eq!(step(state, row.event), row.result);
+            }
+        }
+    }
+
+    #[test]
+    fn overflow_during_snapshot_queues_a_rescan() {
+        let watch = Watch::new().expect("watch");
+        watch.signal.receive(Ok(()));
+        assert!(matches!(poll(&watch), Poll::Ready(Ok(()))));
+        assert!(poll(&watch).is_pending());
+    }
+}
