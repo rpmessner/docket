@@ -438,6 +438,26 @@ Screen states and their words:
     `--unclaimed` filter therefore cannot rule out a pull request. Only the window uses
     the existing pull listing, including already-approved pulls still open on GitHub.
 
+33b. (docket-sjo) A plan edge is a bare ID in `blocked_by` on the waiting ticket only.
+    Local IDs stay local. For a different prefix, use the configured checkout lookup
+    shared with ticket holds. Require a unique owner of the prefix. Do not follow
+    paths supplied by ticket text or import foreign tickets into local lists.
+
+    | Reachability | Status | Blocks | Check |
+    | --- | --- | --- | --- |
+    | Unique, readable | Closed | No | OK |
+    | Unique, readable | Any other | Yes | OK |
+    | Unique, readable | ID absent | Yes | Missing blocker |
+    | Unconfigured, ambiguous or unreadable | Unknown | Yes | Report cause |
+
+    Reject new unresolved edges and cycles. Check follows blocker edges across
+    readable repos from any member of a cycle. An unresolved foreign edge does not
+    prevent reading the ticket or removing the edge. JSON adds `foreign_blockers`
+    keyed by ID with repo path, status and error, and `removed_blocker` on removal.
+    The window uses the same readiness and settled notices as for local closes.
+    Older builds reject the checkout as missing a blocker. Keep prefix assignments
+    stable across machines: bare IDs do not identify a renamed or replaced repo.
+
 34. (owner, question docket-q-a5a6dd151d31c9d0) On the Timeline, the owner may make three
     ticket edits: Still wanted adds a dated owner note, Backlog parks the ticket and adds a
     dated owner note, and Close as stale closes with reason `stale` after confirmation. Open

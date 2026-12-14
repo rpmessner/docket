@@ -276,6 +276,12 @@ impl Shell {
         ) {
             return self.decision_transition(event, target);
         }
+        if event == Event::Pick
+            && let Some(id) = target.as_deref()
+            && self.drawer.links(id)
+        {
+            self.follow_blocker(id)?;
+        }
         let from = self.current();
         if self.watched() && event != Event::Switch {
             return Err("Watched for pull requests only.".into());

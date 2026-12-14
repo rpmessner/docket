@@ -12,6 +12,8 @@ pub struct Finding {
 }
 #[derive(Debug, Serialize)]
 pub struct Report {
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub foreign_blockers: std::collections::BTreeMap<String, crate::ForeignBlocker>,
     pub valid: bool,
     pub errors: Vec<Finding>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -199,8 +201,19 @@ fn warn_missing_steering(
 fn validate(root: &Path, all: bool, claims: bool) -> Report {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
+    let mut foreign_blockers = std::collections::BTreeMap::new();
     let repo = match Repository::load(root) {
         Ok(repo) => {
+            for ticket in repo.list(None, None) {
+                foreign_blockers.extend(ticket.foreign_blockers.clone());
+            }
+            for (id, reason) in &repo.dependency_errors {
+                errors.push(Finding {
+                    file: format!("tickets/{id}.md"),
+                    reason: reason.clone(),
+                    command: None,
+                });
+            }
             if let Err(e) = warn_missing_steering(&repo, &mut warnings) {
                 errors.push(ticket_error(root, e));
             }
@@ -280,6 +293,7 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
         Err(reason) => warnings.push(format!("document layout check skipped: {reason}")),
     }
     Report {
+        foreign_blockers,
         valid: errors.is_empty(),
         errors,
         warnings,

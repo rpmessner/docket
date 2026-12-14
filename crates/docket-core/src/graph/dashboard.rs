@@ -115,8 +115,8 @@ pub fn dashboard<'a>(repo: &'a Repository, live: Option<&BTreeSet<String>>) -> D
         let blockers: Vec<_> = ticket
             .blocked_by
             .iter()
-            .filter(|id| repo.get(id).is_none_or(|t| t.status != Status::Closed))
-            .map(String::as_str)
+            .filter(|id| !repo.blocker_closed(ticket, id))
+            .map(|id| ticket.blocker_label(id))
             .collect();
         let unblocks = counts.get(ticket.id.as_str()).copied().unwrap_or_default();
         let (detail, compact) = detail(ticket, state, &blockers, unblocks);

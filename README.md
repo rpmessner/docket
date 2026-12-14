@@ -141,6 +141,23 @@ Require `approved: true`, the exact `pull`, `by: "owner"`, `source: "window"` an
 an `at` timestamp. A missing record returns `approved: false`. On error, stop.
 This command never replaces question verification for ticket repos.
 
+## Block work on another repo
+
+List both checkouts in `repos` (see Configure) and give each a unique ticket prefix.
+From the waiting checkout, run `docket dep add app-1 lib-2`. Only `tickets/app-1.md`
+changes. Use `docket show app-1` or `docket tree` to see the blocker’s repo. In Go,
+open the blocked ticket and click the blocker under **Waiting on**.
+
+| Blocker | Effect on readiness |
+| --- | --- |
+| Readable and closed | This edge clears. Other readiness rules still apply. |
+| Readable and not closed | Blocked |
+| Missing ID, unreadable or unconfigured repo, or ambiguous prefix | Blocked. Run `docket check` for the cause. |
+
+Run `docket dep rm app-1 lib-2` to remove the edge, even offline. The record uses
+bare IDs. Keep prefixes consistent across machines. Older versions reject the waiting
+checkout with “missing blocker” until you upgrade or remove the edge.
+
 ## Keeping work moving
 
 The owner approves work ahead of time; a coordinating agent picks it up.

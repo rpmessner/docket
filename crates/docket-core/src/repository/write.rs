@@ -31,6 +31,7 @@ impl Repository {
             priority: 2,
             parent,
             blocked_by: Vec::new(),
+            foreign_blockers: BTreeMap::new(),
             related: Vec::new(),
             supersedes: Vec::new(),
             discovered_from: None,
@@ -150,8 +151,25 @@ impl Repository {
         if original == Some(&text) {
             return Ok((ticket, None));
         }
+        let added = ticket.blocked_by.iter().any(|id| {
+            repo.get(&ticket.id)
+                .is_none_or(|old| !old.blocked_by.contains(id))
+        });
         repo.tickets.insert(ticket.id.clone(), ticket.clone());
         repo.validate()?;
+        repo.resolve_blockers();
+        if added
+            && let Some((_, reason)) = repo
+                .dependency_errors
+                .iter()
+                .find(|(id, _)| id == &ticket.id)
+        {
+            return Err(invalid(&path, reason.clone()));
+        }
+        let ticket = repo
+            .get(&ticket.id)
+            .cloned()
+            .ok_or_else(|| invalid(&path, "missing edited ticket"))?;
         Self::publish(&path, &text, original.is_some(), "read-only ticket", || {
             let mut current = BTreeMap::new();
             Self::load_snapshot(root, Some(&mut current), Some(store))?;

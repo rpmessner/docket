@@ -72,7 +72,7 @@ impl QuestionFeed {
 }
 
 pub(super) enum Health {
-    Readable(docket_core::Repository),
+    Readable(Box<docket_core::Repository>),
     Watched,
     Unreadable { reason: String, since: String },
 }
@@ -111,7 +111,7 @@ impl From<docket_core::Repository> for Checkout {
     fn from(repo: docket_core::Repository) -> Self {
         Self {
             root: repo.root.clone(),
-            health: Health::Readable(repo),
+            health: Health::Readable(Box::new(repo)),
         }
     }
 }
@@ -276,7 +276,7 @@ impl Model {
             self.observe(&main.join("tickets"));
         }
         self.observe(&root.join("tickets"));
-        let repo = Repository::load(root)?;
+        let repo = Repository::load_with(root, Some(&self.routing.repos))?;
         if main.join("docket.toml").is_file() {
             let store = Questions::open(root)?;
             self.feed

@@ -67,7 +67,21 @@ impl Shell {
             .child(self.go_bar(t, ids, cx))
             .children(self.park_message(Go, t, cx));
         let approved = self.approved(repo);
-        if rows.is_empty() && approved.is_empty() {
+        let blocked: Vec<_> = repo
+            .list(None, None)
+            .into_iter()
+            .filter(|ticket| ticket.status != docket_core::Status::Closed)
+            .filter_map(|ticket| {
+                let labels = ticket
+                    .foreign_blockers
+                    .values()
+                    .filter(|edge| edge.status != Some(docket_core::Status::Closed))
+                    .map(|edge| edge.label.as_str())
+                    .collect::<Vec<_>>();
+                (!labels.is_empty()).then(|| (ticket, labels.join(", ")))
+            })
+            .collect();
+        if rows.is_empty() && approved.is_empty() && blocked.is_empty() {
             let marked = repo
                 .list(None, None)
                 .iter()
@@ -101,6 +115,7 @@ impl Shell {
                 sections.push(Self::approved_row(row, t, cx));
             }
         }
+        Self::blocked_rows(&mut sections, blocked, t, cx);
         panel.child(
             div()
                 .id("waiting-go")
@@ -118,6 +133,51 @@ impl Shell {
                 }))
                 .children(sections),
         )
+    }
+    fn blocked_rows(
+        sections: &mut Vec<Div>,
+        blocked: Vec<(&Ticket, String)>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) {
+        if !blocked.is_empty() {
+            sections.push(
+                div()
+                    .px_3()
+                    .pt_3()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Blocked"),
+            );
+            for (ticket, labels) in blocked {
+                let id = ticket.id.clone();
+                sections.push(
+                    column()
+                        .px_3()
+                        .py_2()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("blocked-{id}")))
+                                .map(crate::hit!(format!("blocked go {id}")))
+                                .cursor_pointer()
+                                .text_color(rgb(t.accent))
+                                .hover(Styled::underline)
+                                .child(GoText.plain(cx, format!("{id} · {}", ticket.title)))
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    if s.decision_transition(Event::Pick, Some(id.clone())).is_ok()
+                                    {
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.muted))
+                                .child(GoText.plain(cx, format!("Waiting on {labels}"))),
+                        ),
+                );
+            }
+        }
     }
 
     fn approved_row(row: &super::pickup::Approved<'_>, t: Theme, cx: &Context<Self>) -> Div {

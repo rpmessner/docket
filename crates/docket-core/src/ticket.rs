@@ -99,6 +99,9 @@ impl Ticket {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Ticket {
     pub blocked_by: Vec<String>,
+    /// Derived from configured checkouts, never printed into frontmatter.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub foreign_blockers: std::collections::BTreeMap<String, crate::ForeignBlocker>,
     pub body: String,
     pub close_reason: Option<String>,
     pub closed: Option<String>,

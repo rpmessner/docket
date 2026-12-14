@@ -71,10 +71,15 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         repo.edit_go(id, !options.contains_key("--clear"), role)?;
         return output::ticket(&existing(&repo, id)?, args.json).map_err(CliError::Stdout);
     }
+    let mut removed = None;
     let ticket = Repository::write(root, |repo| match (args.cmd.path, args.words.as_slice()) {
         ("close", [id]) => close::edit(existing(repo, id)?, &options),
         ("dep add", [id, blocker]) => dep::edit(existing(repo, id)?, "add", blocker),
-        ("dep rm", [id, blocker]) => dep::edit(existing(repo, id)?, "rm", blocker),
+        ("dep rm", [id, blocker]) => {
+            let ticket = existing(repo, id)?;
+            removed = ticket.foreign_blockers.get(*blocker).cloned();
+            dep::edit(ticket, "rm", blocker)
+        }
         ("note", [id, text]) => note::edit(existing(repo, id)?, text, &options),
         ("reopen", [id]) => Ok(reopen::edit(existing(repo, id)?)),
         ("stage", [id, name]) => stage::edit(repo, id, Some(name)),
@@ -83,6 +88,21 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         ("update", [id]) => update::apply(existing(repo, id)?, options),
         _ => Err(usage("invalid write arguments")),
     })?;
+    if args.json
+        && let Some(removed_blocker) = removed
+    {
+        #[derive(serde::Serialize)]
+        struct Removal {
+            #[serde(flatten)]
+            ticket: Ticket,
+            removed_blocker: docket_core::ForeignBlocker,
+        }
+        return output::json(&Removal {
+            ticket,
+            removed_blocker,
+        })
+        .map_err(CliError::Stdout);
+    }
     output::ticket(&ticket, args.json).map_err(CliError::Stdout)
 }
 

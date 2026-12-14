@@ -93,7 +93,16 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
         writeln!(out, "Parent: {parent}")?;
     }
     if !ticket.blocked_by.is_empty() {
-        writeln!(out, "Blocked by: {}", ticket.blocked_by.join(", "))?;
+        writeln!(
+            out,
+            "Blocked by: {}",
+            ticket
+                .blocked_by
+                .iter()
+                .map(|id| ticket.blocker_label(id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )?;
     }
     writeln!(out, "\n{}", ticket.body)
 }
@@ -287,6 +296,9 @@ pub(crate) fn tickets(
 }
 fn branch(out: &mut impl Write, tree: &Tree<'_>, indent: &str) -> io::Result<()> {
     summary(out, tree.ticket, indent)?;
+    for edge in tree.ticket.foreign_blockers.values() {
+        writeln!(out, "{indent}  Blocked by: {}", edge.label)?;
+    }
     for child in &tree.children {
         branch(out, child, &format!("{indent}  "))?;
     }
