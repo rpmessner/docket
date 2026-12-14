@@ -592,6 +592,21 @@ Screen states and their words:
     records, including failed check names, conclusions and links, conflicting base,
     timestamp and latest delivery result. Retrying updates the same head’s record.
 
+41. (owner, docket-dnc.37.8) Graph opens on the epic map for three or more Graph pages.
+    One or two pages open on the first page (unfinished first), with arrows for two.
+    An explicit epic opens directly. Click a tile or press Enter or Space to focus its
+    graph across the ticket pane. Escape or **Epic map** returns to the saved filter
+    and scroll position. Changing filters starts at the top. Keep this state on reload.
+
+    Count direct children, as in Graph. All closed means **Finished** (name and total only).
+    Otherwise any building, ready or Go child means **Active**, even with an outside blocker.
+    Count Go once per open child, direct or inherited (decision 36). Of the rest, an open
+    child waiting on an unresolved ticket in another epic means **Cross-blocked**;
+    otherwise **Idle**. Only Active dots pulse, respecting reduced motion. The map's
+    preview, Mark go and Undo cover all Graph pages regardless of the filter.
+    `ui state` reports `graph_mode`, `graph_filter`, `map_scroll` and the focused `epic`
+    (null on the map). `ui send graph map [FILTER]` and `ui send graph focus ID` change them.
+
 ## Acceptance checks
 
 1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show

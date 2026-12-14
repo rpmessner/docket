@@ -44,9 +44,13 @@ Drag the divider, or press **F6** and use **Left** and **Right** to move it 10 p
 The window remembers the share across repos and restarts. It keeps at least 548 pixels
 for Tickets and 300 for Decisions without changing the saved share when the window shrinks.
 
-- **Board** and **Graph**: tickets by status and by dependency. On the Graph a ticket being worked
-  has a slow ring, with a dot travelling along each edge to what it unblocks. Nothing moves when
-  nothing is in progress.
+- **Board** and **Graph**: tickets by status and by dependency. With three or more epics,
+  Graph opens an **Epic map**. Filter by state, then click a tile or use Tab and Enter to
+  see its graph. **Epic map** or Escape returns to the same place. With one or two epics,
+  Graph opens the first graph directly. **Mark N go** on the map covers ready, undecided
+  tickets across all epics, even those hidden by a filter. Hover or Tab to preview the IDs.
+  Only active tiles pulse. In a graph, a running ticket has a slow ring and a dot travels
+  along each edge to what it unblocks.
 - **List**: search and filter tickets, including closed work.
 - **Timeline**: click a row to read a ticket, or hover over it to choose **Still wanted**,
   **Backlog** or **Close as stale** without opening it. Confirm a close in the row. Use **Undo**
@@ -435,6 +439,10 @@ Run `docket ui`, then in another shell:
 docket ui state
 docket ui send graph
 docket ui shot graph.png
+# With Graph open:
+docket ui send graph map active
+docket ui send graph focus app-1
+docket ui send graph map  # return without changing the filter
 docket ui events --summary --follow
 ```
 
