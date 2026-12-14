@@ -576,6 +576,9 @@ Screen states and their words:
 
     `check` warns for every such ticket, including epics. The coordinator runs `docket
     park-unmarked` per repo to park them with dated notes. No automatic migration on read.
+    In the main checkout, `check` warns for each finished epic awaiting closure:
+    `epic X: all N tickets are closed; close it or add work`. Closing the last open
+    descendant with `docket close` prints the same notice on stderr, leaving ticket JSON intact.
     `check` also names both ends of a closed ticket's still-open blocker edge. Graph and
     Board label the blocker **in review** without changing readiness or dispatch.
 
@@ -598,7 +601,9 @@ Screen states and their words:
     together on Go and project badges (44). Notify the owner and coordinator once per project
     batch of arrivals, not on each refresh. New stays out of `ready --unmarked` and the queue.
 
-    Legacy unmarked work except epics with open children follows New. `ready --unmarked`
+    **Finished epics** awaiting closure (decision 41) follow New. They are not new decisions
+    and do not count toward badges. Deferred tickets never qualify as finished epics.
+    Legacy unmarked work except epics with children follows these sections. `ready --unmarked`
     should be empty after migration. List Ready then Not ready yet, newest first in each group
     with natural ID ties. Show blocker titles or Building. Each legacy row offers Mark go and
     Backlog. Do not count receipts or approved work. Mark all go previews and marks only
@@ -678,7 +683,14 @@ Screen states and their words:
     For those smaller repos, switching tabs preserves the map when open; clicking Graph
     again on the map resets it to All at the top.
 
-    Count direct children, as in Graph. All closed means **Finished** (name and total only).
+    Count direct children, as in Graph. An epic with children belongs to **Finished**
+    only when every descendant is closed. Backlog and open sub-epics still count as work,
+    even if the sub-epic itself is finished. A childless epic is not finished.
+    For an open epic in this group, Board, Graph and Go show **Finished**, the closed count
+    and **Close epic**. Confirm in place and check the descendants again before writing.
+    Undo reopens without restoring revoked Go; without inherited Go the epic returns to Backlog.
+    This owner action has no agent command. Keep the existing ticket statuses and file format.
+    Already closed epics show just the name and total.
     Otherwise any building, ready or Go child means **Active**, even with an outside blocker.
     Count Go once per open child, direct or inherited (decision 36). Of the rest, an open
     child waiting on an unresolved ticket in another epic means **Cross-blocked**;
@@ -791,7 +803,8 @@ Screen states and their words:
 
     Board tiles use Graph groups and progress, but count only Board cards in Blocked,
     Ready, Building and Done order. Parked children contribute to progress, not lanes.
-    Finished tiles show name and total. Group tickets outside a project in one **No project**
+    Fill the Board bar by the fraction done, not by lane. Keep finished open epics visible
+    for closure (decision 41). Group tickets outside a project in one **No project**
     tile by the same rules (`@none` in the control interface). It has no Graph page;
     switching to Graph there uses decision 41 for three or more pages and the map
     for fewer. Focus shows just the chosen project's

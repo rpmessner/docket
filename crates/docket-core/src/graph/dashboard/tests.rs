@@ -10,12 +10,16 @@ fn fixture(rows: &[(&str, &str, &str, &str)]) -> Repository {
             .replace("test-1", id)
             .replace("Read me", id)
             .replace("blocked_by: []", &format!("blocked_by: [{blockers}]"));
-        if parent == "epic" {
+        if parent.starts_with("epic") {
             text = text.replace("type: task", "type: epic");
-        } else if !parent.is_empty() {
+        }
+        let parent = parent.strip_prefix("epic").unwrap_or(parent);
+        if !parent.is_empty() {
             text = text.replace("parent: null", &format!("parent: {parent}"));
         }
-        if !closed.is_empty() {
+        if closed == "backlog" {
+            text = text.replace("status: open", "status: deferred");
+        } else if !closed.is_empty() {
             text = text
                 .replace("status: open", "status: closed")
                 .replace("closed: null", &format!("closed: {closed}"))
@@ -27,6 +31,42 @@ fn fixture(rows: &[(&str, &str, &str, &str)]) -> Repository {
             .expect("fixture");
     }
     Repository::load(root.path()).expect("repo")
+}
+
+#[test]
+fn finished_epics_require_closed_work_at_every_depth() {
+    let done = "2026-12-13";
+    let repo = fixture(&[
+        ("test-a", "epic", "", ""),
+        ("test-b", "epictest-a", "", ""),
+        ("test-c", "test-b", "", done),
+        ("test-d", "epic", "", ""),
+        ("test-e", "epic", "", ""),
+        ("test-f", "test-e", "", "backlog"),
+        ("test-g", "epic", "", ""),
+        ("test-h", "epictest-g", "", done),
+        ("test-i", "test-h", "", ""),
+        ("test-j", "epic", "", done),
+        ("test-k", "test-j", "", done),
+    ]);
+    for (id, count) in [
+        ("test-b", Some(1)),
+        ("test-a", None),
+        ("test-d", None),
+        ("test-e", None),
+        ("test-g", None),
+        ("test-j", None),
+        ("test-c", None),
+    ] {
+        assert_eq!(repo.finished_epic(id), count, "{id}");
+    }
+    assert!(!repo.waiting_go(None).iter().any(|t| t.id == "test-b"));
+    assert!(
+        projects(&repo, None)
+            .iter()
+            .any(|p| p.id.as_deref() == Some("test-g")
+                && p.summary.group != crate::graph::EpicGroup::Finished)
+    );
 }
 
 #[test]
@@ -197,7 +237,7 @@ fn projects_precede_unassigned_work_and_share_counts() {
         ("test-c", "epic", "", ""),
         ("test-d", "test-c", "", ""),
         ("test-e", "", "test-b, test-d", ""),
-        ("test-f", "epic", "", ""),
+        ("test-f", "epic", "", "2026-12-14"),
         ("test-g", "test-f", "", "2026-12-13"),
     ]);
     let board = dashboard(&repo, None);
@@ -224,9 +264,9 @@ fn projects_precede_unassigned_work_and_share_counts() {
 #[test]
 fn completed_projects_share_one_summary_and_one_empty_message() {
     let repo = fixture(&[
-        ("test-a", "epic", "", ""),
+        ("test-a", "epic", "", "2026-12-15"),
         ("test-b", "test-a", "", "2026-12-13"),
-        ("test-c", "epic", "", ""),
+        ("test-c", "epic", "", "2026-12-15"),
         ("test-d", "test-c", "", "2026-12-14"),
     ]);
     let board = dashboard(&repo, None);

@@ -17,6 +17,7 @@ pub enum Triage {
     BringBack,
     MarkGo,
     CloseStale,
+    CloseFinished,
 }
 
 impl Triage {
@@ -28,6 +29,7 @@ impl Triage {
             Self::BringBack => "bring-back",
             Self::MarkGo => "mark-go",
             Self::CloseStale => "close-stale",
+            Self::CloseFinished => "close-finished",
         }
     }
 }
@@ -38,6 +40,7 @@ pub struct TriageReceipt {
     before: String,
     after: String,
     granted: Option<crate::ticket::GoMark>,
+    finished: bool,
 }
 impl TriageReceipt {
     pub(super) fn new(path: PathBuf, before: String, after: String) -> Self {
@@ -46,10 +49,12 @@ impl TriageReceipt {
             before,
             after,
             granted: None,
+            finished: false,
         }
     }
 
-    /// Restore the exact ticket bytes, never a revoked Go mark.
+    /// Restore the original ticket, never a revoked Go mark. Reopened finished
+    /// epics without inherited approval return to Backlog.
     /// # Errors
     /// Refuses another checkout, changed content, invalid references or failed I/O.
     pub fn undo(
@@ -89,15 +94,22 @@ impl TriageReceipt {
             }
             repo.tickets.insert(id.clone(), original);
             repo.validate()?;
-            let parked = repo.reconcile(affected, &format!("Undo removed Go from {id}"));
-            if parked.contains(&id) {
-                return Err(invalid(
-                    &self.path,
-                    "Undo would leave this ticket without Go. Mark go instead.",
-                ));
-            }
+            let mut parked = repo.reconcile(affected, &format!("Undo removed Go from {id}"));
+            let restored = if parked.contains(&id) {
+                if !self.finished {
+                    return Err(invalid(
+                        &self.path,
+                        "Undo would leave this ticket without Go. Mark go instead.",
+                    ));
+                }
+                parked.retain(|other| other != &id);
+                let epic = repo.get(&id).ok_or_else(|| invalid(root, "Missing epic"))?;
+                Repository::checked_text(root, epic)?
+            } else {
+                self.before.clone()
+            };
             let mut cascade = super::decision::Parking::default();
-            Repository::publish(&self.path, &self.before, true, "read-only ticket", || {
+            Repository::publish(&self.path, &restored, true, "read-only ticket", || {
                 let mut current = BTreeMap::new();
                 Repository::load_snapshot(root, Some(&mut current), Some(store))?;
                 if current != sources {
@@ -211,6 +223,7 @@ impl Repository {
                 Ok(ticket)
             })?;
             let mut receipt = receipt.ok_or_else(|| invalid(root, "ticket was not changed"))?;
+            receipt.finished = action == Triage::CloseFinished;
             if action == Triage::MarkGo {
                 let path = store.join("go").join(id);
                 let grant = || -> Result<(), RepositoryError> {
@@ -256,7 +269,12 @@ impl Repository {
                 }
                 ticket.transition(Event::Reopen, &today());
             }
-            Triage::CloseStale => {
+            Triage::CloseStale | Triage::CloseFinished => {
+                if action == Triage::CloseFinished && self.finished_epic(id).is_none() {
+                    return Err(io::Error::other(
+                        "Epic no longer finished. Review its tickets.",
+                    ));
+                }
                 if self
                     .tickets
                     .values()
@@ -274,7 +292,11 @@ impl Repository {
                     Ok(_) | Err(_) => {}
                 }
                 ticket.transition(Event::Close, &today());
-                ticket.close_reason = Some("stale".into());
+                ticket.close_reason = Some(if action == Triage::CloseFinished {
+                    "All tickets closed".into()
+                } else {
+                    "stale".into()
+                });
             }
         }
         Ok(ticket)

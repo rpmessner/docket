@@ -221,6 +221,7 @@ impl Shell {
                                 Triage::BringBack => "Brought back",
                                 Triage::MarkGo => "Marked go",
                                 Triage::CloseStale => "Closed as stale",
+                                Triage::CloseFinished => "Epic closed",
                             }
                             .into();
                             d.receipt = saved;

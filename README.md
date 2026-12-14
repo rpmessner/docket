@@ -109,8 +109,9 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   **Approve** reopens it and marks it Go. **Keep in Backlog** leaves it parked and moves
   it to the Backlog tab. Either choice offers **Undo**. The Go and project badges count
   new tickets plus legacy unmarked rows. The window sends one notice per batch of arrivals.
-  Below New, **Ready** lists unmarked work you can start. **Stalled** shows approved tickets
-  with no visible progress and why. **Not ready yet** names the blockers or says **Building**.
+  **Finished epics** follow New. These await closure and don't count toward the badges.
+  **Ready** lists unmarked work you can start. **Stalled** shows approved tickets with no
+  visible progress and why. **Not ready yet** names the blockers or says **Building**.
   Click a title to read it. Choose **Mark go** or **Backlog** on any unmarked row. Approving blocked work
   doesn't start it. **Mark all go** covers ready rows only. Hover to preview, then click and
   confirm. Both approvals offer **Undo**. **Approved** shows builds,
@@ -270,6 +271,12 @@ For older repos, run `docket check` and review the tickets without Go. The coord
 can run `docket park-unmarked` once per repo, then commit the changed tickets. This includes
 epics omitted from `ready --unmarked`. A closed ticket with an open blocker also produces
 a warning naming both tickets. Graph and Board label the blocker **in review**.
+
+When you close an epic's last open ticket, `docket close` names the epic on stderr.
+`docket check` repeats the warning in the main checkout. Board, Graph and Go show
+**Finished** with the count. Choose **Close epic** and confirm, or add the remaining work.
+**Undo** reopens the epic without restoring Go. Unless it inherits Go, it returns to Backlog.
+An empty epic isn't finished. Neither is one with parked work or an open sub-epic.
 
 If `docket check` finds
 an old mark on a Backlog ticket, it stays parked. The owner can run `docket go ID --clear --owner`
