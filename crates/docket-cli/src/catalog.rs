@@ -67,16 +67,7 @@ const FIELDS: &[Flag] = &[
     ),
 ];
 const ASK: &[Flag] = &[
-    (
-        "--ticket",
-        "ID",
-        "Ticket this decision concerns. Use either --ticket or --pull.",
-    ),
-    (
-        "--pull",
-        "URL",
-        "Confirm only. The window records the pull request URL as evidence.",
-    ),
+    ("--ticket", "ID", "Required. Ticket this decision concerns."),
     (
         "--kind",
         "KIND",
@@ -521,7 +512,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "question new",
         "Record a question for the owner.",
         "[options]",
-        "For merges, open the pull request with try-it steps in the body, then stop.\nThe owner clicks Approve on the Pull requests screen.\nDo not run docket question new --pull for a merge. Do not file a question.\nSee docket --skill for verification.\n\nUse confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.",
+        "For merges, open the pull request with try-it steps in the body, then stop.\nThe owner clicks Approve on the Pull requests tab. If the repo isn't listed,\nname the pull request in chat or ask for the repo to be added.\nDo not file a question. --pull is refused, as is a GitHub pull request URL\nin the title, ask or evidence with merge, approve, land or ship in the title\nor ask.\nSee docket --skill for verification.\n\nUse confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.",
         ASK,
         [
             "question new --ticket app-1 --kind choice --title 'Format' \\\n    --ask 'Which format?' --option CSV --option JSON --recommend CSV --evidence app-1",

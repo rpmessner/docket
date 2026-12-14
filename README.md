@@ -84,8 +84,16 @@ requests also raise desktop notifications while the window is open.
 ## Merge approval on the Pull requests screen
 
 Open the pull request with “What to try” steps in the body, then stop. The owner
-clicks **Approve** on the **Pull requests** screen. Do not run `docket question new --pull`
-or file a question for a merge. The window records a `confirm` question with the
+clicks **Approve** on the **Pull requests** tab. If the repo isn't listed, name the
+pull request to the owner in chat or ask for the repo to be added. Do not file a
+question for a merge.
+
+`docket question new` requires `--ticket` and refuses `--pull`. You can cite a
+GitHub pull request as evidence for another decision. If its URL appears in the
+title, ask or evidence, the command refuses questions with the whole word
+`merge`, `approve`, `land` or `ship` in the title or ask, regardless of case.
+
+The window records a `confirm` question with the
 pull request URL in `pull` and `evidence`. The owner's `accept` answer satisfies
 the merge-approval hook.
 
