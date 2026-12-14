@@ -108,27 +108,8 @@ pub(super) struct Prose<'a> {
 impl<'a> Prose<'a> {
     pub(super) fn new(theme: Theme, shell: &'a Shell, cx: &'a Context<'a, Shell>) -> Self {
         static FONTS: std::sync::OnceLock<(&str, &str)> = std::sync::OnceLock::new();
-        let (mono, body) = FONTS.get_or_init(|| {
-            let fonts = cx.text_system().all_font_names();
-            let mono = [
-                "JetBrainsMono Nerd Font",
-                "JetBrains Mono",
-                "DejaVu Sans Mono",
-                "Liberation Mono",
-                "Noto Sans Mono",
-                // Ships with macOS, where "monospace" is not a family.
-                "Menlo",
-            ]
-            .into_iter()
-            .find(|name| fonts.iter().any(|f| f == name))
-            .unwrap_or("monospace");
-            // Prefer families with distinct regular, bold and italic faces.
-            let body = ["Liberation Sans", "Noto Sans", "DejaVu Sans"]
-                .into_iter()
-                .find(|name| fonts.iter().any(|f| f == name))
-                .unwrap_or(".SystemUIFont");
-            (mono, body)
-        });
+        let (mono, body) =
+            FONTS.get_or_init(|| docket_platform::prose_fonts(&cx.text_system().all_font_names()));
         Self {
             theme,
             shell,

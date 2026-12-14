@@ -50,7 +50,7 @@ mod viewer;
 mod wake;
 mod wheel;
 
-use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Bounds, WindowBounds, prelude::*, px, size};
 use model::Model;
 use navigation::{Effect, Event, State};
 use std::{
@@ -513,13 +513,8 @@ pub fn run_on(initial: Option<String>) -> io::Result<()> {
     docket_platform::application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
-        let options = WindowOptions {
-            app_id: Some(String::from("docket")),
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            ..WindowOptions::default()
-        };
+        let options = docket_platform::window_options(WindowBounds::Windowed(bounds));
         let opening = cx.open_window(options, move |window, cx| {
-            window.set_window_title("docket");
             cx.new(|cx| {
                 let mut shell = Shell::new(path, window, cx);
                 shell.start_machines(initial, cx);
