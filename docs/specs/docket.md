@@ -437,7 +437,7 @@ Screen states and their words:
     Readers skip marks for tickets absent from the checkout. Only the main checkout warns
     about them on `check`: a linked worktree may predate the ticket. `check --clean-go --owner`
     removes stale marks and marks for missing tickets in the main checkout. A linked worktree
-    with either kind refuses cleanup before deleting any marks. Legacy fields remain readable;
+    refuses cleanup even if there are no marks to delete. Legacy fields remain readable;
     `go --migrate --owner` copies them and lists files for PR cleanup. `migrated/<ticket-id>`
     remembers the consumed timestamp so a clear survives reading an old branch.
 
@@ -581,11 +581,13 @@ Screen states and their words:
     main, run `docket check --clean-closed ID` there. Under the write and store locks, verify
     the named ticket is closed, then remove only its stale mark. No owner flag is needed.
     Repeating succeeds. Refuse a linked checkout, missing ticket or any non-closed status.
-    The broader `check --clean-go --owner` remains owner-only. An explicit owner revocation in a
-    linked checkout still removes the shared mark but edits only that checkout's tickets.
-    This can leave unmarked open work in main, just as importing older files can.
+    Go marks are shared, but ticket files belong to one checkout. Run `go` (grant, clear or
+    migrate), `check --clean-go --owner`, all owner `triage` edits and `park-unmarked` in the
+    main checkout. From a linked worktree, exit 2 before writing anything and show the main
+    checkout path and exact command to run there. Triage lists remain available everywhere.
 
-    `check` warns for every such ticket, including epics. The coordinator runs `docket
+    Importing older files can leave open tickets without Go. `check` warns for every such
+    ticket, including epics. The coordinator runs `docket
     park-unmarked` per repo to park them with dated notes. No automatic migration on read.
     In the main checkout, `check` warns for each finished epic awaiting closure:
     `epic X: all N tickets are closed; close it or add work`. Closing the last open

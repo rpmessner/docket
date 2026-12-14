@@ -154,6 +154,57 @@ echo '{"terminals":[]}'
                     self.assertEqual(outcome['state'], verb.replace('-', '_'))
                     self.assertEqual(self.read('step', 'show', step['id'])['state'], outcome['state'])
 
+    def test_linked_owner_edits_require_main(self):
+        import shlex
+        self.put('test-1')
+        self.put('test-2', status='deferred')
+        self.put('test-3')
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Demo', '-c', 'user.email=t@example.org', *args],
+                           cwd=self.root, check=True)
+        git('add', 'tickets')
+        git('commit', '-qm', 'base')
+        with tempfile.TemporaryDirectory() as branch:
+            git('worktree', 'add', '-q', '--detach', branch)
+            linked = Path(branch)
+            def snapshot():
+                roots = (self.root / 'tickets', linked / 'tickets', self.root / '.git/docket')
+                return {p: p.read_bytes() if p.is_file() else None
+                        for root in roots if root.exists() for p in (root, *root.rglob('*'))}
+
+            def refused(*args):
+                before = snapshot()
+                result = self.run_cli(*args, cwd=linked / 'tickets')
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn('main checkout', result.stderr)
+                self.assertIn(str(self.root.resolve()), result.stderr)
+                self.assertIn(shlex.join(['docket', *args]), result.stderr)
+                self.assertEqual(snapshot(), before)
+
+            approve = ('go', 'test-2', '--owner')
+            refused(*approve)
+            self.read('go', 'test-1', '--owner')
+            clear = ('go', 'test-1', '--clear', '--owner')
+            park = ('triage', 'test-1', 'park', '--owner', '--reason', "don't ship $yet")
+            bring = ('triage', 'test-2', 'bring-back', '--owner')
+            stale = ('triage', 'test-1', 'close-stale', '--owner')
+            wanted = ('triage', 'test-3', 'still-wanted', '--owner')
+            migrate = ('go', '--migrate', '--owner')
+            clean = ('check', '--clean-go', '--owner')
+            for args in (clear, park, bring, stale, wanted, migrate, clean, ('park-unmarked',)):
+                refused(*args)
+            self.assertIn('go', self.read('show', 'test-1'))
+            self.assertTrue(self.read('triage', '--backlog', cwd=linked))
+            self.read(*migrate)
+            self.read(*clean)
+            self.read(*bring)
+            self.assertEqual(self.read(*approve)['status'], 'open')
+            self.assertEqual(self.read(*clear)['status'], 'deferred')
+            self.read('go', 'test-1', '--owner')
+            self.assertEqual(self.read(*park)['status'], 'deferred')
+            self.read(*wanted)
+            self.assertEqual(self.read(*stale)['status'], 'closed')
+
     def test_linked_store(self):
         self.put('test-1')
         def git(*args, cwd=self.root):
@@ -177,7 +228,7 @@ echo '{"terminals":[]}'
             git('merge', '--ff-only', 'other')
             self.assertEqual(self.read('show', 'test-1')['go'], mark['go'])
             self.assertNotIn('go:', (self.root / 'tickets/test-1.md').read_text())
-            self.read('go', 'test-1', '--clear', '--owner', cwd=linked)
+            self.read('go', 'test-1', '--clear', '--owner')
             record = self.root / '.git/docket/hold/test-1'
             for _ in range(2):
                 self.assertFalse(self.read('hold', '--list', cwd=linked))
@@ -185,18 +236,16 @@ echo '{"terminals":[]}'
             self.assertFalse(self.read('ready', '--go'))
             self.assertFalse(record.exists())
             self.assertFalse(self.read('hold', '--list'))
-            # A competing writer either sees the first timestamp or refuses a stale edit.
+            # Main writers can contend for the checkout lock or see a stale ticket.
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(2) as pool:
                 results = list(pool.map(lambda p: self.run_cli('go', 'test-1', '--owner', cwd=p),
-                                        [linked, self.root]))
+                                        [self.root, self.root]))
             winner = self.read('show', 'test-1')['go']
             self.assertTrue(any(r.returncode == 0 for r in results))
             for result in results:
                 if result.returncode:
-                    # The linked checkout parked its copy on clear. If main wins,
-                    # that copy now conflicts with the new shared mark.
-                    self.assertRegex(result.stderr, 'Ticket changed|Backlog has a Go mark')
+                    self.assertRegex(result.stderr, 'Ticket changed|foreman-write-lock: File exists')
                 else:
                     self.assertEqual(json.loads(result.stdout)['go'], winner)
             with tempfile.TemporaryDirectory() as clone:

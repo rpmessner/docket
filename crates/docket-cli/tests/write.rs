@@ -142,15 +142,14 @@ mod tests {
         ]);
         repo.ok(&["go", "test-1", "--owner"]);
         let linked = Repo(branch);
-        // Explicit owner revocation changes shared marks, not another checkout's files.
-        linked.ok(&["go", "test-1", "--clear", "--owner"]);
-        assert!(linked.file("test-1").contains("status: deferred"));
-        assert_eq!(repo.file("test-1"), ORIGINAL);
-        assert!(
-            repo.ok(&["check"])
-                .contains("test-1 has no Go; run docket park-unmarked")
+        let revocation = linked.run(
+            env!("CARGO_BIN_EXE_docket"),
+            &["go", "test-1", "--clear", "--owner"],
         );
-        linked.ok(&["go", "test-1", "--owner"]);
+        assert_eq!(revocation.status.code(), Some(2));
+        assert_eq!(linked.file("test-1"), ORIGINAL);
+        assert_eq!(repo.file("test-1"), ORIGINAL);
+        assert!(!repo.ok(&["check"]).contains("has no Go"));
         linked.ok(&["close", "test-1", "--reason", "done"]);
         assert!(linked.ok(&["check"]).contains("stale go mark"));
         assert!(repo.ok(&["ready", "--go"]).contains("test-1"));

@@ -253,7 +253,7 @@ The owner approves work ahead of time; a coordinating agent picks it up.
 docket go app-1 --owner          # approve a ticket, or an epic and everything under it
 docket ready --go                # approved, unblocked, not yet started
 docket ready --unmarked --json   # should be empty after migration
-docket park-unmarked             # park all legacy unmarked work in this checkout
+docket park-unmarked             # park legacy unmarked work in the main checkout
 docket ready --go --unclaimed    # excludes known slot waits; check capacity and pulls separately
 docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
 docket capacity --json           # limit, running builds, and the approved tickets that fit
@@ -540,8 +540,10 @@ A fresh clone or a second machine gets **no marks and no repo limit**. The globa
 in your user config. To inspect the live files, run `git rev-parse --git-common-dir` and look
 under `docket/go/<ticket-id>` (owner and UTC timestamp) and `docket/build-limit` (a number).
 Closing in a linked worktree keeps the mark so the open ticket in main stays approved.
-Closing in the main checkout clears it. Explicit owner revocations affect all worktrees,
-but only park files in the current one. Check other checkouts for unmarked tickets.
+Closing in the main checkout clears it. Run `go` (including `--clear` and `--migrate`),
+`triage` edits, `check --clean-go --owner` and `park-unmarked` in the main checkout.
+A linked worktree shows the main checkout path and the command to run there instead.
+You can still use `triage --list` and `triage --backlog` in any worktree.
 When a closed ticket file arrives in main, the coordinator runs `docket check --clean-closed ID`
 there to clear its leftover Go mark. This is safe to repeat. It refuses a linked checkout or
 a missing or non-closed ticket. `docket check` names this repair for closed tickets. Only main

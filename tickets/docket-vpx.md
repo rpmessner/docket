@@ -2,7 +2,7 @@
 id: docket-vpx
 title: "An owner Remove go or Park run from a build worktree can leave the main checkout ticket open without Go"
 type: bug
-status: deferred
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: docket-dnc.45
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "Nine owner commands that change approval or park work exit 2 in a linked worktree before reading or writing, naming the main checkout and the command to run there; unchanged in the main checkout; tested in real worktrees; gate exits 0. Open: a hand-written config listing a linked worktree as a root is not normalised."
 ---
 
 ## What happens

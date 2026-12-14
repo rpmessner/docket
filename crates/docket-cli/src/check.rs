@@ -2,26 +2,25 @@ use crate::{CliError, output};
 use docket_core::{Repository, check};
 use std::{env, process::ExitCode};
 
-pub(super) fn run(args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
-    let root = Repository::discover(&env::current_dir()?)?;
+pub(super) fn run(root: &std::path::Path, args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
     if let Some(id) = args.options.get("--clean-closed") {
         if args.options.contains_key("--clean-go") {
             return Err(
                 crate::usage("choose either --clean-closed ID or --clean-go --owner").into(),
             );
         }
-        Repository::clean_closed(&root, id)?;
+        Repository::clean_closed(root, id)?;
     } else if args.options.contains_key("--clean-go") {
         Repository::clean_go(
-            &root,
+            root,
             args.options
                 .contains_key("--owner")
                 .then_some(docket_core::Role::Owner),
         )?;
     }
-    let mut report = check::check_claims(&root, args.options.contains_key("--all"));
+    let mut report = check::check_claims(root, args.options.contains_key("--all"));
     // Only the open window has delivery receipts. Never infer them from saved answers.
-    if let Some(warning) = answer_warning(&root) {
+    if let Some(warning) = answer_warning(root) {
         report.warnings.push(warning);
     }
     if let Ok(config) = docket_core::coordinator::Config::read() {
