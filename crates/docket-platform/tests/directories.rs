@@ -2,7 +2,6 @@
 
 #[cfg(test)]
 mod tests {
-
     use docket_platform::{control, data_dir, expand_home, registry_dir, window_config};
     use std::{env, path::PathBuf, process::Command};
 
@@ -12,30 +11,23 @@ mod tests {
             let home = PathBuf::from(env::var_os("HOME").unwrap());
             let absolute = case == "absolute";
             let base = home.join("custom");
-            let config = if absolute {
-                base.clone()
-            } else {
-                home.join(".config")
-            };
-            let data = if absolute {
-                base.clone()
-            } else {
-                home.join(".local/share")
-            };
-            assert_eq!(window_config().unwrap(), config.join("docket/config.toml"));
-            assert_eq!(data_dir().unwrap(), data.join("docket"));
-            #[cfg(feature = "window")]
-            {
-                let state = if absolute {
-                    base.clone()
+            let expected = |default: &str| {
+                if absolute {
+                    base.join("docket")
                 } else {
-                    home.join(".local/state")
-                };
-                assert_eq!(
-                    docket_platform::journal_dir().unwrap(),
-                    state.join("docket")
-                );
-            }
+                    home.join(default).join("docket")
+                }
+            };
+            assert_eq!(
+                window_config().unwrap(),
+                expected(".config").join("config.toml")
+            );
+            assert_eq!(data_dir().unwrap(), expected(".local/share"));
+            #[cfg(feature = "window")]
+            assert_eq!(
+                docket_platform::journal_dir().unwrap(),
+                expected(".local/state")
+            );
             assert_eq!(expand_home("~/repos".into()), home.join("repos"));
             let registry = if case == "missing" {
                 home.join(".config/foreman")
