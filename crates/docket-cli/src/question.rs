@@ -1,6 +1,6 @@
 mod answer;
 mod evidence;
-use docket_core::question::delivery as herdr;
+use docket_core::{coordinator::Route, question::delivery as herdr};
 mod ls;
 mod new;
 mod reopen;
@@ -40,25 +40,31 @@ fn change(
 ) -> Result<(), CliError> {
     let result = store.change(id, action, role)?;
     if let Some(message) = result.notification {
-        let route = match docket_core::coordinator::Config::read() {
-            Ok(config) => config.resolve(store.root(), &docket_core::herdr::snapshot()),
-            Err(_) => docket_core::coordinator::Route::Unreachable {
-                reason: "Cannot read coordinator config",
-            },
-        };
+        let route = docket_core::coordinator::Config::read()
+            .map(|config| config.resolve(store.root(), &docket_core::herdr::snapshot()));
         let header = &result.question.header;
-        let (target, delivery) = herdr::answer(
-            header.asked_by.as_ref(),
-            Some(&route),
-            id,
-            header.status,
-            &message,
-        );
+        let (target, delivery) = match &route {
+            Ok(route) => herdr::answer(
+                header.asked_by.as_ref(),
+                Some(route),
+                id,
+                header.status,
+                &message,
+            ),
+            Err(_) => (
+                "coordinator".into(),
+                Err("Cannot read coordinator config".into()),
+            ),
+        };
         if let Err(reason) = &delivery {
-            writeln!(
-                io::stderr().lock(),
-                "warning: saved but not delivered to {target}: {reason}"
-            )?;
+            if matches!(route, Ok(Route::NotConfigured)) {
+                writeln!(io::stderr().lock(), "{reason}")?;
+            } else {
+                writeln!(
+                    io::stderr().lock(),
+                    "warning: saved but not delivered to {target}: {reason}"
+                )?;
+            }
         }
         if json {
             #[derive(serde::Serialize)]
