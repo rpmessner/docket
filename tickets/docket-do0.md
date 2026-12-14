@@ -2,7 +2,7 @@
 id: docket-do0
 title: "check --all reports files in declared legacy folders as errors"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Existing files in declared legacy folders are counted, not errors; new files, untracked files and renames into them are still refused in both check modes; tests and gate pass."
 ---
 
 From the we_go_next_dev coordinator, 2026-12-13: on an onboarded repo whose docket.toml declares legacy document folders under [docs], `docket check --all` reports the files there as errors, so valid is always false.
