@@ -8,7 +8,9 @@ Build from the checkout with Rust stable, full Xcode and the Metal toolchain. Ch
 
 Run `cargo run --locked -p docket-cli -- ui` with a local checkout listed in `repos` in `$XDG_CONFIG_HOME/docket/config.toml` (default `~/.config/docket/config.toml`). Git is required, Herdr is not. Select the repo and open a ticket in List. Close the window to exit. GPUI asks AppKit to terminate, so window-open failures must be printed before quitting.
 
-The Mac build selects GPUI's native backend without Wayland or notify-rust. It loads a snapshot without a watcher; reopen to see edits. Protected document, evidence and cache reads and desktop notifications return `Unsupported`. Selecting text leaves the clipboard alone; explicit copy and paste still use GPUI. Without an absolute `XDG_RUNTIME_DIR` the control socket reports an error but the window still opens. There is no app bundle or window reuse yet. The [macOS spec](specs/macos.md) tracks the remaining checks.
+The Mac build selects GPUI's native backend without Wayland or notify-rust. It loads a snapshot without a watcher; reopen to see edits. Desktop notifications return `Unsupported`. Selecting text leaves the clipboard alone; explicit copy and paste still use GPUI. Without an absolute `XDG_RUNTIME_DIR` the control socket reports an error but the window still opens. There is no app bundle or window reuse yet. The [macOS spec](specs/macos.md) tracks the remaining checks.
+
+On macOS, `open_beneath` pins the supplied root and opens one name at a time with `openat`, no-follow and nonblocking flags. Each intermediate descriptor must be a directory. Only a regular file descriptor is returned for reading. `metadata_beneath` also recognizes directories for evidence routing. Linux keeps `openat2`. Neither backend chooses which files or URLs to launch.
 
 ## Inventory before the move
 

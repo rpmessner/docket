@@ -47,9 +47,7 @@ fn resolve(root: &Path, name: &str) -> Result<(Route, PathBuf), String> {
     } else {
         relative
     };
-    let meta = docket_platform::open_beneath(&root, relative)
-        .and_then(|file| file.metadata())
-        .map_err(unreadable)?;
+    let meta = docket_platform::metadata_beneath(&root, relative).map_err(unreadable)?;
     let kind = if meta.is_dir() {
         Route::Folder
     } else if !meta.is_file() {
