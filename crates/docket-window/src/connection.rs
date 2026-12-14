@@ -153,7 +153,7 @@ impl Shell {
                 shell.connections.checking = None;
                 if shell.link(&root).is_some_and(Link::can_start) {
                     shell.replace_link(&root, link);
-                    shell.wake_ready(false, cx);
+                    shell.wake_ready(cx);
                 }
                 cx.notify();
             }));
@@ -308,7 +308,7 @@ impl Shell {
                         .insert(root.clone(), Err(e.to_string()));
                 }
                 shell.replace_link(&root, link);
-                shell.wake_ready(false, cx);
+                shell.wake_ready(cx);
                 cx.notify();
             }));
         })

@@ -184,7 +184,7 @@ impl Shell {
                 }
                 shell.replace_link(&root, link);
                 if effect == Some(Effect::CatchUp) {
-                    shell.wake_ready(false, cx);
+                    shell.wake_ready(cx);
                 }
                 cx.notify();
             }));

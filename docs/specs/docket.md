@@ -223,7 +223,13 @@ Rules, in the owner's terms:
     then the sole foreground agent there with no parent or ticket label. Multiple matches at either
     step stop delivery. Otherwise try the checkout path in `[coordinators]`, then top-level
     `coordinator`. Both paths and `repos` expand `~`. Without a coordinator approvals stay local.
-    The window catches up a new coordinator with one wake for the ready Go queue.
+    The window catches up a new coordinator with one wake for the ready, approved, unclaimed queue.
+    On disappearance from the open list, check the pull outcome. For a merge, send
+    `[docket] <repo> #N is merged.` once per URL in this window, only to the current
+    coordinator if this window delivered the approval to it. If the forced refresh sees
+    the merge before approval delivery completes, wait for successful delivery. The window
+    cannot identify the merging session. Closed-without-merge notices are unchanged.
+
     **Pull-only checkouts** (owner, docket-q-512fbc46dc65747f). Top-level config:
 
     ```toml
@@ -389,7 +395,14 @@ Screen states and their words:
     retains its waiting-on-you state and links to that request in Your steps.
 
     Holds, open linked steps and questions, and branch pulls suppress ready notices, including catch-up.
-    When the last condition ends the window announces the ready ID once. Preserve startup
+    Step outcomes, like answers, notify immediately after publication, without waiting for a refresh.
+    When the last condition ends, or an approval or dependency change makes work ready,
+    the window records Seen. Only the next full ticket and Herdr read can settle it.
+    If no files change, check for pending work every 15 seconds and force that read.
+    Offer Settled IDs to the delivery receipt only while still open, ready, approved and
+    unclaimed. Dispatch moves to Sent; proven refusal allows a scheduled retry. Drop
+    withdrawn or claimed work. Repeat observations never send again within the same ready
+    interval. A partial question, pull or route update cannot settle a new ID. Preserve startup
     baselines and defer sends while the first pull read is in flight. Wake receipts stay in
     memory. After `unclaimed_minutes` (top level in config.toml, default 10), show `!` and
     the last delivery address and local time, or explain why delivery is not known. The timer

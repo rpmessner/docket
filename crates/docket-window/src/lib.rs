@@ -150,7 +150,7 @@ impl Shell {
                 else {
                     break;
                 };
-                if let Err(error) = watch.changed().await {
+                if let Err(error) = Self::wait_for_refresh(&this, &watch, cx).await {
                     drop(this.update(cx, |shell, cx| {
                         if let Some(model) = &mut shell.model {
                             model
@@ -287,7 +287,7 @@ impl Shell {
         }
         self.model = Some(model);
         self.start_pulls(cx);
-        self.wake_ready(startup, cx);
+        self.refresh_ready(startup, cx);
         self.repo = current.unwrap_or_default();
         if current.is_none() {
             drop(self.transition(Event::Switch, None));
@@ -299,6 +299,31 @@ impl Shell {
         cx.notify();
         true
     }
+    // A lone Go mark may be the last file event. At the normal live poll
+    // cadence, force a full snapshot only for pending notices.
+    async fn wait_for_refresh(
+        this: &gpui::WeakEntity<Self>,
+        watch: &docket_platform::Watch,
+        cx: &mut gpui::AsyncApp,
+    ) -> io::Result<()> {
+        use gpui::FutureExt as _;
+        loop {
+            if let Ok(result) = watch
+                .changed()
+                .with_timeout(Duration::from_secs(15), cx.background_executor())
+                .await
+            {
+                return result;
+            }
+            if this
+                .update(cx, |shell, _| shell.pending_ready())
+                .unwrap_or(true)
+            {
+                return Ok(());
+            }
+        }
+    }
+
     fn watch_questions(mut feed: model::QuestionFeed, cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {
             while let Some(watch) = &feed.watch {
@@ -332,7 +357,7 @@ impl Shell {
                         }
                         if let Some(model) = &mut shell.model {
                             model.set_questions(snapshot);
-                            shell.wake_ready(false, cx);
+                            shell.wake_ready(cx);
                             shell.check_alerts(cx);
                             shell.graph.invalidate();
                             shell.refresh_drawer();
@@ -399,7 +424,7 @@ impl Shell {
                         {
                             model.routes = routes;
                             model.watched_contacts = watched_contacts;
-                            shell.wake_ready(false, cx);
+                            shell.wake_ready(cx);
                             cx.notify();
                         } else if !shell.wakes.is_empty() {
                             // The warning threshold can pass without any file or route change.
