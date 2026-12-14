@@ -89,8 +89,7 @@ read, or whose view disagrees with its command line.
    stores and shows it and gives it no meaning. Build state is never written into a ticket file.
 9. (agent call) Foreman's checker rejects a file with a `stage` key (probed). So a repo uses `stage` only
    after it has cut over to `docket check`; `docket check` warns if a `stage` key appears in a repo whose
-   hooks still call foreman. The same holds for `questions/`: foreman's layout check refuses the folder,
-   so questions exist only in cut-over repos.
+   hooks still call foreman. Questions require cut-over but no longer create a checkout folder (42).
 10. (user) Commands keep foreman's verb names: `new`, `show`, `ls`, `ready`, `update`, `note`, `close`,
     `reopen`, `dep`, `tree`, `check`, `doc path`. Added: `graph`, `stage`, `question`, `ui`. Output is
     JSON when piped and readable text on a terminal; `--json` forces JSON.
@@ -144,7 +143,7 @@ accepts a request. `watch` alone does not count as a ticket repo.
 
 14. (user) docket owns the document layout foreman enforces today: `builds/<ticket>/` (brief, message,
     report, review, loop, plan, pr, evidence), `notes/<date>-<kind>-<slug>.md`, `docs/specs/`, `docs/adr/`,
-    plus the new `questions/`. `docket doc path` hands out paths; `docket check` refuses a newly added
+    plus legacy `questions/`. `docket doc path` hands out paths; `docket check` refuses a newly added
     Markdown or HTML document anywhere else, with the same exemptions foreman has.
     Plain `check` checks staged additions and legacy folders; `check --all` scans tracked and non-ignored
     untracked files on disk. Standard layout and `[docs] allow` exemptions apply first. For other Markdown
@@ -175,11 +174,8 @@ answer**. Changing the answer reopens the question in Questions. The tab and the
 create a history entry. Typing or changing the filter does not. Keep the list position on reload,
 **Back to list**, and history back and forward.
 
-16. (user) A question is a first-class record, one Markdown file per question in `questions/`, kept
-    forever. Answered questions are history, not deleted. (agent call) Question files live in the main
-    checkout of the repo, never in a build's worktree: every `question` command
-    resolves that path the way `doc path` does. They are tracked in git and committed by the coordinator
-    with its ticket commits, like other text documents; the window only writes the file.
+16. (user) A question is a first-class record, one Markdown file per question. Answered questions
+    remain as history. All worktrees read the same record (42).
 17. (agent call) A question file holds: id, exactly one of `ticket` or `pull`, title, kind, options, the asker's
     recommendation, who asked (the Herdr terminal's name and address as `hc` reports them), status, created and
     answered times, the answer, and in its body the ask in full, an evidence list, and an appended history
@@ -370,14 +366,15 @@ Screen states and their words:
     owner's migration. Reads never migrate files. Optional top-level `owner_name` in the
     window config changes only the displayed name, never the flag or stored role.
 
-33. (owner, 2026-12-13, question docket-q-8c6ff43c6c158169) The record (tickets, questions,
-    notes) is files in Git. Live steering (Go marks and the repo build limit) is files in
-    `<git common dir>/docket/`. Derived data (indexes, caches) may use other storage later,
+33. (owner, 2026-12-13, question docket-q-8c6ff43c6c158169) Tickets and notes
+    live in Git. Decision 42 moves questions and steps out of the tracked tree. Go marks and
+    the repo build limit live in `<git common dir>/docket/`. Derived data (indexes, caches)
+    may use other storage later,
     but must be rebuildable and is never the source of truth.
 
     Owner steps are records: the instruction, next action and outcome must survive the
-    session. Keep `steps/<id>.json` beside questions in the main checkout, not in the
-    steering store or a cache. A request may stand alone or name any non-closed ticket.
+    session. Keep `steps/<id>.json` beside questions in the shared store (42).
+    A request may stand alone or name any non-closed ticket.
     Open → Done or Cannot do (reason required) publishes before notifying the coordinator;
     Open → Withdrawn is for the asker and sends nothing. All three outcomes are final.
     Read each active owner hold as a step keyed by ticket and hold timestamp. On resolution,
@@ -591,6 +588,23 @@ Screen states and their words:
     both Git and the merge guard. `docket pull sent-back [URL] [--json]` lists the
     records, including failed check names, conclusions and links, conflicting base,
     timestamp and latest delivery result. Retrying updates the same head’s record.
+
+42. (owner, 2026-12-14, docket-q-8180f93acef67b81) Keep decisions outside the tracked tree.
+    Use `<git common dir>/docket/` alongside Go and holds rather than the user data folder:
+    Git already identifies the clone across worktrees, without a checkout path mapping.
+    Keep the ask, evidence, answers and history together in `questions/<id>.md`, and each
+    request and outcome together in `steps/<id>.json`. Writers serialize on the main checkout
+    lock and publish each complete file atomically. Ticket status and notes stay tracked,
+    including reopening a Backlog ticket when marking it Go.
+
+    Read local first by ID. Only absence permits fallback to the main checkout's old file.
+    An unreadable or corrupt local decision is an error, never permission to use an old approval.
+    `docket copy-records` copies missing records without editing either existing copy.
+    `docket check` checks local ticket references against the main checkout. Go migration
+    and suppression remain as in 33. No coordinator commit or records branch is needed.
+    A fast-forward cannot overwrite a local answer. The cost is no Git history or automatic
+    backup: deleting the clone loses its records. Other clones and machines see only any
+    surviving legacy files, which may be stale. Cross-machine sync is follow-up work.
 
 ## Acceptance checks
 
