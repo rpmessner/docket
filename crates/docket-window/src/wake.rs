@@ -121,6 +121,18 @@ impl Shell {
         })
     }
 
+    fn failed_wake(&self, root: &Path) -> Option<&Entry> {
+        self.wakes
+            .get(root)?
+            .ids
+            .values()
+            .find(|e| matches!(e.state, Receipt::Failed | Receipt::Uncertain))
+    }
+
+    pub(super) fn delivery_trouble(&self, root: &Path) -> bool {
+        self.failed_wake(root).is_some() || self.failed_answers(root) > 0
+    }
+
     pub(super) fn coordinator_warning(&self, root: &Path) -> Option<String> {
         let model = self.model.as_ref()?;
         let link = model.routes.get(root)?;
@@ -128,11 +140,7 @@ impl Shell {
         let answers = self.failed_answers(root);
         let name = model::name(root);
         if route.address().is_some() {
-            if let Some(entry) = self.wakes.get(root).and_then(|r| {
-                r.ids
-                    .values()
-                    .find(|e| matches!(e.state, Receipt::Failed | Receipt::Uncertain))
-            }) {
+            if let Some(entry) = self.failed_wake(root) {
                 let reason = entry.reason.as_deref().unwrap_or("no reply");
                 return Some(if entry.state == Receipt::Uncertain {
                     format!(

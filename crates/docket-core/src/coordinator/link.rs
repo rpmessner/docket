@@ -158,8 +158,10 @@ impl Config {
             Event::Candidates
         } else if main.is_err()
             || terminals.values().any(|t| {
-                t.cwd.is_none()
-                    && t.foreground.as_ref().and_then(|p| p.cwd.as_ref()).is_none()
+                !t.cwd
+                    .iter()
+                    .chain(t.foreground.iter().filter_map(|p| p.cwd.as_ref()))
+                    .any(|p| p.is_absolute())
                     && session("", t).is_some()
             })
         {

@@ -57,8 +57,7 @@ impl Shell {
         if self.starting(link) {
             return Some("Starting coordinator…".into());
         }
-        let warning = self.coordinator_warning(root);
-        let mut text = match link.state(warning.is_some()) {
+        let mut text = match link.state(self.delivery_trouble(root)) {
             State::Connected | State::Trouble => {
                 let address = link.route.address()?;
                 let name = link.name.as_deref().unwrap_or(address);

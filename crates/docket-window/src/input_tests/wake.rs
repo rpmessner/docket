@@ -1476,6 +1476,15 @@ fn ambiguous_until_claimed() {
     s.draw();
     assert_eq!(s.state().repo.as_deref(), Some("beta"));
     s.bounds("warning alpha");
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, _| {
+        let link = &shell.model.as_ref().expect("model").routes[&root];
+        assert_eq!(
+            link.state(shell.delivery_trouble(&root)),
+            docket_core::coordinator::link::State::Trouble
+        );
+        assert!(!link.can_start());
+    });
     assert_eq!(s.state().coordinator_warnings.len(), 1);
     assert!(
         s.state()
