@@ -2,7 +2,7 @@
 id: docket-b08
 title: "Every Go mark shows what happened to it: picked up, held with a reason, or nobody has it"
 type: feature
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Approved tickets show building, held, waiting on you or unclaimed; coordinators record holds; unclaimed work is flagged; no re-announcement while held or in question; gate passes."
 ---
 
 Owner, 2026-12-13: 'I'm more interested in the gaps in skills/harness that allow things to be marked go but nothing picks them up.'
