@@ -62,12 +62,59 @@ impl Line {
             .child(text)
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Field {
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Field {
     Reason,
     Result,
 }
 
+impl Field {
+    pub(super) fn send_label(self) -> &'static str {
+        match self {
+            Self::Reason => "Send reason",
+            Self::Result => "Done & send",
+        }
+    }
+    pub(super) fn input(self, t: Theme, editor: Option<Entity<Editor>>, draft: &str) -> Div {
+        let label = match self {
+            Self::Reason => "Reason",
+            Self::Result => "Result",
+        };
+        if self == Self::Reason
+            && let Some(field) = &editor
+        {
+            return div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(label)
+                .child(div().flex_1().min_w_0().child(field.clone()));
+        }
+        let mut input = div()
+            .flex_1()
+            .min_w_0()
+            .when(self == Self::Reason, |d| d.h(px(34.)))
+            .border_1()
+            .border_color(rgb(t.accent))
+            .px_2()
+            .py_1()
+            .overflow_hidden();
+        input = match editor {
+            Some(editor) => input.child(editor),
+            None => input.child(
+                div()
+                    .when(self == Self::Result, |line| line.min_h(px(52.)))
+                    .child(draft.to_owned()),
+            ),
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(label)
+            .child(input)
+    }
+}
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) scroll: ScrollHandle,
@@ -119,7 +166,7 @@ fn outcome(state: State) -> &'static str {
         State::Open => "Open",
     }
 }
-fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> Div {
+pub(super) fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> Div {
     let date = match record
         .resolved
         .as_ref()
@@ -255,7 +302,7 @@ impl Shell {
         }
         list
     }
-    fn next_action(
+    pub(super) fn next_action(
         r: &OwnerStep,
         pane: crate::selection::Pane,
         t: Theme,
@@ -359,7 +406,7 @@ impl Shell {
             });
         self.step_actions(r, row, t, cx)
     }
-    fn copy_line(&self, id: &str, text: &str, t: Theme, cx: &Context<Self>) -> Div {
+    pub(super) fn copy_line(&self, id: &str, text: &str, t: Theme, cx: &Context<Self>) -> Div {
         let command = text.to_owned();
         let key = id.to_owned();
         let label = if self.steps.copies.as_deref() == Some(id) {
@@ -424,31 +471,8 @@ impl Shell {
             return row.child(actions.child("Saving…"));
         }
         if let Some(field) = editing {
-            let (label, send) = match field {
-                Field::Reason => ("Reason", "Send reason"),
-                Field::Result => ("Result", "Done & send"),
-            };
-            row = row.child(
-                div().flex().items_center().gap_2().child(label).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .when(field == Field::Reason, |d| d.h(px(34.)))
-                        .border_1()
-                        .border_color(rgb(t.accent))
-                        .px_2()
-                        .py_1()
-                        .overflow_hidden()
-                        .when_some(self.steps.editor.clone(), ParentElement::child)
-                        .when(self.steps.editor.is_none(), |d| {
-                            d.child(
-                                div()
-                                    .when(field == Field::Result, |line| line.min_h(px(52.)))
-                                    .child(self.steps.draft.clone()),
-                            )
-                        }),
-                ),
-            );
+            let send = field.send_label();
+            row = row.child(field.input(t, self.steps.editor.clone(), &self.steps.draft));
             actions = actions
                 .child(
                     t.button("step-cancel", "Cancel".into(), false)

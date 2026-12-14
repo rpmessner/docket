@@ -146,7 +146,7 @@ fn stamp(q: &Question) -> Option<Timestamp> {
     };
     Some(at)
 }
-fn date(at: Timestamp, now: &Zoned, detail: bool) -> String {
+pub(super) fn date(at: Timestamp, now: &Zoned, detail: bool) -> String {
     let local = at.to_zoned(now.time_zone().clone());
     let pattern = if detail {
         "%F %H:%M"
