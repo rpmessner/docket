@@ -2,13 +2,7 @@ use super::{Diagram, Event, Shell, State, Theme, Viewport};
 use docket_core::graph::OutsideBlocker;
 use gpui::{Div, SharedString, div, prelude::*, rgb};
 
-pub(super) struct Origin {
-    mode: State,
-    id: String,
-    offset: gpui::Point<gpui::Pixels>,
-    expanded: Option<String>,
-    camera: Option<super::super::Camera>,
-}
+use crate::overview::Origin;
 
 impl Shell {
     pub(crate) fn follow_graph_blocker(

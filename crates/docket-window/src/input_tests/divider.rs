@@ -54,6 +54,9 @@ fn reader_escape_cancels_the_drag_before_closing_the_ticket() {
     for tab in ["List", "Board"] {
         let mut s = Session::open();
         s.hit(tab);
+        if tab == "Board" {
+            s.hit("tile-test-1");
+        }
         s.hit("test-1.1");
         s.press(650., 350.);
         s.drag_to(600.);

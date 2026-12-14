@@ -33,6 +33,7 @@ mod list;
 mod markdown;
 mod model;
 mod navigation;
+mod overview;
 mod prose;
 mod pulls;
 mod questions;

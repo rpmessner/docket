@@ -28,8 +28,8 @@ You can also choose **Your steps**, **Pull requests**, **Go** or **Answered**. T
 independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
 to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
 **Decisions**. Questions, Pull requests and Answered keep their scroll positions when you switch tabs.
-Returning to Graph restores the map's filter and scroll position or the focused epic's zoom and pan.
-Click the active Graph tab again to see **All** at the top of the map, even with one or two epics.
+Board and Graph share the map's filter, scroll position and focused epic. Graph also keeps zoom and pan.
+Click the active Board or Graph tab again to see **All** at the top of the map, even with one or two epics.
 Timeline keeps its scroll position and date range. Click the active Timeline tab again to reset them.
 
 Click a ticket to read it on the right without losing your place in the ticket tab.
@@ -48,14 +48,19 @@ The window remembers the share across repos and restarts. It keeps at least 548 
 for Tickets and 300 for Decisions without changing the saved share when the window shrinks.
 
 - **Board** and **Graph**: tickets by status and by dependency. With three or more epics,
-  Graph opens an **Epic map**. Filter by state, then click a tile or use Tab and Enter to
-  see its graph. **Epic map** or Escape returns to the same place. With one or two epics,
-  Graph opens the first graph directly. **Mark N go** on the map covers ready, undecided
+  both open an **Epic map**. Board tiles show progress and counts for Blocked, Ready,
+  Building and Done. Tickets outside an epic have a **No project** tile on Board.
+  Filter by state, then click a tile or use Tab and Enter to see just that epic.
+  **Epic map** or Escape returns to the same place. With one or two epics, Board opens
+  all unfinished project rows with a summary of finished projects. Graph opens the first
+  graph directly. On Graph, **Mark N go** on the map covers ready, undecided
   tickets across all epics, even those hidden by a filter. Hover or Tab to preview the IDs.
-  **Needs** names the first outside blocker, even on an Active tile. Click **+N** for
+  On Graph, **Needs** names the first outside blocker, even on an Active tile. Click **+N** for
   all blocking tickets or open the graph to see them above the chain. A local link
   highlights the blocking tile or opens its graph if the filter hides it. Escape or
-  **Back to …** retraces the link. For **Needs repo · epic**, switch projects yourself.
+  **Back to …** retraces the link. Switch to Board to see the highlighted tile or the
+  focused epic’s lanes, then back to Graph to retrace the link. For **Needs repo · epic**,
+  switch projects yourself.
   Only active tiles pulse. In a graph, a running ticket has a slow ring and a dot travels
   along each edge to what it unblocks.
 - **List**: search and filter tickets, including closed work.
@@ -500,10 +505,10 @@ Run `docket ui`, then in another shell:
 docket ui state
 docket ui send graph
 docket ui shot graph.png
-# With Graph open:
+# With Board or Graph open (use @none for No project on Board):
 docket ui send graph map active
 docket ui send graph focus app-1
-# Use a local blocking ticket from ui state's graph_blockers["app-1"]:
+# Graph only: use a local blocking ticket from ui state's graph_blockers["app-1"]:
 docket ui send graph follow app-1 app-2.1
 docket ui send graph back
 docket ui send graph map  # return without changing the filter

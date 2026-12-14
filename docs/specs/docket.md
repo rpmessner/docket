@@ -634,8 +634,9 @@ Screen states and their words:
     (null on the map). `ui send graph map [FILTER]` and `ui send graph focus ID` change them.
 
 42. (owner, 2026-12-14, docket-q-8180f93acef67b81) Keep decisions outside the tracked tree.
-    Use `<git common dir>/docket/` alongside Go and holds rather than the user data folder:
-    Git already identifies the clone across worktrees, without a checkout path mapping.
+    The coordinator chose `<git common dir>/docket/` alongside Go and holds rather than
+    the user data folder. Git already identifies the clone across worktrees without a
+    checkout path mapping.
     Keep the ask, evidence, answers and history together in `questions/<id>.md`, and each
     request and outcome together in `steps/<id>.json`. Writers serialize on the main checkout
     lock and publish each complete file atomically. Ticket status and notes stay tracked,
@@ -713,6 +714,27 @@ Screen states and their words:
     `ui state` adds `graph_blockers` by epic ID and `graph_highlight`. Use
     `ui send graph follow EPIC BLOCKER` with the waiting epic and blocking ticket IDs,
     then `ui send graph back` to return.
+
+46. (docket-dnc.37.10) Board and Graph share decision 41's map, filter, scroll and
+    focused epic. Switching between them keeps the epic or map. Leaving for another
+    tab and returning restores it. Reselecting either active tab resets to All at the top.
+    Count Graph pages, not the extra Board tile: three or more open the map; fewer
+    open the existing Board with all unfinished rows and a finished-project summary.
+    Graph still opens the first page for one or two.
+
+    Board tiles use Graph groups and progress, but count only Board cards in Blocked,
+    Ready, Building and Done order. Parked children contribute to progress, not lanes.
+    Finished tiles show name and total. Group tickets outside a project in one **No project**
+    tile by the same rules (`@none` in the control interface). It has no Graph page;
+    switching to Graph there returns to the map. Focus shows just the chosen project's
+    Board, including its lane totals, filters and **View all** links. **Epic map** or
+    Escape returns. Board accepts the same `ui send graph map` and `graph focus` commands
+    and reports `graph_mode`, `graph_filter`, `map_scroll` and `epic` as in decision 41.
+
+    **Needs** and **Back to …** stay on Graph. After following a link, Board shows
+    the highlighted tile or the focused destination's rows. Switching straight back
+    to Graph preserves the trip. Opening a tile, returning to the map or changing
+    the filter on either tab ends the trip.
 
 ## Acceptance checks
 
