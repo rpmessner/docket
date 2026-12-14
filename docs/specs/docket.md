@@ -838,6 +838,16 @@ never repeat a write when travelling.
 See [Remote machines in one window](remote.md) for the owner decisions and open
 proposals about switching machines, reading snapshots and acting through Herdr.
 
+48. (owner, docket-mko, 2026-12-14) Only the owner can park a project or bring it
+    back, from the picker or with `park --owner` and `unpark --owner`. Store parked
+    main checkouts in user config. Keep pins, tickets, questions and Go marks intact.
+    Parked projects open from the Parked group but leave the top bar, badge totals,
+    overflow and both All projects panes. Exception: keep their labelled pull requests
+    on Pull requests. Suppress notices, coordinator warnings and stalled reports.
+    Parking takes precedence over all coordinator routes (`source: parked`, no address).
+    Offer no work in capacity. Leave running builds alone and count their slots.
+    Bringing a project back restores normal routing, visibility and eligibility.
+
 ## Acceptance checks
 
 1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show

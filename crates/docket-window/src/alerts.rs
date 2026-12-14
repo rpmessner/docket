@@ -152,6 +152,9 @@ impl Shell {
     pub(super) fn update_health(&mut self, model: &mut crate::Model, cx: &Context<Self>) {
         use crate::model::Health;
         for (index, repo) in model.repos.iter_mut().enumerate() {
+            if model.parked.contains(&repo.root) {
+                continue;
+            }
             let key = format!("unreadable:{}", repo.root.display());
             let Health::Unreadable { since, reason } = &mut repo.health else {
                 self.alerts.seen.remove(&key);
@@ -208,7 +211,7 @@ impl Shell {
         let mut settled = true;
         let mut questions = BTreeSet::new();
         let mut pulls = BTreeSet::new();
-        for (index, repo) in model.repos.iter().enumerate() {
+        for (index, repo) in model.active_projects() {
             if !repo.lists_pulls() {
                 continue;
             }

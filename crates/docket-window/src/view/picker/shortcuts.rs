@@ -24,7 +24,7 @@ impl Shell {
     fn ranked(&self, model: &model::Model) -> Vec<Shortcut> {
         let limit = if self.size.width < px(860.) { 2 } else { 4 };
         let mut projects = Vec::new();
-        for (index, repo) in model.repos.iter().enumerate() {
+        for (index, repo) in model.active_projects() {
             if index == self.repo && !self.all_projects() {
                 continue;
             }

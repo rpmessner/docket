@@ -145,7 +145,14 @@ Project counts omit zeros and show Questions, Your steps, Pull requests and Go i
 order. Click a count on an original button to open that tab, even when Decisions is hidden.
 New questions and pull requests also raise desktop notifications while the window is open.
 
-Choose **All projects** to see every project in both panes. On the right, Questions and
+Choose **Park** beside a project to pause new work and notices. Its shortcuts and
+badges disappear, even if pinned. Open it under **Parked** or choose **Bring back**
+to resume. Running builds continue. Tickets, Go marks, questions and pins stay intact.
+Only the owner may do this, in the picker or from the checkout with `docket park --owner`
+and `docket unpark --owner`. Docket saves `parked` in the user config, not in Git.
+
+Choose **All projects** to see active projects in both panes. **Pull requests**
+also includes parked projects, labelled by project. On the right, Questions and
 Pull requests are listed across projects, oldest first; open a row to answer, approve or
 send back in the project named there. On the left, Board, List, Timeline and Backlog are
 grouped by project, and Graph shows each project's epics as tiles. A ticket action acts in
@@ -401,6 +408,12 @@ the corresponding label is absent. Label separate sessions, then remove the old 
 settings. Never assign both roles to one address.
 
 `docket coordinator --json` keeps the checkout paths at the top level and adds `global`.
+A parked checkout maps to `{"source":"parked"}` with no address. Skip it, even if
+`global` is available. In that checkout, `docket stalled --json` returns
+`{"tickets":[],"skipped":[]}`. `docket capacity --json` returns `status: "parked"`,
+`next: []` and `excluded: null`. Limits and remaining slots still describe physical
+capacity; running builds still count. Do not dispatch until the owner brings it back.
+
 Only `own` and `repo_config` expose a repo `address`. `covered` carries `global_address`
 for notifications only. The old `agent` source is gone. The global source is `global`,
 `global_config`, `missing`, `ended`, `offline` or `conflict`. For example:

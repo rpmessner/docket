@@ -256,7 +256,11 @@ impl Shell {
             };
         }
         let mut items = Vec::new();
-        for (i, repo) in self.model.iter().flat_map(|m| m.repos.iter().enumerate()) {
+        for (i, repo) in self
+            .model
+            .iter()
+            .flat_map(crate::model::Model::active_projects)
+        {
             for q in self
                 .repo_questions(i)
                 .iter()

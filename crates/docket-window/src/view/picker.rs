@@ -18,6 +18,7 @@ pub(crate) struct Picker {
 #[derive(Clone, Default)]
 struct Menu {
     first: Vec<PathBuf>,
+    error: Option<String>,
     query: String,
     active: usize,
     scroll: ScrollHandle,
@@ -62,6 +63,7 @@ impl Picker {
         let mut repos: Vec<_> = model.repos.iter().collect();
         repos.sort_by_cached_key(|r| {
             (
+                model.parked.contains(&r.root),
                 !self.pins.contains(&r.root),
                 model::name(&r.root).to_lowercase(),
             )
@@ -80,6 +82,7 @@ impl Picker {
         if let Some(menu) = self.menu.as_ref().filter(|m| !m.first.is_empty()) {
             choices.sort_by_cached_key(|choice| match choice {
                 Choice::All => usize::MAX,
+                Choice::Project(root) if model.parked.contains(root) => usize::MAX,
                 Choice::Project(root) => menu
                     .first
                     .iter()
@@ -105,6 +108,40 @@ impl Shell {
                 {
                     self.change_repo(i);
                     self.navigate(crate::Event::Switch, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+    fn park_project(&mut self, root: &std::path::Path, parked: bool, cx: &mut Context<Self>) {
+        use docket_core::coordinator::parking::{self, Event};
+        let Some(model) = &mut self.model else { return };
+        let action = if parked {
+            Event::BringBack
+        } else {
+            Event::Park
+        };
+        match parking::change(&model.config_path, root, action) {
+            Ok(config) => {
+                model.routing.parked = config.parked;
+                model.refresh_parking();
+                self.last_write = Some(std::time::Instant::now());
+                self.graph.invalidate();
+                self.refresh_scope();
+                self.refresh_ready(false, cx);
+                if let Some(menu) = &mut self.picker.menu {
+                    menu.error = None;
+                    menu.first.clear();
+                    menu.active = 0;
+                    menu.scroll.scroll_to_item(0);
+                }
+            }
+            Err(e) => {
+                if let Some(menu) = &mut self.picker.menu {
+                    menu.error = Some(format!(
+                        "Could not update {}: {e}. Try again.",
+                        model::name(root)
+                    ));
                 }
             }
         }
@@ -193,12 +230,13 @@ impl Shell {
         let counts = match choice {
             Choice::All => {
                 let mut counts = [0usize; 4];
-                for i in self.model.iter().flat_map(|m| 0..m.repos.len()) {
+                for (i, _) in self.model.iter().flat_map(model::Model::active_projects) {
                     counts[0] = counts[0].saturating_add(self.waiting_count(i));
                     counts[2] = counts[2].saturating_add(self.pull_count(i).unwrap_or_default());
                 }
                 counts
             }
+            Choice::Project(root) if self.parked(root) => [0; 4],
             Choice::Project(root) => {
                 let Some((i, repo)) = self
                     .model
@@ -274,12 +312,18 @@ impl Shell {
                 .min_w_0()
                 .gap_2()
                 .max_w(px(300.))
-                .child(self.project_label(&current, t))
+                .child(
+                    if !self.all_projects() && model.parked.contains(&repo.root) {
+                        div().child("Projects")
+                    } else {
+                        self.project_label(&current, t)
+                    },
+                )
                 .child("▾")
                 .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx)))
         };
         if model.repos.len() <= 5 {
-            for (i, r) in model.repos.iter().enumerate() {
+            for (i, r) in model.active_projects() {
                 switcher = switcher.child(self.repo_button(t, i, r, cx));
             }
             return header
@@ -322,6 +366,7 @@ impl Shell {
                     .child("No matching projects. Try a shorter name."),
             );
         }
+        let mut group = false;
         for (i, choice) in choices.into_iter().enumerate() {
             let mut line = row()
                 .h(px(40.))
@@ -345,6 +390,36 @@ impl Shell {
                     .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
             );
             if let Choice::Project(root) = choice {
+                let parked = model.parked.contains(&root);
+                let verb = if parked { "Bring back" } else { "Park" };
+                let path = root.clone();
+                line = line.child(
+                    t.button_frame(("park", i), false)
+                        .map(crate::hit!(format!("{verb} {}", model::name(&root))))
+                        .text_center()
+                        .child(verb)
+                        .on_click(
+                            cx.listener(move |s, _, _, cx| s.park_project(&path, parked, cx)),
+                        ),
+                );
+                if parked {
+                    if !group {
+                        group = true;
+                        line = stack()
+                            .child(
+                                div()
+                                    .map(crate::hit!("Parked"))
+                                    .px_2()
+                                    .py_1()
+                                    .text_sm()
+                                    .text_color(rgb(t.muted))
+                                    .child("Parked"),
+                            )
+                            .child(line);
+                    }
+                    list = list.child(line);
+                    continue;
+                }
                 let pinned = self.picker.pins.contains(&root);
                 let verb = if pinned { "Unpin" } else { "Pin" };
                 line = line.child(
@@ -391,6 +466,11 @@ impl Shell {
                     } else {
                         menu.query.clone()
                     }),
+            )
+            .children(
+                menu.error
+                    .as_ref()
+                    .map(|e| div().p_2().text_color(rgb(t.colors[0])).child(e.clone())),
             )
             .child(list)
             .child(

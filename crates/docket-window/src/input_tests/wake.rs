@@ -2320,6 +2320,47 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
 }
 
 #[test]
+fn parked_project_stays_quiet_with_a_live_coordinator() {
+    if !isolated("parked_project_stays_quiet_with_a_live_coordinator") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let (store, id) = s.ask(None);
+    let root = s.dir.path().join("alpha").canonicalize().unwrap();
+    let mut config = tempfile::NamedTempFile::new().unwrap();
+    writeln!(
+        config,
+        "repos=[{root:?}]\nparked=[{root:?}]\ncoordinator='t99'"
+    )
+    .unwrap();
+    let alerts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = std::sync::Arc::clone(&alerts);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.alerts = crate::alerts::Alerts::new(move |_| {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        });
+    });
+    install(&mut s, Model::read(config.path()));
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert!(shell.connection_text(&root, false).is_none());
+        assert!(shell.coordinator_warning(&root).is_none());
+        crate::Shell::wake(
+            &root,
+            Some("t99"),
+            docket_core::question::delivery::Wake::Ready(vec!["test-1.1".into()]),
+            cx,
+        );
+    });
+    s.hit("Accept");
+    s.draw();
+    assert!(store.show(&id).unwrap().header.answer.is_some());
+    assert_eq!(messages(), "");
+    assert_eq!(alerts.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[test]
 fn unlisted_repo_has_no_wake_target() {
     use docket_core::question::delivery::Wake;
     if !isolated("unlisted_repo_has_no_wake_target") {

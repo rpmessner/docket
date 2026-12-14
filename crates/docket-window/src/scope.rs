@@ -67,6 +67,14 @@ pub(super) enum Row {
 }
 
 impl Shell {
+    pub(super) fn parked(&self, root: &Path) -> bool {
+        self.model.as_ref().is_some_and(|m| m.parked.contains(root))
+    }
+    pub(super) fn refresh_scope(&mut self) {
+        if matches!(self.combined_row(), Row::Question(root, _) if self.parked(root)) {
+            drop(self.decision_transition(nav::Event::ShowQuestions, None));
+        }
+    }
     pub(super) fn all_projects(&self) -> bool {
         matches!(self.scope, Scope::All(_))
     }
@@ -80,6 +88,7 @@ impl Shell {
         self.picker
             .ordered(model)
             .into_iter()
+            .filter(|r| !model.parked.contains(&r.root))
             .filter_map(crate::model::Checkout::readable)
             .collect()
     }
@@ -90,9 +99,9 @@ impl Shell {
             return self
                 .model
                 .as_ref()?
-                .repos
-                .iter()
-                .position(|r| &r.root == root);
+                .active_projects()
+                .find(|(_, r)| &r.root == root)
+                .map(|(i, _)| i);
         }
         Some(self.repo)
     }
@@ -184,12 +193,12 @@ impl Shell {
                         ],
                         target: self
                             .repo()
+                            .filter(|r| !self.parked(&r.root))
                             .or_else(|| {
                                 self.model
                                     .as_ref()?
-                                    .repos
-                                    .iter()
-                                    .find_map(crate::model::Checkout::readable)
+                                    .active_projects()
+                                    .find_map(|(_, r)| r.readable())
                             })
                             .map(|r| r.root.clone()),
                         filters: crate::list::Filters::default(),
@@ -233,6 +242,7 @@ impl Shell {
         if let Some(row) = row {
             self.scope_event(Event::Combine);
             self.apply_row(row.clone());
+            self.refresh_scope();
         } else {
             self.scope_event(Event::Choose);
         }
@@ -273,8 +283,13 @@ impl Shell {
         if self.all_projects() {
             self.model
                 .iter()
-                .flat_map(|m| 0..m.repos.len())
-                .map(count)
+                .flat_map(|m| {
+                    m.repos
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, r)| pulls || !m.parked.contains(&r.root))
+                })
+                .map(|(i, _)| count(i))
                 .fold(0, usize::saturating_add)
         } else {
             count(self.repo)

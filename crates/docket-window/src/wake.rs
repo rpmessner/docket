@@ -245,12 +245,13 @@ impl Shell {
     ) {
         let Some(model) = &self.model else { return };
         self.wakes
-            .retain(|root, _| model.repos.iter().any(|r| &r.root == root));
+            .retain(|root, _| model.active_projects().any(|(_, r)| &r.root == root));
         for (root, queue) in &model.queue {
-            if model
-                .routes
-                .get(root)
-                .is_some_and(|link| self.starting(link))
+            if model.parked.contains(root)
+                || model
+                    .routes
+                    .get(root)
+                    .is_some_and(|link| self.starting(link))
             {
                 continue;
             }
@@ -389,6 +390,7 @@ impl Shell {
                     // Ready receipts belong to a specific destination. A changed route
                     // gets its own catch-up batch on refresh, never this paste as well.
                     let result = match live.address() {
+                        _ if live == docket_core::coordinator::Route::Parked => Ok(()),
                         // A replacement never received the approval. There is no
                         // merge update due, and no delivery failure to report.
                         current

@@ -86,6 +86,9 @@ impl Shell {
         let Some(model) = &self.model else {
             return Vec::new();
         };
+        if model.parked.contains(&repo.root) {
+            return Vec::new();
+        }
         let evidence = Evidence {
             terminals: self.live.as_ref().map(|_| self.terminals.clone()),
             questions: model.questions.get(&repo.root).map_or(&[], Vec::as_slice),
