@@ -56,7 +56,8 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
 - **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
 - **Your steps**: things only you can do. **Copy** copies a command or path without running it.
   Choose **Done**, or **Cannot do** and give a one-line reason. The receipt shows whether
-  the coordinator was notified. **Show done** lists past outcomes by local date.
+  the coordinator was notified. **Show done** lists outcomes by local date, including
+  why a step couldn't be done. Select text in a request or its history to copy just part of it.
 - **Pull requests**: open pull requests read from GitHub with `gh`. Click a row in Decisions for its description
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.

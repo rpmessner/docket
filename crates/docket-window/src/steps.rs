@@ -2,6 +2,7 @@
 use crate::{
     Shell,
     editor::Editor,
+    selection::Pane::Steps as StepText,
     theme::Theme,
     wake::{
         self,
@@ -107,7 +108,7 @@ fn outcome(state: State) -> &'static str {
         State::Open => "Open",
     }
 }
-fn history_row(record: &OwnerStep, t: Theme) -> Div {
+fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> Div {
     let date = match record
         .resolved
         .as_ref()
@@ -121,13 +122,25 @@ fn history_row(record: &OwnerStep, t: Theme) -> Div {
         .map(crate::hit!(format!("history {}", record.id)))
         .py_1()
         .text_size(px(13.))
-        .text_color(rgb(t.muted))
-        .truncate()
-        .child(format!(
-            "{date} · {} · {}",
-            outcome(record.state),
-            record.instruction
-        ))
+        .flex()
+        .flex_wrap()
+        .gap_x_2()
+        .child(div().min_w_0().truncate().child(StepText.plain(
+            cx,
+            format!(
+                "{date} · {} · {}",
+                outcome(record.state),
+                record.instruction
+            ),
+        )))
+        .when_some(record.reason.as_ref(), |row, reason| {
+            row.child(
+                div()
+                    .min_w_0()
+                    .text_color(rgb(t.muted))
+                    .child(StepText.plain(cx, format!("Reason: {reason}"))),
+            )
+        })
 }
 impl Shell {
     fn owner_rows(&self, index: usize) -> &[OwnerStep] {
@@ -210,7 +223,7 @@ impl Shell {
         );
         if expanded {
             done.sort_by(|a, b| b.resolved.cmp(&a.resolved));
-            list = list.children(done.into_iter().map(|s| history_row(s, t)));
+            list = list.children(done.into_iter().map(|s| history_row(s, t, cx)));
         }
         list
     }
@@ -237,7 +250,7 @@ impl Shell {
                             .when(self.steps.focus.as_ref() == Some(&r.id), |d| {
                                 d.text_color(rgb(t.accent))
                             })
-                            .child(r.instruction.clone()),
+                            .child(StepText.plain(cx, r.instruction.clone())),
                     )
                     .when_some(r.ticket.clone(), |d, id| {
                         d.child(
@@ -253,7 +266,7 @@ impl Shell {
                 div()
                     .text_color(rgb(t.muted))
                     .text_size(px(13.))
-                    .child(format!("Then: {}", r.then)),
+                    .child(StepText.plain(cx, format!("Then: {}", r.then))),
             )
             .when_some(self.steps.errors.get(&r.id), |d, error| {
                 d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
@@ -300,7 +313,7 @@ impl Shell {
                     .min_w_0()
                     .text_size(px(13.))
                     .text_color(rgb(t.accent))
-                    .child(text.to_owned()),
+                    .child(StepText.plain(cx, text.to_owned())),
             )
     }
     fn step_actions(&self, record: &OwnerStep, mut row: Div, t: Theme, cx: &Context<Self>) -> Div {
@@ -348,8 +361,10 @@ impl Shell {
                 )
                 .child(
                     t.button("step-send", "Send reason".into(), true)
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if let Some(field) = &s.steps.editor {
+                        .on_click(cx.listener(move |s, event, _, cx| {
+                            if s.selection.is_click(event)
+                                && let Some(field) = &s.steps.editor
+                            {
                                 s.respond_step(&key, Some(field.read(cx).text.clone()), cx);
                             }
                         })),
@@ -385,7 +400,11 @@ impl Shell {
                         true,
                     )
                     .map(crate::hit!(format!("Done {id}")))
-                    .on_click(cx.listener(move |s, _, _, cx| s.respond_step(&id, None, cx))),
+                    .on_click(cx.listener(move |s, event, _, cx| {
+                        if s.selection.is_click(event) {
+                            s.respond_step(&id, None, cx);
+                        }
+                    })),
                 );
         }
         row.child(actions)

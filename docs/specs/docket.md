@@ -298,7 +298,9 @@ Screen states and their words:
     Pull requests and Go, in that order. Show the open step count on its tab and the repo
     button only when positive. Copy takes the optional command or path as text and briefly
     says Copied. Done and Cannot do (one-line reason, cancelable) use the owner path.
-    Show done (n) discloses one line per resolved step with outcome and local date.
+    Show done (n) discloses one row per resolved step with outcome and local date.
+    Cannot do shows the muted reason after the instruction, wrapping if needed. Instructions,
+    Then lines, commands and history are selectable; dragging never submits a response.
     An empty list says “Nothing needs you here.”
 
     Coordinators use `docket step create INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT]`,

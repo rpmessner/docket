@@ -116,6 +116,66 @@ fn clicks() {
     }
 }
 #[test]
+fn selection() {
+    if !isolated("steps::selection") {
+        return;
+    }
+    let (mut s, store) = open(658.);
+    let rows = store.list().unwrap();
+    let first = &rows[0];
+    let start = s.text_at(&first.instruction, 0);
+    let end = s.text_at("just backup --first", 11);
+    s.select_text(start, end);
+    assert_eq!(
+        s.copied(),
+        Some(format!(
+            "{}\nThen: {}\njust backup",
+            first.instruction, first.then
+        ))
+    );
+    let done = s.bounds(&format!("Done {}", first.id));
+    s.select_text(start, done.center());
+    assert_eq!(store.list().unwrap(), rows);
+    let mut near = done.center();
+    near.x = done.left() + gpui::px(4.);
+    s.select_text(near, done.center());
+    assert_eq!(store.list().unwrap(), rows);
+    let p = done.center();
+    s.press(p.x.into(), p.y.into());
+    s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: start,
+        pressed_button: Some(gpui::MouseButton::Left),
+        ..Default::default()
+    }));
+    s.release(p.x.into(), p.y.into());
+    assert_eq!(store.list().unwrap(), rows);
+    assert_eq!(messages(), "");
+    s.hit(&format!("Cannot do {}", first.id));
+    type_reason(&mut s, "Drive missing.");
+    let send = s.bounds("Send reason");
+    let mut inside = send.center();
+    inside.x = send.left() + gpui::px(5.);
+    s.select_text(inside, send.center());
+    assert_eq!(store.list().unwrap(), rows);
+    s.hit("Send reason");
+    s.draw();
+    let saved = store.list().unwrap();
+    let date = saved[0]
+        .resolved
+        .as_ref()
+        .unwrap()
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .to_zoned(jiff::tz::TimeZone::system())
+        .date();
+    s.hit("Show done (1)");
+    let title = format!("{date} · Cannot do · {}", first.instruction);
+    let start = s.text_at(&title, 0);
+    let end = s.text_at("Reason: Drive missing.", 13);
+    s.select_text(start, end);
+    assert_eq!(s.copied(), Some(format!("{title}\nReason: Drive")));
+}
+#[test]
 fn compact_tabs() {
     if !isolated("steps::compact_tabs") {
         return;
