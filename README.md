@@ -23,10 +23,10 @@ The existing hook directory keeps its name; its pre-commit hook runs `docket che
 ## What the window shows
 
 `docket ui` opens one window over every repo in its config. On the left, switch between
-**Board**, **List**, **Graph**, **Timeline** and **Backlog**. On the right, choose **Questions**, **Pull requests**
-or **Go**. The panes scroll independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
+**Board**, **List**, **Graph**, **Timeline** and **Backlog**. The right pane starts on **Questions**.
+You can also choose **Pull requests**, **Go** or **Answered**. The panes scroll independently. Use **Focus tickets** for a wider ticket view and **Show decisions**
 to bring the decision pane back. Below 860 logical pixels, switch panes with **Tickets** and
-**Decisions**. Questions and Pull requests each keep their place when you switch tabs.
+**Decisions**. Questions, Pull requests and Answered keep their scroll positions when you switch tabs.
 
 Click a ticket to read it on the right without losing your place in the ticket tab.
 Click another to replace it. **Close** or Escape returns from a document to its ticket,
@@ -54,6 +54,11 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   **Close** to return. **Bring back** reopens it. **Mark go** reopens and approves it;
   one **Undo** reverses both changes. Confirm **Close as stale** to close it instead.
 - **Questions**: decisions waiting on the owner, answered in place. The asking terminal is told.
+- **Answered**: past answers, newest first. The count includes merge approvals. Choose **Merge**
+  to see just those approvals or **All** to include them with other answers. Press **/** to search
+  by title, question text, answer, ticket ID or pull request number. **Escape** clears the search.
+  Open a row to read the full question and evidence. **Change answer** reopens it in Questions.
+  **Back to list** returns to your place.
 - **Pull requests**: open pull requests read from GitHub with `gh`. Click a row in Decisions for its description
   and screenshots; **Approve** records the owner's assent in docket. It does not merge or submit
   a GitHub review. GitHub stays the source of truth.
@@ -121,7 +126,7 @@ Label each Herdr build terminal with the ticket it works on. For two tickets, us
 building, but the terminal takes one build slot. `docket capacity` lists the first ID.
 
 The window sends the coordinator a one-line notice when a ticket enters the approved queue and
-when a listed pull request merges or closes. docket launches nothing itself, and `--owner` is an
+when a listed pull request merges or closes. Docket never starts an agent automatically. `--owner` is an
 assertion, not authentication: agents are told never to pass it.
 
 ### Hold approved work
@@ -158,11 +163,28 @@ worktree. Start with `docket capacity --json` to see which approved tickets fit.
 No terminal address or label is needed. Run `docket coordinator --json` to see which
 terminal the window will notify and why.
 
-The window looks first for `role=coordinator` in that folder, then for a single
-foreground agent with no parent terminal or `ticket` label. If two agents qualify,
-it sends nothing. Pick one with `hc label t7 role=coordinator` (replace `t7` with
-its address). If neither rule finds a session, the window tries the optional
-per-repo address, then the global one. It never saves a discovered address.
+The status line names the coordinator. Hover over the repo to see why Docket chose it.
+The window looks first for `role=coordinator` in the main checkout, then for a single
+foreground agent with no parent terminal or `ticket` label. If neither rule finds a
+match, it checks the per-repo address, then the global one, against live Herdr sessions.
+If several sessions qualify or none can receive notices, open **Go** and choose
+**Use this one**. This moves the coordinator label in Herdr.
+
+When Herdr confirms there’s no agent in the main checkout, **Go → Start coordinator**
+runs your configured executable with the repo path as its only argument, without a shell.
+Set `coordinator_start` at the top of `config.toml` or override it by repo:
+
+```toml
+coordinator_start = "~/bin/coordinator-start"
+
+[coordinator_starts]
+"~/code/site" = "~/bin/site-coordinator"
+```
+
+The launcher should print `repo: started at ADDRESS` or `repo: already running at ADDRESS`
+and exit 0, or explain the failure on stderr and exit 1. Docket waits up to 60 seconds
+for the command, then 15 seconds for the labelled agent. A timeout does not stop the
+command. Check Herdr before trying again.
 
 Keep the window open. When a new coordinator appears, it gets one line listing
 ready Go marks. If notices are waiting, look for `!` on the repo button and the
@@ -170,8 +192,8 @@ reason beside Builds on the bottom status line. `docket check` and `docket ui st
 
 The CLI and window send answers to the original asking agent first. If that
 terminal is gone or renamed, the coordinator gets a pointer, not the answer text.
-If delivery fails, the answer stays saved. Choose **Resend** in Questions for a
-window answer. The CLI warns on stderr and reports `"delivered": false` in JSON.
+If delivery fails, the answer stays saved. Open the question in **Answered** and choose **Resend**.
+For a question still in **Questions**, choose **Resend** there. The CLI warns on stderr and reports `"delivered": false` in JSON.
 
 ### Troubleshooting a missing Go notice
 
