@@ -8,7 +8,11 @@ mod update;
 
 use crate::{CliError, args::Args, output, usage};
 use docket_core::{Repository, Ticket};
-use std::{collections::BTreeMap, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    io::{self, Write as _},
+    path::Path,
+};
 
 type Options<'a> = BTreeMap<&'a str, &'a str>;
 
@@ -21,7 +25,12 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         let withdraw = args.cmd.path == "repo withdraw";
         docket_core::onboarding::submit(root, withdraw)?;
         let status = if withdraw { "Withdrawn" } else { "Requested" };
-        return output::json(&status).map_err(CliError::Stdout);
+        return if args.json {
+            output::json(&status)
+        } else {
+            writeln!(io::stdout().lock(), "{status}")
+        }
+        .map_err(CliError::Stdout);
     }
     if options.contains_key("--adopt") {
         if options.contains_key("--prefix") {
@@ -37,7 +46,6 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
             }
             output::json(&Adopted { prefix, next })
         } else {
-            use std::io::Write as _;
             writeln!(
                 io::stdout().lock(),
                 "Created docket.toml (prefix {prefix}). {next}"

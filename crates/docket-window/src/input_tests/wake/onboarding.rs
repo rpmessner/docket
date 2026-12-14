@@ -27,6 +27,41 @@ fn reload_on_change(s: &mut Session, path: &std::path::Path) {
     install(s, Model::read(path));
 }
 
+#[test]
+fn first_repo_needs_the_same_request_at_click_time() {
+    if !isolated("onboarding::first_repo_needs_the_same_request_at_click_time") {
+        return;
+    }
+    let mut s = Session::sized(658., 689.);
+    let config = docket_platform::window_config().unwrap();
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    for repo in [&alpha, &beta] {
+        fs::File::create_new(repo.join("docket.toml"))
+            .unwrap()
+            .write_all(b"prefix='test'")
+            .unwrap();
+    }
+    submit(&alpha, false).unwrap();
+    let model = Model::read(&config);
+    assert_eq!(model.repos.len(), 0);
+    install(&mut s, model);
+    s.hit("Review alpha");
+    submit(&alpha, true).unwrap();
+    submit(&beta, false).unwrap();
+    s.hit("Add");
+    assert!(!config.exists());
+    reload_on_change(&mut s, &config);
+    s.hit("Review beta");
+    s.hit("Add");
+    reload_on_change(&mut s, &config);
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    assert_eq!(
+        docket_core::coordinator::Config::read().unwrap().repos,
+        [beta]
+    );
+}
+
 fn exercise(width: f32) {
     let mut s = Session::sized(width, 689.);
     let config = docket_platform::window_config().unwrap();

@@ -341,7 +341,7 @@ impl Model {
             Ok(data) if data.routing.repos.is_empty() && data.routing.watch.is_empty() => {
                 if model.requests.is_empty() {
                     model.notices.push(format!(
-                        "No repos yet. Add one to the config file at {}.",
+                        "No repos yet. Run docket repo request in a checkout or edit {}.",
                         config.display()
                     ));
                 }
@@ -433,7 +433,7 @@ mod tests {
         assert_eq!(
             Model::read(&path).notices,
             [format!(
-                "No repos yet. Add one to the config file at {}.",
+                "No repos yet. Run docket repo request in a checkout or edit {}.",
                 path.display()
             )]
         );

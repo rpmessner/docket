@@ -327,7 +327,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "init",
         "Create tickets/ and docket.toml.",
         "[--prefix P | --adopt]",
-        "Run once in a new Git checkout. Refuses if either path exists.\nStart the prefix with a lowercase ASCII letter, then use lowercase\nletters, digits or underscores. Next run docket new 'First task'.",
+        "For a new Git checkout, use --prefix. Start with a lowercase ASCII\nletter, then use lowercase letters, digits or underscores.\nFor existing tickets/ use --adopt. Empty or mixed sets of IDs are\nrefused. Neither mode overwrites docket.toml.",
         &[
             ("--prefix", "P", "Ticket ID prefix. Default: app."),
             (
@@ -336,7 +336,7 @@ pub(crate) static COMMANDS: &[Command] = &[
                 "Keep existing tickets/ and infer one prefix from ticket IDs. Then run docket check and docket repo request."
             )
         ],
-        ["init", "init --prefix demo"],
+        ["init", "init --prefix demo", "init --adopt"],
         "Created paths and prefix as text, or JSON when piped."
     ),
     command!(

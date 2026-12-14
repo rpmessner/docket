@@ -93,12 +93,14 @@ impl Request {
     }
 }
 
+const MAX_BYTES: u64 = 1_048_576;
+
 fn read(dir: &Path) -> io::Result<Vec<Request>> {
     let path = dir.join("requests.json");
     match path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
-        Ok(m) if !m.is_file() || m.len() > 1_048_576 => {
+        Ok(m) if !m.is_file() || m.len() > MAX_BYTES => {
             return Err(Error::other("invalid requests file"));
         }
         Ok(_) => {}
@@ -137,6 +139,9 @@ fn update(dir: &Path, change: impl FnOnce(&mut Vec<Request>) -> io::Result<()>) 
     change(&mut entries)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(&serde_json::to_vec(&entries)?)?;
+    if tmp.as_file().metadata()?.len() > MAX_BYTES {
+        return Err(Error::other("repo request file is full"));
+    }
     tmp.as_file().sync_all()?;
     tmp.persist(dir.join("requests.json"))
         .map_err(|e| e.error)?;
