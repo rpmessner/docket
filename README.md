@@ -275,10 +275,12 @@ Docket passes separate arguments, without a shell. `REPO` is the checkout path.
 - `coordinator-start REPO` starts or reuses a coordinator. The window passes **`--focus REPO`**
   for Start so Herdr also shows the new terminal. Print `repo: started at ADDRESS` or
   `repo: already running at ADDRESS` and exit 0.
-- **`--focus --expect ADDRESS REPO`** focuses only the indicated coordinator, including a
-  global fallback. Never start a terminal in this form. Print `repo: already running at ADDRESS`
-  and exit 0. If the address is gone, no longer the coordinator, or Herdr is unavailable,
-  exit nonzero and explain why on the first line of stderr.
+- **`--focus --expect ADDRESS REPO`** focuses only the indicated coordinator. For a global
+  fallback, `ADDRESS` is the global session and `REPO` is still the selected checkout.
+  Never start a terminal in this form. On success, print exactly one line, `repo: focused ADDRESS`
+  or `repo: already running at ADDRESS`, with the requested address and exit 0. If the address
+  is gone, no longer the coordinator, or Herdr is unavailable, exit nonzero and explain why
+  on the first line of stderr.
 
 Launchers must reject unknown options before doing anything. Docket treats an option error
 (exit 2 or a diagnostic naming `--expect`) as an outdated launcher. It never retries Focus

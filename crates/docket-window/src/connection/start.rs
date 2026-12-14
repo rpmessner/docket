@@ -38,6 +38,24 @@ fn run(mut launcher: Command, timeout: Duration) -> Result<std::process::Output,
         })
 }
 
+fn focus_reply(reply: &str, target: &str) -> Result<String, String> {
+    let mut lines = reply.lines();
+    let Some((repo, message)) = lines.next().and_then(|line| line.rsplit_once(": ")) else {
+        return Err(UPDATE.into());
+    };
+    if repo.trim().is_empty() || lines.next().is_some() {
+        return Err(UPDATE.into());
+    }
+    match message
+        .strip_prefix("focused ")
+        .or_else(|| message.strip_prefix("already running at "))
+    {
+        Some(address) if address == target => Ok(address.into()),
+        Some(_) => Err("Coordinator changed. Check Herdr.".into()),
+        None => Err(UPDATE.into()),
+    }
+}
+
 fn invoke(command: &Path, root: &Path, expected: Option<&str>) -> Result<String, String> {
     let mut launcher = Command::new(command);
     launcher.arg("--focus");
@@ -61,6 +79,9 @@ fn invoke(command: &Path, root: &Path, expected: Option<&str>) -> Result<String,
         return Err("Herdr app unavailable. Check the terminal in Herdr.".into());
     }
     let reply = std::str::from_utf8(&output.stdout).map_err(|e| e.to_string())?;
+    if let Some(target) = expected {
+        return focus_reply(reply, target);
+    }
     let line = reply.trim();
     let address = |phrase: &str| {
         line.strip_prefix(phrase).or_else(|| {
@@ -68,15 +89,7 @@ fn invoke(command: &Path, root: &Path, expected: Option<&str>) -> Result<String,
                 .map(|(_, address)| address)
         })
     };
-    let running = address("already running at ");
-    if let Some(target) = expected {
-        return match running {
-            Some(a) if a == target => Ok(a.into()),
-            Some(_) => Err("Coordinator changed. Check Herdr.".into()),
-            None => Err(UPDATE.into()),
-        };
-    }
-    running
+    address("already running at ")
         .or_else(|| address("started at "))
         .filter(|a| !a.is_empty() && !a.contains(char::is_whitespace))
         .map(str::to_owned)
@@ -218,6 +231,25 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn focus_accepts_only_one_confirmation_for_the_requested_terminal() {
+        for reply in ["alpha: focused t42\n", "alpha: already running at t42"] {
+            assert_eq!(focus_reply(reply, "t42").as_deref(), Ok("t42"));
+        }
+        for reply in [
+            "alpha: started at t42",
+            "alpha: focused t43",
+            "alpha: already running at t43",
+            "focused t42",
+            "already running at t42",
+            ": focused t42",
+            "alpha: focused t42 extra",
+            "alpha: started at t42\nalpha: focused t42",
+        ] {
+            assert!(focus_reply(reply, "t42").is_err(), "{reply}");
+        }
+    }
+
     #[test]
     fn slow_launcher_releases_the_request_for_another_click() {
         let mut launcher = Command::new("/bin/sleep");

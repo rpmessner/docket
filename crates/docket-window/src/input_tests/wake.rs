@@ -1004,7 +1004,7 @@ fn coordinator_controls() {
 test "$1" = --focus || exit 2
 if test "$2" = --expect; then
   test "$#" = 4 || exit 2
-  echo "alpha: already running at $3"
+  if test "$3" = t99; then echo "alpha: already running at $3"; else echo "alpha: focused $3"; fi
 else
   test "$#" = 2 || exit 2
   echo "$2" > "$TMPDIR/root"
@@ -1021,10 +1021,12 @@ fi"#,
         s.hit("Start coordinator");
         watch_shot(&mut s, &format!("connected-{width}"));
         s.hit("Coordinator: t42");
+        assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
         fs::remove_file(bin.join("root")).expect("gone");
         reload(&mut s, Some("t99"));
         watch_shot(&mut s, &format!("global-{width}"));
         s.hit("Coordinator: lead (global)");
+        assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
         s.hit("Start one for alpha");
         s.hit("Coordinator: t42");
         assert_eq!(
