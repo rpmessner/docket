@@ -14,6 +14,137 @@ fn capture(session: &mut Session, width: u16, name: &str) {
 }
 
 #[test]
+fn far_answers() {
+    use docket_core::remote::Outcome;
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 720.);
+        let (store, id) = s.ask(None);
+        let mut q = store.show(&id).unwrap();
+        q.header.title = "Restore the selected project?".into();
+        q.ask = "Should the next window open on the last project you visited?".into();
+        let dir = s.dir.path();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(dir);
+            shell.machines.fixture("list", vec![]);
+        });
+        s.draw();
+        s.hit("work_mac");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.fixture("connected", vec![q.clone()]);
+        });
+        s.draw();
+        let text = "Restore only pinned projects.";
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.draft_text(cx, Some(text))
+        });
+        s.draw();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.fixture("offline", vec![]);
+        });
+        s.draw();
+        assert_eq!(
+            s.shell
+                .update(&mut s.app, |shell, cx| shell.machines.draft_text(cx, None)),
+            text
+        );
+        assert!(s.visible("Draft kept here") && !s.visible("Send answer"));
+        capture(&mut s, width, "draft");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.fixture("connected", vec![q.clone()]);
+        });
+        s.draw();
+        s.hit("Send answer");
+        assert!(s.visible("Sent") && !s.visible("Send answer"));
+        capture(&mut s, width, "sent");
+        let request = s.shell.update(&mut s.app, |shell, _| {
+            let req = shell.machines.intent();
+            shell.machines.restart_answers(s.dir.path());
+            req
+        });
+        s.draw();
+        assert!(s.visible("Sent, not confirmed") && !s.visible("Send again"));
+        s.shell.update(&mut s.app, |shell, _| {
+            assert!(shell.machines.lookup_answer(&q, Outcome::Absent).is_empty());
+        });
+        s.draw();
+        assert!(s.visible("Send again"));
+        capture(&mut s, width, "unconfirmed");
+        s.hit("Send again");
+        assert_eq!(
+            request,
+            s.shell
+                .update(&mut s.app, |shell, _| shell.machines.intent())
+        );
+        finish_answer(s, width, q, text, &request);
+    }
+}
+fn finish_answer(
+    mut s: Session,
+    width: u16,
+    mut q: docket_core::question::Question,
+    text: &str,
+    request: &str,
+) {
+    use docket_core::remote::{Notice, Outcome};
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("offline", vec![]);
+        assert!(
+            shell
+                .machines
+                .lookup_answer(
+                    &q,
+                    Outcome::Refused {
+                        reason: "Check your answer.".into()
+                    }
+                )
+                .is_empty()
+        );
+    });
+    s.draw();
+    assert!(s.visible("Refused · Check your answer."));
+    capture(&mut s, width, "refused");
+    s.hit("Review question");
+    q.ask = "Should the next window always open on Local?".into();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("connected", vec![q.clone()]);
+    });
+    s.draw();
+    assert!(
+        s.visible("This question changed. Review it again before sending.")
+            && !s.visible("Send answer")
+    );
+    capture(&mut s, width, "changed");
+    s.hit("Review question");
+    s.hit("Send answer");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_ne!(request, shell.machines.intent());
+        shell.machines.fixture("offline", vec![]);
+        q.header.status = docket_core::question::State::Answered;
+        q.header.answer = Some(docket_core::question::Action::Write(text.into()));
+        let version = docket_core::remote::Card::new(q.clone()).unwrap().version;
+        assert!(
+            shell
+                .machines
+                .lookup_answer(
+                    &q,
+                    Outcome::Confirmed {
+                        at: "2026-12-14T15:00:03Z".into(),
+                        version,
+                        notice: Notice::Failed
+                    }
+                )
+                .is_empty()
+        );
+    });
+    s.draw();
+    assert!(
+        s.visible("Confirmed · 2026-12-14T15:00:03Z · Notice not delivered") && s.visible("Resend")
+    );
+    capture(&mut s, width, "confirmed");
+}
+
+#[test]
 fn machine_switch() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 720.);
@@ -35,10 +166,10 @@ fn machine_switch() {
         });
         s.draw();
         assert!(s.visible("work_mac  2"));
-        assert!(s.visible("Read only for now"));
+        assert!(!s.visible("Read only for now"));
         assert!(s.visible("Recommendation: Yes"));
         assert!(s.visible("Evidence"));
-        assert!(!s.visible("Accept"));
+        assert!(s.visible("Accept"));
         assert!(
             s.bounds("Questions")
                 .contains(&s.bounds("Questions badge 1").center())
