@@ -1,5 +1,6 @@
 use super::{Event, Shell, State, Theme, row, stack};
 use crate::desk::{Event as Pane, State as Layout};
+use crate::steps::Variant;
 use gpui::{Div, Window, div, prelude::*, rgb};
 
 fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful<Div> {
@@ -47,7 +48,8 @@ impl Shell {
             }))
     }
     fn badges(&self, t: Theme, b: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
-        let b = t.counted_inline(b, self.waiting_count(self.repo), t.accent);
+        let b = t.counted_inline(b, self.inbox_count(self.repo), t.accent);
+        let b = t.counted_inline(b, self.step_badge(self.repo), t.colors[2]);
         let b = t.counted_inline(
             b,
             self.pull_count(self.repo).unwrap_or_default(),
@@ -109,10 +111,15 @@ impl Shell {
         let mut tabs = group(t);
         for (label, event, active, count, color) in [
             (
-                "Questions",
+                if self.steps.variant == Variant::Inbox {
+                    "Inbox"
+                } else {
+                    "Questions"
+                },
                 Event::ShowQuestions,
-                matches!(self.desk.decision, State::Questions | State::Evidence),
-                self.waiting_count(self.repo),
+                matches!(self.desk.decision, State::Questions | State::Evidence)
+                    && !(self.steps.separate() && self.steps.selected),
+                self.inbox_count(self.repo),
                 t.accent,
             ),
             (
@@ -138,6 +145,25 @@ impl Shell {
                 )
                 .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );
+            if event == Event::ShowQuestions && self.steps.separate() {
+                tabs = tabs.child(
+                    t.counted_inline(
+                        tab(
+                            t,
+                            "Your steps",
+                            self.steps.selected
+                                && self.desk.decision == State::Questions
+                                && !self.desk.layout.reading(),
+                        ),
+                        self.step_badge(self.repo),
+                        t.colors[2],
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.navigate(Event::ShowQuestions, cx);
+                        s.steps.selected = true;
+                    })),
+                );
+            }
         }
         tabs
     }
@@ -208,6 +234,45 @@ impl Shell {
                         .children(self.preview_view(t, cx)),
                 );
         }
+        self.inbox_body(body, t, cx)
+    }
+    fn inbox_body(&self, mut body: Div, t: Theme, cx: &Context<Self>) -> Div {
+        if self.steps.variant == Variant::Inbox {
+            let mut filters = group(t);
+            for (label, selected, n) in [
+                (
+                    "Your steps",
+                    true,
+                    self.inbox_count(self.repo)
+                        .saturating_sub(self.waiting_count(self.repo)),
+                ),
+                ("Questions", false, self.waiting_count(self.repo)),
+            ] {
+                filters = filters.child(
+                    t.button(
+                        label,
+                        format!("{label} · {n}"),
+                        self.steps.selected == selected,
+                    )
+                    .map(crate::hit!(label))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.steps.selected = selected;
+                        cx.notify();
+                    })),
+                );
+            }
+            body = body.child(filters);
+        }
+        if self.steps.selected && matches!(self.steps.variant, Variant::Inbox | Variant::Tab) {
+            return body.child(
+                div()
+                    .id("steps")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.step_list(t, cx)),
+            );
+        }
         body.child(
             div()
                 .id("questions")
@@ -215,6 +280,9 @@ impl Shell {
                 .min_h_0()
                 .flex_1()
                 .overflow_y_scroll()
+                .when(self.steps.variant == Variant::Section, |d| {
+                    d.child(self.step_list(t, cx))
+                })
                 .child(self.question_cards(t, cx)),
         )
     }

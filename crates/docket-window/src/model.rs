@@ -161,7 +161,9 @@ pub(super) struct Model {
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
+    pub steps: BTreeMap<PathBuf, Vec<docket_core::steps::OwnerStep>>,
     pub question_notices: Vec<String>,
+    pub unreadable_steps: std::collections::BTreeSet<PathBuf>,
     pub unreadable_questions: std::collections::BTreeSet<PathBuf>,
     pub feed: QuestionFeed,
     pub roots: BTreeMap<PathBuf, PathBuf>,
@@ -202,6 +204,23 @@ impl Model {
                 return;
             }
         }
+        if repo.root.join("docket.toml").is_file()
+            || self.holds.get(&repo.root).is_some_and(|h| !h.is_empty())
+        {
+            match docket_core::steps::Steps::open(&repo.root).and_then(|s| s.list()) {
+                Ok(mut records) => {
+                    records.retain(|r| r.state == docket_core::steps::State::Open);
+                    self.steps.insert(repo.root.clone(), records);
+                }
+                Err(e) => {
+                    self.unreadable_steps.insert(repo.root.clone());
+                    self.notices.push(format!(
+                        "Could not read owner steps for {}: {e}",
+                        name(&repo.root)
+                    ));
+                }
+            }
+        }
         self.queue.insert(
             repo.root.clone(),
             repo.ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
@@ -230,6 +249,7 @@ impl Model {
         self.observe(&store);
         self.observe(&store.join("go"));
         self.observe(&store.join("hold"));
+        self.observe(&main.join("steps"));
         self.observe(&store.join("migrated"));
         if main != root {
             self.observe(&Repository::git_dir(root)?);

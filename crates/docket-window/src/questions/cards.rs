@@ -126,7 +126,9 @@ impl Shell {
     }
     pub(crate) fn question_cards(&self, t: Theme, cx: &Context<Self>) -> Div {
         let (open, count) = self.waiting_cards();
-        let title = if count == 0 && self.inbox.highlight.is_none() {
+        let title = if self.steps.variant == crate::steps::Variant::Section {
+            format!("Questions · {count}")
+        } else if count == 0 && self.inbox.highlight.is_none() {
             "Nothing is waiting on you. Answered questions are kept below.".to_owned()
         } else {
             format!("Waiting on you · {count}")

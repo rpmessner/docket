@@ -228,7 +228,8 @@ impl Shell {
                     delivered: None,
                 });
                 // Keep startup baselines, but defer a new paste until the first PR read.
-                if model.unreadable_questions.contains(root)
+                if model.unreadable_steps.contains(root)
+                    || model.unreadable_questions.contains(root)
                     || (!self.pulls.settled(root) && address.is_some())
                 {
                     // A failed read is not a release. Re-arm refused batches for

@@ -314,6 +314,7 @@ impl Shell {
         }
         self.layout(Event::Decisions);
         self.desk.decision = next.to;
+        self.steps.selected = false;
         // Switching tabs resumes the other tab's selection; reselecting Pull requests returns to its list.
         if next.to.pulls() {
             self.pulls.navigate(event);

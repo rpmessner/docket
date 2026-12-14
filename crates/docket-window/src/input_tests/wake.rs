@@ -29,7 +29,14 @@ send) if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 1
 esac"#,
     );
     fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc");
-    let output = Command::new(env::current_exe().expect("runner"))
+    let mut runner = Command::new(env::current_exe().expect("runner"));
+    if test == "owner_step_variants" {
+        runner.env_clear().env("HOME", bin.path());
+        if let Some(dir) = env::var_os("DOCKET_STEP_SHOTS") {
+            runner.env("DOCKET_STEP_SHOTS", dir);
+        }
+    }
+    let output = runner
         .args(["--exact", &format!("input_tests::wake::{test}")])
         .env("DOCKET_WAKE_TEST", "1")
         .env("STATUS", if test == "pulls" { "done" } else { "working" })
@@ -938,6 +945,165 @@ esac"#,
     s.draw();
     reload(&mut s, Some("t99"));
     assert_eq!(messages().matches("ready: test-1.1").count(), 1);
+}
+
+fn step_fixture(s: &mut Session) {
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    let _question = s.ask(None);
+    writeln!(
+        fs::File::create_new(beta.join("docket.toml")).unwrap(),
+        "prefix='test'"
+    )
+    .unwrap();
+    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+    for (id, title, status) in [
+        ("test-2", "Verify the first backup", "open"),
+        ("test-3", "Retire the old drive", "deferred"),
+        ("test-4", "Check the theme in daylight", "deferred"),
+        ("test-5", "Move settings to the new layout", "open"),
+    ] {
+        let text = template
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("status: open", &format!("status: {status}"));
+        fs::File::create_new(alpha.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+    let rows = [
+        (
+            Some("test-2"),
+            "Attach the backup drive and run the first backup.",
+            "I'll verify the archive and schedule nightly runs.",
+            Some("just backup --first"),
+        ),
+        (
+            None,
+            "Check the new theme in daylight.",
+            "I'll publish the palette.",
+            None,
+        ),
+        (
+            Some("test-1.1"),
+            "Close the app and run the cutover.",
+            "I'll compare the old and new indexes.",
+            Some("just cutover"),
+        ),
+        (
+            None,
+            "Link the shared settings folder.",
+            "I'll check that sync picks it up.",
+            Some("ln -s ~/Shared/settings ~/.settings"),
+        ),
+        (
+            Some("test-5"),
+            "Run the migration in the main checkout.",
+            "I'll check the migrated settings.",
+            Some("just migrate"),
+        ),
+        (
+            None,
+            "Connect the second display.",
+            "I'll verify the layout.",
+            None,
+        ),
+        (
+            None,
+            "Sign in to the preview build.",
+            "I'll check the account sync.",
+            None,
+        ),
+        (
+            None,
+            "Open the sample project.",
+            "I'll check the import report.",
+            Some("~/Samples/Maps"),
+        ),
+    ];
+    for (root, items) in [(&alpha, &rows[..5]), (&beta, &rows[5..])] {
+        let store = docket_core::steps::Steps::open(root).unwrap();
+        for &(ticket, what, then, copy) in items {
+            store.create(ticket, what, then, copy, "t99").unwrap();
+        }
+    }
+    let config = s.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&config).unwrap(),
+        "repos = [{alpha:?},{beta:?}]\ncoordinator = 't99'"
+    )
+    .unwrap();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    install(s, Model::read(&config));
+    s.shell.update(&mut s.app, crate::Shell::start_pulls);
+    s.draw();
+    s.draw();
+}
+#[test]
+fn owner_step_variants() {
+    use crate::steps::Variant;
+    if !isolated("owner_step_variants") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 920.);
+        step_fixture(&mut s);
+        s.hit("Backlog tab");
+        if width < 860. {
+            s.hit("Decisions");
+        }
+        for (variant, name) in [
+            (Variant::Tab, "tab"),
+            (Variant::Section, "section"),
+            (Variant::Inbox, "inbox"),
+        ] {
+            s.shell.update(&mut s.app, |shell, cx| {
+                shell.steps.variant = variant;
+                assert_eq!(shell.waiting_count(0), 1);
+                assert_eq!(shell.pull_count(0), Some(1));
+                assert!(shell.go_count(0) > 0);
+                assert_eq!(shell.inbox_count(0).saturating_add(shell.step_badge(0)), 6);
+                assert_eq!(shell.inbox_count(1).saturating_add(shell.step_badge(1)), 3);
+                cx.notify();
+            });
+            s.draw();
+            s.hit(if variant == Variant::Inbox {
+                "Inbox"
+            } else {
+                "Questions"
+            });
+            if variant != Variant::Section {
+                s.hit("Your steps");
+            }
+            s.bounds("Done");
+            s.bounds("Copy");
+            s.bounds("Cannot do");
+            if let Some(dir) = env::var_os("DOCKET_STEP_SHOTS") {
+                let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+                fs::File::create_new(Path::new(&dir).join(format!("steps-{name}-{width}.png")))
+                    .unwrap()
+                    .write_all(&png)
+                    .unwrap();
+            }
+        }
+        s.hit("Cannot do");
+        s.bounds("Send reason");
+        s.hit("Cancel");
+        s.hit("Done");
+        s.draw();
+        let records = docket_core::steps::Steps::open(&s.dir.path().join("alpha"))
+            .unwrap()
+            .list()
+            .unwrap();
+        assert_eq!(
+            records
+                .iter()
+                .filter(|s| s.state == docket_core::steps::State::Done)
+                .count(),
+            1
+        );
+    }
 }
 
 #[test]

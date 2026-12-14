@@ -36,6 +36,7 @@ mod pulls;
 mod questions;
 mod server;
 mod shot;
+mod steps;
 mod theme;
 mod timeline;
 mod view;
@@ -83,6 +84,7 @@ struct Shell {
     document: Option<String>,
     drawer: drawer::Sections,
     inbox: questions::Inbox,
+    steps: steps::Preview,
     go: go::Panel,
     backlog: backlog::Panel,
     evidence: evidence::Evidence,
@@ -233,6 +235,7 @@ impl Shell {
             document: None,
             drawer: drawer::Sections::default(),
             inbox: questions::Inbox::default(),
+            steps: steps::Preview::from_env(),
             go: go::Panel::default(),
             backlog: backlog::Panel::default(),
             evidence: evidence::Evidence::default(),
