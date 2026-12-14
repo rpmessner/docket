@@ -127,7 +127,11 @@ impl Summary {
         let blockers = outside_blockers(repo, epic, remaining().map(|(ticket, _)| ticket));
         Self {
             group: group(
-                closed == total && !epic.is_some_and(|id| repo.open_below(id)),
+                closed == total
+                    && epic.is_none_or(|id| {
+                        !repo.open_below(id)
+                            && !repo.get(id).is_some_and(crate::Ticket::is_backlogged)
+                    }),
                 count(State::Building) > 0,
                 ready,
                 go,

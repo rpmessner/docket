@@ -97,6 +97,67 @@ fn finished_epic_views() {
 }
 
 #[test]
+fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 689.);
+        let root = s.dir.path().join("alpha");
+        for (id, title) in [
+            ("test-2", "Plan the next edition"),
+            ("test-3", "Release the atlas"),
+        ] {
+            Repository::write(&root, |repo| {
+                let mut epic = repo.new_task(title.into(), None)?;
+                epic.id = id.into();
+                epic.ticket_type = docket_core::TicketType::Epic;
+                Ok(epic)
+            })
+            .unwrap();
+            Repository::write(&root, |repo| {
+                let mut ticket = repo.new_task("Check the index".into(), Some(id.into()))?;
+                ticket.transition(Event::Close, "2026-12-14");
+                ticket.close_reason = Some("Verified".into());
+                Ok(ticket)
+            })
+            .unwrap();
+        }
+        Repository::load(&root)
+            .unwrap()
+            .edit_go("test-3", true, Some(Role::Owner))
+            .unwrap();
+        let repo = Repository::load(&root).unwrap();
+        assert_eq!(
+            repo.new_tickets()
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>(),
+            ["test-2"]
+        );
+        assert_eq!(repo.finished_epic("test-2"), None);
+        assert_eq!(repo.finished_epic("test-3"), Some(1));
+        assert!(
+            docket_core::graph::dashboard::projects(&repo, None)
+                .iter()
+                .any(|p| {
+                    p.id.as_deref() == Some("test-2")
+                        && p.summary.group != docket_core::graph::EpicGroup::Finished
+                })
+        );
+        reload(&mut s);
+        s.hit("waiting go alpha");
+        s.draw();
+        capture(&mut s, width, "mixed-Go");
+        assert_eq!(s.state().go_by_repo[&root], 2);
+        assert!(s.visible("repo 0 go 2"));
+        assert!(!s.visible("test-2 Close epic"));
+        assert!(!s.visible("Approve test-3"));
+        assert!(s.bounds("New, needs your decision").top() < s.bounds("Approve test-2").top());
+        assert!(s.bounds("Approve test-2").top() < s.bounds("Finished epics").top());
+        assert!(s.bounds("Finished epics").top() < s.bounds("test-3 Close epic").top());
+        assert!(s.bounds("test-3 Close epic").top() < s.bounds("Ready").top());
+    }
+}
+
+#[test]
 fn finished_epic_confirmation_rechecks_children_under_lock() {
     let mut s = open(658., 2);
     let root = s.dir.path().join("alpha");
@@ -133,5 +194,6 @@ fn finished_epic_close_and_undo() {
     reload(&mut s);
     s.hit("test-1 Undo");
     assert_eq!(status(), Status::Deferred);
+    assert_eq!(Repository::load(&root).unwrap().new_tickets().len(), 0);
     assert!(!root.join(".git/docket/go/test-1").exists());
 }

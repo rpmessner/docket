@@ -98,7 +98,7 @@ impl Shell {
                 let ids = r
                     .readable()
                     .into_iter()
-                    .flat_map(Repository::backlog)
+                    .flat_map(Repository::decided_backlog)
                     .map(|row| row.ticket.id.clone())
                     .collect();
                 (r.root.clone(), ids)
@@ -469,7 +469,7 @@ impl Shell {
             .overflow_y_scroll();
         let mut empty = true;
         for repo in self.ticket_repos() {
-            let count = repo.backlog().len();
+            let count = repo.decided_backlog().len();
             let message = self.park_message((&repo.root, Backlog), t, cx);
             if count == 0 && message.is_none() {
                 continue;
@@ -495,7 +495,7 @@ impl Shell {
     }
     fn backlog_rows(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
         let key = (repo.root.as_path(), Backlog);
-        div().children(repo.backlog().into_iter().map(|row| {
+        div().children(repo.decided_backlog().into_iter().map(|row| {
             let root = repo.root.clone();
             let id = &row.ticket.id;
             let target = id.clone();

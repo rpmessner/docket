@@ -169,12 +169,49 @@ impl Repository {
         reviewed: Option<&Ticket>,
         owner: crate::Role,
     ) -> Result<(Ticket, TriageReceipt), RepositoryError> {
+        Self::record_if(root, id, action, reason, owner, |repo| {
+            reviewed.is_none() || repo.get(id) == reviewed
+        })
+    }
+
+    /// Approve a displayed New row only if it still needs a decision under the writer lock.
+    /// # Errors
+    /// Refuses missing owner authority, stale rows and publication failures.
+    pub fn approve_new(
+        &mut self,
+        id: &str,
+        role: Option<crate::Role>,
+    ) -> Result<TriageReceipt, RepositoryError> {
+        store::owner(&self.root, role)?;
+        let (ticket, receipt) = Self::record_if(
+            &self.root,
+            id,
+            Triage::MarkGo,
+            "",
+            crate::Role::Owner,
+            |repo| {
+                self.get(id) == repo.get(id) && repo.get(id).is_some_and(|t| repo.needs_decision(t))
+            },
+        )?;
+        self.tickets.insert(id.to_owned(), ticket);
+        self.resolve_inheritance();
+        Ok(receipt)
+    }
+
+    fn record_if(
+        root: &Path,
+        id: &str,
+        action: Triage,
+        reason: &str,
+        owner: crate::Role,
+        matches_review: impl FnOnce(&Self) -> bool,
+    ) -> Result<(Ticket, TriageReceipt), RepositoryError> {
         if reason.contains(['\n', '\r']) || (action != Triage::Park && !reason.is_empty()) {
             return Err(invalid(root, "Only parking accepts a one-line reason."));
         }
         Self::with_store(root, |store| {
             let (ticket, receipt) = Self::write_locked(root, store, |repo| {
-                if reviewed.is_some() && repo.get(id) != reviewed {
+                if !matches_review(repo) {
                     return Err(io::Error::other(
                         "Ticket changed. Review it before trying again.",
                     ));

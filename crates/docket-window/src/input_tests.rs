@@ -511,6 +511,7 @@ struct Session {
     dir: tempfile::TempDir,
 }
 mod machines;
+mod new_decisions;
 
 impl Session {
     fn open() -> Self {

@@ -140,7 +140,7 @@ impl Shell {
         });
         let mut blocked = approved_foreign_waits(repo);
         blocked.retain(|(ticket, _)| !ids.contains(&ticket.id));
-        let mut sections = self.finished_rows(repo, t, cx);
+        let mut sections = self.new_and_finished_rows(repo, t, cx);
         if sections.is_empty()
             && rows.is_empty()
             && approved.is_empty()
@@ -176,7 +176,7 @@ impl Shell {
             };
             self.go_row(repo, ticket, index, &age, t, cx)
         });
-        if split > 0 && (split < rows.len() || !stalled.is_empty()) {
+        if split > 0 && (!sections.is_empty() || split < rows.len() || !stalled.is_empty()) {
             sections.push(heading("Ready"));
         }
         sections.extend(decisions.by_ref().take(split));
@@ -209,18 +209,29 @@ impl Shell {
                 .children(sections),
         )
     }
-    fn finished_rows(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Vec<Div> {
+    fn new_and_finished_rows(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Vec<Div> {
         let mut rows = Vec::new();
-        for epic in repo.list(None, Some("epic")) {
-            if let Some(action) = self.finished_action(repo, &epic.id, t, cx) {
-                rows.push(
+        let new = repo.new_tickets();
+        if !new.is_empty() {
+            rows.push(Self::go_heading("New, needs your decision"));
+            rows.extend(new.iter().map(|ticket| Self::new_row(repo, ticket, t, cx)));
+        }
+        let mut finished = repo
+            .list(None, Some("epic"))
+            .into_iter()
+            .filter_map(|epic| {
+                self.finished_action(repo, &epic.id, t, cx).map(|action| {
                     column()
                         .px_3()
                         .py_2()
                         .child(format!("{} · {}", epic.id, epic.title))
-                        .child(action),
-                );
-            }
+                        .child(action)
+                })
+            })
+            .peekable();
+        if finished.peek().is_some() {
+            rows.push(Self::go_heading("Finished epics"));
+            rows.extend(finished);
         }
         rows
     }
@@ -429,17 +440,8 @@ impl Shell {
         if let Some(receipt) = &self.go.receipt
             && self.go.inline.is_none()
         {
-            let count = receipt.ids().len();
-            let label = if count == 1 {
-                receipt.ids().next().cloned().unwrap_or_default()
-            } else {
-                count.to_string()
-            };
-            bar = bar.child(
-                line()
-                    .child(format!("Marked {label} go"))
-                    .child(Self::go_undo(t, cx)),
-            );
+            let label = receipt.message();
+            bar = bar.child(line().child(label).child(Self::go_undo(t, cx)));
         }
         bar.when_some(self.go.error.clone(), |bar, message| {
             bar.child(div().text_color(rgb(t.colors[2])).child(message))
@@ -449,6 +451,24 @@ impl Shell {
         t.button("undo-waiting", "Undo".into(), false)
             .map(crate::hit!("Undo Go"))
             .on_click(cx.listener(|s, _, _, cx| s.go_action(&Action::Undo, cx)))
+    }
+    pub(super) fn go_title(ticket: &Ticket, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let id = &ticket.id;
+        let target = id.clone();
+        div()
+            .id(SharedString::from(format!("go-read-{id}")))
+            .map(crate::hit!(format!("read go {id}")))
+            .cursor_pointer()
+            .text_color(rgb(t.accent))
+            .hover(Styled::underline)
+            .child(GoText.plain(cx, ticket.title.clone()))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.decision_transition(Event::Pick, Some(target.clone()))
+                    .is_ok()
+                {
+                    cx.notify();
+                }
+            }))
     }
     fn go_row(
         &self,
@@ -480,21 +500,7 @@ impl Shell {
                 )
                 .child(Self::park_button(id, (&repo.root, Go), t, cx));
         }
-        let target = id.clone();
-        let title = div()
-            .id(SharedString::from(format!("go-read-{id}")))
-            .map(crate::hit!(format!("read go {id}")))
-            .cursor_pointer()
-            .text_color(rgb(t.accent))
-            .hover(Styled::underline)
-            .child(GoText.plain(cx, ticket.title.clone()))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if s.decision_transition(Event::Pick, Some(target.clone()))
-                    .is_ok()
-                {
-                    cx.notify();
-                }
-            }));
+        let title = Self::go_title(ticket, t, cx);
         let meta = line()
             .text_xs()
             .text_color(rgb(t.muted))

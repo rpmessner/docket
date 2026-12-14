@@ -584,12 +584,26 @@ Screen states and their words:
     park over a later mark or restore a revoked mark. Use owner triage, not `update --status
     deferred`, to park directly marked work.
 
-    Go's decision list and `ready --unmarked` should be empty after migration. They show
-    legacy unmarked work except epics with children. Go lists finished open epics separately
-    from approval decisions, ready work and approved builds (decision 41).
-    List Ready first, then Not ready yet, newest first in each group with natural ID ties.
-    Show blocker titles or Building. Each decision row offers Mark go and Backlog. The badge
-    counts these rows, not receipts or approved work. Mark all go previews and marks only
+    (docket-s2p) New is a subset of Backlog, not a third status. Filing without approval
+    requests a decision. Lead Go with **New, needs your decision**, including epics. Show
+    title, ID, type, first line of the reason and an epic’s open descendant count. The title
+    opens the reader. **Approve** uses Mark go. **Keep in Backlog** writes an owner and UTC
+    timestamp to `<git common dir>/docket/kept/<id>` without changing the ticket or granting
+    approval. Offer Undo for either action. Only decided rows appear on the Backlog tab.
+
+    Without a keep record or conflicting Go mark, treat deferred tickets as new unless dated
+    Notes show owner parking (`Backlog`, `Backlog: …`, `deferred`) or docket parking for Go
+    removal, approval undo, parking an epic or `park-unmarked`. Creation, `Deferred by request`
+    and ordinary edit notes do not count. Never migrate on read. Count New and legacy rows
+    together on Go and project badges (44). Notify the owner and coordinator once per project
+    batch of arrivals, not on each refresh. New stays out of `ready --unmarked` and the queue.
+
+    **Finished epics** awaiting closure (decision 41) follow New. They are not new decisions
+    and do not count toward badges. Deferred tickets never qualify as finished epics.
+    Legacy unmarked work except epics with children follows these sections. `ready --unmarked`
+    should be empty after migration. List Ready then Not ready yet, newest first in each group
+    with natural ID ties. Show blocker titles or Building. Each legacy row offers Mark go and
+    Backlog. Do not count receipts or approved work. Mark all go previews and marks only
     ready rows. Approval never overrides dependencies, live builds or pickup rules.
 
 38. (owner, docket-dnc.37.23) A failed check or merge conflict takes precedence over
