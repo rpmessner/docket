@@ -272,7 +272,7 @@ impl Shell {
             for id in queue {
                 let Some(ticket) = repo.get(id) else { continue };
                 let building = docket_core::graph::building(ticket, self.live.as_ref());
-                let row = model.pickup(&self.pulls, root, ticket, building);
+                let row = model.pickup(&self.pulls, root, ticket, building, self.terminals.get(id));
                 if row.state != Pickup::Unclaimed || waits.contains_key(id) {
                     receipts.unclaimed.remove(id);
                     if let Some(entry) = receipts.ids.get_mut(id) {

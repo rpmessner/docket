@@ -109,8 +109,9 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   **Approve** reopens it and marks it Go. **Keep in Backlog** leaves it parked and moves
   it to the Backlog tab. Either choice offers **Undo**. The Go and project badges count
   new tickets plus legacy unmarked rows. The window sends one notice per batch of arrivals.
-  Below New, **Ready** lists unmarked work you can start. **Stalled** shows approved tickets
-  with no visible progress and why. **Not ready yet** names the blockers or says **Building**.
+  **Finished epics** follow New. These await closure and don't count toward the badges.
+  **Ready** lists unmarked work you can start. **Stalled** shows approved tickets with no
+  visible progress and why. **Not ready yet** names the blockers or says **Building**.
   Click a title to read it. Choose **Mark go** or **Backlog** on any unmarked row. Approving blocked work
   doesn't start it. **Mark all go** covers ready rows only. Hover to preview, then click and
   confirm. Both approvals offer **Undo**. **Approved** shows builds,
@@ -271,6 +272,12 @@ can run `docket park-unmarked` once per repo, then commit the changed tickets. T
 epics omitted from `ready --unmarked`. A closed ticket with an open blocker also produces
 a warning naming both tickets. Graph and Board label the blocker **in review**.
 
+When you close an epic's last open ticket, `docket close` names the epic on stderr.
+`docket check` repeats the warning in the main checkout. Board, Graph and Go show
+**Finished** with the count. Choose **Close epic** and confirm, or add the remaining work.
+**Undo** reopens the epic without restoring Go. Unless it inherits Go, it returns to Backlog.
+An empty epic isn't finished. Neither is one with parked work or an open sub-epic.
+
 If `docket check` finds
 an old mark on a Backlog ticket, it stays parked. The owner can run `docket go ID --clear --owner`
 to remove the mark.
@@ -286,7 +293,14 @@ assertion, not authentication: agents are told never to pass it.
 
 ### Find stalled work
 
-Run `docket stalled` in the checkout. It lists approved tickets with no live labelled build,
+A build can finish its turn without closing its terminal. An open question, owner step,
+hold or pending review takes priority over a stopped turn. Otherwise Go and Board show
+**turn ended**, **build blocked** or **build error** instead of Building. Check the terminal before dispatching
+again. These builds need attention but don't consume slots. Scratch terminals (`scratch=1`)
+never count as builds.
+
+Run `docket stalled` in the checkout. Tickets waiting for a build slot are accounted for.
+It lists stopped builds and otherwise unaccounted approved tickets with no running build,
 open question or owner step, active hold, or open pull request naming the ticket in its
 branch, title or body. A re-scope hold older than an hour counts as stalled.
 A stalled blocker stalls the whole chain. The report groups those
@@ -299,7 +313,7 @@ can make work look stalled. Exit 0 means the read succeeded, even if tickets sta
 arguments and failed reads exit 2.
 
 ```sh
-docket stalled --json | jq '.tickets[] | select(.accounted.kind == "stalled")'
+docket stalled --json | jq '.tickets[] | select(.accounted.kind | IN("stalled", "turn_ended", "build_blocked", "build_error"))'
 ```
 
 `docket ui state` reports `stalled` (rows with `id`, `title`, `why`, `root`) and
@@ -375,7 +389,8 @@ repo coordinators from working.
 
 For a repo, use **Start coordinator** in its status line. The session runs in the
 **main checkout** with `role=coordinator`. Start with `docket capacity --json`. `next` lists the IDs that fit, in priority then ticket order. `excluded` counts otherwise ready
-approvals by reason: `held`, `waiting_on_you`, `building` or `waiting_for_slot`. If Herdr is unavailable,
+approvals by reason: `held`, `waiting_on_you`, `building` or `waiting_for_slot`, plus
+`turn_ended`, `build_blocked` and `build_error` when nonzero. If Herdr is unavailable,
 `next` is empty and `excluded` is null. Wait before starting work.
 
 The owner chooses the global limit in **Set build limit** at the bottom of the window.

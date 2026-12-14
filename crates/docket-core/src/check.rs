@@ -229,6 +229,30 @@ pub fn check_claims(root: &Path, all: bool) -> Report {
     validate(root, all, true)
 }
 
+#[must_use]
+pub fn finished_notice(id: &str, count: usize) -> String {
+    let work = if count == 1 {
+        "1 ticket is".to_owned()
+    } else {
+        format!("all {count} tickets are")
+    };
+    format!("epic {id}: {work} closed; close it or add work")
+}
+
+fn warn_finished(repo: &Repository, warnings: &mut Vec<String>) {
+    let mut finished = repo
+        .list(None, Some("epic"))
+        .into_iter()
+        .filter_map(|epic| {
+            repo.finished_epic(&epic.id)
+                .map(|count| finished_notice(&epic.id, count))
+        })
+        .peekable();
+    if finished.peek().is_some() && Repository::is_main_checkout(&repo.root).unwrap_or(false) {
+        warnings.extend(finished);
+    }
+}
+
 fn warn_missing_steering(
     repo: &Repository,
     warnings: &mut Vec<String>,
@@ -320,6 +344,7 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
                 errors.push(ticket_error(root, e));
             }
             warn_unpublished(root, &mut warnings);
+            warn_finished(&repo, &mut warnings);
             for ticket in repo.list(None, None) {
                 if ticket.unmarked() {
                     warnings.push(format!(

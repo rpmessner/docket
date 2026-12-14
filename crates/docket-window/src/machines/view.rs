@@ -1,5 +1,10 @@
-use super::{Page, Problem, Session, Shell, State, Tab};
+use super::{
+    Machines, Page, Problem, Session, Shell, State, Tab,
+    action::State as Phase,
+    decisions::{Click, Decision, Target},
+};
 use crate::theme::Theme;
+use docket_core::remote::{Card, Notice, Outcome};
 use docket_core::{
     remote::{Config, Kind, Project, Section},
     steps,
@@ -19,17 +24,18 @@ fn line(text: String) -> Div {
 fn age(time: Option<SystemTime>) -> String {
     time.map(|t| t.elapsed().unwrap_or(std::time::Duration::ZERO))
         .map_or_else(
-            || "No snapshot yet".into(),
+            || "No projects read yet".into(),
             |d| format!("read {} ago", crate::view::elapsed_label(d.as_secs())),
         )
 }
 fn counts(p: &Project) -> [Option<usize>; 4] {
     let s = &p.sections;
     [
-        s.questions
-            .rows
-            .as_ref()
-            .map(|v| v.iter().filter(|q| crate::questions::waiting(q)).count()),
+        s.questions.rows.as_ref().map(|v| {
+            v.iter()
+                .filter(|q| crate::questions::waiting(&q.question))
+                .count()
+        }),
         s.steps
             .rows
             .as_ref()
@@ -439,8 +445,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.far_editors(t, cx);
+        let editing = self.machines.answers.editors.iter().any(|(k, (_, e))| {
+            Some(&k.machine) == self.machines.current() && e.read(cx).focus.is_focused(window)
+        });
         let focus = self.desk_focus.get_or_insert_with(|| cx.focus_handle());
-        if !focus.is_focused(window) {
+        if !editing && !focus.is_focused(window) {
             focus.focus(window, cx);
         }
         let mut root = stack()
@@ -491,6 +501,14 @@ impl Shell {
                     )))
                 }),
         );
+        if self.machines.answers.warning {
+            root = root.child(
+                line(
+                    "Couldn’t save answers here. Nothing new was sent. Check local storage.".into(),
+                )
+                .p_2(),
+            );
+        }
         let Some(s) = session else {
             return root;
         };
@@ -498,7 +516,7 @@ impl Shell {
             return root.child(self.machine_picker(s, t, cx));
         }
         let Some(data) = &s.data else {
-            return root;
+            return root.child(self.machines.unlisted(s, name, t, cx));
         };
         if data.projects.is_empty() {
             let text = match data.config {
@@ -509,11 +527,20 @@ impl Shell {
                 ),
                 Config::Ok => format!("No projects configured on {name}."),
             };
-            return root.child(line(text).p_3());
+            return root
+                .child(line(text).p_3())
+                .child(self.machines.unlisted(s, name, t, cx));
         }
-        Self::machine_list(root, s, name, t, cx)
+        self.machine_list(root, s, name, t, cx)
     }
-    fn machine_list(mut root: Div, s: &Session, name: &str, t: Theme, cx: &Context<Self>) -> Div {
+    fn machine_list(
+        &self,
+        mut root: Div,
+        s: &Session,
+        name: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let selected = s.prefs.page.project.as_ref();
         let projects = s.projects();
         let project = projects.iter().find(|p| Some(&p.key) == selected);
@@ -543,8 +570,13 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .p_3();
+        if s.prefs.page.tab == Tab::Questions {
+            list = list.child(self.machines.unlisted(s, name, t, cx));
+        }
         if selected.is_some() && project.is_none() {
-            return root.child(format!("Unavailable on {name}. Choose another project."));
+            return root
+                .child(format!("Unavailable on {name}. Choose another project."))
+                .child(list);
         }
         if selected.is_none() && s.prefs.page.tab == Tab::Go {
             return root.child(line(format!("Choose a project on {name}")).p_3());
@@ -553,7 +585,7 @@ impl Shell {
             .into_iter()
             .filter(|p| selected.is_none_or(|k| *k == p.key))
         {
-            list = list.child(section(s, p, name, t));
+            list = list.child(section(&self.machines, s, p, name, t, cx));
         }
         root.child(list)
     }
@@ -564,7 +596,7 @@ impl Shell {
         let last = if received.is_some() {
             format!("Showing what was {age}.")
         } else {
-            "No snapshot yet.".into()
+            "No projects read yet.".into()
         };
         match session.map_or(State::Offline, |s| s.state) {
             State::Offline => {
@@ -610,6 +642,157 @@ impl Shell {
     }
 }
 
+fn status(d: &Decision) -> String {
+    match (&d.phase, &d.result) {
+        (Phase::Draft, _) => "Draft kept here".into(),
+        (Phase::Sent, _) => "Sent".into(),
+        (Phase::Unknown | Phase::Retryable, _) => "Sent, not confirmed".into(),
+        (Phase::Retiring, _) => {
+            "Sent, not confirmed · The question changed. Checking the previous answer…".into()
+        }
+        (Phase::Changed, _) => "This question changed. Review it again before sending.".into(),
+        (Phase::Refused, Some(Outcome::Refused { reason })) => format!("Refused · {reason}"),
+        (Phase::Confirmed, Some(Outcome::Confirmed { at, notice, .. })) => {
+            let delivery = match notice {
+                Notice::None => "",
+                Notice::Delivered => " · Notice delivered",
+                Notice::Failed => " · Notice not delivered",
+                Notice::Unknown => " · Notice delivery unknown",
+            };
+            format!("Confirmed · {at}{delivery}")
+        }
+        _ => "Check the latest question".into(),
+    }
+}
+fn feedback(mut card: Div, d: &Decision, t: Theme, cx: &Context<Shell>, editable: bool) -> Div {
+    card = card.child(line(status(d)));
+    if !editable && !d.text.is_empty() {
+        let text = d.text.clone();
+        card =
+            card.child(line(format!("Your draft: {}", d.text)))
+                .child(
+                    row().child(t.button("copy-draft", "Copy draft".into(), false).on_click(
+                        cx.listener(move |_, _, _, cx| docket_platform::copy_text(cx, &text)),
+                    )),
+                );
+    }
+    if !d.marked.is_empty() {
+        let items: Vec<_> = d
+            .marked
+            .iter()
+            .filter_map(|i| d.reviewed.question.header.options.get(*i).cloned())
+            .collect();
+        card = card.child(line(format!("Your choices: {}", items.join(", "))));
+    }
+    card
+}
+impl Machines {
+    fn unlisted(&self, s: &Session, name: &str, t: Theme, cx: &Context<Shell>) -> Div {
+        let mut list = stack();
+        for d in &self.answers.rows {
+            if Some(&d.target.machine) != self.current()
+                || s.data.iter().flat_map(|x| &x.projects).any(|p| {
+                    p.key == d.target.project
+                        && p.sections
+                            .questions
+                            .rows
+                            .iter()
+                            .flatten()
+                            .any(|q| q.question.header.id == d.target.id)
+                })
+            {
+                continue;
+            }
+            let card = Shell::far_question(&d.reviewed.question, name, t)
+                .child("Last reviewed · Current question unavailable");
+            list = list.child(feedback(card, d, t, cx, false));
+        }
+        list
+    }
+    fn decision_card(
+        &self,
+        s: &Session,
+        source: &str,
+        key: Target,
+        q: &Card,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let mut card = Shell::far_question(&q.question, source, t);
+        let online = s.fresh(&key, &q.version);
+        let d = self.answers.find(&key);
+        let mut resend = false;
+        if let Some(d) = d {
+            let same_store = s.data.as_ref().is_some_and(|x| x.store == d.store);
+            card = feedback(
+                card,
+                d,
+                t,
+                cx,
+                same_store && d.phase == Phase::Draft && crate::questions::waiting(&q.question),
+            );
+            if !same_store {
+                return card
+                    .child("The records on this machine were replaced. Check the answer there.");
+            }
+            if matches!(d.phase, Phase::Changed | Phase::Retiring)
+                && q.version != d.reviewed.version
+            {
+                card = card.child(Shell::far_question(
+                    &d.reviewed.question,
+                    "Previously reviewed",
+                    t,
+                ));
+            }
+            let action = match d.phase {
+                Phase::Retryable if online => Some(("Send again", Click::Retry)),
+                Phase::Changed | Phase::Refused
+                    if online
+                        && (crate::questions::waiting(&q.question)
+                            || q.question.header.status
+                                == docket_core::question::State::Answered) =>
+                {
+                    Some(("Review question", Click::Review))
+                }
+                Phase::Draft
+                | Phase::Sent
+                | Phase::Unknown
+                | Phase::Retiring
+                | Phase::Confirmed
+                | Phase::Retryable
+                | Phase::Changed
+                | Phase::Refused => None,
+            };
+            if let Some((label, action)) = action {
+                let q = q.clone();
+                return card.child(row().child(t.button(label, label.into(), true).on_click(
+                    cx.listener(move |shell, _, _, cx| {
+                        shell.far_click(&key, &q, action.clone(), cx);
+                    }),
+                )));
+            }
+            if !matches!(d.phase, Phase::Draft | Phase::Confirmed) {
+                return card;
+            }
+            resend = matches!(&d.result,Some(Outcome::Confirmed{notice:Notice::Failed|Notice::Unknown,version,..}) if version==&q.version);
+        }
+        let inputs = crate::questions::Inputs {
+            editor: self.answers.editors.get(&key).map(|(_, editor)| editor),
+            marked: d.map(|d| &d.marked),
+            resend,
+            online,
+        };
+        let reviewed = q.clone();
+        card.child(Shell::answer_controls(
+            &q.question,
+            t,
+            cx,
+            inputs,
+            move |shell, response, cx| shell.far_click(&key, &reviewed, Click::Reply(response), cx),
+        ))
+    }
+}
+
 fn card(t: Theme, source: &str, title: String) -> Div {
     stack()
         .p_3()
@@ -632,7 +815,14 @@ fn failure<T>(
         "Couldn't read {label} on {name}: {error}. {age}. Retry."
     )))
 }
-fn section(s: &Session, p: &Project, name: &str, t: Theme) -> Div {
+fn section(
+    m: &Machines,
+    s: &Session,
+    p: &Project,
+    name: &str,
+    t: Theme,
+    cx: &Context<Shell>,
+) -> Div {
     let source = format!("{name} · {}", p.name);
     let mut list = stack().flex_none();
     let sections = &p.sections;
@@ -650,14 +840,23 @@ fn section(s: &Session, p: &Project, name: &str, t: Theme) -> Div {
             let data = &sections.questions;
             list = list.children(failure(s, p, name, "Questions", data));
             let mut empty = true;
-            for q in data
-                .rows
-                .iter()
-                .flatten()
-                .filter(|q| crate::questions::waiting(q))
-            {
+            let Some(machine) = m.current() else {
+                return list;
+            };
+            for q in data.rows.iter().flatten() {
+                let key = Target {
+                    machine: machine.clone(),
+                    project: p.key.clone(),
+                    id: q.question.header.id.clone(),
+                };
+                if !crate::questions::waiting(&q.question)
+                    && m.answers.find(&key).is_none()
+                    && q.question.header.status != docket_core::question::State::Answered
+                {
+                    continue;
+                }
                 empty = false;
-                list = list.child(Shell::read_only_question(q, &source, t));
+                list = list.child(m.decision_card(s, &source, key, q, t, cx));
             }
             if empty && data.error.is_none() {
                 list = list.child(line(format!("No questions waiting for you on {name}.")));

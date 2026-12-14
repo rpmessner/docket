@@ -18,16 +18,34 @@ pub struct Hold {
 #[serde(rename_all = "snake_case")]
 pub enum Pickup {
     Building,
+    TurnEnded,
+    BuildBlocked,
+    BuildError,
     Held,
     WaitingOnYou,
     WaitingForSlot,
     Unclaimed,
 }
 
+impl From<crate::herdr::Turn> for Pickup {
+    fn from(turn: crate::herdr::Turn) -> Self {
+        use crate::herdr::Turn;
+        match turn {
+            Turn::Building => Self::Building,
+            Turn::Ended => Self::TurnEnded,
+            Turn::Blocked => Self::BuildBlocked,
+            Turn::Error => Self::BuildError,
+        }
+    }
+}
+
 impl Pickup {
     #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
+            Self::TurnEnded => "turn_ended",
+            Self::BuildBlocked => "build_blocked",
+            Self::BuildError => "build_error",
             Self::WaitingOnYou => "waiting_on_you",
             Self::WaitingForSlot => "waiting_for_slot",
             Self::Building | Self::Held | Self::Unclaimed => self.label(),
@@ -37,6 +55,9 @@ impl Pickup {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Building => "building",
+            Self::TurnEnded => "turn ended",
+            Self::BuildBlocked => "build blocked",
+            Self::BuildError => "build error",
             Self::Held => "held",
             Self::WaitingOnYou => "waiting on you",
             Self::WaitingForSlot => "waiting for a slot",
@@ -54,7 +75,20 @@ pub fn building(ticket: &crate::Ticket, hold: Option<&Hold>, live: bool) -> bool
 
 #[must_use]
 pub fn classify(building: bool, hold: Option<&str>, question: bool, pull: bool) -> Pickup {
+    classify_turn(None, building, hold, question, pull)
+}
+
+/// A real terminal supersedes the claim fallback. Only a running build outranks a wait.
+#[must_use]
+pub fn classify_turn(
+    turn: Option<crate::herdr::Turn>,
+    fallback: bool,
+    hold: Option<&str>,
+    question: bool,
+    pull: bool,
+) -> Pickup {
     use Pickup::{Building, Held, Unclaimed, WaitingOnYou};
+    let building = turn.map_or(fallback, |t| t == crate::herdr::Turn::Building);
     let rules = [
         (building, Building),
         (hold.is_some_and(|target| target != "owner"), Held),
@@ -63,7 +97,7 @@ pub fn classify(building: bool, hold: Option<&str>, question: bool, pull: bool) 
     rules
         .into_iter()
         .find_map(|(matches, state)| matches.then_some(state))
-        .unwrap_or(Unclaimed)
+        .unwrap_or_else(|| turn.map_or(Unclaimed, Pickup::from))
 }
 
 #[must_use]

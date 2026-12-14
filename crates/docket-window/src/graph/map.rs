@@ -130,9 +130,14 @@ impl Shell {
                         repo.root.to_string_lossy().into_owned(),
                     ))
                     .child(Self::section(&repo.root, tiles.len(), t))
+                    .children(self.epic_message(repo, t, cx))
                     .child(map.group_tiles(
                         &tiles,
-                        |p| graph_tile(&p.summary, p.title.clone(), 100, t),
+                        |p| {
+                            div()
+                                .child(graph_tile(&p.summary, p.title.clone(), 100, t))
+                                .children(self.finished_action(repo, p.id(), t, cx))
+                        },
                         &repo.root,
                         self.ticket_width(),
                         t,

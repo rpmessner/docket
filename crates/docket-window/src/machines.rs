@@ -1,5 +1,7 @@
 //! Local owns its existing Shell. A visited identity owns an independent,
 //! memory-only read model. No far checkout ever enters a local action handler.
+mod action;
+mod decisions;
 mod link;
 #[cfg(test)]
 mod tests;
@@ -165,6 +167,7 @@ fn retain<T: Clone>(new: &mut Section<T>, prev: Option<&Section<T>>) -> bool {
 
 #[derive(Clone, Default)]
 pub(super) struct Machines {
+    answers: decisions::Answers,
     pub(super) selected: Option<String>,
     routes: Vec<Machine>,
     sessions: BTreeMap<Identity, Session>,
@@ -179,6 +182,12 @@ pub(super) struct Machines {
 
 impl Machines {
     const FILE: &'static str = "machine-views.json";
+    pub(super) fn snapshot(&self) -> Self {
+        let mut copy = self.clone();
+        // The capture renderer owns a different GPUI entity map.
+        copy.answers.editors.clear();
+        copy
+    }
     fn current(&self) -> Option<&Identity> {
         let selected = self.selected.as_ref()?;
         self.routes
@@ -248,6 +257,14 @@ impl Machines {
                     session.lost = Some(at);
                 }
                 session.apply(Event::Lost, None);
+                for d in self
+                    .answers
+                    .rows
+                    .iter_mut()
+                    .filter(|d| d.target.machine == *key && d.pending())
+                {
+                    d.disconnect();
+                }
             }
         }
         jobs
@@ -264,7 +281,12 @@ impl Machines {
             size,
             screen: screen.clone(),
             decisions: screen,
-            layout: "Read only".into(),
+            layout: if page.is_some_and(|p| p.tab == Tab::Questions) {
+                "Questions"
+            } else {
+                "Read only"
+            }
+            .into(),
             all_projects: project.is_none(),
             repo: s
                 .and_then(|s| s.projects().into_iter().find(|p| Some(&p.key) == project))
@@ -277,6 +299,9 @@ impl Machines {
 impl Shell {
     pub(super) fn start_machines(&mut self, initial: Option<String>, cx: &Context<Self>) {
         self.machines.selected = initial;
+        if let Some(j) = &self.journal {
+            self.machines.answers.open(&j.0);
+        }
         if let Some(j) = &self.journal
             && let Ok(file) = docket_platform::journal_options()
                 .read(true)
@@ -333,14 +358,21 @@ impl Shell {
             drop(this.update(cx, |s, cx| {
                 s.machines.checking = false;
                 for (route, generation) in s.machines.observe(routes) {
+                    let lookup = s.machines.answers.lookup(&route.key);
                     cx.spawn(async move |this, cx| {
                         let key = route.key.clone();
+                        let machine = route.clone();
                         let result = cx
-                            .background_spawn(async move { transport::fetch(&route) })
+                            .background_spawn(async move { transport::fetch(&route, &lookup) })
                             .await;
                         drop(this.update(cx, |s, cx| {
                             if let Some(session) = s.machines.sessions.get_mut(&key) {
                                 session.finish(generation, result);
+                                if generation == session.generation {
+                                    for req in s.machines.reconcile(&key) {
+                                        Self::dispatch_far(machine.clone(), req, true, cx);
+                                    }
+                                }
                             }
                             cx.notify();
                         }));

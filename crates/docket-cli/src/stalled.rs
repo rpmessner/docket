@@ -77,7 +77,7 @@ impl Report<'_> {
         let mut groups = BTreeMap::new();
         let mut count = 0_usize;
         for row in &self.tickets {
-            if let Accounted::Stalled { root, why } = &row.accounted {
+            if let Some((root, why)) = row.accounted.problem(row.id) {
                 groups.entry(root).or_insert_with(Vec::new).push((row, why));
                 count = count.saturating_add(1);
             }
@@ -118,11 +118,11 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         Ok(snapshot) => {
             let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
             let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&snapshot.builds));
-            (snapshot.ticket_terminals(), Some(capacity))
+            (Some(snapshot.ticket_terminals()), Some(capacity))
         }
         Err(_unavailable) => {
             skipped.push("Terminals were not read.");
-            (BTreeMap::new(), None)
+            (None, None)
         }
     };
     let evidence = Evidence {

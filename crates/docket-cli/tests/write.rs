@@ -85,6 +85,38 @@ mod tests {
     }
 
     #[test]
+    fn finished_epic_notice_only_on_last_close_and_check() {
+        #[derive(serde::Deserialize)]
+        struct Closed {
+            id: String,
+        }
+        let repo = Repo::new();
+        repo.ok(&["update", "test-1", "--type", "epic"]);
+        repo.ok(&["go", "test-1", "--owner"]);
+        let check = || repo.ok(&["check", "--json"]);
+        assert!(!check().contains("epic test-1:"));
+        for title in ["Build", "Verify"] {
+            repo.ok(&["new", title, "--parent", "test-1"]);
+        }
+        let close = |id| {
+            let output = repo.run(
+                env!("CARGO_BIN_EXE_docket"),
+                &["close", id, "--reason", "done"],
+            );
+            assert!(output.status.success(), "{output:?}");
+            let ticket: Closed = serde_json::from_slice(&output.stdout).expect("ticket JSON");
+            assert_eq!(ticket.id, id);
+            String::from_utf8(output.stderr).expect("notice")
+        };
+        assert!(!close("test-1.1").contains("epic test-1:"));
+        assert!(!check().contains("epic test-1:"));
+        let notice = "epic test-1: all 2 tickets are closed; close it or add work";
+        assert!(close("test-1.2").contains(notice));
+        assert!(check().contains(notice));
+        assert!(!close("test-1.2").contains(notice));
+    }
+
+    #[test]
     fn linked_close_keeps_main_approved() {
         let repo = Repo::new();
         let branch = tempfile::tempdir().unwrap();

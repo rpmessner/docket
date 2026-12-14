@@ -59,8 +59,12 @@ fn run() -> Result<ExitCode, CliError> {
                 .map_err(|_arg| help::error(None, &"arguments must be valid UTF-8"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if input == ["remote", "snapshot", "--json"] {
-        remote::snapshot()?;
+    if let [_, verb, ..] = input.as_slice()
+        && (input == ["remote", "snapshot", "--json"]
+            || input == ["remote", "act", "--owner", "--json"]
+            || input == ["remote", "retire", "--json"])
+    {
+        remote::run(verb)?;
         return Ok(ExitCode::SUCCESS);
     }
     match args::parse(&input)? {

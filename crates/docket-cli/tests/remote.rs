@@ -2,15 +2,180 @@ mod support;
 #[cfg(test)]
 mod tests {
     use super::support;
-    use docket_core::remote::{Config, Overview};
+    use docket_core::remote::{
+        self, Args, Card, Config, Lookup, Notice, Outcome, Overview, Receipt, Request,
+    };
     use std::{
         fs::{self, File},
         io::Write,
+        path::Path,
         process::{Command, Stdio},
     };
 
+    fn docket(root: &Path) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
+        cmd.env_clear()
+            .envs(support::sandbox(root))
+            .env("HOME", root)
+            .env("XDG_DATA_HOME", root)
+            .current_dir(root);
+        cmd
+    }
+    fn run(root: &Path, verb: &str, input: &[u8]) -> Vec<u8> {
+        let mut child = docket(root)
+            .args(["remote", verb])
+            .args((verb == "act").then_some("--owner"))
+            .arg("--json")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        output.stdout
+    }
+    fn read(root: &Path, lookup: &[String]) -> Overview {
+        let bytes = serde_json::to_vec(&Lookup {
+            v: 1,
+            read: "overview",
+            lookup,
+        })
+        .unwrap();
+        serde_json::from_slice(&run(root, "snapshot", &bytes)).unwrap()
+    }
+    fn act(root: &Path, r: &Request) -> Receipt {
+        serde_json::from_slice(&run(root, "act", &serde_json::to_vec(r).unwrap())).unwrap()
+    }
+    fn card(data: &Overview) -> &Card {
+        data.projects
+            .first()
+            .unwrap()
+            .sections
+            .questions
+            .rows
+            .as_ref()
+            .unwrap()
+            .first()
+            .unwrap()
+    }
+    fn crash_after_publication(root: &Path, req: &Request) {
+        // Restore the exact durable reservation left before notification and completion.
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct Reservation {
+            digest: String,
+            outcome: Outcome,
+            proof: Proof,
+        }
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct Proof {
+            project: String,
+            target: String,
+            version: String,
+            at: String,
+            message: String,
+        }
+        let path = root
+            .join("docket/remote")
+            .join(format!("{}-{}.json", req.store, req.id));
+        let mut row: Reservation = serde_json::from_reader(File::open(&path).unwrap()).unwrap();
+        row.outcome = Outcome::Pending;
+        remote::save_private(&path, &row).unwrap();
+        let Outcome::Duplicate { original } = act(root, req).outcome else {
+            panic!("expected a duplicate")
+        };
+        assert!(
+            matches!(original.outcome,Outcome::Confirmed{version,notice:Notice::Unknown,..} if version==row.proof.version)
+        );
+        assert_eq!(card(&read(root, &[])).question.history.len(), 1);
+    }
+    fn actions(root: &Path) {
+        let data = read(root, &[]);
+        let q = card(&data);
+        let mut req = Request {
+            v: 1,
+            store: data.store.clone(),
+            id: remote::random_id().unwrap(),
+            project: data.projects.first().unwrap().key.clone(),
+            target: q.question.header.id.clone(),
+            version: q.version.clone(),
+            op: "answer".into(),
+            args: Args::Write {
+                write: "Blue".into(),
+            },
+        };
+        let reply = act(root, &req);
+        let Outcome::Confirmed {
+            version,
+            notice: Notice::Failed,
+            ..
+        } = &reply.outcome
+        else {
+            panic!("{reply:?}")
+        };
+        assert_eq!(
+            act(root, &req).outcome,
+            Outcome::Duplicate {
+                original: Box::new(reply.clone())
+            }
+        );
+        assert_eq!(
+            read(root, std::slice::from_ref(&req.id)).receipts.first(),
+            Some(&reply)
+        );
+        crash_after_publication(root, &req);
+        req.args = Args::Write {
+            write: "Red".into(),
+        };
+        assert!(matches!(act(root, &req).outcome, Outcome::Refused { .. }));
+        req.id = remote::random_id().unwrap();
+        assert!(matches!(act(root, &req).outcome, Outcome::Changed { .. }));
+        req.id = remote::random_id().unwrap();
+        req.args = Args::Empty {};
+        req.version.clone_from(version);
+        req.op = "approve_pull".into();
+        assert!(matches!(act(root, &req).outcome, Outcome::Refused { .. }));
+        req.id = remote::random_id().unwrap();
+        req.op = "reopen".into();
+        assert_eq!(
+            read(root, std::slice::from_ref(&req.id))
+                .receipts
+                .first()
+                .unwrap()
+                .outcome,
+            Outcome::Absent
+        );
+        let retired: Receipt = serde_json::from_slice(&run(
+            root,
+            "retire",
+            &serde_json::to_vec(&req.key()).unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(
+            retired.outcome,
+            Outcome::Changed {
+                reason: "retired".into()
+            }
+        );
+        assert_eq!(
+            act(root, &req).outcome,
+            Outcome::Duplicate {
+                original: Box::new(retired)
+            }
+        );
+        for verb in ["resend_notice", "reopen", "set_aside", "need_evidence"] {
+            req.id = remote::random_id().unwrap();
+            req.op = verb.into();
+            let result = act(root, &req);
+            let Outcome::Confirmed { version, .. } = result.outcome else {
+                panic!("{result:?}")
+            };
+            req.version = version;
+        }
+        assert_eq!(card(&read(root, &[])).question.history.len(), 4);
+    }
     #[test]
-    fn overview_is_headless_and_read_only() {
+    fn overview_and_owner_actions() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let checkout = root.join("sample project");
@@ -23,16 +188,9 @@ mod tests {
                 .success()
         );
         fs::create_dir(root.join("docket")).unwrap();
-        let docket = || {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
-            cmd.env_clear()
-                .envs(support::sandbox(root))
-                .env("HOME", root)
-                .current_dir(&checkout);
-            cmd
-        };
         assert!(
-            docket()
+            docket(root)
+                .current_dir(&checkout)
                 .args(["init", "--prefix", "app"])
                 .status()
                 .unwrap()
@@ -41,33 +199,17 @@ mod tests {
         let ticket = checkout.join("tickets/app-1.md");
         let bytes=b"---\nid: app-1\ntitle: Review this\ntype: task\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-14\nclosed: null\nclose_reason: null\n---\n";
         File::create_new(&ticket).unwrap().write_all(bytes).unwrap();
-        let snapshot = |request: &[u8]| {
-            let mut child = docket()
-                .current_dir(root)
-                .args(["remote", "snapshot", "--json"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child.stdin.take().unwrap().write_all(request).unwrap();
-            let output = child.wait_with_output().unwrap();
-            assert!(output.status.success());
-            output.stdout
-        };
         assert_eq!(
-            snapshot(br#"{"v":2}"#),
+            run(root, "snapshot", br#"{"v":2}"#),
             br#"{"error":"unsupported","supported":[1]}"#
         );
-        let read = || {
-            serde_json::from_slice::<Overview>(&snapshot(
-                br#"{"v":1,"read":"overview","lookup":[]}"#,
-            ))
-            .unwrap()
-        };
-        assert_eq!(read().config, Config::Missing);
-        let config = root.join("docket/config.toml");
-        writeln!(File::create_new(&config).unwrap(), "repos = [{checkout:?}]").unwrap();
-        let reply = read();
+        assert_eq!(read(root, &[]).config, Config::Missing);
+        writeln!(
+            File::create_new(root.join("docket/config.toml")).unwrap(),
+            "repos = [{checkout:?}]"
+        )
+        .unwrap();
+        let reply = read(root, &[]);
         assert_eq!(reply.v, 1);
         assert_eq!(reply.config, Config::Ok);
         let project = reply.projects.first().unwrap();
@@ -88,12 +230,32 @@ mod tests {
         assert!(project.sections.pulls.error.is_some());
         assert_eq!(fs::read(ticket).unwrap(), bytes);
         assert!(
-            !docket()
+            docket(root)
+                .current_dir(&checkout)
+                .args([
+                    "question",
+                    "new",
+                    "--ticket",
+                    "app-1",
+                    "--kind",
+                    "text",
+                    "--title",
+                    "Colour",
+                    "--ask",
+                    "Which colour?"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            !docket(root)
                 .args(["remote", "act", "--json"])
                 .output()
                 .unwrap()
                 .status
                 .success()
         );
+        actions(root);
     }
 }

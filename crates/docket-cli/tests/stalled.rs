@@ -72,6 +72,7 @@ mod tests {
                 .success()
         );
         run(root, &["init", "--prefix", "docket"]);
+        run(root, &["build-limit", "2", "--owner"]);
         for (name, script) in [
             (
                 "hc",
@@ -89,7 +90,10 @@ esac"#,
                 r#"#!/bin/sh
 [ "$1 $2" = 'pr list' ] || exit 1
 [ -f pull ] || exit 1
-echo '[{"number":7,"body":"Fixes docket-dnc.37.3.","files":[],"title":"Rebuild index","headRefName":"feat/docket-dnc.380-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'"#,
+body=docket-dnc.37.3
+branch=docket-dnc.380
+if [ -s pull ]; then body=docket-dnc.380; branch=docket-dnc.37.3; fi
+echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index","headRefName":"feat/'"$branch"'-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'"#,
             ),
         ] {
             let path = root.join(name);
@@ -136,6 +140,171 @@ echo '[{"number":7,"body":"Fixes docket-dnc.37.3.","files":[],"title":"Rebuild i
             }
         }
     }
+    fn add_wait(root: &Path, wait: &str) {
+        match wait {
+            "question" => {
+                run(
+                    root,
+                    &[
+                        "question", "new", "--ticket", ROOT, "--title", "Ship?", "--kind",
+                        "confirm", "--ask", "Ready?",
+                    ],
+                );
+            }
+            "step" => {
+                run(
+                    root,
+                    &[
+                        "step", "create", "Try it", "--then", "Ship", "--ticket", ROOT,
+                    ],
+                );
+            }
+            "pull" => {
+                fs::File::create_new(root.join("pull"))
+                    .unwrap()
+                    .write_all(b"branch match")
+                    .unwrap();
+            }
+            target => {
+                run(
+                    root,
+                    &["hold", ROOT, "--reason", "Wait", "--waits-on", target],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn build_turns_agree_across_commands() {
+        for (wait, kind, pickup) in [
+            ("question", "asked", Some("waiting_on_you")),
+            ("step", "asked", Some("waiting_on_you")),
+            // An active owner hold projects an open step.
+            ("owner", "asked", Some("waiting_on_you")),
+            (LONE, "held", Some("held")),
+            ("pull", "in_review", None),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            fixture(root);
+            add_wait(root, wait);
+            if wait == "owner" || wait == LONE {
+                run(root, &["update", ROOT, "--status", "in_progress"]);
+            }
+            for (state, stopped) in [
+                ("done", "turn_ended"),
+                ("blocked", "build_blocked"),
+                ("error", "build_error"),
+            ] {
+                // Only stalled reads pull requests; ready and capacity stay offline.
+                assert_turn(root, state, kind, pickup.or(Some(stopped)), 0);
+            }
+            assert_turn(root, "working", "building", None, 1);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        for (states, kind, pickup, running) in [
+            ("done", "turn_ended", Some("turn_ended"), 0),
+            ("idle", "turn_ended", Some("turn_ended"), 0),
+            ("blocked", "build_blocked", Some("build_blocked"), 0),
+            ("error", "build_error", Some("build_error"), 0),
+            ("working", "building", None, 1),
+            ("none", "building", None, 1),
+            ("finished", "stalled", Some("unclaimed"), 0),
+            ("scratch", "stalled", Some("unclaimed"), 0),
+            ("done scratch", "turn_ended", Some("turn_ended"), 0),
+            ("done working", "building", None, 1),
+            ("working working", "building", None, 1),
+        ] {
+            assert_turn(root, states, kind, pickup, running);
+        }
+    }
+
+    fn assert_turn(root: &Path, states: &str, kind: &str, pickup: Option<&str>, running: usize) {
+        #[derive(Deserialize)]
+        struct Ready {
+            id: String,
+            pickup: String,
+        }
+        #[derive(Deserialize)]
+        struct Capacity {
+            running: usize,
+            repo_running: usize,
+            next: Vec<String>,
+            excluded: std::collections::BTreeMap<String, usize>,
+        }
+        let mut entries = Vec::new();
+        let mut replies = Vec::new();
+        for (i, state) in states.split_whitespace().enumerate() {
+            entries.push(format!(r#"{{"address":"t{i}","state":"live"}}"#));
+            let life = if state == "finished" {
+                "finished"
+            } else {
+                "live"
+            };
+            let scratch = if state == "scratch" { "1" } else { "0" };
+            let native = match state {
+                "none" => "null".into(),
+                "scratch" | "finished" => r#"{"state":"working"}"#.into(),
+                _ => format!(r#"{{"state":"{state}"}}"#),
+            };
+            replies.push(format!(r#"t{i}) echo '{{"state":"{life}","labels":{{"ticket":"{ROOT}","scratch":"{scratch}"}},"status":{native}}}' ;;"#));
+        }
+        let script = format!(
+            "#!/bin/sh\ncase \"$2\" in\n--json) echo '{{\"terminals\":[{}]}}' ;;\n{}\nesac\n",
+            entries.join(","),
+            replies.join("\n")
+        );
+        fs::File::create(root.join("hc"))
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        let report: Report = serde_json::from_str(&run(root, &["stalled", "--json"])).unwrap();
+        for row in report.tickets {
+            let expected = if row.id == ROOT {
+                kind
+            } else if row.id == LONE
+                || matches!(
+                    kind,
+                    "turn_ended" | "build_blocked" | "build_error" | "stalled"
+                )
+            {
+                "stalled"
+            } else {
+                "blocked_by"
+            };
+            assert_eq!(row.accounted.kind, expected, "{states} {}", row.id);
+        }
+        let ready: Vec<Ready> =
+            serde_json::from_str(&run(root, &["ready", "--go", "--json"])).unwrap();
+        assert_eq!(
+            ready
+                .iter()
+                .find(|r| r.id == ROOT)
+                .map(|r| r.pickup.as_str()),
+            pickup,
+            "{states}"
+        );
+        let capacity: Capacity = serde_json::from_str(&run(root, &["capacity", "--json"])).unwrap();
+        assert_eq!(
+            (capacity.running, capacity.repo_running),
+            (running, running),
+            "{states}"
+        );
+        if kind != "stalled" {
+            assert_eq!(
+                capacity.excluded.get(pickup.unwrap_or("building")),
+                Some(&1),
+                "{states}"
+            );
+        }
+        assert_eq!(
+            capacity.next.iter().any(|id| id == ROOT),
+            pickup == Some("unclaimed")
+        );
+    }
+
     #[test]
     fn aged_rescope_reports_the_reason_and_stalls_dependants() {
         let dir = tempfile::tempdir().unwrap();
@@ -150,6 +319,9 @@ echo '[{"number":7,"body":"Fixes docket-dnc.37.3.","files":[],"title":"Rebuild i
         serde_json::to_writer(fs::File::create(path).unwrap(), &hold).unwrap();
         report(root, "stalled");
         assert!(run(root, &["stalled", "--json"]).contains("without a wait target: Check layout"));
+        assert_turn(root, "done", "stalled", Some("held"), 0);
+        assert!(run(root, &["stalled", "--json"]).contains("without a wait target: Check layout"));
+        assert_turn(root, "working", "building", None, 1);
     }
 
     #[test]
@@ -200,8 +372,8 @@ echo '[{"number":7,"body":"Fixes docket-dnc.37.3.","files":[],"title":"Rebuild i
             .unwrap();
         assert!(out.status.success(), "{out:?}");
         let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
-        assert!(text.contains("docket-dnc.37.3 Land integration — no build"));
-        assert!(text.contains("docket-dnc.38 Choose an owner — no build"));
+        assert!(text.contains("docket-dnc.37.3 Land integration — build status unknown"));
+        assert!(text.contains("docket-dnc.38 Choose an owner — build status unknown"));
         assert_eq!(
             text.lines()
                 .filter(|line| line.starts_with("  docket-"))
@@ -240,7 +412,6 @@ echo '[{"number":7,"body":"Fixes docket-dnc.37.3.","files":[],"title":"Rebuild i
         );
         report(root, "asked");
         fs::File::create_new(root.join("live")).unwrap();
-        run(root, &["build-limit", "2", "--owner"]);
         let live = report(root, "building");
         assert!(
             live.tickets

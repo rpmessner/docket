@@ -132,14 +132,12 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
     writeln!(out, "\n{}", ticket.body)
 }
 pub(crate) fn live_labels() -> io::Result<Option<std::collections::BTreeSet<String>>> {
-    Ok(live_builds()?
-        .as_deref()
-        .map(docket_core::herdr::building_ids))
+    Ok(observe()?.map(|s| docket_core::herdr::building_ids(&s.builds)))
 }
 
-fn live_builds() -> io::Result<Option<Vec<String>>> {
-    match docket_core::herdr::live_builds() {
-        Ok(labels) => Ok(Some(labels)),
+fn observe() -> io::Result<Option<docket_core::herdr::Snapshot>> {
+    match docket_core::herdr::snapshot() {
+        Ok(snapshot) => Ok(Some(snapshot)),
         Err(_unavailable) => {
             writeln!(
                 io::stderr().lock(),
@@ -175,12 +173,20 @@ struct Ready<'a> {
 #[derive(Default)]
 pub(super) struct Facts {
     waits: std::collections::BTreeMap<String, docket_core::capacity::SlotWait>,
+    terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
     questions: Vec<docket_core::question::Question>,
     steps: std::collections::BTreeSet<String>,
 }
 impl Facts {
-    pub(super) fn read(repo: &Repository) -> io::Result<Self> {
+    pub(super) fn read(
+        repo: &Repository,
+        snapshot: Option<&docket_core::herdr::Snapshot>,
+    ) -> io::Result<Self> {
+        let terminals = match snapshot {
+            Some(observed) => observed.ticket_terminals(),
+            None => std::collections::BTreeMap::new(),
+        };
         let holds = repo
             .active_holds(&docket_core::coordinator::Config::read()?.repos)
             .map_err(io::Error::other)?;
@@ -205,43 +211,33 @@ impl Facts {
         };
         Ok(Self {
             waits: std::collections::BTreeMap::new(),
+            terminals,
             holds,
             questions,
             steps,
         })
     }
-    fn for_go(
-        repo: &Repository,
-        builds: Option<&[String]>,
-        live: Option<&std::collections::BTreeSet<String>>,
-    ) -> io::Result<Self> {
-        let facts = Self::read(repo)?;
-        let Some(ids) = live else { return Ok(facts) };
-        let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
-        let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds);
-        Ok(facts.with_slots(repo, &capacity, ids))
-    }
     pub(super) fn with_slots(
         mut self,
         repo: &Repository,
         capacity: &docket_core::capacity::Capacity,
-        live: &std::collections::BTreeSet<String>,
     ) -> Self {
         self.waits = capacity.slot_waits(repo, |t| {
-            self.base_pickup(t, live.contains(&t.id)) == docket_core::pickup::Pickup::Unclaimed
+            self.base_pickup(t) == docket_core::pickup::Pickup::Unclaimed
         });
         self
     }
-    pub(super) fn pickup(&self, ticket: &Ticket, live: bool) -> docket_core::pickup::Pickup {
+    pub(super) fn pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
         if self.waits.contains_key(&ticket.id) {
             return docket_core::pickup::Pickup::WaitingForSlot;
         }
-        self.base_pickup(ticket, live)
+        self.base_pickup(ticket)
     }
-    fn base_pickup(&self, ticket: &Ticket, live: bool) -> docket_core::pickup::Pickup {
+    fn base_pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
         let hold = self.holds.get(&ticket.id);
-        docket_core::pickup::classify(
-            docket_core::pickup::building(ticket, hold, live),
+        docket_core::pickup::classify_turn(
+            self.terminals.get(&ticket.id).map(|build| build.turn),
+            docket_core::pickup::building(ticket, hold, false),
             hold.map(|h| h.waits_on.as_str()),
             self.steps.contains(&ticket.id)
                 || docket_core::pickup::open_question(&self.questions, &ticket.id).is_some(),
@@ -260,6 +256,27 @@ fn filter_description(status: Option<&str>, kind: Option<&str>) -> String {
     .join(", ")
 }
 
+// Count by type, independent of the status filter. Open epics are containers.
+fn ready_counts(
+    repo: &Repository,
+    kind: Option<&str>,
+    live: Option<&std::collections::BTreeSet<String>>,
+) -> (usize, usize) {
+    use docket_core::graph::{State, state};
+    let mut blocked = 0_usize;
+    let mut active = 0_usize;
+    for ticket in repo.list(None, kind) {
+        match state(repo, ticket, live) {
+            State::Building => active = active.saturating_add(1),
+            State::Blocked if ticket.ticket_type != TicketType::Epic && !ticket.is_backlogged() => {
+                blocked = blocked.saturating_add(1);
+            }
+            State::Closed | State::Ready | State::Blocked => (),
+        }
+    }
+    (blocked, active)
+}
+
 pub(crate) fn tickets(
     repo: &Repository,
     status: Option<&str>,
@@ -267,13 +284,15 @@ pub(crate) fn tickets(
     list: List,
     use_json: bool,
 ) -> io::Result<()> {
-    let builds = if matches!(list, List::All) {
+    let snapshot = if matches!(list, List::All) {
         None
     } else {
-        live_builds()?
+        observe()?
     };
-    let snapshot = builds.as_deref().map(docket_core::herdr::building_ids);
-    let live = snapshot.as_ref();
+    let ids = snapshot
+        .as_ref()
+        .map(|s| docket_core::herdr::building_ids(&s.builds));
+    let live = ids.as_ref();
     let mut tickets = match list {
         List::Unmarked => repo
             .waiting_go(live)
@@ -288,13 +307,19 @@ pub(crate) fn tickets(
         List::All => repo.list(status, kind),
     };
     let facts = if matches!(list, List::Go { .. }) {
-        Facts::for_go(repo, builds.as_deref(), live)?
+        let facts = Facts::read(repo, snapshot.as_ref())?;
+        if let Some(observed) = &snapshot {
+            let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
+            let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&observed.builds));
+            facts.with_slots(repo, &capacity)
+        } else {
+            facts
+        }
     } else {
         Facts::default()
     };
     if matches!(list, List::Go { unclaimed: true }) {
-        tickets
-            .retain(|ticket| facts.pickup(ticket, false) == docket_core::pickup::Pickup::Unclaimed);
+        tickets.retain(|ticket| facts.pickup(ticket) == docket_core::pickup::Pickup::Unclaimed);
     }
     if use_json {
         if matches!(list, List::All) {
@@ -307,7 +332,7 @@ pub(crate) fn tickets(
                     ticket,
                     stale_claim: docket_core::graph::stale_claim(ticket, live)
                         && repo.owner_hold(&ticket.id, live).is_none(),
-                    pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket, false)),
+                    pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
                     why: facts.waits.get(&ticket.id).copied(),
                     hold: facts.holds.get(&ticket.id),
                     pulls_checked: matches!(list, List::Go { .. }).then_some(false),
@@ -325,22 +350,7 @@ pub(crate) fn tickets(
             return writeln!(out, "No matching approved work is ready.");
         }
         if matches!(list, List::Ready) {
-            // Count by type, independent of the status filter. An open epic is
-            // a container, not blocked work. Reuse the core eligibility rule.
-            let mut blocked = 0_usize;
-            let mut active = 0_usize;
-            for ticket in repo.list(None, kind) {
-                use docket_core::graph::{State, state};
-                match state(repo, ticket, live) {
-                    State::Building => active = active.saturating_add(1),
-                    State::Blocked
-                        if ticket.ticket_type != TicketType::Epic && !ticket.is_backlogged() =>
-                    {
-                        blocked = blocked.saturating_add(1);
-                    }
-                    State::Closed | State::Ready | State::Blocked => (),
-                }
-            }
+            let (blocked, active) = ready_counts(repo, kind, live);
             let scope = if filters.is_empty() {
                 String::new()
             } else {

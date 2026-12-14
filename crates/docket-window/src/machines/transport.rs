@@ -66,11 +66,31 @@ pub(super) enum Problem {
     Lost,
 }
 
-pub(super) fn fetch(machine: &Machine) -> Result<Overview, Problem> {
+pub(super) fn send(machine: &Machine, op: herdr::Far<'_>) -> Option<docket_core::remote::Receipt> {
+    let deadline = Instant::now().checked_add(Duration::from_secs(15))?;
+    if !directory()?
+        .iter()
+        .any(|m| m.key == machine.key && m.name == machine.name && m.state == "connected")
+    {
+        return None;
+    }
+    let Ok(reply) = herdr::far::<Reply>(&machine.name, deadline, op) else {
+        return None;
+    };
+    if reply.code != 0 || reply.timed_out || reply.truncated {
+        return None;
+    }
+    let Ok(receipt) = serde_json::from_slice(&decode(&reply.stdout)?) else {
+        return None;
+    };
+    Some(receipt)
+}
+
+pub(super) fn fetch(machine: &Machine, lookup: &[String]) -> Result<Overview, Problem> {
     let deadline = Instant::now()
         .checked_add(Duration::from_secs(15))
         .ok_or(Problem::Failed("Invalid deadline"))?;
-    let reply = herdr::overview::<Reply>(&machine.name, deadline);
+    let reply = herdr::far::<Reply>(&machine.name, deadline, herdr::Far::Snapshot(lookup));
     // The route may have been renamed or replaced during exec. Never install
     // data solely on the strength of the alias we submitted.
     if !directory().is_some_and(|list| {
@@ -87,8 +107,10 @@ fn unpack(reply: &Reply) -> Result<Overview, Problem> {
     struct Version {
         v: Option<u32>,
         error: Option<String>,
+        as_of: Option<String>,
+        store: Option<String>,
     }
-    const INVALID: Problem = Problem::Failed("Incomplete snapshot");
+    const INVALID: Problem = Problem::Failed("Incomplete reply from docket");
     if reply.timed_out || reply.truncated {
         return Err(INVALID);
     }
@@ -106,23 +128,33 @@ fn unpack(reply: &Reply) -> Result<Overview, Problem> {
         {
             return Err(Problem::Old);
         }
-        return Err(Problem::Failed("The snapshot command failed"));
+        return Err(Problem::Failed("Couldn’t read the projects"));
     }
     let bytes = decode(&reply.stdout).ok_or(INVALID)?;
     let value: Version = serde_json::from_slice(&bytes).map_err(|_error| INVALID)?;
     if value.error.as_deref() == Some("unsupported") || value.v.is_some_and(|v| v != 1) {
         return Err(Problem::Old);
     }
+    if value.v == Some(1) && value.as_of.is_some() && value.store.is_none() {
+        return Err(Problem::Old);
+    }
     let data: Overview = serde_json::from_slice(&bytes).map_err(|_error| INVALID)?;
     let mut keys = BTreeSet::new();
     if data.as_of.is_empty()
+        || data.store.is_empty()
         || (data.config == Config::Error && data.reason.is_none())
         || data.projects.iter().any(|p| {
             let s = &p.sections;
+            let mut targets = BTreeSet::new();
             p.key.is_empty()
                 || p.name.is_empty()
                 || !keys.insert(&p.key)
                 || !s.questions.valid()
+                || s.questions.rows.iter().flatten().any(|q| {
+                    q.version.is_empty()
+                        || q.question.header.id.is_empty()
+                        || !targets.insert(&q.question.header.id)
+                })
                 || !s.steps.valid()
                 || !s.go.valid()
                 || !s.pulls.valid()
@@ -167,7 +199,7 @@ mod tests {
     use super::{Problem, Reply, unpack};
     #[test]
     fn only_complete_compatible_replies_install() {
-        let mut r:Reply=serde_json::from_str(r#"{"code":0,"signal":null,"timed_out":false,"truncated":false,"stdout":"eyJ2IjoxLCJhc19vZiI6IjIwMjYtMTItMTRUMDA6MDA6MDBaIiwiY29uZmlnIjoib2siLCJyZWFzb24iOm51bGwsInByb2plY3RzIjpbXSwibmV4dCI6bnVsbH0=","stderr":""}"#).unwrap();
+        let mut r:Reply=serde_json::from_str(r#"{"code":0,"signal":null,"timed_out":false,"truncated":false,"stdout":"eyJ2IjoxLCJzdG9yZSI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwicmVjZWlwdHMiOltdLCJhc19vZiI6IjIwMjYtMTItMTRUMDA6MDA6MDBaIiwiY29uZmlnIjoib2siLCJyZWFzb24iOm51bGwsInByb2plY3RzIjpbXSwibmV4dCI6bnVsbH0=","stderr":""}"#).unwrap();
         assert!(unpack(&r).unwrap().projects.is_empty());
         r.truncated = true;
         assert!(matches!(unpack(&r), Err(Problem::Failed(_))));

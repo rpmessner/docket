@@ -206,7 +206,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--unclaimed",
                 "",
-                "With --go, omit holds and open owner questions. Pull requests are not checked."
+                "With --go, omit known builds, holds, owner waits and slot waits. Check capacity and pull requests separately."
             )
         ],
         ["ready", "ready --type bug", "ready --go --json"],

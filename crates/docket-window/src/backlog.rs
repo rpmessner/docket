@@ -60,6 +60,7 @@ mod tests {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Place {
+    Epic,
     Go,
     Timeline,
     Backlog,
@@ -150,6 +151,7 @@ impl Shell {
             Some(Effect::Postpone) => Some(Triage::Park),
             Some(Effect::Reopen) => Some(Triage::BringBack),
             Some(Effect::Approve) => Some(Triage::MarkGo),
+            Some(Effect::Finish) if key.1 == Place::Epic => Some(Triage::CloseFinished),
             Some(Effect::Finish) => Some(Triage::CloseStale),
             Some(Effect::Restore) => None,
             Some(Effect::Edit) | None => return,
@@ -226,6 +228,7 @@ impl Shell {
                             Some(Triage::BringBack) => "Brought back",
                             Some(Triage::MarkGo) => "Marked go",
                             Some(Triage::CloseStale) => "Closed as stale",
+                            Some(Triage::CloseFinished) => "Epic closed",
                             Some(Triage::StillWanted) => "Still wanted",
                             None => "",
                         }
@@ -355,7 +358,8 @@ impl Shell {
         t.button(
             SharedString::from(format!("{id}-{label}")),
             label.into(),
-            matches!(label, "Park" | "Bring back"),
+            matches!(label, "Park" | "Bring back")
+                || (place.1 == Place::Epic && event != Event::Cancel),
         )
         .map(crate::hit!(format!("{id} {label}")))
         .map(crate::hit!(format!("backlog {label} {id}")))
@@ -364,6 +368,57 @@ impl Shell {
             s.park_event(key.clone(), &target, event, cx);
         }))
     }
+    pub(crate) fn finished_action(
+        &self,
+        repo: &Repository,
+        id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let count = repo.finished_epic(id)?;
+        let place = (repo.root.as_path(), Place::Epic);
+        let state = self
+            .parked_row(place)
+            .filter(|r| r.id == id)
+            .map(|r| r.state);
+        let button = |label, event| Self::row_button(place, id, label, event, t, cx);
+        // Leave the center of a compact map tile available for opening the epic.
+        let line = div()
+            .flex()
+            .justify_between()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_xs();
+        let label = format!("Finished · {count} closed");
+        match state {
+            Some(State::Writing | State::Done) => None,
+            Some(State::Confirming) => Some(
+                line.child("Close epic? Undo reopens without restoring Go.")
+                    .child(button("Confirm", Event::Confirm))
+                    .child(button("Cancel", Event::Cancel)),
+            ),
+            _ => Some(
+                line.child(
+                    div()
+                        .text_color(rgb(t.accent))
+                        .map(crate::hit!(label.clone()))
+                        .child(label),
+                )
+                .child(button("Close epic", Event::Close)),
+            ),
+        }
+    }
+
+    pub(crate) fn epic_message(
+        &self,
+        repo: &Repository,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        self.park_message((&repo.root, Place::Epic), t, cx)
+    }
+
     pub(crate) fn park_message(
         &self,
         place: (&std::path::Path, Place),

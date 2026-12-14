@@ -1,4 +1,8 @@
-//! Read-only overview. Keys are opaque to the receiving window, never local paths.
+//! Keys are opaque to the receiving window, never local paths.
+mod actions;
+pub use actions::*;
+#[cfg(test)]
+mod tests;
 use crate::{Repository, graph, question::Question, steps::OwnerStep};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf};
@@ -6,6 +10,8 @@ use std::{collections::BTreeSet, path::PathBuf};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Overview {
     pub v: u32,
+    pub store: String,
+    pub receipts: Vec<Receipt>,
     pub as_of: String,
     pub config: Config,
     pub reason: Option<String>,
@@ -38,7 +44,7 @@ pub struct Project {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sections {
-    pub questions: Section<Question>,
+    pub questions: Section<Card>,
     pub steps: Section<OwnerStep>,
     pub go: Section<Work>,
     pub pulls: Section<Pull>,

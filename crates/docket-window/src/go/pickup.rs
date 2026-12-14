@@ -3,7 +3,7 @@ use docket_core::{
     Repository, Ticket,
     capacity::SlotWait,
     graph,
-    pickup::{Pickup, classify, open_question},
+    pickup::{Pickup, classify_turn, open_question},
 };
 use std::{
     collections::BTreeMap,
@@ -36,6 +36,7 @@ impl Model {
         root: &Path,
         ticket: &'a Ticket,
         building: bool,
+        build: Option<&docket_core::herdr::Build>,
     ) -> Approved<'a> {
         let id = &ticket.id;
         let hold = self.holds.get(root).and_then(|map| map.get(id));
@@ -53,13 +54,14 @@ impl Model {
                 })
                 .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created))
         });
-        let state = classify(
+        let state = classify_turn(
+            build.map(|b| b.turn),
             building,
             target,
             question.is_some() || step.is_some(),
             pull.is_some(),
         );
-        let reason = if building {
+        let reason = if state == Pickup::Building {
             None
         } else {
             hold.map(|h| h.reason.clone())
@@ -93,7 +95,13 @@ impl Shell {
         let no_pulls = Feed::default();
         let mut waits = capacity.slot_waits(repo, |ticket| {
             let building = graph::building(ticket, self.live.as_ref());
-            let row = model.pickup(&no_pulls, &repo.root, ticket, building);
+            let row = model.pickup(
+                &no_pulls,
+                &repo.root,
+                ticket,
+                building,
+                self.terminals.get(&ticket.id),
+            );
             row.state == Pickup::Unclaimed
         });
         waits.retain(|id, _| self.pulls.branch_pull(&repo.root, id).is_none());
@@ -101,12 +109,12 @@ impl Shell {
     }
 
     pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
-        use docket_core::stalled::{Accounted, Evidence, account};
+        use docket_core::stalled::{Evidence, account};
         let Some(model) = &self.model else {
             return Vec::new();
         };
         let evidence = Evidence {
-            terminals: self.terminals.clone(),
+            terminals: self.live.as_ref().map(|_| self.terminals.clone()),
             capacity: Some(model.limits.capacity(
                 repo.prefix(),
                 repo.repo_limit,
@@ -120,9 +128,8 @@ impl Shell {
         let mut rows: Vec<_> = account(repo, &evidence)
             .into_iter()
             .filter_map(|(id, value)| {
-                let Accounted::Stalled { root, why } = value else {
-                    return None;
-                };
+                let (root, why) = value.problem(&id)?;
+                let root = root.to_owned();
                 let title = repo.get(&id)?.title.clone();
                 Some(docket_wire::StalledTicket {
                     id,
@@ -165,8 +172,8 @@ impl Shell {
             return Vec::new();
         };
         let waits = self.slot_waits(repo);
-        // A new blocker removes a ready edge, not a running build.
-        let running = self.live.iter().flatten().filter(|id| !queue.contains(*id));
+        // A new blocker removes a ready edge, not a live build terminal.
+        let running = self.terminals.keys().filter(|id| !queue.contains(*id));
         queue
             .iter()
             .chain(running)
@@ -179,6 +186,7 @@ impl Shell {
                     ticket,
                     graph::building(ticket, self.live.as_ref())
                         && repo.owner_hold(id, self.live.as_ref()).is_none(),
+                    self.terminals.get(id),
                 );
                 if let Some(why) = waits.get(id) {
                     row.state = Pickup::WaitingForSlot;

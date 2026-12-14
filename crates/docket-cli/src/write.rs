@@ -125,8 +125,14 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         return output::ticket(&existing(&repo, id)?, args.json).map_err(CliError::Stdout);
     }
     let mut removed = None;
+    let mut finished = None;
     let ticket = Repository::write(root, |repo| match (args.cmd.path, args.words.as_slice()) {
-        ("close", [id]) => close::edit(existing(repo, id)?, &options),
+        ("close", [id]) => {
+            finished = repo
+                .epic_finished_by(id)
+                .map(|(epic, count)| docket_core::check::finished_notice(epic, count));
+            close::edit(existing(repo, id)?, &options)
+        }
         ("dep add", [id, blocker]) => dep::edit(existing(repo, id)?, "add", blocker),
         ("dep rm", [id, blocker]) => {
             let ticket = existing(repo, id)?;
@@ -155,6 +161,9 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
             removed_blocker,
         })
         .map_err(CliError::Stdout);
+    }
+    if let Some(notice) = finished {
+        writeln!(io::stderr().lock(), "{notice}")?;
     }
     output::ticket(&ticket, args.json).map_err(CliError::Stdout)
 }

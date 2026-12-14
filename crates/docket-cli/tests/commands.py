@@ -387,6 +387,24 @@ esac
                 if slots is not None:
                     self.assertEqual(cap['excluded']['waiting_for_slot'], len(ids) - slots)
 
+    def test_stopped_turn_outranks_slot_wait_and_wait_accounts_for_dependants(self):
+        self.capacity_fixture()
+        for ident, blockers in [('test-1', []), ('test-2', []), ('test-3', ['test-2'])]:
+            self.put(ident, blocked_by=blockers)
+            self.read('go', ident, '--owner')
+        (self.root / 'hc').write_text('''#!/bin/sh
+case "$1" in
+ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
+get) echo '{"state":"live","labels":{"ticket":"test-1"},"status":{"state":"done"}}' ;;
+esac
+''')
+        self.assertEqual([r['pickup'] for r in self.read('ready', '--go', '--json')],
+                         ['turn_ended', 'waiting_for_slot'])
+        self.assertEqual({r['id']: r['accounted']['kind'] for r in self.read('stalled', '--json')['tickets']},
+                         {'test-1': 'turn_ended', 'test-2': 'waiting_for_slot', 'test-3': 'blocked_by'})
+        counts = self.read('capacity', '--json')['excluded']
+        self.assertEqual((counts['turn_ended'], counts['waiting_for_slot']), (1, 1))
+
     def test_capacity_filters_pickup_before_filling_slots(self):
         self.capacity_fixture()
         for ident in ['test-1', 'test-2', 'test-3', 'test-4', 'test-5', 'test-6']:

@@ -77,7 +77,9 @@ fn wait_line(repo: &Repository, ticket: &Ticket, state: State) -> Option<String>
 fn approved_foreign_waits(repo: &Repository) -> Vec<(&Ticket, String)> {
     repo.list(None, None)
         .into_iter()
-        .filter(|ticket| repo.go_source(&ticket.id).is_some())
+        .filter(|ticket| {
+            repo.go_source(&ticket.id).is_some() && repo.finished_epic(&ticket.id).is_none()
+        })
         .filter_map(|ticket| {
             let labels = ticket
                 .foreign_blockers
@@ -118,6 +120,7 @@ impl Shell {
         if let Some((index, id)) = &self.go.inline
             && let Some(ticket) = repo.get(id)
             && ticket.own_go().is_some()
+            && repo.finished_epic(id).is_none()
         {
             rows.insert((*index).min(rows.len()), ticket);
         }
@@ -127,16 +130,19 @@ impl Shell {
             .text_sm()
             .children(self.connection_panel(&repo.root, t, cx))
             .child(self.go_bar(t, ids, cx))
+            .children(self.epic_message(repo, t, cx))
             .children(self.park_message((&repo.root, Go), t, cx));
         let stalled = self.stalled(repo);
         let ids: BTreeSet<_> = stalled.iter().map(|row| &row.id).collect();
         let mut approved = self.approved(repo);
         panel = panel.children(self.limit_notice(repo, &approved, t));
-        approved.retain(|row| !ids.contains(&row.ticket.id));
+        approved.retain(|row| {
+            !ids.contains(&row.ticket.id) && repo.finished_epic(&row.ticket.id).is_none()
+        });
         let mut blocked = approved_foreign_waits(repo);
         blocked.retain(|(ticket, _)| !ids.contains(&ticket.id));
-        let new = repo.new_tickets();
-        if new.is_empty()
+        let mut sections = self.new_and_finished_rows(repo, t, cx);
+        if sections.is_empty()
             && rows.is_empty()
             && approved.is_empty()
             && blocked.is_empty()
@@ -145,7 +151,6 @@ impl Shell {
             panel = panel.child(Self::empty_go(repo, t));
         }
         let date = today();
-        let mut sections = Vec::new();
         let split = rows.partition_point(|r| ready(r));
         let heading = Self::go_heading;
         let mut decisions = rows.iter().enumerate().map(|(index, ticket)| {
@@ -156,11 +161,7 @@ impl Shell {
             };
             self.go_row(repo, ticket, index, &age, t, cx)
         });
-        if !new.is_empty() {
-            sections.push(heading("New, needs your decision"));
-            sections.extend(new.iter().map(|ticket| Self::new_row(repo, ticket, t, cx)));
-        }
-        if split > 0 && (!new.is_empty() || split < rows.len() || !stalled.is_empty()) {
+        if split > 0 && (!sections.is_empty() || split < rows.len() || !stalled.is_empty()) {
             sections.push(heading("Ready"));
         }
         sections.extend(decisions.by_ref().take(split));
@@ -238,6 +239,33 @@ impl Shell {
                 .map(crate::hit!(message))
                 .child(message)
         })
+    }
+
+    fn new_and_finished_rows(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Vec<Div> {
+        let mut rows = Vec::new();
+        let new = repo.new_tickets();
+        if !new.is_empty() {
+            rows.push(Self::go_heading("New, needs your decision"));
+            rows.extend(new.iter().map(|ticket| Self::new_row(repo, ticket, t, cx)));
+        }
+        let mut finished = repo
+            .list(None, Some("epic"))
+            .into_iter()
+            .filter_map(|epic| {
+                self.finished_action(repo, &epic.id, t, cx).map(|action| {
+                    column()
+                        .px_3()
+                        .py_2()
+                        .child(format!("{} · {}", epic.id, epic.title))
+                        .child(action)
+                })
+            })
+            .peekable();
+        if finished.peek().is_some() {
+            rows.push(Self::go_heading("Finished epics"));
+            rows.extend(finished);
+        }
+        rows
     }
 
     fn stalled_row(

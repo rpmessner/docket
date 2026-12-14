@@ -2,17 +2,17 @@
 id: docket-cl2
 title: "docket stalled counts a build terminal whose turn is done as building"
 type: bug
-status: deferred
+status: closed
 priority: 2
-parent: null
+parent: docket-akf
 blocked_by: []
 related: []
 supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "A build terminal whose turn ended, is blocked or failed no longer counts as building: stalled and ready report turn_ended, build_blocked and build_error, after working builds and after real waits (question, owner step, hold, open pull request); scratch terminals never count; gate exits 0 on the integration tip. Open: install waits for the skills fix to go-state.py."
 ---
 
 ## What happens
