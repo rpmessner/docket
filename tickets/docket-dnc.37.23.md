@@ -2,7 +2,7 @@
 id: docket-dnc.37.23
 title: "Pull request card: send a failing or conflicting pull request back for a fix"
 type: feature
-status: open
+status: closed
 priority: 1
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Failing and conflicting pull request rows get Send back for a fix: local record per URL and head, one-line notice to the coordinator through the approval delivery path, Sent back receipt, button returns on a new failing head; docket pull sent-back lists them; never an approval; rendered tests and gate pass."
 ---
 
 Owner, 2026-12-13: 'when a PR card has its associated PR fail a ci check, we should get a button to send it back for a fix; same with merge conflicts.' Today such a row shows 'Checks failed' or 'Resolve conflicts', has no Approve button, and offers nothing to do: the owner has to tell a coordinator in chat.
