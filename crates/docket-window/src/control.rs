@@ -109,7 +109,13 @@ impl Shell {
         let (selection, zoom, pan) = self.graph.state();
         let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
         let backlog = self.backlog_ids();
+        let stalled: std::collections::BTreeMap<_, _> = repos()
+            .filter_map(|(_, r)| r.readable())
+            .map(|repo| (repo.root.clone(), self.stalled(repo)))
+            .collect();
         WindowState {
+            stalled_by_repo: stalled.iter().map(|(r, v)| (r.clone(), v.len())).collect(),
+            stalled,
             requests: self.pending_requests(),
             backlog_by_repo: backlog.iter().map(|(r, v)| (r.clone(), v.len())).collect(),
             backlog,
