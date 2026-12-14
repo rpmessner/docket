@@ -97,7 +97,7 @@ impl Route {
 impl std::fmt::Display for Route {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotConfigured => f.write_str("not a configured repo: no notice sent"),
+            Self::NotConfigured => f.write_str("this repo is not in the owner's docket config; the window will not show this; run docket repo request"),
             Self::Label { address } => write!(f, "{address} (role=coordinator)"),
             Self::Agent { address } => write!(f, "{address} (independent agent)"),
             Self::Repo { address } => write!(f, "{address} (repo config)"),
@@ -245,6 +245,10 @@ impl Config {
             .filter(|_| common.ends_with(".git"))
             .map(Path::to_owned);
         Some(Scope { main, hint })
+    }
+    #[must_use]
+    pub fn contains(&self, root: &Path) -> bool {
+        self.scope(root).is_some()
     }
     #[must_use]
     pub fn resolve(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Route {

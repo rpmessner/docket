@@ -294,12 +294,49 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "repo",
+        "Request a place in the owner's window.",
+        "request | withdraw",
+        "Run in the checkout. Only the owner can add it.",
+        &[],
+        ["repo request", "repo withdraw"],
+        "Request status."
+    ),
+    command!(
+        Write,
+        "repo request",
+        "Ask the owner to add this checkout.",
+        "",
+        "Run docket check first. The owner reviews the path in the window.",
+        &[],
+        ["repo request", "repo request --json"],
+        "Request status."
+    ),
+    command!(
+        Write,
+        "repo withdraw",
+        "Withdraw this checkout's pending request.",
+        "",
+        "Does not remove configured repos.",
+        &[],
+        ["repo withdraw", "repo withdraw --json"],
+        "Request status."
+    ),
+    command!(
+        Write,
         "init",
         "Create tickets/ and docket.toml.",
-        "[--prefix P]",
-        "Run once in a new Git checkout. Refuses if either path exists.\nStart the prefix with a lowercase ASCII letter, then use lowercase\nletters, digits or underscores. Next run docket new 'First task'.",
-        &[("--prefix", "P", "Ticket ID prefix. Default: app.")],
-        ["init", "init --prefix demo"],
+        "[--prefix P | --adopt]",
+        "For a new Git checkout, use --prefix. Start with a lowercase ASCII\nletter, then use lowercase letters, digits or underscores.\nFor existing tickets/ use --adopt. Empty or mixed sets of IDs are\nrefused. Neither mode overwrites docket.toml.",
+        &[
+            ("--prefix", "P", "Ticket ID prefix. Default: app."),
+            (
+                "--adopt",
+                "",
+                "Keep existing tickets/ and infer one prefix from ticket IDs. Then run docket check and docket repo request."
+            )
+        ],
+        ["init", "init --prefix demo", "init --adopt"],
         "Created paths and prefix as text, or JSON when piped."
     ),
     command!(

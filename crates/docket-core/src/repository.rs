@@ -160,6 +160,33 @@ impl Repository {
         Ok(repo)
     }
 
+    /// Record the single prefix found in existing tickets without rewriting them.
+    /// # Errors
+    /// Refuses invalid tickets, ambiguous prefixes and existing config.
+    pub fn adopt(root: &Path) -> Result<String, RepositoryError> {
+        Self::with_write_lock(root, || {
+            let repo = Self::local_snapshot(root, None, None)?;
+            let mut prefixes = repo
+                .tickets
+                .keys()
+                .filter_map(|id| id.split_once('-').map(|p| p.0));
+            let prefix = prefixes
+                .next()
+                .ok_or_else(|| invalid(root, "no ticket IDs to adopt"))?;
+            if prefixes.any(|other| other != prefix) {
+                return Err(invalid(root, "mixed ticket prefixes"));
+            }
+            Self::publish(
+                &root.join("docket.toml"),
+                &format!("prefix = \"{prefix}\"\n"),
+                false,
+                "",
+                || Ok(()),
+            )?;
+            Ok(prefix.to_owned())
+        })
+    }
+
     fn local_snapshot(
         root: &Path,
         mut sources: Option<&mut BTreeMap<PathBuf, String>>,

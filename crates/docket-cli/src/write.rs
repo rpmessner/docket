@@ -8,17 +8,57 @@ mod update;
 
 use crate::{CliError, args::Args, output, usage};
 use docket_core::{Repository, Ticket};
-use std::{collections::BTreeMap, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    io::{self, Write as _},
+    path::Path,
+};
 
 type Options<'a> = BTreeMap<&'a str, &'a str>;
 
 pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
-    let options = args.options;
-    if args.cmd.path == "init" {
-        let prefix = options.get("--prefix").copied().unwrap_or("app");
-        Repository::init(root, prefix)?;
-        return output::initialized(prefix, args.json).map_err(CliError::Stdout);
+    if !matches!(args.cmd.path, "init" | "repo request" | "repo withdraw") {
+        return change(root, args);
     }
+    let options = args.options;
+    if matches!(args.cmd.path, "repo request" | "repo withdraw") {
+        let withdraw = args.cmd.path == "repo withdraw";
+        docket_core::onboarding::submit(root, withdraw)?;
+        let status = if withdraw { "Withdrawn" } else { "Requested" };
+        return if args.json {
+            output::json(&status)
+        } else {
+            writeln!(io::stdout().lock(), "{status}")
+        }
+        .map_err(CliError::Stdout);
+    }
+    if options.contains_key("--adopt") {
+        if options.contains_key("--prefix") {
+            return Err(usage("choose --adopt or --prefix").into());
+        }
+        let prefix = Repository::adopt(root)?;
+        let next = "Run docket check, then docket repo request.";
+        return if args.json {
+            #[derive(serde::Serialize)]
+            struct Adopted {
+                prefix: String,
+                next: &'static str,
+            }
+            output::json(&Adopted { prefix, next })
+        } else {
+            writeln!(
+                io::stdout().lock(),
+                "Created docket.toml (prefix {prefix}). {next}"
+            )
+        }
+        .map_err(CliError::Stdout);
+    }
+    let prefix = options.get("--prefix").copied().unwrap_or("app");
+    Repository::init(root, prefix)?;
+    output::initialized(prefix, args.json).map_err(CliError::Stdout)
+}
+fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
+    let options = args.options;
     if matches!(args.cmd.path, "hold" | "release") {
         let repo = Repository::load(root)?;
         if args.cmd.path == "hold" && options.contains_key("--list") {

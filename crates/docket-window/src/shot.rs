@@ -13,6 +13,8 @@ impl Shell {
             model: self.model.take(),
             started: self.started,
             repo: self.repo,
+            review: self.review.clone(),
+            review_error: self.review_error.clone(),
             views: std::mem::take(&mut self.views),
             filters: self.filters.clone(),
             time_view: self.time_view,

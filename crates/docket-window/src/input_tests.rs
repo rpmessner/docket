@@ -13,6 +13,14 @@ mod history;
 mod list;
 mod selection;
 
+fn isolated_homes(runner: &mut std::process::Command, dir: &std::path::Path) {
+    runner
+        .env("XDG_RUNTIME_DIR", dir.join("runtime"))
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_STATE_HOME", dir.join("state"))
+        .env("XDG_CONFIG_HOME", dir.join("config"));
+}
+
 fn scratch_homes(dir: &std::path::Path) -> [(&'static str, &std::path::Path); 3] {
     [
         ("XDG_DATA_HOME", dir),

@@ -1,4 +1,5 @@
 mod panes;
+mod requests;
 use crate::{Event, Shell, State, model, theme::Theme};
 use docket_core::{Repository, graph};
 use gpui::{Div, Window, div, prelude::*, px, rgb};
@@ -365,6 +366,9 @@ impl Render for Shell {
                 .min_w_0()
                 .track_scroll(&self.scroll.repos)
                 .overflow_x_scroll();
+            for (index, request) in model.requests.iter().enumerate() {
+                switcher = switcher.child(Self::request_button(t, index, request, cx));
+            }
             for (index, repo) in model.repos.iter().enumerate() {
                 switcher = switcher.child(self.repo_button(t, index, repo, cx));
             }
@@ -383,6 +387,7 @@ impl Render for Shell {
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
             .child(header)
+            .children(self.request_detail(t, cx))
             .child(notices)
             .child(body)
             .children(self.limit_controls(t, cx))
