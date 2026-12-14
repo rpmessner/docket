@@ -2,7 +2,7 @@
 id: docket-dnc.37.21
 title: "Every open ticket has exactly one owner decision, and an undecided one is always on the Go tab"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: docket-dnc.37
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "One Decision type (Undecided, Go own or inherited, Backlog) built at load; raw fields private; Go tab lists every undecided open ticket with a Not ready yet group; Backlog with Go cannot be written and is reported by check; invariant and rendered tests and gate pass."
 ---
 
 Owner, 2026-12-13: 'I still see lots of tasks in form-engine epics that aren't marked go, not backlogged and not in the go tab; I thought we were using the type system to make illegal states unrepresentable, and this seems illegal to me.'
