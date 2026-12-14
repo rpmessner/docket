@@ -17,6 +17,7 @@ pub(super) struct Args<'a> {
 
 pub(super) enum Request<'a> {
     Help(Option<&'static Command>),
+    MigrationHelp,
     Skill,
     Version,
     Run(Args<'a>),
@@ -30,6 +31,9 @@ fn filter(arg: &str) -> bool {
 }
 
 pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
+    if matches!(input, [help, topic] if help == "help" && topic == "migration") {
+        return Ok(Request::MigrationHelp);
+    }
     let mut args = input.iter().map(String::as_str).peekable();
     let mut json = false;
     let mut prefix = Vec::new();
@@ -260,3 +264,6 @@ impl Args<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

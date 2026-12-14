@@ -14,7 +14,7 @@ fn strip() -> Div {
 
 // Leave room for centered date labels. Absolute row offsets start inside
 // the list gutter and status border, before the text padding.
-const GUTTER: i32 = 12;
+const GUTTER: i32 = 16;
 const BORDER: i32 = 3;
 const INSET: i32 = 40;
 const LINE: i32 = 41;
@@ -40,23 +40,7 @@ impl Shell {
         }
         let width = i32::try_from(self.ticket_width()).unwrap_or(i32::MAX);
         let axis = chart.axis(width.saturating_sub(2 * INSET).max(1), self.time_view);
-        let [warm, ready, _] = t.colors;
-        let mut legend = strip()
-            .h(px(34.))
-            .px_4()
-            .gap_2()
-            .text_xs()
-            .overflow_hidden()
-            .whitespace_nowrap();
-        for (name, color) in [
-            ("○ Created", t.foreground),
-            ("◆ Last note", warm),
-            ("● Last commit", t.accent),
-            ("▪ Status since", ready),
-            ("━ Idle", warm),
-        ] {
-            legend = legend.child(div().text_color(rgb(color)).child(name));
-        }
+        let rows = || groups.iter().flat_map(|(_, _, rows)| rows.iter().copied());
         let mut hints = strip()
             .px_4()
             .text_color(rgb(t.muted))
@@ -70,19 +54,14 @@ impl Shell {
             .flex_none()
             .text_xs()
             .text_color(rgb(t.muted))
-            .child(legend)
-            .when(
-                groups
-                    .iter()
-                    .any(|(_, _, rows)| rows.iter().any(|row| row.single)),
-                |s| {
-                    s.child(
-                        div()
-                            .px_4()
-                            .child("¹ One commit: idle since last note or creation"),
-                    )
-                },
-            )
+            .children(axis.legend(rows(), t))
+            .when(rows().any(|row| row.single), |s| {
+                s.child(
+                    div()
+                        .px_4()
+                        .child("¹ One commit: idle since last note or creation"),
+                )
+            })
             .child(hints)
             .child(div().pl(pixels(INSET)).child(axis.header(cx)));
         let mut list = div()
@@ -121,6 +100,48 @@ impl Shell {
     }
 }
 impl Axis {
+    fn legend<'a>(self, rows: impl Iterator<Item = &'a Row>, t: Theme) -> Option<Div> {
+        let [warm, ready, _] = t.colors;
+        let visible = |days| self.visible(days);
+        let mut created = false;
+        let mut note = false;
+        let mut commit = false;
+        let mut since = false;
+        let mut idle = false;
+        for row in rows {
+            created |= visible(row.age);
+            note |= row.note.is_some_and(visible);
+            commit |= row.commit.is_some_and(visible);
+            since |= row.since.is_some_and(visible);
+            // A clipped idle bar can span the view even when its start is offscreen.
+            idle |= row.idle.is_some_and(|days| self.x(days) < self.width);
+        }
+        let keys = [
+            ("○ Created", t.foreground, created),
+            ("◆ Last note", warm, note),
+            ("● Last commit", t.accent, commit),
+            ("▪ Status since", ready, since),
+            ("━ Idle", warm, idle),
+        ];
+        let mut legend = strip()
+            .h(px(34.))
+            .px_4()
+            .gap_2()
+            .text_xs()
+            .overflow_hidden()
+            .whitespace_nowrap();
+        for (name, color, shown) in keys {
+            if shown {
+                legend = legend.child(
+                    div()
+                        .map(crate::hit!(name))
+                        .text_color(rgb(color))
+                        .child(name),
+                );
+            }
+        }
+        keys.iter().any(|key| key.2).then_some(legend)
+    }
     fn header(self, cx: &Context<Shell>) -> Div {
         use crate::graph::Event as Pointer;
         let x = |v: Pixels| i32::try_from(u32::from(v)).unwrap_or(i32::MAX);

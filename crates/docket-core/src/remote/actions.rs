@@ -2,6 +2,7 @@ use super::{Question, now};
 use crate::{
     coordinator, herdr,
     question::{Action, Questions, delivery},
+    steps::{self, OwnerStep, Steps},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -27,6 +28,12 @@ fn digest(value: &impl Serialize) -> io::Result<String> {
         write!(result, "{byte:02x}").map_err(io::Error::other)?;
     }
     Ok(result)
+}
+
+/// # Errors
+/// Requires a serializable step, including its hold timestamp and remote marker.
+pub fn step_version(step: &OwnerStep) -> io::Result<String> {
+    digest(step)
 }
 
 pub(crate) fn version(q: &Question) -> io::Result<String> {
@@ -76,6 +83,8 @@ pub enum Args {
     Accept { accept: bool },
     Write { write: String },
     Pick { pick: Vec<String> },
+    Result { result: String },
+    Reason { reason: String },
     Empty {},
 }
 
@@ -153,11 +162,31 @@ struct Record {
 }
 #[derive(Serialize, Deserialize)]
 struct Proof {
+    #[serde(default)]
+    step: bool,
     project: String,
     target: String,
     version: String,
     at: String,
     message: Option<String>,
+}
+
+impl Proof {
+    fn published(&self, id: &str) -> io::Result<bool> {
+        let root = Path::new(&self.project);
+        if self.step {
+            let Ok(Some(row)) = Steps::open(root).and_then(|s| s.remote_outcome(&self.target))
+            else {
+                return Ok(false);
+            };
+            return Ok(row.remote_id.as_deref() == Some(id) && step_version(&row)? == self.version);
+        }
+        let Ok(q) = Questions::open(root).and_then(|s| s.show(&self.target)) else {
+            return Ok(false);
+        };
+        Ok(version(&q)? == self.version
+            && q.history.last().and_then(|e| e.remote_id.as_deref()) == Some(id))
+    }
 }
 
 /// Replace one private file without exposing partial JSON.
@@ -178,6 +207,62 @@ pub struct Book {
     pub store: String,
     dir: PathBuf,
     _lock: File,
+}
+fn execute_step(r: &Request, row: &mut Record, path: &Path) -> io::Result<Outcome> {
+    let action = match (r.op.as_str(), &r.args) {
+        ("step_done", Args::Empty {}) => steps::Action::Done(None),
+        ("step_done", Args::Result { result }) => steps::Action::Done(Some(result)),
+        ("step_cannot_do", Args::Reason { reason }) => steps::Action::CannotDo(reason),
+        _ => return Ok(refused("Check the step result or reason.")),
+    };
+    let Ok(store) = Steps::open(Path::new(&r.project)) else {
+        return Ok(refused("Cannot open this project"));
+    };
+    let Ok(rows) = store.list() else {
+        return Ok(refused("Cannot read the steps"));
+    };
+    let changed = Outcome::Changed {
+        reason: "The step changed. Review it again.".into(),
+    };
+    let Some(seen) = rows.iter().find(|s| s.id == r.target) else {
+        return Ok(changed);
+    };
+    if seen.state != steps::State::Open || step_version(seen)? != r.version {
+        return Ok(changed);
+    }
+    let result = store.remote_respond(seen, action, &r.id, |record| {
+        row.proof = Some(Proof {
+            step: true,
+            project: r.project.clone(),
+            target: r.target.clone(),
+            version: step_version(record)?,
+            at: record.resolved.clone().ok_or(io::ErrorKind::InvalidData)?,
+            message: None,
+        });
+        save_private(path, row)
+    });
+    let (_, notice) = match result {
+        Ok(saved) => saved,
+        Err(_) if row.proof.is_some() => return Ok(Outcome::Pending),
+        Err(_) => {
+            if store.list().is_ok_and(|current| !current.contains(seen)) {
+                return Ok(changed);
+            }
+            return Ok(refused("Check the step and your response, then try again."));
+        }
+    };
+    let proof = row.proof.as_ref().ok_or(io::ErrorKind::InvalidData)?;
+    let notice = match notice.map(|n| n.attempt()) {
+        None => Notice::None,
+        Some(Ok(())) => Notice::Delivered,
+        Some(Err(delivery::DeliveryError::Uncertain(_))) => Notice::Unknown,
+        Some(Err(_)) => Notice::Failed,
+    };
+    Ok(Outcome::Confirmed {
+        at: proof.at.clone(),
+        version: proof.version.clone(),
+        notice,
+    })
 }
 fn valid(id: &str) -> bool {
     id.len() == 32
@@ -239,14 +324,12 @@ impl Book {
         // proves a publication interrupted before the receipt was completed.
         if row.outcome == Outcome::Pending
             && let Some(p) = &row.proof
-            && let Ok(q) = Questions::open(Path::new(&p.project)).and_then(|s| s.show(&p.target))
-            && version(&q)? == p.version
-            && q.history.last().and_then(|e| e.remote_id.as_deref()) == Some(id)
+            && p.published(id)?
         {
             row.outcome = Outcome::Confirmed {
                 at: p.at.clone(),
                 version: p.version.clone(),
-                notice: if p.message.is_some() {
+                notice: if p.step || p.message.is_some() {
                     Notice::Unknown
                 } else {
                     Notice::None
@@ -334,9 +417,6 @@ impl Book {
             .and_then(|p| p.message))
     }
     fn execute(&self, r: &Request, row: &mut Record, path: &Path) -> io::Result<Outcome> {
-        let Ok(action) = r.action() else {
-            return Ok(refused("Unsupported question response"));
-        };
         let root = Path::new(&r.project);
         let Ok(config) = coordinator::Config::read() else {
             return Ok(refused("Cannot read the project list"));
@@ -351,6 +431,12 @@ impl Book {
         {
             return Ok(refused("Project not configured"));
         }
+        if matches!(r.op.as_str(), "step_done" | "step_cannot_do") {
+            return execute_step(r, row, path);
+        }
+        let Ok(action) = r.action() else {
+            return Ok(refused("Unsupported question response"));
+        };
         let Ok(questions) = Questions::open(root) else {
             return Ok(refused("Cannot open this project"));
         };
@@ -363,6 +449,7 @@ impl Book {
                 .at
                 .clone();
             row.proof = Some(Proof {
+                step: false,
                 project: r.project.clone(),
                 target: r.target.clone(),
                 version: version(q)?,

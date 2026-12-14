@@ -177,6 +177,19 @@ fn project(
                     .map_err(|_error| "Cannot read question versions")
             }),
     );
+    let (steps, step_versions) = match steps
+        .rows
+        .iter()
+        .flatten()
+        .map(|step| remote::step_version(step).map(|version| (step.id.clone(), version)))
+        .collect::<io::Result<_>>()
+    {
+        Ok(versions) => (steps, versions),
+        Err(_) => (
+            Section::new(Err("Cannot read step versions")),
+            std::collections::BTreeMap::new(),
+        ),
+    };
     Project {
         key: root.to_string_lossy().into_owned(),
         name: root
@@ -187,6 +200,7 @@ fn project(
         kind,
         sections: Sections {
             questions,
+            step_versions: Some(step_versions),
             steps,
             go,
             pulls,
@@ -219,8 +233,12 @@ fn pulls(
             return Err("Unexpected GitHub pull URL");
         }
         p.approved = match kind {
-            Kind::Repos => questions.map(|cards| cards.iter().any(|q| q.approves(&p.url))),
-            Kind::Watch => Approval::read(&p.url).map_or(None, |a| Some(a.is_some())),
+            Kind::Repos => {
+                questions.map(|cards| cards.iter().any(|q| q.approves(&p.url, &p.oid, false)))
+            }
+            Kind::Watch => Approval::for_display(&p.url, &p.oid).map_or(None, |a| {
+                Some(a.is_some_and(|r| r.head.as_ref() == Some(&p.oid)))
+            }),
         };
     }
     Ok(rows)

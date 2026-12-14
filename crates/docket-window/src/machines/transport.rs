@@ -156,6 +156,16 @@ fn unpack(reply: &Reply) -> Result<Overview, Problem> {
                         || !targets.insert(&q.question.header.id)
                 })
                 || !s.steps.valid()
+                || s.steps.rows.iter().flatten().any(|step| {
+                    step.id.is_empty()
+                        || !targets.insert(&step.id)
+                        || s.step_versions
+                            .as_ref()
+                            .is_some_and(|v| v.get(&step.id).is_none_or(String::is_empty))
+                })
+                || s.step_versions
+                    .as_ref()
+                    .is_some_and(|v| v.len() != s.steps.rows.as_ref().map_or(0, Vec::len))
                 || !s.go.valid()
                 || !s.pulls.valid()
         })

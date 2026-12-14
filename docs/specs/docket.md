@@ -180,8 +180,13 @@ accepts a request. `watch` alone does not count as a ticket repo.
 
 The Decisions pane opens on **Questions**. The tab row keeps its normal height and 13 px labels. When tabs overflow, the wheel, drag and edge chevrons scroll by whole tabs without changing selection. Each chevron uses the underline color if it hides the selected tab and shows the sum of hidden pending counts (omit zero, cap at 99+, exclude Answered). Opening, selecting a tab or resizing reveals the selection.
 
+Board, List, Graph, Timeline, Backlog and Answered inset headers and rows 16 logical pixels
+from the pane edge. Filters use outlined pills; underlines mark the selected tab.
+
 Answered cards move to **Answered**. Its plain count in
-parentheses is hidden at zero and includes merge approvals, which the default filter hides. Filter by kind or press `/`
+parentheses is hidden at zero and includes merge approvals, which the default **No merges** filter hides. Choose **Multiple choice** (one or several options),
+**Approvals**, **Written answers**, **Merge approvals** or **All**. The selected pill shows the
+matching count. Filters describe the question, not how it was answered. Press `/`
 to search titles, asks, answers, ticket IDs and pull request numbers. Escape clears the search.
 
 Show the newest answer first. Each row shows the local date (include the year outside the current
@@ -215,7 +220,10 @@ create a history entry. Typing or changing the filter does not. Keep the list po
     send fails, the answer is still recorded, the card says it was not delivered, and `wait` still returns.
 21. (agent call) A recorded approval of a merge question is what allows a merge. The global hook blocks
     `gh pr merge` unless `docket question ls --json` reports an accepted `confirm` question with that
-    exact pull request URL in evidence.
+    exact pull request URL in evidence. The final `accept` history entry's optional `head` must equal
+    the full current GitHub `headRefOid`. No earlier entry counts after reopening. Headless records
+    count only for already merged pulls, never to authorize a merge. Refuse unknown heads; pin the
+    merge to the approved commit. No migration. A generic answer does not bind a head.
 
 Question states:
 
@@ -269,7 +277,12 @@ Rules, in the owner's terms:
     Herdr is retired at cutover.
 22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
     checkout. GitHub stays the source of truth. For `repos`, Approve records an accepted confirm question
-    about the pull request in one click, reusing an open or accepted confirmation for its URL.
+    about the pull request in one click, reusing an open, unambiguous confirmation for its URL.
+    On both `repos` and `watch`, save the displayed head. Any change, even a clean base update,
+    makes the pull wait again, including its badge and notices. Show “Approved at an earlier version”
+    and the number of new commits (GitHub compare `ahead_by` from the last approved head). If the
+    comparison fails say “changed since you approved”; if no head was recorded say the previous
+    commit is unknown. Offer Approve again under the usual check and conflict rules.
     An inferred ticket is a hint, never required or created. Approve never reviews or merges on GitHub.
     Herdr notices require a match by canonical Git common directory. Linked worktrees count.
     Answers (including direct replies in 22b), Go and triage require `repos`. Only pull notices
@@ -304,11 +317,14 @@ Rules, in the owner's terms:
     Show only a resolved coordinator's name in the status line, never Start or Choose controls.
     Preserve the normal split preference.
 
-    Approve publishes once before sending the coordinator a pointer. Unlike decision 21,
+    Watched Approve publishes once per head (`pulls/<owner>/<repo>/<number>/<head>.json`), leaving
+    the old `<number>.json` readable, before sending the coordinator a pointer. Unlike decision 21,
     this is never a question. Read `docket pull show <url> --json` before merging a watched
     pull. Require `approved: true`, `by: "owner"`, `source: "window"`, a timestamp `at`,
     `kind: "confirm"`, `status: "answered"`, `answer: "accept"`, exact `pull` and that URL
-    alone in `evidence`. Missing means `approved: false`; invalid records fail. Neither a
+    alone in `evidence`, and `head` equal to GitHub's current head. `show` reports the latest local
+    receipt, not a live lookup. It is not evidence for the question-based guard. Missing means
+    `approved: false`; invalid records fail. Neither a
     message nor a successful exit alone authorizes merging. This trusts local files, not
     authenticated authorship. It does not change external merge hooks.
 
@@ -398,7 +414,8 @@ Screen states and their words:
     A request may stand alone or name any non-closed ticket.
     Open → Done or Cannot do (reason required) publishes before notifying the coordinator;
     Open → Withdrawn is for the asker and sends nothing. All three outcomes are final.
-    Read each active owner hold as a step keyed by ticket and hold timestamp. On resolution,
+    Read each active `--waits-on owner` hold as a step keyed by ticket and hold timestamp.
+    A hold targeting a question or step ID never adds a step. On resolution of an owner hold,
     save its history before retiring that exact hold under the shared writer lock. Until
     then it follows the hold rules in 33a. Steps never add to the Go badge.
 
@@ -465,11 +482,22 @@ Screen states and their words:
     by default), session address, UTC time and effective approval timestamp. `release ID`
     removes it, not Go. `hold --list --json` shows active holds. (docket-lpu)
 
+    (docket-s1m) Refuse `owner` with exit 2 if the ticket already has an open question or
+    step. Name the ask. Also refuse instructions beginning with waits, waiting, blocked or
+    pending (case insensitive). The owner needs what to do and what to expect. Use `step
+    create --copy` without a hold for a command to copy.
+
+    `waits_on` may instead name an open question or step in a configured repo. Keep `reason`
+    as the coordinator's note. Join `ask_text` (question title or step instruction) on read,
+    never on disk. The list adds `other_open_ask` with one other open ask ID on the ticket,
+    excluding the hold's own step or target. Omit absent fields. Do not migrate old holds.
+
     | Evidence | Action |
     | --- | --- |
     | Agent releases the hold | Remove immediately |
     | Held ticket closes | Remove after confirmation |
     | Awaited ticket closes in a configured repo | Remove after confirmation |
+    | Awaited question answered or withdrawn, or step done, cannot do or withdrawn | Remove after confirmation |
     | Owner marks the hold’s step Done or Cannot do | Save outcome, then remove immediately in the main checkout |
     | Owner revokes the Go identified by the stored timestamp | Remove after confirmation |
     | Anything else, including blocked, missing or unreadable tickets | Keep |
@@ -670,6 +698,7 @@ Screen states and their words:
     | --- | --- | --- |
     | Running build (12), including a live terminal without status | `building`: terminal | omitted from ready; `building` in capacity and window |
     | Owner hold, even on `in_progress` or without Herdr | — | `waiting_on_you` with the instruction, not a stale claim |
+    | Hold pointing to a question or step ID, including `in_progress` | `asked`: target ID if no direct ask | `waiting_on_you` with `hold.ask_text` |
     | No live build terminal and other `in_progress` with a hold or without Herdr | — | `building` fallback when shown |
     | Open question, then open owner step (including an active owner hold) | `asked`: id | `waiting_on_you` (`held` if also held for a ticket or re-scope) |
     | Re-scope hold without a wait target, strictly older than 60 minutes | `stalled`: ticket ID as root, why includes hold reason | `held` |

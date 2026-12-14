@@ -19,6 +19,32 @@ mod tests {
         String::from_utf8(out.stdout).expect("help text")
     }
     #[test]
+    fn root_fits_one_screen() {
+        let root = help(&["--help"]);
+        assert_eq!(root, include_str!("fixtures/help.txt"));
+        assert!(root.lines().count() <= 30);
+    }
+
+    #[test]
+    fn migration_is_a_help_topic_not_a_command() {
+        assert_eq!(
+            help(&["help", "migration"]),
+            include_str!("fixtures/migration.txt")
+        );
+        for args in [&["migration"][..], &["help", "migration", "extra"]] {
+            assert_eq!(run(args).status.code(), Some(2));
+        }
+        for verb in ["go", "check", "ready"] {
+            let page = help(&[verb, "--help"]);
+            for hidden in ["--migrate", "--clean-", "--unmarked", "park-unmarked"] {
+                assert!(!page.contains(hidden), "{page}");
+            }
+        }
+        assert!(help(&["go", "--help"]).contains("--clear"));
+        assert!(help(&["triage", "--help"]).contains("triage app-1 park"));
+    }
+
+    #[test]
     fn every_command_has_both_help_routes() {
         let root = help(&["help"]);
         let missing = run(&[]);
@@ -31,6 +57,26 @@ mod tests {
         assert_eq!(root, help(&["--help"]));
         assert!(root.lines().all(|line| line.len() <= 80));
         for path in [
+            "pull",
+            "pull show",
+            "pull sent-back",
+            "coordinator",
+            "repo",
+            "repo request",
+            "repo status",
+            "repo withdraw",
+            "park-unmarked",
+            "triage",
+            "hold",
+            "release",
+            "step",
+            "step create",
+            "step list",
+            "step show",
+            "step withdraw",
+            "step done",
+            "step cannot-do",
+            "ui install-launcher",
             "init",
             "repo add",
             "show",

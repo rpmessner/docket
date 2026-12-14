@@ -10,12 +10,20 @@ pub mod launcher;
 #[cfg(feature = "window")]
 mod notification;
 #[cfg(feature = "window")]
-pub use notification::{Notification, notify};
-#[cfg(feature = "window")]
+pub use notification::Notification;
+#[cfg(all(feature = "window", target_os = "linux"))]
+pub use notification::notify;
+#[cfg(all(feature = "window", not(target_os = "linux")))]
+mod unavailable;
+#[cfg(all(test, feature = "window", target_os = "linux"))]
+pub mod unavailable;
+#[cfg(all(feature = "window", target_os = "linux"))]
 mod watch;
 #[cfg(feature = "window")]
 pub use desktop::*;
-#[cfg(feature = "window")]
+#[cfg(all(feature = "window", not(target_os = "linux")))]
+pub use unavailable::{Watch, notify, open_beneath, primary_text, select_text};
+#[cfg(all(feature = "window", target_os = "linux"))]
 pub use watch::Watch;
 
 use std::{env, io, path::PathBuf};

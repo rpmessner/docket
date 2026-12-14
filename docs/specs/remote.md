@@ -167,7 +167,7 @@ writes the answer again. A later Undo or Change answer is a new decision.
 
 ### Far command contract
 
-R10. (transport facts in docket-4bo.1 and .2) **Overview and question lookups, v1**
+R10. (transport facts in docket-4bo.1 and .2) **Overview, question and step lookups, v1**
 
 Install the command line on the far machine from the same revision with
 `cargo install --locked --path crates/docket-cli --no-default-features --force`.
@@ -183,7 +183,7 @@ The three commands accept one JSON object on stdin, up to 1,048,576 bytes:
 Example reply for one project with no decisions or open pulls:
 
 ```json
-{"v":1,"store":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","receipts":[],"as_of":"2026-12-14T15:00:00Z","config":"ok","reason":null,"projects":[{"key":"/projects/demo","name":"demo","kind":"repos","sections":{"questions":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"steps":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"go":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"pulls":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null}}}],"next":null}
+{"v":1,"store":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","receipts":[],"as_of":"2026-12-14T15:00:00Z","config":"ok","reason":null,"projects":[{"key":"/projects/demo","name":"demo","kind":"repos","sections":{"questions":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"steps":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"step_versions":{},"go":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null},"pulls":{"as_of":"2026-12-14T15:00:00Z","rows":[],"error":null}}}],"next":null}
 ```
 
 `config` is `ok`, `missing` or `error` (with `reason`). The project key is the
@@ -196,6 +196,11 @@ watch-only checkouts (`kind: watch`, empty ticket sections). A failed section ha
   Its `id` is the action target. A history entry written remotely has `remote_id`;
   update all readers of that checkout before the first answer. The Questions count
   includes open and set-aside cards. Answered cards allow Change answer.
+- `steps.rows` includes open steps and history. `sections.step_versions` maps
+  each step ID to the SHA-256 of its serialized record, including the creation
+  time of a hold step. An empty map means no steps. A missing map means
+  “Update docket on <machine> to see steps”. A remote outcome adds `remote_id`
+  to the stored step. Upgrade all readers of the checkout before first use.
 - `go` carries `id`, `title`, `priority`, `blocked_by`, `progress`, nullable `hold`
   and `approved_by` (null for a decision, otherwise the granting ticket ID).
 - `pulls` carries `number`, `title`, `url`, `isDraft`, `headRefName`, `baseRefName`,
@@ -288,11 +293,22 @@ shortened examples. Generate a random 128-bit ID for each new intent.
 `target` is the reviewed row or group key. `version` covers all reviewed inputs,
 not the snapshot time. `args` is an object. Empty means `{}`. The following is
 the complete proposed window vocabulary, not a public agent interface.
-Only the first two rows ship now. `docket remote act --owner --json` requires
+Only the first three rows ship now. `docket remote act --owner --json` requires
 that exact owner assertion and a configured `repos` checkout. For example:
 
 ```json
 {"v":1,"store":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","project":"/projects/demo","target":"app-q-0123456789abcdef","version":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","op":"answer","args":{"write":"Use the second option."}}
+```
+
+Use the step ID as `target` and its entry in `step_versions` as `version`.
+These are separate requests. For Done without a result, send `"args":{}`.
+
+```json
+{"v":1,"store":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","id":"cccccccccccccccccccccccccccccccc","project":"/projects/demo","target":"app-s-0123456789abcdef","version":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","op":"step_done","args":{"result":"Both pages look good."}}
+```
+
+```json
+{"v":1,"store":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","id":"dddddddddddddddddddddddddddddddd","project":"/projects/demo","target":"app-s-abcdef0123456789","version":"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789","op":"step_cannot_do","args":{"reason":"No access to the export."}}
 ```
 
 `docket remote retire --json` accepts only the `v`, `store` and `id` fields

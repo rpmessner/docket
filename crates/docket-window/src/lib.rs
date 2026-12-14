@@ -528,6 +528,12 @@ pub fn run_on(initial: Option<String>) -> io::Result<()> {
         });
         cx.spawn(async move |cx| {
             if let Err(e) = opening.await {
+                if docket_platform::QUIT_TERMINATES_PROCESS {
+                    drop(writeln!(
+                        io::stderr(),
+                        "docket: could not open window: {e:#}"
+                    ));
+                }
                 drop(result.send(io::Error::other(e.to_string())));
                 cx.update(|cx| cx.quit());
             } else {

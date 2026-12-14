@@ -71,7 +71,7 @@ impl Alerts {
             self.seen.insert(question_key(after));
             // Reopening a confirmation can also put its pull back on the badge.
             for url in &before.evidence {
-                if before.approves(url) {
+                if before.accepted_pull(url) {
                     self.seen.insert(url.clone());
                 }
             }
@@ -274,15 +274,15 @@ impl Shell {
             settled &= self.pulls.settled(root);
             let pull = event(Screen::Pulls, Event::Pull);
             if let Some(rows) = self.pulls.waiting(root, records) {
-                for (url, number, text) in rows {
+                for (url, number, text, key) in rows {
                     self.alerts.observe(
                         pull,
-                        url.to_owned(),
+                        key.clone(),
                         root,
                         || format!("#{number} {text}"),
                         cx,
                     );
-                    if pull == Event::Pull && self.alerts.startup.contains(url) {
+                    if pull == Event::Pull && self.alerts.startup.contains(&key) {
                         pulls.insert(url);
                     }
                 }

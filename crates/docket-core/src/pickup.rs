@@ -12,6 +12,42 @@ pub struct Hold {
     pub by: String,
     pub at: String,
     pub approved_at: String,
+    /// Joined on read; never saved in the hold file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_text: Option<String>,
+}
+
+#[must_use]
+pub fn ask_id(id: &str) -> bool {
+    let Some((prefix, tail)) = id.split_once('-') else {
+        return false;
+    };
+    let Some((kind, suffix)) = tail.split_once('-') else {
+        return false;
+    };
+    crate::valid_id(&format!("{prefix}-1"))
+        && match kind {
+            "q" => suffix.len() == 16 && suffix.bytes().all(|b| b.is_ascii_hexdigit()),
+            "s" => {
+                !suffix.is_empty()
+                    && suffix
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+            }
+            _ => false,
+        }
+}
+
+impl Hold {
+    #[must_use]
+    pub fn instruction(&self) -> &str {
+        if ask_id(&self.waits_on) {
+            // Never turn a coordinator note into an instruction if the target goes offline.
+            self.ask_text.as_deref().unwrap_or(&self.waits_on)
+        } else {
+            &self.reason
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -69,7 +105,7 @@ impl Pickup {
 /// Owner handoff ends a claim's building fallback, not a live build.
 #[must_use]
 pub fn building(ticket: &crate::Ticket, hold: Option<&Hold>, live: bool) -> bool {
-    live || (hold.is_some_and(|h| h.waits_on != "owner")
+    live || (hold.is_some_and(|h| h.waits_on != "owner" && !ask_id(&h.waits_on))
         && ticket.status() == crate::Status::InProgress)
 }
 
@@ -89,10 +125,11 @@ pub fn classify_turn(
 ) -> Pickup {
     use Pickup::{Building, Held, Unclaimed, WaitingOnYou};
     let building = turn.map_or(fallback, |t| t == crate::herdr::Turn::Building);
+    let owner = hold.is_some_and(|target| target == "owner" || ask_id(target));
     let rules = [
         (building, Building),
-        (hold.is_some_and(|target| target != "owner"), Held),
-        (hold == Some("owner") || question || pull, WaitingOnYou),
+        (hold.is_some() && !owner, Held),
+        (owner || question || pull, WaitingOnYou),
     ];
     rules
         .into_iter()

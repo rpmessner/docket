@@ -89,6 +89,253 @@ mod tests {
         );
         assert_eq!(card(&read(root, &[])).question.history.len(), 1);
     }
+    fn step_actions(root: &Path) {
+        for (op, args) in [
+            (
+                "step_done",
+                Args::Result {
+                    result: "It worked".into(),
+                },
+            ),
+            (
+                "step_cannot_do",
+                Args::Reason {
+                    reason: "No access".into(),
+                },
+            ),
+            ("step_done", Args::Empty {}),
+        ] {
+            let data = read(root, &[]);
+            let p = data.projects.first().unwrap();
+            let step = p
+                .sections
+                .steps
+                .rows
+                .as_ref()
+                .unwrap()
+                .iter()
+                .find(|s| s.state == docket_core::steps::State::Open)
+                .unwrap();
+            let req = Request {
+                v: 1,
+                store: data.store.clone(),
+                id: remote::random_id().unwrap(),
+                project: p.key.clone(),
+                target: step.id.clone(),
+                version: p
+                    .sections
+                    .step_versions
+                    .as_ref()
+                    .unwrap()
+                    .get(&step.id)
+                    .unwrap()
+                    .clone(),
+                op: op.into(),
+                args,
+            };
+            let create_next = !matches!(req.args, Args::Empty {});
+            verify_step_action(root, req);
+            if create_next {
+                assert!(
+                    docket(root)
+                        .current_dir(&p.key)
+                        .env("HC_TERMINAL_ID", "t42")
+                        .args(["step", "create", "Test access", "--then", "Continue"])
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+        }
+    }
+    fn verify_step_action(root: &Path, mut req: Request) {
+        interrupted_step(root, &req);
+        req.id = remote::random_id().unwrap();
+        let retired: Receipt = serde_json::from_slice(&run(
+            root,
+            "retire",
+            &serde_json::to_vec(&req.key()).unwrap(),
+        ))
+        .unwrap();
+        assert!(matches!(retired.outcome, Outcome::Changed { .. }));
+        assert_eq!(
+            act(root, &req).outcome,
+            Outcome::Duplicate {
+                original: Box::new(retired)
+            }
+        );
+        if req.op == "step_cannot_do" {
+            let blank = Request {
+                id: remote::random_id().unwrap(),
+                args: Args::Reason { reason: " ".into() },
+                ..req.clone()
+            };
+            assert!(matches!(act(root, &blank).outcome, Outcome::Refused { .. }));
+        }
+        req.id = remote::random_id().unwrap();
+        let hold = Path::new(&req.project).join(".git/docket/hold/app-1");
+        let prior_hold = hold.exists().then(|| fs::read(&hold).unwrap());
+        let step_path = Path::new(&req.project)
+            .join(".git/docket/steps")
+            .join(format!("{}.json", req.target));
+        let prior_step = step_path.exists().then(|| fs::read(&step_path).unwrap());
+        let reply = act(root, &req);
+        let Outcome::Confirmed { version, .. } = &reply.outcome else {
+            panic!("{reply:?}")
+        };
+        assert_eq!(
+            act(root, &req).outcome,
+            Outcome::Duplicate {
+                original: Box::new(reply.clone())
+            }
+        );
+        let after = read(root, std::slice::from_ref(&req.id));
+        assert_eq!(after.receipts.first(), Some(&reply));
+        let sections = &after.projects.first().unwrap().sections;
+        let saved = sections
+            .steps
+            .rows
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|s| s.id == req.target)
+            .unwrap();
+        assert_eq!(
+            sections.step_versions.as_ref().unwrap().get(&saved.id),
+            Some(version)
+        );
+        assert_eq!(saved.remote_id.as_ref(), Some(&req.id));
+        match &req.args {
+            Args::Result { result } => assert_eq!(saved.result.as_ref(), Some(result)),
+            Args::Reason { reason } => assert_eq!(saved.reason.as_ref(), Some(reason)),
+            Args::Empty {} => assert!(saved.result.is_none()),
+            Args::Write { .. } | Args::Accept { .. } | Args::Pick { .. } => panic!("not a step"),
+        }
+        assert!(
+            sections
+                .go
+                .rows
+                .as_ref()
+                .unwrap()
+                .iter()
+                .all(|w| w.hold.is_none())
+        );
+        assert!(!hold.exists());
+        recover_step(root, &req, version, &hold, prior_hold, prior_step);
+        req.args = Args::Result {
+            result: "Changed".into(),
+        };
+        assert!(matches!(act(root, &req).outcome, Outcome::Refused { .. }));
+        req.id = remote::random_id().unwrap();
+        if req.op == "step_cannot_do" {
+            req.args = Args::Reason {
+                reason: "Changed".into(),
+            };
+        }
+        assert!(matches!(act(root, &req).outcome, Outcome::Changed { .. }));
+    }
+    fn recover_step(
+        root: &Path,
+        req: &Request,
+        version: &str,
+        hold: &Path,
+        prior: Option<Vec<u8>>,
+        prior_step: Option<Vec<u8>>,
+    ) {
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct Reservation {
+            digest: String,
+            outcome: Outcome,
+            proof: StepProof,
+        }
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct StepProof {
+            step: bool,
+            project: String,
+            target: String,
+            at: String,
+            version: String,
+            message: Option<String>,
+        }
+        let path = root
+            .join("docket/remote")
+            .join(format!("{}-{}.json", req.store, req.id));
+        let mut row: Reservation = serde_json::from_reader(File::open(&path).unwrap()).unwrap();
+        row.outcome = Outcome::Pending;
+        remote::save_private(&path, &row).unwrap();
+        let lookup = || {
+            read(root, std::slice::from_ref(&req.id))
+                .receipts
+                .remove(0)
+                .outcome
+        };
+        // Restore the exact pre-publication state with a valid request and proof.
+        let step_path = Path::new(&req.project)
+            .join(".git/docket/steps")
+            .join(format!("{}.json", req.target));
+        let published = fs::read(&step_path).unwrap();
+        fs::remove_file(&step_path).unwrap();
+        if let Some(bytes) = prior_step {
+            File::create_new(&step_path)
+                .unwrap()
+                .write_all(&bytes)
+                .unwrap();
+        }
+        if let Some(bytes) = prior {
+            File::create_new(hold).unwrap().write_all(&bytes).unwrap();
+        }
+        assert_eq!(lookup(), Outcome::Pending);
+        let Outcome::Duplicate { original } = act(root, req).outcome else {
+            panic!("expected reserved request")
+        };
+        assert_eq!(original.outcome, Outcome::Pending);
+        if step_path.exists() {
+            fs::remove_file(&step_path).unwrap();
+        }
+        File::create_new(&step_path)
+            .unwrap()
+            .write_all(&published)
+            .unwrap();
+        if hold.exists() {
+            assert_eq!(lookup(), Outcome::Pending);
+            fs::remove_file(hold).unwrap();
+        }
+        let Outcome::Confirmed {
+            version: published,
+            notice: Notice::Unknown,
+            ..
+        } = lookup()
+        else {
+            panic!("expected a recovered step")
+        };
+        assert_eq!(published, version);
+    }
+    fn interrupted_step(root: &Path, req: &Request) {
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct Reservation {
+            digest: String,
+            outcome: Outcome,
+            proof: Option<()>,
+        }
+        // Restore a real reservation without its proof, as if stopped before publication.
+        let mut stale = req.clone();
+        stale.version.push('0');
+        assert!(matches!(act(root, &stale).outcome, Outcome::Changed { .. }));
+        let path = root
+            .join("docket/remote")
+            .join(format!("{}-{}.json", req.store, req.id));
+        let mut row: Reservation = serde_json::from_reader(File::open(&path).unwrap()).unwrap();
+        row.outcome = Outcome::Pending;
+        remote::save_private(&path, &row).unwrap();
+        let Outcome::Duplicate { original } = act(root, &stale).outcome else {
+            panic!("expected duplicate")
+        };
+        assert_eq!(original.outcome, Outcome::Pending);
+        assert_eq!(
+            read(root, std::slice::from_ref(&req.id)).receipts.first(),
+            Some(original.as_ref())
+        );
+    }
     fn actions(root: &Path) {
         let data = read(root, &[]);
         let q = card(&data);
@@ -257,5 +504,30 @@ mod tests {
                 .success()
         );
         actions(root);
+        seed_hold(root, &checkout);
+        step_actions(root);
+    }
+    fn seed_hold(root: &Path, checkout: &Path) {
+        for args in [
+            &["go", "app-1", "--owner"][..],
+            &[
+                "hold",
+                "app-1",
+                "--reason",
+                "Check results",
+                "--waits-on",
+                "owner",
+            ],
+        ] {
+            assert!(
+                docket(root)
+                    .current_dir(checkout)
+                    .env("HC_TERMINAL_ID", "t42")
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
     }
 }

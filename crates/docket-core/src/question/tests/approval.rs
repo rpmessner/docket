@@ -78,6 +78,45 @@ fn edge(q: &Question, action: &Action, role: Option<Role>) -> Option<Question> {
     Some(next)
 }
 
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const MOVED: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+#[test]
+fn approval_head_table() {
+    let mut q = Question::create(
+        "app-q-0000000000000001".into(),
+        Draft {
+            ticket: None,
+            pull: Some(A.into()),
+            title: "Merge?".into(),
+            kind: Kind::Confirm,
+            options: vec![],
+            recommendation: None,
+            asked_by: None,
+            ask: A.into(),
+            evidence: vec![],
+        },
+    )
+    .expect("create");
+    q.apply(Action::Accept, Some(Role::Owner)).expect("accept");
+    for (recorded, current, merged, expected) in [
+        (None, HEAD, false, false),
+        (None, HEAD, true, true),
+        (Some(HEAD), HEAD, false, true),
+        (Some(HEAD), MOVED, false, false),
+        (Some(HEAD), MOVED, true, false),
+    ] {
+        q.history.last_mut().expect("accept").head = recorded.map(String::from);
+        let read = Question::decode(&q.encode().expect("encode")).expect("replay");
+        assert_eq!(read.approves(A, current, merged), expected);
+        assert!(!read.approves(B, current, merged));
+    }
+    q.apply(Action::Reopen, Some(Role::Owner)).expect("reopen");
+    q.apply(Action::Accept, Some(Role::Owner))
+        .expect("generic accept");
+    assert!(!q.approves(A, HEAD, false));
+}
+
 fn explore(initial: Question) {
     let mut pending = VecDeque::from([initial]);
     let mut seen = Vec::new();
@@ -90,7 +129,8 @@ fn explore(initial: Question) {
                 && h.kind == Kind::Confirm
                 && h.status == State::Answered
                 && h.answer == Some(Action::Accept);
-            assert_eq!(q.approves(url), allowed, "{url} after {q:?}");
+            assert!(!q.approves(url, HEAD, false));
+            assert_eq!(q.approves(url, HEAD, true), allowed, "{url} after {q:?}");
         }
         // Check every incoming edge before collapsing equivalent continuations.
         let key = (h.status, h.answer.clone(), named);
@@ -172,7 +212,7 @@ fn merge_file_oracle(root: &std::ffi::OsStr) {
         let store = Questions::open(&path).expect("scratch repository");
         let verdict = match store.list() {
             Err(_) => "invalid",
-            Ok(qs) if qs.iter().any(|q| q.approves(A)) => "allow",
+            Ok(qs) if qs.iter().any(|q| q.approves(A, HEAD, false)) => "allow",
             Ok(_) => "deny",
         };
         writeln!(std::io::stdout(), "oracle {} {verdict}", path.display()).expect("verdict");
