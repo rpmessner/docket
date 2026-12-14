@@ -993,6 +993,113 @@ fn session_between_render_and_click() {
 }
 
 #[test]
+fn coordinator_controls() {
+    if !isolated("coordinator_controls") {
+        return;
+    }
+    let bin = env::temp_dir();
+    stub(
+        &bin,
+        r#"printf '%s\n' "$@" >> "$TMPDIR/calls"
+test "$1" = --focus || exit 2
+if test "$2" = --expect; then
+  test "$#" = 4 || exit 2
+  echo "alpha: already running at $3"
+else
+  test "$#" = 2 || exit 2
+  echo "$2" > "$TMPDIR/root"
+  echo 'alpha: started at t42'
+fi"#,
+    );
+    fs::rename(bin.join("gh"), bin.join("coordinator-start")).expect("launcher");
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 689.);
+        let root = s.dir.path().join("alpha");
+        stub(s.dir.path(), "echo '[]'");
+        reload(&mut s, None);
+        watch_shot(&mut s, &format!("none-{width}"));
+        s.hit("Start coordinator");
+        watch_shot(&mut s, &format!("connected-{width}"));
+        s.hit("Coordinator: t42");
+        fs::remove_file(bin.join("root")).expect("gone");
+        reload(&mut s, Some("t99"));
+        watch_shot(&mut s, &format!("global-{width}"));
+        s.hit("Coordinator: lead (global)");
+        s.hit("Start one for alpha");
+        s.hit("Coordinator: t42");
+        assert_eq!(
+            fs::read_to_string(bin.join("calls")).expect("calls"),
+            format!(
+                "--focus\n{0}\n--focus\n--expect\nt42\n{0}\n--focus\n--expect\nt99\n{0}\n--focus\n{0}\n--focus\n--expect\nt42\n{0}\n",
+                root.display()
+            )
+        );
+        for file in ["calls", "root"] {
+            fs::remove_file(bin.join(file)).expect("reset");
+        }
+    }
+}
+
+#[test]
+fn coordinator_failures() {
+    if !isolated("coordinator_failures") {
+        return;
+    }
+    let bin = env::temp_dir();
+    let mut s = Session::sized(658., 689.);
+    let root = s.dir.path().join("alpha");
+    stub(s.dir.path(), "echo '[]'");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    let launcher = bin.join("not installed");
+    writeln!(
+        config,
+        "repos = [{root:?}]\ncoordinator_start = {launcher:?}"
+    )
+    .expect("config");
+    install(&mut s, Model::read(config.path()));
+    s.hit("Start coordinator");
+    s.bounds("Launcher not found. Install coordinator-start or set coordinator_start.");
+    stub(
+        &bin,
+        r#"echo "$*" >> "$TMPDIR/calls"
+test "$2" = --expect || exit 1
+if test -f "$TMPDIR/old"; then
+  echo 'usage: coordinator-start [--focus] [repo]' >&2
+  echo 'unrecognized arguments: --expect' >&2
+  exit 2
+fi
+echo 'Terminal t42 is gone.' >&2
+echo 'extra detail' >&2
+mv "$TMPDIR/root" "$TMPDIR/gone"
+exit 1"#,
+    );
+    fs::rename(bin.join("gh"), launcher).expect("launcher");
+    coordinator_at(&root);
+    install(&mut s, Model::read(config.path()));
+    fs::File::create_new(bin.join("old")).expect("old");
+    s.hit("Coordinator: t42");
+    s.bounds("This launcher cannot focus: update coordinator-start");
+    fs::remove_file(bin.join("old")).expect("updated");
+    s.hit("Coordinator: t42");
+    s.bounds("Terminal t42 is gone.");
+    s.bounds("Start coordinator");
+    coordinator_at(&root);
+    install(&mut s, Model::read(config.path()));
+    fs::remove_file(bin.join("root")).expect("gone");
+    fs::File::create_new(bin.join("offline")).expect("offline");
+    s.hit("Coordinator: t42");
+    s.bounds("Herdr is offline.");
+    assert!(!s.visible("Start coordinator"));
+    assert_eq!(
+        fs::read_to_string(bin.join("calls")).expect("calls"),
+        format!(
+            "--focus --expect t42 {0}\n--focus --expect t42 {0}\n",
+            root.display()
+        )
+    );
+}
+
+#[test]
 fn start_live_session() {
     if !isolated("start_live_session") {
         return;
@@ -1002,9 +1109,10 @@ fn start_live_session() {
     let bin = env::temp_dir();
     stub(
         &bin,
-        r#"echo "$1" >> "$TMPDIR/launches"
+        r#"test "$1" = --focus || exit 2
+echo "$2" >> "$TMPDIR/launches"
 if test -f "$TMPDIR/fail-start"; then echo 'cannot start probe' >&2; exit 1; fi
-echo "$1" > "$TMPDIR/root"
+echo "$2" > "$TMPDIR/root"
 echo 'alpha: started at t42'"#,
     );
     let launcher = bin.join("launch probe");
@@ -1030,6 +1138,7 @@ echo 'alpha: started at t42'"#,
     install(&mut s, load());
     s.bounds("No coordinator is running for alpha.");
     s.bounds("Runs launch probe");
+    s.bounds("Go start coordinator");
     s.check_selectable("No coordinator is running for alpha.", "No coordinator");
     s.check_selectable("Runs launch probe", "Runs launch");
     s.app.update(|cx| {
@@ -1040,7 +1149,7 @@ echo 'alpha: started at t42'"#,
         );
     });
     fs::File::create_new(bin.join("fail-start")).expect("fail");
-    s.hit("Start coordinator");
+    s.hit("Go start coordinator");
     s.bounds("cannot start probe");
     fs::remove_file(bin.join("fail-start")).expect("success");
     s.hit("Start coordinator");
@@ -2132,7 +2241,8 @@ fn ambiguous_until_claimed() {
             link.state(shell.delivery_trouble(&root)),
             docket_core::coordinator::link::State::Trouble
         );
-        assert!(!link.can_start());
+        assert!(!link.state(shell.delivery_trouble(&root)).can_start());
+        assert!(!link.state(shell.delivery_trouble(&root)).can_focus());
         let text = shell.connection_text(&root, false).expect("trouble status");
         assert_eq!(text.matches("may not have reached").count(), 1);
         assert!(!text.contains("Coordinator:"));

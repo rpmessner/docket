@@ -1,9 +1,12 @@
 //! One in-flight owner request per main checkout, including linked worktrees.
 use crate::Shell;
-use docket_core::coordinator::{Config, Route, link::Link};
+use docket_core::coordinator::{
+    Config, Route,
+    link::{Effect, Event, Link, State, step},
+};
 use gpui::{AppContext, Context};
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     sync::mpsc::{self, RecvTimeoutError},
     time::{Duration, Instant},
@@ -11,75 +14,70 @@ use std::{
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 const APPEARANCE_TIMEOUT: Duration = Duration::from_secs(15);
+const UPDATE: &str = "This launcher cannot focus: update coordinator-start";
 
-docket_fsm::machine! {
-    states { Idle, Starting, Appeared, Failed }
-    events { Click, Seen, Error }
-    effects { Run, CatchUp, Explain }
-    refusals { Busy, NotStarting }
-    transitions {
-        Idle | Failed | Appeared + Click => Starting / [Run];
-        Starting + Seen => Appeared / [CatchUp];
-        Starting + Error => Failed / [Explain];
-    }
-    refuse {
-        Starting + Click => Busy;
-        Idle | Failed | Appeared + Seen => NotStarting;
-        Idle | Failed | Appeared + Error => NotStarting;
-    }
-}
-
-pub(super) struct Request {
-    state: State,
-    pub(super) error: Option<String>,
-}
-impl Request {
-    fn apply(&mut self, event: Event) -> Option<Effect> {
-        let Ok(next) = step(self.state, event) else {
-            return None;
-        };
-        self.state = next.to;
-        next.effects.first().copied()
-    }
-}
-
-fn run(command: &Path, root: &Path, timeout: Duration) -> Result<String, String> {
-    let mut launcher = Command::new(command);
-    launcher.arg(root);
+fn run(mut launcher: Command, timeout: Duration) -> Result<std::process::Output, String> {
     let (send, receive) = mpsc::channel();
-    // A timeout doesn't prove the launcher hasn't started a terminal. Keep draining
-    // and reaping it off the executor, but never apply a late result to a new request.
+    // Timeout doesn't prove the terminal wasn't started. Drain and reap off the
+    // executor, but never apply a late reply to another request.
     std::thread::Builder::new()
-        .spawn(move || {
-            drop(send.send(launcher.output()));
-        })
+        .spawn(move || drop(send.send(launcher.output())))
         .map_err(|e| e.to_string())?;
-    let output = receive
+    receive
         .recv_timeout(timeout)
         .map_err(|e| match e {
-            RecvTimeoutError::Timeout => "The start command did not finish",
-            RecvTimeoutError::Disconnected => "Could not read the start command result",
+            RecvTimeoutError::Timeout => "The coordinator launcher did not finish",
+            RecvTimeoutError::Disconnected => "Could not read the launcher result",
         })?
-        .map_err(|e| format!("{}: {e}", command.display()))?;
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                "Launcher not found. Install coordinator-start or set coordinator_start.".into()
+            } else {
+                format!("Could not run coordinator_start: {e}")
+            }
+        })
+}
+
+fn invoke(command: &Path, root: &Path, expected: Option<&str>) -> Result<String, String> {
+    let mut launcher = Command::new(command);
+    launcher.arg("--focus");
+    if let Some(address) = expected {
+        launcher.args(["--expect", address]);
+    }
+    launcher.arg(root);
+    let output = run(launcher, COMMAND_TIMEOUT)?;
+    let stderr = std::str::from_utf8(&output.stderr).unwrap_or("Launcher returned invalid UTF-8");
     if !output.status.success() {
-        let reason =
-            std::str::from_utf8(&output.stderr).unwrap_or("Start command returned invalid UTF-8");
-        return Err(if reason.trim().is_empty() {
-            format!("Start command failed: {}", output.status)
-        } else {
-            reason.trim().to_owned()
-        });
+        // argparse prints usage *before* the unknown-option diagnostic.
+        if expected.is_some() && (output.status.code() == Some(2) || stderr.contains("--expect")) {
+            return Err(UPDATE.into());
+        }
+        return Err(stderr.trim().lines().next().map_or_else(
+            || format!("Coordinator launcher failed: {}", output.status),
+            str::to_owned,
+        ));
+    }
+    if stderr.contains("herdr-app unavailable") {
+        return Err("Herdr app unavailable. Check the terminal in Herdr.".into());
     }
     let reply = std::str::from_utf8(&output.stdout).map_err(|e| e.to_string())?;
     let line = reply.trim();
-    ["started at ", "already running at "]
-        .into_iter()
-        .find_map(|phrase| {
-            line.strip_prefix(phrase).or_else(|| {
-                line.rsplit_once(&format!(": {phrase}"))
-                    .map(|(_, address)| address)
-            })
+    let address = |phrase: &str| {
+        line.strip_prefix(phrase).or_else(|| {
+            line.rsplit_once(&format!(": {phrase}"))
+                .map(|(_, address)| address)
         })
+    };
+    let running = address("already running at ");
+    if let Some(target) = expected {
+        return match running {
+            Some(a) if a == target => Ok(a.into()),
+            Some(_) => Err("Coordinator changed. Check Herdr.".into()),
+            None => Err(UPDATE.into()),
+        };
+    }
+    running
+        .or_else(|| address("started at "))
         .filter(|a| !a.is_empty() && !a.contains(char::is_whitespace))
         .map(str::to_owned)
         .ok_or_else(|| "Start command did not report a terminal address. Check Herdr.".into())
@@ -88,25 +86,37 @@ fn run(command: &Path, root: &Path, timeout: Duration) -> Result<String, String>
 fn launch(
     config: &Config,
     root: &Path,
-    main: &Path,
+    original: &Link,
     command: &Path,
+    expected: Option<&str>,
 ) -> (Option<Link>, Result<(), String>) {
     let read = || config.link(root, &docket_core::herdr::snapshot());
     let Some(before) = read() else {
         return (None, Err(Route::NotConfigured.to_string()));
     };
-    // A session that appeared between opening Go and clicking needs the normal
-    // catch-up, not a launcher invocation or a second wake on the next poll.
-    if before.main == main && before.route.address().is_some() {
-        return (Some(before), Ok(()));
+    if before.state(false) == State::Offline {
+        return (Some(before), Err("Herdr is offline.".into()));
     }
-    if !before.can_start() || before.main != main {
+    if before.main != original.main || before.route != original.route {
+        // A coordinator appearing before Start gets the normal catch-up, not a launch.
+        let result = if let Some(address) = expected {
+            Err(format!(
+                "Terminal {address} is gone or no longer coordinator."
+            ))
+        } else if before.main == original.main && before.route.address().is_some() {
+            Ok(())
+        } else {
+            Err("Sessions changed. No start command ran.".into())
+        };
+        return (Some(before), result);
+    }
+    if expected.is_none() && !before.state(false).can_start() {
         return (
             Some(before),
             Err("Sessions changed. No start command ran.".into()),
         );
     }
-    let address = match run(command, root, COMMAND_TIMEOUT) {
+    let address = match invoke(command, root, expected) {
         Ok(a) => a,
         Err(e) => return (read(), Err(e)),
     };
@@ -115,8 +125,16 @@ fn launch(
         let Some(link) = read() else {
             return (None, Err(Route::NotConfigured.to_string()));
         };
-        if matches!(&link.route, Route::Label { address: a } if a == &address) {
+        if link.route.address() == Some(&address)
+            && (expected.is_some() || matches!(link.route, Route::Label { .. }))
+        {
             return (Some(link), Ok(()));
+        }
+        if link.state(false) == State::Offline {
+            return (Some(link), Err("Herdr is offline.".into()));
+        }
+        if expected.is_some() && link.state(false) == State::None {
+            return (Some(link), Err(format!("Terminal {address} is gone.")));
         }
         if started.elapsed() >= APPEARANCE_TIMEOUT {
             return (
@@ -133,57 +151,61 @@ fn launch(
 
 impl Shell {
     pub(crate) fn starting(&self, link: &Link) -> bool {
-        self.connections
-            .starts
-            .get(&link.main)
-            .is_some_and(|s| s.state == State::Starting)
+        self.connections.pending.get(&link.main) == Some(&State::Starting)
     }
-    pub(super) fn start_coordinator(&mut self, root: &Path, cx: &mut Context<Self>) {
+
+    pub(super) fn coordinator_action(
+        &mut self,
+        root: &Path,
+        expected: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(model) = &self.model else { return };
-        let Some(link) = model.routes.get(root).filter(|l| l.can_start()) else {
+        let Some(link) = model.routes.get(root) else {
             return;
+        };
+        let state = self
+            .connections
+            .pending
+            .get(&link.main)
+            .copied()
+            .unwrap_or_else(|| link.state(self.delivery_trouble(root)));
+        let event = if expected.is_some() {
+            Event::Focus
+        } else {
+            Event::Start
+        };
+        let Ok(next) = step(state, event) else { return };
+        let expected = match next.effects {
+            [Effect::FocusTerminal] if link.route.address() == expected => {
+                expected.map(str::to_owned)
+            }
+            [Effect::Launch] => None,
+            _ => return,
         };
         let Some(command) = model.routing.launcher(root) else {
             return;
         };
-        let main = link.main.clone();
-        let request = self
-            .connections
-            .starts
-            .entry(main.clone())
-            .or_insert(Request {
-                state: State::Idle,
-                error: None,
-            });
-        if request.apply(Event::Click) != Some(Effect::Run) {
-            return;
-        }
-        request.error = None;
+        let original = link.clone();
+        self.connections.pending.insert(link.main.clone(), next.to);
+        self.connections.errors.remove(root);
         let config = model.routing.clone();
-        let root: PathBuf = root.to_owned();
+        let root = root.to_owned();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let (main, root, link, result) = cx
                 .background_spawn(async move {
-                    let (link, result) = launch(&config, &root, &main, &command);
-                    (main, root, link, result)
+                    let (link, result) =
+                        launch(&config, &root, &original, &command, expected.as_deref());
+                    (original.main, root, link, result)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
-                let Some(request) = shell.connections.starts.get_mut(&main) else {
-                    return;
-                };
-                let event = if result.is_ok() {
-                    Event::Seen
-                } else {
-                    Event::Error
-                };
-                let effect = request.apply(event);
-                if effect == Some(Effect::Explain) {
-                    request.error = result.err();
-                }
+                shell.connections.pending.remove(&main);
                 shell.replace_link(&root, link);
-                if effect == Some(Effect::CatchUp) {
+                if let Err(reason) = result {
+                    shell.connections.errors.insert(root, reason);
+                } else if next.to == State::Starting {
                     shell.wake_ready(cx);
                 }
                 cx.notify();
@@ -197,40 +219,12 @@ impl Shell {
 mod tests {
     use super::*;
     #[test]
-    fn only_an_idle_click_runs_the_command() {
-        for row in TABLE {
-            for &from in row.from {
-                let runs = step(from, row.event).is_ok_and(|n| n.effects.contains(&Effect::Run));
-                assert_eq!(runs, row.event == Event::Click && from != State::Starting);
-            }
-        }
-    }
-    #[test]
     fn slow_launcher_releases_the_request_for_another_click() {
-        let mut request = Request {
-            state: State::Idle,
-            error: None,
-        };
-        assert_eq!(request.apply(Event::Click), Some(Effect::Run));
-        let reason = run(
-            Path::new("/bin/sleep"),
-            Path::new("0.5"),
-            Duration::from_millis(20),
-        )
-        .expect_err("deadline");
-        assert_eq!(reason, "The start command did not finish");
-        assert_eq!(request.apply(Event::Error), Some(Effect::Explain));
-        assert_eq!(request.state, State::Failed);
-        assert_eq!(request.apply(Event::Click), Some(Effect::Run));
-    }
-    #[test]
-    fn both_launcher_replies_identify_the_terminal() {
-        for phrase in ["started", "already running"] {
-            let line = format!("repo: {phrase} at t17");
-            assert_eq!(
-                run(Path::new("/bin/echo"), Path::new(&line), COMMAND_TIMEOUT).as_deref(),
-                Ok("t17")
-            );
-        }
+        let mut launcher = Command::new("/bin/sleep");
+        launcher.arg("0.5");
+        assert_eq!(
+            run(launcher, Duration::from_millis(20)).expect_err("deadline"),
+            "The coordinator launcher did not finish"
+        );
     }
 }

@@ -211,9 +211,11 @@ impl Config {
             .find(|(p, _)| docket_platform::expand_home((*p).clone()) == root)
             .map(|(_, p)| p)
             .or(self.coordinator_start.as_ref())
-            .filter(|p| !p.as_os_str().is_empty())
             .cloned()
-            .map(docket_platform::expand_home)
+            .map_or_else(
+                || Some("coordinator-start".into()),
+                |p| (!p.as_os_str().is_empty()).then(|| docket_platform::expand_home(p)),
+            )
     }
     fn scope(&self, root: &Path) -> Option<Scope<'_>> {
         self.scope_in(root, &[])

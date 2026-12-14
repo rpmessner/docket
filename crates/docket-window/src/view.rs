@@ -296,27 +296,11 @@ impl Shell {
             );
         }
         if let Some(indicator) = self.build_indicator(t, cx) {
-            let warning = self
-                .repo()
-                .is_some_and(|r| self.coordinator_warning(&r.root).is_some());
             let status = self
                 .repo()
-                .and_then(|r| self.connection_text(&r.root, false));
+                .and_then(|r| self.connection_controls(&r.root, t, cx));
             footer = footer
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .pr_2()
-                        .when(warning, |line| {
-                            line.map(crate::hit!("coordinator warning"))
-                                .text_color(rgb(t.colors[2]))
-                        })
-                        .when(!warning, Styled::text_sm)
-                        .when_some(status, |line, text| {
-                            line.child(crate::selection::Pane::Status.plain(cx, text))
-                        }),
-                )
+                .child(div().flex_1().min_w_0().pr_2().children(status))
                 .child(indicator.map(crate::hit!("build indicator")));
         }
         Some(footer)
