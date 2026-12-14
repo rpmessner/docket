@@ -64,8 +64,39 @@ fn run() -> Result<ExitCode, CliError> {
         Request::Version => output::version(),
         Request::Run(args) => {
             let cmd = args.cmd;
-            return dispatch(args).map_err(|e| match e {
+            let needs_window = matches!(cmd.path, "question new" | "step create")
+                || (cmd.path == "hold" && !args.options.contains_key("--list"));
+            let needs_setup = matches!(cmd.job, Job::Questions | Job::Documents)
+                || matches!(cmd.path, "repo request" | "new")
+                || cmd.path.starts_with("step ")
+                || (cmd.path == "init" && !args.options.contains_key("--adopt"))
+                || (cmd.path == "build-limit"
+                    && args.options.contains_key("--repo")
+                    && args.options.contains_key("--owner"));
+            let result = dispatch(args);
+            if result.is_ok()
+                && needs_window
+                && let Ok(root) = Repository::discover(&env::current_dir()?)
+                && let Ok(config) = docket_core::coordinator::Config::read()
+                && !config.contains(&root)
+            {
+                writeln!(
+                    io::stderr().lock(),
+                    "{}",
+                    docket_core::coordinator::Route::NotConfigured
+                )?;
+            }
+            return result.map_err(|e| match e {
                 CliError::Stdout(_) => e,
+                _ if needs_setup
+                    && env::current_dir().is_ok_and(|cwd| {
+                        Repository::discover(&cwd).is_ok_and(|root| {
+                            root.join("tickets").is_dir() && !root.join("docket.toml").exists()
+                        })
+                    }) =>
+                {
+                    usage("run docket init --adopt").into()
+                }
                 CliError::Io(_) | CliError::Repository(_) => help::error(Some(cmd), &e).into(),
             });
         }

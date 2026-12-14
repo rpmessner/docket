@@ -80,38 +80,48 @@ impl Limits {
     /// # Errors
     /// Refuses malformed config, competing writers and failed publication.
     pub fn set_global(path: &Path, limit: Option<u32>) -> io::Result<Self> {
-        let dir = path
-            .parent()
-            .ok_or_else(|| io::Error::other("missing config directory"))?;
-        fs::create_dir_all(dir)?;
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(dir.join("config.lock"))?;
-        lock.try_lock().map_err(io::Error::other)?;
-        if path.is_symlink() {
-            return Err(io::Error::other("cannot replace symlinked config"));
-        }
-        let text = source(path)?;
-        let mut doc = text.parse::<DocumentMut>().map_err(io::Error::other)?;
-        let builds = table(doc.as_table_mut(), "builds")?;
-        if let Some(value) = limit {
-            builds.insert("global", toml_edit::value(i64::from(value)));
-        } else {
-            builds.remove("global");
-        }
-        let updated = doc.to_string();
-        let settings = toml::from_str::<Settings>(&updated).map_err(io::Error::other)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-        tmp.write_all(updated.as_bytes())?;
-        tmp.as_file().sync_all()?;
-        if source(path)? != text {
-            return Err(io::Error::other("config changed; retry"));
-        }
-        tmp.persist(path).map_err(|e| e.error)?;
-        Ok(settings.builds)
+        edit_config(path, |doc| {
+            let builds = table(doc.as_table_mut(), "builds")?;
+            if let Some(value) = limit {
+                builds.insert("global", toml_edit::value(i64::from(value)));
+            } else {
+                builds.remove("global");
+            }
+            Ok(())
+        })
     }
+}
+
+pub(crate) fn edit_config(
+    path: &Path,
+    edit: impl FnOnce(&mut DocumentMut) -> io::Result<()>,
+) -> io::Result<Limits> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing config directory"))?;
+    fs::create_dir_all(dir)?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("config.lock"))?;
+    lock.try_lock().map_err(io::Error::other)?;
+    if path.is_symlink() {
+        return Err(io::Error::other("cannot replace symlinked config"));
+    }
+    let text = source(path)?;
+    let mut doc = text.parse::<DocumentMut>().map_err(io::Error::other)?;
+    edit(&mut doc)?;
+    let updated = doc.to_string();
+    let settings = toml::from_str::<Settings>(&updated).map_err(io::Error::other)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(updated.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    if source(path)? != text {
+        return Err(io::Error::other("config changed; retry"));
+    }
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(settings.builds)
 }
 
 fn source(path: &Path) -> io::Result<String> {

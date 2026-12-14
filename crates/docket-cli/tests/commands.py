@@ -83,7 +83,7 @@ class Commands(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 warnings = f'warning: {old} is deprecated; use --owner\n'
                 if 'question' in cmd:
-                    warnings += 'not a configured repo: no notice sent\n'
+                    warnings += "this repo is not in the owner's docket config; the window will not show this; run docket repo request\n"
                     self.assertIs(json.loads(result.stdout)['delivered'], False)
                 self.assertEqual(result.stderr, warnings)
                 if 'answer' in cmd:
