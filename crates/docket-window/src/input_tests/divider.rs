@@ -107,6 +107,63 @@ impl Session {
 }
 
 #[test]
+fn decision_strip_keeps_font_and_height_during_resize() {
+    let mut s = Session::sized(1200., 720.);
+    s.press(780., 350.);
+    let mut baseline = None;
+    for x in [709., 710., 711., 900.] {
+        s.drag_to(x);
+        assert_eq!(s.divider_x(), px(x));
+        let font = s.app.update(|cx| cx.global::<Targets>().1["Questions"]);
+        assert_eq!(font, px(13.));
+        let size = (
+            s.bounds("Questions").size,
+            s.bounds("Decision strip").size.height,
+        );
+        assert_eq!(*baseline.get_or_insert(size), size);
+    }
+    s.release(900., 350.);
+}
+
+#[test]
+fn decision_strip_scrolls_without_selecting_and_resize_reveals_selection() {
+    let mut s = Session::open();
+    let position = s.bounds("Your steps").center();
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.dispatch(PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(-40.), px(0.))),
+        ..Default::default()
+    }));
+    s.draw();
+    assert!(!s.visible("Questions"));
+    s.bounds("‹ active true");
+    assert!(!s.visible("‹ pending 0"));
+    s.hit("‹");
+    s.bounds("Questions");
+    s.press(position.x.into(), position.y.into());
+    let mut moved = position;
+    moved.x -= px(35.);
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: moved,
+        pressed_button: Some(MouseButton::Left),
+        ..Default::default()
+    }));
+    s.draw();
+    s.release(moved.x.into(), moved.y.into());
+    assert_eq!(s.state().decisions, "Questions");
+    assert!(!s.visible("Questions"));
+    s.press(650., 350.);
+    s.drag_to(700.);
+    s.release(700., 350.);
+    s.bounds("Questions");
+    assert!(!s.visible("‹"));
+}
+
+#[test]
 fn divider_drag_clamps_live_and_cancel_restores_start() {
     let mut s = Session::open();
     assert_eq!(s.divider_x(), px(650.));

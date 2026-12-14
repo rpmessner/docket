@@ -2,7 +2,7 @@ use super::{Event, Shell, State, Theme, row, stack};
 use crate::desk::{Event as Pane, State as Layout};
 use gpui::{Div, Window, div, prelude::*, rgb};
 
-fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful<Div> {
+pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful<Div> {
     div()
         .id(label)
         .map(crate::hit!(label))
@@ -19,7 +19,7 @@ fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful<Div> {
         .hover(|s| s.bg(rgb(t.surface)))
         .child(label)
 }
-fn group(t: Theme) -> Div {
+pub(super) fn group(t: Theme) -> Div {
     row()
         .flex_none()
         .gap_1()
@@ -106,23 +106,10 @@ impl Shell {
         }
         tabs
     }
-    fn decision_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
-        // At the divider minimum Decisions has 300px.
-        let width = u32::from(self.size.width);
-        let compact = if self.split_visible() {
-            width.saturating_sub(self.ticket_width())
-        } else {
-            width
-        } < 490;
-        let mut tabs = group(t).when(compact, |d| {
-            d.px_1()
-                .gap_0p5()
-                .justify_between()
-                .text_size(gpui::px(12.))
-        });
+    pub(super) fn decision_items(&self, t: Theme) -> Vec<super::strip::Item> {
         let answered = self.desk.answers != crate::answered::State::Waiting
             && matches!(self.desk.decision, State::Questions | State::Evidence);
-        for (label, event, active, count, color) in [
+        let mut items: Vec<_> = [
             (
                 "Questions",
                 Event::ShowQuestions,
@@ -151,29 +138,27 @@ impl Shell {
                 self.go_count(self.repo),
                 t.colors[1],
             ),
-        ] {
-            if self.watched() && event != Event::ShowPulls {
-                continue;
-            }
-            tabs = tabs.child(
-                tab(t, label, active && !self.desk.layout.reading())
-                    .when(compact, |d| d.px_0().gap_0())
-                    .when_some(super::count_label(count), |d, n| {
-                        d.child(t.dot(n, color).when(compact, |dot| dot.size(gpui::px(18.))))
-                    })
-                    .map(crate::hit!(format!("tab {label} {count}")))
-                    .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
-            );
+        ]
+        .into_iter()
+        .filter(|(_, event, ..)| !self.watched() || *event == Event::ShowPulls)
+        .map(|(label, event, active, count, color)| super::strip::Item {
+            label,
+            event: Some(event),
+            active,
+            count,
+            color,
+        })
+        .collect();
+        if !self.watched() {
+            items.push(super::strip::Item {
+                label: "Answered",
+                event: None,
+                active: answered,
+                count: self.answered_count(),
+                color: t.muted,
+            });
         }
-        if self.watched() {
-            return tabs;
-        }
-        let count = self.answered_count();
-        tabs.child(
-            tab(t, "Answered", answered && !self.desk.layout.reading())
-                .when(count > 0, |d| d.child(format!("({count})")))
-                .on_click(cx.listener(|s, _, _, cx| s.show_answers(cx))),
-        )
+        items
     }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         let body = stack().flex_1().min_h_0();
@@ -284,7 +269,7 @@ impl Shell {
                 .child(div().text_color(rgb(t.colors[2])).child(repo.message()?)),
         )
     }
-    pub(super) fn panes(&self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn panes(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let layout = self.desk.layout;
         let mut desk = stack().gap_0().flex_1().min_h_0();
         if layout.narrow() && !self.watched() {
@@ -341,7 +326,7 @@ impl Shell {
             let right = pane()
                 .flex_1()
                 .when(self.split_visible(), Styled::pl_px)
-                .child(self.decision_tabs(t, cx))
+                .child(self.decision_tabs(t, w, cx))
                 .map(|right| {
                     if layout.reading()
                         && let Some(repo) = self.repo()

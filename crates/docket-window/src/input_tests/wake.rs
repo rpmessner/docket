@@ -722,6 +722,8 @@ fn approved_merge() {
     let _question = s.ask(None);
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     reload_override(&mut s);
+    s.draw();
+    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     s.draw();
     let gone = r#"case "$2" in
@@ -948,6 +950,7 @@ fn session_before_start() {
     .expect("write");
     install(&mut s, Model::read(config.path()));
     coordinator_at(&root);
+    s.reveal("Go", "›");
     s.hit("Go");
     s.draw();
     assert_eq!(s.state().coordinators[&root], "t42 (role=coordinator)");
@@ -979,6 +982,7 @@ fn session_between_render_and_click() {
     )
     .expect("config");
     install(&mut s, Model::read(config.path()));
+    s.reveal("Go", "›");
     s.hit("Go");
     s.hit("Mark go");
     install(&mut s, Model::read(config.path()));
@@ -1011,6 +1015,7 @@ echo 'alpha: started at t42'"#,
     let load = || Model::read(config.path());
     fs::File::create_new(bin.join("offline")).expect("offline");
     install(&mut s, load());
+    s.reveal("Go", "›");
     s.hit("Go");
     s.app.update(|cx| {
         assert!(
@@ -1914,6 +1919,7 @@ fn go_tab_wakes_once() {
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     reload(&mut s, Some("t99"));
+    s.reveal("Go", "›");
     s.hit("Go");
     assert_eq!(s.state().go_by_repo[&root], 1);
     s.hit("Mark go");

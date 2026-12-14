@@ -30,7 +30,10 @@ fn scratch_homes(dir: &std::path::Path) -> [(&'static str, &std::path::Path); 3]
 }
 
 #[derive(Default)]
-pub(super) struct Targets(std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>>);
+pub(super) struct Targets(
+    std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>>,
+    std::collections::BTreeMap<String, gpui::Pixels>,
+);
 #[derive(Default)]
 pub(super) struct TextTargets(pub std::collections::BTreeMap<String, gpui::TextLayout>);
 impl gpui::Global for TextTargets {}
@@ -40,8 +43,11 @@ pub(super) fn target(name: impl Into<String>) -> impl gpui::IntoElement {
     let name = name.into();
     gpui::canvas(
         |_, _, _| (),
-        move |bounds, (), _, cx| {
-            cx.default_global::<Targets>().0.insert(name, bounds);
+        move |bounds, (), window, cx| {
+            let font = window.text_style().font_size.to_pixels(window.rem_size());
+            let targets = cx.default_global::<Targets>();
+            targets.1.insert(name.clone(), font);
+            targets.0.insert(name, bounds);
         },
     )
     .absolute()
@@ -244,13 +250,16 @@ fn pull_card_survives_ticket_and_question_navigation() {
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     s.draw();
     s.hit("question badge");
+    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
     s.hit("Timeline");
     assert_eq!(s.state().decisions, "PullReading");
+    s.reveal("Questions", "‹");
     s.hit("Questions");
     assert_eq!(s.state().question, Some(id));
+    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     assert_eq!(s.state().screen, "PullReading");
     assert_eq!(s.state().tickets, "Timeline");
@@ -522,6 +531,19 @@ impl Session {
     }
     fn bounds(&mut self, label: &str) -> gpui::Bounds<gpui::Pixels> {
         self.app.update(|cx| bounds(cx, label))
+    }
+    fn visible(&mut self, label: &str) -> bool {
+        self.app
+            .update(|cx| cx.global::<Targets>().0.contains_key(label))
+    }
+    fn reveal(&mut self, label: &str, edge: &str) {
+        for _ in 0..4 {
+            if self.visible(label) {
+                return;
+            }
+            self.hit(edge);
+        }
+        assert!(self.visible(label));
     }
     fn hit(&mut self, label: &str) {
         let p = self.bounds(label).center();
@@ -1653,6 +1675,7 @@ fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
     s.draw();
     s.draw();
     let questions = s.bounds("Questions");
+    s.reveal("Pull requests", "›");
     let pulls = s.bounds("Pull requests");
     assert_eq!(questions.origin.y, pulls.origin.y);
     assert!(pulls.right() <= px(860.));
