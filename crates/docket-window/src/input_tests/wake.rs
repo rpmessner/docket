@@ -912,7 +912,13 @@ fn graph_batch() {
             .is_some_and(|e| e.contains("locked"))
     }));
     fs::remove_dir(lock).expect("unlock");
+    let tickets = || {
+        ["test-1", "test-1.1", "test-2", "test-2.1"]
+            .map(|id| fs::read(root.join(format!("tickets/{id}.md"))).expect("ticket"))
+    };
+    let before = tickets();
     s.click_graph("All epics · Mark 2 go");
+    assert_eq!(tickets(), before);
     assert_eq!(
         s.shell.update(&mut s.app, |shell, _| shell
             .repo()
@@ -2373,7 +2379,7 @@ fn pickup_edges() {
     refresh(&mut s);
     assert!(s.state().coordinator_warnings.is_empty());
     assert_eq!(messages(), line);
-    let file = root.join("questions").join(format!("{q}.md"));
+    let file = root.join(".git/docket/questions").join(format!("{q}.md"));
     let saved = fs::read(&file).unwrap();
     fs::File::create(&file)
         .unwrap()

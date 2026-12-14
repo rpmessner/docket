@@ -1,4 +1,5 @@
 //! Durable owner requests and a read-through view of active owner holds.
+use super::records::Records;
 use super::{Repository, RepositoryError, Role, Status, directory, invalid, io, read};
 use crate::pickup::retention::Event as HoldEvent;
 use crate::question::delivery::DeliveryError;
@@ -126,7 +127,7 @@ impl OwnerStep {
     fn path(&self, dir: &Path) -> PathBuf {
         dir.join(format!("{}.json", self.id))
     }
-    fn publish(&self, dir: &Path, previous: Option<&Self>) -> Result<(), RepositoryError> {
+    fn publish(&self, dir: &Path, previous: Option<(&Self, &Path)>) -> Result<(), RepositoryError> {
         self.validate(dir, &self.repo)?;
         directory(dir)?;
         fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
@@ -135,11 +136,11 @@ impl OwnerStep {
         Repository::publish(
             &path,
             &format!("{text}\n"),
-            previous.is_some(),
+            previous.is_some_and(|(_, source)| source == path),
             "read-only step",
             || {
-                if let Some(old) = previous
-                    && &decode(&path, &self.repo)? != old
+                if let Some((old, source)) = previous
+                    && &decode(source, &self.repo)? != old
                 {
                     return Err(invalid(&path, "step changed"));
                 }
@@ -149,8 +150,10 @@ impl OwnerStep {
     }
 }
 fn decode(path: &Path, prefix: &str) -> Result<OwnerStep, RepositoryError> {
-    let record: OwnerStep =
-        serde_json::from_str(&read(path)?).map_err(|e| invalid(path, e.to_string()))?;
+    parse(path, prefix, &read(path)?)
+}
+pub(super) fn parse(path: &Path, prefix: &str, text: &str) -> Result<OwnerStep, RepositoryError> {
+    let record: OwnerStep = serde_json::from_str(text).map_err(|e| invalid(path, e.to_string()))?;
     record.validate(path, prefix)?;
     if path.file_stem() != Some(record.id.as_ref()) {
         return Err(invalid(path, "step id does not match file"));
@@ -195,6 +198,18 @@ pub struct Steps {
     prefix: String,
 }
 impl Steps {
+    /// Non-recursive watches must cover both directories in the main checkout.
+    #[must_use]
+    pub fn watch_paths(main: &Path) -> [PathBuf; 2] {
+        Records::Steps.dirs(main)
+    }
+
+    #[must_use]
+    pub fn may_have_records(main: &Path) -> bool {
+        Self::watch_paths(main).iter().any(|dir| {
+            !matches!(dir.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        })
+    }
     /// # Errors
     /// Requires a docket checkout with a ticket prefix.
     pub fn open(cwd: &Path) -> Result<Self, RepositoryError> {
@@ -255,20 +270,19 @@ impl Steps {
                 reason: None,
                 resolved: None,
             };
-            record.publish(&self.root.join("steps"), None)?;
+            let source = Records::Steps.source(&self.root, &record.id)?;
+            if source.try_exists().map_err(|e| io(&source, e))? {
+                return Err(invalid(&source, "step already exists"));
+            }
+            record.publish(&store.join("steps"), None)?;
             Ok(record)
         })
     }
     fn records(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
-        let dir = self.root.join("steps");
         let mut rows = Vec::new();
-        if directory(&dir)? {
-            for entry in fs::read_dir(&dir).map_err(|e| io(&dir, e))? {
-                let path = entry.map_err(|e| io(&dir, e))?.path();
-                if path.extension().is_some_and(|s| s == "json") {
-                    rows.push(decode(&path, &self.prefix)?);
-                }
-            }
+        for id in Records::Steps.joined(&self.root)? {
+            let path = Records::Steps.source(&self.root, &id)?;
+            rows.push(decode(&path, &self.prefix)?);
         }
         for (ticket, hold) in &repo.holds.records {
             if hold.waits_on != "owner"
@@ -280,7 +294,7 @@ impl Steps {
             let stamp = hold
                 .at
                 .parse::<jiff::Timestamp>()
-                .map_err(|e| invalid(&dir, e.to_string()))?
+                .map_err(|e| invalid(&self.root, e.to_string()))?
                 .as_nanosecond();
             let id = format!("{}-s-hold-{ticket}-{stamp}", self.prefix);
             if rows.iter().any(|s| s.id == id) {
@@ -380,7 +394,7 @@ impl Steps {
             if let Action::CannotDo(reason) = action {
                 record.reason = Some(reason.into());
             }
-            let dir = self.root.join("steps");
+            let dir = store.join("steps");
             if next.effects.contains(&Effect::Publish) {
                 let legacy = id.starts_with(&format!("{}-s-hold-", self.prefix));
                 if legacy && !Repository::is_main_checkout(&self.checkout)? {
@@ -389,7 +403,8 @@ impl Steps {
                         "resolve a hold step in the main checkout",
                     ));
                 }
-                record.publish(&dir, (!legacy).then_some(&old))?;
+                let source = Records::Steps.source(&self.root, id)?;
+                record.publish(&dir, (!legacy).then_some((&old, &source)))?;
                 if legacy && let Some(ticket) = &old.ticket {
                     let end = match record.state {
                         State::Done | State::CannotDo => HoldEvent::OwnerResolved,
@@ -450,8 +465,9 @@ mod tests {
                 .change(&id, Action::Done(None), Some(Role::Owner))
                 .is_err()
         );
-        fs::rename(root.join("steps"), root.join("other")).unwrap();
-        std::os::unix::fs::symlink(root.join("other"), root.join("steps")).unwrap();
+        let steps = root.join(".git/docket/steps");
+        fs::rename(&steps, root.join("other")).unwrap();
+        std::os::unix::fs::symlink(root.join("other"), steps).unwrap();
         assert!(create().is_err());
         assert!(store.list().is_err());
     }

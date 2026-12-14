@@ -1258,7 +1258,7 @@ fn pull_branch_match_notifies_resting_coordinator_after_publication() {
             r#"case "$1" in
 ls) echo '{"terminals":[{"address":"t99","state":"live"}]}' ;;
 get) echo '{"labels":{},"address":"t99","name":"lead","status":{"app":"claude-code","state":"done"},"foreground":{"name":"claude"},"state":"live"}' ;;
-send) grep -q '"answer": "accept"' "$TMPDIR"/.tmp*/alpha/questions/*.md || exit 1; echo "$*" >> "$TMPDIR/message"; echo '{}' ;;
+send) grep -q '"answer": "accept"' "$TMPDIR"/.tmp*/alpha/.git/docket/questions/*.md || exit 1; echo "$*" >> "$TMPDIR/message"; echo '{}' ;;
 esac"#,
         );
         fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc stub");
@@ -1498,7 +1498,7 @@ fn pull_retry_does_not_write_a_ticket() {
     assert_eq!(load().list(None, None).len(), 2);
     assert_eq!(store.list().expect("no approval").len(), 1);
     fs::remove_dir(lock).expect("release");
-    let bad = root.join("questions/broken.md");
+    let bad = root.join(".git/docket/questions/broken.md");
     fs::File::create_new(&bad).expect("block question publication");
     s.hit("Approve");
     assert_eq!(load().list(None, None).len(), 2);

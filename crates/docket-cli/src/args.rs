@@ -216,9 +216,8 @@ impl Args<'_> {
     fn validate(&self) -> io::Result<()> {
         let valid = match self.cmd.path {
             "repo request" | "repo status" | "repo withdraw" | "init" | "capacity" | "stalled"
-            | "ls" | "ages" | "ready" | "check" | "ui" | "ui state" | "ui events" => {
-                self.words.is_empty()
-            }
+            | "ls" | "copy-records" | "ages" | "ready" | "check" | "ui" | "ui state"
+            | "ui events" => self.words.is_empty(),
             "ui send" => !self.words.is_empty(),
             "tree" | "graph" | "pull sent-back" => self.words.len() <= 1,
             "go" if self.options.contains_key("--migrate") => {

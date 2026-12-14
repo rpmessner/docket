@@ -85,6 +85,41 @@ esac
         out.stdout
     }
     #[test]
+    fn legacy_steps_copy_once_and_local_outcomes_win() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let create = || {
+            serde_json::from_slice::<Item>(&run(&[
+                "step",
+                "create",
+                "Attach drive",
+                "--then",
+                "Verify",
+            ]))
+            .unwrap()
+            .id
+        };
+        let first = create();
+        let second = create();
+        fs::rename(root.join(".git/docket/steps"), root.join("steps")).unwrap();
+        let legacy = root.join(format!("steps/{first}.json"));
+        let original = fs::read(&legacy).unwrap();
+        run(&["step", "done", &first, "--owner"]);
+        let copy = || serde_json::from_slice::<Vec<String>>(&run(&["copy-records"])).unwrap();
+        assert_eq!(copy(), [format!("steps/{second}.json")]);
+        assert_eq!(copy(), Vec::<String>::new());
+        assert_eq!(fs::read(legacy).unwrap(), original);
+        let rows: Vec<Item> = serde_json::from_slice(&run(&["step", "list", "--all"])).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .any(|row| row.id == first && row.state == "done")
+        );
+    }
+    #[test]
     fn unconfigured_repo_keeps_outcome_without_pasting() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -153,7 +188,10 @@ esac
                 .unwrap()
                 .contains(result)
         );
-        let path = root.join("steps").join(format!("{}.json", step.id));
+        assert!(!root.join("steps").exists());
+        let path = root
+            .join(".git/docket/steps")
+            .join(format!("{}.json", step.id));
         writeln!(fs::File::create(path).unwrap(), r#"{{"id":"{}","repo":"app","instruction":"Check","then":"Verify","asked_by":"t42","created":"2026-01-01T00:00:00Z","state":"open"}}"#, step.id).unwrap();
         assert_eq!(show().evidence, Vec::<String>::new());
         assert_eq!(show().result, None);

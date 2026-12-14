@@ -501,6 +501,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "copy-records",
+        "Copy legacy questions and steps to the shared store.",
+        "",
+        "Reads the main checkout. Keeps existing local records and checkout files\nunchanged. For Go use go --migrate --owner.",
+        &[],
+        ["copy-records", "copy-records --json"],
+        "Copied paths, as a JSON array when piped."
+    ),
+    command!(
+        Write,
         "go",
         "Approve or clear work (owner only).",
         "(<id> [--clear] | --migrate) --owner",

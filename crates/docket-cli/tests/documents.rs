@@ -425,7 +425,7 @@ mod tests {
         let warnings = result(&docket(root, &["check"]), 0).warnings.join(" ");
         assert!(
             warnings.contains("stage")
-                && warnings.contains("questions/")
+                && !warnings.contains("questions/")
                 && warnings.contains("foreman")
         );
         put(&hook, "#!/bin/sh\n# foreman check\ndocket check\n").expect("cutover");
@@ -487,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn questions_alone_warn_only_for_foreman_check() {
+    fn questions_no_longer_trigger_foreman_warnings() {
         let dir = fixture();
         let root = dir.path();
         fs::create_dir(root.join("questions")).expect("questions");
@@ -500,8 +500,7 @@ mod tests {
         );
         put(&hook, "run: foreman check").expect("hook");
         let warnings = result(&docket(root, &["check"]), 0).warnings;
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("questions/"));
+        assert_eq!(warnings, Vec::<String>::new());
     }
 
     #[test]
