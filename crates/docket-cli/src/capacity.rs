@@ -14,26 +14,32 @@ use std::{
 struct Report<'a> {
     #[serde(flatten)]
     capacity: Capacity,
-    ids: Option<Vec<String>>,
+    ids: Option<Vec<&'a str>>,
     status: &'static str,
     next: Vec<&'a str>,
 }
 
 pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let limits = Limits::read(&docket_platform::window_config()?)?;
-    let (ids, status) = match herdr::live_builds() {
-        Ok(ids) => (Some(ids), "available"),
+    let (builds, status) = match herdr::live_builds() {
+        Ok(labels) => (Some(labels), "available"),
         Err(_unavailable) => (None, "running count unknown"),
     };
-    let capacity = limits.capacity(repo.prefix(), repo.repo_limit, ids.as_deref());
+    let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds.as_deref());
     let status = match capacity.remaining {
         Some(0) => "limit reached",
-        None if ids.is_some() => "no limit configured",
+        None if builds.is_some() => "no limit configured",
         _ => status,
     };
-    let next = ids.as_ref().map_or_else(Vec::new, |live| {
-        let labels = live.iter().cloned().collect();
-        repo.ready_go_with_live(None, None, Some(&labels))
+    let ids: Option<Vec<_>> = builds.as_ref().map(|labels| {
+        labels
+            .iter()
+            .filter_map(|label| herdr::ticket_ids(label).next())
+            .collect()
+    });
+    let next = builds.as_ref().map_or_else(Vec::new, |labels| {
+        let live = herdr::building_ids(labels);
+        repo.ready_go_with_live(None, None, Some(&live))
             .into_iter()
             .take(capacity.remaining.unwrap_or(usize::MAX))
             .map(|ticket| ticket.id.as_str())

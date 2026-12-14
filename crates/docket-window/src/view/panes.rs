@@ -107,24 +107,26 @@ impl Shell {
         tabs
     }
     fn decision_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
-        // At the divider minimum all four labels and badges share 300px.
+        // At the divider minimum Decisions has 300px.
         let width = u32::from(self.size.width);
         let compact = if self.desk.layout.split() {
             width.saturating_sub(self.ticket_width())
         } else {
             width
-        } < 390;
+        } < 490;
         let mut tabs = group(t).when(compact, |d| {
             d.px_1()
                 .gap_0p5()
                 .justify_between()
                 .text_size(gpui::px(12.))
         });
+        let answered = self.desk.answers != crate::answered::State::Waiting
+            && matches!(self.desk.decision, State::Questions | State::Evidence);
         for (label, event, active, count, color) in [
             (
                 "Questions",
                 Event::ShowQuestions,
-                matches!(self.desk.decision, State::Questions | State::Evidence),
+                !answered && matches!(self.desk.decision, State::Questions | State::Evidence),
                 self.waiting_count(self.repo),
                 t.accent,
             ),
@@ -160,7 +162,12 @@ impl Shell {
                     .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );
         }
-        tabs
+        let count = self.answered_count();
+        tabs.child(
+            tab(t, "Answered", answered && !self.desk.layout.reading())
+                .when(count > 0, |d| d.child(format!("({count})")))
+                .on_click(cx.listener(|s, _, _, cx| s.show_answers(cx))),
+        )
     }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         let body = stack().flex_1().min_h_0();
@@ -239,6 +246,9 @@ impl Shell {
                     .overflow_y_scroll()
                     .child(self.step_list(t, cx)),
             );
+        }
+        if self.desk.answers != crate::answered::State::Waiting {
+            return self.answered_view(t, cx);
         }
         body.child(
             div()

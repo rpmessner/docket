@@ -138,6 +138,11 @@ impl Shell {
         let button = if repo.readable().is_some() {
             let mut button = t
                 .button_frame(("repo", index), active)
+                .when_some(self.connection_text(&repo.root, true), |button, text| {
+                    button.tooltip(move |_, cx| {
+                        cx.new(|_| crate::connection::Tip(text.clone(), t)).into()
+                    })
+                })
                 .relative()
                 .map(crate::hit!(format!("repo frame {label}")))
                 .child(
@@ -264,13 +269,27 @@ impl Shell {
             .border_t_1()
             .border_color(rgb(t.border));
         if let Some(indicator) = self.build_indicator(t, cx) {
-            let warning = self.repo().and_then(|r| self.coordinator_warning(&r.root));
+            let warning = self
+                .repo()
+                .is_some_and(|r| self.coordinator_warning(&r.root).is_some());
+            let status = self
+                .repo()
+                .and_then(|r| self.connection_text(&r.root, false));
             footer = footer
-                .child(div().flex_1().min_w_0().when_some(warning, |line, text| {
-                    line.map(crate::hit!("coordinator warning"))
-                        .text_color(rgb(t.colors[2]))
-                        .child(crate::selection::Pane::Status.plain(cx, text))
-                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pr_2()
+                        .when(warning, |line| {
+                            line.map(crate::hit!("coordinator warning"))
+                                .text_color(rgb(t.colors[2]))
+                        })
+                        .when(!warning, Styled::text_sm)
+                        .when_some(status, |line, text| {
+                            line.child(crate::selection::Pane::Status.plain(cx, text))
+                        }),
+                )
                 .child(indicator.map(crate::hit!("build indicator")));
         }
         footer
@@ -297,6 +316,7 @@ impl Render for Shell {
         self.prepare_divider(window, cx);
         self.prepare_timeline(window, cx);
         self.refresh_pulls(cx);
+        self.check_start(cx);
         let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
         let mut body = self.panes(t, window, cx);
         let mut notices = div()
@@ -395,6 +415,7 @@ impl Shell {
         let root = root.capture_key_down(cx.listener(Self::text_key));
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))
+            .capture_key_down(cx.listener(Self::answer_key))
             .on_key_down(cx.listener(Self::history_key))
             .capture_any_mouse_down(cx.listener(Self::history_button))
             .capture_any_mouse_up(cx.listener(|s, e: &gpui::MouseUpEvent, _, cx| {

@@ -36,7 +36,7 @@ impl Line {
         self.state = next.to;
         next.effects.first().copied()
     }
-    fn render(&self, t: Theme) -> Div {
+    fn render(&self, t: Theme, route_problem: Option<&str>) -> Div {
         let (status, color) = match self.state {
             Delivery::Sending | Delivery::Waiting | Delivery::Baseline => ("Sending", t.muted),
             Delivery::Retrying => ("Retrying", t.colors[0]),
@@ -45,13 +45,18 @@ impl Line {
             Delivery::Failed | Delivery::Retired => ("Failed", t.colors[2]),
         };
         let mut text = format!("{} · {status}", self.outcome);
-        if let Some(why) = &self.reason {
+        if let Some(why) = self
+            .reason
+            .as_deref()
+            .filter(|why| Some(*why) != route_problem)
+        {
             text.push_str(": ");
             text.push_str(why);
         }
         div()
             .relative()
             .map(crate::hit!(status))
+            .map(crate::hit!(format!("receipt {text}")))
             .py_2()
             .text_color(rgb(color))
             .child(text)
@@ -172,12 +177,20 @@ impl Shell {
                     .child("Could not read your steps. Check the repository notice."),
             );
         }
+        // The footer already explains the current missing or ambiguous route.
+        // Preserve unrelated send failures and receipts from an earlier route.
+        let route_problem = self
+            .model
+            .as_ref()
+            .and_then(|m| m.routes.get(&root))
+            .filter(|link| link.route.address().is_none())
+            .map(|link| link.route.to_string());
         list = list.children(
             self.steps
                 .notices
                 .iter()
                 .filter(|l| l.root == root)
-                .map(|l| l.render(t)),
+                .map(|l| l.render(t, route_problem.as_deref())),
         );
         let (mut open, mut done): (Vec<_>, Vec<_>) = self
             .owner_rows(self.repo)

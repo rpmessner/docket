@@ -39,6 +39,7 @@ pub(super) enum Pane {
     Title,
     Board,
     List,
+    Answers,
     Go,
     Backlog,
     Status,
@@ -118,9 +119,9 @@ impl Selection {
         self.color = color;
         // The uniform list only constructs visible rows. Keep the previously
         // traversed rows for copying, but never hit-test last frame's layout.
-        let keep = self.span.as_ref().is_some_and(|s| s.pane == Pane::List);
+        let keep = self.span.as_ref().map(|s| s.pane);
         self.blocks.retain(|pane, items| {
-            if !keep || *pane != Pane::List {
+            if keep != Some(*pane) || !matches!(pane, Pane::List | Pane::Answers) {
                 return false;
             }
             for block in items.values_mut() {
@@ -218,8 +219,8 @@ impl Pane {
     ) -> AnyElement {
         self.at(cx, None, text, runs, wrap)
     }
-    pub(super) fn list_cell(cx: &Context<Shell>, index: usize, text: String) -> AnyElement {
-        Self::List.at(cx, Some(index), text.into(), None, std::convert::identity)
+    pub(super) fn list_cell(self, cx: &Context<Shell>, index: usize, text: String) -> AnyElement {
+        self.at(cx, Some(index), text.into(), None, std::convert::identity)
     }
     fn at<E: Element>(
         self,
@@ -481,8 +482,12 @@ impl Shell {
             Pane::Reader => &self.scroll.drawer,
             Pane::Pulls => &self.scroll.pulls,
             Pane::PullCard => &self.scroll.pull_card,
+            Pane::Questions if self.desk.answers == crate::answered::State::Detail => {
+                &self.scroll.answer
+            }
             Pane::Questions => &self.scroll.questions,
             Pane::Steps => &self.steps.scroll,
+            Pane::Answers => &self.inbox.answers.scroll.0.borrow().base_handle,
             Pane::Preview => &self.scroll.preview,
             Pane::Board => &self.scroll.board,
             Pane::Go => &self.go.scroll,

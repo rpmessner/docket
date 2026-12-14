@@ -52,6 +52,16 @@ fn clicks() {
         s.bounds("tab Questions 1");
         s.bounds("tab Pull requests 1");
         capture(&mut s, width, "list");
+        let top = s.bounds("Questions").origin.y;
+        for label in ["Your steps", "Pull requests", "Go", "Answered"] {
+            let bounds = s.bounds(label);
+            assert_eq!(bounds.origin.y, top, "{width}: {label}");
+            assert!(bounds.right() <= gpui::px(width));
+        }
+        s.hit("Answered");
+        assert_eq!(s.state().decisions, "Answered");
+        s.hit("Your steps");
+        assert_eq!(s.state().decisions, "Steps");
         s.hit(&format!("Copy {first}"));
         s.bounds("Copied");
         assert_eq!(
@@ -180,12 +190,40 @@ fn compact_tabs() {
     if !isolated("steps::compact_tabs") {
         return;
     }
+    let (mut wide, _) = open(1198.);
+    let divider = wide.bounds("Divider").center().x;
+    wide.press(divider.into(), 350.);
+    wide.drag_to(1100.);
+    wide.release(1100., 350.);
+    wide.draw();
+    assert_eq!(wide.bounds("Divider").center().x, gpui::px(898.));
+    capture(&mut wide, 1198., "minimum");
+    wide.hit("Answered");
+    assert_eq!(wide.state().decisions, "Answered");
     let (mut s, _) = open(860.);
     let top = s.bounds("Questions").origin.y;
     for label in ["Your steps", "Pull requests", "Go"] {
         assert_eq!(s.bounds(label).origin.y, top, "{label}");
         assert!(s.bounds(label).right() <= gpui::px(860.));
     }
+}
+#[test]
+fn offline_receipt_leaves_connection_detail_to_footer() {
+    if !isolated("steps::offline_receipt_leaves_connection_detail_to_footer") {
+        return;
+    }
+    fs::File::create_new(env::temp_dir().join("offline")).unwrap();
+    let (mut s, store) = open(658.);
+    let first = &store.list().unwrap()[0];
+    s.hit(&format!("Done {}", first.id));
+    s.draw();
+    s.bounds("receipt test-2 · Done · Failed");
+    s.shell.update(&mut s.app, |shell, _| {
+        let root = shell.checkout_root().unwrap();
+        assert!(shell.connection_text(root, false).is_some());
+    });
+    assert_eq!(store.list().unwrap()[0].state, State::Done);
+    assert_eq!(messages(), "");
 }
 #[test]
 fn receipts() {
