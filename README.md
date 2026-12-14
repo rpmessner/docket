@@ -278,8 +278,9 @@ assertion, not authentication: agents are told never to pass it.
 
 ### Find stalled work
 
-A build can finish its turn without closing its terminal. Go and Board show **turn ended**,
-**build blocked** or **build error** instead of Building. Check the terminal before dispatching
+A build can finish its turn without closing its terminal. An open question, owner step,
+hold or pending review takes priority over a stopped turn. Otherwise Go and Board show
+**turn ended**, **build blocked** or **build error** instead of Building. Check the terminal before dispatching
 again. These builds need attention but don't consume slots. Scratch terminals (`scratch=1`)
 never count as builds.
 

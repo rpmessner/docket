@@ -49,15 +49,22 @@ pub struct Evidence<'a> {
 
 impl Evidence<'_> {
     fn direct(&self, id: &str) -> Option<Accounted> {
-        if let Some(build) = self.terminals.as_ref().and_then(|map| map.get(id)) {
-            use crate::herdr::Turn;
-            let terminal = build.terminal.clone();
-            return Some(match build.turn {
-                Turn::Building => Accounted::Building { terminal },
-                Turn::Ended => Accounted::TurnEnded { terminal },
-                Turn::Blocked => Accounted::BuildBlocked { terminal },
-                Turn::Error => Accounted::BuildError { terminal },
+        use crate::herdr::Turn;
+        let build = self
+            .terminals
+            .as_ref()
+            .and_then(|map| map.get(id))
+            .map(|b| {
+                let terminal = b.terminal.clone();
+                match b.turn {
+                    Turn::Building => Accounted::Building { terminal },
+                    Turn::Ended => Accounted::TurnEnded { terminal },
+                    Turn::Blocked => Accounted::BuildBlocked { terminal },
+                    Turn::Error => Accounted::BuildError { terminal },
+                }
             });
+        if matches!(build, Some(Accounted::Building { .. })) {
+            return build;
         }
         if let Some(question) = crate::pickup::open_question(self.questions, id) {
             return Some(Accounted::Asked {
@@ -78,7 +85,10 @@ impl Evidence<'_> {
                 reason: hold.reason.clone(),
             });
         }
-        self.pulls.get(id).map(|&pull| Accounted::InReview { pull })
+        if let Some(&pull) = self.pulls.get(id) {
+            return Some(Accounted::InReview { pull });
+        }
+        build
     }
 }
 

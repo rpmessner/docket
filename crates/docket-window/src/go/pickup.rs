@@ -1,7 +1,7 @@
 use crate::{Model, Shell, pulls::Feed};
 use docket_core::{
     Repository, Ticket, graph,
-    pickup::{Pickup, classify, open_question},
+    pickup::{Pickup, classify_turn, open_question},
 };
 use std::{
     collections::BTreeMap,
@@ -52,18 +52,14 @@ impl Model {
                 })
                 .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created))
         });
-        let state = build.map_or_else(
-            || {
-                classify(
-                    building,
-                    target,
-                    question.is_some() || step.is_some(),
-                    pull.is_some(),
-                )
-            },
-            |b| b.turn.into(),
+        let state = classify_turn(
+            build.map(|b| b.turn),
+            building,
+            target,
+            question.is_some() || step.is_some(),
+            pull.is_some(),
         );
-        let reason = if building || build.is_some() {
+        let reason = if state == Pickup::Building {
             None
         } else {
             hold.map(|h| h.reason.clone())

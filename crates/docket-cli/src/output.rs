@@ -214,11 +214,9 @@ impl Facts {
         })
     }
     pub(super) fn pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
-        if let Some(build) = self.terminals.get(&ticket.id) {
-            return build.turn.into();
-        }
         let hold = self.holds.get(&ticket.id);
-        docket_core::pickup::classify(
+        docket_core::pickup::classify_turn(
+            self.terminals.get(&ticket.id).map(|build| build.turn),
             docket_core::pickup::building(ticket, hold, false),
             hold.map(|h| h.waits_on.as_str()),
             self.steps.contains(&ticket.id)

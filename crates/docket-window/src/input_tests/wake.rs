@@ -2512,6 +2512,19 @@ fn ended_turn_on_go_and_board() {
                 card.ticket.id == "test-1.1" && card.compact.as_deref() == Some("turn ended")
             })
             .expect("Board names the ended turn");
+
+        stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+        s.wait(120_000);
+        s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+        s.draw();
+        reload(&mut s, Some("t99"));
+        let reviewed = s.state();
+        assert_eq!(reviewed.stalled_by_repo[&root], 0);
+        assert_eq!(
+            reviewed.pickup_by_repo[&root]["test-1.1"].pickup,
+            "waiting_on_you"
+        );
+        watch_shot(&mut s, &format!("review-{width}"));
     }
 }
 

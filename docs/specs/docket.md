@@ -435,18 +435,8 @@ Screen states and their words:
     remembers the consumed timestamp so a clear survives reading an old branch.
 
 33a. (docket-b08) Pickup is a view, not another status. Go and `ui state` (`pickup_by_repo`)
-    show ready approvals and live builds for approved work. First matching row wins:
-
-    | Evidence | Pickup |
-    | --- | --- |
-    | Running build (12) | building |
-    | Live build reporting `done` or `idle` | `turn_ended` |
-    | Live build reporting `blocked` | `build_blocked` |
-    | Live build reporting `error` | `build_error` |
-    | `in_progress` with a hold or without Herdr | building |
-    | Re-scope or ticket hold | held |
-    | Owner hold, linked open owner step or question, or open pull request naming the ticket in its branch | waiting on you |
-    | None of these | unclaimed |
+    show ready approvals and live builds for approved work. See decision 39 for the order
+    shared with `stalled` and the evidence available to each reader.
 
     `docket hold ID --reason TEXT [--waits-on owner|ID]` records a coordinator's statement,
     never approval. The shared `hold/<ticket-id>` file stores the reason, target (`rescope`
@@ -621,17 +611,27 @@ Screen states and their words:
     timestamp and latest delivery result. Retrying updates the same head’s record.
 
 39. (docket-dnc.42) `docket stalled` is a read-only observation of every open non-epic
-    ticket with direct or inherited Go. Use the first match, independently of pickup:
+    ticket with direct or inherited Go. For each column take the first matching row with
+    evidence available to that reader. A dash means continue. `ready --go` only returns
+    otherwise ready tickets. Capacity applies the pickup column before filling slots.
 
-    | Evidence | `accounted.kind` and fields |
-    | --- | --- |
-    | Running build (12) | `building`: terminal |
-    | Live build with ended turn, block or error | `turn_ended`, `build_blocked` or `build_error`: terminal |
-    | Open question or owner step | `asked`: id |
-    | Active hold | `held`: reason |
-    | Open pull naming the ID in head branch, title or body | `in_review`: pull number |
-    | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason |
-    | Otherwise | `stalled`: root cause ID and why |
+    | Evidence for one ticket, in order | `stalled --json` `accounted.kind` and fields | `ready --go --json` `pickup` / window |
+    | --- | --- | --- |
+    | Running build (12), including a live terminal without status | `building`: terminal | omitted from ready; `building` in capacity and window |
+    | No live build terminal and `in_progress` with a hold or without Herdr | — | `building` fallback when shown |
+    | Open question, then open owner step (including an active owner hold) | `asked`: id | `waiting_on_you` (`held` if also held for a ticket or re-scope) |
+    | Active ticket or re-scope hold | `held`: reason | `held` |
+    | Owner hold without a visible step | `held`: reason | `waiting_on_you` |
+    | Open pull naming the ID in head branch, title or body | `in_review`: pull number | window: `waiting_on_you` for a branch match; CLI: — |
+    | Live build reporting `error` | `build_error`: terminal | `build_error` |
+    | Live build reporting `blocked` | `build_blocked`: terminal | `build_blocked` |
+    | Live build reporting `done` or `idle` | `turn_ended`: terminal | `turn_ended` |
+    | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason | omitted from ready |
+    | Otherwise | `stalled`: root cause ID and why | `unclaimed` if ready |
+
+    A coordinator can stop while the owner decides on an open pull, even if the build
+    terminal sits idle. `ready --go` and `capacity` do not fetch pulls (33a): a pull alone
+    cannot override their terminal evidence. Use `stalled` for the stop decision.
 
     `turn_ended`, `build_blocked` and `build_error` count as stalled, not accounted for.
     Ignore closed blockers. A stalled or legacy unmarked blocker stalls its dependants. Name the

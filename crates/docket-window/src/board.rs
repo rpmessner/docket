@@ -83,7 +83,21 @@ impl Shell {
                         && let Some(build) = self.terminals.get(&card.ticket.id)
                         && build.turn != docket_core::herdr::Turn::Building
                     {
-                        let label = docket_core::pickup::Pickup::from(build.turn).label();
+                        let state = self.model.as_ref().map_or_else(
+                            || docket_core::pickup::Pickup::from(build.turn),
+                            |model| {
+                                model
+                                    .pickup(
+                                        &self.pulls,
+                                        &repo.root,
+                                        card.ticket,
+                                        false,
+                                        Some(build),
+                                    )
+                                    .state
+                            },
+                        );
+                        let label = state.label();
                         card.detail = format!("{} · {label}", card.ticket.id);
                         card.compact = Some(label.into());
                     } else if review.contains(card.ticket.id.as_str()) {

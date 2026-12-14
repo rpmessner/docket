@@ -71,7 +71,20 @@ pub fn building(ticket: &crate::Ticket, hold: Option<&Hold>, live: bool) -> bool
 
 #[must_use]
 pub fn classify(building: bool, hold: Option<&str>, question: bool, pull: bool) -> Pickup {
+    classify_turn(None, building, hold, question, pull)
+}
+
+/// A real terminal supersedes the claim fallback. Only a running build outranks a wait.
+#[must_use]
+pub fn classify_turn(
+    turn: Option<crate::herdr::Turn>,
+    fallback: bool,
+    hold: Option<&str>,
+    question: bool,
+    pull: bool,
+) -> Pickup {
     use Pickup::{Building, Held, Unclaimed, WaitingOnYou};
+    let building = turn.map_or(fallback, |t| t == crate::herdr::Turn::Building);
     let rules = [
         (building, Building),
         (hold.is_some_and(|target| target != "owner"), Held),
@@ -80,7 +93,7 @@ pub fn classify(building: bool, hold: Option<&str>, question: bool, pull: bool) 
     rules
         .into_iter()
         .find_map(|(matches, state)| matches.then_some(state))
-        .unwrap_or(Unclaimed)
+        .unwrap_or_else(|| turn.map_or(Unclaimed, Pickup::from))
 }
 
 #[must_use]
