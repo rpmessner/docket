@@ -1870,7 +1870,8 @@ fi"#,
         assert_eq!(rx.try_recv().unwrap(), "alpha: coordinator ended");
         assert!(!s.visible("lead (global)"));
         s.hit("Resume coordinator");
-        s.bounds("Coordinator: t42");
+        s.bounds("Coordinator: t42 · Configured address unavailable: t99");
+        s.bounds("Focus");
         fs::remove_file(bin.join("root")).unwrap();
         reload(&mut s, None);
         watch_shot(&mut s, &format!("ended-{width}"));
@@ -2068,7 +2069,8 @@ fi"#,
         assert!(!s.visible("global-focus"));
         s.bounds("coordinator is deprecated. Use role=global-coordinator.");
         s.hit("Start coordinator");
-        s.hit("Coordinator: t42");
+        s.bounds("Coordinator: t42 · Configured address unavailable: t99");
+        s.hit("Focus");
         assert_eq!(
             fs::read_to_string(bin.join("calls")).expect("calls"),
             format!(

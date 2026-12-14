@@ -214,11 +214,10 @@ impl Shell {
         }
         let state = link.state(self.delivery_trouble(root));
         let focus = state.can_focus();
-        let start = state.can_start();
-        let resume = state.can_resume();
         let warning = self.coordinator_warning(root).is_some();
         let launcher = self.model.as_ref()?.routing.launcher(root);
-        if !focus || warning || !link.stale.is_empty() || launcher.is_none() {
+        let show_status = !focus || warning || !link.stale.is_empty() || launcher.is_none();
+        if show_status {
             group = group.child(
                 div()
                     .max_w_full()
@@ -227,23 +226,19 @@ impl Shell {
                         d.map(crate::hit!("coordinator warning"))
                             .text_color(rgb(t.foreground))
                     })
-                    .child(status.plain(cx, text)),
+                    .child(status.plain(cx, text.clone())),
             );
         }
         let (id, label, event) = if focus {
-            let name = link.name.as_deref().unwrap_or(link.route.own_address()?);
-            (
-                "focus-coordinator",
-                format!("Coordinator: {name}"),
-                Event::Focus,
-            )
-        } else if resume {
+            let label = if show_status { "Focus".into() } else { text };
+            ("focus-coordinator", label, Event::Focus)
+        } else if state.can_resume() {
             (
                 "resume-coordinator",
                 "Resume coordinator".into(),
                 Event::Resume,
             )
-        } else if start {
+        } else if state.can_start() {
             ("status-start", "Start coordinator".into(), Event::Start)
         } else {
             return Some(group);
@@ -251,7 +246,7 @@ impl Shell {
         let Some(launcher) = launcher else {
             return Some(group.child(status.plain(cx, "Launcher needed. Set coordinator_start.")));
         };
-        if start && self.connections.visible.as_deref() == Some(root) {
+        if event == Event::Start && self.connections.visible.as_deref() == Some(root) {
             if self.connections.checking.is_some() {
                 return Some(group);
             }
