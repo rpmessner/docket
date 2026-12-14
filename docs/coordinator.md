@@ -51,8 +51,7 @@ conflicts are fixed at integration, not avoided by running one at a time.
 ## Closing out a build
 
 1. Read the report. Merge the integration branch into the build branch if it moved.
-2. Run `bash scripts/gate.sh` yourself and read the result. On a loaded machine the window tests can
-   fail with a busy executable; `RUST_TEST_THREADS=4` avoids it.
+2. Run `bash scripts/gate.sh` yourself and read the result.
 3. Check no protected file changed: lint tables, `guard/`, `scripts/`, `clippy.toml`, `deny.toml`,
    `rustfmt.toml`, `crates/docket-platform/tests/boundary.rs`. A change there needs the owner's approval.
 4. Open the captures and look at them. Text clipped, a second filled button in one row, or a state that
