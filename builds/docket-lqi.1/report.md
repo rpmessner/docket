@@ -65,3 +65,53 @@ Ran 10 tests in 0.486s
 
 OK
 ```
+
+## Round 2
+
+After fetching and fast-forwarding to `b7c4fcc`, commit `a1d7a74` reconciles all five answers in `docs/specs/macos.md`. This section supersedes the draft decisions and slice table above. The owner chose Linux folders, terminal first then a local Docket.app, Command shortcuts, hand-taken screenshots and hosted macOS CI. No answer blockers remain.
+
+Builds never open or capture a Mac window. The owner performs every interactive Mac check, including the first launch. Builds run display-free checks and review evidence supplied by the owner. No Mac access, scratch sessions, windows or implementation in this round. No Try it for a spec.
+
+### Proposed slices
+
+Parent docket-lqi except T in dotfiles. Letters are blocker references, not filed IDs. Apply the linked M checks to each slice.
+
+| Ref and title | Body and acceptance | Blockers |
+| --- | --- | --- |
+| A. Open a real ticket on work_mac | M1–M2. Build both locked variants. Isolate Linux-only calls and fail closed for unavailable protected reads. Give the owner the terminal command to compare List and ticket detail with CLI without hc, then close. No packaging. | docket-lqi.1 |
+| B. Share Mac user directories | M3. Use Linux XDG defaults and a private Darwin runtime fallback. Reuse approvals and requests after restart; reject unsafe roots. | A |
+| C. Address one Mac window from the CLI | M4. Claim before bind, bound I/O and test stale and ambiguous peers. Owner verifies state, send and events in isolated runtimes. | B |
+| D. Launch Docket.app from the Dock | M5. Install the local bundle and matching CLI. Verify concurrent starts, focus, minimized reopen, session retention and reinstall. | C |
+| E. Reload local changes while idle | M6. Replace temporary watch failure. Exercise rename, missing roots, in-flight edits and overflow. Measure one-second refresh and idle cost. | A |
+| F. Read protected content | M7. Implement descriptor-relative reads. Test link swaps and FIFOs; owner verifies allowed file and browser launches. | A |
+| G. Follow the journal across rotation | M8. Verify permissions, concurrent writers, rotation and failure isolation through ui events. | C |
+| H. Date notes in local time | M8. Compare note creation with BSD date across timezone rollover. | A |
+| I. Read pulls from a desktop launch | M9. Verify Git remote choice and bounded gh results from shell and Dock, including auth failure, missing tools and timeout. | D |
+| J. Route live builds and wakes with optional Herdr | M9. Check hc and app separately. Verify labels, one wake, routing and focus. Simulate absence and check Local, unknown capacity and saved answers. | D, E |
+| K. Use Command shortcuts and pasteboard | M10. Test Command-A/C/X/V, brackets, W and Q. Preserve Unicode, drafts and clipboard on selection. | A |
+| L. Pan and pinch the Graph | M12. Split pixel and line events, anchor pinch and test limits and both natural scrolling settings without history travel. | A |
+| M. Swipe through history | M11. Trace system gesture delivery. Check one travel, cancellation, disabled setting, Graph conflicts and no action replay. | L |
+| N. Fit native chrome and typography | M13. Verify system fonts, title and controls at both widths and full screen. | A |
+| O. Follow system appearance | M13. Omit Omarchy lookup on Mac. Compare light and dark after live changes. | A |
+| P. Deliver Notification Center alerts | M14. Use the installed app identity. Verify permission denial, suppression, deduplication and delivery without hc. | D, E |
+| Q. Request native Retina evidence from the owner | M15. Send the coordinator an exact screen, steps, state, appearance, width and agreed destination such as `builds/<ticket>/list-dark.png` with the real ID substituted. Owner takes the window-only screenshot by hand. Inspect original resolution, controls and clipping or record the missing evidence. No build launch or capture. | N |
+| R. Render fixtures without a desktop | M15. Use isolated headless GPUI fixtures at 1x and 2x on supported display-free runners. Check dimensions, private exclusive output and restoration after failure. Report unsupported renderers. Never substitute a live window or claim native evidence. | A |
+| S. Check the Mac build on PRs | M16. Hosted macOS job builds both variants, compiles workspace tests and runs display-free suites. List exclusions and show failures block the job. | A |
+| T. Install the Mac window from dotfiles | M17. Preserve DOCKET_DIR, missing checkout and locked install. Verify two installs, fresh shell and Dock, unchanged user data and CLI-only option. | D, dotfiles coordinator |
+
+### Review and gate
+
+Standards: only the spec changed against `b7c4fcc`; `git diff --check` clean. Spec: verified 17 numbered checks, five distinct decision IDs and no pending marks. Replaced the rejected automated Mac capture plan in M15 and Q/R. Risk: no executable, persistence, wire or config change. Native results remain unverified by design. No open review findings.
+
+`docket check` in main returned valid. `nice -n 19 env CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4 scripts/gate.sh` ran once this round, exit 0. Output included missing evidence and recommendation warnings; no test failed. Final excerpt:
+
+```text
+advisories ok, bans ok, licenses ok, sources ok
+lint floor ok (68 entries, 6 crates)
+crates/docket-platform/tests/boundary.rs: OK
+test tests::platform_names_stay_in_platform ... ok
+text guard ok (509 tests, 0 expectations)
+Ran 10 tests in 0.442s
+
+OK
+```

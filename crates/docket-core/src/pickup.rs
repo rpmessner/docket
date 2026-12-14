@@ -23,6 +23,7 @@ pub enum Pickup {
     BuildError,
     Held,
     WaitingOnYou,
+    WaitingForSlot,
     Unclaimed,
 }
 
@@ -46,6 +47,7 @@ impl Pickup {
             Self::BuildBlocked => "build_blocked",
             Self::BuildError => "build_error",
             Self::WaitingOnYou => "waiting_on_you",
+            Self::WaitingForSlot => "waiting_for_slot",
             Self::Building | Self::Held | Self::Unclaimed => self.label(),
         }
     }
@@ -58,6 +60,7 @@ impl Pickup {
             Self::BuildError => "build error",
             Self::Held => "held",
             Self::WaitingOnYou => "waiting on you",
+            Self::WaitingForSlot => "waiting for a slot",
             Self::Unclaimed => "unclaimed",
         }
     }

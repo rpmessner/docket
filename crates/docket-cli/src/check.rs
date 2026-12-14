@@ -2,7 +2,7 @@ use crate::{CliError, output};
 use docket_core::{Repository, check};
 use std::{env, process::ExitCode};
 
-pub(super) fn run(args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
+pub(super) fn run(root: &std::path::Path, args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
     let setup = args.cmd.path == "repo add";
     if setup && !args.options.contains_key("--owner") {
         return Err(crate::usage(
@@ -10,10 +10,9 @@ pub(super) fn run(args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
         )
         .into());
     }
-    let root = Repository::discover(&env::current_dir()?)?;
     let change = if setup {
         let config = docket_platform::window_config()?;
-        let added = docket_core::onboarding::add_local(&config, &root)?;
+        let added = docket_core::onboarding::add_local(&config, root)?;
         Some((config, added))
     } else {
         None
@@ -24,18 +23,18 @@ pub(super) fn run(args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
                 crate::usage("choose either --clean-closed ID or --clean-go --owner").into(),
             );
         }
-        Repository::clean_closed(&root, id)?;
+        Repository::clean_closed(root, id)?;
     } else if args.options.contains_key("--clean-go") {
         Repository::clean_go(
-            &root,
+            root,
             args.options
                 .contains_key("--owner")
                 .then_some(docket_core::Role::Owner),
         )?;
     }
-    let mut report = check::check_claims(&root, args.options.contains_key("--all"));
+    let mut report = check::check_claims(root, args.options.contains_key("--all"));
     // Only the open window has delivery receipts. Never infer them from saved answers.
-    if let Some(warning) = answer_warning(&root) {
+    if let Some(warning) = answer_warning(root) {
         report.warnings.push(warning);
     }
     if let Ok(config) = docket_core::coordinator::Config::read() {
@@ -43,8 +42,21 @@ pub(super) fn run(args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
             .warnings
             .extend(config.deprecations().into_iter().map(str::to_owned));
     }
+    if Repository::main_checkout(root).is_ok_and(|main| main == root) {
+        match docket_platform::window_config()
+            .and_then(|path| docket_core::capacity::Limits::read(&path))
+        {
+            Ok(limits) if limits.global.is_none() => report
+                .warnings
+                .push("Global build limit unset. The owner can set it in Builds.".into()),
+            Ok(_) => {}
+            Err(error) => report
+                .warnings
+                .push(format!("Cannot read build limits: {error}")),
+        }
+    }
     if let Some((config, added)) = change {
-        output::setup(&root, &config, added, &report, args.json)?;
+        output::setup(root, &config, added, &report, args.json)?;
     } else {
         output::check(&report, args.json)?;
     }

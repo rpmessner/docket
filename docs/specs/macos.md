@@ -1,7 +1,6 @@
 # The docket window on macOS
 
-Draft for docket-lqi. The owner approved the epic, not the five recommendations
-marked pending below. This extends the [main spec](docket.md). It describes a
+This spec for docket-lqi extends the [main spec](docket.md). It describes a
 local window, not a new way to reach [remote machines](remote.md).
 
 ## Goal
@@ -10,24 +9,23 @@ Sit down at a Mac, open docket and read the same local tickets the CLI sees.
 Use the same window and decision rules as on Linux, even without Herdr.
 There is no second UI, new service, record migration or remote protocol.
 
-## Owner questions
+## Owner decisions
 
-| Pending | Choice and recommendation | Reason |
+| Answer | Decision | Reason |
 | --- | --- | --- |
-| docket-q-3f170e5d4bdc44ac | Library or XDG? Keep XDG, with a private Darwin runtime fallback (M3). | The installed CLI must still see approvals and requests. |
-| docket-q-5078b7716b2d5ef0 | Terminal only or also Finder and Dock? Start with `docket ui`, then install a local Docket.app (M5). | A bundle gives Notification Center a stable identity. |
-| docket-q-adae7de3ba787d8b | Which keys move to Command? Editing, copy, history, close and quit (M10). | Leave Option-arrows for text. |
-| docket-q-bf2aaa3c4a54e7fe | How can builds capture a window without a silent workspace? Render offscreen or report a skip (M15). | A new Space cannot guarantee no focus change. |
-| docket-q-3cd0dc60a1ba1875 | Hosted or manual Mac checks? Add a hosted macOS PR job (M16). | Catch compile failures before an interactive trial. |
+| docket-q-3f170e5d4bdc44ac | Use the same XDG folders as Linux, with a private Darwin runtime fallback (M3). | The installed CLI must still see approvals and requests. |
+| docket-q-5078b7716b2d5ef0 | Start with `docket ui` in the terminal. Later install a local Docket.app for the Dock and notifications (M5). | A bundle gives Notification Center a stable identity. |
+| docket-q-adae7de3ba787d8b | Use Command for editing, copy, history, close and quit (M10). | Leave Option-arrows for text. |
+| docket-q-bf2aaa3c4a54e7fe | The owner takes Mac screenshots by hand when asked (M15). | Builds must leave the desktop alone. |
+| docket-q-3cd0dc60a1ba1875 | Run a hosted macOS build and display-free tests on PRs (M16). | Catch compile failures before an interactive trial. |
 
 ## Requirements and checks
 
-M1 states the agreed boundary. The other technical choices are proposed by the
-builder. Pending choices block the affected work, not the source-build trial.
 **Host** means no Mac needed. **Darwin** needs macOS but no interactive desktop.
-**Mac** needs a real Mac in an owner-arranged desktop session. Use disposable
-repos and isolated user directories for writes. Never exercise owner actions on
-live records. Record test results, not machine details.
+**Mac** means the owner performs the check on a real Mac. Builds never open or
+capture a window on macOS, even for the first trial. Use disposable repos and
+isolated user directories for writes. Never exercise owner actions on live
+records. Record test results, not machine details.
 
 ### First window
 
@@ -65,7 +63,7 @@ the repo. Confirm exit on close. This proves first paint, not desktop parity.
 
 ### Files, launch and control
 
-M3. Paths (pending). Share one resolver across GUI and CLI. Honor absolute
+M3. Paths. Share one resolver across GUI and CLI. Honor absolute
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME`, otherwise use
 `~/.config`, `~/.local/share` and `~/.local/state` respectively. Under `docket/`
 keep config.toml in config, requests and watched approvals in durable data,
@@ -96,7 +94,7 @@ multiple and selected peers, malformed frames, stalled clients and cleanup.
 Verify (Mac): `docket ui state`, `ui send graph` and `ui events` address the
 same window. Repeat with an isolated second runtime and check neither crosses.
 
-M5. Launch (pending). Install the same executable in a local Docket.app with a
+M5. Launch. After M2, install the same executable in a local Docket.app with a
 stable bundle identifier and a matching CLI entry. Finder and Dock open the UI
 without a terminal. Preserve CLI verbs and help. No `.desktop` file, `hyprctl`,
 login agent or public distribution. Separate launcher installation from window
@@ -167,7 +165,7 @@ remote selection, skipped reads, saved answers and no false delivery. Verify
 absent. In an isolated session check a labeled build, routing, one wake, focus
 and loss of contact. Never stop the owner's core or change its runtime.
 
-M10. Shortcuts (pending). Map Command-A/C/X/V in the editor, Command-C for
+M10. Shortcuts. Map Command-A/C/X/V in the editor, Command-C for
 selected prose, Command-[ and Command-] for Back and Forward, Command-W to close
 and Command-Q to quit. Replace Control editing chords and Alt-arrows only on
 macOS. Keep unmodified keys, mouse navigation and focus rules. Use the system
@@ -228,30 +226,42 @@ applicable. Use plain text. GPUI's `system_notifications.rs` uses
 `UNUserNotificationCenter` but skips unbundled processes. Bridge the current
 worker to the app context without blocking the UI. Queueing isn't delivery.
 Denied permission or missing bundle must not crash, repeatedly prompt or
-change records. Terminal-only packaging needs a supported identity before
-notification parity can be claimed.
+change records. Verify delivery with the installed Docket.app, not the
+unbundled M2 trial.
 
 Verify (Host): fake the backend for suppression and duplicate checks. Verify
 (Mac): allow and deny notifications, check startup and one new question and
 pull, refresh twice and test disabled and unbundled runs. Inspect actual
 Notification Center entries, not just dispatch logs.
 
-M15. Captures (pending). `docket ui shot` snapshots a running window, not a
-silent launcher. Preserve `shot.rs` restoration on success and failure. Use
-GPUI's `current_headless_renderer` (Metal on macOS), logical size and live
-scale for content-only PNGs. Create new files exclusively at 0600. For scratch
-builds render isolated fixtures offscreen without opening or activating a GUI,
-using no live control endpoint or notifications. If Metal is unavailable,
-report a skip, never capture the desktop. No Space switch or screen-recording
-permission. Arrange visible checks separately with the owner and close them.
+M15. Mac screenshots come from the owner. When a check needs native evidence,
+the build asks through the coordinator for the exact screen, steps to reach the
+state, appearance, size and destination filename. For example:
 
-Verify (Mac): compare 1x and 2x samples of the same 658 by 800 content
-(658 by 800 and 1316 by 1600 pixels). Inspect fonts and clipping, refuse an
-existing destination, force renderer failure and compare selection, draft and
-scroll before and after. Check frontmost app, Space and window count stay
-unchanged during scratch success and failure.
+> Open Local → List in the sample project. Select the first ticket, leave its
+> reader open and scroll to the code block. In dark mode at 658 points wide,
+> take a window-only screenshot by hand. Save the original Retina PNG without
+> resizing to `builds/<ticket>/list-dark.png` in the main checkout.
 
-M16. CI (pending). Keep the Linux gate. On a hosted macOS runner verify the
+Supply the actual ticket ID and an agreed destination before asking. Use
+nonprivate sample content. If no image arrives, record the missing check.
+Builds never run `docket ui shot` against a Mac window, launch a scratch app,
+switch Spaces or use screen recording. Linux scratch rules stay unchanged.
+
+Offscreen tests render synthetic fixtures directly in a headless GPUI context
+where the renderer needs no desktop. They use no native window, live socket,
+owner data or notification backend. Run these tests on display-free runners
+that support them. Report unavailable renderers separately, never fall back to
+a live window or present a fixture as native evidence.
+
+Verify (Mac): the owner follows the request and supplies the original image.
+Inspect the requested state, native controls, text sharpness and clipping.
+Verify (Host): render a 658 by 800 fixture at 1x and 2x without a display.
+Expect 658 by 800 and 1316 by 1600 pixels. Force renderer failure and verify
+`shot.rs` restores selection, draft and scroll on both paths. Check exclusive
+0600 PNG creation and refusal to overwrite an existing file.
+
+M16. CI. Keep the Linux gate. On a hosted macOS runner verify the
 SDK and Metal tools, build both M1 variants, compile workspace tests with
 `cargo test --workspace --locked --no-run` and run display-free core, wire,
 platform, CLI-only and fake-input checks. Separate tests requiring a GPU,
@@ -265,12 +275,12 @@ interactive checklist results separately before closing the epic.
 M17. Coordinate `task docket:install` in dotfiles. It already honors
 `DOCKET_DIR`, skips a missing checkout and invokes mise and locked Cargo with
 default features. Preserve those choices and the CLI-only escape hatch. Add the
-chosen launch route and prerequisites there. The dot-6el inventory retained
+local Docket.app install and prerequisites there. The dot-6el inventory retained
 Mac Homebrew setup; dot-6el.8 replaced WezTerm with Ghostty but did not verify
 the Mac install. Do not depend on old terminal hooks, Linux symlinks or a
 particular terminal. No dotfiles changes belong in this repo.
 
 Verify (Mac): in an isolated install test a missing checkout, override path
-with spaces, install and repeat. From a fresh shell and the chosen launcher
+with spaces, install and repeat. From a fresh shell and the Dock
 open the same repo. Check no config or approvals were overwritten. Verify a
 separate CLI-only install can still read tickets without a desktop.

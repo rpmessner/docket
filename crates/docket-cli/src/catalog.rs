@@ -179,7 +179,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "capacity",
         "Check build slots before dispatching go work.",
         "",
-        "Counts live ticket-labelled terminals, including repeated IDs. Missing hc means unknown running count and no next tickets. No limit configured means unlimited.",
+        "Counts each primary ticket once. Without a global build limit or a live Herdr count, no tickets can start. The owner sets the limit in Builds.",
         &[],
         ["capacity", "capacity --json"],
         "Global and repo limits, running counts, IDs, remaining slots and next go IDs."
@@ -206,7 +206,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--unclaimed",
                 "",
-                "With --go, omit holds and open owner questions. Pull requests are not checked."
+                "With --go, omit known builds, holds, owner waits and slot waits. Check capacity and pull requests separately."
             )
         ],
         ["ready", "ready --type bug", "ready --go --json"],
@@ -480,7 +480,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "park-unmarked",
         "Move all open tickets without Go to Backlog.",
         "",
-        "Repair legacy tickets in this checkout, including epics. Adds dated notes and never changes Go marks.",
+        "Repair legacy tickets in the main checkout, including epics. Adds dated notes and never changes Go marks.",
         &[],
         ["park-unmarked", "park-unmarked --json"],
         "JSON array of parked ticket IDs."
@@ -490,7 +490,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "triage",
         "List idle tickets or record an owner decision.",
         "--list | --backlog | <id> (still-wanted|park|bring-back|close-stale) --owner",
-        "Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
+        "Run edits in the main checkout. Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
         &[
             ("--list", "", "Longest idle first, Backlog last."),
             ("--backlog", "", "List parked tickets, oldest first."),
@@ -543,7 +543,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "go",
         "Approve or clear work (owner only).",
         "(<id> [--clear] | --migrate) --owner",
-        "Agents must never set or clear go marks. Go brings a ticket out of Backlog.\nAn epic approves descendants unless parked. Removing the last approval parks work.\nClosing in the main checkout removes the direct mark.\nUse only after switching the repo to docket check.",
+        "Run in the main checkout. Agents must never set or clear go marks. Go brings a ticket out of Backlog.\nAn epic approves descendants unless parked. Removing the last approval parks work.\nClosing in the main checkout removes the direct mark.\nUse only after switching the repo to docket check.",
         &[
             (
                 "--migrate",
