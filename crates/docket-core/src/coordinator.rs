@@ -71,15 +71,20 @@ impl Route {
                 return None;
             }
         };
-        let waiting = match (marks, answers) {
+        let waiting = Self::waiting(marks, answers)?;
+        Some(format!("{reason} for {name}: {waiting}"))
+    }
+
+    #[must_use]
+    pub fn waiting(marks: usize, answers: usize) -> Option<String> {
+        Some(match (marks, answers) {
             (0, 0) => return None,
             (1, 0) => "1 Go mark is waiting".into(),
             (n, 0) => format!("{n} Go marks are waiting"),
             (0, 1) => "1 answer is waiting".into(),
             (0, n) => format!("{n} answers are waiting"),
             _ => format!("Go marks waiting: {marks}, answers waiting: {answers}"),
-        };
-        Some(format!("{reason} for {name}: {waiting}"))
+        })
     }
 }
 

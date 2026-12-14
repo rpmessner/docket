@@ -47,6 +47,27 @@ fn age(s: &Session) -> String {
     }
 }
 
+pub(super) fn choice(name: &str, link: &Link) -> String {
+    let addresses = link
+        .sessions
+        .iter()
+        .map(|s| s.address.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    match link.sessions.len() {
+        1 => format!("An agent session is running for {name} ({addresses}). Choose it in Go."),
+        2 => format!("Two agent sessions are running for {name} ({addresses}). Choose one in Go."),
+        n => format!("{n} agent sessions are running for {name} ({addresses}). Choose one in Go."),
+    }
+}
+
+fn absent(root: &Path) -> String {
+    format!(
+        "No coordinator is running for {}.",
+        crate::model::name(root)
+    )
+}
+
 impl Shell {
     fn link(&self, root: &Path) -> Option<&Link> {
         self.model.as_ref()?.routes.get(root)
@@ -57,19 +78,26 @@ impl Shell {
         if self.starting(link) {
             return Some("Starting coordinator…".into());
         }
+        let warning = if detail {
+            None
+        } else {
+            self.coordinator_warning(root)
+        };
         let mut text = match link.state(self.delivery_trouble(root)) {
             State::Connected | State::Trouble => {
                 let address = link.route.address()?;
                 let name = link.name.as_deref().unwrap_or(address);
                 if detail {
                     format!("Coordinator: {name} · {}", link.route)
+                } else if let Some(message) = warning {
+                    format!("{name} · {message}")
                 } else {
                     format!("Coordinator: {name}")
                 }
             }
-            State::Choose => "Choose a coordinator in Go".into(),
-            State::Offline => "Cannot verify sessions in Herdr".into(),
-            State::None => "No coordinator running".into(),
+            State::Choose => choice(&crate::model::name(root), link),
+            State::Offline => warning.unwrap_or_else(|| "Cannot verify sessions in Herdr.".into()),
+            State::None => warning.unwrap_or_else(|| absent(root)),
         };
         if !link.stale.is_empty() {
             text.push_str(" · Configured address unavailable: ");
@@ -145,16 +173,35 @@ impl Shell {
                 return None;
             }
             let path = root.to_owned();
-            return Some(if self.model.as_ref()?.routing.launcher(root).is_some() {
-                panel.items_start().child(
-                    t.button("start-coordinator", "Start coordinator".into(), false)
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.start_coordinator(&path, cx);
-                        })),
-                )
-            } else {
-                panel.child("No coordinator start command is configured.")
-            });
+            let sentence = absent(root);
+            panel = panel.child(div().map(crate::hit!(sentence.clone())).child(sentence));
+            let launcher = self.model.as_ref()?.routing.launcher(root);
+            return Some(
+                if let Some(program) = launcher
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .and_then(|p| p.to_str())
+                {
+                    let runs = format!("Runs {program}");
+                    panel
+                        .items_start()
+                        .child(
+                            t.button("start-coordinator", "Start coordinator".into(), false)
+                                .on_click(cx.listener(move |shell, _, _, cx| {
+                                    shell.start_coordinator(&path, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.muted))
+                                .map(crate::hit!(runs.clone()))
+                                .child(runs),
+                        )
+                } else {
+                    panel.child("No coordinator start command is configured.")
+                },
+            );
         }
         if let Some(result) = self.connections.choosing.get(root) {
             match result {

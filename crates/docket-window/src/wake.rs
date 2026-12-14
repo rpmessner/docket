@@ -172,10 +172,11 @@ impl Shell {
                 })
                 .count()
         });
-        if marks == 0 && answers == 0 {
-            return None;
+        let waiting = docket_core::coordinator::Route::waiting(marks, answers)?;
+        if link.state(false) == docket_core::coordinator::link::State::Choose {
+            return Some(crate::connection::choice(&name, link));
         }
-        route.warning(&name, marks, answers)
+        Some(format!("{route} for {name}. {waiting}."))
     }
 
     pub(super) fn wake_ready(&mut self, startup: bool, cx: &Context<Self>) {

@@ -587,6 +587,8 @@ echo 'alpha: started at t42'"#,
     install(&mut s, load());
     s.hit("Mark go");
     install(&mut s, load());
+    s.bounds("No coordinator is running for alpha.");
+    s.bounds("Runs launch probe");
     fs::File::create_new(bin.join("fail-start")).expect("fail");
     s.hit("Start coordinator");
     s.bounds("cannot start probe");
@@ -617,6 +619,9 @@ fn choose_live_session() {
     });
     let observe = || config.link(&root, &docket_core::herdr::snapshot());
     assert_eq!(observe().state(false), State::Choose);
+    s.shell.update(&mut s.app, |shell,_| {
+        assert_eq!(shell.connection_text(&root,false).as_deref(),Some("Two agent sessions are running for alpha (t42, t43). Choose one in Go. · Configured address unavailable: t999"));
+    });
     assert_eq!(observe().stale, ["t999"]);
     s.hit("Decisions");
     s.hit("Go");
@@ -648,29 +653,25 @@ fn catch_up_once() {
             .coordinator_warnings
             .get(&root)
             .map(String::as_str),
-        Some("No coordinator is running for alpha: 1 Go mark is waiting")
+        Some("No coordinator is running for alpha. 1 Go mark is waiting.")
     );
     let offline = env::temp_dir().join("offline");
     fs::File::create_new(&offline).expect("offline");
     reload_override(&mut s);
-    assert!(
-        s.state()
-            .coordinator_warnings
-            .get(&root)
-            .expect("offline")
-            .contains("Herdr is unavailable")
-    );
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(
+            shell.connection_text(&root, false).as_deref(),
+            Some("Herdr is unavailable for alpha. 1 Go mark is waiting.")
+        );
+    });
     fs::remove_file(offline).expect("online");
     coordinator_at(&root);
     let two = env::temp_dir().join("two");
     fs::File::create_new(&two).expect("two");
     reload_override(&mut s);
-    assert!(
-        s.state()
-            .coordinator_warnings
-            .get(&root)
-            .expect("conflict")
-            .contains("t42, t43")
+    assert_eq!(
+        s.state().coordinator_warnings[&root],
+        "Two agent sessions are running for alpha (t42, t43). Choose one in Go."
     );
     assert_eq!(messages(), "");
     fs::remove_file(two).expect("unique");
@@ -1484,6 +1485,9 @@ fn ambiguous_until_claimed() {
             docket_core::coordinator::link::State::Trouble
         );
         assert!(!link.can_start());
+        let text = shell.connection_text(&root, false).expect("trouble status");
+        assert_eq!(text.matches("may not have reached").count(), 1);
+        assert!(!text.contains("Coordinator:"));
     });
     assert_eq!(s.state().coordinator_warnings.len(), 1);
     assert!(
