@@ -83,7 +83,7 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
         return Err(usage("ui does not support --json").into());
     }
     let mut request = match args.cmd.path {
-        "ui" => return launch(),
+        "ui" => return launch(args.options.get("--machine").map(ToString::to_string)),
         "ui install-launcher" => {
             let message = if !docket_platform::launcher::SUPPORTED {
                 String::from("The app launcher is available only on Linux.")
@@ -192,16 +192,19 @@ fn answering_window() -> io::Result<Option<u32>> {
     }
 }
 
-fn launch() -> Result<(), CliError> {
+fn launch(initial: Option<String>) -> Result<(), CliError> {
     #[cfg(feature = "window")]
     {
         use docket_platform::launcher;
         if !launcher::SUPPORTED {
-            return Ok(docket_window::run()?);
+            return Ok(docket_window::run_on(initial)?);
         }
         let claim = launcher::claim()?;
         let message = match decide(answering_window()?, claim.is_some()) {
-            Launch::Start => return Ok(docket_window::run()?),
+            Launch::Start => return Ok(docket_window::run_on(initial)?),
+            Launch::Reuse(_) if initial.is_some() => {
+                "Choose the machine in the open docket window."
+            }
             Launch::Reuse(pid) if launcher::focus(pid) => return Ok(()),
             Launch::Reuse(_) => "A docket window is already open.",
             Launch::Opening => "A docket window is already opening.",
@@ -210,6 +213,7 @@ fn launch() -> Result<(), CliError> {
     }
     #[cfg(not(feature = "window"))]
     {
+        drop(initial);
         Err(usage("ui requires the window feature; rebuild with default features").into())
     }
 }

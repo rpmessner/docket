@@ -359,6 +359,12 @@ impl Render for Shell {
             });
         }
         self.scale = window.scale_factor();
+        if let Some(name) = self.machines.selected.clone() {
+            window.set_window_title(&format!("docket · {name}"));
+            let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
+            return self.machine_screen(&name, t, window, cx);
+        }
+        window.set_window_title("docket");
         self.prepare();
         self.finish_visit();
         self.prepare_graph(start, window, cx);
@@ -370,7 +376,11 @@ impl Render for Shell {
         self.prepare_timeline(window, cx);
         self.refresh_pulls(cx);
         self.check_start(cx);
-        let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
+        let mut header = row()
+            .p_3()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .child(self.machine_bar(t, cx));
         let mut body = self.panes(t, window, cx);
         let mut notices = div()
             .id("notices")

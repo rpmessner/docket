@@ -1,0 +1,163 @@
+use docket_core::{
+    herdr,
+    remote::{Config, Overview},
+};
+use serde::Deserialize;
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, serde::Serialize)]
+pub(super) struct Identity {
+    pub id: String,
+    pub session: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct Machine {
+    pub name: String,
+    #[serde(flatten)]
+    pub key: Identity,
+    pub state: String,
+    pub since_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Directory {
+    machines: Vec<Machine>,
+}
+
+pub(super) fn directory() -> Option<Vec<Machine>> {
+    let end = Instant::now().checked_add(Duration::from_secs(2))?;
+    let Ok(list) = herdr::query::<Directory>(&["machine", "ls", "--json"], end) else {
+        return None;
+    };
+    let mut names = BTreeSet::new();
+    for m in &list.machines {
+        if m.key.id.is_empty()
+            || m.name.is_empty()
+            || m.name.starts_with('-')
+            || m.name.chars().any(char::is_whitespace)
+            || !names.insert(&m.name)
+        {
+            return None;
+        }
+    }
+    Some(list.machines)
+}
+
+#[derive(Deserialize)]
+struct Reply {
+    code: i32,
+    #[serde(rename = "signal")]
+    _signal: (),
+    timed_out: bool,
+    truncated: bool,
+    stdout: String,
+    stderr: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Problem {
+    Missing,
+    Old,
+    Failed(&'static str),
+    Lost,
+}
+
+pub(super) fn fetch(machine: &Machine) -> Result<Overview, Problem> {
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(15))
+        .ok_or(Problem::Failed("Invalid deadline"))?;
+    let reply = herdr::overview::<Reply>(&machine.name, deadline);
+    // The route may have been renamed or replaced during exec. Never install
+    // data solely on the strength of the alias we submitted.
+    if !directory().is_some_and(|list| {
+        list.iter()
+            .any(|m| m.key == machine.key && m.name == machine.name && m.state == "connected")
+    }) {
+        return Err(Problem::Lost);
+    }
+    unpack(&reply.map_err(|_error| Problem::Failed("No complete reply from docket"))?)
+}
+
+fn unpack(reply: &Reply) -> Result<Overview, Problem> {
+    #[derive(Deserialize)]
+    struct Version {
+        v: Option<u32>,
+        error: Option<String>,
+    }
+    const INVALID: Problem = Problem::Failed("Incomplete snapshot");
+    if reply.timed_out || reply.truncated {
+        return Err(INVALID);
+    }
+    if reply.code != 0 {
+        let err =
+            String::from_utf8(decode(&reply.stderr).ok_or(INVALID)?).map_err(|_error| INVALID)?;
+        if reply.code == 127
+            && err.contains("docket")
+            && (err.contains("not found") || err.contains("No such file"))
+        {
+            return Err(Problem::Missing);
+        }
+        if err.contains("unknown command 'remote'")
+            || err.contains("unknown command 'remote snapshot'")
+        {
+            return Err(Problem::Old);
+        }
+        return Err(Problem::Failed("The snapshot command failed"));
+    }
+    let bytes = decode(&reply.stdout).ok_or(INVALID)?;
+    let value: Version = serde_json::from_slice(&bytes).map_err(|_error| INVALID)?;
+    if value.error.as_deref() == Some("unsupported") || value.v.is_some_and(|v| v != 1) {
+        return Err(Problem::Old);
+    }
+    let data: Overview = serde_json::from_slice(&bytes).map_err(|_error| INVALID)?;
+    let mut keys = BTreeSet::new();
+    if data.as_of.is_empty()
+        || (data.config == Config::Error && data.reason.is_none())
+        || data.projects.iter().any(|p| {
+            let s = &p.sections;
+            p.key.is_empty()
+                || p.name.is_empty()
+                || !keys.insert(&p.key)
+                || !s.questions.valid()
+                || !s.steps.valid()
+                || !s.go.valid()
+                || !s.pulls.valid()
+        })
+    {
+        return Err(INVALID);
+    }
+    Ok(data)
+}
+
+// Standard padded base64, as in the farview probe.
+fn decode(text: &str) -> Option<Vec<u8>> {
+    let data = text.trim_end_matches('=');
+    if !text.len().is_multiple_of(4) || text.len().saturating_sub(data.len()) > 2 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let mut bits = 0_u32;
+    let mut count = 0_u32;
+    for c in data.bytes() {
+        let digit = match c {
+            b'A'..=b'Z' => c.checked_sub(b'A')?,
+            b'a'..=b'z' => c.checked_sub(b'a')?.checked_add(26)?,
+            b'0'..=b'9' => c.checked_sub(b'0')?.checked_add(52)?,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = bits << 6 | u32::from(digit);
+        count = count.saturating_add(6);
+        if count >= 8 {
+            count = count.saturating_sub(8);
+            bytes.push((bits >> count).to_le_bytes().first().copied()?);
+            bits &= (1_u32 << count).saturating_sub(1);
+        }
+    }
+    (bits == 0 && count < 6).then_some(bytes)
+}

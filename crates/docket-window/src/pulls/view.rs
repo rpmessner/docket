@@ -16,7 +16,10 @@ fn approval_receipt(t: Theme, receipt: Option<&Receipt>) -> Div {
         Some(Receipt::Local) => "Approved ✓ · no coordinator to tell".into(),
         Some(Receipt::Unsaved(_) | Receipt::Saving) | None => "Approved ✓".into(),
     };
-    t.recorded(message, matches!(receipt, Some(Receipt::Failed(_))))
+    t.recorded(
+        message.replacen("Approved", "Approved on Local", 1),
+        matches!(receipt, Some(Receipt::Failed(_))),
+    )
 }
 
 impl Shell {
@@ -116,11 +119,10 @@ impl Shell {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(t.border)))
                     .map(crate::hit!(format!("Pull {name} #{}", p.number)))
-                    .child(
-                        div()
-                            .text_color(rgb(t.accent))
-                            .child(format!("{name} · #{} · {status}", p.number)),
-                    )
+                    .child(div().text_color(rgb(t.accent)).child(format!(
+                        "Local · {name} · GitHub · #{} · {status}",
+                        p.number
+                    )))
                     .child(p.title.clone())
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.all_projects() && s.desk.decision == crate::State::Pulls {
@@ -279,6 +281,9 @@ impl Shell {
         let title = div()
             .when(!expanded, Styled::truncate)
             .text_color(rgb(t.accent))
+            .flex()
+            .gap_1()
+            .child("GitHub ·")
             .child(pane.plain(cx, format!("#{}   {}", p.number, p.title)));
         let meta = div()
             .flex()
@@ -433,6 +438,7 @@ impl Shell {
             .border_l_4()
             .border_color(rgb(color))
             .p_3()
+            .child(format!("Local · {}", crate::model::name(&repo.root)))
             .child(Self::pull_content(cx, pane, p, color, status, t, expanded));
         if let Some(id) = repo.readable().and_then(|r| p.ticket_hint(r)) {
             row = row
@@ -472,7 +478,8 @@ impl Shell {
             let card = card.cloned();
             let primary = status.1.is_none();
             row = row.child(
-                t.button(("approve", p.number), "Approve".into(), primary)
+                t.button(("approve", p.number), "Approve on Local".into(), primary)
+                    .map(crate::hit!("Approve"))
                     .when(!primary, |button| {
                         button.border_1().border_color(rgb(t.muted))
                     })

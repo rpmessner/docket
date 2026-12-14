@@ -280,6 +280,7 @@ impl Shell {
                 .child(button(cx).flex_none());
         }
         let fixed = row()
+            .child(self.machine_bar(t, cx))
             .child(button(cx))
             .children(self.global_control(t, cx))
             .children(

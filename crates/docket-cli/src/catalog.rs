@@ -840,9 +840,13 @@ pub(crate) static COMMANDS: &[Command] = &[
         } else {
             "Unavailable. Rebuild with default features."
         },
-        "",
+        "[--machine <name>]",
         "Reads the repos list from $XDG_CONFIG_HOME/docket/config.toml.\nIf XDG_CONFIG_HOME is unset, it uses ~/.config/docket/config.toml.",
-        &[],
+        &[(
+            "--machine",
+            "NAME",
+            "Open a new window on this Herdr machine instead of Local."
+        )],
         ["ui", "ui --help"],
         "No ticket output on a terminal or when piped. No --json support."
     ),

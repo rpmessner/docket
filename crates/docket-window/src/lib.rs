@@ -30,6 +30,7 @@ mod history;
 mod input_tests;
 mod journal;
 mod list;
+mod machines;
 mod markdown;
 mod model;
 mod navigation;
@@ -62,6 +63,7 @@ use std::{
 };
 
 struct Shell {
+    machines: machines::Machines,
     alerts: alerts::Alerts,
     active: bool,
     model: Option<Model>,
@@ -222,6 +224,7 @@ impl Shell {
         #[cfg(test)]
         input_tests::isolate_herdr();
         Self {
+            machines: machines::Machines::default(),
             model: None,
             scope: scope::Scope::Project,
             inboxes: std::collections::BTreeMap::default(),
@@ -490,6 +493,13 @@ impl Shell {
 /// # Errors
 /// Returns an error when no config directory is available or the window cannot open.
 pub fn run() -> io::Result<()> {
+    run_on(None)
+}
+
+/// Open the window with an optional initial Herdr alias.
+/// # Errors
+/// Returns setup and window creation failures.
+pub fn run_on(initial: Option<String>) -> io::Result<()> {
     let path = docket_platform::window_config()?;
     let (result, failure) = mpsc::channel();
     docket_platform::application().run(move |cx: &mut App| {
@@ -502,7 +512,11 @@ pub fn run() -> io::Result<()> {
         };
         let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title("docket");
-            cx.new(|cx| Shell::new(path, window, cx))
+            cx.new(|cx| {
+                let mut shell = Shell::new(path, window, cx);
+                shell.start_machines(initial, cx);
+                shell
+            })
         });
         cx.spawn(async move |cx| {
             if let Err(e) = opening.await {
