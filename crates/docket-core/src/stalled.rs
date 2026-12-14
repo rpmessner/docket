@@ -84,6 +84,11 @@ impl Evidence<'_> {
             });
         }
         if let Some(hold) = self.holds.and_then(|holds| holds.get(id)) {
+            if crate::pickup::ask_id(&hold.waits_on) {
+                return Some(Accounted::Asked {
+                    id: hold.waits_on.clone(),
+                });
+            }
             if hold.waits_on == "rescope"
                 && let Ok(at) = hold.at.parse::<jiff::Timestamp>()
                 && now.duration_since(at) > RESCOPE_GRACE

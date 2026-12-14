@@ -38,6 +38,155 @@ esac
 "#).unwrap();
         fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).unwrap();
     }
+    fn refused(root: &std::path::Path, id: &str, reason: &str, expected: &str) {
+        let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("HC_TERMINAL_ID", "t42")
+            .args(["hold", id, "--waits-on", "owner", "--reason", reason])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        let message = String::from_utf8(out.stderr).unwrap();
+        assert!(message.contains(expected), "{message}");
+    }
+    #[test]
+    fn owner_hold_does_not_duplicate_a_step() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+            .unwrap()
+            .id;
+        run(&["go", &id, "--owner"]);
+        let step = serde_json::from_slice::<Item>(&run(&[
+            "step",
+            "create",
+            "Connect display",
+            "--then",
+            "Check layout",
+            "--ticket",
+            &id,
+        ]))
+        .unwrap();
+        refused(root, &id, "Try the display", &step.id);
+        linked(root, &id, &step.id, "Connect display", 1);
+        run(&["step", "done", &step.id, "--owner"]);
+        released(root, &id, &step.id);
+    }
+    #[derive(Deserialize)]
+    struct Row {
+        pickup: String,
+        hold: docket_core::pickup::Hold,
+    }
+    fn linked(root: &std::path::Path, id: &str, ask: &str, text: &str, count: usize) {
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&[
+            "hold",
+            id,
+            "--waits-on",
+            ask,
+            "--reason",
+            "Waiting on review",
+        ]);
+        let steps: Vec<Item> = serde_json::from_slice(&run(&["step", "list"])).unwrap();
+        assert_eq!(steps.len(), count);
+        let rows: Vec<Row> = serde_json::from_slice(&run(&["ready", "--go"])).unwrap();
+        assert_eq!(rows[0].pickup, "waiting_on_you");
+        assert_eq!(rows[0].hold.waits_on, ask);
+        assert_eq!(rows[0].hold.reason, "Waiting on review");
+        assert_eq!(rows[0].hold.ask_text.as_deref(), Some(text));
+    }
+    fn released(root: &std::path::Path, id: &str, ask: &str) {
+        let holds = invoke(root, "t42", &["hold", "--list"], true);
+        assert_eq!(String::from_utf8(holds).unwrap().trim(), "{}");
+        assert!(!root.join(".git/docket/hold").join(id).exists());
+        invoke(
+            root,
+            "t42",
+            &["hold", id, "--waits-on", ask, "--reason", "Review"],
+            false,
+        );
+    }
+    #[test]
+    fn owner_hold_does_not_duplicate_a_question_or_publish_a_note() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+            .unwrap()
+            .id;
+        run(&["go", &id, "--owner"]);
+        for note in [
+            "Waits for approval",
+            " waiting",
+            "BLOCKED: review",
+            "Pending decision",
+        ] {
+            refused(root, &id, note, "what to do and what to expect");
+        }
+        let question = serde_json::from_slice::<docket_core::question::Question>(&run(&[
+            "question", "new", "--ticket", &id, "--title", "Ship?", "--kind", "confirm", "--ask",
+            "Ready?",
+        ]))
+        .unwrap()
+        .header
+        .id;
+        refused(root, &id, "Try it", &question);
+        linked(root, &id, &question, "Ship?", 0);
+        run(&["question", "answer", &question, "--owner", "--accept"]);
+        released(root, &id, &question);
+    }
+    #[test]
+    fn list_marks_an_existing_duplicate_without_migrating_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+            .unwrap()
+            .id;
+        run(&["go", &id, "--owner"]);
+        run(&[
+            "hold",
+            &id,
+            "--waits-on",
+            "owner",
+            "--reason",
+            "Try the display",
+        ]);
+        let list = || String::from_utf8(run(&["hold", "--list"])).unwrap();
+        assert!(!list().contains("other_open_ask"));
+        let step = serde_json::from_slice::<Item>(&run(&[
+            "step",
+            "create",
+            "Connect display",
+            "--then",
+            "Check layout",
+            "--ticket",
+            &id,
+        ]))
+        .unwrap();
+        let marked = list();
+        assert!(marked.contains("other_open_ask") && marked.contains(&step.id));
+        assert_eq!(
+            serde_json::from_slice::<Vec<Item>>(&run(&["step", "list"]))
+                .unwrap()
+                .len(),
+            2
+        );
+        run(&["release", &id]);
+        linked(root, &id, &step.id, "Connect display", 1);
+        assert!(!list().contains("other_open_ask"));
+        run(&["step", "withdraw", &step.id]);
+        released(root, &id, &step.id);
+    }
     #[test]
     fn blocked_ticket_and_owner_flag_boundaries() {
         let temp = tempfile::tempdir().unwrap();

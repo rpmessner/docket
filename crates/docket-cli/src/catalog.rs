@@ -490,14 +490,14 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "hold",
         "Record why approved work is waiting.",
-        "<id> --reason <text> [--waits-on owner|<ticket-id>] | --list",
-        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.",
+        "<id> --reason <text> [--waits-on owner|<ticket-id>|<question-id>|<step-id>] | --list",
+        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
         &[
             ("--reason", "TEXT", "What needs to happen."),
             (
                 "--waits-on",
                 "TARGET",
-                "owner or a ticket in a configured repo."
+                "owner or an open ticket, question or step in a configured repo."
             ),
             ("--list", "", "Show active holds.")
         ],
