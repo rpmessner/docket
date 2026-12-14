@@ -142,23 +142,7 @@ impl Shell {
             && blocked.is_empty()
             && stalled.is_empty()
         {
-            let marked = repo
-                .list(None, None)
-                .iter()
-                .filter(|r| r.own_go().is_some())
-                .count();
-            panel = panel.child(
-                column()
-                    .p_3()
-                    .child("Nothing is waiting for your Go.")
-                    .when(marked > 0, |c| {
-                        c.child(
-                            div()
-                                .text_color(rgb(t.muted))
-                                .child(format!("{marked} already marked")),
-                        )
-                    }),
-            );
+            panel = panel.child(Self::empty_go(repo, t));
         }
         let date = today();
         let mut sections = Vec::new();
@@ -209,6 +193,25 @@ impl Shell {
                 .children(sections),
         )
     }
+
+    fn empty_go(repo: &Repository, t: Theme) -> Div {
+        let marked = repo
+            .list(None, None)
+            .iter()
+            .filter(|r| r.own_go().is_some())
+            .count();
+        column()
+            .p_3()
+            .child("Nothing is waiting for your Go.")
+            .when(marked > 0, |c| {
+                c.child(
+                    div()
+                        .text_color(rgb(t.muted))
+                        .child(format!("{marked} already marked")),
+                )
+            })
+    }
+
     fn limit_notice(
         &self,
         repo: &Repository,

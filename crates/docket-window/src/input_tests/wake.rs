@@ -3064,6 +3064,22 @@ fn two_tickets_one_build() {
     assert_eq!(messages(), "");
 }
 
+fn check_limit_prompt(s: &mut Session, width: f32) {
+    let label = "Set build limit · 1 running";
+    assert!(s.bounds(label).right() <= gpui::px(width));
+    s.bounds("Approved work is waiting for a global build limit.");
+    if let Some(dir) = env::var_os("DOCKET_PICKUP_SHOTS") {
+        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+        fs::File::create_new(Path::new(&dir).join(format!("pk-{width}.png")))
+            .unwrap()
+            .write_all(&png)
+            .unwrap();
+    }
+    s.hit(label);
+    s.bounds("Clear");
+    s.hit(label);
+}
+
 #[test]
 fn pickup_rows() {
     if !isolated("pickup_rows") {
@@ -3140,19 +3156,7 @@ fn pickup_rows() {
                 .unwrap()
                 .contains("Told t99")
         );
-        let button = s.bounds("Set build limit · 1 running");
-        assert!(button.right() <= gpui::px(width));
-        s.bounds("Approved work is waiting for a global build limit.");
-        if let Some(dir) = env::var_os("DOCKET_PICKUP_SHOTS") {
-            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-            fs::File::create_new(Path::new(&dir).join(format!("pk-{width}.png")))
-                .unwrap()
-                .write_all(&png)
-                .unwrap();
-        }
-        s.hit("Set build limit · 1 running");
-        s.bounds("Clear");
-        s.hit("Set build limit · 1 running");
+        check_limit_prompt(&mut s, width);
         let position = s.bounds("building test-1.1").center();
         s.dispatch(gpui::PlatformInput::Scroll(gpui::ScrollEvent {
             position,
