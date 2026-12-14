@@ -51,7 +51,7 @@ struct Place {
 
 struct Entry {
     place: Place,
-    map: crate::overview::Overview,
+    map: crate::graph::MapPosition,
     filters: crate::list::Filters,
     steps: Point<Pixels>,
     scroll: crate::control::Scroll,
@@ -157,7 +157,7 @@ impl Shell {
         };
         Some(Entry {
             place,
-            map: self.graph.map.snapshot(),
+            map: self.graph.map_position(),
             filters: self.filters(),
             steps: self.steps.scroll.offset(),
             scroll: self.scroll.copy(),
@@ -304,10 +304,9 @@ impl Shell {
         self.filters.insert(p.root.clone(), entry.filters.clone());
         self.search = None;
         self.restore_finder(p)?;
-        self.graph
-            .restore_map(&entry.map, p.board.as_deref(), p.epic.as_deref());
-        if p.epic.is_some() {
-            self.selected.clone_from(&p.epic);
+        self.graph.restore_map(&entry.map);
+        if p.finder.graph() {
+            self.selected = self.graph.current_epic();
         }
         self.restore_decision(p)?;
         self.inbox.answers = crate::answered::Panel::restore(&entry.answers);

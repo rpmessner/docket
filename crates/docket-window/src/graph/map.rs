@@ -4,6 +4,15 @@ use crate::overview::{Effect, Event, Item, Overview, State};
 use docket_core::graph::EpicGroup;
 use gpui::{Div, div, prelude::*, rgb};
 
+// The map can hide the graph Escape will reopen. Board's No project
+// tile also hides a real epic, which the next Graph click must resume.
+pub(crate) struct MapPosition {
+    map: Overview,
+    current: Option<String>,
+    parked: Option<String>,
+    board_only: bool,
+}
+
 impl Viewport {
     pub(crate) fn at_map() -> Self {
         Self {
@@ -11,21 +20,50 @@ impl Viewport {
             ..Self::default()
         }
     }
+    pub(crate) fn reset_board(&mut self) {
+        if self.board_has_map() {
+            self.map = Overview::at_map();
+            self.board_only = false;
+        } else {
+            *self = Self::at_map();
+        }
+    }
+    pub(super) fn board_has_map(&self) -> bool {
+        self.projects().iter().filter(|p| p.id.is_some()).count() >= 3
+    }
+    pub(crate) fn current_epic(&self) -> Option<String> {
+        self.diagram().map(|d| d.id.clone())
+    }
     pub(crate) fn on_map(&self) -> bool {
         self.map.on_map()
     }
     pub(crate) fn board_epic(&self) -> Option<&str> {
-        self.parked_epic.as_deref().filter(|_| !self.on_map())
+        if self.on_map() {
+            None
+        } else if self.board_only {
+            Some(crate::board::UNASSIGNED)
+        } else {
+            self.parked_epic.as_deref()
+        }
     }
-    pub(crate) fn restore_map(&mut self, map: &Overview, board: Option<&str>, epic: Option<&str>) {
+    pub(crate) fn map_position(&self) -> MapPosition {
+        MapPosition {
+            map: self.map.snapshot(),
+            current: self.current_epic(),
+            parked: self.parked_epic.clone(),
+            board_only: self.board_only,
+        }
+    }
+    pub(crate) fn restore_map(&mut self, position: &MapPosition) {
         // The reader, if any, is restored separately. Don't depend on a tab reset.
         self.selected = None;
-        self.map = map.snapshot();
-        self.parked_epic = board.map(str::to_owned);
+        self.map = position.map.snapshot();
+        self.parked_epic.clone_from(&position.parked);
+        self.board_only = position.board_only;
         if let Some(index) = self
             .diagrams()
             .iter()
-            .position(|d| Some(d.id.as_str()) == epic)
+            .position(|d| Some(&d.id) == position.current.as_ref())
         {
             self.current = index;
         }
@@ -81,7 +119,7 @@ impl Shell {
             })
             .transpose()?;
         if board {
-            g.map.load(g.projects().len(), false);
+            g.map.load(g.projects().len());
         }
         let (event, group) = g.map.request(filter, index.is_some())?;
         let index = index.unwrap_or(g.current);
@@ -113,7 +151,10 @@ impl Shell {
         g.dismiss_batch();
         g.playback = super::motion::Playback::default();
         if board {
-            g.parked_epic = None;
+            g.board_only = false;
+            if !g.board_has_map() {
+                g.parked_epic = None;
+            }
             self.scroll.board = gpui::ScrollHandle::default();
         }
         for effect in next.effects {
@@ -132,7 +173,13 @@ impl Shell {
                 }
                 Effect::Fit => {
                     if board {
-                        g.parked_epic = g.projects().get(index).map(|p| p.id().to_owned());
+                        let id = g.projects().get(index).map(Item::id);
+                        if id == Some(crate::board::UNASSIGNED) && g.board_has_map() {
+                            // No project has no graph. Keep the last real epic and camera.
+                            g.board_only = true;
+                            continue;
+                        }
+                        g.parked_epic = id.map(str::to_owned);
                     } else {
                         g.current = index;
                         self.selected = g.diagram().map(|d| d.id.clone());
