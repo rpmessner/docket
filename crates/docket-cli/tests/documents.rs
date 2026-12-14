@@ -440,19 +440,27 @@ mod tests {
                 "ticket test-3 has been uncommitted for 25 hours; publish it in a records pull request"
             ]
         );
+        let commit = |message: &str| {
+            git(
+                root,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.org",
+                    "commit",
+                    "-qm",
+                    message,
+                ],
+            );
+        };
         git(root, &["add", "tickets", "docket.toml"]);
-        git(
-            root,
-            &[
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.org",
-                "commit",
-                "-qm",
-                "base",
-            ],
-        );
+        commit("base");
+        // A mode-only commit has no patch body but the ticket is still clean.
+        git(root, &["add", "--chmod=+x", "tickets/test-3.md"]);
+        commit("mode only");
+        git(root, &["checkout-index", "-f", "tickets/test-3.md"]);
+        backdate(root.join("tickets/test-3.md"));
         git(root, &["worktree", "add", "--detach", "linked"]);
         let linked = root.join("linked");
         write(root, "test-2", "Fresh edit");

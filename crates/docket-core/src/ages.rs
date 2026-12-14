@@ -196,6 +196,10 @@ pub(crate) fn ticket_heads(root: &Path) -> Option<BTreeMap<String, String>> {
     let log = log(root, &["--first-parent", "--ignore-missing", "HEAD"])?;
     let mut heads = BTreeMap::new();
     for (id, patch) in log.split('\0').flat_map(patches) {
+        // A permissions-only change has no blob change. Keep looking for the bytes.
+        if patch.contains("\nold mode ") && !patch.contains("\nindex ") {
+            continue;
+        }
         heads
             .entry(id.to_owned())
             .or_insert_with(|| postimage(patch));
