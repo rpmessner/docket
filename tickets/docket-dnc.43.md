@@ -2,7 +2,7 @@
 id: docket-dnc.43
 title: "Coordinator roles: one required global coordinator, separate repo coordinators"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "Explicit global and repo coordinator roles in core, window and coordinator --json; tests locked out of live Herdr and real config; plain gate ok on merge with 3290324"
 ---
 
 ## Why
