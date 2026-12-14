@@ -23,6 +23,12 @@ For the coordinator session of this repo. It records what cannot be read from th
 - The restart record for every build (terminal, worktree, branch, base, model, rounds) is one
   append-only file: `builds/docket-dnc.11/loop.md` in the main checkout.
 
+## At every wake
+
+Run `docket check` in the main checkout. For each uncommitted ticket warning, compare the named
+file with the integration branch. Publish any outstanding edits in a small records pull request
+from a feature branch into the integration branch. Never commit to `main`.
+
 ## Launching a build
 
 1. The ticket has the owner's Go and `docket ready` lists it, or its only open blocker is already on

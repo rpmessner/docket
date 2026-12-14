@@ -96,7 +96,7 @@ impl Repository {
         })
     }
 
-    fn git_path(root: &Path, flag: &str) -> Result<PathBuf, RepositoryError> {
+    pub(crate) fn checkout_git(root: &Path) -> Command {
         // A hook's inherited Git environment must not redirect another checkout's locks or marks.
         let mut git = Command::new("git");
         for (key, _) in std::env::vars_os() {
@@ -104,9 +104,13 @@ impl Repository {
                 git.env_remove(key);
             }
         }
-        let out = git
+        git.current_dir(root);
+        git
+    }
+
+    fn git_path(root: &Path, flag: &str) -> Result<PathBuf, RepositoryError> {
+        let out = Self::checkout_git(root)
             .args(["rev-parse", "--path-format=absolute", flag])
-            .current_dir(root)
             .output()
             .map_err(|e| io(root, e))?;
         if !out.status.success() {

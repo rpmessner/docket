@@ -736,6 +736,13 @@ Screen states and their words:
     to Graph preserves the trip. Opening a tile, returning to the map or changing
     the filter on either tab ends the trip.
 
+47. (docket-rrk, docket-u0k) The coordinator publishes window ticket edits in a records
+    pull request into the integration branch. At every wake, run `docket check`. From any
+    worktree it warns once per ticket in the main checkout whose file differs from HEAD
+    or is new and whose last modification was more than 24 hours ago. The warning names
+    the ticket, gives its age and calls for a records pull request. It changes neither
+    `valid` nor the exit code.
+
 ## Acceptance checks
 
 1. Differential, over every ticket in the seven existing repos (943 at the time of writing): `docket show
