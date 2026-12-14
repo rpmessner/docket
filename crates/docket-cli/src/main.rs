@@ -83,7 +83,7 @@ fn run() -> Result<ExitCode, CliError> {
                 || (cmd.path == "build-limit"
                     && args.options.contains_key("--repo")
                     && args.options.contains_key("--owner"));
-            let result = dispatch(args);
+            let result = dispatch(args, &input);
             if result.is_ok()
                 && needs_window
                 && let Ok(root) = Repository::discover(&env::current_dir()?)
@@ -114,7 +114,8 @@ fn run() -> Result<ExitCode, CliError> {
     .map_err(CliError::Stdout)?;
     Ok(ExitCode::SUCCESS)
 }
-fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
+fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
+    let checkout = || write::checkout(&args, input);
     let json = args.json;
     match args.cmd.job {
         Job::Questions => {
@@ -137,10 +138,10 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
             }
         }
         Job::Write if args.cmd.path == "triage" => {
-            ages::triage(&Repository::discover(&env::current_dir()?)?, &args)?;
+            ages::triage(&checkout()?, &args)?;
         }
         Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
-        Job::Write => write::run(&Repository::discover(&env::current_dir()?)?, args)?,
+        Job::Write => write::run(&checkout()?, args)?,
         Job::Read if args.cmd.path == "pull sent-back" => {
             let records = docket_core::pull::sent_back::list(args.words.first().copied())?;
             if json {
@@ -193,7 +194,7 @@ fn dispatch(args: Args<'_>) -> Result<ExitCode, CliError> {
             .map_err(CliError::Stdout)?;
         }
         Job::Read if args.cmd.path == "check" => {
-            return check::run(&args);
+            return check::run(&checkout()?, &args);
         }
         Job::Read if args.cmd.path == "coordinator" => coordinator(json)?,
         Job::Read => read(&args)?,
