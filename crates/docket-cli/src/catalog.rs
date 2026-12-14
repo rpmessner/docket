@@ -324,12 +324,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "add --owner | request | status | withdraw",
         "Run in the checkout. Only the owner can add it.",
         &[],
-        [
-            "repo add --owner",
-            "repo request",
-            "repo status",
-            "repo withdraw"
-        ],
+        ["repo add --owner", "repo request", "repo status"],
         "Setup report or request status."
     ),
     command!(
