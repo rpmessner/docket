@@ -175,9 +175,10 @@ impl Question {
     pub fn approves(&self, pull_request: &str, current: &str, merged: bool) -> bool {
         self.accepted_pull(pull_request)
             && self.history.last().is_some_and(|entry| {
-                entry.head.as_deref().map_or(merged, |head| {
-                    crate::pull::valid_head(head) && head == current
-                })
+                entry.action == Action::Accept
+                    && entry.head.as_deref().map_or(merged, |head| {
+                        crate::pull::valid_head(head) && head == current
+                    })
             })
     }
     /// Historical acceptance for activity displays, not permission to merge.
@@ -289,9 +290,7 @@ impl Question {
             entry.at.parse::<jiff::Timestamp>().map_err(Error::other)?;
             entry.action.validate(h)?;
             if let Some(head) = &entry.head
-                && (entry.action != Action::Accept
-                    || !crate::pull::valid_head(head)
-                    || !self.single_pull())
+                && (entry.action != Action::Accept || !crate::pull::valid_head(head))
             {
                 return Err(Error::other("invalid pull approval head"));
             }
@@ -301,6 +300,10 @@ impl Question {
             state = transition(state, entry.action.event(Some(crate::Role::Owner)))?.to;
         }
         let answer = self.history.last().filter(|_| state == State::Answered);
+        // Evidence can grow after a reopen. Only the live acceptance binds today's evidence.
+        if answer.is_some_and(|entry| entry.head.is_some()) && !self.single_pull() {
+            return Err(Error::other("ambiguous pull approval"));
+        }
         if state != h.status
             || h.answer.as_ref() != answer.map(|e| &e.action)
             || h.answered.as_ref() != answer.map(|e| &e.at)

@@ -908,15 +908,21 @@ fn desktop_alerts_ignore_pull_made_waiting_by_local_reopen() {
     use crate::pulls::tests::{SAMPLE, stub};
     use docket_wire::{Action, Reply, Response};
     let mut s = Session::open();
-    let (_, id) = s.ask_with_evidence(None, "https://github.com/demo/alpha/pull/7");
+    let url = "https://github.com/demo/alpha/pull/7";
+    let (store, id) = s.ask_with_evidence(None, url);
+    let approved = store
+        .accept_pull(&store.show(&id).expect("open"), url, HEAD)
+        .expect("approve displayed head");
     let (tx, rx) = std::sync::mpsc::channel();
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     s.shell.update(&mut s.app, |shell, cx| {
+        shell
+            .model
+            .as_mut()
+            .expect("model")
+            .questions
+            .insert(s.dir.path().join("alpha"), vec![approved]);
         shell.request(Request::Send(Action::Questions));
-        let reply = shell
-            .request(Request::Send(Action::Answer(id.clone(), Response::Accept)))
-            .0;
-        assert!(matches!(reply, Reply::State(_)));
         shell.alerts = crate::alerts::Alerts::new(move |notice| {
             tx.send(notice.body.clone()).expect("record");
             Ok(())
@@ -1104,6 +1110,18 @@ fn desktop_alerts_follow_badges_once_even_when_delivery_fails() {
     let pull = rx.try_recv().expect("pull");
     assert_eq!(pull.body, "#7 Rebuild index");
     assert_ne!(question.key, pull.key);
+    assert!(rx.try_recv().is_err());
+    s.hit("waiting pulls alpha");
+    s.hit("Approve");
+    s.draw();
+    s.hit("beta");
+    let moved = SAMPLE.replace(HEAD, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    stub(s.dir.path(), &format!("echo '{moved}'"));
+    s.wait(60_000);
+    s.wait(60_000);
+    let again = rx.try_recv().expect("changed after approval");
+    assert_ne!(again.key, pull.key);
+    assert_eq!(again.body, pull.body);
     assert!(rx.try_recv().is_err());
 }
 

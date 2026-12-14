@@ -151,10 +151,10 @@ impl Feed {
             rows.iter()
                 .filter(|p| p.waiting(cache.approved(p, questions)))
                 .map(|p| {
-                    let key = if cache.stale(p, questions).is_some() {
-                        format!("{}@{}", p.url, p.head_ref_oid)
-                    } else {
-                        p.url.clone()
+                    // Notify once per invalidated approval, not on every subsequent push.
+                    let key = match cache.stale(p, questions) {
+                        Some(approval::Earlier::Known(old)) => format!("{}@{}", p.url, old.from),
+                        _ => p.url.clone(),
                     };
                     (p.url.as_str(), p.number, p.title.as_str(), key)
                 }),

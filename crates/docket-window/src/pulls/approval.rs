@@ -6,7 +6,7 @@ use std::path::Path;
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) struct Comparison {
     url: String,
-    from: String,
+    pub(super) from: String,
     to: String,
 }
 
