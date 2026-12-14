@@ -69,7 +69,7 @@ Clear filters." Never replace an unreadable list with a zero badge.
 
 | Screen or region | Empty state |
 | --- | --- |
-| Project picker / All projects | "No projects configured on M." If config is missing, say "Set up docket on M in the checkout." Show the local setup command when docket-ftn supplies it. |
+| Project picker / All projects | "No projects configured on M." If config is missing, say "Set up docket on M in the checkout." Show `docket repo add --owner`. |
 | Repo requests | Hide the Review button when none are pending. If an open request disappears, say "This request is no longer pending on M." |
 | Board / List | "No tickets on this board on M." / "No tickets on M." |
 | Graph / epic map | "No tickets to graph on M." / "No epics on M." |
@@ -171,7 +171,8 @@ R10. (transport facts in docket-4bo.1 and .2) **Read-only overview, v1**
 
 Install the command line on the far machine from the same revision with
 `cargo install --locked --path crates/docket-cli --no-default-features --force`.
-Configure its own `docket/config.toml` and GitHub access. The sitting window runs
+On that machine, the owner runs `docket repo add --owner` in each checkout
+and configures GitHub access. The sitting window runs
 `hc exec --on NAME --json --timeout 15 -i -- docket remote snapshot --json`.
 The command accepts one JSON object on stdin, up to 4096 bytes:
 
