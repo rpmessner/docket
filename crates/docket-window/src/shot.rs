@@ -30,6 +30,7 @@ impl Shell {
             screen: self.screen,
             desk: self.desk.clone(),
             divider: self.divider.clone(),
+            selection: self.selection.snapshot(),
             live: self.live.clone(),
             builds: self.builds.clone(),
             wakes: self.wakes.clone(),

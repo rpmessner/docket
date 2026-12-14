@@ -47,6 +47,31 @@ impl Session {
     }
 }
 #[test]
+fn board_drag_does_not_open_but_small_motion_does() {
+    let mut s = Session::sized(1198., 720.);
+    let start = s.text_at("Read me", 0);
+    let last = s.text_at("Read me", 6);
+    s.select_text(start, last);
+    assert_eq!(s.state().screen, "Dashboard");
+    assert_eq!(s.copied().as_deref(), Some("Read m"));
+    let mut end = start;
+    end.x = Pixels::from(f64::from(u32::from(start.x).saturating_add(2)));
+    s.select_text(start, end);
+    assert_eq!(s.state().screen, "Reading");
+    assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
+}
+#[test]
+fn list_id_selects_without_opening() {
+    let mut s = Session::sized(1198., 720.);
+    s.hit("List");
+    let pos = s.text_at("test-1.1  ·  Read me", 3);
+    s.multi(pos, 2, false);
+    assert_eq!(s.state().screen, "List");
+    assert_eq!(s.copied().as_deref(), Some("test-1.1"));
+    s.click(pos.x.into(), pos.y.into());
+    assert_eq!(s.state().screen, "ListReading");
+}
+#[test]
 fn copy_across_document_paragraphs() {
     let mut s = Session::open();
     fs::File::create(s.dir.path().join("alpha/builds/test-1.1/brief.md"))

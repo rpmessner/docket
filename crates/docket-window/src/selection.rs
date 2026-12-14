@@ -34,6 +34,12 @@ docket_fsm::machine! {
 pub(super) enum Pane {
     Reader,
     Title,
+    Board,
+    List,
+    Go,
+    Backlog,
+    Status,
+    Notices,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,6 +47,7 @@ struct Edge {
     block: usize,
     byte: usize,
 }
+#[derive(Clone)]
 struct Span {
     pane: Pane,
     anchor: Edge,
@@ -83,7 +90,7 @@ pub(super) struct Selection {
     state: State,
     span: Option<Span>,
     color: u32,
-    blocks: BTreeMap<Pane, Vec<Block>>,
+    blocks: BTreeMap<Pane, BTreeMap<usize, Block>>,
 }
 impl Default for Selection {
     fn default() -> Self {
@@ -98,7 +105,30 @@ impl Default for Selection {
 impl Selection {
     pub(super) fn frame(&mut self, color: u32) {
         self.color = color;
-        self.blocks.clear();
+        // The uniform list only constructs visible rows. Keep the previously
+        // traversed rows for copying, but never hit-test last frame's layout.
+        let keep = self.span.as_ref().is_some_and(|s| s.pane == Pane::List);
+        self.blocks.retain(|pane, items| {
+            if !keep || *pane != Pane::List {
+                return false;
+            }
+            for block in items.values_mut() {
+                block.hit = None;
+            }
+            true
+        });
+    }
+    pub(super) fn snapshot(&self) -> Self {
+        Self {
+            state: self.state,
+            span: self.span.clone(),
+            ..Self::default()
+        }
+    }
+    pub(super) fn active(&self, pane: Pane) -> bool {
+        self.span
+            .as_ref()
+            .is_some_and(|s| s.pane == pane && s.anchor != s.head)
     }
     pub(super) fn clear(&mut self) {
         self.apply(Event::Clear);
@@ -133,16 +163,30 @@ impl Pane {
         runs: Option<Vec<TextRun>>,
         wrap: impl FnOnce(StyledText) -> E + 'static,
     ) -> AnyElement {
+        self.at(cx, None, text, runs, wrap)
+    }
+    pub(super) fn list_cell(cx: &Context<Shell>, index: usize, text: String) -> AnyElement {
+        Self::List.at(cx, Some(index), text.into(), None, std::convert::identity)
+    }
+    fn at<E: Element>(
+        self,
+        cx: &Context<Shell>,
+        order: Option<usize>,
+        text: gpui::SharedString,
+        runs: Option<Vec<TextRun>>,
+        wrap: impl FnOnce(StyledText) -> E + 'static,
+    ) -> AnyElement {
         let shell = cx.entity();
         let pane = self;
         element::Deferred(Box::new(move |cx| {
             shell.update(cx, |s, cx| {
                 let selection = &mut s.selection;
                 let items = selection.blocks.entry(pane).or_default();
+                let index = order.unwrap_or(items.len());
                 let range = selection
                     .span
                     .as_ref()
-                    .and_then(|s| s.range(pane, items.len(), &text))
+                    .and_then(|s| s.range(pane, index, &text))
                     .filter(|r| !r.is_empty());
                 let mut styled = StyledText::new(text.clone());
                 if let Some(runs) = runs {
@@ -159,13 +203,15 @@ impl Pane {
                         },
                     )]);
                 }
-                let index = items.len();
                 let layout = styled.layout().clone();
-                items.push(Block {
-                    text,
-                    layout: layout.clone(),
-                    hit: None,
-                });
+                items.insert(
+                    index,
+                    Block {
+                        text,
+                        layout: layout.clone(),
+                        hit: None,
+                    },
+                );
                 element::Selectable {
                     inner: wrap(styled),
                     shell: cx.entity(),
@@ -186,8 +232,7 @@ impl Selection {
             .blocks
             .get(&span.pane)?
             .iter()
-            .enumerate()
-            .filter_map(|(n, b)| b.text.get(span.range(span.pane, n, &b.text)?))
+            .filter_map(|(&n, b)| b.text.get(span.range(span.pane, n, &b.text)?))
             .collect::<Vec<_>>();
         let text = lines.join("\n");
         (!text.is_empty()).then_some(text)
@@ -195,7 +240,7 @@ impl Selection {
     fn press(&self, e: &MouseDownEvent, w: &Window) -> Option<Span> {
         let p = e.position;
         for (&pane, items) in &self.blocks {
-            for (block, b) in items.iter().enumerate() {
+            for (&block, b) in items {
                 if !b.hit.is_some_and(|id| id.is_hovered(w)) {
                     continue;
                 }
@@ -240,7 +285,6 @@ impl Selection {
         let p = span.pointer;
         let nearest = items
             .iter()
-            .enumerate()
             .filter(|(_, b)| b.hit.is_some())
             .min_by_key(|(_, b)| {
                 let r = b.layout.bounds();
@@ -249,7 +293,7 @@ impl Selection {
                     distance(p.x, p.x.clamp(r.left(), r.right())),
                 )
             });
-        if let Some((block, b)) = nearest {
+        if let Some((&block, b)) = nearest {
             span.head = Edge {
                 block,
                 byte: b.index(p),
@@ -267,20 +311,6 @@ impl Selection {
             {
                 self.apply(Event::Move);
             }
-        }
-    }
-}
-
-#[test]
-fn only_release_after_selection_publishes_primary() {
-    for row in TABLE {
-        for from in row.from {
-            let result = step(*from, row.event);
-            assert_eq!(result, row.result);
-            assert_eq!(
-                result.is_ok_and(|next| next.effects.contains(&Effect::Primary)),
-                *from == State::Dragging && row.event == Event::Release
-            );
         }
     }
 }
@@ -383,7 +413,12 @@ impl Shell {
         };
         let scroll: &ScrollHandle = match s.pane {
             Pane::Reader => &self.scroll.drawer,
-            Pane::Title => return,
+            Pane::Board => &self.scroll.board,
+            Pane::Go => &self.go.scroll,
+            Pane::Backlog => &self.scroll.backlog,
+            Pane::List => &self.list_scroll.0.borrow().base_handle,
+            Pane::Notices => &self.scroll.notices,
+            Pane::Title | Pane::Status => return,
         };
         let bounds = scroll.bounds();
         let mut offset = scroll.offset();
@@ -413,6 +448,24 @@ impl Shell {
                     });
                 }
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_release_after_selection_publishes_primary() {
+        for row in TABLE {
+            for from in row.from {
+                let result = step(*from, row.event);
+                assert_eq!(result, row.result);
+                assert_eq!(
+                    result.is_ok_and(|next| next.effects.contains(&Effect::Primary)),
+                    *from == State::Dragging && row.event == Event::Release
+                );
+            }
         }
     }
 }

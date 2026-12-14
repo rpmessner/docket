@@ -68,7 +68,7 @@ impl<E: Element> Element for Selectable<E> {
                 .selection
                 .blocks
                 .get_mut(&self.pane)
-                .and_then(|v| v.get_mut(self.index))
+                .and_then(|v| v.get_mut(&self.index))
             {
                 b.hit = Some(paint.1.id);
             }

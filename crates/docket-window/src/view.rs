@@ -262,7 +262,7 @@ impl Shell {
                 .child(div().flex_1().min_w_0().when_some(warning, |line, text| {
                     line.map(crate::hit!("coordinator warning"))
                         .text_color(rgb(t.colors[2]))
-                        .child(text)
+                        .child(crate::selection::Pane::Status.plain(cx, text))
                 }))
                 .child(indicator.map(crate::hit!("build indicator")));
         }
@@ -298,13 +298,14 @@ impl Render for Shell {
             .max_h(px(120.))
             .overflow_y_scroll();
         if let Some(model) = &self.model {
-            notices = notices.children(
-                model
-                    .notices
-                    .iter()
-                    .chain(&model.question_notices)
-                    .map(|n| div().px_4().py_2().child(n.clone())),
-            );
+            notices = notices.children(model.notices.iter().chain(&model.question_notices).map(
+                |n| {
+                    div()
+                        .px_4()
+                        .py_2()
+                        .child(crate::selection::Pane::Notices.plain(cx, n.clone()))
+                },
+            ));
             if let Some(repo) = model.repos.get(self.repo) {
                 header = header.child(div().flex_1().truncate().child(model::name(&repo.root)));
             }

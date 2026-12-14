@@ -15,6 +15,7 @@ const BAR_MAX_FRACTION: f32 = 0.3;
 const BAR_WIDTH: f32 = 160.;
 const BAR_HEIGHT: f32 = 6.;
 
+use crate::selection::Pane::Board;
 fn columns() -> Div {
     div().flex().gap(px(COLUMN_GAP))
 }
@@ -240,7 +241,10 @@ impl Theme {
                     .bg(rgb(color)),
             );
         }
-        let title = div().min_w_0().truncate().child(row.title.to_owned());
+        let title = div()
+            .min_w_0()
+            .truncate()
+            .child(Board.plain(cx, row.title.to_owned()));
         let mut heading = columns().py_2().items_center();
         if let Some(id) = row.epic_id {
             let id = id.to_owned();
@@ -279,15 +283,18 @@ impl Theme {
             .map(crate::hit!(id.clone()))
             .rounded_md()
             .bg(rgb(self.surface))
-            .when(shell.ticket_id() == Some(&id), |card| {
-                card.bg(rgb(self.border)).text_color(rgb(self.accent))
-            })
+            .when(
+                shell.ticket_id() == Some(&id) && !shell.selection.active(Board),
+                |card| card.bg(rgb(self.border)).text_color(rgb(self.accent)),
+            )
             .border_l(px(STRIPE_WIDTH))
             .border_color(rgb(color))
             .px_2()
             .py_2()
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(self.border)))
+            .when(!shell.selection.active(Board), |card| {
+                card.hover(|s| s.bg(rgb(self.border)))
+            })
             .on_click(cx.listener(move |shell, _, _, cx| {
                 shell.activate(Event::Pick, Some(id.clone()), cx);
             }))
@@ -295,7 +302,7 @@ impl Theme {
                 div()
                     .truncate()
                     .line_height(px(LINE_HEIGHT))
-                    .child(card.ticket.title.clone()),
+                    .child(Board.plain(cx, card.ticket.title.clone())),
             )
             .when(
                 docket_core::graph::stale_claim(card.ticket, shell.live.as_ref()),
@@ -304,7 +311,7 @@ impl Theme {
                         div()
                             .text_xs()
                             .line_height(px(LINE_HEIGHT))
-                            .child("claimed, nothing running"),
+                            .child(Board.plain(cx, "claimed, nothing running")),
                     )
                 },
             )
@@ -312,13 +319,14 @@ impl Theme {
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(self.metadata(card)))
+                    .child(div().flex_1().min_w_0().child(self.metadata(card, cx)))
                     .children(shell.go_marker(&card.ticket.id, self))
                     .children(shell.badge(&card.ticket.id, self, cx)),
             )
     }
 
-    fn metadata(self, card: &Card<'_>) -> Div {
+    fn metadata(self, card: &Card<'_>, cx: &Context<Shell>) -> Div {
+        let shell = cx.entity();
         let id = card.ticket.id.clone();
         let full = card.detail.clone();
         let compact = card.compact.clone();
@@ -327,7 +335,7 @@ impl Theme {
             .line_height(px(LINE_HEIGHT))
             .text_color(rgb(self.muted))
             .child(
-                gpui::container_query(move |size, window, _| {
+                gpui::container_query(move |size, window, cx| {
                     let style = window.text_style();
                     let font_size = style.font_size.to_pixels(window.rem_size());
                     let text = std::iter::once(full)
@@ -341,7 +349,10 @@ impl Theme {
                                 <= size.width
                         })
                         .unwrap_or(id);
-                    div().w_full().truncate().child(text)
+                    div()
+                        .w_full()
+                        .truncate()
+                        .child(shell.update(cx, |_, cx| Board.plain(cx, text)))
                 })
                 .h(px(LINE_HEIGHT)),
             )
