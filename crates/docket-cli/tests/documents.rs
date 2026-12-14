@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use std::io::{self, Write};
@@ -44,7 +45,7 @@ mod tests {
     }
     fn docket(root: &Path, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_docket"))
-            .env("XDG_CONFIG_HOME", root)
+            .envs(super::support::sandbox(root))
             .current_dir(root)
             .env("FOREMAN_CONFIG_DIR", root)
             .args(args)
@@ -359,15 +360,17 @@ mod tests {
         let bin = Path::new(env!("CARGO_BIN_EXE_docket"))
             .parent()
             .expect("bin");
-        let path = std::env::join_paths(std::iter::once(bin.to_owned()).chain(
-            std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
-        ))
-        .expect("PATH");
+        assert!(
+            !bin.join("hc")
+                .try_exists()
+                .expect("no real client beside docket")
+        );
+        let path = std::env::join_paths([bin, Path::new("/usr/bin")]).expect("PATH");
         let commit = || {
             Command::new("git")
                 .current_dir(root)
+                .envs(super::support::sandbox(root))
                 .env("PATH", &path)
-                .env("XDG_CONFIG_HOME", root)
                 .env("FOREMAN_CONFIG_DIR", root)
                 .args([
                     "-c",
@@ -560,7 +563,7 @@ mod tests {
         let resolve = |args: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(root)
-                .env("XDG_CONFIG_HOME", root)
+                .envs(super::support::sandbox(root))
                 .env("FOREMAN_CONFIG_DIR", root)
                 .env(
                     "GIT_CEILING_DIRECTORIES",

@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use docket_core::question::{Action, Question, State};
@@ -48,8 +49,7 @@ mod tests {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
             cmd.current_dir(&self.cwd)
                 .env_remove("HC_TERMINAL_ID")
-                .env("XDG_CONFIG_HOME", &self.cwd)
-                .env("PATH", "/usr/bin:/bin")
+                .envs(super::support::sandbox(&self.cwd))
                 .arg("question")
                 .args(args);
             cmd
@@ -259,7 +259,7 @@ mod tests {
         assert!(
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(&repo.cwd)
-                .env("XDG_CONFIG_HOME", &repo.cwd)
+                .envs(super::support::sandbox(&repo.cwd))
                 .arg("check")
                 .output()
                 .expect("check")
@@ -274,10 +274,12 @@ mod tests {
         let bin = Path::new(env!("CARGO_BIN_EXE_docket"))
             .parent()
             .expect("bin");
-        let path = std::env::join_paths(std::iter::once(bin.to_owned()).chain(
-            std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
-        ))
-        .expect("path");
+        assert!(
+            !bin.join("hc")
+                .try_exists()
+                .expect("no real client beside docket")
+        );
+        let path = std::env::join_paths([bin, Path::new("/usr/bin")]).expect("path");
         let check = |url: &str, accepted: bool| {
             let out = repo.cmd(&["ls", "--json"]).output().expect("list");
             let questions: Vec<Question> = serde_json::from_slice(&out.stdout).expect("questions");
@@ -289,7 +291,7 @@ mod tests {
             };
             let mut hook = Command::new("python3")
                 .arg(script)
-                .env("XDG_CONFIG_HOME", &repo.cwd)
+                .envs(super::support::sandbox(&repo.cwd))
                 .env("PATH", &path)
                 .current_dir(&repo.cwd)
                 .stdin(Stdio::piped())
@@ -357,7 +359,7 @@ mod tests {
         repo.ok(&["reopen", &id, "--owner"]);
         let copied = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(&repo.cwd)
-            .env("XDG_CONFIG_HOME", &repo.cwd)
+            .envs(super::support::sandbox(&repo.cwd))
             .arg("copy-records")
             .output()
             .unwrap();
@@ -581,10 +583,8 @@ esac
 "#,
         );
         fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).expect("mode");
-        let path = std::env::join_paths(std::iter::once(repo.cwd.clone()).chain(
-            std::env::split_paths(&std::env::var_os("PATH").expect("path")),
-        ))
-        .expect("paths");
+        let path =
+            std::env::join_paths([repo.cwd.as_path(), Path::new("/usr/bin")]).expect("paths");
         let run = |args: &[&str]| {
             repo.cmd(args)
                 .env("PATH", &path)
@@ -737,10 +737,8 @@ esac
         let hc = repo.cwd.join("hc");
         seed(&hc, "#!/bin/sh\nexec sleep 3\n");
         fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).expect("mode");
-        let path = std::env::join_paths(std::iter::once(repo.cwd.clone()).chain(
-            std::env::split_paths(&std::env::var_os("PATH").expect("path")),
-        ))
-        .expect("paths");
+        let path =
+            std::env::join_paths([repo.cwd.as_path(), Path::new("/usr/bin")]).expect("paths");
         let start = std::time::Instant::now();
         let out = repo
             .cmd(&[

@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use std::process::{Command, Output};
@@ -6,7 +7,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("outside a repository");
         Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(dir.path())
-            .env("XDG_CONFIG_HOME", dir.path())
+            .envs(super::support::sandbox(dir.path()))
             .args(args)
             .output()
             .expect("docket")
@@ -141,8 +142,7 @@ mod tests {
             .expect("reply");
         });
         let result = Command::new(env!("CARGO_BIN_EXE_docket"))
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env("XDG_CONFIG_HOME", dir.path())
+            .envs(super::support::sandbox(dir.path()))
             .env("DOCKET_WINDOW_PID", "42")
             .args(["ui", "events", "--summary", "--since", "100"])
             .output()
@@ -180,8 +180,7 @@ mod tests {
             &["shot", "board.png"],
         ] {
             let result = Command::new(env!("CARGO_BIN_EXE_docket"))
-                .env("XDG_RUNTIME_DIR", tmp.path())
-                .env("XDG_CONFIG_HOME", tmp.path())
+                .envs(super::support::sandbox(tmp.path()))
                 .arg("ui")
                 .args(args)
                 .output()
@@ -202,7 +201,7 @@ mod tests {
         let config = tempfile::tempdir().expect("scratch config");
         for args in [&["help"][..], &["ui", "--help"]] {
             let mut child = Command::new(env!("CARGO_BIN_EXE_docket"))
-                .env("XDG_CONFIG_HOME", config.path())
+                .envs(super::support::sandbox(config.path()))
                 .args(args)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -234,7 +233,7 @@ mod tests {
             let (reader, writer) = std::io::pipe().expect("pipe");
             drop(reader);
             let out = Command::new(env!("CARGO_BIN_EXE_docket"))
-                .env("XDG_CONFIG_HOME", config.path())
+                .envs(super::support::sandbox(config.path()))
                 .args(args)
                 .stdout(writer)
                 .output()

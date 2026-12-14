@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use std::{fs, io::Write, process::Command};
@@ -9,7 +10,7 @@ mod tests {
             let result = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(data.path())
                 .env("XDG_DATA_HOME", data.path())
-                .env("XDG_CONFIG_HOME", data.path())
+                .envs(super::support::sandbox(data.path()))
                 .args(args)
                 .arg("--json")
                 .output()
@@ -58,7 +59,7 @@ mod tests {
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(data.path())
                 .env("XDG_DATA_HOME", data.path())
-                .env("XDG_CONFIG_HOME", data.path())
+                .envs(super::support::sandbox(data.path()))
                 .args(["pull", "show", url, "--json"])
                 .output()
                 .expect("show")

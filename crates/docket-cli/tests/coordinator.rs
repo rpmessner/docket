@@ -1,3 +1,5 @@
+#[cfg(unix)]
+mod support;
 #[cfg(test)]
 #[cfg(unix)]
 mod routing {
@@ -42,7 +44,7 @@ mod routing {
         .unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
-            .env("XDG_CONFIG_HOME", root)
+            .envs(super::support::sandbox(root))
             .args(["check", "--json"])
             .output()
             .unwrap();
@@ -111,7 +113,7 @@ echo '{"address":"'"$2"'","state":"live","parent":'"$parent"',"cwd":"'"$PWD"'","
         let resolve = |mode: &str| {
             let output = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(root)
-                .env("XDG_CONFIG_HOME", root)
+                .envs(super::support::sandbox(root))
                 .env(
                     "PATH",
                     if mode == "offline" {

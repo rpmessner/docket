@@ -1,4 +1,5 @@
 //! Opt-in, read-only: `DOCKET_CHECK_PARITY=1 cargo test --release --test check_parity -- --nocapture`
+mod support;
 #[cfg(test)]
 mod tests {
     #[derive(Debug, PartialEq, serde::Deserialize)]
@@ -24,8 +25,11 @@ mod tests {
     fn compare(root: &Path, args: &[&str]) {
         let config = tempfile::tempdir().expect("scratch config");
         let run = |bin: &str, flags: &[&str]| {
-            let out = Command::new(bin)
-                .env("XDG_CONFIG_HOME", config.path())
+            let mut command = Command::new(bin);
+            if bin == DOCKET {
+                command.envs(super::support::sandbox(config.path()));
+            }
+            let out = command
                 .current_dir(root)
                 .args(args)
                 .args(flags)
@@ -93,7 +97,7 @@ mod tests {
             let start = Instant::now();
             assert!(
                 Command::new(DOCKET)
-                    .env("XDG_CONFIG_HOME", scratch.path())
+                    .envs(super::support::sandbox(scratch.path()))
                     .current_dir(&root)
                     .arg("check")
                     .output()

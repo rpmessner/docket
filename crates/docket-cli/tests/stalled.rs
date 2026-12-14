@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
@@ -27,8 +28,8 @@ mod tests {
     fn cmd(root: &Path) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_docket"));
         c.current_dir(root)
+            .envs(super::support::sandbox(root))
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
-            .env("XDG_CONFIG_HOME", root)
             .env("XDG_DATA_HOME", root)
             .env("XDG_RUNTIME_DIR", root)
             .env("HC_TERMINAL_ID", "t42");
@@ -144,7 +145,7 @@ echo '[{"number":7,"body":"Fixes docket-dnc.37.3.","files":[],"title":"Rebuild i
         let out = Command::new("script")
             .current_dir(root)
             .env("SHELL", "/bin/sh")
-            .env("XDG_CONFIG_HOME", root)
+            .envs(super::support::sandbox(root))
             .env("XDG_DATA_HOME", root)
             .env("XDG_RUNTIME_DIR", root)
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))

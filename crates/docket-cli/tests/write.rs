@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use std::{
@@ -35,7 +36,11 @@ mod tests {
             Self(dir)
         }
         fn run(&self, bin: &str, args: &[&str]) -> Output {
-            Command::new(bin)
+            let mut command = Command::new(bin);
+            if bin == env!("CARGO_BIN_EXE_docket") {
+                command.envs(super::support::sandbox(self.0.path()));
+            }
+            command
                 .args(args)
                 .current_dir(self.0.path())
                 .env("TZ", "UTC")
