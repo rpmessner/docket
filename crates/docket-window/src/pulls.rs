@@ -60,6 +60,7 @@ pub(super) struct Feed {
     description: images::Description,
     requested: Option<Trigger>,
     receipts: BTreeMap<String, Receipt>,
+    merged: std::collections::BTreeSet<String>,
     pub(super) path: Option<OsString>,
 }
 impl Feed {
@@ -235,7 +236,7 @@ impl Shell {
                             if crate::wake::left_listing(open.contains(&url)) {
                                 let state = forge::outcome(&dir, path.as_deref(), &url);
                                 if let Some(repo) = forge::repository_name(&url) {
-                                    outcomes.push((repo.to_owned(), n, state));
+                                    outcomes.push((repo.to_owned(), url, n, state));
                                 }
                             }
                         }
@@ -262,10 +263,20 @@ impl Shell {
                     cx.notify();
                     return;
                 }
-                for (repo, n, state) in outcomes {
+                for (repo, url, n, state) in outcomes {
                     let notice = match state {
                         Ok(forge::Outcome::Open) => continue,
-                        Ok(forge::Outcome::Merged) => delivery::Wake::Merged(repo, n),
+                        Ok(forge::Outcome::Merged) => {
+                            // The approval paste and the forced listing race. The second
+                            // completion sends; a repeated disappearance never does.
+                            if shell.pulls.receipts.contains_key(&url)
+                                && shell.pulls.merged.insert(url.clone())
+                                && let Some(Receipt::Sent(target)) = shell.pulls.receipts.get(&url)
+                            {
+                                shell.tell_merged(&root, target, repo, n, cx);
+                            }
+                            continue;
+                        }
                         Ok(forge::Outcome::Closed) => delivery::Wake::Closed(repo, n),
                         Err(reason) => {
                             shell.wake_failed(&root, format!("#{n}"), reason.into());
@@ -279,7 +290,7 @@ impl Shell {
                     if cache.finish(result, cx.background_executor().now()) {
                         Self::read_pulls(root, cache, shell.pulls.path.clone(), cx);
                     }
-                    shell.wake_ready(false, cx);
+                    shell.wake_ready(cx);
                     shell.check_alerts(cx);
                     cx.notify();
                 }
@@ -287,6 +298,20 @@ impl Shell {
         })
         .detach();
     }
+    fn tell_merged(
+        &self,
+        root: &Path,
+        target: &str,
+        repo: String,
+        number: u64,
+        cx: &Context<Self>,
+    ) {
+        let address = self.model.as_ref().and_then(|m| m.coordinator(root));
+        if address == Some(target) {
+            Self::wake(root, address, delivery::Wake::Merged(repo, number), cx);
+        }
+    }
+
     fn approve(&mut self, root: &Path, p: &Pull, card: Option<Question>, cx: &mut Context<Self>) {
         if !self.decisions_visible()
             || !self.desk.decision.pulls()
@@ -376,12 +401,19 @@ impl Shell {
         self.pulls
             .receipts
             .insert(url.clone(), Receipt::Telling(address.clone()));
+        let root = root.to_owned();
         cx.spawn(async move |this, cx| {
             let target = address.clone();
             let result = cx
                 .background_spawn(async move { delivery::coordinator(address, &id) })
                 .await;
             drop(this.update(cx, |shell, cx| {
+                if result.is_ok()
+                    && shell.pulls.merged.contains(&url)
+                    && let Some(repo) = forge::repository_name(&url)
+                {
+                    shell.tell_merged(&root, &target, repo.to_owned(), number, cx);
+                }
                 shell.pulls.receipts.insert(
                     url,
                     if result.is_ok() {

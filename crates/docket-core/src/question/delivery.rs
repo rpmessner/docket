@@ -177,7 +177,7 @@ impl Wake {
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_')) =>
             {
                 let verb = if matches!(self, Self::Merged(..)) {
-                    "merged"
+                    "is merged."
                 } else {
                     "closed without merge"
                 };

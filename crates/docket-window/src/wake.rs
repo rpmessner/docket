@@ -16,12 +16,15 @@ pub(super) struct Receipts {
     ids: BTreeMap<String, Entry>,
     unclaimed: BTreeMap<String, jiff::Timestamp>,
 }
+mod pending;
 mod receipt;
+use pending::{Event as Notice, State as Pending};
 use receipt::{Effect as Action, Event as Response, State as Receipt};
 
 #[derive(Clone)]
 struct Entry {
     state: Receipt,
+    pending: Pending,
     // Identity, not a counter: a late reply or timer must not affect a re-approved ID.
     batch: Arc<()>,
     initial_status: docket_core::Status,
@@ -30,6 +33,33 @@ struct Entry {
 }
 
 impl Entry {
+    fn new(status: docket_core::Status, batch: &Arc<()>, startup: bool, catch_up: bool) -> Self {
+        Self {
+            pending: if catch_up || startup {
+                Pending::Settled
+            } else {
+                Pending::Seen
+            },
+            state: if startup && catch_up {
+                Receipt::Baseline
+            } else {
+                Receipt::Waiting
+            },
+            batch: Arc::clone(batch),
+            initial_status: status,
+            reason: None,
+            delivered: None,
+        }
+    }
+
+    fn advance(&mut self, event: Notice) -> bool {
+        let Ok(next) = pending::step(self.pending, event) else {
+            return false;
+        };
+        self.pending = next.to;
+        next.effects.contains(&pending::Effect::Offer)
+    }
+
     fn apply(&mut self, event: Response) -> Option<Action> {
         let Ok(next) = receipt::step(self.state, event) else {
             return None;
@@ -159,13 +189,24 @@ impl Shell {
         route.warning(&name, marks, answers)
     }
 
-    pub(super) fn wake_ready(&mut self, startup: bool, cx: &Context<Self>) {
-        self.collect_ready(startup, None, cx);
+    pub(super) fn pending_ready(&self) -> bool {
+        self.wakes
+            .values()
+            .any(|r| r.ids.values().any(|e| e.pending == Pending::Seen))
+    }
+
+    pub(super) fn wake_ready(&mut self, cx: &Context<Self>) {
+        self.collect_ready(false, false, None, cx);
+    }
+
+    pub(super) fn refresh_ready(&mut self, startup: bool, cx: &Context<Self>) {
+        self.collect_ready(startup, true, None, cx);
     }
 
     fn collect_ready(
         &mut self,
         startup: bool,
+        refresh: bool,
         due: Option<(&Arc<()>, &'static [u64])>,
         cx: &Context<Self>,
     ) {
@@ -175,7 +216,8 @@ impl Shell {
         for (root, queue) in &model.queue {
             let address = model.coordinator(root);
             let receipts = self.wakes.entry(root.clone()).or_default();
-            if address.is_some() && receipts.address.as_deref() != address {
+            let catch_up = address.is_some() && receipts.address.as_deref() != address;
+            if catch_up {
                 receipts.address = address.map(str::to_owned);
                 receipts.ids.clear();
             }
@@ -196,18 +238,16 @@ impl Shell {
                 let Some(ticket) = repo.get(id) else { continue };
                 let building = docket_core::graph::building(ticket, self.live.as_ref());
                 let row = model.pickup(&self.pulls, root, ticket, building);
-                if matches!(
-                    row.state,
-                    docket_core::pickup::Pickup::Held | docket_core::pickup::Pickup::WaitingOnYou
-                ) {
-                    receipts.ids.remove(id);
-                    receipts.unclaimed.remove(id);
-                    continue;
-                }
-                if building {
+                if row.state != docket_core::pickup::Pickup::Unclaimed {
                     receipts.unclaimed.remove(id);
                     if let Some(entry) = receipts.ids.get_mut(id) {
-                        entry.apply(Response::Retire);
+                        entry.advance(Notice::Withdraw);
+                        if building {
+                            entry.apply(Response::Retire);
+                        } else {
+                            // Releasing the last wait starts a new ready interval.
+                            receipts.ids.remove(id);
+                        }
                     }
                     continue;
                 }
@@ -216,17 +256,10 @@ impl Shell {
                     .entry(id.clone())
                     .or_insert_with(|| unclaimed_since(repo, id, startup));
                 let fresh = !receipts.ids.contains_key(id);
-                let entry = receipts.ids.entry(id.clone()).or_insert_with(|| Entry {
-                    state: if startup && address.is_some() {
-                        Receipt::Baseline
-                    } else {
-                        Receipt::Waiting
-                    },
-                    batch: Arc::clone(&batch),
-                    initial_status: ticket.status,
-                    reason: None,
-                    delivered: None,
-                });
+                let entry = receipts
+                    .ids
+                    .entry(id.clone())
+                    .or_insert_with(|| Entry::new(ticket.status, &batch, startup, catch_up));
                 // Keep startup baselines, but defer a new paste until the first PR read.
                 if model.unreadable_questions.contains(root)
                     || (!self.pulls.settled(root) && address.is_some())
@@ -236,22 +269,30 @@ impl Shell {
                     entry.apply(Response::Offline);
                     continue;
                 }
+                let offer = entry.advance(if refresh && !fresh {
+                    Notice::Refresh
+                } else {
+                    Notice::Observe
+                });
                 // A pre-existing stale claim can be approved. A new claim consumes the wake.
                 if ticket.status == docket_core::Status::InProgress
                     && entry.initial_status != ticket.status
                 {
+                    entry.advance(Notice::Withdraw);
                     entry.apply(Response::Retire);
                 } else if address.is_none() {
                     if fresh && !startup {
                         ids.push(id.clone());
                     }
                     entry.apply(Response::Offline);
-                } else if entry.apply(Response::Reachable) == Some(Action::Send) {
+                } else if offer && entry.apply(Response::Reachable) == Some(Action::Send) {
+                    entry.advance(Notice::Dispatch);
                     entry.batch = Arc::clone(&batch);
                     ids.push(id.clone());
                 } else if due.is_some_and(|(token, _)| Arc::ptr_eq(token, &entry.batch))
                     && entry.apply(Response::Due) == Some(Action::Send)
                 {
+                    entry.advance(Notice::Dispatch);
                     retries.push(id.clone());
                 }
             }
@@ -325,7 +366,11 @@ impl Shell {
                             .get_mut(&id)
                             .filter(|e| Arc::ptr_eq(&token, &e.batch))
                         {
-                            action = item.apply(event).or(action);
+                            let response = item.apply(event);
+                            if response == Some(Action::Schedule) {
+                                item.advance(Notice::Refused);
+                            }
+                            action = response.or(action);
                             if item.state == Receipt::Delivered {
                                 item.delivered = Some(jiff::Zoned::now());
                             }
@@ -380,7 +425,7 @@ impl Shell {
                     }
                     shell.set_builds(builds);
                 }
-                shell.collect_ready(false, Some((&token, remaining)), cx);
+                shell.collect_ready(false, false, Some((&token, remaining)), cx);
                 cx.notify();
             }));
         })
