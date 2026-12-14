@@ -2,7 +2,7 @@
 id: docket-u03
 title: "docket question new refuses a question that asks to merge or approve a pull request"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "question new refuses --pull and any question that pairs a GitHub pull request URL with merge, approve, land or ship wording; the planted case is refused and the must-pass cases pass; gate passes."
 ---
 
 Owner, 2026-12-13, on a confirm question filed for a GW2 pull request (a repo outside docket's config): 'there's a whole separate tab for pull requests, you shouldn't be asking questions for pull requests'. The help text already says so for --pull; nothing stops the same question without --pull.
