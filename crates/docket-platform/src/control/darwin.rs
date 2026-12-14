@@ -62,7 +62,7 @@ fn private_dir(root: &Path, uid: u32) -> io::Result<PathBuf> {
             || (meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0)
         {
             return Err(io::Error::other(format!(
-                "unsafe runtime ancestor: {}",
+                "runtime ancestor is not a trusted directory: {}",
                 parent.display()
             )));
         }

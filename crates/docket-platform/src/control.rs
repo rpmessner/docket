@@ -21,7 +21,7 @@ pub fn writer(stream: &Connection) -> io::Result<impl io::Write + '_> {
 mod darwin;
 
 /// # Errors
-/// Refuses unsafe runtime paths or failed Darwin user directory lookups.
+/// Fails if the Darwin runtime directory cannot be found or verified as private.
 #[cfg(target_os = "macos")]
 pub fn runtime() -> io::Result<PathBuf> {
     darwin::runtime(env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from))
