@@ -115,7 +115,8 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   doesn't start it. **Mark all go** covers ready rows only. Hover to preview, then click and
   confirm. Both approvals offer **Undo**. **Approved** shows builds,
   holds, unclaimed work and tickets waiting on you for a step, question or pull request.
-  **View step** opens the request in Your steps.
+  **View step** opens the request in Your steps. For an owner hold, you can also choose
+  **Done** or **Cannot do** directly in Approved or on the ticket.
 - **Answered**: past answers, newest first. The count includes merge approvals. Choose **Merge**
   to see just those approvals or **All** to include them with other answers. Press **/** to search
   by title, question text, answer, ticket ID or pull request number. **Escape** clears the search.
@@ -286,7 +287,8 @@ assertion, not authentication: agents are told never to pass it.
 
 Run `docket stalled` in the checkout. It lists approved tickets with no live labelled build,
 open question or owner step, active hold, or open pull request naming the ticket in its
-branch, title or body. A stalled blocker stalls the whole chain. The report groups those
+branch, title or body. A re-scope hold older than an hour counts as stalled.
+A stalled blocker stalls the whole chain. The report groups those
 tickets under the cause. Waiting for a Backlog ticket counts as accounted for; waiting for
 a legacy unmarked ticket does not. The window shows the nonzero count beside Builds.
 
@@ -332,6 +334,7 @@ If delivery fails or is uncertain, the outcome stays saved. Check `step show ID`
 From a Herdr session, record what needs to happen before a build can start:
 
 ```sh
+docket hold app-1 --waits-on owner --reason 'Open Filters and choose Saved. You should see your last search.'
 docket hold app-2 --reason 'Wait for the new API' --waits-on lib-7
 docket hold app-3 --reason 'Split the import and export tasks'  # re-scope
 docket hold --list --json
@@ -345,8 +348,9 @@ Use `step create` for new owner requests.
 
 Otherwise the main checkout removes a hold only after two full reads agree:
 the held ticket closed, the ticket it awaits closed, or the owner revoked the original Go.
-A blocked or temporarily missing ticket keeps its hold. A held `in_progress` ticket shows
-as building. If it returns to open without closing, the hold applies again.
+A blocked or temporarily missing ticket keeps its hold. An owner hold shows as **waiting on you**
+even on an `in_progress` ticket unless a live build is running. It appears in `ready --go` with
+the instruction in `hold.reason`, not in plain `ready`. Other held claims show as building.
 The window skips held work, open linked steps and questions, and open pull requests whose branch names
 include the ticket ID. It sends one ready notice when the last such wait ends.
 

@@ -18,6 +18,19 @@ fn label(state: State) -> &'static str {
         State::Closed => "Done",
     }
 }
+fn row_status(repo: Option<&docket_core::Repository>, row: &Row, waiting: bool) -> &'static str {
+    if waiting {
+        "Waiting on you"
+    } else if repo
+        .and_then(|r| r.get(&row.id))
+        .is_some_and(docket_core::Ticket::is_backlogged)
+    {
+        "Backlog"
+    } else {
+        label(row.state)
+    }
+}
+
 fn line() -> Div {
     div().flex().items_center().gap_2().flex_wrap()
 }
@@ -315,6 +328,9 @@ impl Shell {
             .model
             .as_ref()
             .and_then(|m| m.repos.iter().find(|r| r.root == root)?.readable());
+        let waiting = repo
+            .and_then(|r| r.owner_hold(&id, self.live.as_ref()))
+            .is_some();
         let root = root.to_owned();
         let epic = if r.is_epic {
             "Epic"
@@ -357,7 +373,10 @@ impl Shell {
                             .text_color(rgb(t.muted))
                             .child(cell(1, format!("{id}  ·  {epic}"))),
                     )
-                    .children(repo.and_then(|r| Self::go_marker(r, &id, t))),
+                    .children(
+                        repo.filter(|_| !waiting)
+                            .and_then(|r| Self::go_marker(r, &id, t)),
+                    ),
             )
             .child(
                 div()
@@ -365,18 +384,7 @@ impl Shell {
                     .flex_none()
                     .w(px(72.))
                     .text_color(rgb(t.color(r.state)))
-                    .child(cell(
-                        2,
-                        if repo
-                            .and_then(|repo| repo.get(&id))
-                            .is_some_and(docket_core::Ticket::is_backlogged)
-                        {
-                            "Backlog"
-                        } else {
-                            label(r.state)
-                        }
-                        .to_owned(),
-                    )),
+                    .child(cell(2, row_status(repo, r, waiting).to_owned())),
             )
             .child(cell(3, format!("P{}", r.priority)))
             .child(

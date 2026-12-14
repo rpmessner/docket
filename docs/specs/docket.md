@@ -398,7 +398,7 @@ Screen states and their words:
     Done & send saves the result and completes the step. Show done (n) discloses one row
     per resolved step with outcome, optional result and local date.
     Cannot do shows the muted reason after the instruction, wrapping if needed. Instructions,
-    Then lines, commands and history are selectable; dragging never submits a response.
+    agent next steps, commands and history are selectable; dragging never submits a response.
     An empty list says “Nothing needs you here.”
 
     `step show --json` includes `evidence` (a list of repo-relative paths or ticket IDs) and
@@ -437,9 +437,11 @@ Screen states and their words:
 
     | Evidence | Pickup |
     | --- | --- |
-    | Live ticket label, or `in_progress` with a hold or without Herdr | building |
+    | Live ticket label | building |
+    | Owner hold, even on `in_progress` or without Herdr | waiting on you |
+    | Other `in_progress` with a hold or without Herdr | building |
     | Re-scope or ticket hold | held |
-    | Owner hold, linked open owner step or question, or open pull request naming the ticket in its branch | waiting on you |
+    | Linked open owner step or question, or open pull request naming the ticket in its branch | waiting on you |
     | None of these | unclaimed |
 
     `docket hold ID --reason TEXT [--waits-on owner|ID]` records a coordinator's statement,
@@ -465,6 +467,11 @@ Screen states and their words:
     applies again. A linked checkout may list a hold’s step but cannot resolve it.
     Keep all approved rows under “Approved”. A ticket waiting on a step retains its
     waiting-on-you state and links to that request in Your steps.
+    For an installed trial, use `--waits-on owner` with the action and expected result as the reason.
+    Show that instruction and the same step's Done and Cannot do controls in Approved and the ticket
+    reader. Label the follow-up as the agent's next step. Count owner waits as blocked, not Ready
+    or stale claims, in ticket views. Omit them from plain `ready` but include them in `ready --go`
+    with `pickup: waiting_on_you` and `hold.reason`. Do not change Go or create a second request.
 
     Holds, open linked steps and questions, and branch pulls suppress ready notices, including catch-up.
     Step outcomes, like answers, notify immediately after publication, without waiting for a refresh.
@@ -632,7 +639,8 @@ Screen states and their words:
     | --- | --- |
     | Live Herdr ticket label | `building`: terminal |
     | Open question or owner step | `asked`: id |
-    | Active hold | `held`: reason |
+    | Re-scope hold older than one hour (strictly) | `stalled`: ticket ID as root, why includes hold reason |
+    | Other active hold | `held`: reason |
     | Open pull naming the ID in head branch, title or body | `in_review`: pull number |
     | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason |
     | Otherwise | `stalled`: root cause ID and why |
