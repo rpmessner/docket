@@ -1,3 +1,6 @@
+mod loop_record;
+pub use loop_record::{LoopRecord, read_loop};
+
 use crate::{
     RepositoryError,
     config::document_root,

@@ -144,6 +144,7 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             let words: Vec<_> = args.words.into_iter().map(str::to_owned).collect();
             return question::run(args.cmd.path, &words, json);
         }
+        Job::Documents if args.cmd.path == "doc show" => doc::show(&args.words)?,
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
         Job::Window => ui::run(&args)?,
         Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,
