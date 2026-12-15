@@ -10,8 +10,8 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-client = ["dep:tempfile"]
-window = ["client", "dep:docket-fsm", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:gpui_platform_apple", "dep:image", "dep:notify-rust", "dep:rustix", "dep:notify"]
+client = ["dep:tempfile", "dep:rustix"]
+window = ["client", "dep:docket-fsm", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:gpui_platform_apple", "dep:image", "dep:notify-rust", "dep:notify"]
 
 [dependencies]
 tempfile = { version = "3.27", optional = true }
