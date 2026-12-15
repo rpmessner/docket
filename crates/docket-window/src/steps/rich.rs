@@ -221,6 +221,7 @@ impl Shell {
     ) -> Div {
         row()
             .items_start()
+            .child(self.step_checkbox(r, t, cx))
             .when_some(details.machine.as_ref(), |d, name| {
                 d.child(badge(format!("On {name}"), t.foreground).max_w(gpui::relative(0.4)))
             })

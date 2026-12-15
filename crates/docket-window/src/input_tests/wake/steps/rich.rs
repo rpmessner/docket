@@ -32,7 +32,7 @@ const ACTIONS: [(&str, &str, &str); 5] = [
     ),
 ];
 fn fixture(width: f32, height: f32, pictures: Vec<String>) -> (Session, Steps) {
-    let mut s = Session::sized(width, height);
+    let s = Session::sized(width, height);
     let dir = s.dir.path();
     let root = dir.join("alpha");
     step_tickets(&root);
@@ -109,6 +109,11 @@ fn fixture(width: f32, height: f32, pictures: Vec<String>) -> (Session, Steps) {
         },
     );
     chart_image(dir);
+    show_steps(s, steps)
+}
+
+fn show_steps(mut s: Session, steps: Steps) -> (Session, Steps) {
+    let root = s.dir.path().join("alpha");
     let config = docket_platform::window_config().unwrap();
     assert!(config.starts_with(std::env::temp_dir()));
     fs::create_dir_all(config.parent().unwrap()).unwrap();
@@ -122,6 +127,183 @@ fn fixture(width: f32, height: f32, pictures: Vec<String>) -> (Session, Steps) {
     s.hit("Your steps");
     s.draw();
     (s, steps)
+}
+
+fn assert_pixel(s: &mut Session, target: &str, up: u16, color: u32) {
+    let center = s.bounds(target).center();
+    let frame = s.app.capture_screenshot(s.handle.into()).unwrap();
+    let [_, r, g, b] = color.to_be_bytes();
+    let scale = s
+        .app
+        .update_window(s.handle.into(), |_, w, _| w.scale_factor())
+        .unwrap();
+    let offset = u32::from(gpui::px(f32::from(up)).scale(scale));
+    let sample = u32::from(center.y.scale(scale))
+        .checked_sub(offset)
+        .unwrap();
+    let pixel = frame.get_pixel(center.x.scale(scale).into(), sample);
+    assert_eq!(pixel.0, [r, g, b, 255], "{target} at {up}px above center");
+}
+
+fn checkbox_fixture(width: f32) -> (Session, Steps, [docket_core::steps::OwnerStep; 5]) {
+    use docket_core::{Role, steps::Action};
+    let app = gpui::HeadlessAppContext::with_platform(
+        docket_platform::headless_text_system(),
+        std::sync::Arc::new(()),
+        docket_platform::current_headless_renderer,
+    );
+    let (shell, dir) = Session::fixture_shell();
+    let s = Session::with_app(app, shell, dir, width, 1150.);
+    let root = s.dir.path().join("alpha");
+    step_tickets(&root);
+    let store = Steps::open(&root).unwrap();
+    let add = |text| {
+        store
+            .create(None, text, "I’ll check the result.", None, "t99")
+            .unwrap()
+    };
+    let plain = add("Move the calendar redesign to Backlog.");
+    let report = add("Open the weekly report and choose Export as PDF.");
+    let rich = store
+        .create_with_details(
+            None,
+            "Check the invitation on a second device.",
+            "I’ll check the invitation log.",
+            None,
+            "t99",
+            Extras {
+                details: Some(Details {
+                    actions: [
+                        (
+                            "Send a project invite to your test account.",
+                            "Invitation sent.",
+                        ),
+                        ("Open the email on your phone.", "Accept is available."),
+                        (
+                            "Accept the invite and check that the project opens.",
+                            "The calendar loads.",
+                        ),
+                    ]
+                    .into_iter()
+                    .map(|(action, expect)| Instruction {
+                        action: action.into(),
+                        expect: expect.into(),
+                        ..Instruction::default()
+                    })
+                    .collect(),
+                    ..Details::default()
+                }),
+                evidence: vec![],
+            },
+        )
+        .unwrap();
+    let done = add("Confirm the new billing address.");
+    store
+        .respond(&done, Action::Done(None), Role::Owner)
+        .unwrap();
+    let blocked = add("Open the staging site.");
+    store
+        .respond(&blocked, Action::CannotDo("No access."), Role::Owner)
+        .unwrap();
+    let (s, store) = show_steps(s, store);
+    (s, store, [plain, report, rich, done, blocked])
+}
+
+#[test]
+fn step_checkbox_collapsed() {
+    if !isolated("steps::rich::step_checkbox_collapsed") {
+        return;
+    }
+    let (mut s, store, [plain, _, rich, _, _]) = checkbox_fixture(658.);
+    s.hit(&format!("Add result {}", plain.id));
+    assert!(!s.visible(&format!("Mark done: {}", plain.instruction)));
+    s.hit("Cancel");
+    s.hit(&format!("Mark done: {}", rich.instruction));
+    s.draw();
+    let saved = store.list().unwrap();
+    assert_eq!(
+        saved.iter().find(|row| row.id == rich.id).unwrap().state,
+        docket_core::steps::State::Done
+    );
+    assert!(!s.visible(&format!("Show actions {}", rich.id)));
+}
+
+#[test]
+fn step_checkbox() {
+    use docket_core::steps::State;
+    if !isolated("steps::rich::step_checkbox") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let (mut s, store, [plain, report, rich, done, blocked]) = checkbox_fixture(width);
+        s.hit(&format!("Show actions {}", rich.id));
+        s.hit("Show done (2)");
+        capture(&mut s, width, "checkbox");
+        s.assert_ink(&format!("history {}", blocked.id), |t| t.colors[2]);
+        assert!(!s.visible(&format!("Mark done: {}", done.instruction)));
+        let t = s.window_theme();
+        let first = format!("Mark done: {}", plain.instruction);
+        assert_pixel(&mut s, &first, 9, t.needs_you);
+        assert_pixel(&mut s, &first, 0, t.well);
+        let position = s.bounds(&first).center();
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.draw();
+        assert_pixel(&mut s, &first, 0, t.wash(t.needs_you, 20));
+        for step in [&rich, &report, &plain] {
+            let target = format!("Mark done: {}", step.instruction);
+            if step.id == plain.id {
+                s.hit(&target);
+            } else {
+                // In split mode the divider and ticket pane also have tab stops.
+                if s.visible("Divider") {
+                    for _ in 0..4 {
+                        s.list_key("tab");
+                    }
+                }
+                s.list_key("tab");
+                for row in [&plain, &report] {
+                    if row.id == step.id {
+                        break;
+                    }
+                    assert_pixel(
+                        &mut s,
+                        &format!("Mark done: {}", row.instruction),
+                        13,
+                        t.accent,
+                    );
+                    for (button, color) in [
+                        ("Add result", t.accent),
+                        ("Cannot do", t.accent),
+                        ("Done", t.foreground),
+                    ] {
+                        s.list_key("tab");
+                        let label = format!("{button} {}", row.id);
+                        assert_pixel(&mut s, &label, 16, color);
+                    }
+                    s.list_key("tab");
+                }
+                assert_pixel(&mut s, &target, 13, t.accent);
+                let key = if step.id == rich.id { "space" } else { "enter" };
+                s.list_key(key);
+                s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+                    keystroke: gpui::Keystroke::parse(key).unwrap(),
+                }));
+            }
+            s.draw();
+            let saved = store
+                .list()
+                .unwrap()
+                .into_iter()
+                .find(|row| row.id == step.id)
+                .unwrap();
+            assert_eq!(saved.state, State::Done, "{width} {}", step.instruction);
+            assert_eq!(saved.result, None);
+            assert!(!s.visible(&target));
+        }
+    }
 }
 
 fn chart_image(dir: &Path) {
