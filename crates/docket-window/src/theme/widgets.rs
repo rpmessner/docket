@@ -5,12 +5,21 @@ use gpui::{App, Div, FontWeight, div, prelude::*, px, rgb};
 struct UiFont(&'static str);
 impl gpui::Global for UiFont {}
 
+const GEIST: &[u8] = include_bytes!("../assets/Geist.ttf");
+
+#[cfg(test)]
+pub(crate) fn pin_input_font(cx: &mut App) {
+    cx.text_system()
+        .add_fonts(vec![std::borrow::Cow::Borrowed(GEIST)])
+        .expect("register bundled Geist for input tests");
+    cx.set_global(UiFont("Geist"));
+}
+
 pub(crate) fn font(cx: &mut App) -> &'static str {
     if !cx.has_global::<UiFont>() {
         let loaded = docket_platform::bundled_ui_font().filter(|_| {
-            let bytes = include_bytes!("../assets/Geist.ttf");
             cx.text_system()
-                .add_fonts(vec![std::borrow::Cow::Borrowed(bytes)])
+                .add_fonts(vec![std::borrow::Cow::Borrowed(GEIST)])
                 .is_ok()
         });
         cx.set_global(UiFont(loaded.unwrap_or(".SystemUIFont")));

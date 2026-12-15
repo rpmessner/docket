@@ -110,7 +110,7 @@ pub(super) fn bounds(cx: &gpui::App, label: &str) -> gpui::Bounds<gpui::Pixels> 
     let items = &cx.global::<Targets>().0;
     *items
         .get(label)
-        .unwrap_or_else(|| panic!("missing {label}: {:?}", items.keys()))
+        .unwrap_or_else(|| panic!("missing {label}: {items:?}"))
 }
 
 #[test]
@@ -628,8 +628,11 @@ impl Session {
     }
     fn with_shell(shell: Shell, dir: tempfile::TempDir, width: f32, height: f32) -> Self {
         let mut app = HeadlessAppContext::new(docket_platform::headless_text_system());
-        // Existing fixtures replay Linux input, including Alt-arrows and Ctrl-C.
-        app.update(|cx| cx.set_global(docket_platform::KeyMap::Control));
+        // Replay Linux input and measure the same tabs and project badges on every host.
+        app.update(|cx| {
+            cx.set_global(docket_platform::KeyMap::Control);
+            crate::theme::pin_input_font(cx);
+        });
         let shell = app.new(|_| shell);
         let handle = app
             .open_window(size(px(width), px(height)), |_, _| shell.clone())
