@@ -280,13 +280,53 @@ fn reader_unmarked_park_then_approve() {
 }
 
 #[test]
+fn board_copy_by_keyboard() {
+    let mut s = Session::sized(658., 960.);
+    let area = "Number area test-1";
+    s.list_key("tab");
+    for _ in 0..20 {
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| w.focus_next(cx))
+            .unwrap();
+        s.draw();
+        if s.bounds(area).size.width > gpui::px(0.) {
+            break;
+        }
+    }
+    assert!(s.bounds(area).size.width >= gpui::px(32.));
+    assert!(s.bounds("Tooltip Copy number").size.height <= gpui::px(44.));
+    let before = s.state().ticket_selection;
+    super::kit::key(&mut s, "enter");
+    assert_eq!(s.clipboard().as_deref(), Some("test-1"));
+    assert_eq!(s.state().ticket_selection, before);
+    assert!(s.visible("Copied test-1"));
+}
+
+fn rail_copy(s: &mut Session) {
+    use gpui::px;
+    let region = "Number area test-1";
+    assert_eq!(s.bounds(region).size.width, px(0.));
+    let position = s.bounds("Reveal number test-1").center();
+    s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.draw();
+    let icon = s.bounds("Copy number test-1");
+    assert_eq!(icon.size, gpui::size(px(32.), px(32.)));
+    assert!(s.bounds(region).size.width >= icon.size.width);
+    s.copy_number("test-1");
+    assert_eq!(icon, s.bounds("Copied test-1"));
+}
+
+#[test]
 fn parent_numbers_use_the_epic_not_the_child() {
     let mut s = Session::sized(658., 960.);
-    s.copy_number("test-1");
+    rail_copy(&mut s);
     s.hit("List");
     s.copy_number("test-1");
     s.hit("needs you alpha");
-    s.copy_number("test-1");
+    rail_copy(&mut s);
     s.hit("park go test-1.1");
     s.list_key("enter");
     s.shell.update(&mut s.app, |shell, _| {
@@ -296,7 +336,7 @@ fn parent_numbers_use_the_epic_not_the_child() {
     });
     s.hit("Tickets");
     s.hit("Backlog tab");
-    s.copy_number("test-1");
+    rail_copy(&mut s);
 }
 
 fn owner_wait() -> (Session, String) {

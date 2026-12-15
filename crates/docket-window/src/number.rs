@@ -5,6 +5,155 @@ use gpui::{App, Div, IntoElement, SharedString, Stateful, Window, div, prelude::
 mod epic;
 
 #[derive(IntoElement)]
+struct CopyIcon {
+    id: String,
+    theme: Theme,
+    tip_left: f32,
+}
+
+#[derive(IntoElement)]
+struct RailNumber {
+    id: String,
+    theme: Theme,
+    with_id: bool,
+}
+
+pub(super) fn beside_number(id: &str, theme: Theme) -> impl IntoElement + use<> {
+    RailNumber {
+        id: id.to_owned(),
+        theme,
+        with_id: false,
+    }
+}
+
+pub(super) fn rail_reveal(row: Stateful<Div>, id: &str, theme: Theme) -> Stateful<Div> {
+    row.group("rail-number")
+        .map(crate::hit!(format!("Reveal number {id}")))
+        .child(RailNumber {
+            id: id.to_owned(),
+            theme,
+            with_id: true,
+        })
+}
+
+pub(super) fn rail_line(content: Div, source: &str, id: &str, t: Theme) -> Div {
+    let row = div()
+        .id(SharedString::from(format!("number-{source}-{id}")))
+        .flex()
+        .items_center()
+        .child(content.flex_1().min_w_0());
+    div().child(rail_reveal(row, id, t))
+}
+
+impl RenderOnce for RailNumber {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { id, theme, with_id } = self;
+        let focus = w.use_state(cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let group = if with_id {
+            "rail-number"
+        } else {
+            "board-number"
+        };
+        div()
+            .id(SharedString::from(format!("rail-number-{id}")))
+            .track_focus(&focus)
+            .map(crate::hit!(format!("Number area {id}")))
+            .flex()
+            .items_center()
+            .flex_none()
+            .gap_1()
+            .when(!focus.contains_focused(w, cx), |d| {
+                d.absolute()
+                    .w_0()
+                    .overflow_hidden()
+                    .opacity(0.)
+                    .group_hover(group, |s| s.relative().w_auto().opacity(1.))
+            })
+            .when(with_id, |d| {
+                d.child(
+                    div()
+                        .pl_1()
+                        .text_xs()
+                        .whitespace_nowrap()
+                        .text_color(rgb(theme.muted))
+                        .child(id.clone()),
+                )
+            })
+            .child(CopyIcon {
+                id,
+                theme,
+                tip_left: if with_id { -112. } else { 0. },
+            })
+    }
+}
+
+pub(super) fn timeline_copy(id: &str, shown: bool, theme: Theme) -> Div {
+    div()
+        .flex_none()
+        .when(!shown, |d| d.absolute().w_0().overflow_hidden().opacity(0.))
+        .child(CopyIcon {
+            id: id.to_owned(),
+            theme,
+            tip_left: 0.,
+        })
+}
+
+impl RenderOnce for CopyIcon {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        let copied = w.use_state(cx, |_, _| None::<gpui::Task<()>>);
+        let done = copied.read(cx).is_some();
+        let (label, icon) = if done {
+            ("Copied", Icon::Check)
+        } else {
+            ("Copy number", Icon::Files)
+        };
+        let id = self.id;
+        let target = SharedString::from(format!("copy-icon-{id}"));
+        #[cfg(test)]
+        let hit = format!("{label} {id}");
+        let copy = move |cx: &mut App| {
+            cx.stop_propagation();
+            docket_platform::copy_text(cx, &id);
+            copied.update(cx, |reset, cx| {
+                *reset = Some(cx.spawn(async move |state, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(1500))
+                        .await;
+                    drop(state.update(cx, |task, cx| {
+                        *task = None;
+                        cx.notify();
+                    }));
+                }));
+                cx.notify();
+            });
+        };
+        let keyboard = copy.clone();
+        div()
+            .id(target)
+            .flex_none()
+            .on_key_down(move |e, _, cx| {
+                if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.is_held {
+                    keyboard(cx);
+                }
+            })
+            .map(crate::hit!(hit))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                crate::kit::icon_button(
+                    self.theme,
+                    "copy-ticket",
+                    label,
+                    icon,
+                    32.,
+                    crate::kit::State::Rest,
+                    move |_, _, cx| copy(cx),
+                )
+                .tip_at(self.tip_left, -42.),
+            )
+    }
+}
+
+#[derive(IntoElement)]
 struct Number {
     id: String,
     presentation: Presentation,
@@ -48,10 +197,6 @@ pub(crate) fn reveal(row: Stateful<Div>, id: &str, selected: bool, theme: Theme)
         presentation: Presentation::Inline { selected },
         theme,
     })
-}
-
-pub(crate) fn line(content: Div, id: &str, t: Theme) -> Div {
-    named_line(content, id, id, t)
 }
 
 pub(crate) fn named_line(content: Div, source: &str, id: &str, t: Theme) -> Div {

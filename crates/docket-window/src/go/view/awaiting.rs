@@ -31,10 +31,10 @@ fn wait_numbers(mut line: Div, repo: &Repository, ticket: &Ticket, t: Theme) -> 
     if blockers.peek().is_none()
         && let Some(parent) = &ticket.parent
     {
-        return crate::number::named_line(line, &format!("wait-{}", ticket.id), parent, t);
+        return crate::number::rail_line(line, &format!("wait-{}", ticket.id), parent, t);
     }
     for id in blockers {
-        line = crate::number::named_line(line, &format!("wait-{}", ticket.id), id, t);
+        line = crate::number::rail_line(line, &format!("wait-{}", ticket.id), id, t);
     }
     line
 }
@@ -329,7 +329,7 @@ impl Shell {
                         .text_xs()
                         .text_color(rgb(t.muted))
                         .child(GoText.plain(cx, parent.title.clone()))
-                        .map(|line| crate::number::named_line(line, id, &parent.id, t)),
+                        .map(|line| crate::number::rail_line(line, id, &parent.id, t)),
                 )
             })
             .child(card::answers(proposal, t, cx));

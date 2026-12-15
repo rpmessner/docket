@@ -430,13 +430,23 @@ pub(crate) struct Tool {
     theme: Theme,
     state: State,
     icon: Icon,
+    tip_offset: Option<(f32, f32)>,
+}
+impl Tool {
+    /// Pin both pointer and keyboard tips relative to the button, clear of adjacent content.
+    pub(crate) fn tip_at(mut self, left: f32, top: f32) -> Self {
+        self.tip_offset = Some((left, top));
+        self
+    }
 }
 impl RenderOnce for Tool {
     fn render(self, w: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
         let t = self.theme;
         let name = self.name;
         let focus = w
-            .use_keyed_state(self.id, cx, |_, cx| cx.focus_handle().tab_stop(true))
+            .use_keyed_state(self.id.clone(), cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
             .read(cx)
             .clone();
         let focused =
@@ -455,21 +465,40 @@ impl RenderOnce for Tool {
         if focused {
             square = ring(square, t);
         }
+        let hovered = self
+            .tip_offset
+            .map(|_| w.use_keyed_state(self.id, cx, |_, _| false));
+        let show_tip = focused || hovered.as_ref().is_some_and(|h| *h.read(cx));
         self.button
             .when(self.state != State::Disabled, |d| {
                 d.track_focus(&focus)
                     .tab_stop(true)
                     .cursor_pointer()
                     .group("rail-tool")
-                    .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(name.into(), t)).into())
+                    .map(|d| {
+                        if let Some(hover) = hovered {
+                            d.on_hover(move |over, _, cx| {
+                                hover.update(cx, |shown, cx| {
+                                    *shown = *over;
+                                    cx.notify();
+                                });
+                            })
+                        } else {
+                            d.tooltip(move |_, cx| {
+                                cx.new(|_| crate::connection::Tip(name.into(), t)).into()
+                            })
+                        }
+                    })
             })
             .child(square.group_hover("rail-tool", |s| hover(s, t, Kind::Tool, t.accent)))
-            .when(focused, |d| {
+            .when(show_tip, |d| {
                 d.child(gpui::deferred(
                     div()
                         .absolute()
-                        .right_0()
-                        .top(px(34.))
+                        .map(|tip| match self.tip_offset {
+                            Some((left, top)) => tip.left(px(left)).top(px(top)).w(px(144.)),
+                            None => tip.right_0().top(px(34.)),
+                        })
                         .child(cx.new(|_| crate::connection::Tip(name.into(), t))),
                 ))
             })
@@ -497,6 +526,7 @@ pub(crate) fn icon_button(
         .justify_center()
         .when(state != State::Disabled, |d| d.on_click(click));
     Tool {
+        tip_offset: None,
         id,
         button,
         name,

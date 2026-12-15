@@ -542,6 +542,8 @@ fn rail_sheet_activation() {
             break;
         }
     }
+    let refresh = s.bounds("Refresh");
+    assert_eq!(refresh.size, gpui::size(px(82.), px(32.)));
     for label in ROWS {
         for state in [Rest, Hover, On, Focus] {
             for k in ["enter", "space"] {
@@ -552,6 +554,7 @@ fn rail_sheet_activation() {
                 );
             }
             key(&mut s, "tab");
+            assert_eq!(s.bounds("Refresh"), refresh);
         }
     }
 }
