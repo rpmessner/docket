@@ -147,7 +147,7 @@ pub(super) fn document(
 
 #[cfg(test)]
 pub(super) fn fixture_document(store: &str) -> Result<String, String> {
-    let reply:Reply = serde_json::from_str(r#"{"code":0,"signal":null,"timed_out":false,"truncated":false,"stdout":"eyJ2IjoxLCJzdG9yZSI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYXNfb2YiOiIyMDI2LTEyLTE1VDAwOjAwOjAwWiIsImRldGFpbCI6eyJraW5kIjoiZG9jdW1lbnQiLCJ0ZXh0IjoiVGlja2V0IGRvY3VtZW50IGZyb20gd29ya19tYWMiLCJlcnJvciI6bnVsbCwiYnl0ZXMiOm51bGx9LCJuZXh0IjpudWxsfQ==","stderr":""}"#).unwrap();
+    let reply:Reply = serde_json::from_str(r#"{"code":0,"signal":null,"timed_out":false,"truncated":false,"stdout":"eyJ2IjoxLCJzdG9yZSI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYXNfb2YiOiIyMDI2LTEyLTE1VDAwOjAwOjAwWiIsImRldGFpbCI6eyJraW5kIjoiZG9jdW1lbnQiLCJ0ZXh0IjoiVGlja2V0IGRvY3VtZW50IGZyb20gd29ya19tYWMiLCJlcnJvciI6bnVsbCwiYnl0ZXMiOm51bGx9LCJuZXh0IjpudWxsfQ==","stderr":""}"#).map_err(|error|error.to_string())?;
     unpack_document(&reply, store)
 }
 
