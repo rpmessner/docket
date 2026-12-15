@@ -188,6 +188,7 @@ impl Card {
 fn design_card_at_both_widths() {
     for width in [658, 1198] {
         let mut card = Card::new(width);
+        assert!(card.s.visible("question needs you"));
         card.capture("resting");
         card.check(None);
         assert_eq!(card.store.list().unwrap().len(), 1);
@@ -221,6 +222,7 @@ fn design_card_at_both_widths() {
         card.click("Pick Peaks");
         card.check(Some("Peaks"));
         card.answered();
+        assert!(!card.s.visible("question needs you"));
         card.capture("answered");
         assert!(card.s.visible("Trend/peaks-after.png"));
         card.click("Change answer");
@@ -256,6 +258,7 @@ fn design_card_at_both_widths() {
         });
         card.s.draw();
         card.answered();
+        assert!(!card.s.visible("question needs you"));
         card.capture("superseded");
         assert!(card.s.visible("Superseded"));
         assert!(!card.s.visible("Change answer"));

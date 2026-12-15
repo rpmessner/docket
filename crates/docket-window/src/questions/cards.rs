@@ -391,7 +391,10 @@ impl Shell {
                 .child(Questions.plain(cx, text))
         };
         let mut items = meta_items();
-        if waiting(q) && exit.is_none() {
+        let needs_you = waiting(q)
+            && exit.is_none()
+            && (h.kind != Kind::Design || self.superseded_by(id).is_none());
+        if needs_you {
             items = items.child(item(format!(
                 "For {}",
                 self.owner_name().unwrap_or("the owner")
@@ -450,8 +453,12 @@ impl Shell {
             .gap_2()
             .items_center()
             .child(div().flex_1().min_w_0().text_size(px(11.5)).child(meta))
-            .when(exit.is_none(), |d| {
-                d.child(t.pill(t.needs_you).child("Needs you"))
+            .when(needs_you, |d| {
+                d.child(
+                    t.pill(t.needs_you)
+                        .map(crate::hit!("question needs you"))
+                        .child("Needs you"),
+                )
             })
     }
     pub(crate) fn engage_question(&mut self, id: String, cx: &mut Context<Self>) {
