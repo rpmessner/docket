@@ -67,9 +67,16 @@ impl Shell {
             },
             Tab::Approvals => {
                 let ready = self.go_count(index);
-                let mut approved = self.approved(repo);
-                self.include_blocked(repo, &mut approved);
-                let n = approved.len();
+                // Count the same set as Work approvals after include_blocked,
+                // without computing pickup and slot details for every checkout.
+                let n = repo
+                    .list(None, None)
+                    .into_iter()
+                    .filter(|ticket| {
+                        repo.go_source(&ticket.id).is_some()
+                            && repo.finished_epic(&ticket.id).is_none()
+                    })
+                    .count();
                 (ready > 0 || n > 0).then(|| format!("{ready} ready · {n} approved"))
             }
         }
@@ -107,8 +114,8 @@ impl Shell {
                     .flex_none()
                     .h(px(46.))
                     .px(px(14.))
-                    .rounded(px(9.))
-                    .bg(rgb(t.wash(t.foreground, 5)))
+                    .rounded(px(8.))
+                    .bg(rgb(t.wash(t.foreground, 6)))
                     .border_1()
                     .border_color(rgb(t.muted))
                     .hover(|s| s.border_color(rgb(t.accent)))
@@ -125,7 +132,7 @@ impl Shell {
                             .child(format!("· {numbers}")),
                     )
                     .child(div().flex_1())
-                    .child(div().text_color(rgb(t.accent)).text_lg().child("›"))
+                    .child(div().text_color(rgb(t.accent)).text_xl().child("›"))
                     .on_click(cx.listener(move |s, _, _, cx| s.open_choice(&root, tab, cx)))
                     .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
                         if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
