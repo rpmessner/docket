@@ -136,6 +136,14 @@ impl Shell {
         let Some(repo) = self.ticket_repos().into_iter().find(|r| r.root == key.0) else {
             return;
         };
+        // A build may start while the reader's optional reason is being typed.
+        if event == Event::Park
+            && key.1 == Place::Go
+            && self.desk.layout.reading()
+            && (self.ticket_id() != Some(id) || self.build_reading(id) != Some(false))
+        {
+            return;
+        }
         let reviewed = repo.get(id).cloned();
         let row = self
             .backlog
@@ -685,7 +693,7 @@ impl Shell {
                             .text_xs()
                             .text_color(rgb(t.muted))
                             .child(text(parent.title.clone()))
-                            .map(|line| crate::number::line(line, &parent.id, t)),
+                            .map(|line| crate::number::named_line(line, id, &parent.id, t)),
                     )
                 })
                 .when_some(row.reason, |d, reason| d.child(text(reason.to_owned())))

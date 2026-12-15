@@ -29,6 +29,7 @@ fn new_backlog_decisions() {
             s.save_offscreen_fixture(dir, &format!("s2p-after-{width}"));
         }
         assert!(s.visible("New, needs your decision"));
+        assert!(!s.visible("Show approved 0"));
         assert!(s.visible("Work approvals"));
         assert!(s.visible("Awaiting approval"));
         assert!(s.bounds("Keep in Backlog").bottom() < s.bounds("Approve all ready").top());
@@ -38,6 +39,9 @@ fn new_backlog_decisions() {
         assert_eq!(s.state().go_by_repo[&root], 2);
         let id = ticket.id;
         s.hit(&format!("read go {id}"));
+        s.reader_action("Approve");
+        assert!(load().ready_go(None, None).iter().any(|t| t.id == id));
+        s.hit("Undo Go");
         s.hit("Close");
         s.hit("Keep in Backlog");
         assert_eq!(s.state().go_by_repo[&root], 1);

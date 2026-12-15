@@ -2533,6 +2533,7 @@ fn catch_up_once() {
     let root = s.dir.path().join("alpha");
     reload(&mut s, None);
     s.hit("test-1.1");
+    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, None);
     assert_eq!(
@@ -2763,6 +2764,7 @@ fn replaced_coordinator() {
     coordinator_at(&root);
     reload_override(&mut s);
     s.hit("test-1.1");
+    s.hit("Approval");
     s.hit("Approve");
     reload_override(&mut s);
     reload_override(&mut s);
@@ -3863,6 +3865,7 @@ fn stale_claim_go() {
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
     s.draw();
+    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
@@ -3884,6 +3887,7 @@ fn busy_queue() -> Session {
     fs::File::create_new(env::temp_dir().join("busy")).expect("busy");
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
+    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, Some("t99"));
     assert_eq!(messages(), "");
@@ -4106,6 +4110,7 @@ fn marked() -> Session {
     stub(s.dir.path(), "echo '[]'");
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
+    s.hit("Approval");
     s.hit("Approve");
     s
 }
@@ -4245,6 +4250,7 @@ fn queue() {
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
     s.draw();
+    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));

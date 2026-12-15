@@ -21,12 +21,16 @@ pub(crate) fn reveal(row: Stateful<Div>, id: &str, selected: bool, theme: Theme)
 }
 
 pub(crate) fn line(content: Div, id: &str, t: Theme) -> Div {
+    named_line(content, id, id, t)
+}
+
+pub(crate) fn named_line(content: Div, source: &str, id: &str, t: Theme) -> Div {
     let row = div()
-        .id(SharedString::from(format!("number-{id}")))
+        .id(SharedString::from(format!("number-{source}-{id}")))
         .flex()
         .items_center()
         .gap_2()
-        .child(content);
+        .child(content.flex_1().min_w_0());
     div().child(reveal(row, id, false, t))
 }
 
@@ -42,6 +46,8 @@ impl RenderOnce for Number {
         };
         let reset = copied.clone();
         let value = id.clone();
+        #[cfg(test)]
+        let hit = format!("{label} {id}");
         let copy = move |cx: &mut App| {
             docket_platform::copy_text(cx, &value);
             copied.update(cx, |done, cx| {
@@ -56,6 +62,7 @@ impl RenderOnce for Number {
             .flex()
             .items_center()
             .justify_end()
+            .flex_none()
             .gap_2()
             .text_xs()
             .min_w_0()
@@ -69,11 +76,11 @@ impl RenderOnce for Number {
                     .group_hover("ticket-number", |d| d.opacity(1.))
             })
             .focus(|d| d.opacity(1.).text_color(rgb(t.accent)))
-            .child(div().min_w_0().truncate().child(id.clone()))
+            .child(div().min_w_0().truncate().child(id))
             .child(
                 div()
                     .id("copy-ticket")
-                    .map(crate::hit!(format!("{label} {id}")))
+                    .map(crate::hit!(hit))
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| copy(cx))
                     .flex_none()

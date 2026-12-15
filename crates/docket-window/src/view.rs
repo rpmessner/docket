@@ -302,6 +302,13 @@ impl Shell {
             root.track_focus(&focus)
         };
         root.capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
+            if s.backlog
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.read(cx).focus.is_focused(window))
+            {
+                return;
+            }
             if e.keystroke.key == "escape" && !s.divider.dragging() {
                 cx.stop_propagation();
                 window.prevent_default();

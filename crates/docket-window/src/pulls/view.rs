@@ -319,6 +319,11 @@ impl Shell {
                 }
                 for p in rows {
                     let url = p.url.clone();
+                    let subject = crate::menu::Subject::Pull(
+                        repo.root.clone(),
+                        url.clone(),
+                        p.head_ref_oid.clone(),
+                    );
                     list = list.child(
                         self.pull_row(repo, p, t, cx, false)
                             .id(("pull", p.number))
@@ -326,14 +331,7 @@ impl Shell {
                                 crate::number::reveal(row, id, false, t)
                             })
                             .map(crate::hit!("pull row"))
-                            .child(crate::menu::mark(
-                                cx,
-                                crate::menu::Subject::Pull(
-                                    repo.root.clone(),
-                                    url.clone(),
-                                    p.head_ref_oid.clone(),
-                                ),
-                            ))
+                            .child(crate::menu::mark(cx, subject))
                             .cursor_pointer()
                             .hover(|d| d.border_color(rgb(t.accent)))
                             .on_click(

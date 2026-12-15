@@ -228,8 +228,8 @@ impl Viewport {
         let ticket = b.ticket.clone();
         let link = self.destination(b).is_some();
         let key = format!("needs-{source}-{ticket}");
+        let text = div().min_w_0().map(crate::hit!(key.clone())).child(label);
         div()
-            .map(crate::hit!(key.clone()))
             .id(SharedString::from(key))
             .min_w_0()
             .when(detail, Styled::flex_none)
@@ -240,7 +240,7 @@ impl Viewport {
                     el.text_color(rgb(t.muted)).cursor_default()
                 }
             })
-            .child(label)
+            .child(text)
             .when_some(b.epic.as_deref(), |row, id| {
                 crate::number::reveal(row.flex().gap_2(), id, false, t)
             })

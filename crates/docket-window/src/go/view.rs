@@ -33,10 +33,10 @@ fn wait_numbers(mut line: Div, repo: &Repository, ticket: &Ticket, t: Theme) -> 
     if blockers.peek().is_none()
         && let Some(parent) = &ticket.parent
     {
-        return crate::number::line(line, parent, t);
+        return crate::number::named_line(line, &format!("wait-{}", ticket.id), parent, t);
     }
     for id in blockers {
-        line = crate::number::line(line, id, t);
+        line = crate::number::named_line(line, &format!("wait-{}", ticket.id), id, t);
     }
     line
 }
@@ -295,15 +295,17 @@ impl Shell {
         }
         sections.extend(self.approved_section(repo, &approved, t, cx));
         Self::blocked_rows(&mut sections, blocked, t, cx);
-        panel.child(
-            div()
-                .id("waiting-go")
-                .track_scroll(&self.go.scroll)
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(sections),
-        )
+        panel.child(self.waiting_list(sections))
+    }
+
+    fn waiting_list(&self, sections: Vec<Div>) -> gpui::Stateful<Div> {
+        div()
+            .id("waiting-go")
+            .track_scroll(&self.go.scroll)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .children(sections)
     }
 
     fn empty_go(repo: &Repository, t: Theme) -> Div {
@@ -787,7 +789,7 @@ impl Shell {
                         .text_xs()
                         .text_color(rgb(t.muted))
                         .child(GoText.plain(cx, parent.title.clone()))
-                        .map(|line| crate::number::line(line, &parent.id, t)),
+                        .map(|line| crate::number::named_line(line, id, &parent.id, t)),
                 )
             })
             .child(card::answers(proposal, t, cx));

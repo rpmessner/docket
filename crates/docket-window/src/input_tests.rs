@@ -659,9 +659,23 @@ impl Session {
         }
         assert!(self.visible(label));
     }
+    fn copy_number(&mut self, id: &str) {
+        let label = format!("Copy number {id}");
+        let position = self.bounds(&label).center();
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        self.draw();
+        self.hit(&label);
+        self.draw();
+        assert_eq!(self.clipboard().as_deref(), Some(id), "{position:?}");
+        assert!(self.visible(&format!("Copied {id}")));
+    }
     fn reader_action(&mut self, label: &str) {
-        self.shell
-            .update(&mut self.app, |s, _| s.live = Some(Default::default()));
+        self.shell.update(&mut self.app, |s, _| {
+            s.live = Some(std::collections::BTreeSet::new());
+        });
         self.draw();
         self.hit("Approval");
         self.draw();
@@ -1538,7 +1552,8 @@ fn pull_added_top_level_ticket_approves_once_without_creating_a_ticket() {
 #[test]
 fn ambiguous_tickets_do_not_block_approval() {
     use crate::pulls::tests::{SAMPLE, stub};
-    let mut s = Session::open();
+    let mut s = Session::sized(658., 800.);
+    s.hit("Decisions");
     let (store, _id) = s.ask(None);
     let sample = SAMPLE
         .replace("feat/test-1.1-index", "feature/index")
@@ -1549,6 +1564,8 @@ fn ambiguous_tickets_do_not_block_approval() {
     });
     s.hit("Pull requests");
     s.draw();
+    assert!(!s.visible("Copy number test-1"));
+    assert!(!s.visible("Copy number test-1.1"));
     s.hit("Approve");
     assert_approved(&store, ALPHA_PULL, HEAD);
 }
@@ -2460,7 +2477,9 @@ fn drawer_document_and_back_from_both_screens() {
         test.hit("test-1.1");
         let reading = if graph { "GraphReading" } else { "Reading" };
         assert_eq!(test.state().screen, reading);
+        assert!(test.visible("Approval"));
         test.hit("brief.md");
+        assert!(!test.visible("Approval"));
         assert_eq!(
             test.state().screen,
             if graph { "GraphDocument" } else { "Document" }

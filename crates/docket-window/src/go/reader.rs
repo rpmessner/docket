@@ -80,6 +80,11 @@ impl Shell {
                 return;
             }
             Choice::Move => Action::Park(id.clone()),
+            Choice::Approve
+                if ticket.is_backlogged() && repo.new_tickets().iter().any(|row| row.id == id) =>
+            {
+                Action::Approve(id.clone())
+            }
             Choice::Approve if ticket.is_backlogged() => {
                 self.approve_parked(repo.root.clone(), &id, cx);
                 return;
@@ -139,6 +144,7 @@ impl Shell {
             .tab_stop(true)
             .focus_visible(|b| b.border_1().border_color(rgb(t.accent)))
             .text_color(rgb(t.accent))
+            .gap_2()
             .child(if open { "⌃" } else { "⌄" })
             .on_click(cx.listener(|s, _, _, cx| s.toggle_approval(cx)))
             .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
@@ -175,43 +181,56 @@ impl Shell {
             );
         }
         if open {
-            let complete = docket_core::work_approval::check(ticket).gaps.is_empty();
-            let mut menu = div()
-                .flex()
-                .flex_col()
-                .self_end()
-                .gap_1()
-                .p_1()
-                .bg(rgb(t.background))
-                .rounded_md();
-            for &choice in choices(ticket) {
-                let disabled = lock.is_some()
-                    || (!complete && matches!(choice, Choice::Approve | Choice::Separate));
-                let item = t.compact_button(
-                    SharedString::from(format!("reader-{}", choice.label())),
-                    choice.label().into(),
-                    false,
-                );
-                menu = menu.child(if disabled {
-                    item.opacity(0.5).cursor_default()
-                } else {
-                    item.focusable()
-                        .tab_stop(true)
-                        .focus_visible(|b| b.border_1().border_color(rgb(t.accent)))
-                        .on_click(
-                            cx.listener(move |s, _, w, cx| s.choose_approval(choice, t, w, cx)),
-                        )
-                        .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
-                            if activate(e) {
-                                s.choose_approval(choice, t, w, cx);
-                                cx.stop_propagation();
-                            }
-                        }))
-                });
-            }
-            panel = panel.child(menu);
+            panel = panel.child(Self::approval_items(ticket, lock.is_some(), t, cx));
         }
-        if self.go.reader_feedback.as_ref() == Some(id) {
+        self.reader_feedback(panel, repo, id, t, cx)
+    }
+
+    fn approval_items(ticket: &Ticket, locked: bool, t: Theme, cx: &Context<Self>) -> Div {
+        let complete = docket_core::work_approval::check(ticket).gaps.is_empty();
+        let mut menu = div()
+            .flex()
+            .flex_col()
+            .self_end()
+            .gap_1()
+            .p_1()
+            .bg(rgb(t.background))
+            .rounded_md();
+        for &choice in choices(ticket) {
+            let disabled =
+                locked || (!complete && matches!(choice, Choice::Approve | Choice::Separate));
+            let item = t.compact_button(
+                SharedString::from(format!("reader-{}", choice.label())),
+                choice.label().into(),
+                false,
+            );
+            menu = menu.child(if disabled {
+                item.opacity(0.5).cursor_default()
+            } else {
+                item.focusable()
+                    .tab_stop(true)
+                    .focus_visible(|b| b.border_1().border_color(rgb(t.accent)))
+                    .on_click(cx.listener(move |s, _, w, cx| s.choose_approval(choice, t, w, cx)))
+                    .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
+                        if activate(e) {
+                            s.choose_approval(choice, t, w, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+            });
+        }
+        menu
+    }
+
+    fn reader_feedback(
+        &self,
+        mut panel: Div,
+        repo: &Repository,
+        id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        if self.go.reader_feedback.as_deref() == Some(id) {
             if let Some(error) = &self.go.error {
                 panel = panel.child(
                     div()

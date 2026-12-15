@@ -118,7 +118,7 @@ fn ticket_actions_capture() {
         s.shell.update(&mut s.app, |shell, _| {
             shell
                 .decision_transition(crate::Event::Pick, Some("test-5".into()))
-                .unwrap()
+                .unwrap();
         });
         s.draw();
         if s.visible("Approval") {
@@ -146,7 +146,7 @@ fn reader_approval_and_undo() {
     s.shell.update(&mut s.app, |shell, _| {
         shell
             .decision_transition(crate::Event::Pick, Some("test-5".into()))
-            .unwrap()
+            .unwrap();
     });
     s.draw();
     s.hit("Approval");
@@ -170,7 +170,7 @@ fn approval_menu_keyboard_and_build_lock() {
     s.shell.update(&mut s.app, |shell, _| {
         shell
             .decision_transition(crate::Event::Pick, Some("test-6".into()))
-            .unwrap()
+            .unwrap();
     });
     s.draw();
     s.list_key("tab");
@@ -223,6 +223,56 @@ fn pinned_approved_count_reopens_and_jumps() {
         assert!(s.visible("Remove Go test-5"));
         assert!(s.bounds("Approved 7").top() < gpui::px(300.));
     }
+}
+
+#[test]
+fn reader_unmarked_park_then_approve() {
+    let mut s = Session::sized(658., 800.);
+    s.hit("test-1.1");
+    assert!(s.visible("reader Not decided"));
+    s.reader_action("Move to Backlog");
+    s.list_key("escape");
+    assert!(s.visible("Approval"));
+    s.reader_action("Move to Backlog");
+    s.list_key("enter");
+    let root = s.dir.path().join("alpha");
+    let load = || Repository::load(&root).unwrap();
+    assert!(load().get("test-1.1").unwrap().is_backlogged());
+    s.shell.update(&mut s.app, |shell, _| {
+        let mut model = Model::default();
+        model.add_repo(load());
+        shell.model = Some(model);
+    });
+    s.draw();
+    assert!(s.visible("reader Backlog"));
+    s.hit("Approval");
+    assert!(!s.visible("Move to Backlog"));
+    s.hit("Approve");
+    s.draw();
+    assert!(load().get("test-1.1").unwrap().own_go().is_some());
+    s.hit("backlog Undo test-1.1");
+    s.draw();
+    assert!(load().get("test-1.1").unwrap().is_backlogged());
+}
+
+#[test]
+fn parent_numbers_use_the_epic_not_the_child() {
+    let mut s = Session::sized(658., 960.);
+    s.copy_number("test-1");
+    s.hit("List");
+    s.copy_number("test-1");
+    s.hit("needs you alpha");
+    s.copy_number("test-1");
+    s.hit("park go test-1.1");
+    s.list_key("enter");
+    s.shell.update(&mut s.app, |shell, _| {
+        let mut model = Model::default();
+        model.add_repo(Repository::load(&s.dir.path().join("alpha")).unwrap());
+        shell.model = Some(model);
+    });
+    s.hit("Tickets");
+    s.hit("Backlog tab");
+    s.copy_number("test-1");
 }
 
 fn pending_design(s: &mut Session) {

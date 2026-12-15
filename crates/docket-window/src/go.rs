@@ -146,19 +146,20 @@ impl Shell {
     }
 
     fn go_action(&mut self, action: &Action, cx: &mut Context<Self>) {
-        let index = if matches!(action, Action::Undo) && self.go.reader_feedback.is_some() {
-            let Some(index) = self.model.as_ref().and_then(|m| {
-                m.repos
-                    .iter()
-                    .position(|r| Some(&r.root) == self.go.receipt_root.as_ref())
-            }) else {
-                return;
-            };
-            index
+        if matches!(action, Action::Undo)
+            && self.desk.layout.reading()
+            && self.go.reader_feedback.is_some()
+        {
+            if let Some(index) = self.ticket_index() {
+                let feedback = self.go.reader_feedback.clone();
+                self.go_action_at(index, action, cx);
+                if self.go.error.is_some() {
+                    self.go.reader_feedback = feedback;
+                }
+            }
         } else {
-            self.repo
-        };
-        self.go_action_at(index, action, cx);
+            self.go_action_at(self.repo, action, cx);
+        }
     }
 
     fn go_action_at(&mut self, index: usize, action: &Action, cx: &mut Context<Self>) {

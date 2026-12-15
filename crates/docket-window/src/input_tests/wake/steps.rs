@@ -224,6 +224,7 @@ fn links_and_results() {
         s.hit("Show done (7)");
         s.bounds(&format!("Result {}", step.id));
         capture(&mut s, width, "history");
+        s.copy_number("test-2");
     }
 }
 #[test]

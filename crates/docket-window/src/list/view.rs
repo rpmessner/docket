@@ -344,14 +344,13 @@ impl Shell {
             .is_some();
         let (status, color) = row_status(repo, r, waiting, t);
         let root = root.to_owned();
-        let epic = if r.is_epic {
-            "Epic"
-        } else {
-            r.epic
-                .as_deref()
-                .and_then(|id| repo?.get(id))
-                .map_or("No epic", |e| e.title.as_str())
-        };
+        let parent = r
+            .epic
+            .as_deref()
+            .and_then(|key| repo?.get(key))
+            .filter(|_| !r.is_epic);
+        let fallback = if r.is_epic { "Epic" } else { "No epic" };
+        let epic = parent.map_or(fallback, |e| e.title.as_str());
         div()
             .id(gpui::SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
@@ -420,15 +419,9 @@ impl Shell {
                         },
                     ))),
             )
-            .when_some(
-                r.epic
-                    .as_deref()
-                    .and_then(|key| repo?.get(key))
-                    .filter(|_| !r.is_epic),
-                |row, parent| {
-                    crate::number::reveal(row, &parent.id, self.selected.as_ref() == Some(&id), t)
-                },
-            )
+            .when_some(parent, |row, parent| {
+                crate::number::reveal(row, &parent.id, self.selected.as_ref() == Some(&id), t)
+            })
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.target_project(&root) {
                     s.activate(Event::Pick, Some(id.clone()), cx);
