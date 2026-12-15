@@ -749,6 +749,16 @@ impl Shell {
             .gap_1()
             .child(meta)
             .child(title)
+            .when_some(
+                crate::go::epic(repo, row.ticket).filter(|_| !pending),
+                |d, parent| {
+                    let line = div()
+                        .text_xs()
+                        .text_color(rgb(t.muted))
+                        .child(text(parent.title.clone()));
+                    d.child(crate::number::named_line(line, id, &parent.id, t))
+                },
+            )
             .when_some(reason, |d, r| d.child(text(r.to_owned())))
             .children(note);
         div()

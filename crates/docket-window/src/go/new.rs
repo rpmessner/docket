@@ -164,6 +164,9 @@ impl Shell {
                     let root = repo.root.clone();
                     let active = primary && (!backlog || epic);
                     t.button_frame(SharedString::from(format!("{label}-{id}")), active)
+                        .when(primary && epic, |b| {
+                            b.map(crate::hit!(format!("Approve {id}")))
+                        })
                         .map(crate::hit!(label.clone()))
                         .map(crate::hit!(format!("{label} {id}")))
                         .child(label)

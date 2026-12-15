@@ -13,6 +13,7 @@ use crate::{
 use docket_core::{GoReceipt, Repository, Role};
 use gpui::Context;
 use std::{collections::BTreeSet, time::Instant};
+pub(super) use view::epic;
 
 // Repository errors also feed the CLI and journal. Translate only for the window.
 pub(super) fn approval_error(error: &docket_core::RepositoryError) -> String {
