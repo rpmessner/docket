@@ -32,6 +32,8 @@ mod journal;
 mod list;
 mod machines;
 mod markdown;
+#[cfg(test)]
+mod menu;
 mod model;
 mod navigation;
 mod overview;
