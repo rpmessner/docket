@@ -211,12 +211,18 @@ fn timeline_rows() {
             s.bounds(key);
         }
         let row = s.bounds("test-1");
+        assert!(s.bounds("test-1 title").size.width >= row.size.width - px(160.));
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: row.center(),
+            ..Default::default()
+        }));
+        s.draw();
         let buttons = s.bounds("test-1 Close as stale");
         let scale = s.bounds("timeline scale");
         assert!(buttons.right() <= scale.right());
-        assert!(buttons.top() > s.bounds("test-1 title").bottom());
-        assert!(buttons.bottom() <= row.bottom());
-        assert!(s.bounds("test-1 title").size.width >= row.size.width - px(160.));
+        assert!(s.bounds("test-1 title").right() < s.bounds("test-1 Still wanted").left());
+        assert!(buttons.bottom() < s.bounds("test-1 track").top());
+        assert_eq!(s.bounds("test-1"), row);
         for id in ["test-1", "test-1.1", "test-2", "test-3"] {
             let track = s.bounds(&format!("{id} track"));
             let marker = s.bounds(&format!("{id} created")).center();

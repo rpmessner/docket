@@ -210,8 +210,10 @@ impl Row {
         let picked = shell.selected.as_deref() == Some(&self.id)
             && shell.repo().is_some_and(|r| r.root == root);
         let id = self.id.clone();
-        let marker = if self.single { "¹" } else { "" };
-        let meta = format!("{}{marker}", self.id);
+        let key = (root.clone(), id.clone());
+        let shown = shell.triage.hovered.as_ref() == Some(&key)
+            || shell.triage.focused.as_ref() == Some(&key);
+        let feedback = self.feedback(shell, repo, t, cx);
         let idle = elapsed(self.idle, self.age);
         let title = strip()
             .w_full()
@@ -230,6 +232,9 @@ impl Row {
                     .text_base()
                     .child(self.title.clone()),
             )
+            .when(feedback.is_none(), |d| {
+                d.child(self.actions(repo, t, shown, cx))
+            })
             .child(
                 div()
                     .map(crate::hit!(format!("{} {idle}", self.id)))
@@ -242,44 +247,25 @@ impl Row {
                     }))
                     .child(idle),
             );
-        let facts = strip()
-            .w_full()
-            .gap_3()
-            .h(px(30.))
-            .text_sm()
-            .child(
-                div()
-                    .map(crate::hit!(format!("{} number", self.id)))
-                    .w(px(152.))
-                    .flex_none()
-                    .truncate()
-                    .text_color(rgb(t.accent))
-                    .child(meta),
-            )
-            .child(
-                div()
-                    .map(crate::hit!(format!("{} state", self.id)))
-                    .w(px(72.))
-                    .flex_none()
-                    .truncate()
-                    .text_color(rgb(color))
-                    .child(label),
-            )
-            .child(chart.track(self, t));
-        // Cover entire cells when the actions are revealed, never half a state or number.
-        let actions = strip()
-            .absolute()
-            .bottom_0()
-            .right_3()
-            .w(chart.action_width())
-            .justify_end()
-            .child(self.controls(shell, repo, t, picked, cx));
+        let facts = self.facts(chart, shown, t, label, color);
+        let wash = t.wash(t.accent, 18);
         strip()
             .id(SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
             .flex_col()
             .items_start()
-            .group("timeline-row")
+            .when_some(
+                shell.triage.groups.get(&key),
+                InteractiveElement::track_focus,
+            )
+            .on_hover(cx.listener(move |s, over: &bool, _, cx| {
+                if *over {
+                    s.triage.hovered = Some(key.clone());
+                } else if s.triage.hovered.as_ref() == Some(&key) {
+                    s.triage.hovered = None;
+                }
+                cx.notify();
+            }))
             .when(matches!(label, "Backlog" | "Closed"), |s| {
                 s.text_color(rgb(t.muted))
             })
@@ -290,7 +276,7 @@ impl Row {
             .py_2()
             .bg(rgb(if picked { t.border } else { t.surface }))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(t.border)))
+            .when(shown, |s| s.bg(rgb(wash)))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.target_project(&root) {
                     s.activate(Event::Pick, Some(id.clone()), cx);
@@ -298,7 +284,50 @@ impl Row {
             }))
             .child(title)
             .child(facts)
-            .child(actions)
+            .when_some(feedback, |s, field| {
+                s.child(
+                    div()
+                        .id("feedback")
+                        .w_full()
+                        .mt_1()
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(field),
+                )
+            })
+    }
+    fn facts(&self, chart: &Chart, shown: bool, t: Theme, label: &'static str, color: u32) -> Div {
+        strip()
+            .w_full()
+            .gap_3()
+            .h(px(30.))
+            .text_sm()
+            .child(self.number(shown, t))
+            .child(
+                div()
+                    .map(crate::hit!(format!("{} state", self.id)))
+                    .w(px(72.))
+                    .flex_none()
+                    .truncate()
+                    .text_color(rgb(color))
+                    .child(label),
+            )
+            .child(chart.track(self, t))
+    }
+    fn number(&self, shown: bool, t: Theme) -> Div {
+        let marker = if self.single { "¹" } else { "" };
+        strip()
+            .w(px(152.))
+            .gap_1()
+            .child(
+                div()
+                    .map(crate::hit!(format!("{} number", self.id)))
+                    .pr_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(t.accent))
+                    .child(format!("{}{marker}", self.id)),
+            )
+            .child(crate::number::timeline_copy(&self.id, shown, t))
     }
     fn track(&self, axis: Axis, t: Theme) -> Div {
         let mut track = div()

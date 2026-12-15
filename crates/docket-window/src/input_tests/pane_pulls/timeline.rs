@@ -18,10 +18,43 @@ fn key(i: usize) -> String {
 }
 
 fn chart(width: f32, height: f32, stress: bool) -> Session {
+    chart_mode(width, height, stress, false)
+}
+
+fn chart_mode(width: f32, height: f32, stress: bool, sample: bool) -> Session {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("docket");
+    let repo = chart_repo(&root, stress, sample);
+    let today = docket_core::status::today();
+    let timeline = chart_history(&repo, &today, sample);
+    let mut model = Model::default();
+    model.add_repo(repo);
+    model.timelines.insert(root, timeline);
+    shell.model = Some(model);
+    let mut s = Session::with_shell(shell, dir, width, height);
+    if s.visible("Hide decisions") {
+        s.hit("Hide decisions");
+    } else if s.visible("Tickets") {
+        s.hit("Tickets");
+    }
+    s.hit("Timeline");
+    s.draw();
+    s
+}
+
+fn chart_repo(root: &std::path::Path, stress: bool, sample: bool) -> docket_core::Repository {
     let tickets = root.join("tickets");
     fs::create_dir_all(&tickets).unwrap();
+    if sample {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(root)
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
     let titles = [
         "Keep project settings in sync across laptops and shared workstations in different offices.",
         "Review changes without leaving the desk",
@@ -61,7 +94,7 @@ fn chart(width: f32, height: f32, stress: bool) -> Session {
         "Retry a preview on a free port",
     ];
     for (i, title) in titles.into_iter().enumerate() {
-        if matches!(i, 6 | 18) || i == if stress { 19 } else { 12 } {
+        if matches!(i, 6 | 18) || i == if stress || sample { 19 } else { 12 } {
             continue;
         }
         let id = key(i);
@@ -78,14 +111,20 @@ fn chart(width: f32, height: f32, stress: bool) -> Session {
             .write_all(text.as_bytes())
             .unwrap();
     }
-    let repo = docket_core::Repository::load(&root).unwrap();
-    let today = docket_core::status::today();
+    docket_core::Repository::load(root).unwrap()
+}
+
+fn chart_history(
+    repo: &docket_core::Repository,
+    today: &str,
+    sample: bool,
+) -> crate::timeline::Timeline {
     let date: jiff::civil::Date = today.parse().unwrap();
     let dates: Vec<_> = (0_i32..14)
         .map(|n| date.checked_sub(n.days()).unwrap().to_string())
         .collect();
     let day = |n: i32| dates.get(usize::try_from(n).unwrap()).unwrap().as_str();
-    let mut ages = repo.ages(&today, None, None).unwrap();
+    let mut ages = repo.ages(today, None, None).unwrap();
     assert_eq!(ages.len(), 33);
     for a in &mut ages {
         let i = (0..36).find(|i| key(*i) == a.ticket.id).unwrap();
@@ -94,6 +133,11 @@ fn chart(width: f32, height: f32, stress: bool) -> Session {
             .saturating_sub(2)
             .saturating_sub(i32::try_from(i % 8).unwrap())
             .max(0);
+        let (age, idle) = if sample && i == 12 {
+            (13, 10)
+        } else {
+            (age, idle)
+        };
         a.age_days = age;
         a.idle_days = Some(idle);
         a.effective_idle_days = Some(idle);
@@ -102,20 +146,94 @@ fn chart(width: f32, height: f32, stress: bool) -> Session {
         a.status_since =
             (i % 3 != 0 && age.saturating_sub(idle) > 2).then(|| day(age.saturating_sub(1)).into());
     }
-    let timeline = crate::timeline::Timeline::fixture(&today, ages);
-    let mut model = Model::default();
-    model.add_repo(repo);
-    model.timelines.insert(root, timeline);
-    shell.model = Some(model);
-    let mut s = Session::with_shell(shell, dir, width, height);
-    if s.visible("Hide decisions") {
-        s.hit("Hide decisions");
-    } else if s.visible("Tickets") {
-        s.hit("Tickets");
-    }
-    s.hit("Timeline");
+    crate::timeline::Timeline::fixture(today, ages)
+}
+
+fn hover_row(s: &mut Session, id: &str) {
+    let position = s.bounds(id).center();
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
     s.draw();
-    s
+}
+
+#[test]
+fn triage_column_captures() {
+    let Some(dir) = std::env::var_os("DOCKET_TRIAGE_SHOTS") else {
+        return;
+    };
+    for (width, height, name) in [(658., 940., "triage-658"), (1198., 897., "triage-1198")] {
+        let mut s = chart_mode(width, height, false, true);
+        hover_row(&mut s, "docket-v2m.1");
+        s.hit("docket-v2m.1 Move to Backlog");
+        hover_row(&mut s, "docket-v2m.1 Park");
+        s.hit("docket-v2m.1 Park");
+        s.draw();
+        let repo = docket_core::Repository::load(&s.dir.path().join("docket")).unwrap();
+        assert!(repo.get("docket-v2m.1").unwrap().is_backlogged());
+        s.shell.update(&mut s.app, |shell, _| {
+            let model = shell.model.as_mut().unwrap();
+            model.repos.clear();
+            let timelines = std::mem::take(&mut model.timelines);
+            model.add_repo(repo);
+            model.timelines = timelines;
+        });
+        hover_row(&mut s, LONG_ID);
+        let png = s.shell.update(&mut s.app, |shell, cx| {
+            shell.scale = 1.;
+            shell.graph.capture_motion = Some(cx.reduce_motion());
+            let (_, png) = shell.request(Request::Shot);
+            shell.graph.capture_motion = None;
+            png
+        });
+        let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+        docket_platform::save_capture(&path, &png).unwrap();
+    }
+}
+
+#[test]
+fn triage_column_layout() {
+    for width in [520., 658., 1198.] {
+        let mut s = chart(width, 3100., true);
+        let row = s.bounds(LONG_ID);
+        let cell = |s: &mut Session, name| s.bounds(&format!("{LONG_ID} {name}"));
+        let track = cell(&mut s, "track");
+        let full_title = cell(&mut s, "title");
+        hover_row(&mut s, LONG_ID);
+        assert_eq!(row, s.bounds(LONG_ID));
+        assert_eq!(track, cell(&mut s, "track"));
+        let title = cell(&mut s, "title");
+        assert!(title.size.width < full_title.size.width);
+        check_ellipsis(&mut s, title);
+        let mut right = title.right();
+        for action in ["Still wanted", "Move to Backlog", "Close as stale"] {
+            let target = cell(&mut s, action);
+            assert!(
+                target.left() > right
+                    && target.bottom() <= track.top()
+                    && target.top() >= row.top(),
+                "{width} {action}: {target:?} {track:?}"
+            );
+            hover_row(&mut s, &format!("{LONG_ID} {action}"));
+            let tip = s.bounds(&format!("Tooltip {action}"));
+            assert!(
+                tip.left() >= row.left()
+                    && tip.right() <= target.left()
+                    && tip.bottom() <= track.top(),
+                "{width} {action} {tip:?} {track:?}"
+            );
+            right = target.right();
+        }
+        assert!(right < cell(&mut s, "3d idle").left());
+        let copy = s.bounds(&format!("Copy number {LONG_ID}"));
+        assert!(
+            cell(&mut s, "number").right() <= copy.left()
+                && copy.right() < cell(&mut s, "state").left()
+        );
+        s.copy_number(LONG_ID);
+        assert_eq!(copy, s.bounds(&format!("Copied {LONG_ID}")));
+    }
 }
 
 #[test]
@@ -291,12 +409,12 @@ fn idle_cards() {
         }));
         s.draw();
         let first = s.bounds("docket-v2m.1 Still wanted");
-        let park = s.bounds("docket-v2m.1 Backlog");
+        let park = s.bounds("docket-v2m.1 Move to Backlog");
         let last = s.bounds("docket-v2m.1 Close as stale");
         let row = s.bounds("docket-v2m.1");
         assert!(first.left() >= row.left() && last.right() <= row.right());
         assert!(first.right() < park.left() && park.right() < last.left());
-        s.hit("docket-v2m.1 Backlog");
+        s.hit("docket-v2m.1 Move to Backlog");
         s.bounds("docket-v2m.1 Park");
         s.hit("docket-dnc.37 title");
         assert_eq!(s.state().selection.as_deref(), Some("docket-dnc.37"));
