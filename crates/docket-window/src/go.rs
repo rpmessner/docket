@@ -1,4 +1,4 @@
-//! Decisions → Go. The finder owns the actual ticket reader, including documents.
+//! Decisions → Work approvals. The finder owns the actual ticket reader, including documents.
 mod new;
 use new::Receipt;
 mod pickup;
@@ -12,6 +12,29 @@ use docket_core::{GoReceipt, Repository, Role};
 use gpui::Context;
 use std::{collections::BTreeSet, time::Instant};
 pub(super) use view::epic;
+
+// Repository errors also feed the CLI and journal. Translate only for the window.
+pub(super) fn approval_error(error: &docket_core::RepositoryError) -> String {
+    let docket_core::RepositoryError::Invalid { path, reason } = error else {
+        return cause(error);
+    };
+    let message = match reason.trim_end_matches('.') {
+        "Ready work changed. Review the Go list" => "Ready work changed. Review Work approvals",
+        "Go mark changed. Review the ticket" => "Approval changed. Review the ticket",
+        "Ticket changed. Review it before changing go" => {
+            "Ticket changed. Review it before changing approval"
+        }
+        "Still in Backlog: no approved epic. Mark go to bring it back" => {
+            "Still in Backlog: no approved epic. Choose Approve to bring it back"
+        }
+        "Undo would leave this ticket without Go. Mark go instead" => {
+            "Undo would leave this ticket without approval. Choose Approve instead"
+        }
+        "Missing Go mark" => "Missing approval",
+        _ => return cause(error),
+    };
+    format!("{}: {message}", crate::model::name(path))
+}
 
 pub(super) struct Wording {
     pub label: Option<String>,
@@ -30,18 +53,18 @@ pub(super) fn wording(ticket: &docket_core::Ticket) -> Wording {
     use docket_core::{Approval, Decision};
     match ticket.decision() {
         Decision::Go(Approval::Own { .. }) => Wording {
-            label: Some("Go".into()),
-            action: "Remove go",
+            label: Some("Approved".into()),
+            action: "Withdraw approval",
             event: crate::Event::Ungo,
         },
         Decision::Go(Approval::Inherited { go_from }) => Wording {
-            label: Some(format!("Go via {go_from}")),
-            action: "Keep Go if the epic loses it",
+            label: Some(format!("Approved via {go_from}")),
+            action: "Approve separately",
             event: crate::Event::Go,
         },
         Decision::Undecided | Decision::Backlog { .. } => Wording {
             label: None,
-            action: "Mark go",
+            action: "Approve",
             event: crate::Event::Go,
         },
     }
@@ -170,7 +193,7 @@ impl Shell {
         };
         Repository::discover(&repo.root).map_err(|e| cause(&e))?;
         let owner = Some(Role::Owner);
-        let failed = |e| format!("Not saved. {}. Review the list and try again.", cause(&e));
+        let failed = |e| format!("Not saved. {}. Try again.", approval_error(&e));
         let state = if self.go.receipt.is_some() {
             batch::State::Offered
         } else {

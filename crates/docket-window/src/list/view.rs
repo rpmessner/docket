@@ -216,7 +216,7 @@ impl Shell {
             heading = heading.child(
                 t.filter("Epic", true)
                     .flex()
-                    .child(format!(" · {} ×", epic.id().unwrap_or("No project")))
+                    .child(format!(" · {} ×", epic.id().unwrap_or("No epic")))
                     .on_click(cx.listener(|s, _, _, cx| s.change(|f| f.epic = None, cx))),
             );
         }
@@ -344,7 +344,7 @@ impl Shell {
             r.epic
                 .as_deref()
                 .and_then(|id| repo?.get(id))
-                .map_or("No project", |e| e.title.as_str())
+                .map_or("No epic", |e| e.title.as_str())
         };
         div()
             .id(gpui::SharedString::from(id.clone()))

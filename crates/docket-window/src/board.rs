@@ -25,10 +25,22 @@ impl Item for Project {
             .flex()
             .items_center()
             .gap_2()
-            .child(div().flex_1().min_w_0().child(self.title.clone()));
+            .child(div().flex_1().min_w_0().child(if self.id.is_none() {
+                "No epic".to_owned()
+            } else {
+                self.title.clone()
+            }));
         let number = div().flex_none().text_color(rgb(t.muted));
         if self.group() == EpicGroup::Finished {
-            return title.child(number.child(total.to_string()));
+            let count = if self.id.is_none() {
+                format!("{total} closed")
+            } else {
+                total.to_string()
+            };
+            return title.child(number.child(count));
+        }
+        if self.counts == [0; 4] {
+            return title.child(number.text_xs().child(format!("{done}/{total} closed")));
         }
         let mut lanes = div().grid().grid_cols(2).gap_1().text_xs();
         for ((state, label), count) in crate::list::COLUMNS
@@ -36,6 +48,9 @@ impl Item for Project {
             .zip(["Blocked", "Ready", "Building", "Done"])
             .zip(self.counts)
         {
+            if state == State::Closed && count != done {
+                continue;
+            }
             lanes = lanes.child(
                 div()
                     .flex()
@@ -73,8 +88,12 @@ impl Shell {
         repo: &'a docket_core::Repository,
         scope: Scope<'_>,
     ) -> Dashboard<'a> {
-        let mut board =
-            project_board_with_waits(repo, self.live.as_ref(), scope, &self.slot_waits(repo));
+        let mut board = project_board_with_waits(
+            repo,
+            self.board_claims(repo).as_ref(),
+            scope,
+            &self.slot_waits(repo),
+        );
         let review: std::collections::BTreeSet<_> = repo.review_edges().map(|(_, id)| id).collect();
         let mut count = 0_usize;
         for row in &mut board.rows {
@@ -99,8 +118,12 @@ impl Shell {
                             },
                         );
                         let label = state.label();
-                        card.detail = format!("{} · {label}", card.ticket.id);
-                        card.compact = Some(label.into());
+                        card.detail.clone_from(&card.ticket.id);
+                        card.compact = Some(if state == docket_core::pickup::Pickup::TurnEnded {
+                            format!("{label} · awaiting coordinator")
+                        } else {
+                            label.into()
+                        });
                     } else if review.contains(card.ticket.id.as_str()) {
                         card.detail = format!("{} · in review", card.ticket.id);
                         card.compact = Some("in review".into());
@@ -121,6 +144,29 @@ impl Shell {
         }
         board
     }
+    // Only the Board groups stopped claims with running builds. Preserve real waits.
+    fn board_claims(
+        &self,
+        repo: &docket_core::Repository,
+    ) -> Option<std::collections::BTreeSet<String>> {
+        let mut claims = self.live.clone()?;
+        for (id, build) in &self.terminals {
+            if build.turn != docket_core::herdr::Turn::Building
+                && let Some(ticket) = repo.get(id)
+                && docket_core::graph::state(repo, ticket, self.live.as_ref()) == State::Ready
+            {
+                claims.insert(id.clone());
+            }
+        }
+        Some(claims)
+    }
+    fn board_tiles(&self, repo: &docket_core::Repository) -> Vec<Project> {
+        projects_with_waits(
+            repo,
+            self.board_claims(repo).as_ref(),
+            &self.slot_waits(repo),
+        )
+    }
     pub(crate) fn board_view(
         &self,
         repo: &docket_core::Repository,
@@ -132,7 +178,7 @@ impl Shell {
         }
         let map = &self.graph.map;
         let content = if self.graph.on_map() && !self.graph.projects().is_empty() {
-            let projects = projects_with_waits(repo, self.live.as_ref(), &self.slot_waits(repo));
+            let projects = self.board_tiles(repo);
             div()
                 .flex()
                 .flex_col()
@@ -158,7 +204,7 @@ impl Shell {
         let mut done = 0_usize;
         let mode = self.filters().board;
         for repo in self.ticket_repos() {
-            let mut tiles = projects_with_waits(repo, self.live.as_ref(), &self.slot_waits(repo));
+            let mut tiles = self.board_tiles(repo);
             let pages = tiles.iter().filter(|p| p.id.is_some()).count();
             let section = div().id(SharedString::from(repo.root.to_string_lossy().into_owned()));
             if pages >= 3 {
@@ -452,6 +498,19 @@ impl Theme {
         if mode.visible(State::Ready)
             && let Some(text) = &board.finished
         {
+            // Core appends the unassigned group last. Leave epic titles intact.
+            let summary = text
+                .rsplit_once("No project (")
+                .filter(|(prefix, count)| {
+                    (prefix.ends_with(" · ") || *prefix == "Finished projects: ")
+                        && count
+                            .strip_suffix(')')
+                            .is_some_and(|n| n.parse::<usize>().is_ok())
+                })
+                .map_or_else(
+                    || text.clone(),
+                    |(prefix, count)| format!("{prefix}No epic ({count}"),
+                );
             rows = rows.child(
                 div()
                     .id("finished")
@@ -461,7 +520,7 @@ impl Theme {
                     .text_xs()
                     .text_color(rgb(self.muted))
                     .py_2()
-                    .child(text.clone()),
+                    .child(summary),
             );
         }
         div()
@@ -505,10 +564,15 @@ impl Theme {
                     .bg(rgb(color)),
             );
         }
+        let name = if row.epic_id.is_none() {
+            "No epic"
+        } else {
+            row.title
+        };
         let title = div()
             .min_w_0()
             .truncate()
-            .child(Board.plain(cx, row.title.to_owned()));
+            .child(Board.plain(cx, name.to_owned()));
         let mut heading = columns().py_1().items_center();
         if let Some(id) = row.epic_id {
             let id = id.to_owned();
@@ -547,6 +611,11 @@ impl Theme {
     ) -> impl IntoElement + use<> {
         let id = card.ticket.id.clone();
         let waiting = card.waiting;
+        let stopped = card.ticket.status() != docket_core::Status::Closed
+            && shell
+                .terminals
+                .get(&id)
+                .is_some_and(|b| b.turn != docket_core::herdr::Turn::Building);
         let root = repo.root.clone();
         div()
             .id(SharedString::from(id.clone()))
@@ -578,7 +647,9 @@ impl Theme {
                     .child(Board.plain(cx, card.ticket.title.clone())),
             )
             .when(
-                !waiting && docket_core::graph::stale_claim(card.ticket, shell.live.as_ref()),
+                !waiting
+                    && !stopped
+                    && docket_core::graph::stale_claim(card.ticket, shell.live.as_ref()),
                 |card| {
                     card.child(
                         div()
@@ -588,6 +659,14 @@ impl Theme {
                     )
                 },
             )
+            .when_some(card.compact.as_ref().filter(|_| stopped), |d, reason| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(self.muted))
+                        .child(Board.plain(cx, reason.clone())),
+                )
+            })
             .child(
                 div()
                     .flex()

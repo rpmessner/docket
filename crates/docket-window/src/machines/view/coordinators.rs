@@ -94,7 +94,7 @@ fn summary(c: &Coordinator, role: &str, name: &str) -> String {
             crate::connection::age(Some(ended.when))
         ),
         Presence::Trouble { reason } => format!("{role}: {reason}"),
-        Presence::Choose => "Choose a coordinator on the Go tab".into(),
+        Presence::Choose => "Choose a coordinator on the Work approvals tab".into(),
     };
     if let Some(global) = &c.covered {
         text = format!("{text} · Covered by global coordinator {name}/{global}");

@@ -291,7 +291,7 @@ fn graph_tile(summary: &docket_core::graph::Summary, title: String, light: u64, 
                 .text_color(rgb(t.muted))
                 .child(format!("{}/{} done", summary.closed, summary.total))
                 .child(format!("{} ready", summary.ready))
-                .child(format!("{} Go", summary.go)),
+                .child(format!("{} approved", summary.go)),
         )
     }
 }
