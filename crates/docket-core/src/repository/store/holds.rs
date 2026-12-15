@@ -259,7 +259,7 @@ impl Repository {
                     "give a one-line reason, session address and valid wait target",
                 ));
             }
-            let path = dir.join("hold").join(id);
+            let path = dir.join(crate::store_paths::HOLD).join(id);
             save(
                 &path,
                 &serde_json::to_string(&hold).map_err(|e| invalid(&path, e.to_string()))?,
@@ -281,7 +281,7 @@ impl Repository {
     // The caller holds the shared store's writer lock, including when a step
     // outcome has just been published. Do not acquire it again via release().
     pub(super) fn retire_hold(dir: &Path, id: &str, event: Event) -> Result<(), RepositoryError> {
-        let holds = dir.join("hold");
+        let holds = dir.join(crate::store_paths::HOLD);
         directory(&holds)?;
         if observe(State::First, event)
             .effects
@@ -436,7 +436,7 @@ impl Repository {
                     let target = local.or(external);
                     let second = observe(first, current.evidence(id, hold, target));
                     if second.effects.contains(&Effect::Remove) {
-                        remove(&dir.join("hold").join(id))?;
+                        remove(&dir.join(crate::store_paths::HOLD).join(id))?;
                         active.remove(id);
                     }
                 }

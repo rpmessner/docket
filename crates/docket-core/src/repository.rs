@@ -153,7 +153,7 @@ impl Repository {
             let common = Self::common_dir(root)?;
             let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
             lock.lock_shared().map_err(|e| io(&common, e))?;
-            Self::local_snapshot(root, None, Some(&common.join("docket")))?
+            Self::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))?
         } else {
             Self::local_snapshot(root, None, None)?
         };

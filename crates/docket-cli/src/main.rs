@@ -5,6 +5,7 @@ mod catalog;
 mod check;
 mod doc;
 mod graph;
+mod guard;
 mod help;
 mod output;
 mod pull;
@@ -74,9 +75,21 @@ fn run() -> Result<ExitCode, CliError> {
     if input.is_empty() {
         require_config()?;
     }
+    if input == ["guard", "paths", "--json"] {
+        guard::paths()?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let [group, verb, url, format] = input.as_slice()
+        && group == "pull"
+        && verb == "checkout"
+        && format == "--json"
+    {
+        pull::checkout(url).map_err(CliError::Stdout)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if let [_, verb, ..] = input.as_slice()
         && (input == ["remote", "snapshot", "--json"]
-            || input == ["remote", "act", "--owner", "--json"]
+            || input == [remote::GROUP, remote::ACT, args::OWNER, "--json"]
             || input == ["remote", "retire", "--json"])
     {
         remote::run(verb)?;
