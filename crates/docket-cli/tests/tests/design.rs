@@ -18,6 +18,8 @@ fn setup() -> Repo {
     repo.git(&["worktree", "add", "-q", "--orphan", "-b", "topic", "linked"]);
     repo
 }
+mod launcher;
+
 #[derive(Deserialize)]
 struct Verdict {
     design_approved: bool,

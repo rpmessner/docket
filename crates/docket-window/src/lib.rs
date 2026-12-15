@@ -36,6 +36,7 @@ mod menu;
 mod model;
 mod navigation;
 mod overview;
+mod paired;
 mod prose;
 mod pulls;
 mod questions;
@@ -104,6 +105,7 @@ struct Shell {
     backlog: backlog::Panel,
     evidence: evidence::Evidence,
     viewer: Option<viewer::Viewer>,
+    screenshot_mode: paired::mode::State,
     screen: State,
     desk: desk::Desk,
     divider: divider::Divider,
@@ -240,6 +242,7 @@ impl Shell {
             picker: view::Picker::load(journal.as_ref()),
             popup: menu::Popup::default(),
             divider: divider::Divider::load(journal.as_ref()),
+            screenshot_mode: paired::mode::load(journal.as_ref()),
             selection: selection::Selection::default(),
             desk_focus: None,
             divider_focus: None,

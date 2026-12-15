@@ -6,7 +6,7 @@ use std::path::Path;
 pub(super) enum Notice {
     Approval(bool),
     Fix {
-        record: Record,
+        record: Box<Record>,
         attempt: Attempt,
         watched: bool,
     },
@@ -43,15 +43,17 @@ impl Notice {
             Receipt::Saving | Receipt::Unsaved(_) | Receipt::Telling(_) => Delivery::Unknown,
         };
         let saved = attempt.save(&record).is_ok();
-        Some((record, saved))
+        Some((*record, saved))
     }
 }
 
 pub(super) fn restore(mut rows: Vec<Pull>) -> super::forge::Listing {
     for row in &mut rows {
         if matches!(
-            row.status().0,
-            decision::State::Failing | decision::State::Conflicts
+            row.decision(false),
+            decision::State::Failing
+                | decision::State::Conflicts
+                | decision::State::MissingEvidence
         ) {
             row.sent_back = docket_core::pull::sent_back::read(&row.url, &row.head_ref_oid)
                 .map_err(|_error| "Cannot read saved send-back")?;
@@ -132,10 +134,7 @@ impl Shell {
             .listings
             .get(root)
             .and_then(|c| c.rows.as_ref())
-            .and_then(|rows| {
-                rows.iter()
-                    .find(|row| row.url == p.url && row.head_ref_oid == p.head_ref_oid)
-            })
+            .and_then(|rows| rows.iter().find(|row| row.same_inputs(p)))
         else {
             return;
         };
@@ -162,7 +161,7 @@ impl Shell {
             let saved = cx
                 .background_spawn(async move {
                     Attempt::publish(&dir, &record, previous.as_ref()).map(|attempt| Notice::Fix {
-                        record,
+                        record: Box::new(record),
                         attempt,
                         watched,
                     })

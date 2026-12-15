@@ -375,6 +375,9 @@ impl Shell {
         )
     }
     pub(super) fn panes(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.desk.decision == State::Steps && self.decisions_visible() {
+            self.prepare_step_images(cx);
+        }
         let layout = self.desk.layout;
         let mut desk = stack()
             .gap_0()
@@ -403,6 +406,7 @@ impl Shell {
         } else {
             None
         };
+        let wide_pair = self.split_visible() && self.showing_pairs();
         if self.tickets_visible() {
             let mut left = pane()
                 .map(|p| {
@@ -453,12 +457,12 @@ impl Shell {
                         right.child(self.decision_body(t, cx))
                     }
                 })
-                .children(modal);
+                .when(!wide_pair, |pane| pane.children(modal.take()));
             panes = panes.child(right);
         }
         if self.split_visible() {
             panes = panes.child(self.divider_view(t, cx));
         }
-        desk.child(panes)
+        desk.child(panes.children(modal))
     }
 }

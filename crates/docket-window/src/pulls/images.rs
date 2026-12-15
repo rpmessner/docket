@@ -36,7 +36,7 @@ docket_fsm::machine! {
     }
 }
 
-fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, &'static str> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, &'static str> {
     use image::ImageDecoder;
     let format = image::guess_format(bytes).map_err(|_error| "Unknown image")?;
     if !matches!(
@@ -121,7 +121,7 @@ pub(super) struct Description {
     card: Option<(String, String)>,
 }
 
-fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
+pub(crate) fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
     let mut urls = Vec::new();
     for block in blocks {
         let mut collect = |span: &markdown::Span| {
@@ -140,6 +140,14 @@ fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
         }
     }
     urls
+}
+
+pub(super) fn includes_captures(source: &str, review: &docket_core::design_review::Review) -> bool {
+    let urls = screenshot_urls(&markdown::parse(source));
+    review
+        .images
+        .iter()
+        .all(|picture| urls.contains(&picture.url))
 }
 
 pub(super) fn screenshot_count(source: &str) -> usize {
@@ -214,7 +222,8 @@ impl Shell {
             .iter()
             .filter_map(|(u, p)| Some((u.clone(), Arc::clone(p.as_ref()?))))
             .collect();
-        match crate::viewer::Viewer::screenshots(loaded, name) {
+        let entries = crate::paired::entries(&self.pulls.description.source);
+        match crate::viewer::Viewer::screenshots(loaded, name, entries) {
             Ok(viewer) => {
                 self.desk.image_question = None;
                 self.viewer = Some(viewer);

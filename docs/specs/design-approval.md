@@ -196,7 +196,7 @@ writing a receipt. It does not revoke one later or change the merge hook.
 
 ## Contract for the launcher
 
-Proposed interface for sk-77y. In the main checkout, read each ticket's `labels`.
+In the main checkout, run `docket show TICKET --json` and check `id` and `labels` (an array of strings).
 For `design`, require `TICKET QUESTION PROPOSAL OPTION` under `## Design` in the
 brief, one line per marked ticket. For wholly unmarked work use `None: nothing a user sees changes`. Stop on
 a visible change not covered by the brief. Have the coordinator mark and re-ask.
@@ -208,16 +208,27 @@ image with `--evidence URL` in display order. Use same-repo `pr-assets` images a
 Only an owner pick of one pictured option counts. No separate Accept.
 
 Immediately before launch and publication run `docket question show QUESTION --json`.
-Require exit zero, exact ID and ticket, `kind:"design"`, `status:"answered"`,
-`answer:{"pick":["OPTION"]}` and the following **derived** fields matching the brief:
+Require exit zero. The CLI test `tests::design::launcher::launcher_contract`
+(`crates/docket-cli/tests/tests/design/launcher.rs`) pins these fields:
 
-```json
-{"design_approved":true,"proposal":"64 lowercase hex digits","approved_option":"OPTION"}
-```
+| Field | Required for approval |
+| --- | --- |
+| `id`, `ticket` | Strings matching QUESTION and TICKET respectively |
+| `kind`, `status` | `"design"`, `"answered"` |
+| `answer` | Exactly `{"pick":["OPTION"]}` |
+| `design_approved` | Boolean `true`, derived from the current owner pick |
+| `proposal` | 64 lowercase hex digits matching PROPOSAL |
+| `approved_option` | String matching OPTION |
+| `design_options` | Object mapping each option to an object of change names and nonempty image URL arrays. Publication requires at least one change for OPTION. |
 
-Core returns true only for the current, replayed owner pick bound to this proposal
-and its images in `design_options[OPTION]`. Return `design_approved:false` for
-other readable design questions. Leave ordinary question JSON unchanged.
+Other readable designs return `design_approved:false` and `approved_option:null`,
+even if a superseded question still shows the pick. Ordinary choices omit the
+design fields (null on lookup). To exercise dispatch's read-only design checks,
+build with `cargo build -p docket-cli --no-default-features --locked`, then run
+`python3 .agents/skills/verify-launcher/verify-launcher.py ../skills/skills/dispatch/scripts`
+from the docket checkout. The checker uses a temporary clone-local store and
+never starts a build or publishes a pull request.
+
 Never trust raw history, a notice or
 a saved verdict. Missing, stale or unreadable data stops the action. Also require
 normal Go and current `capacity.next` at launch. At publication check `Tickets:`,

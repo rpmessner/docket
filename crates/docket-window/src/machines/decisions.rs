@@ -33,6 +33,10 @@ pub(super) struct Target {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(super) enum Reviewed {
+    Pull {
+        pull_version: String,
+        head: String,
+    },
     Step {
         version: String,
         step: Box<docket_core::steps::OwnerStep>,
@@ -50,6 +54,7 @@ impl Reviewed {
                 coordinator_version,
                 ..
             } => coordinator_version,
+            Self::Pull { pull_version, .. } => pull_version,
             Self::Question(q) => &q.version,
             Self::Step { version, .. } => version,
         }
@@ -247,6 +252,16 @@ impl Session {
         let Some(p) = data.projects.iter().find(|p| p.key == key.project) else {
             return Some(false);
         };
+        if docket_core::forge::pull_identity(&key.id).is_some() {
+            let section = &p.sections.pulls;
+            if section.error.is_some() {
+                return None;
+            }
+            return match section.rows.as_ref()?.iter().find(|row| row.url == key.id) {
+                Some(row) => Some(row.details.fix_version.as_ref()? == version),
+                None => Some(false),
+            };
+        }
         if key.step {
             if p.sections.steps.error.is_some() {
                 return None;
@@ -369,6 +384,7 @@ impl Machines {
 
 #[derive(Clone)]
 pub(super) enum Click {
+    Fix(&'static str),
     Coordinator(&'static str, Args),
     Reply(Response),
     Complete,
@@ -578,6 +594,22 @@ impl Shell {
                 if key.step && d.phase == State::Draft && d.reviewed.version() == q.version() =>
             {
                 d.submit_step()
+            }
+            Click::Fix(op) => {
+                let Reviewed::Pull { head, .. } = q else {
+                    return;
+                };
+                if d.pending()
+                    || (d.phase == State::Confirmed && d.reviewed.version() == q.version())
+                {
+                    return;
+                }
+                d = fresh();
+                let args = Args::Pull {
+                    url: key.id.clone(),
+                    head: head.clone(),
+                };
+                d.submit(op, args)
             }
             Click::Coordinator(op, args) => {
                 let Reviewed::Coordinator { group, .. } = q else {

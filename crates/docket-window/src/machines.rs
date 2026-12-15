@@ -42,6 +42,7 @@ struct Preferences {
 }
 #[derive(Clone)]
 struct Session {
+    picture: Option<view::Picture>,
     navigation: BTreeMap<String, action::State>,
     #[cfg(test)]
     focus_calls: Vec<String>,
@@ -65,6 +66,7 @@ struct Session {
 impl Session {
     fn new(prefs: Preferences) -> Self {
         Self {
+            picture: None,
             navigation: BTreeMap::new(),
             #[cfg(test)]
             focus_calls: vec![],

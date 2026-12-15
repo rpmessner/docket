@@ -1,0 +1,8 @@
+| Before | After |
+| --- | --- |
+| ![before](https://github.com/demo/atlas/blob/main/before-alert-658.png?raw=true) | ![after](https://github.com/demo/atlas/blob/main/after-alert-658.png?raw=true) |
+| Alert card: unchanged | |
+| ![before](https://github.com/demo/atlas/blob/main/before-chart-658.png?raw=true) | ![after](https://github.com/demo/atlas/blob/main/after-chart-658.png?raw=true) |
+| Chart included fog | Chart excludes fog |
+| ![before](https://github.com/demo/atlas/blob/main/before-alert-1198.png?raw=true) | ![after](https://github.com/demo/atlas/blob/main/after-alert-1198.png?raw=true) |
+| ![before](https://github.com/demo/atlas/blob/main/before-chart-1198.png?raw=true) | ![after](https://github.com/demo/atlas/blob/main/after-chart-1198.png?raw=true) |

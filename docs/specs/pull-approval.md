@@ -180,11 +180,13 @@ Resume only after `verify-merge` agrees across core, CLI, Python, shell and Pi
 on both modes, including wrong URL, stale head, old data and failed reads.
 On rollback stop merges rather than restoring a weaker reader.
 
-Far pulls stay read-only until [remote R11](remote.md) ships the action. Send
-machine, checkout, URL and displayed head with the owner's intent. The far side
-rechecks the open pull and action eligibility, writes A or B there once and
-notifies there. The merge guard runs there too. Never copy approvals between
-machines. B needs R11's two writers replaced before enabling far clicks.
+Owner decision docket-q-1b583f2a2b3d15ba: Approve stays local. For a pull on
+work_mac, click Approve in the window running on work_mac. Its local window is
+the only writer of the v1 record and its merge guard checks that record there.
+Never copy approvals between machines. [Remote R11](remote.md) permits Send back,
+not approval. The owner flag is a role assertion, not proof of a click. Paired,
+user-present proof is deferred to docket-vbl; no new source or guard verdict is
+accepted here.
 
 ## Why refuse words in questions?
 

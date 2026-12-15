@@ -3,7 +3,7 @@
 use super::{Kind, Question, Response, Shell, answered, waiting};
 use gpui::prelude::*;
 mod view;
-use crate::{pulls::images, viewer::Viewer};
+use crate::{paired::Entry, pulls::images, viewer::Viewer};
 use gpui::RenderImage;
 use std::{ffi::OsStr, path::Path, sync::Arc};
 
@@ -32,6 +32,8 @@ type ResultImage = Result<Image, &'static str>;
 struct Picture {
     option: String,
     change: String,
+    // Position in the proposal, before filtering failed loads (Before, After for a pair).
+    position: usize,
     url: String,
     state: State,
     pending: Option<Arc<str>>,
@@ -66,7 +68,7 @@ impl Review {
                 if urls.is_empty() {
                     return Err("Missing change images");
                 }
-                for url in urls {
+                for (position, url) in urls.iter().enumerate() {
                     if pictures.len() >= images::COUNT {
                         return Err("Too many proposal images");
                     }
@@ -76,6 +78,7 @@ impl Review {
                     pictures.push(Picture {
                         option: option.clone(),
                         change: change.into(),
+                        position,
                         url: url.clone(),
                         state: State::Idle,
                         pending: None,
@@ -161,7 +164,27 @@ impl Review {
             .or_else(|| available.first().map(|(url, _)| url.as_str()))
             .ok_or("No preview available")?
             .to_owned();
-        Viewer::screenshots(available, &url)
+        let mut entries = Vec::new();
+        if let Some(changes) = self
+            .card
+            .header
+            .design_options
+            .as_ref()
+            .and_then(|map| map.changes(option))
+        {
+            for (name, images) in changes {
+                if let [before, after] = images {
+                    entries.push(Entry::Pair {
+                        before: Some(before.clone()),
+                        after: after.clone(),
+                        caption: name.to_owned(),
+                    });
+                } else {
+                    entries.extend(images.iter().cloned().map(Entry::Single));
+                }
+            }
+        }
+        Viewer::screenshots(available, &url, entries)
     }
 }
 

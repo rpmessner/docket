@@ -30,6 +30,8 @@ pub struct Record {
     pub at: String,
     pub conflicts_with: Option<String>,
     pub checks: Vec<Check>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub design_gaps: Vec<String>,
     pub delivery: Delivery,
 }
 
@@ -51,7 +53,9 @@ fn load(file: &Path) -> io::Result<Record> {
     let record: Record = serde_json::from_slice(&fs::read(file)?)?;
     if path(&record.pull, &record.head)? != file
         || record.at.parse::<jiff::Timestamp>().is_err()
-        || (record.conflicts_with.is_none() && record.checks.is_empty())
+        || (record.conflicts_with.is_none()
+            && record.checks.is_empty()
+            && record.design_gaps.is_empty())
     {
         return Err(io::Error::other("Invalid send-back record"));
     }
