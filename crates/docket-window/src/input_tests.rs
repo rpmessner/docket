@@ -2069,6 +2069,13 @@ fn confirm_card_publishes_from_a_real_pointer_click() {
         1
     );
 }
+// Linux queues the write synchronously; FSEvents delivers batches later.
+const WATCH_GRACE: Duration = if cfg!(target_os = "macos") {
+    Duration::from_secs(5)
+} else {
+    Duration::ZERO
+};
+
 #[test]
 fn inactive_repo_badge_tracks_asks_and_answers_without_switching() {
     use docket_core::question::Action;
@@ -2106,11 +2113,14 @@ fn inactive_repo_badge_tracks_asks_and_answers_without_switching() {
     // Native events arrive on wall time; only the 40 ms debounce uses
     // GPUI's virtual clock. Pump both until the badge actually changes.
     let started = std::time::Instant::now();
-    while session.state().waiting_by_repo.get(&alpha) == Some(&1)
-        && started.elapsed() < Duration::from_secs(5)
-    {
+    loop {
         session.wait(50);
         session.draw();
+        if started.elapsed() >= WATCH_GRACE
+            || session.state().waiting_by_repo.get(&alpha) != Some(&1)
+        {
+            break;
+        }
     }
     counts(&mut session, 0);
     session.shell.update(&mut session.app, |s, _| {
