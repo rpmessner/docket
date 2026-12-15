@@ -260,7 +260,7 @@ fn open(s: &mut Session, narrow: bool, all: bool) {
     }
     assert!(!s.visible("read go docket-z9"));
     assert!(!s.visible("read go docket-z10"));
-    assert_eq!(s.visible("New, needs your decision"), !all);
+    assert_eq!(s.visible("Needs your decision 9"), !all);
     s.hit(if narrow { "Tickets" } else { "Focus tickets" });
     s.hit("Backlog tab");
 }
