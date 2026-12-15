@@ -17,6 +17,7 @@ fn route(id: &str) -> Machine {
 }
 fn snapshot(questions: Vec<Question>) -> Overview {
     Overview {
+        ticket_version: Some(1),
         v: 1,
         store: "a".repeat(32),
         receipts: vec![],
@@ -31,6 +32,7 @@ fn snapshot(questions: Vec<Question>) -> Overview {
             kind: Kind::Repos,
             coordinator: None,
             sections: Sections {
+                tickets: None,
                 questions: Section::new(Ok(questions
                     .into_iter()
                     .map(|q| remote::Card::new(q).unwrap())
@@ -259,6 +261,180 @@ impl Machines {
         assert!(self.reconcile(&route("core").key).is_empty());
     }
 }
+fn examples(
+    template: &remote::TicketRow,
+    prefix: &str,
+    titles: [&str; 4],
+) -> Section<remote::TicketRow> {
+    let states = [("ready", 2), ("building", 1), ("blocked", 1), ("closed", 3)];
+    Section::new(Ok(titles
+        .into_iter()
+        .zip(states)
+        .enumerate()
+        .map(|(i, (title, (state, priority)))| {
+            let mut row = template.clone();
+            row.id = format!("{prefix}-{}", i.saturating_add(1));
+            row.priority = priority;
+            row.state = state.into();
+            row.status = match state {
+                "building" => "in_progress",
+                "closed" => "closed",
+                _ => "open",
+            }
+            .into();
+            row.title = title.into();
+            if state == "blocked" {
+                row.blocked_by = vec![format!("{prefix}-2")];
+            }
+            row
+        })
+        .collect()))
+}
+
+impl Machines {
+    pub(crate) fn ticket_fixture(&mut self, repo: &docket_core::Repository, failed: bool) {
+        self.fixture("connected", vec![]);
+        let session = self.session_mut().unwrap();
+        let mut data = snapshot(vec![]);
+        let mut tickets = remote::tickets(repo, None);
+        let rows = tickets.rows.as_mut().unwrap();
+        let row = rows.first_mut().unwrap();
+        row.documents = Some(vec![remote::Document {
+            name: "brief.md".into(),
+            version: Some("v1".into()),
+        }]);
+        row.body = "Keep the selected paragraph in view when the reader returns from another project. A release note can span several screens, so jumping back to the beginning makes it hard to compare two releases.\n\nRemember the nearest heading as well as the scroll offset. If someone rewrites the note while it is open, start at the heading rather than a position in the middle of an unrelated paragraph.\n\nCheck the following cases before closing this ticket:\n• Switch from alpha to beta and return with Back.\n• Resize the reader until the title wraps onto another line.\n• Remove the saved heading and open the document again.\n\nWhen the heading is gone, keep the document open and explain why the position could not be restored. Do not discard the reading position for the other project.\n\nRepeat the check with two documents that share the same name. Moving between them should not transfer the scroll position or the selected heading.\n\nFor the final check, reopen the archived report and follow its link to the current release. Use Back twice and confirm that both documents still open on the paragraphs you left.\n\nRecord the result for each window width and note any unexpected jump in the first line of visible text.".into();
+        let project = data.projects.first_mut().unwrap();
+        project.sections.tickets = Some(examples(
+            row,
+            "test",
+            [
+                "Restore the reading position when switching between projects with long release notes",
+                "Keep headings visible while scrolling through a report",
+                "Link the table of contents to the new heading anchors",
+                "Remember the reader width between visits",
+            ],
+        ));
+        let mut beta = project.clone();
+        beta.name = "beta".into();
+        beta.key = "project-b".into();
+        beta.sections.tickets = Some(examples(
+            row,
+            "docs",
+            [
+                "Show the publication date next to each release",
+                "Index archived release notes for full text search",
+                "Restore search results after closing an archived document",
+                "Remove duplicate links in the project index",
+            ],
+        ));
+        beta.sections.pulls = Section::new(Ok(vec![]));
+        data.projects.push(beta);
+        session.install(data.clone());
+        let key = ("project-a".to_owned(), "Tickets");
+        let earlier = SystemTime::now()
+            .checked_sub(Duration::from_secs(90))
+            .unwrap();
+        if failed {
+            session.ages.insert(key.clone(), earlier);
+            data.projects.first_mut().unwrap().sections.tickets =
+                Some(Section::new(Err("Read timed out")));
+            session.install(data);
+            assert_eq!(session.ages.get(&key), Some(&earlier));
+        }
+        session.prefs.page.tab = super::Tab::Pulls;
+        session.prefs.toggle_pin("project-a");
+    }
+}
+
+#[test]
+fn unsupported_or_offline_never_means_an_empty_ticket_read() {
+    let old = snapshot(vec![]);
+    let legacy = serde_json::to_string(&old).unwrap();
+    assert!(!legacy.contains("\"tickets\""));
+    let result = super::transport::ticket_snapshot(serde_json::from_str(&legacy).unwrap());
+    assert_eq!(result.unwrap_err(), Problem::Old);
+    let mut current = old;
+    current.projects.first_mut().unwrap().sections.tickets = Some(Section::new(Ok(vec![])));
+    let mut session = super::Session::new(super::Preferences::default());
+    assert!(session.apply(Event::Refresh, None));
+    session.finish(
+        session.generation,
+        super::transport::ticket_snapshot(current.clone()),
+    );
+    let received = session.received;
+    assert!(received.is_some());
+    assert!(session.apply(Event::Refresh, None));
+    session.finish(session.generation, Err(Problem::Lost));
+    assert_eq!(session.state, State::Offline);
+    assert_eq!(received, session.received);
+    let rows = |s: &super::Session| {
+        s.data
+            .as_ref()
+            .unwrap()
+            .projects
+            .first()
+            .unwrap()
+            .sections
+            .tickets
+            .as_ref()
+            .unwrap()
+            .rows
+            .is_some()
+    };
+    assert!(rows(&session));
+    current.projects.first_mut().unwrap().sections.tickets = Some(Section::new(Err("Unavailable")));
+    session.install(current.clone());
+    assert!(rows(&session));
+    current.store = "b".repeat(32);
+    session.install(current);
+    assert!(!rows(&session));
+}
+
+#[test]
+fn ticket_history_stays_with_the_core_and_session() {
+    let mut machines = Machines {
+        selected: Some("work_mac".into()),
+        ..Default::default()
+    };
+    let original = route("core");
+    machines.observe(Some(vec![original.clone()]));
+    let prefs = &mut machines.session_mut().unwrap().prefs;
+    prefs.toggle_pin("alpha");
+    prefs.page.tickets.search = "garden".into();
+    let mut drawer = prefs.page.clone();
+    drawer.tickets.selection = Some(super::Selection {
+        project: "alpha".into(),
+        ticket: "app-1".into(),
+        document: None,
+    });
+    assert!(prefs.visit(drawer.clone()));
+    assert!(prefs.go(true));
+    let mut replacement = original.clone();
+    replacement.key.session = Some("other".into());
+    machines.observe(Some(vec![replacement]));
+    let other = &mut machines.session_mut().unwrap().prefs;
+    assert!(other.page.tickets.search.is_empty() && other.pins.is_empty());
+    assert!(!other.go(false) && !other.go(true));
+    other.page.tickets.search = "shared title".into();
+    machines.selected = None;
+    assert!(machines.session().is_none());
+    machines.selected = Some("work_mac".into());
+    machines.observe(Some(vec![original]));
+    let restored = &mut machines.session_mut().unwrap().prefs;
+    assert!(restored.pins.contains("alpha"));
+    assert_eq!(restored.page.tickets.search, "garden");
+    let stored = serde_json::to_string(restored).unwrap();
+    assert!(!stored.contains("garden"));
+    let mut reopened: super::Preferences = serde_json::from_str(&stored).unwrap();
+    assert!(reopened.pins.contains("alpha") && reopened.go(false));
+    assert_eq!(reopened.page.tickets.selection.unwrap().project, "alpha");
+    assert!(restored.go(false) && restored.page == drawer);
+    assert!(restored.go(true));
+    assert!(restored.visit(super::Page::default()));
+    assert!(!restored.go(false));
+}
+
 #[test]
 fn replacement_cannot_inherit_a_session_or_install_an_old_reply() {
     let mut machines = Machines {

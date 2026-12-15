@@ -66,6 +66,17 @@ struct Row {
     epic: Option<String>,
     is_epic: bool,
 }
+pub(super) fn matches_query(lowercase_query: &str, id: &str, title: &str) -> bool {
+    if lowercase_query.is_empty() {
+        return true;
+    }
+    let id = id.to_lowercase();
+    let title = title.to_lowercase();
+    lowercase_query
+        .split_whitespace()
+        .all(|word| id.contains(word) || title.contains(word))
+}
+
 impl Filters {
     pub(super) fn includes_closed(&self) -> bool {
         self.status.contains(&State::Closed)
@@ -104,13 +115,7 @@ impl Filters {
                         .epic
                         .as_ref()
                         .is_none_or(|epic| !row.is_epic && epic.id() == row.epic.as_deref())
-                    && (query.is_empty() || {
-                        let id = row.id.to_lowercase();
-                        let title = row.title.to_lowercase();
-                        query
-                            .split_whitespace()
-                            .all(|word| id.contains(word) || title.contains(word))
-                    })
+                    && matches_query(&query, &row.id, &row.title)
             })
             .collect();
         match self.sort {
