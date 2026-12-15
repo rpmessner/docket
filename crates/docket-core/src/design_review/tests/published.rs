@@ -7,7 +7,10 @@ fn published(source: &str, ticket: &str, identity: &str, names: &[&str], base: &
         identity: identity.into(),
         answered: Some("2026-12-15".into()),
         changes: names.iter().map(|s| (*s).into()).collect(),
-        proposal_images: names.iter().map(|name| format!("https://github.com/rpmessner/docket/blob/{BASE}/{ticket}/{name}/mock.png?raw=true")).collect(),
+        proposal_images: names
+            .iter()
+            .map(|name| fixture_image("rpmessner/docket", ticket, name, "mock"))
+            .collect(),
     };
     let designs = Designs {
         marked: BTreeMap::from([(ticket.into(), Some(pick))]),

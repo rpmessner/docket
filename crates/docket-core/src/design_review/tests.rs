@@ -5,8 +5,11 @@ const ID: &str = "docket-av0";
 const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const PICK: &str = "q1 fingerprint Keep colour";
+fn fixture_image(repo: &str, ticket: &str, change: &str, file: &str) -> String {
+    format!("https://github.com/{repo}/blob/{BASE}/{ticket}/{change}/{file}.png?raw=true")
+}
 fn image(file: &str) -> String {
-    format!("https://github.com/demo/alpha/blob/{BASE}/{ID}/badge/{file}.png?raw=true")
+    fixture_image("demo/alpha", ID, "badge", file)
 }
 fn body() -> String {
     format!(
