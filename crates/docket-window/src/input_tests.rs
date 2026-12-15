@@ -529,6 +529,7 @@ struct Session {
 mod approved_work;
 mod machines;
 mod new_decisions;
+mod scope_card;
 
 const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
 
