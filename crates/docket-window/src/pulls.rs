@@ -66,6 +66,7 @@ pub(super) struct Feed {
     listings: BTreeMap<PathBuf, Cache>,
     comparisons: BTreeMap<approval::Comparison, Option<u64>>,
     description: images::Description,
+    disclosures: BTreeMap<String, checklist::State>,
     requested: Option<Trigger>,
     receipts: BTreeMap<String, Receipt>,
     sending: BTreeMap<(String, String), Receipt>,

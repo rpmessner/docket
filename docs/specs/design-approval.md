@@ -176,6 +176,14 @@ write a sent-back record, notify a build or manufacture an approval on a failed 
 | Any missing or stale item | `Not ready: ...` listing ticket and gaps, e.g. `warning-colours: missing After` | Unavailable |
 | All marked tickets pass | `Design evidence ready` with access to captures | Existing two clicks |
 
+Local cards and All projects rows count changes and pictures when ready. Show changes
+opens the checklist for that pull; the choice survives list refresh. When blocked,
+show the gap and picture reasons first, then the affected changes with their full
+descriptions. Count affected changes once each. Keep passed changes behind a counted
+disclosure. Align Visual, Before and After under one set of headings. A green check
+means passed and an amber square means missing. Picture problems use the same
+signs as their reasons above the grid.
+
 Recheck the open pull, base, head, body, ticket marks and answers before writing
 any receipt, including via non-pointer actions. On change reset confirmation and
 recompute. Discard late results for old inputs. A push requires new captures and

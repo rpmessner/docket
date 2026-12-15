@@ -2,21 +2,30 @@ use super::{
     Pull, Shell,
     design::{
         Evidence,
-        picture::{Picture, State},
+        picture::{Picture, State as PictureState},
     },
 };
 use crate::theme::{Icon, Theme};
 use docket_core::design_review::Review;
+mod grid;
+
+docket_fsm::machine! {
+    states { Closed, Open }
+    events { Toggle }
+    effects {} refusals {}
+    transitions {
+        Closed + Toggle => Open;
+        Open + Toggle => Closed;
+    }
+    refuse {}
+}
 use gpui::{Div, div, prelude::*, px, rgb};
 
-fn checks(t: Theme, r: &Review, subject: &str, items: [&'static str; 3]) -> Div {
+fn checks(t: Theme, r: &Review) -> Div {
     let [_, good, bad] = t.colors;
     let mut row = div().flex().flex_wrap().gap_3();
-    for item in items {
-        let missing = r
-            .gaps
-            .iter()
-            .any(|g| g.item == item && (subject.is_empty() || subject == g.subject));
+    for item in ["Tickets", "Design", "Captured"] {
+        let missing = r.gaps.iter().any(|g| g.item == item);
         let (icon, color) = if missing { ("×", bad) } else { ("✓", good) };
         let text = format!("{icon} {item}");
         row = row.child(
@@ -29,93 +38,67 @@ fn checks(t: Theme, r: &Review, subject: &str, items: [&'static str; 3]) -> Div 
     row
 }
 
-fn checklist(t: Theme, r: &Review) -> Div {
-    let [_, good, bad] = t.colors;
-    let count = r.gaps.len();
-    let title = match count {
-        0 => "Design evidence ready".into(),
-        1 => "Not ready: 1 item missing".into(),
-        _ => format!("Not ready: {count} items missing"),
+fn disclosure(
+    p: &Pull,
+    t: Theme,
+    open: bool,
+    passed: Option<usize>,
+    cx: &Context<Shell>,
+) -> gpui::Stateful<Div> {
+    let url = p.url.clone();
+    let verb = if open { "Hide" } else { "Show" };
+    let label = match passed {
+        None => format!("{verb} changes"),
+        Some(1) => format!("{verb} 1 passed change"),
+        Some(n) => format!("{verb} {n} passed changes"),
     };
-    let mut panel = div().flex().flex_col().gap_1().child(
-        div()
-            .flex()
-            .flex_wrap()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(rgb(if count == 0 { good } else { bad }))
-                    .map(crate::hit!(title.clone()))
-                    .child(title),
-            )
-            .child(div().text_color(rgb(t.muted)).child(r.tickets.join(", "))),
-    );
-    for gap in &r.gaps {
-        if count == 1 || gap.reason != "missing" || r.tickets.len() > 1 {
-            let text = gap.to_string();
-            panel = panel.child(
-                div()
-                    .text_color(rgb(bad))
-                    .map(crate::hit!(text.clone()))
-                    .child(text),
-            );
-        }
+    let icon = if open { Icon::Down } else { Icon::Right };
+    div()
+        .id(gpui::SharedString::from(format!("changes-{url}")))
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .aria_expanded(open)
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(|s| s.bg(rgb(t.border)))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .text_color(rgb(t.accent))
+        .text_size(px(12.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .h(px(26.))
+        .child(icon.draw(14., t.accent))
+        .map(crate::hit!(label.clone()))
+        .child(label)
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            cx.stop_propagation();
+            let state = shell
+                .pulls
+                .disclosures
+                .entry(url.clone())
+                .or_insert(State::Closed);
+            let Ok(next) = step(*state, Event::Toggle);
+            *state = next.to;
+            cx.notify();
+        }))
+}
+
+fn picture_sign(state: PictureState, t: Theme) -> (Icon, u32, &'static str) {
+    match state {
+        PictureState::Retry => (Icon::Refresh, t.colors[0], "Download failed"),
+        PictureState::Trying | PictureState::Checking => (Icon::Working, t.accent, "Checking"),
+        PictureState::Replace => (Icon::Error, t.colors[2], "Replace"),
+        PictureState::Setup => (Icon::Error, t.muted, "Cannot check"),
+        PictureState::Passed => (Icon::Check, t.colors[1], "Passed"),
     }
-    panel = panel.child(checks(t, r, "", ["Tickets", "Design", "Captured"]));
-    let mut changes: Vec<_> = r.changes.iter().collect();
-    changes.sort_by_key(|change| !r.gaps.iter().any(|g| g.subject == change.key));
-    for change in changes {
-        let label = if r.tickets.len() == 1 {
-            change
-                .key
-                .split_once('/')
-                .map_or(&*change.key, |(_, name)| name)
-        } else {
-            &change.key
-        };
-        let name = div()
-            .min_w(px(0.))
-            .max_w(px(320.))
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child(label.to_owned()),
-            )
-            .when_some(change.description.clone(), |d, text| {
-                d.child(div().text_color(rgb(t.muted)).child(text))
-            });
-        panel = panel.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .justify_between()
-                .gap_1()
-                .border_t_1()
-                .border_color(rgb(t.border))
-                .pt_1()
-                .child(name)
-                .child(checks(
-                    t,
-                    r,
-                    &change.key,
-                    ["Visual change", "Before", "After"],
-                )),
-        );
-    }
-    panel
 }
 
 impl Shell {
     fn picture_row(&self, p: &Pull, picture: &Picture, t: Theme, cx: &Context<Self>) -> Div {
-        let (icon, color) = match picture.state {
-            State::Retry => (Icon::Refresh, t.colors[0]),
-            State::Trying | State::Checking => (Icon::Working, t.accent),
-            State::Replace => (Icon::Error, t.colors[2]),
-            State::Setup => (Icon::Error, t.muted),
-            State::Passed => (Icon::Check, t.colors[1]),
-        };
+        let (icon, color, _) = picture_sign(picture.state, t);
         let capture = &picture.capture;
         let key = if p.review.tickets.len() == 1 {
             capture
@@ -126,7 +109,7 @@ impl Shell {
             &capture.key
         };
         let title = format!("{key} {}", capture.side);
-        let reason = if picture.state == State::Trying {
+        let reason = if picture.state == PictureState::Trying {
             "Retrying download…"
         } else {
             picture.reason.as_str()
@@ -169,7 +152,7 @@ impl Shell {
                 .child(div().pt(px(2.)).child(icon.draw(16., color)))
                 .child(text),
         );
-        if picture.state == State::Retry {
+        if picture.state == PictureState::Retry {
             let review = std::sync::Arc::clone(&p.review);
             let url = capture.url.clone();
             row = row.child(
@@ -186,7 +169,7 @@ impl Shell {
                     s.retry_picture(std::sync::Arc::clone(&review), url.clone(), cx);
                 })),
             );
-        } else if picture.state == State::Trying {
+        } else if picture.state == PictureState::Trying {
             row = row.child(
                 div()
                     .flex_none()
@@ -232,18 +215,12 @@ impl Shell {
                         .child(format!("Cannot check design: {reason}.")),
                 );
             }
-            Evidence::Pictures(rows) => {
-                for (index, picture) in rows.iter().enumerate() {
-                    panel =
-                        panel.child(self.picture_row(p, picture, t, cx).when(index > 0, |row| {
-                            row.mt_1().pt_2().border_t_1().border_color(rgb(t.border))
-                        }));
-                }
-            }
-            Evidence::Checked => panel = panel.child(checklist(t, &p.review)),
+            Evidence::Pictures(_) | Evidence::Checked => {}
         }
-        if !p.review.gaps.is_empty() && p.evidence != Evidence::Checked {
-            panel = panel.child(checklist(t, &p.review));
+        if !p.review.gaps.is_empty()
+            || matches!(p.evidence, Evidence::Checked | Evidence::Pictures(_))
+        {
+            panel = grid::render(self, p, t, cx, panel);
         }
         Some(panel)
     }
