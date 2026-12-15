@@ -75,18 +75,27 @@ fn wait_line(repo: &Repository, ticket: &Ticket, state: State) -> Option<String>
     }
 }
 
-fn approved_foreign_waits(repo: &Repository) -> Vec<(&Ticket, String)> {
+fn approved_waits(repo: &Repository) -> Vec<(&Ticket, String)> {
     repo.list(None, None)
         .into_iter()
         .filter(|ticket| {
-            repo.go_source(&ticket.id).is_some() && repo.finished_epic(&ticket.id).is_none()
+            ticket.status() != docket_core::Status::Closed
+                && repo.go_source(&ticket.id).is_some()
+                && repo.finished_epic(&ticket.id).is_none()
         })
         .filter_map(|ticket| {
             let labels = ticket
-                .foreign_blockers
-                .values()
-                .filter(|edge| edge.status != Some(docket_core::Status::Closed))
-                .map(|edge| edge.label.as_str())
+                .blocked_by
+                .iter()
+                .filter(|id| !repo.blocker_closed(ticket, id))
+                .map(|id| {
+                    let label = ticket.blocker_label(id);
+                    let title = repo
+                        .get(id)
+                        .map(|t| t.title.as_str())
+                        .or_else(|| ticket.foreign_blockers.get(id)?.title.as_deref());
+                    title.map_or_else(|| label.to_owned(), |title| format!("{label} {title}"))
+                })
                 .collect::<Vec<_>>();
             (!labels.is_empty()).then(|| (ticket, labels.join(", ")))
         })
@@ -209,7 +218,7 @@ impl Shell {
             .children(self.epic_message(repo, t, cx))
             .children(self.park_message((&repo.root, Go), t, cx));
         let stalled = self.stalled(repo);
-        let ids: BTreeSet<_> = stalled.iter().map(|row| &row.id).collect();
+        let mut ids: BTreeSet<_> = stalled.iter().map(|row| &row.id).collect();
         let mut approved = self.approved(repo);
         let mut designs: std::collections::BTreeMap<_, _> = approved
             .iter()
@@ -220,7 +229,8 @@ impl Shell {
         approved.retain(|row| {
             !ids.contains(&row.ticket.id) && repo.finished_epic(&row.ticket.id).is_none()
         });
-        let mut blocked = approved_foreign_waits(repo);
+        ids.extend(approved.iter().map(|row| &row.ticket.id));
+        let mut blocked = approved_waits(repo);
         blocked.retain(|(ticket, _)| !ids.contains(&ticket.id));
         let mut sections = self.new_and_finished_rows(repo, t, cx);
         if sections.is_empty()
