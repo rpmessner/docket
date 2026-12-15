@@ -665,6 +665,8 @@ Screen states and their words:
     park over a later mark or restore a revoked mark. Use owner triage, not `update --status
     deferred`, to park directly marked work.
 
+    See [Work approval](work-approval.md) for the proposed filing rules and cards that replace the reason preview.
+
     (docket-s2p) New is a subset of Backlog, not a third status. Filing without approval
     requests a decision. Lead Work approvals with **New, needs your decision**, including epics. Show
     title, ID, type, first line of the reason and an epic’s open descendant count. The title
