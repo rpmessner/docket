@@ -108,12 +108,14 @@ impl Shell {
                             || docket_core::pickup::Pickup::from(build.turn),
                             |model| {
                                 model
-                                    .pickup(
+                                    // Show the stopped turn, not its next dispatch requirement.
+                                    .pickup_with_design(
                                         &self.pulls,
                                         &repo.root,
                                         card.ticket,
                                         false,
                                         Some(build),
+                                        None,
                                     )
                                     .state
                             },

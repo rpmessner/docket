@@ -93,6 +93,78 @@ fn approved_foreign_waits(repo: &Repository) -> Vec<(&Ticket, String)> {
         .collect()
 }
 
+impl Shell {
+    fn design_notice(
+        &self,
+        repo: &Repository,
+        row: &super::pickup::Approved<'_>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        use docket_core::question::{Kind, State};
+        if row.state != docket_core::pickup::Pickup::NeedsDesign {
+            return None;
+        }
+        let reason = row.reason.as_deref()?;
+        let pending = reason == "pending";
+        let question = self.checkout_questions(&repo.root).iter().find(|q| {
+            pending
+                && q.header.kind == Kind::Design
+                && q.header.ticket.as_ref() == Some(&row.ticket.id)
+                && matches!(q.header.status, State::Open | State::SetAside)
+        });
+        let [_, _, stopped] = t.colors;
+        let color = if pending { t.needs_you } else { stopped };
+        let message = match reason {
+            "missing" => "No options yet. The coordinator needs to send mockups.",
+            "pending" => "Waiting for your choice.",
+            "incomplete" => "The coordinator needs to add the evidence you requested.",
+            "not_approved" => "No design selected. The coordinator needs to revise the proposal.",
+            _ => "Cannot read questions. Check the project warning.",
+        };
+        let icon = if pending { Icon::Question } else { Icon::Pen };
+        Some(
+            column()
+                .mt_1()
+                .rounded_md()
+                .border_l_4()
+                .border_color(rgb(color))
+                .bg(rgb(t.wash(color, 12)))
+                .px_3()
+                .py_2()
+                .child(
+                    line()
+                        .gap_2()
+                        .text_color(rgb(color))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(icon.draw(17., color))
+                        .child(GoText.plain(cx, row.state.label().to_owned())),
+                )
+                .child(
+                    line()
+                        .gap_2()
+                        .child(GoText.plain(cx, message.to_owned()))
+                        .when_some(question, |d, q| {
+                            let id = q.header.id.clone();
+                            let root = repo.root.clone();
+                            d.child(
+                                t.compact_button(
+                                    SharedString::from(format!("design-{id}")),
+                                    "Open question".into(),
+                                    true,
+                                )
+                                .on_click(
+                                    cx.listener(move |s, _, _, cx| {
+                                        s.ticket_question(&root, &id, cx);
+                                    }),
+                                ),
+                            )
+                        }),
+                ),
+        )
+    }
+}
+
 fn line() -> Div {
     div().flex().items_center().gap_1().flex_wrap()
 }
@@ -139,6 +211,11 @@ impl Shell {
         let stalled = self.stalled(repo);
         let ids: BTreeSet<_> = stalled.iter().map(|row| &row.id).collect();
         let mut approved = self.approved(repo);
+        let mut designs: std::collections::BTreeMap<_, _> = approved
+            .iter()
+            .filter(|r| ids.contains(&r.ticket.id))
+            .filter_map(|r| Some((r.ticket.id.as_str(), self.design_notice(repo, r, t, cx)?)))
+            .collect();
         panel = panel.children(self.limit_notice(repo, &approved, t));
         approved.retain(|row| {
             !ids.contains(&row.ticket.id) && repo.finished_epic(&row.ticket.id).is_none()
@@ -174,11 +251,10 @@ impl Shell {
         sections.extend(decisions.by_ref().take(split));
         if !stalled.is_empty() {
             sections.push(heading("Stalled"));
-            sections.extend(
-                stalled
-                    .into_iter()
-                    .map(|row| self.stalled_row(repo, row, t, cx)),
-            );
+            sections.extend(stalled.into_iter().map(|row| {
+                let design = designs.remove(row.id.as_str());
+                self.stalled_row(repo, row, design, t, cx)
+            }));
         }
         if split < rows.len() {
             sections.push(heading("Blocked, awaiting approval"));
@@ -187,7 +263,7 @@ impl Shell {
         if !approved.is_empty() {
             sections.push(heading("Approved").pb_1());
             for row in &approved {
-                sections.push(self.approved_row(row, t, cx));
+                sections.push(self.approved_row(repo, row, t, cx));
             }
         }
         Self::blocked_rows(&mut sections, blocked, t, cx);
@@ -279,6 +355,7 @@ impl Shell {
         &self,
         repo: &Repository,
         row: docket_wire::StalledTicket,
+        design: Option<Div>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -305,12 +382,12 @@ impl Shell {
                         }
                     })),
             )
-            .child(
+            .child(design.unwrap_or_else(|| {
                 div()
                     .text_xs()
                     .text_color(rgb(t.muted))
-                    .child(GoText.plain(cx, row.why)),
-            )
+                    .child(GoText.plain(cx, row.why))
+            }))
             .when_some(warning, |c, text| {
                 c.child(
                     div()
@@ -366,8 +443,15 @@ impl Shell {
         }
     }
 
-    fn approved_row(&self, row: &super::pickup::Approved<'_>, t: Theme, cx: &Context<Self>) -> Div {
+    fn approved_row(
+        &self,
+        repo: &Repository,
+        row: &super::pickup::Approved<'_>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let id = row.ticket.id.clone();
+        let design = self.design_notice(repo, row, t, cx);
         let label = row.state.label();
         let trial = self.trial_card(&id, GoText, t, cx);
         let go = super::wording(row.ticket).label.filter(|_| trial.is_none());
@@ -394,7 +478,14 @@ impl Shell {
                     } else {
                         t.muted
                     }))
-                    .child(GoText.plain(cx, format!("{} · {label}", row.ticket.id)))
+                    .child(GoText.plain(
+                        cx,
+                        if design.is_some() {
+                            row.ticket.id.clone()
+                        } else {
+                            format!("{} · {label}", row.ticket.id)
+                        },
+                    ))
                     .when_some(go, |d, label| {
                         d.child(
                             line()
@@ -408,9 +499,12 @@ impl Shell {
             )
             .child(title)
             .when_some(
-                row.reason.clone().filter(|_| trial.is_none()),
+                row.reason
+                    .clone()
+                    .filter(|_| trial.is_none() && design.is_none()),
                 |d, reason| d.child(GoText.plain(cx, reason)),
             )
+            .children(design)
             .children(trial)
             .when_some(row.owner_step.clone(), |c, step| {
                 c.child(

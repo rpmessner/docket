@@ -2312,6 +2312,108 @@ fn choose_live_session() {
     assert_eq!(link.state(true), State::Trouble);
 }
 
+fn design_ticket(root: &Path) {
+    use docket_core::{Repository, Role};
+    fs::File::create_new(root.join("docket.toml"))
+        .unwrap()
+        .write_all(b"prefix='test'\n")
+        .unwrap();
+    Repository::write(root, |repo| {
+        let mut t = repo.get("test-1.1").unwrap().clone();
+        t.labels.push("design".into());
+        t.title = "Show the weekly forecast and high wind alerts alongside each weather station on the regional overview".into();
+        Ok(t)
+    }).unwrap();
+    Repository::load(root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(Role::Owner))
+        .unwrap();
+}
+
+#[test]
+fn design_wake() {
+    use docket_core::question::{Action, Questions};
+    if !isolated("design_wake") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    design_ticket(&root);
+    reload_override(&mut s);
+    coordinator_at(&root);
+    reload_override(&mut s);
+    reload_override(&mut s);
+    assert_eq!(messages(), "");
+    let store = Questions::open(&root).unwrap();
+    let id = super::design::propose(&store, None);
+    reload_override(&mut s);
+    reload_override(&mut s);
+    assert_eq!(messages(), "");
+    store
+        .change(
+            &id,
+            Action::Pick(vec!["Peaks".into()]),
+            Some(docket_core::Role::Owner),
+        )
+        .unwrap();
+    reload_override(&mut s);
+    assert_eq!(messages(), "");
+    reload_override(&mut s);
+    assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
+}
+
+#[test]
+fn design_pickup_rows() {
+    if !isolated("design_pickup_rows") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        design_ticket(&root);
+        let store = docket_core::question::Questions::open(&root).unwrap();
+        let question = super::design::propose(&store, None);
+        docket_core::Repository::write(&root, |repo| {
+            let mut t = repo.get("test-1.1").unwrap().clone();
+            t.id = "test-2".into();
+            t.title = "Group local reports by region so the team can compare rainfall across the same set of stations".into();
+            t.set_go(false, Some(docket_core::Role::Owner))?;
+            Ok(t)
+        }).unwrap();
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .edit_go("test-2", true, Some(docket_core::Role::Owner))
+            .unwrap();
+        let config = s.dir.path().join("config.toml");
+        writeln!(fs::File::create_new(&config).unwrap(), "repos = [{root:?}]").unwrap();
+        let mut model = Model::read(&config);
+        model.questions.insert(root.clone(), store.list().unwrap());
+        install(&mut s, model);
+        s.hit("Backlog tab");
+        if width < 880. {
+            s.hit("Decisions");
+        }
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
+        s.text_at("Needs design approval", 0);
+        s.text_at("Waiting for your choice.", 0);
+        s.text_at("No options yet. The coordinator needs to send mockups.", 0);
+        pickup_shot(&mut s, width, "callout");
+        let state = s.state();
+        assert_eq!(state.stalled_by_repo[&root], 1);
+        for (id, why) in [("test-1.1", "pending"), ("test-2", "missing")] {
+            let row = &state.pickup_by_repo[&root][id];
+            assert_eq!(row.pickup, "needs_design");
+            assert_eq!(row.reason.as_deref(), Some(why));
+        }
+        s.hit("Open question");
+        assert_eq!(s.state().question, Some(question.clone()));
+        assert!(store.show(&question).unwrap().header.answer.is_none());
+    }
+}
+
 #[test]
 fn catch_up_once() {
     if !isolated("catch_up_once") {
@@ -2647,6 +2749,43 @@ fn go_wording_on_graph_and_reader() {
             }
         }
     }
+}
+
+#[test]
+fn design_does_not_relabel_stopped_board_card() {
+    if !isolated("design_does_not_relabel_stopped_board_card") {
+        return;
+    }
+    fs::File::create_new(env::temp_dir().join("build")).unwrap();
+    fs::File::create_new(env::temp_dir().join("turn-ended")).unwrap();
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    reload(&mut s, Some("t99"));
+    s.hit("Board");
+    if s.visible("tile-test-1") {
+        s.hit("tile-test-1");
+    }
+    let text = "turn ended · awaiting coordinator";
+    s.text_at(text, 0);
+    s.app
+        .update(|cx| cx.set_global(super::TextTargets::default()));
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").unwrap().clone();
+        ticket.labels.push("design".into());
+        Ok(ticket)
+    })
+    .unwrap();
+    reload(&mut s, Some("t99"));
+    assert_eq!(
+        s.state().pickup_by_repo[&root]["test-1.1"].pickup,
+        "needs_design"
+    );
+    s.text_at(text, 0);
 }
 
 #[test]
