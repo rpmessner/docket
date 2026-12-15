@@ -125,19 +125,13 @@ impl Shell {
             .gap_2()
             .max_w_full()
             .pl_2()
-            .child(
-                div()
-                    .map(crate::hit!(text.clone()))
-                    .when(state == State::Missing, |d| d.text_color(rgb(t.colors[0])))
-                    .when(state == State::Several, |d| d.text_color(rgb(t.colors[2])))
-                    .child(
-                        if self.size.width < gpui::px(860.) && state == State::Offline {
-                            "Global: Herdr offline".into()
-                        } else {
-                            text
-                        },
-                    ),
-            );
+            .child(div().map(crate::hit!(text.clone())).child(
+                if self.size.width < gpui::px(860.) && state == State::Offline {
+                    "Global: Herdr offline".into()
+                } else {
+                    text
+                },
+            ));
         for (id, label, event) in [
             ("global-start", "Start", Event::Start),
             ("global-focus", "Focus", Event::Focus),
@@ -163,7 +157,7 @@ impl Shell {
             row = row.child(
                 div()
                     .map(crate::hit!(reason.clone()))
-                    .text_color(rgb(t.colors[2]))
+                    .text_color(rgb(t.foreground))
                     .child(reason.clone()),
             );
         }

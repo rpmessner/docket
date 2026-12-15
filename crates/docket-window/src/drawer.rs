@@ -245,7 +245,7 @@ impl Shell {
                 self.evidence
                     .error
                     .as_ref()
-                    .map(|e| div().text_color(rgb(t.colors[2])).child(e.clone())),
+                    .map(|e| div().text_color(rgb(t.foreground)).child(e.clone())),
             )
             .child(content)
     }

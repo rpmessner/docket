@@ -46,7 +46,7 @@ impl Render for Tip {
     }
 }
 
-fn age(start: Option<u64>) -> String {
+pub(super) fn age(start: Option<u64>) -> String {
     let Some(start) = start else {
         return "age unknown".into();
     };
@@ -162,6 +162,10 @@ impl Shell {
             State::Offline => warning.unwrap_or_else(|| "Cannot verify sessions in Herdr.".into()),
             State::Uncovered => warning.unwrap_or_else(|| absent(root)),
         };
+        if let Some(message) = link.route.label_warning() {
+            text.push_str(" · ");
+            text.push_str(message);
+        }
         if !link.stale.is_empty() {
             text.push_str(" · Configured address unavailable: ");
             text.push_str(&link.stale.join(", "));
@@ -196,7 +200,7 @@ impl Shell {
             group = group.child(
                 div()
                     .map(crate::hit!(reason.clone()))
-                    .text_color(rgb(t.colors[2]))
+                    .text_color(rgb(t.foreground))
                     .child(status.plain(cx, reason.clone())),
             );
         }
@@ -214,7 +218,7 @@ impl Shell {
                 div()
                     .when(warning, |d| {
                         d.map(crate::hit!("coordinator warning"))
-                            .text_color(rgb(t.colors[2]))
+                            .text_color(rgb(t.foreground))
                     })
                     .child(status.plain(cx, text)),
             );
@@ -334,7 +338,7 @@ impl Shell {
         if let Some(reason) = error {
             panel = panel.child(
                 div()
-                    .text_color(rgb(t.colors[2]))
+                    .text_color(rgb(t.foreground))
                     .map(crate::hit!(reason.clone()))
                     .child(GoText.plain(cx, reason.clone())),
             );

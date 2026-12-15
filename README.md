@@ -20,6 +20,25 @@ docket check
 The hook setting applies to all worktrees of this clone.
 The existing hook directory keeps its name; its pre-commit hook runs `docket check`.
 
+## Set up this machine
+
+As the owner, run this in the Git checkout you want to list, on the machine
+where the checkout lives:
+
+```sh
+docket repo add --owner
+```
+
+Docket creates `$XDG_CONFIG_HOME/docket/config.toml` (by default
+`~/.config/docket/config.toml`) if missing. It prints the checkout and config
+paths, then runs `docket check`. If the check fails, the checkout stays listed.
+Fix the reported problems and run the same command again. An already listed
+checkout gets checked without rewriting the config.
+
+Repeat in each checkout. No window, Herdr connection or second machine is
+needed. For a CLI-only install, add `--no-default-features` to the install
+command above. For a new ticket repo or an agent request, see [Configure](#configure).
+
 ## Open the window
 
 Run `docket ui` or, on Linux, run `docket ui install-launcher` once after installing
@@ -29,20 +48,6 @@ folder. Run the install command again if you move the binary. It writes
 
 On Linux, launching again reuses the open window. On Hyprland, docket asks `hyprctl`
 to focus it. If focus is unavailable, the command reports that the window is already open.
-
-## Set up repos on a Mac through Herdr
-
-Once `work_mac` is connected and has the `docket` CLI, run [the setup wizard](setup/work-mac.sh)
-from this checkout on the machine you sit at (Bash, Python 3.11+, `shasum` and `hc`):
-
-```sh
-./setup/work-mac.sh
-```
-
-Enter Mac checkout paths such as `~/dev/utils/docket`, then press Enter on a blank line.
-The wizard reads the Mac config into a private temporary folder here. It asks before
-adding repos on the Mac. It never runs `docket init`. To check the existing list
-without changing it, press Enter at the first prompt. Look for three PASS lines per repo.
 
 ## What the window shows
 
@@ -107,8 +112,8 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
 
 - **Go**: **New, needs your decision** comes first. Click a title to read the ticket.
   **Approve** reopens it and marks it Go. **Keep in Backlog** leaves it parked and moves
-  it to the Backlog tab. Either choice offers **Undo**. The Go and project badges count
-  new tickets plus legacy unmarked rows. The window sends one notice per batch of arrivals.
+  it to the Backlog tab. Either choice offers **Undo**. The Go count includes
+  new tickets and legacy unmarked rows. The window sends one notice per batch of arrivals.
   **Finished epics** follow New. These await closure and don't count toward the badges.
   **Ready** lists unmarked work you can start. **Stalled** shows approved tickets with no
   visible progress and why. **Not ready yet** names the blockers or says **Building**.
@@ -141,11 +146,20 @@ list. With up to five projects you also get the original buttons. With more, the
 two pinned projects (four at 860 pixels or wider) have shortcut buttons. Other pins
 stay at the top of the picker. Pins are saved with window state, not in the repos.
 
-Project counts omit zeros and show Questions, Your steps, Pull requests and Go in that
-order. Click a count on an original button to open that tab, even when Decisions is hidden.
+One number beside a project tells you how many items need you. Click the number on a
+project button, shortcut or picker row to see the breakdown on the **Decisions** tabs:
+**Questions**, **Your steps**, **Pull requests** and **Go**. Waiting pull requests open
+first. Zero stays hidden; **9+** means ten or more.
 New questions and pull requests also raise desktop notifications while the window is open.
 
-Choose **All projects** to see every project in both panes. On the right, Questions and
+Choose **Park** beside a project to pause new work and notices. Its shortcuts and
+badges disappear, even if pinned. Open it under **Parked** or choose **Bring back**
+to resume. Running builds continue. Tickets, Go marks, questions and pins stay intact.
+Only the owner may do this, in the picker or from the checkout with `docket park --owner`
+and `docket unpark --owner`. Docket saves `parked` in the user config, not in Git.
+
+Choose **All projects** to see active projects in both panes. **Pull requests**
+also includes parked projects, labelled by project. On the right, Questions and
 Pull requests are listed across projects, oldest first; open a row to answer, approve or
 send back in the project named there. On the left, Board, List, Timeline and Backlog are
 grouped by project, and Graph shows each project's epics as tiles. A ticket action acts in
@@ -382,6 +396,22 @@ when. Set `unclaimed_minutes` at the top of `config.toml` to change the delay. R
 only until the window closes. `docket ui state` includes `pickup_by_repo`. The CLI stays
 offline: `docket ready --go --json` includes `pickup`, any `hold`, and `pulls_checked: false`.
 
+### Coordinators on another machine
+
+Select the machine, then a project. **Start** runs its coordinator there, without
+opening a desktop. **Focus** shows the verified terminal in this Herdr. If Focus
+fails, check Herdr and refresh. It never starts a replacement. To label a running
+agent, use **Go → Use this one**. After a hang-up, choose **Resume coordinator**
+or **Start a new one**. Select all projects for that machine’s global coordinator.
+A covered project names the global coordinator; a parked project stays silent.
+
+Install matching docket versions and a headless launcher on the other machine.
+The default there is `~/.claude/skills/dispatch/scripts/coordinator-start`;
+`coordinator_start` and per-project overrides still apply. It must accept
+`--headless --json [--fresh | --resume-from ADDRESS] REPO` (or `--global`
+instead of `REPO`) and print only `{"address":"t8"}` on success. Docket checks
+the live label and checkout before confirming. It needs no remote desktop.
+
 ### Start a coordinator
 
 List the repo in [`repos`](#configure) first (or `watch` for pull notices only).
@@ -442,13 +472,30 @@ the corresponding label is absent. Label separate sessions, then remove the old 
 settings. Never assign both roles to one address.
 
 `docket coordinator --json` keeps the checkout paths at the top level and adds `global`.
+A parked checkout maps to `{"source":"parked"}` with no address. Skip it, even if
+`global` is available. In that checkout, `docket stalled --json` returns
+`{"tickets":[],"skipped":[]}`. `docket capacity --json` returns `status: "parked"`,
+`next: []` and `excluded: null`. Limits and remaining slots still describe physical
+capacity; running builds still count. Do not dispatch until the owner brings it back.
+
 Only `own` and `repo_config` expose a repo `address`. `covered` carries `global_address`
 for notifications only. The old `agent` source is gone. The global source is `global`,
 `global_config`, `missing`, `ended`, `offline` or `conflict`. For example:
 
 ```json
-{"global":{"source":"global","address":"t1"},"/code/site":{"source":"covered","global_address":"t1"},"/code/app":{"source":"own","address":"t7"}}
+{
+  "global": {"source":"global","address":"t1"},
+  "/code/site": {"source":"covered","global_address":"t1"},
+  "/code/app": {"source":"own","address":"t7"},
+  "/code/blog": {"source":"covered","global_address":"t1","warning":"t5 cannot receive notices. Remove its role=coordinator label."}
+}
 ```
+
+For `/code/blog`, the only terminal labeled `role=coordinator` cannot receive notices.
+The global coordinator gets them instead. Only this fallback adds `warning` to the
+checkout's JSON. `docket coordinator`, `docket check` in that repo and the window
+also show the warning. Without a reachable global coordinator, the repo stays
+`unreachable`. Parked repos stay silent.
 
 If the last labeled coordinator ended by hang-up, the status line says **Coordinator ended**
 and how long ago. A global fallback still receives notices. Click **Resume coordinator** to
@@ -571,7 +618,8 @@ longer controls capacity. Verify with `docket ready --go` and `docket capacity -
 
 ## Configure
 
-To bring a ticket repo into the window, run these commands in its main Git checkout:
+Owners can [add a checkout directly](#set-up-this-machine). Agents must request
+access instead. Run these commands in the main Git checkout:
 
 ```sh
 docket init --adopt    # existing tickets/ without docket.toml

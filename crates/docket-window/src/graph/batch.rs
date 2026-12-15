@@ -212,7 +212,7 @@ impl Viewport {
             .text_color(rgb(t.muted))
             .child(row);
         if let Some(error) = &self.batch.error {
-            bar = bar.child(div().text_color(rgb(t.colors[2])).child(error.clone()));
+            bar = bar.child(div().text_color(rgb(t.foreground)).child(error.clone()));
         } else if let Some(action) = self.batch.preview() {
             let ids = self.targets(action, diagram);
             bar = bar.child(

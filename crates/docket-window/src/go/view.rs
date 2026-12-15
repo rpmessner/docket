@@ -235,7 +235,7 @@ impl Shell {
             div()
                 .px_3()
                 .py_1()
-                .text_color(rgb(t.colors[0]))
+                .text_color(rgb(t.foreground))
                 .map(crate::hit!(message))
                 .child(message)
         })
@@ -307,7 +307,7 @@ impl Shell {
             .when_some(warning, |c, text| {
                 c.child(
                     div()
-                        .text_color(rgb(t.colors[0]))
+                        .text_color(rgb(t.foreground))
                         .child(GoText.plain(cx, text)),
                 )
             })
@@ -383,7 +383,7 @@ impl Shell {
                 div()
                     .text_xs()
                     .text_color(rgb(if row.warning.is_some() {
-                        t.colors[0]
+                        t.foreground
                     } else {
                         t.muted
                     }))
@@ -413,7 +413,7 @@ impl Shell {
             .when_some(row.warning.clone(), |c, text| {
                 c.child(
                     div()
-                        .text_color(rgb(t.colors[0]))
+                        .text_color(rgb(t.foreground))
                         .child(GoText.plain(cx, text)),
                 )
             })
@@ -479,7 +479,7 @@ impl Shell {
             bar = bar.child(line().child(label).child(Self::go_undo(t, cx)));
         }
         bar.when_some(self.go.error.clone(), |bar, message| {
-            bar.child(div().text_color(rgb(t.colors[2])).child(message))
+            bar.child(div().text_color(rgb(t.foreground)).child(message))
         })
     }
     fn go_undo(t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
@@ -543,7 +543,7 @@ impl Shell {
             .when(stale_claim(ticket, self.live.as_ref()), |m| {
                 m.child(
                     div()
-                        .text_color(rgb(t.colors[0]))
+                        .text_color(rgb(t.foreground))
                         .child(GoText.plain(cx, "Stale claim")),
                 )
             });
@@ -582,7 +582,7 @@ impl Shell {
             .p_3()
             .when(
                 !done && state == State::Ready && !matches!(self.go.preview, Preview::Off),
-                |r| r.border_l_2().border_color(rgb(t.colors[1])),
+                |r| r.border_l_2().border_color(rgb(t.foreground)),
             )
             .when(narrow, Styled::flex_col)
             .when(!narrow, Styled::items_center)

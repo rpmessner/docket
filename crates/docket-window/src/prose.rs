@@ -116,6 +116,8 @@ impl<'a> Prose<'a> {
                 "DejaVu Sans Mono",
                 "Liberation Mono",
                 "Noto Sans Mono",
+                // Ships with macOS, where "monospace" is not a family.
+                "Menlo",
             ]
             .into_iter()
             .find(|name| fonts.iter().any(|f| f == name))
@@ -371,9 +373,7 @@ impl<'a> Prose<'a> {
                         let mut run = TextStyle::default().to_run(line.len());
                         run.font.family = self.mono.into();
                         run.color = rgb(match (&block.kind, line.as_bytes().first()) {
-                            (Kind::Diff, Some(b'+')) => self.theme.colors[1],
-                            (Kind::Diff, Some(b'-')) => self.theme.colors[2],
-                            (Kind::Diff, Some(b'@')) => self.theme.muted,
+                            (Kind::Diff, Some(b'-' | b'@')) => self.theme.muted,
                             _ => self.theme.foreground,
                         })
                         .into();
