@@ -339,7 +339,11 @@ impl Shell {
         }
         Ok(())
     }
-    fn route_scope(&mut self, event: navigation::Event, targeted: bool) {
+    fn route_scope(
+        &mut self,
+        event: navigation::Event,
+        target: Option<&str>,
+    ) -> Result<(), String> {
         use navigation::Event as Nav;
         if self.all_projects()
             && matches!(
@@ -347,16 +351,38 @@ impl Shell {
                 Nav::ShowQuestions | Nav::ShowPulls | Nav::ShowSteps | Nav::ShowGo
             )
         {
-            if targeted || matches!(event, Nav::ShowSteps | Nav::ShowGo) {
-                self.leave_all();
-            } else {
-                self.set_row(crate::scope::Row::List);
-                self.desk.pull = None;
-                self.desk.preview.clear();
-                self.desk.question = None;
-                self.desk.engaged = None;
+            if let Some(id) = target {
+                if matches!(event, Nav::ShowQuestions | Nav::ShowPulls) {
+                    self.leave_all();
+                    return Ok(());
+                }
+                // IDs are checkout-local. A missing or ambiguous target needs the chooser.
+                if let Some(index) = self.decision_owner(event, id) {
+                    self.change_repo(index);
+                    return self.transition(Nav::Switch, None);
+                }
             }
+            self.set_row(crate::scope::Row::List);
+            self.desk.pull = None;
+            self.desk.preview.clear();
+            self.desk.question = None;
+            self.desk.engaged = None;
         }
+        Ok(())
+    }
+    fn decision_owner(&self, event: navigation::Event, id: &str) -> Option<usize> {
+        let mut hits = self
+            .model
+            .as_ref()?
+            .active_projects()
+            .filter_map(|(i, checkout)| {
+                let repo = checkout.readable()?;
+                let found = (event == navigation::Event::ShowSteps
+                    && self.owner_rows(i).iter().any(|step| step.id == id))
+                    || (event == navigation::Event::ShowGo && repo.get(id).is_some());
+                found.then_some(i)
+            });
+        hits.next().filter(|_| hits.next().is_none())
     }
     pub(super) fn decision_transition(
         &mut self,
@@ -364,7 +390,7 @@ impl Shell {
         target: Option<String>,
     ) -> Result<(), String> {
         use navigation::{Effect, Event as Nav};
-        self.route_scope(event, target.is_some());
+        self.route_scope(event, target.as_deref())?;
         let from = self.current();
         let previous = self.desk.decision;
         let next = navigation::step(previous, event).map_err(|e| format!("{e:?}"))?;
@@ -387,7 +413,7 @@ impl Shell {
         self.layout(Event::Decisions);
         self.desk.step_preview.clear();
         self.desk.decision = next.to;
-        if event == Nav::ShowSteps {
+        if event == Nav::ShowSteps && !self.all_projects() {
             self.steps.focus(target.clone());
         } else if event == Nav::ShowQuestions {
             let answered = target.as_ref().filter(|id| {

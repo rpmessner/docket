@@ -915,7 +915,7 @@ Screen states and their words:
     number: waiting Questions + open Your steps + Pull requests awaiting action +
     Work approvals (New and legacy unmarked rows). Sum before capping. Hide zero; show 9+ above
     nine. No count for parked projects. Watch-only counts pulls only. All projects
-    in the picker counts questions and pulls from active projects only.
+    in the picker sums all four queues across active projects.
 
     Click a local project's number to reveal Decisions, even from Tickets alone.
     Open waiting pulls first, otherwise questions, steps, then Work approvals. Clicking the name
@@ -960,9 +960,17 @@ Screen states and their words:
     creation time, oldest first, then checkout path and question ID or pull number.
     Each row names its project. Bind a question to its checkout and ID, a pull to
     its checkout and URL. Use the same receipts and delivery as a project view.
-    Reading a decision never switches tickets. Choose a project for Your steps,
-    Work approvals and Answered. Switching closes the previous reading without an overlay;
-    returning restores the project's tab, card, scroll and unsent answer.
+    Reading a decision never switches tickets. All projects shows all five tabs.
+    Your steps, Work approvals and Answered each list active projects with items
+    in picker order. Each button shows the project mark, name and counts. Choose
+    one to switch both panes to that project and keep the tab and split. Back
+    returns to the list. If there are no items, the tab says so.
+
+    Decisions counts waiting questions, open steps, actionable pull requests and
+    pending approvals. Work approvals also lists approved work, and Answered
+    counts past answers. Neither adds to the pending total. Switching projects
+    closes the previous reading without an overlay; returning normally restores
+    the project's tab, card, scroll and unsent answer.
 
 45. (docket-dnc.37.9) An epic lists each unresolved outside ticket once, in first-seen
     order across its open children. Skip local chain edges. Keep decision 41's precedence:

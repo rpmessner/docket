@@ -1,3 +1,5 @@
+mod choose;
+
 use super::{Event, Shell, State, Theme, row, stack};
 use crate::desk::{Event as Pane, State as Layout};
 use crate::theme::Icon;
@@ -94,12 +96,12 @@ impl Shell {
     }
     fn badges(&self, t: Theme, b: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
         let n = if self.all_projects() {
-            self.queue_count(false)
-                .saturating_add(self.queue_count(true))
+            self.all_counts().into_iter().fold(0, usize::saturating_add)
         } else {
             self.needs_you(self.repo)
         };
         t.counted_inline(b, n)
+            .map(crate::hit!(format!("decision total {n}")))
     }
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = tab_row(t);
@@ -164,40 +166,39 @@ impl Shell {
     pub(super) fn decision_items(&self) -> Vec<super::strip::Item> {
         let answered = self.desk.answers != crate::answered::State::Waiting
             && matches!(self.desk.decision, State::Questions | State::Evidence);
+        let [questions, steps, pulls, approvals] = if self.all_projects() {
+            self.all_counts()
+        } else {
+            self.project_counts(self.repo)
+        };
         let mut items: Vec<_> = [
             (
                 "Questions",
                 Event::ShowQuestions,
                 !answered && matches!(self.desk.decision, State::Questions | State::Evidence),
-                self.queue_count(false),
+                questions,
             ),
             (
                 "Your steps",
                 Event::ShowSteps,
                 self.desk.decision == State::Steps,
-                self.step_badge(self.repo),
+                steps,
             ),
             (
                 "Pull requests",
                 Event::ShowPulls,
                 self.desk.decision.pulls(),
-                self.queue_count(true),
+                pulls,
             ),
             (
                 "Work approvals",
                 Event::ShowGo,
                 self.desk.decision == State::Go,
-                self.go_count(self.repo),
+                approvals,
             ),
         ]
         .into_iter()
-        .filter(|(_, event, ..)| {
-            if self.all_projects() {
-                matches!(event, Event::ShowPulls | Event::ShowQuestions)
-            } else {
-                !self.watched() || *event == Event::ShowPulls
-            }
-        })
+        .filter(|(_, event, ..)| !self.watched() || *event == Event::ShowPulls)
         .map(|(label, event, active, count)| super::strip::Item {
             label,
             event: Some(event),
@@ -205,17 +206,29 @@ impl Shell {
             count,
         })
         .collect();
-        if !self.watched() && !self.all_projects() {
+        if !self.watched() {
             items.push(super::strip::Item {
                 label: "Answered",
                 event: None,
                 active: answered,
-                count: self.answered_count(),
+                count: if self.all_projects() {
+                    self.model
+                        .iter()
+                        .flat_map(crate::model::Model::active_projects)
+                        .filter(|(_, r)| r.readable().is_some())
+                        .map(|(i, _)| self.answers_at(i))
+                        .fold(0, usize::saturating_add)
+                } else {
+                    self.answered_count()
+                },
             });
         }
         items
     }
     fn combined_body(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        if let Some(tab) = self.chooser_tab() {
+            return Some(self.choose_pane(tab, t, cx));
+        }
         let body = stack().flex_1().min_h_0();
         if self.desk.decision == State::Pulls {
             return Some(
