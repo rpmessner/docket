@@ -41,7 +41,7 @@ docket_fsm::machine! {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Session {
     pub address: String,
     pub name: String,
@@ -50,7 +50,7 @@ pub struct Session {
     pub labelled: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Ended {
     pub address: String,
     pub exit: i32,
@@ -152,6 +152,9 @@ impl Config {
     pub fn link(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Option<Link> {
         let scope = self.scope(root)?;
         let route = self.resolve_at(&scope, snapshot);
+        if route == Route::Parked {
+            return None;
+        }
         let main = scope.main;
         let mut link = Link {
             main: main.as_deref().unwrap_or(root).to_owned(),

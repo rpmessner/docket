@@ -177,10 +177,10 @@ mod tests {
             repo.0.path().join("tickets/test-1.md"),
         )
         .unwrap();
-        assert!(
-            repo.ok(&["check"])
-                .contains("docket check --clean-closed test-1")
-        );
+        let warning = repo.ok(&["check"]);
+        assert!(warning.contains("docket check --clean-closed test-1"));
+        assert!(warning.contains("Coordinators only"));
+        assert!(warning.contains("closed in the main checkout"));
         denied(&linked, &clean);
         denied(&repo, &["check", "--clean-closed", "test-missing"]);
         denied(

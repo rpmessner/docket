@@ -101,7 +101,6 @@ impl Shell {
 }
 impl Axis {
     fn legend<'a>(self, rows: impl Iterator<Item = &'a Row>, t: Theme) -> Option<Div> {
-        let [warm, ready, _] = t.colors;
         let visible = |days| self.visible(days);
         let mut created = false;
         let mut note = false;
@@ -118,10 +117,10 @@ impl Axis {
         }
         let keys = [
             ("○ Created", t.foreground, created),
-            ("◆ Last note", warm, note),
-            ("● Last commit", t.accent, commit),
-            ("▪ Status since", ready, since),
-            ("━ Idle", warm, idle),
+            ("◆ Last note", t.foreground, note),
+            ("● Last commit", t.foreground, commit),
+            ("▪ Status since", t.muted, since),
+            ("━ Idle", t.muted, idle),
         ];
         let mut legend = strip()
             .h(px(34.))
@@ -260,9 +259,9 @@ impl Row {
         match graph::state(repo, ticket, live) {
             State::Closed => ("Closed", t.closed),
             _ if ticket.is_backlogged() => ("Backlog", t.muted),
-            _ if repo.owner_hold(&self.id, live).is_some() => ("Waiting on you", blocked),
-            _ if graph::stale_claim(ticket, live) => ("claimed, nothing running", building),
-            _ if ticket.ticket_type == TicketType::Epic => ("Epic", t.accent),
+            _ if repo.owner_hold(&self.id, live).is_some() => ("Waiting on you", t.foreground),
+            _ if graph::stale_claim(ticket, live) => ("claimed, nothing running", t.foreground),
+            _ if ticket.ticket_type == TicketType::Epic => ("Epic", t.foreground),
             State::Building => ("Building", building),
             State::Ready => ("Ready", ready),
             State::Blocked => ("Blocked", blocked),
@@ -341,7 +340,6 @@ impl Row {
             .child(self.track(axis, t))
     }
     fn track(&self, axis: Axis, t: Theme) -> Div {
-        let [warm, _, _] = t.colors;
         let mut track = div()
             .absolute()
             .left(pixels(INSET - GUTTER - BORDER))
@@ -388,7 +386,7 @@ impl Row {
                         .top(pixels(LINE - 2))
                         .w(pixels(axis.width.saturating_sub(x)))
                         .h(px(4.))
-                        .bg(rgb(warm)),
+                        .bg(rgb(t.muted)),
                 );
         }
         if axis.visible(self.age) {
@@ -413,13 +411,12 @@ impl Row {
                     .top(pixels(LINE - 4))
                     .size(px(8.))
                     .rounded_full()
-                    .bg(rgb(t.accent)),
+                    .bg(rgb(t.foreground)),
             );
         }
         self.annotations(track, axis, t)
     }
     fn annotations(&self, mut track: Div, axis: Axis, t: Theme) -> Div {
-        let [warm, ready, _] = t.colors;
         // Separate coincident events without losing their date on the track.
         let stem = |days, y, color| {
             div()
@@ -431,7 +428,7 @@ impl Row {
                 .bg(rgb(color))
         };
         if let Some(days) = self.note.filter(|d| axis.visible(*d)) {
-            track = track.child(stem(days, LINE - 8, warm));
+            track = track.child(stem(days, LINE - 8, t.foreground));
             track = track.child(
                 div()
                     .absolute()
@@ -440,18 +437,18 @@ impl Row {
                     .text_xs()
                     .w(px(16.))
                     .text_center()
-                    .text_color(rgb(warm))
+                    .text_color(rgb(t.foreground))
                     .child("◆"),
             );
         }
         if let Some(days) = self.since.filter(|d| axis.visible(*d)) {
-            track = track.child(stem(days, LINE, ready)).child(
+            track = track.child(stem(days, LINE, t.muted)).child(
                 div()
                     .absolute()
                     .left(pixels(axis.x(days).saturating_sub(3)))
                     .top(pixels(LINE + 8))
                     .size(px(6.))
-                    .bg(rgb(ready)),
+                    .bg(rgb(t.muted)),
             );
         }
         track
