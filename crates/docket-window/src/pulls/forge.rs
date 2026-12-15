@@ -5,7 +5,7 @@ use docket_core::forge;
 pub(super) use docket_core::forge::MAX_ROWS;
 use docket_core::forge::{Remote, Repo, mentions, pull_identity};
 use docket_platform::checkout;
-pub(super) use image::{endpoint, fetch_image};
+pub(super) use image::{endpoint, fetch_image, immutable};
 pub(super) use row::Pull;
 use std::ffi::OsStr;
 
