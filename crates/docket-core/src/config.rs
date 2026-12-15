@@ -20,11 +20,14 @@ pub(crate) struct Docs {
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct Config {
     pub prefix: Option<String>,
-    work_branch: Option<String>,
     #[serde(default)]
     pub advisory_checks: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub docs: Docs,
+}
+#[derive(Deserialize)]
+struct BranchConfig {
+    work_branch: Option<String>,
 }
 #[derive(Deserialize)]
 struct Registration {
@@ -200,12 +203,12 @@ impl Repository {
         if !cached_branch(root, &default_branch)? {
             return Err(unresolved());
         }
-        let work_branch = Config::local(root)?
-            .and_then(|config| config.work_branch)
+        let path = PathBuf::from(format!("origin/{default_branch}:docket.toml"));
+        let work_branch = cached_work_branch(root, &default_branch, &path)?
             .unwrap_or_else(|| default_branch.clone());
         if work_branch != default_branch && !cached_branch(root, &work_branch)? {
             return Err(invalid(
-                &root.join("docket.toml"),
+                &path,
                 format!(
                     "The work branch {work_branch:?} is missing from the cached branches of origin."
                 ),
@@ -216,6 +219,40 @@ impl Repository {
             default_branch,
         })
     }
+}
+
+fn cached_work_branch(
+    root: &Path,
+    default_branch: &str,
+    path: &Path,
+) -> Result<Option<String>, RepositoryError> {
+    let git = |args: &[&str]| {
+        let out = Repository::checkout_git(root)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .args(args)
+            .output()
+            .map_err(|e| io(path, e))?;
+        if !out.status.success() {
+            return Err(invalid(path, "Cannot read the cached configuration."));
+        }
+        String::from_utf8(out.stdout).map_err(|e| invalid(path, e.to_string()))
+    };
+    // Only an empty listing means absent. Read the listed object even if a fetch moves the ref.
+    let reference = format!("refs/remotes/origin/{default_branch}");
+    let entry = git(&["ls-tree", "--full-tree", &reference, "--", "docket.toml"])?;
+    if entry.is_empty() {
+        return Ok(None);
+    }
+    let mut fields = entry.split_whitespace();
+    let (Some("100644" | "100755"), Some("blob"), Some(id)) =
+        (fields.next(), fields.next(), fields.next())
+    else {
+        return Err(invalid(path, "Expected a regular file."));
+    };
+    let text = git(&["cat-file", "blob", id])?;
+    toml::from_str::<BranchConfig>(&text)
+        .map(|config| config.work_branch)
+        .map_err(|e| invalid(path, e.to_string()))
 }
 
 fn cached_branch(root: &Path, name: &str) -> Result<bool, RepositoryError> {
@@ -269,7 +306,6 @@ impl Config {
             .find(|r| r.path.as_ref() == Some(&main));
         Ok(registered.map_or_else(Self::default, |r| Self {
             prefix: r.prefix,
-            work_branch: None,
             advisory_checks: std::collections::BTreeSet::new(),
             docs: r.docs.unwrap_or_default(),
         }))

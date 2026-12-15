@@ -47,7 +47,8 @@ Do not dispatch, warn, park or unpark. Leave existing builds running.
 
 Read `docket branch --json` in the target checkout. Use `work_branch` as the
 pull request base. It defaults to `default_branch` (cached origin/HEAD) unless
-docket.toml sets work_branch. The command never fetches. Stop on failure:
+`docket.toml` on the cached default branch sets `work_branch`. Local edits
+do not count. The command never fetches. Stop on failure:
 origin or a cached branch may be missing. Do not guess a base.
 
 Before each go dispatch, coordinators run `docket capacity --json`. Start only
