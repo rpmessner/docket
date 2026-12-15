@@ -48,6 +48,7 @@ mod tests {
         fn cmd(&self, args: &[&str]) -> Command {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
             cmd.current_dir(&self.cwd)
+                .env("HOME", &self.cwd)
                 .env_remove("HC_TERMINAL_ID")
                 .envs(super::support::sandbox(&self.cwd))
                 .arg("question")
@@ -86,6 +87,7 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice(&output.stdout).expect("JSON")
     }
+    mod design;
     const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const URL: &str = "https://github.com/demo/alpha/pull/7";
     #[test]

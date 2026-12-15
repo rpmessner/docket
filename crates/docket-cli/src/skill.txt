@@ -117,6 +117,22 @@ inspect status:
 - needs_evidence: run `docket question evidence <id> <repo-path>` and wait again.
 - withdrawn: stop. To withdraw an obsolete request use `docket question withdraw <id>`.
 
+## Ticket design proposals
+
+Upgrade all readers before creating a design: older versions reject the entire
+question list. Use question new --ticket ID --kind design with --title, --ask,
+one --option per choice and --design-options JSON, for example:
+
+    {"Blue":{"badge":["URL"]},"Neither":{}}
+
+Name each change in the ask. Replace URL with a same-origin image:
+https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true
+Use 40 lowercase hex digits. Repeat --evidence URL in option and change order.
+To revise, withdraw an unanswered proposal first; pass --supersedes QUESTION
+on the new one. Only a current owner pick of a pictured option counts.
+Check question show QUESTION --json for design_approved, proposal and
+approved_option. This is neither Go nor permission to merge.
+
 ## Window notifications
 
 In $XDG_CONFIG_HOME/docket/config.toml (default ~/.config/docket/config.toml):
