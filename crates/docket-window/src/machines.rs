@@ -157,7 +157,7 @@ impl Session {
                     "Questions",
                     retain(&mut s.questions, prev.map(|p| &p.questions)),
                 ),
-                ("Go", retain(&mut s.go, prev.map(|p| &p.go))),
+                ("Work approvals", retain(&mut s.go, prev.map(|p| &p.go))),
                 (
                     "Pull requests",
                     retain(&mut s.pulls, prev.map(|p| &p.pulls)),

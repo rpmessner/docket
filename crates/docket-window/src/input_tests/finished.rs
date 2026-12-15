@@ -80,8 +80,8 @@ fn finished_epic_views() {
             if done != 2 {
                 continue;
             }
-            for tab in ["Board", "Graph", "Go"] {
-                if tab == "Go" && width < 800. {
+            for tab in ["Board", "Graph", "Work approvals"] {
+                if tab == "Work approvals" && width < 800. {
                     s.hit("Decisions");
                 }
                 s.hit(tab);
@@ -98,7 +98,7 @@ fn finished_epic_views() {
 
 #[test]
 fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
-    for width in [658., 1198.] {
+    for width in [1198., 658.] {
         let mut s = Session::sized(width, 689.);
         let root = s.dir.path().join("alpha");
         for (id, title) in [
@@ -142,7 +142,21 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
                         && p.summary.group != docket_core::graph::EpicGroup::Finished
                 })
         );
+        Repository::write(&root, |repo| {
+            let mut ticket = repo.new_task("Archive the notes".into(), None)?;
+            ticket.transition(Event::Close, "2026-12-14");
+            ticket.close_reason = Some("Verified".into());
+            Ok(ticket)
+        })
+        .unwrap();
         reload(&mut s);
+        if width < 800. {
+            s.hit("Tickets");
+        }
+        s.draw();
+        capture(&mut s, width, "mixed-board");
+        assert!(s.visible("tile-@none"));
+        assert!(s.bounds("map group Outside epics").bottom() <= s.bounds("tile-@none").top());
         s.hit("needs you alpha");
         s.draw();
         capture(&mut s, width, "mixed-Go");
@@ -153,7 +167,7 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
         assert!(s.bounds("New, needs your decision").top() < s.bounds("Approve test-2").top());
         assert!(s.bounds("Approve test-2").top() < s.bounds("Finished epics").top());
         assert!(s.bounds("Finished epics").top() < s.bounds("test-3 Close epic").top());
-        assert!(s.bounds("test-3 Close epic").top() < s.bounds("Ready").top());
+        assert!(s.bounds("test-3 Close epic").top() < s.bounds("Awaiting approval").top());
     }
 }
 

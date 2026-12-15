@@ -206,7 +206,7 @@ fn assert_pull_only(s: &mut Session) {
         for label in [
             "Answered",
             "Questions",
-            "Go",
+            "Work approvals",
             "Start coordinator",
             "Use this one",
             "choose t42",
@@ -624,7 +624,7 @@ fn new_decision_batch() {
     reload_override(&mut s);
     assert_eq!(
         rx.try_iter().collect::<Vec<_>>(),
-        ["2 new tickets need your decision in Go"]
+        ["2 new tickets need your decision in Work approvals"]
     );
     let ids = docket_core::Repository::load(&root)
         .unwrap()
@@ -963,7 +963,7 @@ fn preview_all(s: &mut Session) {
         *shell
             .graph
             .graph_targets
-            .get("All epics · Mark 2 go")
+            .get("All epics · Approve 2")
             .expect("batch button")
     });
     s.dispatch(super::PlatformInput::MouseMove(super::MouseMoveEvent {
@@ -1143,7 +1143,7 @@ fn epic_map() {
         let mut s = map_fixture(width, 20);
         let root = s.dir.path().join("alpha");
         check_map(&mut s);
-        s.click_graph("Mark 17 go");
+        s.click_graph("Approve 17");
         verify_map_batch(&root, &mut s);
         // Undo parks the 17 tasks, so the Active map no longer scrolls.
         assert_eq!(s.state().backlog_by_repo[&root], 18);
@@ -1502,11 +1502,18 @@ fn type_hierarchy() {
             let mut s = board_fixture(width, 5);
             for (view, target) in [
                 ("Board", "tile-test-1"),
-                ("Go", "read go test-1.1"),
+                ("Work approvals", "read go test-1.1"),
                 ("Backlog tab", "read backlog test-3.1"),
             ] {
                 if width < 860. && view != "Board" {
-                    s.hit(if view == "Go" { "Decisions" } else { "Tickets" });
+                    s.hit(if view == "Work approvals" {
+                        "Decisions"
+                    } else {
+                        "Tickets"
+                    });
+                }
+                if view == "Work approvals" {
+                    s.reveal(view, "›");
                 }
                 s.hit(view);
                 s.shell.update(&mut s.app, |shell, cx| {
@@ -1687,7 +1694,7 @@ fn graph_batch() {
             .map(|id| fs::read(root.join(format!("tickets/{id}.md"))).expect("ticket"))
     };
     let before = tickets();
-    s.click_graph("All epics · Mark 2 go");
+    s.click_graph("All epics · Approve 2");
     assert_eq!(tickets(), before);
     assert_eq!(
         s.shell.update(&mut s.app, |shell, _| shell
@@ -1734,7 +1741,7 @@ fn graph_batch() {
             .unwrap();
     }
     reload_override(&mut s);
-    s.click_graph("This epic · Mark 1 go");
+    s.click_graph("This epic · Approve 1");
     assert_eq!(
         batch_records(&mut s),
         [
@@ -1757,7 +1764,7 @@ fn check_graph_undo_expiry(mut s: Session, root: &Path) {
     assert!(can_undo(&mut s));
     let lock = root.join(".git/.foreman-write-lock");
     fs::create_dir(&lock).expect("lock");
-    s.click_graph("All epics · Mark 1 go");
+    s.click_graph("All epics · Approve 1");
     assert!(!can_undo(&mut s), "next mark attempt retires previous undo");
     fs::remove_dir(lock).expect("unlock");
     assert_eq!(
@@ -1767,7 +1774,7 @@ fn check_graph_undo_expiry(mut s: Session, root: &Path) {
             .len(),
         1
     );
-    s.click_graph("All epics · Mark 1 go");
+    s.click_graph("All epics · Approve 1");
     assert!(can_undo(&mut s));
     s.wait(8100);
     s.draw();
@@ -1799,8 +1806,8 @@ fn session_before_start() {
     .expect("write");
     install(&mut s, Model::read(config.path()));
     coordinator_at(&root);
-    s.reveal("Go", "›");
-    s.hit("Go");
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
     s.draw();
     assert_eq!(s.state().coordinators[&root], "t42 (role=coordinator)");
     s.app.update(|cx| {
@@ -1831,9 +1838,9 @@ fn session_between_render_and_click() {
     )
     .expect("config");
     install(&mut s, Model::read(config.path()));
-    s.reveal("Go", "›");
-    s.hit("Go");
-    s.hit("Mark go");
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
+    s.hit("Approve");
     install(&mut s, Model::read(config.path()));
     coordinator_at(&root);
     s.hit("Start coordinator");
@@ -2207,8 +2214,8 @@ echo 'alpha: started at t42'"#,
     let load = || Model::read(config.path());
     fs::File::create_new(bin.join("offline")).expect("offline");
     install(&mut s, load());
-    s.reveal("Go", "›");
-    s.hit("Go");
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
     s.app.update(|cx| {
         assert!(
             !cx.global::<super::Targets>()
@@ -2218,12 +2225,12 @@ echo 'alpha: started at t42'"#,
     });
     fs::remove_file(bin.join("offline")).expect("online");
     install(&mut s, load());
-    s.hit("Mark go");
+    s.hit("Approve");
     install(&mut s, load());
     s.bounds("Runs launch probe");
     assert!(!s.visible("Go start coordinator"));
     s.check_selectable(
-        "No coordinator is running for alpha. 1 Go mark is waiting.",
+        "No coordinator is running for alpha. 1 approval is waiting.",
         "No coordinator",
     );
     s.check_selectable("Runs launch probe", "Runs launch");
@@ -2262,7 +2269,7 @@ fn unlabelled_requires_click() {
     s.bounds("Start coordinator");
     assert!(!s.visible("Coordinator: t42"));
     s.hit("Decisions");
-    s.hit("Go");
+    s.hit("Work approvals");
     assert!(!bin.join("labels").exists());
     s.hit("choose t42");
     assert_eq!(
@@ -2294,11 +2301,11 @@ fn choose_live_session() {
     };
     assert_eq!(observe().state(false), State::Choose);
     s.shell.update(&mut s.app, |shell,_| {
-        assert_eq!(shell.connection_text(&root,false).as_deref(),Some("Two agent sessions are running for alpha (t42, t43). Choose one in Go. · Configured address unavailable: t999"));
+        assert_eq!(shell.connection_text(&root,false).as_deref(),Some("Two agent sessions are running for alpha (t42, t43). Choose one in Work approvals. · Configured address unavailable: t999"));
     });
     assert_eq!(observe().stale, ["t999"]);
     s.hit("Decisions");
-    s.hit("Go");
+    s.hit("Work approvals");
     s.check_selectable("t43 · t43 · pi · age unknown", "t43");
     s.app.update(|cx| {
         assert!(
@@ -2328,7 +2335,7 @@ fn catch_up_once() {
     let root = s.dir.path().join("alpha");
     reload(&mut s, None);
     s.hit("test-1.1");
-    s.hit("Mark go");
+    s.hit("Approve");
     reload(&mut s, None);
     assert_eq!(
         s.state()
@@ -2338,7 +2345,7 @@ fn catch_up_once() {
         Some("No coordinator is running for alpha. 1 Go mark is waiting.")
     );
     s.check_selectable(
-        "No coordinator is running for alpha. 1 Go mark is waiting.",
+        "No coordinator is running for alpha. 1 approval is waiting.",
         "No coordinator",
     );
     let offline = env::temp_dir().join("offline");
@@ -2347,7 +2354,7 @@ fn catch_up_once() {
     s.shell.update(&mut s.app, |shell, _| {
         assert_eq!(
             shell.connection_text(&root, false).as_deref(),
-            Some("Herdr is unavailable for alpha. 1 Go mark is waiting.")
+            Some("Herdr is unavailable for alpha. 1 approval is waiting.")
         );
     });
     fs::remove_file(offline).expect("online");
@@ -2558,7 +2565,7 @@ fn replaced_coordinator() {
     coordinator_at(&root);
     reload_override(&mut s);
     s.hit("test-1.1");
-    s.hit("Mark go");
+    s.hit("Approve");
     reload_override(&mut s);
     reload_override(&mut s);
     assert!(
@@ -2607,13 +2614,9 @@ fn go_wording_on_graph_and_reader() {
     }
     for width in [658., 1198.] {
         for (mark, label, action) in [
-            (
-                Some("test-1"),
-                "Go via test-1",
-                "Keep Go if the epic loses it",
-            ),
-            (Some("test-1.1"), "Go", "Remove go"),
-            (None, "", "Mark go"),
+            (Some("test-1"), "Approved via test-1", "Approve separately"),
+            (Some("test-1.1"), "Approved", "Withdraw approval"),
+            (None, "", "Approve"),
         ] {
             let mut s = Session::sized(width, 689.);
             stub(s.dir.path(), "echo '[]'");
@@ -2626,7 +2629,7 @@ fn go_wording_on_graph_and_reader() {
             }
             reload(&mut s, Some("t99"));
             s.graph();
-            for status in ["Go", "Go via test-1"] {
+            for status in ["Approved", "Approved via test-1"] {
                 assert_eq!(
                     s.visible(&format!("node test-1.1 {status}")),
                     label == status
@@ -2634,26 +2637,26 @@ fn go_wording_on_graph_and_reader() {
             }
             s.hit("test-1.1");
             s.draw();
-            for status in ["Go", "Go via test-1"] {
+            for status in ["Approved", "Approved via test-1"] {
                 assert_eq!(s.visible(&format!("reader {status}")), label == status);
             }
-            for button in ["Keep Go if the epic loses it", "Remove go", "Mark go"] {
+            for button in ["Approve separately", "Withdraw approval", "Approve"] {
                 assert_eq!(s.visible(button), action == button);
             }
             if mark == Some("test-1") {
                 watch_shot(&mut s, &format!("inherited-{width}"));
                 s.hit(action);
                 s.draw();
-                assert!(s.visible("Remove go"));
+                assert!(s.visible("Withdraw approval"));
                 let mut repo = docket_core::Repository::load(&root).unwrap();
                 let owner = Some(docket_core::Role::Owner);
                 repo.edit_go("test-1", false, owner).unwrap();
                 assert_eq!(repo.go_source("test-1.1").unwrap().id, "test-1.1");
                 repo.edit_go("test-1", true, owner).unwrap();
-                s.hit("Remove go");
+                s.hit("Withdraw approval");
                 s.draw();
-                assert!(s.visible("reader Go via test-1"));
-                assert!(!s.visible("Mark go"));
+                assert!(s.visible("reader Approved via test-1"));
+                assert!(!s.visible("Approve"));
             }
         }
     }
@@ -2678,7 +2681,8 @@ fn ended_turn_on_go_and_board() {
         if width < 800. {
             s.hit("Decisions");
         }
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         let state = s.state();
         watch_shot(&mut s, &format!("go-{width}"));
         if width < 800. {
@@ -2692,16 +2696,12 @@ fn ended_turn_on_go_and_board() {
         assert_eq!(state.pickup_by_repo[&root]["test-1.1"].pickup, "turn_ended");
         assert_eq!(state.stalled_by_repo[&root], 1);
         let repo = docket_core::Repository::load(&root).unwrap();
-        s.shell
-            .update(&mut s.app, |shell, _| shell.dashboard(&repo))
-            .rows
-            .iter()
-            .flat_map(|row| &row.cells)
-            .flat_map(|cell| &cell.cards)
-            .find(|card| {
-                card.ticket.id == "test-1.1" && card.compact.as_deref() == Some("turn ended")
-            })
-            .expect("Board names the ended turn");
+        let board = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.dashboard(&repo));
+        let [_, ready, building, _] = &board.headers;
+        assert_eq!((ready.count, building.count), (0, 1));
+        s.text_at("turn ended · awaiting coordinator", 0);
 
         stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
         s.wait(120_000);
@@ -2757,7 +2757,8 @@ fn stalled_go_group_and_status_follow_the_same_observation() {
         if width < 800. {
             s.hit("Decisions");
         }
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         let state = s.state();
         assert_eq!(state.stalled_by_repo[&root], 3);
         assert_eq!(
@@ -2765,7 +2766,7 @@ fn stalled_go_group_and_status_follow_the_same_observation() {
             "blocked by test-1.2, which is stalled"
         );
         assert_eq!(state.go_by_repo[&root], 2);
-        assert!(s.bounds("Stalled").bottom() < s.bounds("Not ready yet").top());
+        assert!(s.bounds("Stalled").bottom() < s.bounds("Blocked, awaiting approval").top());
         s.bounds("3 stalled");
         watch_shot(&mut s, &format!("stalled-{width}"));
         s.text_at("Nothing is working on this", 0);
@@ -2823,10 +2824,11 @@ fn pending_go_clicks() {
         if width < 800. {
             s.hit("Decisions");
         }
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         assert_eq!(s.state().go_by_repo[&root], 3);
         watch_shot(&mut s, &format!("decisions-{width}"));
-        s.hit("Mark all go");
+        s.hit("Approve all ready");
         s.hit("Confirm");
         assert_eq!(s.state().go_by_repo[&root], 2);
         s.hit("mark go test-1.2");
@@ -2859,12 +2861,13 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
             .unwrap();
     }
     reload(&mut s, None);
-    s.hit("Go");
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
     s.hit("park go test-1.2");
     s.hit("Park");
     reload(&mut s, None);
     assert_eq!(s.state().go_by_repo[&root], 2);
-    s.hit("Mark all go");
+    s.hit("Approve all ready");
     s.hit("Cancel");
     let marked = || {
         docket_core::Repository::load(&root)
@@ -2875,7 +2878,7 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
             .collect::<Vec<_>>()
     };
     assert_eq!(marked(), Vec::<String>::new());
-    s.hit("Mark all go");
+    s.hit("Approve all ready");
     fs::OpenOptions::new()
         .append(true)
         .open(&first)
@@ -2883,9 +2886,10 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
         .write_all(b"New information.\n")
         .unwrap();
     s.hit("Confirm");
+    s.bounds("Not saved. alpha: Ready work changed. Review Work approvals. Try again.");
     assert_eq!(marked(), Vec::<String>::new());
     reload(&mut s, None);
-    s.hit("Mark all go");
+    s.hit("Approve all ready");
     s.hit("Confirm");
     assert_eq!(marked(), ["test-1.1", "test-1.3"]);
     reload(&mut s, None);
@@ -2917,7 +2921,7 @@ fn backlog_approval_refuses_an_unseen_edit() {
         .unwrap()
         .write_all(b"Changed scope.\n")
         .unwrap();
-    s.hit("backlog Mark go test-1.1");
+    s.hit("backlog Approve test-1.1");
     let repo = docket_core::Repository::load(&root).unwrap();
     assert_eq!(repo.backlog().len(), 1);
     assert!(repo.get("test-1.1").unwrap().own_go().is_none());
@@ -2991,7 +2995,7 @@ fn backlog_history_never_parks_or_brings_back() {
     assert_eq!(messages(), sent);
     approve_epic(&root);
     refresh(&mut s);
-    s.hit("Bring back");
+    s.hit("Use epic approval");
     refresh(&mut s);
     let active = fs::read(&ticket).expect("active");
     assert_ne!(active, parked);
@@ -3105,13 +3109,13 @@ fn backlog_round_trip() {
         assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
         s.hit("Close");
         assert_eq!(s.state().tickets, "Backlog");
-        s.hit("backlog Mark go test-1.1");
+        s.hit("backlog Approve test-1.1");
         refresh(&mut s);
         assert_eq!(read().ready_go(None, None).len(), 1);
         s.hit("backlog Undo test-1.1");
         refresh(&mut s);
         assert!(read().get("test-1.1").unwrap().own_go().is_none());
-        s.hit("Bring back");
+        s.hit("Use epic approval");
         refresh(&mut s);
         assert_eq!(s.state().go_by_repo[&root], 0);
         assert_eq!(s.state().backlog[&root], ["test-1.1"]);
@@ -3332,7 +3336,8 @@ fn two_tickets_one_build() {
     reload(&mut s, Some("t99"));
     s.bounds("Builds 1/8");
     assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
-    s.hit("Go");
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
     s.bounds("building test-1.1");
     s.bounds("building test-2");
     assert!(!s.visible("Choose Set build limit below to let approved work start."));
@@ -3433,7 +3438,8 @@ fn pickup_rows() {
         if width < 880. {
             s.hit("Decisions");
         }
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         assert_eq!(s.state().tickets, "Backlog");
         for label in [
             "building test-1.1",
@@ -3501,7 +3507,7 @@ fn pickup_edges() {
     assert_eq!(messages(), "");
     // An owner step has no Mark go button, so it is not in the Go count.
     s.hit("Decisions");
-    s.hit("Go");
+    s.hit("Work approvals");
     s.bounds("waiting on you test-1.1");
     assert_eq!(s.state().go_by_repo[&root], 0);
     repo().release(id).unwrap();
@@ -3573,10 +3579,10 @@ fn go_tab_wakes_once() {
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     reload(&mut s, Some("t99"));
-    s.reveal("Go", "›");
-    s.hit("Go");
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
     assert_eq!(s.state().go_by_repo[&root], 1);
-    s.hit("Mark go");
+    s.hit("Approve");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
     assert_eq!(s.state().go_by_repo[&root], 0);
@@ -3612,7 +3618,7 @@ fn stale_claim_go() {
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
     s.draw();
-    s.hit("Mark go");
+    s.hit("Approve");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
     assert!(
@@ -3633,7 +3639,7 @@ fn busy_queue() -> Session {
     fs::File::create_new(env::temp_dir().join("busy")).expect("busy");
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
-    s.hit("Mark go");
+    s.hit("Approve");
     reload(&mut s, Some("t99"));
     assert_eq!(messages(), "");
     reload(&mut s, Some("t99"));
@@ -3672,12 +3678,13 @@ fn go_tab_retries_single_and_batch_while_another_checkout_is_open() {
         let busy = env::temp_dir().join("busy");
         fs::File::create_new(&busy).expect("busy");
         reload_both(&mut s);
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         if batch {
-            s.hit("Mark all go");
+            s.hit("Approve all ready");
             s.hit("Confirm");
         } else {
-            s.hit("Mark go");
+            s.hit("Approve");
         }
         s.hit("beta");
         reload_both(&mut s);
@@ -3854,7 +3861,7 @@ fn marked() -> Session {
     stub(s.dir.path(), "echo '[]'");
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
-    s.hit("Mark go");
+    s.hit("Approve");
     s
 }
 
@@ -3993,7 +4000,7 @@ fn queue() {
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
     s.draw();
-    s.hit("Mark go");
+    s.hit("Approve");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
     let line =

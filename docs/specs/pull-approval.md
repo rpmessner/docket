@@ -48,6 +48,19 @@ ID to the final accept entry or watched receipt. A different head, even a clean
 base update, needs another click. Headless records count only for already merged
 history. The old hook cannot enforce this. Don't wait for this decision to fix it.
 
+### Current readers after docket-fq7
+
+For the same URL, an older headless acceptance and a later acceptance for head H
+can coexist. `Questions::list` returns both. Activity (`accepted_pull`) sees both.
+For an open pull at H, only the second passes `approves(url, H, false)`. Readers
+check for any match, not exactly one record per URL. For merged history at H,
+`approves(url, H, true)` accepts both; only the second proves which head was approved.
+
+`pull show --json` reads neither question. `approval_store: "watch"` identifies
+its top-level local receipt lookup, not the separate live `verdict`. After merge it still
+returns `approved: false` without a watch receipt and `approved: true` with one.
+That field does not establish that the merged head matched the receipt.
+
 ## Two choices for the same click
 
 | | A. Keep two formats, rejected | B. One pull receipt, chosen |

@@ -61,7 +61,7 @@ pub(super) fn age(start: Option<u64>) -> String {
     }
 }
 
-pub(super) fn choice(name: &str, link: &Link) -> String {
+pub(super) fn choice(name: &str, link: &Link, tab: &str) -> String {
     let addresses = link
         .sessions
         .iter()
@@ -69,9 +69,13 @@ pub(super) fn choice(name: &str, link: &Link) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     match link.sessions.len() {
-        1 => format!("An agent session is running for {name} ({addresses}). Choose it in Go."),
-        2 => format!("Two agent sessions are running for {name} ({addresses}). Choose one in Go."),
-        n => format!("{n} agent sessions are running for {name} ({addresses}). Choose one in Go."),
+        1 => format!("An agent session is running for {name} ({addresses}). Choose it in {tab}."),
+        2 => {
+            format!("Two agent sessions are running for {name} ({addresses}). Choose one in {tab}.")
+        }
+        n => {
+            format!("{n} agent sessions are running for {name} ({addresses}). Choose one in {tab}.")
+        }
     }
 }
 
@@ -119,7 +123,7 @@ impl Shell {
         let warning = if detail {
             None
         } else {
-            self.coordinator_warning(root)
+            self.window_warning(root)
         };
         let mut text = match link.state(self.delivery_trouble(root)) {
             State::Starting | State::Focusing => return None,
@@ -156,7 +160,7 @@ impl Shell {
                 }
                 summary
             }
-            State::Choose => choice(&crate::model::name(root), link),
+            State::Choose => choice(&crate::model::name(root), link, "Work approvals"),
             State::Offline => warning.unwrap_or_else(|| "Cannot verify sessions in Herdr.".into()),
             State::Uncovered => warning.unwrap_or_else(|| absent(root)),
         };

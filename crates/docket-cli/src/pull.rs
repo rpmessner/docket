@@ -67,6 +67,7 @@ enum History<'a> {
 
 #[derive(Serialize)]
 struct Show<'a> {
+    approval_store: &'static str,
     #[serde(flatten)]
     history: History<'a>,
     verdict: Report<'a>,
@@ -93,7 +94,11 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         reason,
     };
     if json {
-        output::json(&Show { history, verdict })
+        output::json(&Show {
+            approval_store: "watch",
+            history,
+            verdict,
+        })
     } else {
         let mut out = io::stdout().lock();
         if let History::Found(record) = history {

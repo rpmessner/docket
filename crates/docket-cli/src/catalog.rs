@@ -139,7 +139,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "pull show",
         "Check the live pull and show watched approval history.",
         "<url>",
-        "The v1 verdict is a preview, not merge permission. The existing guards still require an answered question.",
+        "Local watch receipts do not report merge state. The live verdict is a preview,\nnot merge permission. For repos with tickets verify the answered question.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "Top-level approved is watched history. verdict checks the live head for repos and watch entries."
@@ -294,7 +294,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "check",
         "Validate tickets and document paths.",
-        "[--all]",
+        "[--all] [--clean-closed ID]",
         "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
         &[
             (
@@ -305,7 +305,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--clean-closed",
                 "ID",
-                "Remove one stale Go mark after the ticket is closed in the main checkout. Run there only."
+                "Coordinators only: once the ticket is\n                          closed in the main checkout, run there to remove\n                          only its stale Go mark."
             ),
             (
                 "--clean-go",

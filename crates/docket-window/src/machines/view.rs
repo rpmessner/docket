@@ -553,7 +553,7 @@ impl Shell {
             (Tab::Questions, "Questions", questions),
             (Tab::Steps, "Your steps", steps),
             (Tab::Pulls, "Pull requests", pulls),
-            (Tab::Go, "Go", go),
+            (Tab::Go, "Work approvals", go),
         ] {
             let active = s.prefs.page.tab == tab;
             let page = Page {
@@ -923,12 +923,12 @@ fn section(
         }
         Tab::Go => {
             let data = &sections.go;
-            list = list.children(failure(s, p, name, "Go", data));
+            list = list.children(failure(s, p, name, "Work approvals", data));
             for approved in [false, true] {
                 list = list.child(Shell::go_heading(if approved {
                     "Approved"
                 } else {
-                    "Go decisions"
+                    "Awaiting approval"
                 }));
                 let mut empty = true;
                 for work in data
@@ -941,7 +941,7 @@ fn section(
                     let mut item = card(t, &source, format!("{} · {}", work.id, work.title))
                         .child(format!("P{} · {}", work.priority, work.progress));
                     if let Some(id) = &work.approved_by {
-                        item = item.child(format!("Go from {id}"));
+                        item = item.child(format!("Approved via {id}"));
                     }
                     if let Some(reason) = &work.hold {
                         item = item.child(format!("Held: {reason}"));
@@ -953,10 +953,10 @@ fn section(
                 }
                 if empty && data.error.is_none() {
                     let message = if approved {
-                        format!("No approved work on {name}. Go marks stay on each machine.")
+                        format!("No approved work on {name}. Approvals stay on each machine.")
                     } else {
                         format!(
-                            "No tickets need a Go decision on {name}. Questions are on the Questions tab."
+                            "No tickets need approval on {name}. Questions are on the Questions tab."
                         )
                     };
                     list = list.child(line(message).px_3().text_color(rgb(t.muted)));

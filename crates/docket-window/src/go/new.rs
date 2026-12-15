@@ -38,7 +38,7 @@ impl Receipt {
                 } else {
                     count.to_string()
                 };
-                format!("Marked {label} go")
+                format!("Approved {label}")
             }
         }
     }

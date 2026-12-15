@@ -39,16 +39,23 @@ fn matches_origin(path: &Path, slug: &str) -> Result<bool, Verdict> {
 
 fn matches_url(url: &str, slug: &str) -> bool {
     let remote = url.trim().to_ascii_lowercase();
-    let supported = [
-        "https://github.com/",
-        "git@github.com:",
-        "ssh://git@github.com/",
-    ];
-    supported.iter().any(|prefix| remote.starts_with(prefix))
-        && !remote.ends_with("//")
-        && Remote::parse(&remote)
-            .repo()
-            .is_some_and(|repo| repo.slug().eq_ignore_ascii_case(slug))
+    let Remote::Hosted(repo) = Remote::parse(&remote) else {
+        return false;
+    };
+    // Narrow the display parser to the guard's three origin spellings.
+    let home = repo.home();
+    let Some(host) = home
+        .strip_prefix("https://")
+        .and_then(|s| s.split_once('/').map(|(host, _)| host))
+    else {
+        return false;
+    };
+    let remote = remote.strip_suffix('/').unwrap_or(&remote);
+    let origin = remote.strip_suffix(".git").unwrap_or(remote);
+    repo.slug().eq_ignore_ascii_case(slug)
+        && (origin == home
+            || origin == format!("git@{host}:{}", repo.slug())
+            || origin == format!("ssh://git@{host}/{}", repo.slug()))
 }
 
 impl<'a> Store<'a> {

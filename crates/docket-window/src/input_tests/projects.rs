@@ -252,7 +252,7 @@ fn grouped_board_reader_keeps_its_checkout_through_history() {
     assert_eq!(s.state().ticket_selection.as_deref(), Some("alpha-1.1"));
     s.side(gpui::NavigationDirection::Back);
     s.side(gpui::NavigationDirection::Forward);
-    s.hit("Mark go");
+    s.hit("Approve");
     assert!(s.dir.path().join("alpha/.git/docket/go/alpha-1.1").exists());
     assert!(!s.dir.path().join("gamma/.git/docket/go/alpha-1.1").exists());
 }
@@ -262,7 +262,7 @@ fn grouped_backlog_writes_to_the_row_checkout() {
     let mut s = three_projects(1198.);
     s.hit("Backlog tab");
     s.draw();
-    s.hit("backlog Mark go alpha-2");
+    s.hit("backlog Approve alpha-2");
     s.draw();
     for name in ["alpha", "beta", "gamma"] {
         let repo = docket_core::Repository::load(&s.dir.path().join(name)).expect("load");
@@ -387,7 +387,11 @@ fn one_needs_you_count_opens_the_breakdown() {
             s.draw();
             capture(&mut s, &format!("{width}-{mode}-details"));
             assert!(s.visible("Approve"));
-            for label in ["Questions", "Your steps", "Pull requests", "Go"] {
+            for label in ["Questions", "Your steps", "Pull requests", "Work approvals"] {
+                if !s.visible(label) {
+                    s.bounds("› pending 1");
+                    s.reveal(label, "›");
+                }
                 assert!(s.visible(&format!("{label} badge 1")), "{label}");
             }
             s.hit("beta");

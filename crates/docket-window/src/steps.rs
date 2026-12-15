@@ -308,10 +308,18 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
+        let follow_up = r.then.trim();
+        if follow_up.is_empty()
+            || r.ticket
+                .as_ref()
+                .is_some_and(|id| follow_up == format!("Resume {id}"))
+        {
+            return div().hidden();
+        }
         div()
             .text_color(rgb(t.muted))
             .text_size(px(13.))
-            .child(pane.plain(cx, format!("Agent's next step: {}", r.then)))
+            .child(pane.plain(cx, format!("Agent's next step: {follow_up}")))
     }
 
     pub(super) fn trial_card(

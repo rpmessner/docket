@@ -176,7 +176,17 @@ impl Shell {
         self.failed_wake(root).is_some() || self.failed_answers(root) > 0
     }
 
+    // Preserve the wording in WindowState.coordinator_warnings for control clients.
     pub(super) fn coordinator_warning(&self, root: &Path) -> Option<String> {
+        self.warning_text(root, false)
+    }
+
+    pub(super) fn window_warning(&self, root: &Path) -> Option<String> {
+        self.warning_text(root, true)
+    }
+
+    fn warning_text(&self, root: &Path, window: bool) -> Option<String> {
+        let tab = if window { "Work approvals" } else { "Go" };
         let model = self.model.as_ref()?;
         let link = model.routes.get(root)?;
         let route = &link.route;
@@ -186,12 +196,14 @@ impl Shell {
             if let Some(entry) = self.failed_wake(root) {
                 let reason = entry.reason.as_deref().unwrap_or("no reply");
                 return Some(if entry.state == Receipt::Uncertain {
+                    let subject = if window { "Approvals" } else { "Go marks" };
                     format!(
-                        "Go marks for {name} may not have reached the coordinator ({reason}). Check for an unsent draft, then run docket capacity."
+                        "{subject} for {name} may not have reached the coordinator ({reason}). Check for an unsent draft, then run docket capacity."
                     )
                 } else {
+                    let object = if window { "approvals" } else { "Go marks" };
                     format!(
-                        "Could not send Go marks for {name}: {reason}. Run docket capacity in the coordinator terminal."
+                        "Could not send {object} for {name}: {reason}. Run docket capacity in the coordinator terminal."
                     )
                 });
             }
@@ -200,7 +212,9 @@ impl Shell {
                     .keys()
                     .any(|id| self.pickup_warning(root, id).is_some())
             }) {
-                return Some(format!("Approved work in {name} is unclaimed. Check Go."));
+                return Some(format!(
+                    "Approved work in {name} is unclaimed. Check {tab}."
+                ));
             }
             return (answers > 0).then(|| {
                 format!("Answers waiting for {name}: {answers}. Choose Resend in Questions.")
@@ -217,8 +231,15 @@ impl Shell {
         });
         let waiting = docket_core::coordinator::Route::waiting(marks, answers)?;
         if link.state(false) == docket_core::coordinator::link::State::Choose {
-            return Some(crate::connection::choice(&name, link));
+            return Some(crate::connection::choice(&name, link, tab));
         }
+        let waiting = if window {
+            waiting
+                .replace("Go marks waiting:", "Approvals waiting:")
+                .replace(" Go mark", " approval")
+        } else {
+            waiting
+        };
         Some(format!("{route} for {name}. {waiting}."))
     }
 

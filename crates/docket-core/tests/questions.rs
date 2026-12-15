@@ -70,6 +70,38 @@ mod tests {
     }
 
     #[test]
+    fn headless_acceptance_does_not_shadow_a_later_head_approval() {
+        let (_dir, store) = fixture();
+        let url = "https://github.com/demo/alpha/pull/7";
+        let old = store
+            .create(Draft {
+                ticket: None,
+                pull: Some(url.into()),
+                evidence: vec![],
+                ..draft()
+            })
+            .expect("legacy confirmation");
+        store
+            .respond(&old, Action::Accept)
+            .expect("headless accept");
+        let new = store.approve_pull(url.into(), HEAD).expect("approve head");
+        let cards = store.list().expect("replay both approvals");
+        let matching = |merged| {
+            cards
+                .iter()
+                .filter(|q| q.approves(url, HEAD, merged))
+                .map(|q| &q.header.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(matching(false), [&new.header.id]);
+        let history = matching(true);
+        assert_eq!(history.len(), 2);
+        assert!(history.contains(&&old.header.id));
+        assert!(history.contains(&&new.header.id));
+        assert!(cards.iter().all(|q| q.accepted_pull(url)));
+    }
+
+    #[test]
     fn closing_a_ticket_does_not_block_its_legacy_confirmation() {
         let (dir, store) = fixture();
         let other = "https://github.com/demo/alpha/pull/8";
