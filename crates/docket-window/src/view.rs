@@ -578,6 +578,23 @@ impl Shell {
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))
             .capture_key_down(cx.listener(Self::answer_key))
+            // Split view already forwards the desk's first Tab via divider_key.
+            .when(
+                !self.split_visible() && self.current() == State::Dashboard,
+                |root| {
+                    root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
+                        if e.keystroke.key == "tab"
+                            && s.desk_focus.as_ref().is_some_and(|h| h.is_focused(w))
+                        {
+                            if e.keystroke.modifiers.shift {
+                                w.focus_prev(cx);
+                            } else {
+                                w.focus_next(cx);
+                            }
+                        }
+                    }))
+                },
+            )
             .when(
                 !self.split_visible()
                     && self.decisions_visible()

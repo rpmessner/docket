@@ -11,7 +11,16 @@ struct Number {
     theme: Theme,
 }
 
+pub(super) fn board_copy(id: &str, theme: Theme) -> impl IntoElement + use<> {
+    Number {
+        id: id.to_owned(),
+        presentation: Presentation::Board,
+        theme,
+    }
+}
+
 enum Presentation {
+    Board,
     Inline {
         selected: bool,
     },
@@ -58,6 +67,10 @@ pub(crate) fn named_line(content: Div, source: &str, id: &str, t: Theme) -> Div 
 impl Presentation {
     fn style(&self, d: Stateful<Div>, t: Theme) -> Stateful<Div> {
         match self {
+            Self::Board => d
+                .focusable()
+                .opacity(0.)
+                .group_hover("board-number", |d| d.opacity(1.)),
             Self::Inline { selected } => d.focusable().when(!selected, |d| {
                 d.opacity(0.)
                     .group_hover("ticket-number", |d| d.opacity(1.))
@@ -99,7 +112,7 @@ impl RenderOnce for Number {
         let key = copy.clone();
         let compact = matches!(
             self.presentation,
-            Presentation::ListOverlay { compact: true, .. }
+            Presentation::Board | Presentation::ListOverlay { compact: true, .. }
         );
         div()
             .id(SharedString::from(format!("copy-number-{id}")))
@@ -117,15 +130,20 @@ impl RenderOnce for Number {
             .tab_stop(true)
             .tab_index(1)
             .focus(|d| d.opacity(1.).text_color(rgb(t.accent)))
-            .child(
-                div()
-                    .map(|d| match self.presentation {
-                        Presentation::ListOverlay { .. } => d.flex_none().whitespace_nowrap(),
-                        Presentation::Inline { .. } => d.min_w_0().truncate(),
-                    })
-                    .map(crate::hit!(format!("Parent ID {id}")))
-                    .child(id),
-            )
+            .when(!matches!(self.presentation, Presentation::Board), |row| {
+                row.child(
+                    div()
+                        .map(|d| {
+                            if matches!(self.presentation, Presentation::ListOverlay { .. }) {
+                                d.flex_none().whitespace_nowrap()
+                            } else {
+                                d.min_w_0().truncate()
+                            }
+                        })
+                        .map(crate::hit!(format!("Parent ID {id}")))
+                        .child(id),
+                )
+            })
             .child(
                 div()
                     .id("copy-ticket")
