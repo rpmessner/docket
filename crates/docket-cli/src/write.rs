@@ -182,6 +182,9 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         let by = std::env::var("HC_TERMINAL_ID")
             .map_err(|_missing| usage("run hold in a Herdr terminal"))?;
         let target = options.get("--waits-on").copied().unwrap_or("rescope");
+        if target == "owner" {
+            crate::pull::wording::check_instruction(reason, None)?;
+        }
         let hold = repo.hold(
             id,
             reason,
