@@ -3,6 +3,9 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::process::{Command, Output};
 
+/// A complete ticket body for a design change (docket refuses incomplete ones).
+const DESIGN_BODY: &str = "## For you\nA badge.\n## Why now\nIt is missing.\n## Touches\nBadge.\n## Leaves alone\nSorting.\n## How to check\nLook at it.\n## Risk or cost\nNone.\n## Visual change\nYes\n";
+
 fn docket(repo: &Repo, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_docket"))
         .current_dir(&repo.cwd)
@@ -19,7 +22,14 @@ fn docket(repo: &Repo, args: &[&str]) -> Output {
 fn hold_accepts_an_open_design_question_in_a_configured_repo() {
     let repo = setup();
     for args in [
-        &["update", "test-1", "--labels", "design"][..],
+        &[
+            "update",
+            "test-1",
+            "--labels",
+            "design",
+            "--body",
+            DESIGN_BODY,
+        ][..],
         &["go", "test-1", "--owner"],
     ] {
         let out = docket(&repo, args);
@@ -138,7 +148,17 @@ fn launcher_contract() {
     let approved = record(&repo, &id);
     assert_eq!(approved, expected);
 
-    let other = docket(&repo, &["new", "Other badge", "--labels", "design"]);
+    let other = docket(
+        &repo,
+        &[
+            "new",
+            "Other badge",
+            "--labels",
+            "design",
+            "--body",
+            DESIGN_BODY,
+        ],
+    );
     assert!(other.status.success(), "{other:?}");
     let launch: Ticket = serde_json::from_slice(&other.stdout).expect("other ticket");
     assert_eq!(launch.labels, ["design"]);
