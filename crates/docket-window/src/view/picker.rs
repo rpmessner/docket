@@ -374,7 +374,8 @@ impl Shell {
         } else {
             Choice::Project(repo.root.clone())
         };
-        let button = |cx: &Context<Self>| {
+        let named = !self.all_projects() && !model.parked.contains(&repo.root);
+        let button = |cx: &Context<Self>, tight: bool| {
             t.button_frame("project-picker", false)
                 .h(px(28.))
                 .rounded(px(7.))
@@ -392,23 +393,30 @@ impl Shell {
                         div().child("Projects")
                     } else if !self.all_projects() && model.repos.len() <= 5 {
                         let name = current.label();
-                        let label = div().min_w_0().truncate().child(name.clone());
-                        Self::marked_name(&name, label, t)
+                        let label = div()
+                            .min_w_0()
+                            .truncate()
+                            .map(crate::hit!("picker text"))
+                            .child(name.clone());
+                        Self::marked_name(&name, label, t).when(tight, Styled::gap_1)
                     } else {
                         self.project_label(&current, t, None)
                     },
                 )
+                .when(tight, |b| b.px_0().gap_1())
                 .child(Icon::Down.draw(13., t.muted))
                 .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx)))
         };
         if model.repos.len() <= 5 {
-            let fixed = row().child(self.machine_bar(t, cx)).child(button(cx));
-            // Two gutters and the two gaps not included in the measured row.
-            let available = u32::from(self.size.width)
-                .saturating_sub(40)
-                .saturating_sub(width(fixed, window, cx));
-            // Compact picker padding from 14 to 4 on each side before scrolling.
-            let compact = available.saturating_add(20);
+            // Two gutters and three gaps around the spacer and scroller.
+            let budget = u32::from(self.size.width)
+                .saturating_sub(48)
+                .saturating_sub(width(self.machine_bar(t, cx), window, cx));
+            let natural = width(row().child(button(cx, false)), window, cx);
+            let compact = natural.saturating_sub(20);
+            // Tight picker: 18px mark, two 4px gaps, 27px text and 13px arrow.
+            let minimum = if named { compact.min(66) } else { compact };
+            let available = budget.saturating_sub(minimum);
             let mut needed = 0_u32;
             let mut whole = 0;
             let mut include = |item_width: u32| {
@@ -416,7 +424,7 @@ impl Shell {
                     needed = needed.saturating_add(8);
                 }
                 needed = needed.saturating_add(item_width);
-                if needed <= compact {
+                if needed <= available {
                     whole = needed;
                 }
             };
@@ -430,18 +438,21 @@ impl Shell {
                 switcher = switcher.child(self.repo_button(t, i, r, cx));
             }
             // Leave the next project entirely beyond the initial viewport.
-            if needed > compact && (whole > 0 || model.requests.is_empty()) {
+            if needed > available && (whole > 0 || model.requests.is_empty()) {
                 switcher = switcher.max_w(gpui::Pixels::from(whole));
             }
+            let room = budget.saturating_sub(needed);
+            let tight = named && room < compact;
             return header.child(div().flex_1()).child(switcher).child(
-                button(cx)
+                button(cx, tight)
                     .flex_none()
-                    .when(needed > available, Styled::px_1),
+                    .when(!tight && room < natural, Styled::px_1)
+                    .when(tight, |b| b.max_w(gpui::Pixels::from(room.max(minimum)))),
             );
         }
         let fixed = row()
             .child(self.machine_bar(t, cx))
-            .child(button(cx))
+            .child(button(cx, false))
             .children(
                 model
                     .requests
@@ -454,7 +465,7 @@ impl Shell {
             .saturating_sub(width(fixed, window, cx));
         let header = header.child(switcher).child(div().flex_1());
         self.shortcuts(header, model, available, window, cx)
-            .child(button(cx))
+            .child(button(cx, false))
     }
     pub(super) fn project_menu(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
         let menu = self.picker.menu.as_ref()?;
