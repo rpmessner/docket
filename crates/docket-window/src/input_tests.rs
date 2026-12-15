@@ -540,10 +540,12 @@ struct Session {
     dir: tempfile::TempDir,
 }
 mod approved_work;
+mod card_titles;
 mod choose_project;
 mod list_sign;
 mod machines;
 mod new_decisions;
+mod reader_park;
 mod scope_card;
 
 const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
@@ -805,6 +807,16 @@ impl Session {
         asker: Option<docket_core::question::Asker>,
         evidence: &str,
     ) -> (docket_core::question::Questions, String) {
+        self.ask_named(asker, evidence, "Ready?", "test-1.1", "Yes")
+    }
+    fn ask_named(
+        &mut self,
+        asker: Option<docket_core::question::Asker>,
+        evidence: &str,
+        title: &str,
+        ticket: &str,
+        recommendation: &str,
+    ) -> (docket_core::question::Questions, String) {
         use docket_core::question::{Draft, Kind, Questions};
         let repo = self.dir.path().join("alpha");
         assert!(
@@ -815,19 +827,20 @@ impl Session {
                 .expect("git")
                 .success()
         );
+        let (prefix, _) = ticket.split_once('-').unwrap();
         fs::File::create(repo.join("docket.toml"))
             .expect("config")
-            .write_all(b"prefix='test'\n")
+            .write_all(format!("prefix='{prefix}'\n").as_bytes())
             .expect("write");
         let store = Questions::open(&repo).expect("open");
         let question = store
             .create(Draft {
-                ticket: Some("test-1.1".into()),
+                ticket: Some(ticket.into()),
                 pull: None,
                 kind: Kind::Confirm,
-                title: "Ready?".into(),
+                title: title.into(),
                 ask: "Publish?".into(),
-                recommendation: Some("Yes".into()),
+                recommendation: Some(recommendation.into()),
                 options: Vec::new(),
                 evidence: vec![evidence.into()],
                 asked_by: asker,

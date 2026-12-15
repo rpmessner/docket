@@ -940,6 +940,7 @@ mod tests {
         shell.size.width = gpui::px(1600.);
         let mut roundtrip = |req: Request| {
             let (a, b) = UnixStream::pair().expect("socket");
+            let (a, b) = (a.into(), b.into());
             docket_wire::write(&a, &req, &[]).expect("request");
             let (input, _reader) = docket_wire::read(&b).expect("input");
             let (reply, body) = shell.request(input);
