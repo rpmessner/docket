@@ -64,30 +64,7 @@ struct Report<'a> {
     reason: Verdict,
 }
 
-#[derive(Serialize)]
-#[serde(untagged)]
-enum History<'a> {
-    Found(&'a Approval),
-    Missing { pull: &'a str, approved: bool },
-}
-
-#[derive(Serialize)]
-struct Show<'a> {
-    approval_store: &'static str,
-    #[serde(flatten)]
-    history: History<'a>,
-    verdict: Report<'a>,
-}
-
 pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
-    let record = Approval::read(url)?;
-    let history = record.as_ref().map_or(
-        History::Missing {
-            pull: url,
-            approved: false,
-        },
-        History::Found,
-    );
     let (head, reason) = match lookup(url) {
         Ok((head, reason)) => (Some(head), reason),
         Err(reason) => (None, reason),
@@ -100,14 +77,10 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         reason,
     };
     if json {
-        output::json(&Show {
-            approval_store: "watch",
-            history,
-            verdict,
-        })
+        output::json(&verdict)
     } else {
         let mut out = io::stdout().lock();
-        if let History::Found(record) = history {
+        if let Some(record) = Approval::read(url)? {
             writeln!(out, "{url}: legacy window approval at {}", record.at)
                 .map_err(CliError::Stdout)?;
         }

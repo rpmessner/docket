@@ -80,29 +80,17 @@ requires `--ticket`. A GitHub pull request URL in the title, ask or evidence is
 allowed for other decisions unless the title or ask includes the whole word
 merge, approve, land or ship (case-insensitive).
 
-For `watch`-only repos, Approve writes a local record, never a question. Run
-`docket pull show <url> --json` before merging. Require approved=true, by=owner,
-source=window, a timestamp at, the exact pull URL and head equal to GitHub's
-current head. On error or missing approval, stop. `approval_store: "watch"`
-means local receipts only. Even after merge, `approved: false` means no watch
-receipt, not that the owner refused. Never substitute this command for question
-verification in `repos`.
+Approve saves a receipt for the displayed head and notifies the coordinator:
 
-For `repos`, Approve records a confirm question with the pull request URL as `pull` and in
-`evidence`. The owner's `accept` answer satisfies the merge-approval hook.
-The window sends the repo's coordinator this notice:
+    [docket pull] Approved. Verify: docket pull show <url> --json
 
-    [docket question <id>] answered accept. Run: docket question show <id>
-
-For a terminal in `done` or `error`, the notice omits the answer:
-
-    [docket question <id>] answered. Run: docket question show <id>
-
-Run `docket question show <id> --json` before merging. Merge only if `kind` is
-`confirm`, `status` is `answered`, `answer` is `accept` and `pull` exactly matches
-the pull request URL. There is no Decline button. A written refusal such as
-`{"write":"no"}` is not `accept`. `[docket] <repo> #<number> closed without merge`
-means stop.
+Run `docket pull show <url> --json`. Require exit zero and exactly five keys:
+version=1, pull matching the exact URL, head equal to the full current GitHub
+commit ID, approved=true and reason=owner_approved. Otherwise stop. Old answers,
+legacy receipts and notices never authorize a merge. A changed head needs a
+fresh click. Use one literal --match-head-commit pin for that head. Never defer.
+Stop during cutover. Do not merge watch-only pulls until both guards have
+passed identical exact-version checks and enabled watch.
 
 ## Ask the owner and wait
 

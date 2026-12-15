@@ -33,6 +33,29 @@ fn open(width: f32, listing: &str) -> Session {
 }
 
 #[test]
+fn approval_does_not_create_an_answered_card() {
+    if !isolated("send_back::approval_does_not_create_an_answered_card") {
+        return;
+    }
+    let mut counts = Vec::new();
+    for width in [658., 1198.] {
+        let mut s = open(width, SAMPLE);
+        let (store, _) = s.ask(None);
+        let before = store.list().unwrap().len();
+        s.hit("Approve");
+        s.draw();
+        assert!(!s.visible("Approve"));
+        watch_shot(&mut s, &format!("approved-{width}"));
+        s.reveal("Answered", "›");
+        s.hit("Answered");
+        s.draw();
+        watch_shot(&mut s, &format!("answered-{width}"));
+        counts.push((before, store.list().unwrap().len()));
+    }
+    assert!(counts.iter().all(|(a, b)| a == b));
+}
+
+#[test]
 fn combined_send_back() {
     if !isolated("send_back::combined_send_back") {
         return;
@@ -161,9 +184,8 @@ fn approval_moves() {
         s.hit("Approve");
         s.draw();
         assert!(!s.visible("Approve"));
-        let records = store.list().expect("questions");
         for oid in [head, moved] {
-            assert!(records.iter().any(|q| q.approves(URL, oid, false)));
+            super::super::assert_approved(&store, URL, oid);
         }
     }
 }
@@ -178,11 +200,7 @@ fn approved_then_failing() {
     s.hit("Approve");
     s.draw();
     let before = store.list().expect("questions");
-    assert!(
-        before
-            .iter()
-            .any(|q| q.approves(URL, crate::pulls::tests::HEAD, false))
-    );
+    super::super::assert_approved(&store, URL, crate::pulls::tests::HEAD);
     refresh(&mut s, &SAMPLE.replace("SUCCESS", "FAILURE"));
     assert!(!s.visible("Approve"));
     assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 1);
@@ -192,6 +210,7 @@ fn approved_then_failing() {
     watch_shot(&mut s, "after-1198");
     assert!(messages().contains("#7 sent back: checks failed: Tests"));
     assert_eq!(store.list().expect("questions"), before);
+    super::super::assert_approved(&store, URL, crate::pulls::tests::HEAD);
     refresh(&mut s, SAMPLE);
     assert!(!s.visible(BUTTON) && !s.visible("Approve"));
 }

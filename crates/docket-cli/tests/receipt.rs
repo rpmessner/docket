@@ -10,13 +10,6 @@ mod tests {
         process::Command,
     };
 
-    #[derive(Deserialize)]
-    struct Response {
-        pull: String,
-        approved: bool,
-        verdict: Decision,
-    }
-
     #[derive(Deserialize, Debug, PartialEq)]
     #[serde(deny_unknown_fields)]
     struct Decision {
@@ -77,7 +70,7 @@ mod tests {
         dir
     }
 
-    fn show(root: &Path, success: bool) -> Response {
+    fn show(root: &Path, success: bool) -> Decision {
         let output = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
             .envs(super::support::sandbox(root))
@@ -113,10 +106,8 @@ mod tests {
             receipt(&store, OLD, OLD);
             receipt(&store, HEAD, HEAD);
             let response = show(root, true);
-            assert!(!response.approved);
-            assert_eq!(response.pull, URL);
             assert_eq!(
-                response.verdict,
+                response,
                 Decision {
                     version: 1,
                     pull: URL.into(),
@@ -129,7 +120,7 @@ mod tests {
     }
 
     fn refused(root: &Path, success: bool, reason: &str) {
-        let verdict = show(root, success).verdict;
+        let verdict = show(root, success);
         assert!(!verdict.approved);
         assert_eq!(verdict.reason, reason);
     }
@@ -180,7 +171,7 @@ mod tests {
             &format!("repos = [{:?}]", root.join("linked")),
         );
         receipt(&root.join(".git"), HEAD, HEAD);
-        assert!(show(root, true).verdict.approved);
+        assert!(show(root, true).approved);
     }
 
     #[test]
@@ -275,8 +266,7 @@ mod tests {
             ),
         );
         let response = show(root, true);
-        assert!(response.approved);
-        assert!(!response.verdict.approved);
-        assert_eq!(response.verdict.reason, "missing");
+        assert!(!response.approved);
+        assert_eq!(response.reason, "missing");
     }
 }
