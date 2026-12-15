@@ -86,6 +86,7 @@ Change tickets
   stage, dep, doc path  Set a stage, manage blockers or find a document path.
 Questions and steps for the owner
   question, step        Ask for a decision or request an action.
+  step create           Group instructions with --action, --run and --expect.
 Approval
   go                    Give or remove approval as the owner.
   triage                Review idle work or park a ticket in Backlog.

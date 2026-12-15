@@ -1,3 +1,4 @@
+mod rich;
 use super::{Session, isolated, messages, step_fixture};
 use docket_core::steps::{State, Steps};
 use gpui::EntityInputHandler;

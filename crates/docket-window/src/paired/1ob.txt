@@ -1,0 +1,5 @@
+| Before | After |
+| --- | --- |
+| ![before narrow](https://github.com/demo/atlas/blob/main/before-658.png?raw=true) | ![after narrow](https://github.com/demo/atlas/blob/main/after-658.png?raw=true) marker on the highest peak |
+| ![before wide](https://github.com/demo/atlas/blob/main/before-1198.png?raw=true) | ![after wide](https://github.com/demo/atlas/blob/main/after-1198.png?raw=true) |
+| new | ![states](https://github.com/demo/atlas/blob/main/states-a.png?raw=true) chart states: rain, wind, snow |
