@@ -380,6 +380,22 @@ impl Shell {
         Self::dispatch(root, address, notice, Arc::new(()), &[], cx);
     }
 
+    fn live_route(
+        config: &docket_core::coordinator::Config,
+        checkout: &Path,
+        notice: &Wake,
+    ) -> docket_core::coordinator::Route {
+        let snapshot = docket_core::herdr::snapshot();
+        match notice {
+            Wake::Merged(..) | Wake::Closed(..) => config.resolve_pull(checkout, &snapshot),
+            Wake::Ready(_)
+            | Wake::NewTickets(_)
+            | Wake::Triage(..)
+            | Wake::RemovedGo(_)
+            | Wake::Proposal(_) => config.resolve(checkout, &snapshot),
+        }
+    }
+
     fn dispatch(
         root: &Path,
         address: Option<&str>,
@@ -391,6 +407,7 @@ impl Shell {
         let address = address.map(str::to_owned);
         let ids = match &notice {
             Wake::Triage(id, _) | Wake::RemovedGo(id) => id.clone(),
+            Wake::Proposal(problem) => problem.id.clone(),
             Wake::Ready(ids) | Wake::NewTickets(ids) => ids.join(" "),
             Wake::Merged(_, n) | Wake::Closed(_, n) => format!("#{n}"),
         };
@@ -404,20 +421,15 @@ impl Shell {
             let checkout = root.clone();
             let (notice, address, result) = cx
                 .background_spawn(async move {
-                    let snapshot = docket_core::herdr::snapshot();
-                    let live = match &notice {
-                        Wake::Merged(..) | Wake::Closed(..) => {
-                            config.resolve_pull(&checkout, &snapshot)
-                        }
-                        Wake::Ready(_)
-                        | Wake::NewTickets(_)
-                        | Wake::Triage(..)
-                        | Wake::RemovedGo(_) => config.resolve(&checkout, &snapshot),
-                    };
+                    let live = Self::live_route(&config, &checkout, &notice);
                     // Ready receipts belong to a specific destination. A changed route
                     // gets its own catch-up batch on refresh, never this paste as well.
                     let result = match live.address() {
-                        _ if live == docket_core::coordinator::Route::Parked => Ok(()),
+                        _ if live == docket_core::coordinator::Route::Parked
+                            && !matches!(notice, Wake::Proposal(_)) =>
+                        {
+                            Ok(())
+                        }
                         // A replacement never received the approval. There is no
                         // merge update due, and no delivery failure to report.
                         current
@@ -441,6 +453,10 @@ impl Shell {
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
+                if let Wake::Proposal(problem) = notice {
+                    shell.proposal_result(root, &problem, &result, cx);
+                    return;
+                }
                 let event = response(&result, !delays.is_empty());
                 let reason = result.err().map(DeliveryError::reason);
                 if let Wake::Ready(batch) = notice

@@ -261,6 +261,7 @@ fn send_result(asker: &Asker, id: &str, state: State, message: &str) -> Result<(
 pub enum Wake {
     Triage(String, Option<crate::Triage>),
     RemovedGo(String),
+    Proposal(std::sync::Arc<crate::work_approval::Incomplete>),
     Ready(Vec<String>),
     NewTickets(Vec<String>),
     Merged(String, u64),
@@ -306,6 +307,13 @@ impl Wake {
                     "[docket] triage: {id} removed direct Go. Recheck capacity before dispatch."
                 )
             }
+            Self::Proposal(problem) if crate::valid_id(&problem.id) => {
+                format!(
+                    "[docket] Backlog: owner tried to approve {}. Complete its proposal. {}",
+                    problem.id,
+                    problem.diagnostics()
+                )
+            }
             Self::Triage(id, action) if crate::valid_id(id) => {
                 format!(
                     "[docket] triage: {id} {}",
@@ -344,6 +352,7 @@ impl Wake {
             }
             Self::Triage(..)
             | Self::RemovedGo(_)
+            | Self::Proposal(_)
             | Self::Ready(_)
             | Self::NewTickets(_)
             | Self::Merged(..)
