@@ -634,6 +634,35 @@ mod tests {
     }
 
     #[test]
+    fn approved_work_checks_the_entire_epic_before_writing_or_undoing() {
+        use docket_core::Role::Owner;
+        let dir = batch_fixture();
+        let mut repo = Repository::load(dir.path()).unwrap();
+        let running = std::collections::BTreeSet::from(["test-7".to_owned()]);
+        assert!(
+            repo.withdraw_approval("test-6", true, Some(&running), Owner)
+                .is_err()
+        );
+        assert_eq!(repo.go_source("test-7").unwrap().id, "test-6");
+        let undo = repo.withdraw_approval("test-6", true, None, Owner).unwrap();
+        assert!(repo.get("test-7").unwrap().is_backlogged());
+        undo.restore_approval(&mut repo, None, Owner).unwrap();
+        assert_eq!(repo.go_source("test-7").unwrap().id, "test-6");
+        let undo = repo.withdraw_approval("test-6", true, None, Owner).unwrap();
+        Repository::triage(
+            dir.path(),
+            "test-7",
+            docket_core::Triage::StillWanted,
+            Owner,
+        )
+        .unwrap();
+        assert!(undo.restore_approval(&mut repo, None, Owner).is_err());
+        let current = Repository::load(dir.path()).unwrap();
+        assert!(current.get("test-6").unwrap().is_backlogged());
+        assert!(current.get("test-7").unwrap().body.contains("still wanted"));
+    }
+
+    #[test]
     fn approved_work_restores_exact_ticket_and_mark() {
         use docket_core::Role::Owner;
         let dir = batch_fixture();

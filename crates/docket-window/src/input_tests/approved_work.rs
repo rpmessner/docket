@@ -64,6 +64,10 @@ fn fixture(width: f32) -> Session {
     }
     s.shell.update(&mut s.app, |shell, _| {
         shell.model = Some(model);
+        // At 2398 the right pane is 1198 px after the divider.
+        if width > 2000. {
+            shell.divider.share = 5000;
+        }
         shell.live = Some(["test-6".into(), "test-11".into()].into());
     });
     s.ask(None);
@@ -100,7 +104,7 @@ fn capture(s: &mut Session, name: &str, width: f32) {
 
 #[test]
 fn approved_work() {
-    for width in [658., 1198.] {
+    for width in [658., 1198., 2398.] {
         let mut s = fixture(width);
         capture(&mut s, "approved", width);
         for label in [
