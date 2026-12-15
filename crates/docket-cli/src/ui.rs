@@ -38,11 +38,30 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["viewer", "previous"] => Action::ViewerPrevious,
         ["viewer", "close"] => Action::ViewerClose,
         ["board"] => Action::Board,
+        ["list"] => Action::List,
+        ["focus"] => Action::Focus,
+        ["split", "reset"] => Action::Split(None),
+        ["split", percent] => match percent.parse() {
+            Ok(p @ 1..=99) => Action::Split(Some(p)),
+            _ => return Err(usage("expected split 1-99 or split reset")),
+        },
+        ["tickets"] => Action::Tickets,
+        ["decisions"] => Action::Decisions,
         ["graph"] => Action::Graph(None),
+        ["graph", "map"] => Action::EpicMap(None),
+        ["graph", "map", filter] => Action::EpicMap(Some((*filter).into())),
+        ["graph", "focus", id] => Action::FocusEpic((*id).into()),
+        ["graph", "follow", epic, ticket] => Action::FollowBlocker {
+            epic: (*epic).into(),
+            ticket: (*ticket).into(),
+        },
+        ["graph", "back"] => Action::GraphBack,
         ["graph", id] => Action::Graph(Some((*id).into())),
         ["questions"] => Action::Questions,
         ["timeline"] => Action::Timeline,
+        ["backlog"] => Action::Backlog,
         ["pulls"] => Action::Pulls,
+        ["all-projects"] => Action::AllProjects,
         ["repo", name] => Action::Repo((*name).into()),
         ["select", id] => Action::Select((*id).into()),
         ["go", id] => Action::Go((*id).into()),
@@ -64,7 +83,22 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
         return Err(usage("ui does not support --json").into());
     }
     let mut request = match args.cmd.path {
-        "ui" => return launch(),
+        "ui" => return launch(args.options.get("--machine").map(ToString::to_string)),
+        "ui install-launcher" => {
+            let message = if !docket_platform::launcher::SUPPORTED {
+                String::from("The app launcher is available only on Linux.")
+            } else if cfg!(feature = "window") {
+                format!(
+                    "Installed {}",
+                    docket_platform::launcher::install()?.display()
+                )
+            } else {
+                return Err(
+                    usage("ui requires the window feature; rebuild with default features").into(),
+                );
+            };
+            return writeln!(io::stdout().lock(), "{message}").map_err(CliError::Stdout);
+        }
         "ui send" => Request::Send(action(&args.words)?),
         "ui events" => Request::Events {
             since: args.options.get("--since").map_or(Ok(0), |s| {
@@ -126,13 +160,73 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
     }
 }
 
-fn launch() -> Result<(), CliError> {
+#[cfg(any(feature = "window", test))]
+#[derive(Debug, PartialEq, Eq)]
+enum Launch {
+    Start,
+    Reuse(u32),
+    Opening,
+}
+
+#[cfg(any(feature = "window", test))]
+fn decide(answer: Option<u32>, claimed: bool) -> Launch {
+    match answer {
+        Some(pid) => Launch::Reuse(pid),
+        None if claimed => Launch::Start,
+        None => Launch::Opening,
+    }
+}
+
+#[cfg(feature = "window")]
+fn answering_window() -> io::Result<Option<u32>> {
+    let Some((pid, socket)) = docket_platform::control::discover(None)? else {
+        return Ok(None);
+    };
+    docket_wire::write(&socket, &Request::State, &[])?;
+    match docket_wire::read::<Reply>(&socket)?.0 {
+        Reply::State(state) if state.pid == pid => Ok(Some(pid)),
+        Reply::Error(message) => Err(io::Error::other(message)),
+        Reply::State(_) | Reply::Shot(_) | Reply::Events(_) => {
+            Err(io::Error::other("unexpected window reply"))
+        }
+    }
+}
+
+fn launch(initial: Option<String>) -> Result<(), CliError> {
     #[cfg(feature = "window")]
     {
-        Ok(docket_window::run()?)
+        use docket_platform::launcher;
+        if !launcher::SUPPORTED {
+            return Ok(docket_window::run_on(initial)?);
+        }
+        let claim = launcher::claim()?;
+        let message = match decide(answering_window()?, claim.is_some()) {
+            Launch::Start => return Ok(docket_window::run_on(initial)?),
+            Launch::Reuse(_) if initial.is_some() => {
+                "Choose the machine in the open docket window."
+            }
+            Launch::Reuse(pid) if launcher::focus(pid) => return Ok(()),
+            Launch::Reuse(_) => "A docket window is already open.",
+            Launch::Opening => "A docket window is already opening.",
+        };
+        writeln!(io::stdout().lock(), "{message}").map_err(CliError::Stdout)
     }
     #[cfg(not(feature = "window"))]
     {
+        drop(initial);
         Err(usage("ui requires the window feature; rebuild with default features").into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Launch, decide};
+
+    #[test]
+    fn only_start_when_no_window_answers() {
+        assert_eq!(decide(Some(42), false), Launch::Reuse(42));
+        assert_eq!(decide(Some(42), true), Launch::Reuse(42));
+        assert_eq!(decide(None, true), Launch::Start);
+        assert_eq!(decide(None, false), Launch::Opening);
     }
 }

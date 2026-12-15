@@ -6,12 +6,11 @@ use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
 docket_fsm::machine! {
     states { Idle, Confirming, Writing, Done, Failed }
-    events { Keep, Defer, Close, Cancel, Undo, Saved, Restored, Error }
-    effects { Note, Postpone, Finish, Restore }
+    events { Keep, Close, Cancel, Undo, Saved, Restored, Error }
+    effects { Note, Finish, Restore }
     refusals { Busy, NoReceipt, NotWriting, NotChoosing }
     transitions {
         Idle + Keep => Writing / [Note];
-        Idle + Defer => Writing / [Postpone];
         Idle + Close => Confirming;
         Confirming + Close => Writing / [Finish];
         Confirming | Failed + Cancel => Idle;
@@ -22,7 +21,6 @@ docket_fsm::machine! {
     }
     refuse {
         Writing + Keep => Busy;
-        Writing + Defer => Busy;
         Writing + Close => Busy;
         Writing + Cancel => Busy;
         Writing + Undo => Busy;
@@ -31,7 +29,6 @@ docket_fsm::machine! {
         Idle | Confirming | Done | Failed + Restored => NotWriting;
         Idle | Confirming | Done | Failed + Error => NotWriting;
         Confirming | Done | Failed + Keep => NotChoosing;
-        Confirming | Done | Failed + Defer => NotChoosing;
         Done | Failed + Close => NotChoosing;
         Idle | Done + Cancel => NotChoosing;
     }
@@ -70,15 +67,25 @@ impl Shell {
         if self.triage.capture {
             return;
         }
-        if !self.screen.timeline() {
+        if !self.screen.timeline() || !self.finder_visible() {
+            if self
+                .triage
+                .focus
+                .as_ref()
+                .is_some_and(|h| h.contains_focused(w, cx))
+                && let Some(root) = &self.desk_focus
+            {
+                root.focus(w, cx);
+            }
             self.triage.focused = None;
             self.triage.groups.clear();
             return;
         }
-        if let Some(chart) = self
-            .repo()
-            .and_then(|r| self.model.as_ref()?.timelines.get(&r.root))
-        {
+        let roots: Vec<_> = self.ticket_repos().iter().map(|r| r.root.clone()).collect();
+        for root in roots {
+            let Some(chart) = self.model.as_ref().and_then(|m| m.timelines.get(&root)) else {
+                continue;
+            };
             for row in &chart.rows {
                 self.triage
                     .groups
@@ -94,21 +101,25 @@ impl Shell {
                 .find(|(_, h)| h.contains_focused(w, cx))
                 .map(|(id, _)| id.clone());
         }
-        if w.focused(cx).is_none() {
+        if w.focused(cx).is_none()
+            || (self.desk.layout.narrow()
+                && self.desk_focus.as_ref().is_some_and(|h| h.is_focused(w)))
+        {
             self.triage
                 .focus
                 .get_or_insert_with(|| cx.focus_handle())
                 .focus(w, cx);
         }
     }
-    fn decision(&self, id: &str) -> Option<&Decision> {
-        self.triage.rows.get(&self.repo()?.root)?.get(id)
-    }
     // A successful close removes the ticket from the open query. Keep its
     // receipt in the same slot until Undo or the end of this window session.
-    pub(super) fn displayed_rows<'a>(&'a self, chart: &'a Timeline) -> Vec<&'a super::Row> {
+    pub(super) fn displayed_rows<'a>(
+        &'a self,
+        root: &std::path::Path,
+        chart: &'a Timeline,
+    ) -> Vec<&'a super::Row> {
         let mut rows: Vec<_> = chart.rows.iter().collect();
-        if let Some(decisions) = self.repo().and_then(|r| self.triage.rows.get(&r.root)) {
+        if let Some(decisions) = self.triage.rows.get(root) {
             for d in decisions.values() {
                 if d.receipt.is_some() && !chart.contains(&d.row.id) {
                     rows.insert(d.index.min(rows.len()), &d.row);
@@ -117,9 +128,10 @@ impl Shell {
         }
         rows
     }
-    fn decide(&mut self, id: &str, event: Event, cx: &mut Context<Self>) {
-        let Some(repo) = self.repo() else { return };
-        let root = repo.root.clone();
+    fn decide(&mut self, root: PathBuf, id: &str, event: Event, cx: &mut Context<Self>) {
+        if !self.ticket_repos().iter().any(|r| r.root == root) {
+            return;
+        }
         let rows = self.triage.rows.entry(root.clone()).or_default();
         if !rows.contains_key(id) {
             let Some((index, row)) = self
@@ -156,7 +168,6 @@ impl Shell {
         };
         let action = match effect {
             Effect::Note => Some(Triage::StillWanted),
-            Effect::Postpone => Some(Triage::Defer),
             Effect::Finish => Some(Triage::CloseStale),
             Effect::Restore => None,
         };
@@ -206,8 +217,11 @@ impl Shell {
                         if let Some(edit) = action {
                             d.message = match edit {
                                 Triage::StillWanted => "Still wanted · Note saved",
-                                Triage::Defer => "Deferred",
+                                Triage::Park => "Parked in Backlog",
+                                Triage::BringBack => "Brought back",
+                                Triage::MarkGo => "Marked go",
                                 Triage::CloseStale => "Closed as stale",
+                                Triage::CloseFinished => "Epic closed",
                             }
                             .into();
                             d.receipt = saved;
@@ -231,16 +245,23 @@ impl super::Row {
     pub(super) fn controls(
         &self,
         shell: &Shell,
+        repo: &Repository,
         t: Theme,
         picked: bool,
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
-        let d = shell.decision(&self.id);
+        let d = shell
+            .triage
+            .rows
+            .get(&repo.root)
+            .and_then(|rows| rows.get(&self.id));
         let state = d.map_or(State::Idle, |d| d.state);
         let button = |label: &'static str, event, width, color| {
             let id = self.id.clone();
+            let root = repo.root.clone();
             div()
                 .id(label)
+                .map(crate::hit!(format!("{id} {label}")))
                 .focusable()
                 .tab_stop(true)
                 .flex()
@@ -260,7 +281,7 @@ impl super::Row {
                 .child(label)
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     cx.stop_propagation();
-                    shell.decide(&id, event, cx);
+                    shell.decide(root.clone(), &id, event, cx);
                 }))
         };
         let bar = div()
@@ -277,6 +298,12 @@ impl super::Row {
                 shell.triage.groups.get(&self.id),
                 InteractiveElement::track_focus,
             );
+        if let Some(field) = shell.timeline_park(repo, &self.id, t, cx) {
+            return bar
+                .w_full()
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(field);
+        }
         let [warm, ready, _] = t.colors;
         match state {
             State::Idle => bar
@@ -285,7 +312,14 @@ impl super::Row {
                     |s| s.opacity(0.).group_hover("timeline-row", |s| s.opacity(1.)),
                 )
                 .child(button("Still wanted", Event::Keep, 94., t.foreground))
-                .child(button("Defer", Event::Defer, 60., t.foreground))
+                .when(repo.open_ticket(&self.id).is_some(), |b| {
+                    b.child(Shell::park_button(
+                        &self.id,
+                        (&repo.root, crate::backlog::Place::Timeline),
+                        t,
+                        cx,
+                    ))
+                })
                 .child(button("Close as stale", Event::Close, 110., warm)),
             State::Confirming => bar
                 .child(button("Cancel", Event::Cancel, 74., t.foreground))

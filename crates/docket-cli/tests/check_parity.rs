@@ -1,4 +1,5 @@
 //! Opt-in, read-only: `DOCKET_CHECK_PARITY=1 cargo test --release --test check_parity -- --nocapture`
+mod support;
 #[cfg(test)]
 mod tests {
     #[derive(Debug, PartialEq, serde::Deserialize)]
@@ -22,8 +23,13 @@ mod tests {
     };
     const DOCKET: &str = env!("CARGO_BIN_EXE_docket");
     fn compare(root: &Path, args: &[&str]) {
+        let config = tempfile::tempdir().expect("scratch config");
         let run = |bin: &str, flags: &[&str]| {
-            let out = Command::new(bin)
+            let mut command = Command::new(bin);
+            if bin == DOCKET {
+                command.envs(super::support::sandbox(config.path()));
+            }
+            let out = command
                 .current_dir(root)
                 .args(args)
                 .args(flags)
@@ -85,11 +91,13 @@ mod tests {
             largest = largest.max(Some((count, root)));
         }
         let (_, root) = largest.expect("registered repo");
+        let scratch = tempfile::tempdir().expect("scratch config");
         let mut times = Vec::new();
         for _run in 0..31 {
             let start = Instant::now();
             assert!(
                 Command::new(DOCKET)
+                    .envs(super::support::sandbox(scratch.path()))
                     .current_dir(&root)
                     .arg("check")
                     .output()

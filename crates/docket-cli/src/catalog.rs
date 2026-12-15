@@ -21,11 +21,7 @@ pub(crate) struct Command {
     pub output: &'static str,
 }
 
-const STATUS: Flag = (
-    "--status",
-    "STATUS",
-    "open, in_progress, deferred or closed",
-);
+const STATUS: Flag = ("--status", "STATUS", "open, in_progress, backlog or closed");
 const TYPE: Flag = (
     "--type",
     "TYPE",
@@ -130,20 +126,60 @@ macro_rules! command {
 pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
+        "pull",
+        "Read local approvals and requests for fixes.",
+        "show <url> | sent-back [url]",
+        "Read the owner's decision outside the checkout.",
+        &[],
+        ["pull show \"$url\"", "pull show \"$url\" --json"],
+        "Approval for the exact URL."
+    ),
+    command!(
+        Read,
+        "pull show",
+        "Read a watched pull request's approval.",
+        "<url>",
+        "Only for watch entries. For repos with tickets verify the answered question instead.",
+        &[],
+        ["pull show \"$url\"", "pull show \"$url\" --json"],
+        "approved, pull and, if accepted, at, by, source and confirmation evidence."
+    ),
+    command!(
+        Read,
+        "pull sent-back",
+        "List requests for fixes, optionally for one pull request.",
+        "[url]",
+        "Newest first, one record per pull URL and head. Never approval.",
+        &[],
+        ["pull sent-back", "pull sent-back \"$url\" --json"],
+        "Pull URL, head, time, conflicts, failed checks and delivery."
+    ),
+    command!(
+        Read,
         "coordinator",
         "Find the live coordinator for each configured repo.",
         "",
-        "Checks labelled coordinators, then independent agents in the main checkout, then repo and global addresses. Ambiguous matches stop delivery.",
+        "Checks role=coordinator in the checkout and role=global-coordinator for coverage. Addresses in config are deprecated fallbacks. Covered repos have global_address, not address.",
         &[],
         ["coordinator", "coordinator --json"],
         "Checkout paths mapped to source and address or failure details."
     ),
     command!(
         Read,
+        "stalled",
+        "List Go tickets with no visible progress.",
+        "",
+        "Groups stalled work under its blocker. Missing terminal or pull request data is reported, not fatal. Stalled tickets do not change the exit code.",
+        &[],
+        ["stalled", "stalled --json"],
+        "tickets: every open non-epic Go ticket with id, title and accounted.kind. skipped: unavailable reads."
+    ),
+    command!(
+        Read,
         "capacity",
         "Check build slots before dispatching go work.",
         "",
-        "Counts live ticket-labelled terminals, including repeated IDs. Missing hc means unknown running count and no next tickets. No limit configured means unlimited.",
+        "Counts each primary ticket once. Without a global build limit or a live Herdr count, no tickets can start. The owner sets the limit in Builds.",
         &[],
         ["capacity", "capacity --json"],
         "Global and repo limits, running counts, IDs, remaining slots and next go IDs."
@@ -158,9 +194,19 @@ pub(crate) static COMMANDS: &[Command] = &[
             STATUS,
             TYPE,
             (
+                "--unmarked",
+                "",
+                "Legacy work without Go or Backlog. Should be empty; see park-unmarked."
+            ),
+            (
                 "--go",
                 "",
-                "Only owner-approved work, including via an epic. Sort by priority then ID."
+                "Only owner-approved work, including via an epic. Sort by priority then ID. JSON includes pickup. The CLI does not check pull requests; the window does."
+            ),
+            (
+                "--unclaimed",
+                "",
+                "With --go, omit known builds, holds, owner waits and slot waits. Check capacity and pull requests separately."
             )
         ],
         ["ready", "ready --type bug", "ready --go --json"],
@@ -248,8 +294,8 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "check",
         "Validate tickets and document paths.",
-        "[--all] [--clean-go --owner]",
-        "Checks all working-tree tickets, their links and cycles. By default only\nnewly staged .md and .html paths are checked against the document layout.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
+        "[--all]",
+        "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
         &[
             (
                 "--all",
@@ -257,9 +303,14 @@ pub(crate) static COMMANDS: &[Command] = &[
                 "Check tracked and non-ignored untracked paths on disk."
             ),
             (
+                "--clean-closed",
+                "ID",
+                "Remove one stale Go mark after the ticket is closed in the main checkout. Run there only."
+            ),
+            (
                 "--clean-go",
                 "",
-                "Delete marks for closed tickets or, in the main checkout, missing tickets."
+                "Delete Go marks for closed or missing tickets in the main checkout."
             ),
             ("--owner", "", "Required for --clean-go.")
         ],
@@ -268,12 +319,59 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "repo",
+        "Request a place in the owner's window.",
+        "request | status | withdraw",
+        "Run in the checkout. Only the owner can add it.",
+        &[],
+        ["repo request", "repo status", "repo withdraw"],
+        "Request status."
+    ),
+    command!(
+        Write,
+        "repo request",
+        "Ask the owner to add this checkout.",
+        "",
+        "Run docket check first. The owner reviews the path in the window.",
+        &[],
+        ["repo request", "repo request --json"],
+        "Request status and next steps."
+    ),
+    command!(
+        Read,
+        "repo status",
+        "Check this checkout's request without changing it.",
+        "",
+        "Added means the owner lists the repo in config.",
+        &[],
+        ["repo status", "repo status --json"],
+        "none, Requested, Added, Declined or Withdrawn."
+    ),
+    command!(
+        Write,
+        "repo withdraw",
+        "Withdraw this checkout's pending request.",
+        "",
+        "Does not remove configured repos.",
+        &[],
+        ["repo withdraw", "repo withdraw --json"],
+        "Request status."
+    ),
+    command!(
+        Write,
         "init",
         "Create tickets/ and docket.toml.",
-        "[--prefix P]",
-        "Run once in a new Git checkout. Refuses if either path exists.\nStart the prefix with a lowercase ASCII letter, then use lowercase\nletters, digits or underscores. Next run docket new 'First task'.",
-        &[("--prefix", "P", "Ticket ID prefix. Default: app.")],
-        ["init", "init --prefix demo"],
+        "[--prefix P | --adopt]",
+        "For a new Git checkout, use --prefix. Start with a lowercase ASCII\nletter, then use lowercase letters, digits or underscores.\nFor existing tickets/ use --adopt. Empty or mixed sets of IDs are\nrefused. Neither mode overwrites docket.toml.",
+        &[
+            ("--prefix", "P", "Ticket ID prefix. Default: app."),
+            (
+                "--adopt",
+                "",
+                "Keep existing tickets/ and infer one prefix from ticket IDs. Then run docket check and docket repo request."
+            )
+        ],
+        ["init", "init --prefix demo", "init --adopt"],
         "Created paths and prefix as text, or JSON when piped."
     ),
     command!(
@@ -281,7 +379,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "new",
         "Create a ticket.",
         "<title> [options]",
-        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: open task,\npriority 2, other fields empty. A parent gives the child a nested ID.",
+        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nInherits Go from an approved epic; otherwise starts in Backlog.",
         FIELDS,
         [
             "new 'Fix search' --type bug",
@@ -365,30 +463,84 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "park-unmarked",
+        "Move all open tickets without Go to Backlog.",
+        "",
+        "Repair legacy tickets in the main checkout, including epics. Adds dated notes and never changes Go marks.",
+        &[],
+        ["park-unmarked", "park-unmarked --json"],
+        "JSON array of parked ticket IDs."
+    ),
+    command!(
+        Write,
         "triage",
         "List idle tickets or record an owner decision.",
-        "--list | <id> (still-wanted|defer|close-stale) --owner",
-        "Still wanted adds a note. Defer records deferred status and a note.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
+        "--list | --backlog | <id> (still-wanted|park|bring-back|close-stale) --owner",
+        "Run edits in the main checkout. Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
         &[
-            ("--list", "", "Longest idle first, deferred last."),
+            ("--list", "", "Longest idle first, Backlog last."),
+            ("--backlog", "", "List parked tickets, oldest first."),
+            ("--reason", "TEXT", "Optional one-line reason for park."),
             ("--owner", "", "Required for edits.")
         ],
-        ["triage --list", "triage app-1 still-wanted --owner"],
-        "JSON array of open and deferred work with age facts, or the edited ticket as JSON."
+        [
+            "triage --list",
+            "triage app-1 park --owner",
+            "triage app-1 still-wanted --owner"
+        ],
+        "JSON array of age facts or Backlog entries, or the edited ticket as JSON."
+    ),
+    command!(
+        Write,
+        "hold",
+        "Record why approved work is waiting.",
+        "<id> --reason <text> [--waits-on owner|<ticket-id>|<question-id>|<step-id>] | --list",
+        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
+        &[
+            ("--reason", "TEXT", "What needs to happen."),
+            (
+                "--waits-on",
+                "TARGET",
+                "owner or an open ticket, question or step in a configured repo."
+            ),
+            ("--list", "", "Show active holds.")
+        ],
+        ["hold app-1 --reason 'Split the task'", "hold --list --json"],
+        "Hold or active holds keyed by ticket ID."
+    ),
+    command!(
+        Write,
+        "release",
+        "Release a hold without clearing Go.",
+        "<id>",
+        "The window can announce the ticket again when it is ready.",
+        &[],
+        ["release app-1", "release app-1 --json"],
+        "Released ticket ID."
+    ),
+    command!(
+        Write,
+        "copy-records",
+        "Copy legacy questions and steps to the shared store.",
+        "",
+        "Reads the main checkout. Keeps existing local records and checkout files\nunchanged. See docket help migration for Go marks.",
+        &[],
+        ["copy-records", "copy-records --json"],
+        "Copied paths, as a JSON array when piped."
     ),
     command!(
         Write,
         "go",
-        "Approve or clear work (owner only).",
-        "(<id> [--clear] | --migrate) --owner",
-        "Agents must never set or clear go marks. An epic approves all descendants.\nClearing a child cannot override an epic. Closing removes the direct mark.\nUse only after switching the repo to docket check.",
+        "Give or remove approval (owner only).",
+        "<id> [--clear] --owner",
+        "Run in the main checkout. Agents must never set or clear Go marks.\nGo brings a ticket out of Backlog. An approved epic also approves its\ndescendants unless parked. Removing the last approval parks the ticket.\nClosing in the main checkout removes the direct mark.",
         &[
             (
                 "--migrate",
                 "",
                 "Copy legacy marks to Git's common directory and list ticket files to clean."
             ),
-            ("--clear", "", "Remove the direct mark."),
+            ("--clear", "", "Remove direct approval from this ticket."),
             (
                 "--owner",
                 "",
@@ -460,6 +612,110 @@ pub(crate) static COMMANDS: &[Command] = &[
             "doc path note research search-index"
         ],
         "Bare path on a terminal or when piped. --json gives an object with path."
+    ),
+    command!(
+        Write,
+        "step",
+        "Track work only the owner can do.",
+        "<command>",
+        GROUP,
+        &[],
+        ["step list", "step list --all"],
+        GROUP_OUT
+    ),
+    command!(
+        Write,
+        "step create",
+        "Request an owner action.",
+        "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]...",
+        "Run from the asking Herdr terminal. Use one line per field.",
+        &[
+            ("--then", "TEXT", "What you will do next."),
+            ("--ticket", "ID", "Any non-closed ticket."),
+            ("--copy", "TEXT", "Command or path to copy."),
+            (
+                "--evidence",
+                "PATH_OR_ID",
+                "Repo-relative path or ticket ID. Repeatable."
+            )
+        ],
+        [
+            "step create 'Attach drive' --then 'Run backup'",
+            "step create 'Check theme' --ticket app-1 --then 'Publish'"
+        ],
+        "Saved step."
+    ),
+    command!(
+        Write,
+        "step list",
+        "List open owner steps.",
+        "[--all]",
+        "Includes active owner holds.",
+        &[("--all", "", "Include history.")],
+        ["step list --json", "step list --all"],
+        "Steps oldest first."
+    ),
+    command!(
+        Write,
+        "step show",
+        "Read an owner step.",
+        "ID",
+        "Includes the outcome if closed.",
+        &[],
+        [
+            "step show app-s-0123456789abcdef",
+            "step show app-s-0123456789abcdef --json"
+        ],
+        "Saved step."
+    ),
+    command!(
+        Write,
+        "step withdraw",
+        "Withdraw your request.",
+        "ID",
+        "Only the asking terminal can withdraw.",
+        &[],
+        [
+            "step withdraw app-s-0123456789abcdef",
+            "step withdraw app-s-0123456789abcdef --json"
+        ],
+        "Withdrawn step."
+    ),
+    command!(
+        Write,
+        "step done",
+        "Mark a step done.",
+        "ID --owner [--result TEXT]",
+        "Owner only. Notifies the coordinator.",
+        &[
+            ("--owner", "", "Required. Owner only."),
+            (
+                "--result",
+                "TEXT",
+                "Save and send a result to the coordinator."
+            )
+        ],
+        [
+            "step done app-s-0123456789abcdef --owner",
+            "step done app-s-0123456789abcdef --owner --json"
+        ],
+        "Step and delivery receipt."
+    ),
+    command!(
+        Write,
+        "step cannot-do",
+        "Explain why a step cannot be done.",
+        "ID --reason TEXT --owner",
+        "Owner only. Notifies the coordinator.",
+        &[
+            ("--owner", "", "Required. Owner only."),
+            ("--reason", "TEXT", "Required. One line explaining why.")
+        ],
+        [
+            "step cannot-do app-s-0123456789abcdef --reason 'Drive missing' --owner",
+            "step cannot-do app-s-0123456789abcdef --reason 'Busy' --owner --json"
+        ],
+        "Step and delivery receipt."
     ),
     command!(
         Questions,
@@ -588,11 +844,25 @@ pub(crate) static COMMANDS: &[Command] = &[
         } else {
             "Unavailable. Rebuild with default features."
         },
-        "",
+        "[--machine <name>]",
         "Reads the repos list from $XDG_CONFIG_HOME/docket/config.toml.\nIf XDG_CONFIG_HOME is unset, it uses ~/.config/docket/config.toml.",
-        &[],
+        &[(
+            "--machine",
+            "NAME",
+            "Open a new window on this Herdr machine instead of Local."
+        )],
         ["ui", "ui --help"],
         "No ticket output on a terminal or when piped. No --json support."
+    ),
+    command!(
+        Window,
+        "ui install-launcher",
+        "Add Docket to the Linux app menu.",
+        "",
+        "Install a per-user desktop entry pointing to this binary. Run again if you move it.",
+        &[],
+        ["ui install-launcher", "ui install-launcher --help"],
+        "Prints the desktop entry path on Linux. No --json support."
     ),
     command!(
         Window,
@@ -644,7 +914,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ui send",
         "Navigate the running window.",
         "<event> [args...]",
-        "board | graph [board epic ID] | questions | timeline | pulls | repo NAME | select ID | close\nOpen ticket: go ID | ungo ID act as the owner. Agents: scratch repos only.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, owner only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nGraph only: next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
+        "board | list | graph [board epic ID] | questions | timeline | backlog | pulls | repo NAME | all-projects | select ID | close\nPanes: tickets | decisions | focus (toggle full-width tickets in wide windows).\nSplit: split PERCENT (1-99 for tickets, subject to pane minimums) | split reset.\nOpen ticket: go ID | ungo ID act as the owner. Agents: scratch repos only.\nDrawer: document NAME (e.g. brief.md) | back (return to the ticket).\nQuestions: question ID | evidence ID NUMBER (from 1; back to return).\nImages: viewer next | viewer previous | viewer close.\nOn Questions, owner only: answer ID followed by accept | pick OPTION... |\ntext 'REPLY' | needs-evidence | not-now | reopen | resend | mark NUMBER.\nMark toggles a multi option (from 1); pick submits the named options.\nThe open window may be the user's. ui send answer records a real answer.\nAgents must not answer, reopen or resend on the user's behalf.\nBoard or Graph: graph map [all|active|cross-blocked|idle|finished] | graph focus ID (use @none for No project on Board).\nGraph only: graph follow EPIC BLOCKER | graph back | next | previous | zoom in | zoom out | reset. Select opens a\nticket; selecting the same graph card closes it. Only clickable targets are accepted.\nSet DOCKET_WINDOW_PID to choose among running windows.",
         &[],
         [
             "ui send select app-1.2",

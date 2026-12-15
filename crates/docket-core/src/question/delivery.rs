@@ -51,8 +51,85 @@ pub fn asker() -> Option<Asker> {
 /// Tell the configured coordinator about a published answer, without PR text.
 /// # Errors
 /// Returns a receipt-safe failure if the agent is unavailable or delivery fails.
-pub fn coordinator(address: String, id: &str) -> Result<(), String> {
-    tell(address, id, State::Answered, "answered accept")
+pub fn coordinator(address: &crate::coordinator::Route, id: &str) -> Result<(), String> {
+    tell(address, id, State::Answered, "answered accept").map_err(DeliveryError::reason)
+}
+
+/// Notify the coordinator without including any pull title or body.
+/// # Errors
+/// Refuses malformed URLs and reports failed delivery.
+pub fn watched_pull(address: &crate::coordinator::Route, url: &str) -> Result<(), String> {
+    if crate::forge::pull_identity(url).is_none() || url.len() > 4000 {
+        return Err("Invalid pull URL".into());
+    }
+    let line = format!("[docket pull] Approved. Verify: docket pull show {url} --json");
+    pull_notice(address, &line)
+}
+
+fn pull_notice(route: &crate::coordinator::Route, line: &str) -> Result<(), String> {
+    let address = route.address().ok_or_else(|| route.to_string())?.to_owned();
+    let line = format!("{line}{}", route.notice_suffix());
+    if line.len() > 4096 {
+        return Err("Notice too long".into());
+    }
+    let name = get(&address)?.name;
+    guarded(&Asker { name, address }, &line, &line).map_err(DeliveryError::reason)
+}
+
+// Even a done agent can fall back to a shell. Limit forge identifiers to
+// plain text and keep links and the original untrusted names in the record.
+fn identifier(text: &str) -> String {
+    text.chars()
+        .take(120)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || " ._-/".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Notify the coordinator about a published request for a fix.
+/// # Errors
+/// Reject malformed identities and report guarded delivery failures.
+pub fn sent_back(
+    address: &crate::coordinator::Route,
+    record: &crate::pull::sent_back::Record,
+) -> Result<(), String> {
+    let url = &record.pull;
+    let (slug, number) = crate::forge::pull_identity(url).ok_or("Invalid pull URL")?;
+    let (_, repo) = slug.split_once('/').ok_or("Invalid repository")?;
+    let sha = record
+        .head
+        .get(..7)
+        .filter(|s| s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .ok_or("Invalid commit")?;
+    let mut reasons = Vec::new();
+    if let Some(base) = &record.conflicts_with {
+        reasons.push(format!("conflicts with {}", identifier(base)));
+    }
+    if !record.checks.is_empty() {
+        let mut names: Vec<_> = record
+            .checks
+            .iter()
+            .take(20)
+            .map(|c| identifier(&c.name))
+            .collect();
+        if record.checks.len() > names.len() {
+            names.push("...".into());
+        }
+        reasons.push(format!("checks failed: {}", names.join(", ")));
+    }
+    let reason = reasons.join(", ");
+    let line = format!(
+        "[docket] {repo} #{number} sent back: {reason} at {sha}. Run: docket pull sent-back {url}"
+    );
+    if line.len() > 4096 {
+        return Err("Send-back notice too long".into());
+    }
+    pull_notice(address, &line)
 }
 
 /// Choose the recipient after publication. Fall back only before attempting a send:
@@ -64,32 +141,50 @@ pub fn answer(
     state: State,
     message: &str,
 ) -> (String, Result<(), String>) {
+    let (target, result) = answer_result(asker, route, id, state, message);
+    (target, result.map_err(DeliveryError::reason))
+}
+
+pub(crate) fn answer_result(
+    asker: Option<&Asker>,
+    route: Option<&crate::coordinator::Route>,
+    id: &str,
+    state: State,
+    message: &str,
+) -> (String, Result<(), DeliveryError>) {
     use crate::coordinator::Route;
     let route = route.unwrap_or(&Route::NotConfigured);
     if matches!(route, Route::NotConfigured) {
-        return ("coordinator".into(), Err(route.to_string()));
+        return (
+            "coordinator".into(),
+            Err(DeliveryError::Refused(route.to_string())),
+        );
     }
     if let Some(asker) = asker
         && get(&asker.address).is_ok_and(|t| t.name == asker.name && t.agent().is_ok())
     {
         return (
             asker.name.clone().unwrap_or_else(|| asker.address.clone()),
-            send(asker, id, state, message),
+            send_result(asker, id, state, message),
         );
     }
     let Some(address) = route.address() else {
-        return ("coordinator".into(), Err(route.to_string()));
+        return (
+            "coordinator".into(),
+            Err(DeliveryError::Refused(route.to_string())),
+        );
     };
-    (
-        address.to_owned(),
-        coordinator_response(address.to_owned(), id, state),
-    )
+    (address.to_owned(), coordinator_response(route, id, state))
 }
 
 /// Point a configured terminal at the saved response, without forwarding private text.
 /// # Errors
 /// Returns a receipt-safe failure if the agent is unavailable or delivery fails.
-fn coordinator_response(address: String, id: &str, state: State) -> Result<(), String> {
+fn coordinator_response(
+    address: &crate::coordinator::Route,
+    id: &str,
+    state: State,
+) -> Result<(), DeliveryError> {
     let verb = if state == State::Open {
         "reopened"
     } else {
@@ -98,22 +193,40 @@ fn coordinator_response(address: String, id: &str, state: State) -> Result<(), S
     tell(address, id, state, verb)
 }
 
-fn tell(address: String, id: &str, state: State, verb: &str) -> Result<(), String> {
-    let name = get(&address)?.name;
-    send(
-        &Asker { name, address },
-        id,
-        state,
-        &format!("[docket question {id}] {verb}. Run: docket question show {id}"),
-    )
+fn tell(
+    route: &crate::coordinator::Route,
+    id: &str,
+    state: State,
+    verb: &str,
+) -> Result<(), DeliveryError> {
+    if !valid_question_id(id) {
+        return Err(DeliveryError::Invalid("invalid question id".into()));
+    }
+    let address = route
+        .address()
+        .ok_or_else(|| DeliveryError::Refused(route.to_string()))?
+        .to_owned();
+    let name = get(&address).map_err(DeliveryError::Refused)?.name;
+    let suffix = route.notice_suffix();
+    let line = format!("[docket question {id}] {verb}.{suffix} Run: docket question show {id}");
+    let safe = if state == State::Open {
+        "reopened"
+    } else {
+        state.as_str()
+    };
+    let pointer = format!("[docket question {id}] {safe}.{suffix} Run: docket question show {id}");
+    guarded(&Asker { name, address }, &line, &pointer)
 }
 
 /// Deliver only after publication. Never retry an ambiguous timeout.
 /// # Errors
 /// Returns a receipt-safe reason for refusal or failed delivery.
 pub fn send(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), String> {
+    send_result(asker, id, state, message).map_err(DeliveryError::reason)
+}
+fn send_result(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), DeliveryError> {
     if !valid_question_id(id) {
-        return Err("invalid question id".into());
+        return Err(DeliveryError::Invalid("invalid question id".into()));
     }
     let verb = if state == State::Open {
         "reopened"
@@ -121,7 +234,7 @@ pub fn send(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), 
         state.as_str()
     };
     let pointer = format!("[docket question {id}] {verb}. Run: docket question show {id}");
-    guarded(asker, message, &pointer).map_err(DeliveryError::reason)
+    guarded(asker, message, &pointer)
 }
 
 /// The only non-question lines allowed on the unguarded resting-agent path.
@@ -129,6 +242,7 @@ pub fn send(asker: &Asker, id: &str, state: State, message: &str) -> Result<(), 
 pub enum Wake {
     Triage(String, Option<crate::Triage>),
     Ready(Vec<String>),
+    NewTickets(Vec<String>),
     Merged(String, u64),
     Closed(String, u64),
 }
@@ -153,18 +267,38 @@ impl Wake {
     /// # Errors
     /// Reject invalid identifiers and oversized pastes before contacting the coordinator.
     pub fn send(&self, address: String) -> Result<(), String> {
-        self.attempt(address).map_err(DeliveryError::reason)
+        self.send_line(address, "").map_err(DeliveryError::reason)
     }
 
     /// # Errors
     /// Only `Refused` proves a transient failure happened before any paste.
-    pub fn attempt(&self, address: String) -> Result<(), DeliveryError> {
-        let line = match self {
+    pub fn attempt(&self, route: &crate::coordinator::Route) -> Result<(), DeliveryError> {
+        let address = route
+            .address()
+            .ok_or_else(|| DeliveryError::Invalid(route.to_string()))?;
+        self.send_line(address.to_owned(), route.notice_suffix())
+    }
+
+    fn send_line(&self, address: String, suffix: &'static str) -> Result<(), DeliveryError> {
+        let mut line = match self {
             Self::Triage(id, action) if crate::valid_id(id) => {
                 format!(
                     "[docket] triage: {id} {}",
                     action.map_or("undo", crate::Triage::name)
                 )
+            }
+            Self::NewTickets(ids)
+                if !ids.is_empty() && ids.iter().all(|id| crate::valid_id(id)) =>
+            {
+                let line = format!("[docket] needs your decision in Go: {}", ids.join(" "));
+                if line.len().saturating_add(suffix.len()) > 4096 {
+                    format!(
+                        "[docket] {} new tickets need your decision in Go",
+                        ids.len()
+                    )
+                } else {
+                    line
+                }
             }
             Self::Ready(ids) if !ids.is_empty() && ids.iter().all(|id| crate::valid_id(id)) => {
                 format!("[docket] ready: {}", ids.join(" "))
@@ -177,16 +311,21 @@ impl Wake {
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_')) =>
             {
                 let verb = if matches!(self, Self::Merged(..)) {
-                    "merged"
+                    "is merged."
                 } else {
                     "closed without merge"
                 };
                 format!("[docket] {repo} #{number} {verb}")
             }
-            Self::Triage(..) | Self::Ready(_) | Self::Merged(..) | Self::Closed(..) => {
+            Self::Triage(..)
+            | Self::Ready(_)
+            | Self::NewTickets(_)
+            | Self::Merged(..)
+            | Self::Closed(..) => {
                 return Err(DeliveryError::Invalid("invalid wake identifier".into()));
             }
         };
+        line.push_str(suffix);
         // Never truncate an ID into a different valid ticket. The full queue remains on disk.
         if line.len() > 4096 {
             return Err(DeliveryError::Invalid("wake exceeds 4096 bytes".into()));
@@ -194,6 +333,29 @@ impl Wake {
         let name = get(&address).map_err(DeliveryError::Refused)?.name;
         guarded(&Asker { name, address }, &line, &line)
     }
+}
+
+pub(crate) fn owner_step(
+    address: &str,
+    id: &str,
+    state: crate::steps::State,
+    result: Option<&str>,
+    suffix: &str,
+) -> Result<(), DeliveryError> {
+    let outcome = match state {
+        crate::steps::State::Done => "done",
+        crate::steps::State::CannotDo => "cannot do",
+        crate::steps::State::Open | crate::steps::State::Withdrawn => {
+            return Err(DeliveryError::Invalid("not an owner outcome".into()));
+        }
+    };
+    let asker = Asker {
+        name: get(address).map_err(DeliveryError::Refused)?.name,
+        address: address.into(),
+    };
+    let pointer = format!("[docket step {id}] {outcome}.{suffix} Run: docket step show {id}");
+    let message = result.map(|text| format!("{pointer}\nResult: {text}"));
+    guarded(&asker, message.as_deref().unwrap_or(&pointer), &pointer)
 }
 
 fn guarded(asker: &Asker, message: &str, pointer: &str) -> Result<(), DeliveryError> {

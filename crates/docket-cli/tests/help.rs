@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use std::process::{Command, Output};
@@ -6,6 +7,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("outside a repository");
         Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(dir.path())
+            .envs(super::support::sandbox(dir.path()))
             .args(args)
             .output()
             .expect("docket")
@@ -17,18 +19,65 @@ mod tests {
         String::from_utf8(out.stdout).expect("help text")
     }
     #[test]
+    fn root_fits_one_screen() {
+        let root = help(&["--help"]);
+        assert_eq!(root, include_str!("fixtures/help.txt"));
+        assert!(root.lines().count() <= 30);
+    }
+
+    #[test]
+    fn migration_is_a_help_topic_not_a_command() {
+        assert_eq!(
+            help(&["help", "migration"]),
+            include_str!("fixtures/migration.txt")
+        );
+        for args in [&["migration"][..], &["help", "migration", "extra"]] {
+            assert_eq!(run(args).status.code(), Some(2));
+        }
+        for verb in ["go", "check", "ready"] {
+            let page = help(&[verb, "--help"]);
+            for hidden in ["--migrate", "--clean-", "--unmarked", "park-unmarked"] {
+                assert!(!page.contains(hidden), "{page}");
+            }
+        }
+        assert!(help(&["go", "--help"]).contains("--clear"));
+        assert!(help(&["triage", "--help"]).contains("triage app-1 park"));
+    }
+
+    #[test]
     fn every_command_has_both_help_routes() {
         let root = help(&["help"]);
         assert_eq!(root, help(&[]));
         assert_eq!(root, help(&["--help"]));
         assert!(root.lines().all(|line| line.len() <= 80));
         for path in [
+            "pull",
+            "pull show",
+            "pull sent-back",
+            "coordinator",
+            "repo",
+            "repo request",
+            "repo status",
+            "repo withdraw",
+            "park-unmarked",
+            "triage",
+            "hold",
+            "release",
+            "step",
+            "step create",
+            "step list",
+            "step show",
+            "step withdraw",
+            "step done",
+            "step cannot-do",
+            "ui install-launcher",
             "init",
             "show",
             "ls",
             "ages",
             "ready",
             "capacity",
+            "stalled",
             "build-limit",
             "tree",
             "graph",
@@ -46,6 +95,7 @@ mod tests {
             "doc",
             "doc path",
             "question",
+            "copy-records",
             "question new",
             "question ls",
             "question show",
@@ -138,7 +188,7 @@ mod tests {
             .expect("reply");
         });
         let result = Command::new(env!("CARGO_BIN_EXE_docket"))
-            .env("XDG_RUNTIME_DIR", dir.path())
+            .envs(super::support::sandbox(dir.path()))
             .env("DOCKET_WINDOW_PID", "42")
             .args(["ui", "events", "--summary", "--since", "100"])
             .output()
@@ -176,7 +226,7 @@ mod tests {
             &["shot", "board.png"],
         ] {
             let result = Command::new(env!("CARGO_BIN_EXE_docket"))
-                .env("XDG_RUNTIME_DIR", tmp.path())
+                .envs(super::support::sandbox(tmp.path()))
                 .arg("ui")
                 .args(args)
                 .output()
@@ -194,8 +244,10 @@ mod tests {
     fn help_is_quiet_when_the_reader_stops_after_one_line() {
         use std::io::BufRead;
         use std::process::Stdio;
+        let config = tempfile::tempdir().expect("scratch config");
         for args in [&["help"][..], &["ui", "--help"]] {
             let mut child = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .envs(super::support::sandbox(config.path()))
                 .args(args)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -214,6 +266,7 @@ mod tests {
 
     #[test]
     fn closed_stdout_is_success_for_text_but_not_invalid_arguments() {
+        let config = tempfile::tempdir().expect("scratch config");
         // A short page can fit in the pipe before the first reader closes.
         // Close before spawn as well to guarantee a failed write.
         for (args, code) in [
@@ -226,6 +279,7 @@ mod tests {
             let (reader, writer) = std::io::pipe().expect("pipe");
             drop(reader);
             let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .envs(super::support::sandbox(config.path()))
                 .args(args)
                 .stdout(writer)
                 .output()

@@ -1,0 +1,531 @@
+//! Durable owner requests and a read-through view of active owner holds.
+use super::records::Records;
+use super::{Repository, RepositoryError, Role, Status, directory, invalid, io, read};
+use crate::pickup::retention::Event as HoldEvent;
+use crate::question::delivery::DeliveryError;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+docket_fsm::machine! {
+    states { Open, Done, CannotDo, Withdrawn }
+    events { Complete, Decline, Withdraw, NotOwner, NotAsker }
+    effects { Publish, Notify }
+    refusals { Closed, OwnerOnly, AskerOnly }
+    transitions {
+        Open + Complete => Done / [Publish, Notify];
+        Open + Decline => CannotDo / [Publish, Notify];
+        Open + Withdraw => Withdrawn / [Publish];
+    }
+    refuse {
+        Done | CannotDo | Withdrawn + Complete => Closed;
+        Done | CannotDo | Withdrawn + Decline => Closed;
+        Done | CannotDo | Withdrawn + Withdraw => Closed;
+        Open | Done | CannotDo | Withdrawn + NotOwner => OwnerOnly;
+        Open | Done | CannotDo | Withdrawn + NotAsker => AskerOnly;
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "State", rename_all = "snake_case")]
+enum StoredState {
+    Open,
+    Done,
+    CannotDo,
+    Withdrawn,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OwnerStep {
+    pub id: String,
+    pub repo: String,
+    pub ticket: Option<String>,
+    pub instruction: String,
+    pub then: String,
+    pub copy: Option<String>,
+    #[serde(default)]
+    pub evidence: Vec<String>,
+    pub result: Option<String>,
+    pub asked_by: String,
+    pub created: String,
+    #[serde(with = "StoredState")]
+    pub state: State,
+    pub reason: Option<String>,
+    pub resolved: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Action<'a> {
+    Done(Option<&'a str>),
+    CannotDo(&'a str),
+    Withdraw(&'a str),
+}
+#[derive(Debug, Serialize)]
+pub struct Receipt {
+    #[serde(flatten)]
+    pub record: OwnerStep,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivered: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+fn line(text: &str) -> bool {
+    !text.trim().is_empty() && !text.contains(char::is_control)
+}
+impl OwnerStep {
+    fn validate(&self, root: &Path, prefix: &str) -> Result<(), RepositoryError> {
+        if !self
+            .evidence
+            .iter()
+            .all(|s| line(s) && crate::question::local_evidence(s))
+        {
+            return Err(invalid(
+                root,
+                "expected a repository-relative evidence path or ticket ID",
+            ));
+        }
+        if let Some(text) = &self.result
+            && (self.state != State::Done
+                || text.trim().is_empty()
+                || text
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\t')))
+        {
+            return Err(invalid(root, "only Done accepts a nonempty text result"));
+        }
+        let valid = self.repo == prefix
+            && self.id.starts_with(&format!("{prefix}-s-"))
+            && self
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+            && [&self.instruction, &self.then, &self.asked_by]
+                .into_iter()
+                .all(|s| line(s))
+            && self.copy.as_deref().is_none_or(line)
+            && self.reason.as_deref().is_none_or(line)
+            && self.ticket.as_deref().is_none_or(crate::valid_id)
+            && (self.state == State::CannotDo) == self.reason.is_some()
+            && (self.state != State::Open) == self.resolved.is_some()
+            && std::iter::once(&self.created)
+                .chain(&self.resolved)
+                .all(|s| s.parse::<jiff::Timestamp>().is_ok());
+        if !valid
+            || (self.state == State::Open && self.id.starts_with(&format!("{prefix}-s-hold-")))
+        {
+            return Err(invalid(
+                root,
+                "invalid step: use nonempty single lines and supply a reason only for cannot-do",
+            ));
+        }
+        Ok(())
+    }
+    fn path(&self, dir: &Path) -> PathBuf {
+        dir.join(format!("{}.json", self.id))
+    }
+    fn publish(&self, dir: &Path, previous: Option<(&Self, &Path)>) -> Result<(), RepositoryError> {
+        self.validate(dir, &self.repo)?;
+        directory(dir)?;
+        fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
+        let path = self.path(dir);
+        let text = serde_json::to_string_pretty(self).map_err(|e| invalid(&path, e.to_string()))?;
+        Repository::publish(
+            &path,
+            &format!("{text}\n"),
+            previous.is_some_and(|(_, source)| source == path),
+            "read-only step",
+            || {
+                if let Some((old, source)) = previous
+                    && &decode(source, &self.repo)? != old
+                {
+                    return Err(invalid(&path, "step changed"));
+                }
+                Ok(())
+            },
+        )
+    }
+}
+fn decode(path: &Path, prefix: &str) -> Result<OwnerStep, RepositoryError> {
+    parse(path, prefix, &read(path)?)
+}
+pub(super) fn parse(path: &Path, prefix: &str, text: &str) -> Result<OwnerStep, RepositoryError> {
+    let record: OwnerStep = serde_json::from_str(text).map_err(|e| invalid(path, e.to_string()))?;
+    record.validate(path, prefix)?;
+    if path.file_stem() != Some(record.id.as_ref()) {
+        return Err(invalid(path, "step id does not match file"));
+    }
+    Ok(record)
+}
+
+/// A published outcome with an optional result, never the private decline reason.
+#[derive(Debug)]
+pub struct Notice {
+    root: PathBuf,
+    id: String,
+    state: State,
+    result: Option<String>,
+}
+impl Notice {
+    /// Recheck configured repository scope and destination on every attempt.
+    /// # Errors
+    /// Only a proven refusal is retryable. Never repeat an ambiguous paste.
+    pub fn attempt(&self) -> Result<(), DeliveryError> {
+        let config = crate::coordinator::Config::read()
+            .map_err(|_error| DeliveryError::Invalid("cannot read coordinator config".into()))?;
+        let route = config.resolve(&self.root, &crate::herdr::snapshot());
+        let address = route
+            .address()
+            .ok_or_else(|| DeliveryError::Invalid(route.to_string()))?;
+        crate::question::delivery::owner_step(
+            address,
+            &self.id,
+            self.state,
+            self.result.as_deref(),
+            route.notice_suffix(),
+        )
+    }
+}
+
+#[derive(Debug)]
+pub struct Steps {
+    // document_root redirects linked readers to main; retain the caller for writes.
+    checkout: PathBuf,
+    root: PathBuf,
+    prefix: String,
+}
+impl Steps {
+    /// Non-recursive watches must cover both directories in the main checkout.
+    #[must_use]
+    pub fn watch_paths(main: &Path) -> [PathBuf; 2] {
+        Records::Steps.dirs(main)
+    }
+
+    #[must_use]
+    pub fn may_have_records(main: &Path) -> bool {
+        Self::watch_paths(main).iter().any(|dir| {
+            !matches!(dir.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        })
+    }
+    /// # Errors
+    /// Requires a docket checkout with a ticket prefix.
+    pub fn open(cwd: &Path) -> Result<Self, RepositoryError> {
+        let root = crate::config::document_root(cwd, None)?;
+        let prefix = Repository::load(&root)?
+            .prefix()
+            .ok_or_else(|| invalid(&root, "missing prefix"))?
+            .to_owned();
+        Ok(Self {
+            checkout: cwd.into(),
+            root,
+            prefix,
+        })
+    }
+    /// # Errors
+    /// Rejects closed or unknown tickets, invalid fields and publication failures.
+    pub fn create(
+        &self,
+        ticket: Option<&str>,
+        instruction: &str,
+        then: &str,
+        copy: Option<&str>,
+        asker: &str,
+    ) -> Result<OwnerStep, RepositoryError> {
+        self.create_with_evidence(ticket, instruction, then, copy, asker, vec![])
+    }
+    /// # Errors
+    /// As for `create`, also rejects non-local evidence.
+    pub fn create_with_evidence(
+        &self,
+        ticket: Option<&str>,
+        instruction: &str,
+        then: &str,
+        copy: Option<&str>,
+        asker: &str,
+        evidence: Vec<String>,
+    ) -> Result<OwnerStep, RepositoryError> {
+        Repository::with_store(&self.root, |store| {
+            let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
+            if let Some(id) = ticket
+                && repo.get(id).is_none_or(|t| t.status() == Status::Closed)
+            {
+                return Err(invalid(&self.root, "expected an open ticket"));
+            }
+            let random = getrandom::u64().map_err(|e| invalid(&self.root, e.to_string()))?;
+            let record = OwnerStep {
+                id: format!("{}-s-{random:016x}", self.prefix),
+                repo: self.prefix.clone(),
+                ticket: ticket.map(str::to_owned),
+                instruction: instruction.into(),
+                then: then.into(),
+                copy: copy.map(str::to_owned),
+                evidence,
+                result: None,
+                asked_by: asker.into(),
+                created: jiff::Timestamp::now().to_string(),
+                state: State::Open,
+                reason: None,
+                resolved: None,
+                remote_id: None,
+            };
+            let source = Records::Steps.source(&self.root, &record.id)?;
+            if source.try_exists().map_err(|e| io(&source, e))? {
+                return Err(invalid(&source, "step already exists"));
+            }
+            record.publish(&store.join("steps"), None)?;
+            Ok(record)
+        })
+    }
+    pub(super) fn records(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
+        let mut rows = Vec::new();
+        for id in Records::Steps.joined(&self.root)? {
+            let path = Records::Steps.source(&self.root, &id)?;
+            rows.push(decode(&path, &self.prefix)?);
+        }
+        for (ticket, hold) in &repo.holds.records {
+            if hold.waits_on != "owner"
+                || repo.go_source(ticket).is_none()
+                || !repo.holds.approvals.contains(&hold.approved_at)
+            {
+                continue;
+            }
+            let stamp = hold
+                .at
+                .parse::<jiff::Timestamp>()
+                .map_err(|e| invalid(&self.root, e.to_string()))?
+                .as_nanosecond();
+            let id = format!("{}-s-hold-{ticket}-{stamp}", self.prefix);
+            if rows.iter().any(|s| s.id == id) {
+                continue;
+            }
+            rows.push(OwnerStep {
+                id,
+                repo: self.prefix.clone(),
+                ticket: Some(ticket.clone()),
+                instruction: hold.reason.clone(),
+                then: format!("Resume {ticket}"),
+                copy: None,
+                evidence: vec![],
+                result: None,
+                asked_by: hold.by.clone(),
+                created: hold.at.clone(),
+                state: State::Open,
+                reason: None,
+                resolved: None,
+                remote_id: None,
+            });
+        }
+        rows.sort_by(|a, b| (&a.created, &a.id).cmp(&(&b.created, &b.id)));
+        Ok(rows)
+    }
+    /// # Errors
+    /// Returns unreadable or invalid records rather than silently dropping requests.
+    pub fn list(&self) -> Result<Vec<OwnerStep>, RepositoryError> {
+        self.records(&Repository::load(&self.root)?)
+    }
+    /// # Errors
+    /// Rejects unauthorized, stale or repeated transitions. Delivery follows publication.
+    pub fn change(
+        &self,
+        id: &str,
+        action: Action<'_>,
+        role: Option<Role>,
+    ) -> Result<Receipt, RepositoryError> {
+        let (record, notice) = self.publish(id, action, role, None, |_| Ok(()))?;
+        let result = notice.map(|n| n.attempt());
+        Ok(Receipt {
+            record,
+            delivered: result.as_ref().map(Result::is_ok),
+            warning: result.and_then(Result::err).map(DeliveryError::reason),
+        })
+    }
+    /// Publish the exact row reviewed in the window. Delivery runs after the write lock drops.
+    /// # Errors
+    /// Refuses stale rows, invalid transitions and publication failures.
+    pub fn respond(
+        &self,
+        reviewed: &OwnerStep,
+        action: Action<'_>,
+        role: Role,
+    ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
+        self.publish(&reviewed.id, action, Some(role), Some(reviewed), |_| Ok(()))
+    }
+    // The outcome file precedes removal of a matching hold. A crash between
+    // those writes cannot be confirmed from the file alone.
+    pub(crate) fn remote_outcome(&self, id: &str) -> Result<Option<OwnerStep>, RepositoryError> {
+        let repo = Repository::load(&self.root)?;
+        Ok(self.records(&repo)?.into_iter().find(|row| {
+            row.id == id
+                && !row.ticket.as_ref().is_some_and(|ticket| {
+                    id.starts_with(&format!("{}-s-hold-", self.prefix))
+                        && repo
+                            .holds
+                            .records
+                            .get(ticket)
+                            .is_some_and(|hold| hold.at == row.created)
+                })
+        }))
+    }
+    pub(crate) fn remote_respond(
+        &self,
+        reviewed: &OwnerStep,
+        action: Action<'_>,
+        id: &str,
+        reserve: impl FnOnce(&OwnerStep) -> std::io::Result<()>,
+    ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
+        self.publish(
+            &reviewed.id,
+            action,
+            Some(Role::Owner),
+            Some(reviewed),
+            |record| {
+                record.remote_id = Some(id.into());
+                record.validate(&self.root, &self.prefix)?;
+                reserve(record).map_err(|e| io(&self.root, e))
+            },
+        )
+    }
+    fn publish(
+        &self,
+        id: &str,
+        action: Action<'_>,
+        role: Option<Role>,
+        reviewed: Option<&OwnerStep>,
+        before_publish: impl FnOnce(&mut OwnerStep) -> Result<(), RepositoryError>,
+    ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
+        let (record, notify) = Repository::with_store(&self.root, |store| {
+            let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
+            let old = self
+                .records(&repo)?
+                .into_iter()
+                .find(|s| s.id == id)
+                .ok_or_else(|| invalid(&self.root, "unknown step"))?;
+            if reviewed.is_some_and(|seen| seen != &old) {
+                return Err(invalid(&self.root, "step changed; review it again"));
+            }
+            let event = match action {
+                Action::Withdraw(who) if who == old.asked_by => Event::Withdraw,
+                Action::Withdraw(_) => Event::NotAsker,
+                _ if role != Some(Role::Owner) => Event::NotOwner,
+                Action::Done(_) => Event::Complete,
+                Action::CannotDo(_) => Event::Decline,
+            };
+            let next = step(old.state, event).map_err(|e| {
+                invalid(
+                    &self.root,
+                    match e {
+                        Refused::Closed => "step already closed",
+                        Refused::OwnerOnly => "only the owner may respond (requires --owner)",
+                        Refused::AskerOnly => "only the asker may withdraw",
+                    },
+                )
+            })?;
+            let mut record = old.clone();
+            record.state = next.to;
+            record.resolved = Some(jiff::Timestamp::now().to_string());
+            if let Action::Done(Some(text)) = action {
+                record.result = Some(text.replace("\r\n", "\n"));
+            }
+            if let Action::CannotDo(reason) = action {
+                record.reason = Some(reason.into());
+            }
+            let dir = store.join("steps");
+            if next.effects.contains(&Effect::Publish) {
+                let legacy = id.starts_with(&format!("{}-s-hold-", self.prefix));
+                if legacy && !Repository::is_main_checkout(&self.checkout)? {
+                    return Err(invalid(
+                        &self.checkout,
+                        "resolve a hold step in the main checkout",
+                    ));
+                }
+                let source = Records::Steps.source(&self.root, id)?;
+                before_publish(&mut record)?;
+                record.publish(&dir, (!legacy).then_some((&old, &source)))?;
+                if legacy && let Some(ticket) = &old.ticket {
+                    let end = match record.state {
+                        State::Done | State::CannotDo => HoldEvent::OwnerResolved,
+                        State::Withdrawn => HoldEvent::Release,
+                        State::Open => HoldEvent::Keep,
+                    };
+                    Repository::retire_hold(store, ticket, end)?;
+                }
+            }
+            Ok((record, next.effects.contains(&Effect::Notify)))
+        })?;
+        let notice = notify.then(|| Notice {
+            root: self.root.clone(),
+            id: record.id.clone(),
+            state: record.state,
+            result: record.result.clone(),
+        });
+        Ok((record, notice))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn refuses_symlinks_and_stale_or_unauthorized_changes() {
+        use std::io::Write;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join("tickets")).unwrap();
+        writeln!(
+            fs::File::create_new(root.join("docket.toml")).unwrap(),
+            "prefix='app'"
+        )
+        .unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(root)
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let store = Steps::open(root).unwrap();
+        let create = || store.create(None, "Check drive", "Run backup", None, "t7");
+        let id = create().unwrap().id;
+        assert!(store.change(&id, Action::Done(None), None).is_err());
+        assert!(store.change(&id, Action::Withdraw("t8"), None).is_err());
+        assert!(
+            store
+                .change(&id, Action::CannotDo(""), Some(Role::Owner))
+                .is_err()
+        );
+        assert_eq!(store.list().unwrap()[0].state, State::Open);
+        store.change(&id, Action::Withdraw("t7"), None).unwrap();
+        assert!(
+            store
+                .change(&id, Action::Done(None), Some(Role::Owner))
+                .is_err()
+        );
+        let steps = root.join(".git/docket/steps");
+        fs::rename(&steps, root.join("other")).unwrap();
+        std::os::unix::fs::symlink(root.join("other"), steps).unwrap();
+        assert!(create().is_err());
+        assert!(store.list().is_err());
+    }
+    #[test]
+    fn only_owner_outcomes_notify_once() {
+        assert_eq!(TABLE.len(), 8);
+        for event in [Event::Complete, Event::Decline, Event::Withdraw] {
+            let result = step(State::Open, event).unwrap();
+            assert_eq!(
+                result.effects.contains(&Effect::Notify),
+                event != Event::Withdraw
+            );
+            for again in [Event::Complete, Event::Decline, Event::Withdraw] {
+                assert_eq!(step(result.to, again), Err(Refused::Closed));
+            }
+        }
+        assert_eq!(step(State::Open, Event::NotOwner), Err(Refused::OwnerOnly));
+        assert_eq!(step(State::Open, Event::NotAsker), Err(Refused::AskerOnly));
+    }
+}

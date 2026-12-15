@@ -1,4 +1,5 @@
-use crate::pulls::Sources;
+use crate::pulls::{Sources, decision::State};
+use docket_core::pull::sent_back::{self, Delivery, Record};
 use serde::Deserialize;
 
 #[derive(Clone, Deserialize)]
@@ -8,22 +9,80 @@ pub(in crate::pulls) struct Pull {
     pub(in crate::pulls) title: String,
     pub(in crate::pulls) url: String,
     pub(in crate::pulls) head_ref_name: String,
+    pub(in crate::pulls) head_ref_oid: String,
+    base_ref_name: String,
+    #[serde(skip)]
+    pub(in crate::pulls) sent_back: Option<Record>,
     #[serde(skip)]
     pub(in crate::pulls) sources: std::sync::Arc<Sources>,
     #[serde(skip)]
     pub(in crate::pulls) body: std::sync::Arc<str>,
-    pub(super) created_at: String,
+    pub(in crate::pulls) created_at: String,
     pub(in crate::pulls) is_draft: bool,
     mergeable: String,
     status_check_rollup: Option<Vec<Check>>,
 }
 #[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Check {
+    name: Option<String>,
+    context: Option<String>,
+    details_url: Option<String>,
+    target_url: Option<String>,
     state: Option<String>,
     status: Option<String>,
     conclusion: Option<String>,
 }
+impl Check {
+    fn result(&self) -> Option<&str> {
+        if self.status.as_deref() == Some("COMPLETED") {
+            self.conclusion.as_deref()
+        } else {
+            self.state.as_deref()
+        }
+    }
+    fn failure(&self) -> Option<&str> {
+        self.result().filter(|v| {
+            matches!(
+                *v,
+                "ERROR"
+                    | "FAILURE"
+                    | "TIMED_OUT"
+                    | "CANCELLED"
+                    | "ACTION_REQUIRED"
+                    | "STARTUP_FAILURE"
+                    | "STALE"
+            )
+        })
+    }
+}
 impl Pull {
+    pub(in crate::pulls) fn request_fix(&self) -> Record {
+        let checks = self
+            .status_check_rollup
+            .iter()
+            .flatten()
+            .filter_map(|c| {
+                Some(sent_back::Check {
+                    conclusion: c.failure()?.to_owned(),
+                    name: c
+                        .name
+                        .clone()
+                        .or_else(|| c.context.clone())
+                        .unwrap_or_else(|| "unnamed check".into()),
+                    link: c.details_url.clone().or_else(|| c.target_url.clone()),
+                })
+            })
+            .collect();
+        Record {
+            pull: self.url.clone(),
+            head: self.head_ref_oid.clone(),
+            at: jiff::Timestamp::now().to_string(),
+            conflicts_with: (self.mergeable == "CONFLICTING").then(|| self.base_ref_name.clone()),
+            checks,
+            delivery: Delivery::Unknown,
+        }
+    }
     pub(in crate::pulls) fn age(&self) -> Option<i32> {
         docket_core::ages::days_ago(
             &docket_core::status::today(),
@@ -31,35 +90,26 @@ impl Pull {
         )
         .map(|d| d.max(0))
     }
-    // Only rows without a blocker get a primary Approve button.
-    pub(in crate::pulls) fn status(&self) -> (&'static str, Option<&'static str>) {
+    pub(in crate::pulls) fn status(&self) -> (State, Option<&'static str>) {
         if self.mergeable == "CONFLICTING" {
-            return ("Conflicts", Some("Resolve conflicts"));
+            return (State::Conflicts, Some("Resolve conflicts"));
         }
         let mut pending = false;
         for check in self.status_check_rollup.iter().flatten() {
-            let result = if check.status.as_deref() == Some("COMPLETED") {
-                check.conclusion.as_deref()
-            } else {
-                check.state.as_deref()
-            };
-            match result {
+            match check.result() {
                 Some("SUCCESS" | "NEUTRAL" | "SKIPPED") => (),
-                Some(
-                    "ERROR" | "FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED"
-                    | "STARTUP_FAILURE" | "STALE",
-                ) => return ("Failing", Some("Checks failed")),
+                _ if check.failure().is_some() => return (State::Failing, Some("Checks failed")),
                 _ => pending = true,
             }
         }
         if pending {
-            ("Pending", Some("Waiting for checks"))
+            (State::Pending, Some("Waiting for checks"))
         } else if self.is_draft {
-            ("Draft", Some("Not ready for review"))
+            (State::Draft, Some("Not ready for review"))
         } else if self.mergeable != "MERGEABLE" {
-            ("Pending", Some("GitHub is checking"))
+            (State::Pending, Some("GitHub is checking"))
         } else {
-            ("Mergeable", None)
+            (State::Mergeable, None)
         }
     }
 }

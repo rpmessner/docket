@@ -4,6 +4,10 @@ use super::{Repository, RepositoryError, invalid, io};
 use crate::{Role, Status, ticket::GoMark, valid_id};
 use std::{fs, io::ErrorKind, path::Path};
 
+mod holds;
+pub(crate) mod records;
+pub mod steps;
+
 fn directory(path: &Path) -> Result<bool, RepositoryError> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => Ok(true),
@@ -13,7 +17,7 @@ fn directory(path: &Path) -> Result<bool, RepositoryError> {
     }
 }
 
-fn read(path: &Path) -> Result<String, RepositoryError> {
+pub(crate) fn read(path: &Path) -> Result<String, RepositoryError> {
     if !fs::symlink_metadata(path)
         .map_err(|e| io(path, e))?
         .is_file()
@@ -33,7 +37,7 @@ pub(super) fn owner(path: &Path, role: Option<Role>) -> Result<(), RepositoryErr
     Ok(())
 }
 
-fn save(path: &Path, text: &str) -> Result<(), RepositoryError> {
+pub(super) fn save(path: &Path, text: &str) -> Result<(), RepositoryError> {
     let parent = path
         .parent()
         .ok_or_else(|| invalid(path, "missing parent"))?;
@@ -73,24 +77,25 @@ impl Repository {
         })
     }
 
-    pub(super) fn join_store(&mut self, dir: &Path) -> Result<(), RepositoryError> {
+    pub(super) fn join_store(
+        &mut self,
+        dir: &Path,
+        marks: &mut std::collections::BTreeMap<String, GoMark>,
+    ) -> Result<(), RepositoryError> {
         directory(dir)?;
         let migrated = dir.join("migrated");
         let has_migrations = directory(&migrated)?;
-        for ticket in self.tickets.values_mut() {
-            if let Some(mark) = &ticket.go {
-                let path = migrated.join(&ticket.id);
-                self.legacy.insert(ticket.id.clone(), mark.clone());
-                if has_migrations
-                    && (path.is_symlink() || path.try_exists().map_err(|e| io(&path, e))?)
-                {
-                    let at = read(&path)?;
-                    if !at.ends_with('Z') || at.parse::<jiff::Timestamp>().is_err() {
-                        return Err(invalid(&path, "expected a UTC migration timestamp"));
-                    }
-                    if at == mark.at {
-                        ticket.go = None;
-                    }
+        for (id, mark) in &self.legacy {
+            let path = migrated.join(id);
+            if has_migrations
+                && (path.is_symlink() || path.try_exists().map_err(|e| io(&path, e))?)
+            {
+                let at = read(&path)?;
+                if !at.ends_with('Z') || at.parse::<jiff::Timestamp>().is_err() {
+                    return Err(invalid(&path, "expected a UTC migration timestamp"));
+                }
+                if at == mark.at {
+                    marks.remove(id);
                 }
             }
         }
@@ -103,12 +108,35 @@ impl Repository {
                     .map_err(|e: std::num::ParseIntError| invalid(&limit, e.to_string()))?,
             );
         }
-        let go = dir.join("go");
-        if !directory(&go)? {
+        self.read_holds(&dir.join("hold"))?;
+        if !self.holds.records.is_empty() {
+            self.holds
+                .approvals
+                .extend(marks.values().map(|m| m.at.clone()));
+        }
+        Self::read_marks(&dir.join("kept"), |id, mark| {
+            self.kept.insert(id.to_owned(), mark);
+        })?;
+        Self::read_marks(&dir.join("go"), |id, mark| {
+            if !self.holds.records.is_empty() {
+                self.holds.approvals.insert(mark.at.clone());
+            }
+            match self.tickets.get(id) {
+                None => self.unknown.push(id.to_owned()),
+                Some(t) if t.status() == Status::Closed => self.stale.push(id.to_owned()),
+                Some(_) => {
+                    marks.insert(id.to_owned(), mark);
+                }
+            }
+        })
+    }
+
+    fn read_marks(dir: &Path, mut accept: impl FnMut(&str, GoMark)) -> Result<(), RepositoryError> {
+        if !directory(dir)? {
             return Ok(());
         }
-        for entry in fs::read_dir(&go).map_err(|e| io(&go, e))? {
-            let path = entry.map_err(|e| io(&go, e))?.path();
+        for entry in fs::read_dir(dir).map_err(|e| io(dir, e))? {
+            let path = entry.map_err(|e| io(dir, e))?.path();
             let id = path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -125,13 +153,13 @@ impl Repository {
             if !mark.at.ends_with('Z') || mark.at.parse::<jiff::Timestamp>().is_err() {
                 return Err(invalid(&path, "expected a UTC go timestamp"));
             }
-            match self.tickets.get_mut(id) {
-                None => self.unknown.push(id.to_owned()),
-                Some(t) if t.status == Status::Closed => self.stale.push(id.to_owned()),
-                Some(t) => t.go = Some(mark),
-            }
+            accept(id, mark);
         }
         Ok(())
+    }
+
+    pub(crate) fn has_missing_steering(&self) -> bool {
+        !self.unknown.is_empty()
     }
 
     pub(crate) fn unknown_go(&self) -> &[String] {
@@ -141,17 +169,44 @@ impl Repository {
         &self.stale
     }
 
+    /// Finish a linked close after the closed ticket file reaches main.
     /// # Errors
-    /// Refuses non-owner cleanup, an unreadable store, or cleaning unknown marks
-    /// from a linked worktree that may simply predate the tickets.
+    /// Refuses any other checkout, missing or non-closed tickets and failed I/O.
+    pub fn clean_closed(root: &Path, id: &str) -> Result<(), RepositoryError> {
+        Self::with_store(root, |dir| {
+            if Self::main_checkout(root)? != root {
+                return Err(invalid(
+                    root,
+                    "Run check --clean-closed in the main checkout.",
+                ));
+            }
+            let repo = Self::local_snapshot(root, None, Some(dir))?;
+            let ticket = repo
+                .get(id)
+                .ok_or_else(|| invalid(root, "ticket not found"))?;
+            if ticket.status() != Status::Closed {
+                return Err(invalid(
+                    root,
+                    format!("{id} is not closed in the main checkout"),
+                ));
+            }
+            remove(&dir.join("go").join(&ticket.id))
+        })
+    }
+
+    /// # Errors
+    /// Refuses non-owner cleanup, an unreadable store, or cleaning closed or
+    /// missing tickets from a linked worktree.
     pub fn clean_go(root: &Path, role: Option<Role>) -> Result<(), RepositoryError> {
         owner(root, role)?;
         Self::with_store(root, |dir| {
             let repo = Self::load_snapshot(root, None, Some(dir))?;
-            if !repo.unknown.is_empty() && !Self::is_main_checkout(root)? {
+            if (repo.has_missing_steering() || !repo.stale.is_empty())
+                && !Self::is_main_checkout(root)?
+            {
                 return Err(invalid(
                     root,
-                    "Run docket check --clean-go --owner in the main checkout to clean marks for missing tickets.",
+                    "Run docket check --clean-go --owner in the main checkout to clean Go marks for closed or missing tickets.",
                 ));
             }
             for id in repo.stale.into_iter().chain(repo.unknown) {
@@ -172,7 +227,7 @@ impl Repository {
             let mut files = Vec::new();
             for (id, mark) in &repo.legacy {
                 let path = dir.join("go").join(id);
-                if repo.get(id).is_some_and(|t| t.go.is_some())
+                if repo.get(id).is_some_and(|t| t.own_go().is_some())
                     && !path.try_exists().map_err(|e| io(&path, e))?
                 {
                     save(&path, &encode(&path, mark)?)?;
@@ -194,8 +249,22 @@ impl Repository {
     ) -> Result<(), RepositoryError> {
         owner(&self.root, role)?;
         let root = self.root.clone();
+        if enabled && self.get(id).is_some_and(crate::Ticket::is_backlogged) {
+            Self::record_triage(
+                &root,
+                id,
+                crate::Triage::MarkGo,
+                "",
+                self.get(id),
+                Role::Owner,
+            )?;
+            *self = Self::load(&root)?;
+            return Ok(());
+        }
         Self::with_store(&root, |dir| {
-            let mut repo = Self::load_snapshot(&root, None, Some(dir))?;
+            let mut sources = std::collections::BTreeMap::new();
+            let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(dir))?;
+            let affected = repo.affected(Some(id));
             let ticket = repo
                 .tickets
                 .get_mut(id)
@@ -208,16 +277,22 @@ impl Repository {
             }
             ticket.set_go(enabled, role).map_err(|e| io(&root, e))?;
             let path = dir.join("go").join(id);
-            if let Some(mark) = &ticket.go {
+            if let Some(mark) = ticket.own_go() {
                 save(&path, &encode(&path, mark)?)?;
             }
+            let parked = if enabled {
+                Vec::new()
+            } else {
+                repo.reconcile(affected, &format!("Go removed from {id}"))
+            };
+            let saved = repo.save_parking(&parked, &sources)?;
             if let Some(old) = repo.legacy.get(id) {
-                save(&dir.join("migrated").join(id), &old.at)?;
+                save(&dir.join("migrated").join(id), &old.at).map_err(|e| saved.rollback(e))?;
             }
             if !enabled {
-                remove(&path)?;
+                remove(&path).map_err(|e| saved.rollback(e))?;
             }
-            *self = repo;
+            *self = Self::load_snapshot(&root, None, Some(dir))?;
             Ok(())
         })
     }

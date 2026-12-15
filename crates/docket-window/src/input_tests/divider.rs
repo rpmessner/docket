@@ -1,0 +1,266 @@
+use super::*;
+
+#[test]
+fn split_commands_preserve_the_preference_when_clamped() {
+    use docket_wire::{Action, Reply};
+    let mut s = Session::open();
+    for (percent, expected, x) in [
+        (Some(45), 4500, 548.),
+        (Some(60), 6000, 600.),
+        (None, 6500, 650.),
+    ] {
+        let reply = s.shell.update(&mut s.app, |shell, _| {
+            shell.request(Request::Send(Action::Split(percent))).0
+        });
+        assert!(matches!(reply, Reply::State(state) if state.split_basis_points == expected));
+        s.draw();
+        assert_eq!(s.divider_x(), px(x));
+    }
+}
+
+#[test]
+fn dragging_keeps_question_scroll_and_both_selections() {
+    let mut s = Session::sized(1000., 480.);
+    let (_, id) = s.ask(None);
+    s.hit("question badge");
+    s.hit("List");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
+    });
+    s.draw();
+    let before = s.state();
+    assert!(before.scroll.questions[1] < 0.);
+    s.hit("test-1.1");
+    s.press(650., 350.);
+    s.drag_to(680.);
+    s.dispatch(PlatformInput::Scroll(ScrollEvent {
+        position: point(px(820.), px(350.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(12.))),
+        ..Default::default()
+    }));
+    s.release(680., 350.);
+    assert_eq!(s.divider_x(), px(680.));
+    let after = s.state();
+    assert_eq!(after.ticket_selection.as_deref(), Some("test-1.1"));
+    assert_eq!(after.decisions, "Ticket");
+    s.hit("Close");
+    let restored = s.state();
+    assert_eq!(restored.question, Some(id));
+    assert_eq!(restored.scroll.questions, before.scroll.questions);
+}
+
+#[test]
+fn reader_escape_cancels_the_drag_before_closing_the_ticket() {
+    for tab in ["List", "Board"] {
+        let mut s = Session::open();
+        s.hit(tab);
+        if tab == "Board" {
+            s.hit("tile-test-1");
+        }
+        s.hit("test-1.1");
+        s.press(650., 350.);
+        s.drag_to(600.);
+        assert_eq!(s.divider_x(), px(600.));
+        s.list_key("escape");
+        s.release(600., 350.);
+        assert_eq!(s.divider_x(), px(650.));
+        assert_eq!(s.state().layout, "SplitReading");
+        s.list_key("f6");
+        s.list_key("left");
+        assert_eq!(s.divider_x(), px(640.));
+        s.list_key("escape");
+        assert_eq!(s.state().decisions, "Questions");
+        assert_eq!(s.divider_x(), px(640.));
+    }
+}
+
+#[test]
+fn reading_from_focus_uses_and_restores_the_split() {
+    let mut s = Session::open();
+    s.hit("Focus tickets");
+    s.hit("test-1.1");
+    assert_eq!(s.state().layout, "ReadingFromFocus");
+    s.press(650., 350.);
+    s.drag_to(600.);
+    s.release(600., 350.);
+    assert_eq!(s.divider_x(), px(600.));
+    s.hit("Close");
+    assert_eq!(s.state().layout, "Focused");
+    s.hit("Show decisions");
+    assert_eq!(s.divider_x(), px(600.));
+}
+
+impl Session {
+    fn restart(mut self, width: f32) -> Self {
+        let mut shell = Shell::empty(Some(Journal(self.dir.path().into())));
+        shell.model = self.shell.update(&mut self.app, |s, _| s.model.take());
+        Self::with_shell(shell, self.dir, width, 720.)
+    }
+    pub(super) fn drag_to(&mut self, x: f32) {
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(x), px(350.)),
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        }));
+        self.draw();
+    }
+    fn divider_x(&mut self) -> gpui::Pixels {
+        self.bounds("Divider").center().x
+    }
+}
+
+#[test]
+fn decision_strip_keeps_font_and_height_during_resize() {
+    let mut s = Session::sized(1200., 720.);
+    s.press(780., 350.);
+    let mut baseline = None;
+    for x in [709., 710., 711., 900.] {
+        s.drag_to(x);
+        assert_eq!(s.divider_x(), px(x));
+        let font = s.app.update(|cx| cx.global::<Targets>().1["Questions"]);
+        assert_eq!(font, px(13.));
+        let size = (
+            s.bounds("Questions").size,
+            s.bounds("Decision strip").size.height,
+        );
+        assert_eq!(*baseline.get_or_insert(size), size);
+    }
+    s.release(900., 350.);
+}
+
+#[test]
+fn decision_strip_scrolls_without_selecting_and_resize_reveals_selection() {
+    let mut s = Session::open();
+    let position = s.bounds("Your steps").center();
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.dispatch(PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(-40.), px(0.))),
+        ..Default::default()
+    }));
+    s.draw();
+    assert!(!s.visible("Questions"));
+    s.bounds("‹ active true");
+    assert!(!s.visible("‹ pending 0"));
+    s.hit("‹");
+    s.bounds("Questions");
+    s.press(position.x.into(), position.y.into());
+    let mut moved = position;
+    moved.x -= px(35.);
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: moved,
+        pressed_button: Some(MouseButton::Left),
+        ..Default::default()
+    }));
+    s.draw();
+    s.release(moved.x.into(), moved.y.into());
+    assert_eq!(s.state().decisions, "Questions");
+    assert!(!s.visible("Questions"));
+    s.press(650., 350.);
+    s.drag_to(700.);
+    s.release(700., 350.);
+    s.bounds("Questions");
+    assert!(!s.visible("‹"));
+}
+
+#[test]
+fn divider_drag_clamps_live_and_cancel_restores_start() {
+    let mut s = Session::open();
+    assert_eq!(s.divider_x(), px(650.));
+    s.press(647., 350.);
+    s.drag_to(597.);
+    assert_eq!(s.divider_x(), px(600.));
+    s.drag_to(20.);
+    assert_eq!(s.divider_x(), px(548.));
+    s.drag_to(970.);
+    assert_eq!(s.divider_x(), px(700.));
+    s.list_key("escape");
+    s.release(970., 350.);
+    assert_eq!(s.divider_x(), px(650.));
+}
+
+#[test]
+fn divider_remembers_share_and_double_click_resets_it() {
+    let mut s = Session::open();
+    s.press(650., 350.);
+    s.drag_to(600.);
+    s.release(600., 350.);
+    s.hit("Focus tickets");
+    s.hit("Show decisions");
+    assert_eq!(s.divider_x(), px(600.));
+    let mut s = s.restart(800.);
+    assert_eq!(s.state().layout, "NarrowTickets");
+    let mut s = s.restart(1500.);
+    assert_eq!(s.divider_x(), px(900.));
+    s.dispatch(PlatformInput::MouseDown(MouseDownEvent {
+        position: point(px(900.), px(350.)),
+        click_count: 2,
+        ..Default::default()
+    }));
+    s.release(900., 350.);
+    assert_eq!(s.divider_x(), px(975.));
+    assert_eq!(s.restart(1000.).divider_x(), px(650.));
+}
+
+#[test]
+fn divider_keyboard_and_lost_pointer() {
+    let mut s = Session::open();
+    s.list_key("f6");
+    s.list_key("left");
+    assert_eq!(s.divider_x(), px(640.));
+    s.list_key("right");
+    assert_eq!(s.divider_x(), px(650.));
+    s.press(650., 350.);
+    s.drag_to(600.);
+    s.dispatch(PlatformInput::MouseExited(gpui::MouseExitEvent::default()));
+    s.draw();
+    assert_eq!(s.divider_x(), px(650.));
+}
+
+#[test]
+fn divider_refits_an_untouched_graph() {
+    let mut s = Session::open();
+    s.graph();
+    let before = s.state().pan;
+    s.press(650., 350.);
+    s.drag_to(600.);
+    s.release(600., 350.);
+    assert_ne!(s.state().pan, before);
+    assert!(
+        !s.records()
+            .iter()
+            .any(|r| matches!(r.detail, Detail::Gesture(_)))
+    );
+}
+
+#[test]
+fn divider_and_graph_never_share_a_drag() {
+    let mut s = Session::open();
+    s.graph();
+    s.press(200., 300.);
+    s.drag_to(300.);
+    s.drag_to(650.);
+    s.release(650., 350.);
+    assert_eq!(s.divider_x(), px(650.));
+    let pan = s.state().pan;
+    assert!(
+        s.records()
+            .iter()
+            .any(|r| matches!(r.detail, Detail::DragEnd { .. }))
+    );
+    s.press(649., 350.);
+    s.drag_to(599.);
+    s.release(599., 350.);
+    assert_eq!(s.divider_x(), px(600.));
+    assert_eq!(s.state().pan, pan);
+    assert_eq!(
+        s.records()
+            .iter()
+            .filter(|r| matches!(r.detail, Detail::Gesture(_)))
+            .count(),
+        1
+    );
+}

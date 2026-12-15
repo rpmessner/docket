@@ -1,5 +1,8 @@
 //! Coordinator addresses are observations, never part of the repository record.
+pub mod global;
+pub mod link;
 use crate::{Repository, herdr::Snapshot};
+use global::{Role, role};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -7,29 +10,34 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Config {
     pub repos: Vec<PathBuf>,
+    pub watch: Vec<PathBuf>,
     pub coordinator: Option<String>,
     pub coordinators: BTreeMap<PathBuf, String>,
+    pub coordinator_start: Option<PathBuf>,
+    pub coordinator_starts: BTreeMap<PathBuf, PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum Route {
     NotConfigured,
+    #[serde(rename = "own")]
     Label {
         address: String,
     },
-    Agent {
-        address: String,
-    },
+    #[serde(rename = "repo_config")]
     Repo {
         address: String,
     },
-    Global {
-        address: String,
+    Covered {
+        global_address: String,
+    },
+    Conflict {
+        fix: String,
     },
     Ambiguous {
         addresses: Vec<String>,
@@ -44,10 +52,27 @@ impl Route {
     pub fn address(&self) -> Option<&str> {
         match self {
             Self::Label { address }
-            | Self::Agent { address }
             | Self::Repo { address }
-            | Self::Global { address } => Some(address),
-            Self::NotConfigured | Self::Ambiguous { .. } | Self::Unreachable { .. } => None,
+            | Self::Covered {
+                global_address: address,
+            } => Some(address),
+            Self::Conflict { .. }
+            | Self::NotConfigured
+            | Self::Ambiguous { .. }
+            | Self::Unreachable { .. } => None,
+        }
+    }
+    #[must_use]
+    pub fn own_address(&self) -> Option<&str> {
+        self.address()
+            .filter(|_| !matches!(self, Self::Covered { .. }))
+    }
+    #[must_use]
+    pub fn notice_suffix(&self) -> &'static str {
+        if matches!(self, Self::Covered { .. }) {
+            " This repo has no coordinator."
+        } else {
+            ""
         }
     }
     #[must_use]
@@ -64,35 +89,37 @@ impl Route {
                     addresses.join(", ")
                 ));
             }
+            Self::Conflict { fix } => return Some(fix.clone()),
             Self::Unreachable { reason } => reason,
-            Self::NotConfigured
-            | Self::Label { .. }
-            | Self::Agent { .. }
-            | Self::Repo { .. }
-            | Self::Global { .. } => {
+            Self::NotConfigured | Self::Label { .. } | Self::Repo { .. } | Self::Covered { .. } => {
                 return None;
             }
         };
-        let waiting = match (marks, answers) {
+        let waiting = Self::waiting(marks, answers)?;
+        Some(format!("{reason} for {name}: {waiting}"))
+    }
+
+    #[must_use]
+    pub fn waiting(marks: usize, answers: usize) -> Option<String> {
+        Some(match (marks, answers) {
             (0, 0) => return None,
             (1, 0) => "1 Go mark is waiting".into(),
             (n, 0) => format!("{n} Go marks are waiting"),
             (0, 1) => "1 answer is waiting".into(),
             (0, n) => format!("{n} answers are waiting"),
             _ => format!("Go marks waiting: {marks}, answers waiting: {answers}"),
-        };
-        Some(format!("{reason} for {name}: {waiting}"))
+        })
     }
 }
 
 impl std::fmt::Display for Route {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotConfigured => f.write_str("not a configured repo: no notice sent"),
+            Self::NotConfigured => f.write_str("this repo is not in the owner's docket config; the window will not show this; run docket repo request"),
             Self::Label { address } => write!(f, "{address} (role=coordinator)"),
-            Self::Agent { address } => write!(f, "{address} (independent agent)"),
+            Self::Conflict {fix} => f.write_str(fix),
             Self::Repo { address } => write!(f, "{address} (repo config)"),
-            Self::Global { address } => write!(f, "{address} (global config)"),
+            Self::Covered { global_address } => write!(f, "No repo coordinator · covered by global {global_address}"),
             Self::Ambiguous { addresses, fix } => {
                 write!(f, "Ambiguous: {}. {fix}", addresses.join(", "))
             }
@@ -107,6 +134,18 @@ fn common_dir(root: &Path) -> io::Result<PathBuf> {
         .canonicalize()
 }
 
+/// A resolved pull notice destination, without any start or selection controls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullContact {
+    pub address: String,
+    pub name: Option<String>,
+}
+
+struct Scope<'a> {
+    main: Option<PathBuf>,
+    hint: Option<&'a String>,
+}
+
 impl Config {
     /// # Errors
     /// Invalid or unreadable user configuration.
@@ -116,6 +155,17 @@ impl Config {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
         }
+    }
+    #[must_use]
+    pub fn deprecations(&self) -> Vec<&'static str> {
+        let mut lines = Vec::new();
+        if self.coordinator.is_some() {
+            lines.push("coordinator is deprecated. Use role=global-coordinator.");
+        }
+        if !self.coordinators.is_empty() {
+            lines.push("[coordinators] is deprecated. Use role=coordinator.");
+        }
+        lines
     }
     #[must_use]
     pub fn routes(&self, snapshot: &io::Result<Snapshot>) -> BTreeMap<PathBuf, Route> {
@@ -130,49 +180,150 @@ impl Config {
             .collect()
     }
     #[must_use]
-    pub fn resolve(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Route {
-        let Ok(common) = common_dir(root) else {
+    pub fn watched_contacts(
+        &self,
+        snapshot: &io::Result<Snapshot>,
+    ) -> BTreeMap<PathBuf, PullContact> {
+        let Ok(live) = snapshot else {
+            return BTreeMap::new();
+        };
+        self.watch
+            .iter()
+            .cloned()
+            .map(docket_platform::expand_home)
+            .filter_map(|root| {
+                let route = self.resolve_pull(&root, snapshot);
+                let address = route.address()?;
+                let name = live.terminals.get(address)?.name.clone();
+                Some((
+                    root,
+                    PullContact {
+                        address: address.to_owned(),
+                        name,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    #[must_use]
+    pub fn watched_roots(&self) -> Vec<PathBuf> {
+        if self.watch.is_empty() {
+            return Vec::new();
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut identity =
+            |root: &PathBuf| seen.insert(common_dir(root).unwrap_or_else(|_| root.clone()));
+        for path in &self.repos {
+            identity(&docket_platform::expand_home(path.clone()));
+        }
+        self.watch
+            .iter()
+            .cloned()
+            .map(docket_platform::expand_home)
+            .filter(identity)
+            .collect()
+    }
+
+    #[must_use]
+    pub fn resolve_pull(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Route {
+        let Some(scope) = self.scope_in(root, &self.watch) else {
             return Route::NotConfigured;
+        };
+        self.resolve_at(&scope, snapshot)
+    }
+
+    #[must_use]
+    pub fn launcher(&self, root: &Path) -> Option<PathBuf> {
+        self.coordinator_starts
+            .iter()
+            .find(|(p, _)| docket_platform::expand_home((*p).clone()) == root)
+            .map(|(_, p)| p)
+            .or(self.coordinator_start.as_ref())
+            .cloned()
+            .map_or_else(
+                || Some("coordinator-start".into()),
+                |p| (!p.as_os_str().is_empty()).then(|| docket_platform::expand_home(p)),
+            )
+    }
+    fn scope(&self, root: &Path) -> Option<Scope<'_>> {
+        self.scope_in(root, &[])
+    }
+    fn scope_in(&self, root: &Path, extra: &[PathBuf]) -> Option<Scope<'_>> {
+        let Ok(common) = common_dir(root) else {
+            return None;
         };
         let same_repo =
             |path: PathBuf| path == root || common_dir(&path).is_ok_and(|dir| dir == common);
         // The window resolves every listed root on each refresh. Avoid a Git
         // subprocess for each pair of repos when the path is already listed.
-        let mut roots = self.repos.iter().cloned().map(docket_platform::expand_home);
+        let mut roots = self
+            .repos
+            .iter()
+            .chain(extra)
+            .cloned()
+            .map(docket_platform::expand_home);
         if !roots.clone().any(|path| path == root) && !roots.any(same_repo) {
-            return Route::NotConfigured;
+            return None;
         }
+        let hint = self
+            .coordinators
+            .iter()
+            .find(|(path, _)| same_repo(docket_platform::expand_home((*path).clone())))
+            .map(|(_, address)| address);
+        let main = common
+            .parent()
+            .filter(|_| common.ends_with(".git"))
+            .map(Path::to_owned);
+        Some(Scope { main, hint })
+    }
+    #[must_use]
+    pub fn contains(&self, root: &Path) -> bool {
+        self.scope(root).is_some()
+    }
+    #[must_use]
+    pub fn resolve(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Route {
+        let Some(scope) = self.scope(root) else {
+            return Route::NotConfigured;
+        };
+        self.resolve_at(&scope, snapshot)
+    }
+    fn resolve_at(&self, scope: &Scope<'_>, snapshot: &io::Result<Snapshot>) -> Route {
+        let global = self.global(snapshot);
         let Ok(snapshot) = snapshot else {
             return Route::Unreachable {
                 reason: "Herdr is unavailable",
             };
         };
-        let main = common.parent().filter(|_| common.ends_with(".git"));
-        let mut labelled = Vec::new();
-        let mut agents = Vec::new();
+        let mut candidates = Vec::new();
         for (address, t) in &snapshot.terminals {
-            let cwd = t
-                .foreground
+            if !scope
+                .main
                 .as_ref()
-                .and_then(|p| p.cwd.as_ref())
-                .or(t.cwd.as_ref());
-            if !cwd.is_some_and(|p| {
-                p.is_absolute()
-                    && p.canonicalize()
-                        .is_ok_and(|dir| main == Some(dir.as_path()))
-            }) {
+                .is_some_and(|path| link::belongs(t, path))
+            {
                 continue;
             }
-            let Some(labels) = &t.labels else { continue };
-            if labels.role.as_deref() == Some("coordinator") {
-                labelled.push(address.clone());
-            } else if labels.ticket.is_none() && t.parent.is_none() && t.foreground_agent().is_ok()
-            {
-                agents.push(address.clone());
+            match role(t) {
+                Role::Repo
+                    if self.coordinator.as_ref() != Some(address)
+                        || snapshot
+                            .terminals
+                            .values()
+                            .any(|term| role(term) == Role::Global) =>
+                {
+                    candidates.push(address.clone());
+                }
+                Role::Neither => (),
+                Role::Global | Role::Conflict | Role::Repo => {
+                    return Route::Conflict {
+                        fix: format!(
+                            "{address} has conflicting roles. Remove the global label or global coordinator setting."
+                        ),
+                    };
+                }
             }
         }
-        let explicit = !labelled.is_empty();
-        let candidates = if explicit { labelled } else { agents };
         let reachable = |address: &String| {
             snapshot
                 .terminals
@@ -185,13 +336,8 @@ impl Config {
                     reason: "The coordinator cannot receive notices",
                 };
             }
-            [address] if explicit => {
-                return Route::Label {
-                    address: address.clone(),
-                };
-            }
             [address] => {
-                return Route::Agent {
+                return Route::Label {
                     address: address.clone(),
                 };
             }
@@ -199,27 +345,32 @@ impl Config {
             _ => {
                 return Route::Ambiguous {
                     addresses: candidates,
-                    fix: if explicit {
-                        "keep only one role=coordinator label"
-                    } else {
-                        "label one of them role=coordinator"
-                    },
+                    fix: "keep only one role=coordinator label",
                 };
             }
         }
-        if let Some((_, address)) = self
-            .coordinators
-            .iter()
-            .find(|(path, _)| same_repo(docket_platform::expand_home((*path).clone())))
+        if let Some(address) = scope.hint
             && reachable(address)
         {
+            if self.coordinator.as_ref() == Some(address)
+                || snapshot
+                    .terminals
+                    .get(address)
+                    .is_some_and(|t| role(t) != Role::Neither)
+            {
+                return Route::Conflict {
+                    fix: format!(
+                        "{address} has conflicting roles. Remove its [coordinators] setting."
+                    ),
+                };
+            }
             return Route::Repo {
                 address: address.clone(),
             };
         }
-        if let Some(address) = self.coordinator.as_ref().filter(|a| reachable(a)) {
-            return Route::Global {
-                address: address.clone(),
+        if let Some(address) = global.address() {
+            return Route::Covered {
+                global_address: address.to_owned(),
             };
         }
         Route::Unreachable {
@@ -232,6 +383,82 @@ impl Config {
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn unconfigured_repo_has_no_link_even_with_a_launcher() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let root = dir.path();
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(root)
+                .status()
+                .expect("git")
+                .success()
+        );
+        let config = Config {
+            coordinator_start: Some("launcher".into()),
+            ..Config::default()
+        };
+        for snapshot in [Ok(Snapshot::default()), Err(io::Error::other("offline"))] {
+            assert!(config.link(root, &snapshot).is_none());
+            assert!(config.links(&snapshot).is_empty());
+            assert_eq!(config.resolve(root, &snapshot), Route::NotConfigured);
+        }
+    }
+
+    #[test]
+    fn coverage_never_grants_repo_focus() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let root = dir.path();
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(root)
+                .status()
+                .expect("git")
+                .success()
+        );
+        let config = Config {
+            repos: vec![root.into()],
+            ..Config::default()
+        };
+        let mut snapshot = Snapshot::default();
+        for (address, role, cwd) in [
+            ("t1", "global-coordinator", root.parent()),
+            ("t2", "", Some(root)),
+        ] {
+            let mut t: crate::herdr::Terminal = serde_json::from_str(
+                r#"{"state":"live","foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"}}"#,
+            ).expect("terminal");
+            t.labels = Some(crate::herdr::Labels {
+                role: Some(role.into()),
+                ticket: None,
+                scratch: None,
+            });
+            t.cwd = cwd.map(Path::to_owned);
+            snapshot.terminals.insert(address.into(), t);
+        }
+        let mut live = Ok(snapshot);
+        let link = config.link(root, &live).expect("repo");
+        assert_eq!(link.route.address(), Some("t1"));
+        assert!(!link.state(false).can_focus());
+        assert!(link.state(false).can_start());
+        assert_eq!(link.sessions.len(), 1);
+        let mut conflict = config.clone();
+        conflict.coordinators.insert(root.into(), "t1".into());
+        assert_eq!(conflict.resolve(root, &live).address(), None);
+        assert!(conflict.resolve(root, &live).to_string().contains("t1"));
+        assert!(conflict.global(&live).address().is_none());
+        let snapshot = live.as_mut().expect("snapshot");
+        snapshot.terminals.get_mut("t1").expect("global").cwd = Some(root.into());
+        let inside = live;
+        assert_eq!(config.global(&inside).address(), None);
+        assert!(matches!(
+            config.resolve(root, &inside),
+            Route::Conflict { .. }
+        ));
+    }
 
     #[test]
     fn scope_precedes_live_candidates_and_both_fallbacks() {
@@ -253,8 +480,11 @@ mod tests {
         }
         let mut config = Config {
             repos: vec![root.join("other")],
-            coordinator: Some("t1".into()),
+            watch: vec![root.to_owned()],
+            coordinator: Some("t9".into()),
             coordinators: BTreeMap::from([(root.to_owned(), "t1".into())]),
+            coordinator_start: Some("launcher".into()),
+            ..Config::default()
         };
         for (labels, source) in [
             (
@@ -265,7 +495,7 @@ mod tests {
             ),
             (
                 "{}",
-                Route::Agent {
+                Route::Repo {
                     address: "t1".into(),
                 },
             ),
@@ -288,8 +518,17 @@ mod tests {
             snapshot.terminals.insert("t1".into(), terminal);
             let live = Ok(snapshot);
             assert_eq!(config.resolve(root, &live), Route::NotConfigured);
+            assert_eq!(config.resolve_pull(root, &live), source);
+            assert!(config.link(root, &live).is_none());
             config.repos.push(root.to_owned());
             assert_eq!(config.resolve(&root.join("linked"), &live), source);
+            assert_eq!(
+                config
+                    .link(&root.join("linked"), &live)
+                    .expect("linked checkout")
+                    .route,
+                source
+            );
             config.repos.pop();
         }
         assert_eq!(

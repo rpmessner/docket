@@ -2,7 +2,7 @@
 id: docket-dnc.37
 title: "Navigation and views: structure the window around what the owner is doing"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "All 28 tickets delivered: split desk with ticket views left and decisions right, List view, project picker with pins and badges for many projects, All projects across both panes, epic map with tiles and focus, Board filters and hidden Done, Timeline, Backlog, browser-style history. Owner chose to close on 2026-12-14 (docket-q-a96c19c06d3d98e0). README updated for All projects and history. Follow-on design critique goes to docket-akf."
 ---
 
 ## Why

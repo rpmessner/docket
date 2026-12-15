@@ -9,6 +9,7 @@ use std::{
 #[derive(Deserialize, Default)]
 struct Config {
     owner_name: Option<String>,
+    unclaimed_minutes: Option<u64>,
     #[serde(flatten)]
     routing: docket_core::coordinator::Config,
     #[serde(default)]
@@ -24,12 +25,13 @@ pub(super) fn loading(elapsed: Duration) -> Option<&'static str> {
 // until the next full snapshot so question-only edits never reload tickets.
 #[derive(Default)]
 pub(super) struct QuestionFeed {
-    stores: BTreeMap<PathBuf, (PathBuf, Questions)>,
+    stores: BTreeMap<PathBuf, Questions>,
     pub watch: Option<Watch>,
 }
 #[derive(Default)]
 pub(super) struct QuestionSnapshot {
     pub records: BTreeMap<PathBuf, Vec<Question>>,
+    failed: std::collections::BTreeSet<PathBuf>,
     pub notices: Vec<String>,
 }
 impl QuestionFeed {
@@ -45,21 +47,26 @@ impl QuestionFeed {
                 .notices
                 .push(format!("Could not watch questions: {e}.")),
         }
-        for (root, (dir, store)) in &self.stores {
-            if let Some(watch) = &self.watch
-                && let Err(e) = watch.directory(dir)
-            {
-                snapshot
-                    .notices
-                    .push(format!("Could not watch {}: {e}.", dir.display()));
+        for (root, store) in &self.stores {
+            for dir in store.watch_paths() {
+                if let Some(watch) = &self.watch
+                    && let Err(e) = watch.directory(&dir)
+                {
+                    snapshot
+                        .notices
+                        .push(format!("Could not watch {}: {e}.", dir.display()));
+                }
             }
             match store.list() {
                 Ok(records) => {
                     snapshot.records.insert(root.clone(), records);
                 }
-                Err(e) => snapshot
-                    .notices
-                    .push(format!("Could not read questions for {}: {e}", name(root))),
+                Err(e) => {
+                    snapshot.failed.insert(root.clone());
+                    snapshot
+                        .notices
+                        .push(format!("Could not read questions for {}: {e}", name(root)));
+                }
             }
         }
         snapshot
@@ -67,7 +74,8 @@ impl QuestionFeed {
 }
 
 pub(super) enum Health {
-    Readable(docket_core::Repository),
+    Readable(Box<docket_core::Repository>),
+    Watched,
     Unreadable { reason: String, since: String },
 }
 
@@ -77,10 +85,16 @@ pub(super) struct Checkout {
 }
 
 impl Checkout {
+    pub(super) fn watched(&self) -> bool {
+        matches!(self.health, Health::Watched)
+    }
+    pub(super) fn lists_pulls(&self) -> bool {
+        !matches!(self.health, Health::Unreadable { .. })
+    }
     pub(super) fn readable(&self) -> Option<&docket_core::Repository> {
         match &self.health {
             Health::Readable(repo) => Some(repo),
-            Health::Unreadable { .. } => None,
+            Health::Watched | Health::Unreadable { .. } => None,
         }
     }
 
@@ -99,7 +113,7 @@ impl From<docket_core::Repository> for Checkout {
     fn from(repo: docket_core::Repository) -> Self {
         Self {
             root: repo.root.clone(),
-            health: Health::Readable(repo),
+            health: Health::Readable(Box::new(repo)),
         }
     }
 }
@@ -141,12 +155,17 @@ pub(super) fn io_reason(error: &std::io::Error) -> String {
 #[derive(Default)]
 pub(super) struct Model {
     pub owner_name: Option<String>,
+    pub unclaimed_minutes: Option<u64>,
+    pub holds: BTreeMap<PathBuf, BTreeMap<String, docket_core::pickup::Hold>>,
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
     pub config_path: PathBuf,
+    pub requests: Vec<docket_core::onboarding::Request>,
     pub limits: docket_core::capacity::Limits,
     pub routing: docket_core::coordinator::Config,
-    pub routes: BTreeMap<PathBuf, docket_core::coordinator::Route>,
+    pub routes: BTreeMap<PathBuf, docket_core::coordinator::link::Link>,
+    pub global: docket_core::coordinator::global::Global,
+    pub watched_contacts: BTreeMap<PathBuf, docket_core::coordinator::PullContact>,
     pub notifications: Option<bool>,
     // Compare disk candidates before checking liveness. A poll failure or an
     // optimistic drawer edit must not manufacture a second Go edge.
@@ -154,7 +173,10 @@ pub(super) struct Model {
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
+    pub steps: BTreeMap<PathBuf, Vec<docket_core::steps::OwnerStep>>,
     pub question_notices: Vec<String>,
+    pub unreadable_steps: std::collections::BTreeSet<PathBuf>,
+    pub unreadable_questions: std::collections::BTreeSet<PathBuf>,
     pub feed: QuestionFeed,
     pub roots: BTreeMap<PathBuf, PathBuf>,
     pub watch: Option<std::sync::Arc<Watch>>,
@@ -162,12 +184,21 @@ pub(super) struct Model {
 }
 impl Model {
     pub(super) fn coordinator(&self, root: &Path) -> Option<&str> {
-        self.routes.get(root)?.address()
+        self.routes.get(root)?.route.address()
     }
-    pub(super) fn refresh_routes(&mut self) -> std::io::Result<Vec<String>> {
-        let snapshot = docket_core::herdr::snapshot();
-        self.routes = self.routing.routes(&snapshot);
-        snapshot.map(|s| s.builds)
+    pub(super) fn pull_coordinator(&self, root: &Path) -> Option<&str> {
+        self.coordinator(root).or_else(|| {
+            self.watched_contacts
+                .get(root)
+                .map(|contact| contact.address.as_str())
+        })
+    }
+    pub(super) fn refresh_routes(&mut self) -> std::io::Result<docket_core::herdr::Snapshot> {
+        let snapshot = docket_core::herdr::window_snapshot();
+        self.global = self.routing.global(&snapshot);
+        self.routes = self.routing.links(&snapshot);
+        self.watched_contacts = self.routing.watched_contacts(&snapshot);
+        snapshot
     }
     pub(super) fn add_repo(&mut self, repo: docket_core::Repository) {
         match crate::timeline::Timeline::read(&repo) {
@@ -178,6 +209,41 @@ impl Model {
                 "Could not read timeline for {}: {error}",
                 name(&repo.root)
             )),
+        }
+        match repo.active_holds(&self.routing.repos) {
+            Ok(holds) => {
+                self.holds.insert(repo.root.clone(), holds);
+            }
+            Err(error) => {
+                self.repos.push(Checkout {
+                    root: repo.root,
+                    health: Health::Unreadable {
+                        reason: cause(&error),
+                        since: jiff::Zoned::now().to_string(),
+                    },
+                });
+                return;
+            }
+        }
+        let main = self.roots.get(&repo.root).unwrap_or(&repo.root);
+        if docket_core::steps::Steps::may_have_records(main)
+            || self
+                .holds
+                .get(&repo.root)
+                .is_some_and(|h| h.values().any(|hold| hold.waits_on == "owner"))
+        {
+            match docket_core::steps::Steps::open(&repo.root).and_then(|s| s.list()) {
+                Ok(records) => {
+                    self.steps.insert(repo.root.clone(), records);
+                }
+                Err(e) => {
+                    self.unreadable_steps.insert(repo.root.clone());
+                    self.notices.push(format!(
+                        "Could not read owner steps for {}: {e}",
+                        name(&repo.root)
+                    ));
+                }
+            }
         }
         self.queue.insert(
             repo.root.clone(),
@@ -206,6 +272,11 @@ impl Model {
         let store = main.join(".git/docket");
         self.observe(&store);
         self.observe(&store.join("go"));
+        self.observe(&store.join("kept"));
+        self.observe(&store.join("hold"));
+        for dir in docket_core::steps::Steps::watch_paths(&main) {
+            self.observe(&dir);
+        }
         self.observe(&store.join("migrated"));
         if main != root {
             self.observe(&Repository::git_dir(root)?);
@@ -213,12 +284,10 @@ impl Model {
             self.observe(&main.join("tickets"));
         }
         self.observe(&root.join("tickets"));
-        let repo = Repository::load(root)?;
+        let repo = Repository::load_with(root, Some(&self.routing.repos))?;
         if main.join("docket.toml").is_file() {
             let store = Questions::open(root)?;
-            self.feed
-                .stores
-                .insert(root.to_owned(), (main.join("questions"), store));
+            self.feed.stores.insert(root.to_owned(), store);
         }
         for dir in [root.join("builds"), main.join("builds")] {
             if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
@@ -228,12 +297,25 @@ impl Model {
         self.roots.insert(root.to_owned(), main);
         Ok(repo)
     }
+    fn read_requests(&mut self, data: &Config) {
+        let requests = docket_platform::data_dir().and_then(|dir| {
+            self.observe(&dir);
+            docket_core::onboarding::pending(&dir, &data.routing)
+        });
+        match requests {
+            Ok(entries) => self.requests = entries,
+            Err(e) => self
+                .notices
+                .push(format!("Could not read repo requests: {e}")),
+        }
+    }
     pub(super) fn read(config: &Path) -> Self {
         let mut model = Self::default();
         match Watch::new() {
             Ok(watch) => model.watch = Some(std::sync::Arc::new(watch)),
             Err(e) => model.notices.push(format!("Could not watch files: {e}.")),
         }
+        config.clone_into(&mut model.config_path);
         if let Some(parent) = config.parent() {
             model.observe(parent);
         }
@@ -255,17 +337,27 @@ impl Model {
                 }
             })
             .and_then(|s| toml::from_str::<Config>(&s).map_err(std::io::Error::other));
+        if let Ok(data) = &config_data
+            && docket_platform::window_config().is_ok_and(|p| p == config)
+        {
+            model.read_requests(data);
+        }
         match config_data {
-            Ok(data) if data.routing.repos.is_empty() => model.notices.push(format!(
-                "No repos yet. Add one to the config file at {}.",
-                config.display()
-            )),
+            Ok(data) if data.routing.repos.is_empty() && data.routing.watch.is_empty() => {
+                if model.requests.is_empty() {
+                    model.notices.push(format!(
+                        "No repos yet. Run docket repo request in a checkout or edit {}.",
+                        config.display()
+                    ));
+                }
+            }
             Ok(data) => {
                 model.owner_name = data.owner_name.filter(|name| !name.trim().is_empty());
                 model.routing = data.routing;
-                config.clone_into(&mut model.config_path);
                 model.limits = data.builds;
                 model.notifications = data.notifications;
+                model.unclaimed_minutes = data.unclaimed_minutes;
+                model.routing.watch = model.routing.watched_roots();
                 for path in model.routing.repos.clone() {
                     let root = docket_platform::expand_home(path);
                     match model.load_checkout(&root) {
@@ -294,6 +386,17 @@ impl Model {
                         }
                     }
                 }
+                for root in &model.routing.watch {
+                    if root.join(".git").exists() {
+                        model
+                            .remotes
+                            .insert(root.clone(), crate::pulls::checkout(root));
+                    }
+                    model.repos.push(Checkout {
+                        root: root.clone(),
+                        health: Health::Watched,
+                    });
+                }
             }
             Err(e) => model
                 .notices
@@ -304,6 +407,7 @@ impl Model {
         model
     }
     pub(super) fn set_questions(&mut self, snapshot: QuestionSnapshot) {
+        self.unreadable_questions = snapshot.failed;
         self.questions = snapshot.records;
         self.question_notices = snapshot.notices;
     }
@@ -334,7 +438,7 @@ mod tests {
         assert_eq!(
             Model::read(&path).notices,
             [format!(
-                "No repos yet. Add one to the config file at {}.",
+                "No repos yet. Run docket repo request in a checkout or edit {}.",
                 path.display()
             )]
         );

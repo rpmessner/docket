@@ -5,7 +5,8 @@ use super::{
 use std::{fs, os::unix::fs::PermissionsExt};
 
 // gh 2.106 pr list, sanitized and reduced to the fields we consume.
-pub(crate) const SAMPLE: &str = r#"[{"number":7,"body":"","files":[],"title":"Rebuild index","headRefName":"feat/test-1.1-index","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
+pub(crate) const HEAD: &str = "abcdef1234567890abcdef1234567890abcdef12";
+pub(crate) const SAMPLE: &str = r#"[{"number":7,"body":"","files":[],"title":"Rebuild index","headRefName":"feat/test-1.1-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Tests","detailsUrl":"https://example.org/tests","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
 
 #[test]
 fn checkout_heading_survives_every_read_state() {
@@ -40,16 +41,24 @@ fn changing_remote_drops_rows_but_keeps_one_reader() {
     use super::refresh::{Cache, Trigger};
     let now = super::Instant::now();
     let mut cache = Cache::new(now);
-    cache.retarget(&super::Remote::parse("git@github.com:demo/alpha.git"));
+    let alpha = super::Remote::parse("git@github.com:demo/alpha.git");
+    cache.retarget(&alpha, true);
     assert!(cache.request(Trigger::Startup, now));
     assert!(!cache.finish(parse(SAMPLE.as_bytes()), now));
     assert!(cache.request(Trigger::Manual, now));
     assert!(!cache.request(Trigger::Approved, now));
-    cache.retarget(&super::Remote::parse("git@github.com:demo/beta.git"));
+    cache.approvals.insert(
+        "https://github.com/demo/alpha/pull/7".into(),
+        Some(HEAD.into()),
+    );
+    cache.retarget(&alpha, false);
+    assert!(cache.approvals.is_empty());
+    assert!(cache.rows.is_none());
+    cache.retarget(&super::Remote::parse("git@github.com:demo/beta.git"), false);
     assert!(cache.rows.is_none());
     assert!(!cache.request(Trigger::Startup, now));
     assert!(cache.discard(now));
-    cache.retarget(&super::Remote::Missing);
+    cache.retarget(&super::Remote::Missing, false);
     assert!(!cache.discard(now));
     assert!(!cache.busy());
 }
@@ -168,19 +177,28 @@ fn refresh_backs_off_per_checkout_caps_and_resets_on_success() {
 
 #[test]
 fn rollup_and_identity() {
+    use super::decision::State;
     for (merge, check, expected) in [
-        ("MERGEABLE", "SUCCESS", ("Mergeable", None)),
+        ("MERGEABLE", "SUCCESS", (State::Mergeable, None)),
         (
             "CONFLICTING",
             "FAILURE",
-            ("Conflicts", Some("Resolve conflicts")),
+            (State::Conflicts, Some("Resolve conflicts")),
         ),
-        ("MERGEABLE", "FAILURE", ("Failing", Some("Checks failed"))),
-        ("MERGEABLE", "", ("Pending", Some("Waiting for checks"))),
+        (
+            "MERGEABLE",
+            "FAILURE",
+            (State::Failing, Some("Checks failed")),
+        ),
+        (
+            "MERGEABLE",
+            "",
+            (State::Pending, Some("Waiting for checks")),
+        ),
         (
             "UNKNOWN",
             "SUCCESS",
-            ("Pending", Some("GitHub is checking")),
+            (State::Pending, Some("GitHub is checking")),
         ),
     ] {
         let rows = parse(
@@ -195,7 +213,7 @@ fn rollup_and_identity() {
     let draft = parse(SAMPLE.replace("false", "true").as_bytes()).expect("draft");
     assert_eq!(
         draft.first().expect("row").status(),
-        ("Draft", Some("Not ready for review"))
+        (State::Draft, Some("Not ready for review"))
     );
     assert!(parse(b"not json").is_err());
     assert!(parse(SAMPLE.replace("pull/7", "pull/8").as_bytes()).is_err());
@@ -207,6 +225,10 @@ pub(crate) fn stub(dir: &Path, body: &str) {
     writeln!(fs::File::create(&file).expect("file"), "#!/bin/sh\n{body}").expect("stub");
     fs::set_permissions(file, fs::Permissions::from_mode(0o700)).expect("chmod");
 }
+
+// These fixtures test gh responses, not how quickly the scheduler runs the stub.
+const NO_DEADLINE: Duration = Duration::MAX;
+
 #[test]
 fn first_source_with_open_local_tickets_wins() {
     use std::io::Write;
@@ -253,7 +275,7 @@ fn first_source_with_open_local_tickets_wins() {
                 .expect("repo"),
             dir.path(),
             Some(dir.path().as_os_str()),
-            Duration::from_secs(2),
+            NO_DEADLINE,
         )
         .expect("read");
         assert_eq!(rows.first().expect("pull").ticket_hint(&repo), expected);
@@ -298,27 +320,31 @@ fn gh_failures_are_bounded_and_redacted() {
     let dir = tempfile::tempdir().expect("dir");
     let root = dir.path();
     let remote = super::Remote::parse("git@github.com:demo/alpha.git");
-    let run = || {
+    let run = |timeout| {
         fetch(
             remote.repo().expect("repo"),
             root,
             Some(root.as_os_str()),
-            Duration::from_millis(300),
+            timeout,
         )
         .err()
     };
-    assert_eq!(run(), Some("gh not installed"));
+    assert_eq!(run(NO_DEADLINE), Some("gh not installed"));
     for (body, message) in [
-        ("exit 4", "Sign in with gh auth login"),
         (
             "echo 'no git remotes found' >&2; exit 1",
             "No GitHub remote",
         ),
         ("echo private >&2; exit 1", "GitHub unavailable or offline"),
-        ("exec /bin/sleep 5", "GitHub timed out"),
         ("echo private", "Invalid gh response"),
     ] {
         stub(root, body);
-        assert_eq!(run(), Some(message));
+        assert_eq!(run(NO_DEADLINE), Some(message));
     }
+
+    stub(root, "exit 4");
+    assert_eq!(run(NO_DEADLINE), Some("Sign in with gh auth login"));
+    // Keep the pipes open until the runner kills the stub, even on a busy host.
+    stub(root, "kill -STOP $$");
+    assert_eq!(run(Duration::ZERO), Some("GitHub timed out"));
 }

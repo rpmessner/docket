@@ -1,10 +1,11 @@
-use crate::{Effect, Event, Shell, State, editor::Editor, navigation, theme::Theme};
+use crate::{Effect, Event, Shell, State, answered, editor::Editor, navigation, theme::Theme};
 use docket_core::question::{Action, Asker, Kind, Question, Questions, State as Status, delivery};
 use docket_wire::Response;
 use gpui::{AppContext, Context, Entity};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 mod cards;
+pub(crate) use cards::Inputs;
 mod feedback;
 
 #[derive(Clone)]
@@ -19,7 +20,7 @@ struct Notice {
 }
 #[derive(Default)]
 pub(super) struct Inbox {
-    editors: BTreeMap<String, Entity<Editor>>,
+    pub(super) editors: BTreeMap<String, Entity<Editor>>,
     marked: BTreeMap<String, BTreeSet<usize>>,
     notices: BTreeMap<String, Notice>,
     pending: Option<String>,
@@ -28,10 +29,15 @@ pub(super) struct Inbox {
     exits: BTreeMap<String, feedback::Exit>,
     start: Option<(String, Duration)>,
     highlight: Option<Instant>,
-    pub(super) last_write: Option<Instant>,
     snapshot: bool,
+    pub(super) answers: answered::Panel,
 }
 impl Inbox {
+    pub(super) fn finish_receipt(&mut self, id: &str) {
+        // A click in Answered may beat the waiting card's collapse timer.
+        // The timer checks this map before touching the selected question.
+        self.exits.remove(id);
+    }
     pub(super) fn exiting(&self, id: &str) -> bool {
         self.exits.contains_key(id)
     }
@@ -49,6 +55,7 @@ impl Inbox {
             exits: std::mem::take(&mut self.exits),
             highlight: self.highlight,
             snapshot: true,
+            answers: answered::Panel::restore(&self.answers.position()),
             marked: self.marked.clone(),
             notices: self.notices.clone(),
             error: self.error.clone(),
@@ -80,28 +87,43 @@ impl Command {
         }
     }
 }
-fn waiting(q: &Question) -> bool {
+pub(super) fn waiting(q: &Question) -> bool {
     matches!(q.header.status, Status::Open | Status::SetAside)
 }
 impl Shell {
     pub(super) fn waiting_count(&self, index: usize) -> usize {
         let questions = self.repo_questions(index);
         let waiting_now = questions.iter().filter(|q| waiting(q));
-        if index != self.repo || self.inbox.exits.is_empty() {
+        let Some(inbox) = self
+            .model
+            .as_ref()
+            .and_then(|m| self.question_view(&m.repos.get(index)?.root))
+        else {
             return waiting_now.count();
-        }
+        };
         // A receipt holds its place until Leaving, even after a disk refresh.
         // A deferred or reopened question is already counted by the store.
         waiting_now
-            .chain(self.inbox.exits.values().filter_map(|exit| {
+            .chain(inbox.exits.values().filter_map(|exit| {
                 (exit.phase == feedback::State::Receipt
-                    && !self.question(&exit.original.header.id).is_some_and(waiting))
+                    && !questions
+                        .iter()
+                        .any(|q| q.header.id == exit.original.header.id && waiting(q)))
                 .then_some(&exit.original)
             }))
             .count()
     }
-    fn questions(&self) -> &[Question] {
-        self.repo_questions(self.repo)
+    pub(crate) fn questions(&self) -> &[Question] {
+        self.model
+            .as_ref()
+            .and_then(|m| m.questions.get(self.inbox_root()?))
+            .map_or(&[], Vec::as_slice)
+    }
+    pub(super) fn checkout_questions(&self, root: &std::path::Path) -> &[Question] {
+        self.model
+            .as_ref()
+            .and_then(|m| m.questions.get(root))
+            .map_or(&[], Vec::as_slice)
     }
     pub(super) fn repo_questions(&self, index: usize) -> &[Question] {
         self.model
@@ -110,7 +132,7 @@ impl Shell {
             .map_or(&[], Vec::as_slice)
     }
     pub(super) fn waiting_question(&self, id: &str) -> Option<&Question> {
-        self.questions()
+        self.repo_questions(self.ticket_index()?)
             .iter()
             .find(|q| q.header.ticket.as_deref() == Some(id) && waiting(q))
     }
@@ -118,7 +140,23 @@ impl Shell {
         self.questions().iter().find(|q| q.header.id == id)
     }
     pub(super) fn prepare_editors(&mut self, t: Theme, cx: &mut Context<Self>) {
-        if !matches!(self.screen, State::Questions | State::Evidence) {
+        if !self.questions_visible() {
+            return;
+        }
+        if self.desk.answers == answered::State::Detail
+            && !self.questions().iter().any(|q| {
+                self.desk.question.as_ref() == Some(&q.header.id)
+                    && q.header.status == Status::Answered
+            })
+        {
+            self.answer_view(answered::Event::Answers);
+            self.desk.question = None;
+            self.desk.engaged = None;
+        }
+        if self.desk.answers != answered::State::Waiting {
+            if self.desk.answers == answered::State::List && self.answered_count() > 0 {
+                self.inbox.answers.prepare(t, cx);
+            }
             return;
         }
         let ids: Vec<_> = self
@@ -140,14 +178,25 @@ impl Shell {
     fn inspect(&mut self, id: &str, n: usize) -> Result<(), String> {
         let q = self.question(id).ok_or("unknown question")?;
         let target = q.evidence.get(n).ok_or("unknown evidence entry")?.clone();
-        let siblings = crate::prose::question_links(q, self.evidence_root());
+        let siblings = crate::prose::question_links(q, self.evidence_root(true));
         self.open_target(&target, Some(id), &siblings)
     }
     pub(super) fn question_action(&mut self, id: &str, cmd: Command) -> Result<(), String> {
+        if self.all_projects() {
+            if matches!(cmd, Command::Focus) {
+                self.leave_all();
+            } else if !matches!(self.combined_row(), crate::scope::Row::Question(_, selected) if selected == id)
+            {
+                return Err("Open the project’s question first.".into());
+            }
+        }
         let event = cmd.event();
-        let from = self.screen;
+        let from = self.desk.decision;
         let result: Result<(), String> = (|| {
             let step = navigation::step(from, event).map_err(|e| format!("{e:?}"))?;
+            if !self.questions_visible() && !matches!(cmd, Command::Focus) {
+                return Err("Open Questions first.".into());
+            }
             if from == State::Evidence
                 && self.size.width < gpui::px(860.)
                 && !matches!(cmd, Command::Focus)
@@ -187,16 +236,23 @@ impl Shell {
         if event == Event::Inspect {
             return Ok(());
         }
-        self.transition(event, Some(id.to_owned()))
+        self.decision_transition(event, Some(id.to_owned()))?;
+        if event == Event::Reopen && self.desk.answers == answered::State::Detail {
+            self.decision_transition(Event::ShowQuestions, Some(id.to_owned()))?;
+        }
+        Ok(())
     }
     pub(super) fn failed_answers(&self, root: &std::path::Path) -> usize {
+        let Some(inbox) = self.question_view(root) else {
+            return 0;
+        };
         self.model
             .as_ref()
             .and_then(|m| m.questions.get(root))
             .into_iter()
             .flatten()
             .filter(|q| {
-                self.inbox.notices.get(&q.header.id).is_some_and(|n| {
+                inbox.notices.get(&q.header.id).is_some_and(|n| {
                     n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
                 })
             })
@@ -220,7 +276,7 @@ impl Shell {
                 return Ok(());
             }
             Response::Resend => {
-                let root = &self.repo().ok_or("no repo")?.root;
+                let root = self.inbox_root().ok_or("no repo")?;
                 if !Questions::open(root)
                     .and_then(|store| store.show(id))
                     .is_ok_and(|latest| &latest == q)
@@ -249,7 +305,12 @@ impl Shell {
             Response::SetAside => Action::SetAside,
             Response::Reopen => Action::Reopen,
         };
-        let root = self.repo().ok_or("no repo")?.root.clone();
+        let root = self
+            .decision_checkout()
+            .and_then(crate::model::Checkout::readable)
+            .ok_or("no repo")?
+            .root
+            .clone();
         // A receipt belongs to one recorded action, not to the question forever.
         // Let the store validate a different action against the latest revision.
         if self.inbox.exiting(id) && q.history.last().is_some_and(|entry| entry.action == action) {
@@ -264,7 +325,7 @@ impl Shell {
                     crate::model::cause(&e)
                 )
             })?;
-        self.inbox.last_write = Some(Instant::now());
+        self.last_write = Some(Instant::now());
         self.inbox.notices.remove(id);
         if let Some(message) = change.notification {
             self.inbox.notices.insert(
@@ -289,7 +350,11 @@ impl Shell {
         {
             self.alerts.published(card, &change.question);
             let original = std::mem::replace(card, change.question);
-            self.inbox.recorded(original, receipt);
+            if original.header.status != Status::Answered
+                || self.desk.answers != answered::State::Detail
+            {
+                self.inbox.recorded(original, receipt);
+            }
         }
         self.inbox.editors.remove(id);
         self.inbox.marked.remove(id);
@@ -319,15 +384,14 @@ impl Shell {
             return;
         };
         let revision = job.revision;
-        let repo = Some(crate::model::name(&job.root));
-        let route = self
-            .model
-            .as_ref()
-            .and_then(|m| m.routes.get(&job.root))
-            .cloned();
+        let root = job.root.clone();
+        let repo = Some(crate::model::name(&root));
+        let config = self.model.as_ref().map(|m| m.routing.clone());
         cx.spawn(async move |this, cx| {
             let (id, (target, delivered)) = cx
                 .background_spawn(async move {
+                    let route =
+                        config.map(|c| c.resolve(&job.root, &docket_core::herdr::snapshot()));
                     let result = send(
                         job.asker.as_ref(),
                         route.as_ref(),
@@ -352,11 +416,11 @@ impl Shell {
                         },
                     );
                 }
-                if let Some(notice) = shell
-                    .inbox
-                    .notices
-                    .get_mut(&id)
-                    .filter(|n| n.revision == revision)
+                if let Some((inbox, _)) = shell.question_view_mut(&root)
+                    && let Some(notice) = inbox
+                        .notices
+                        .get_mut(&id)
+                        .filter(|n| n.revision == revision)
                 {
                     notice.target = target;
                     notice.result = Some(delivered);

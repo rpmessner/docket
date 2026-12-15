@@ -3,9 +3,17 @@ use crate::pulls::tests::{SAMPLE, stub};
 use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
+mod onboarding;
+mod send_back;
+
 // Run against a recording hc without touching the parent test runner's PATH.
 fn isolated(test: &str) -> bool {
+    isolated_case(test, &format!("input_tests::wake::{test}"))
+}
+
+pub(super) fn isolated_case(test: &str, case: &str) -> bool {
     if env::var_os("DOCKET_WAKE_TEST").is_some() {
+        super::isolate_herdr();
         let first = env::split_paths(&env::var_os("PATH").expect("path"))
             .next()
             .expect("bin");
@@ -13,26 +21,109 @@ fn isolated(test: &str) -> bool {
         assert!(first.join("hc").is_file());
         return true;
     }
-    let bin = tempfile::tempdir().expect("bin");
+    // Keep the renamed runner on its own filesystem: copying a running test
+    // binary into /tmp can race parallel child spawns with ETXTBSY.
+    let bin = if test == "coordinator_controls" {
+        tempfile::tempdir_in(env::current_exe().unwrap().parent().unwrap())
+    } else {
+        tempfile::tempdir()
+    }
+    .expect("bin");
+    recording_herdr(bin.path());
+    run_isolated(test, case, &bin)
+}
+
+fn recording_herdr(bin: &Path) {
     stub(
-        bin.path(),
-        r#"case "$1" in
-ls) if test -f "$TMPDIR/two"; then echo '{"terminals":[{"address":"t42","state":"live"},{"address":"t43","state":"live"}]}'; elif test -f "$TMPDIR/root"; then echo '{"terminals":[{"address":"t99","state":"finished"},{"address":"t42","state":"live"}]}'; elif test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/offline"; then exit 1; else echo '{"terminals":[{"address":"t99","state":"live"}]}'; fi ;;
+        bin,
+        r#"if test -f "$TMPDIR/global-ended"; then
+  case "$*" in
+    'ls --all --label role=global-coordinator --json') echo '{"terminals":[{"address":"t90","state":"finished"}]}'; exit 0 ;;
+    'get t90 --json') echo '{"address":"t90","state":"finished","labels":{"role":"global-coordinator"},"exit_code":143,"finished_ms":1000}'; exit 0 ;;
+  esac
+fi
+if test -f "$TMPDIR/global"; then
+  role=global-coordinator
+  state=working
+  test ! -f "$TMPDIR/resting" || state=done
+  test ! -f "$TMPDIR/both" || role=coordinator,global-coordinator
+  case "$1" in
+    ls) if test -f "$TMPDIR/several"; then echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t98","state":"live"}]}'; exit 0; fi ;;
+    get) echo '{"cwd":"'"$TMPDIR"'","labels":{"role":"'"$role"'"},"address":"'"$2"'","status":{"app":"pi","state":"'"$state"'"},"foreground":{"name":"pi"},"state":"live"}'; exit 0 ;;
+  esac
+fi
+if test -f "$TMPDIR/ended"; then
+  read -r repo < "$TMPDIR/ended"
+  read -r ended_ms < "$TMPDIR/ended-ms"
+  case "$*" in
+    'ls --all --label role=coordinator --json') echo '{"terminals":[{"address":"t37","state":"finished"},{"address":"t38","state":"finished"}]}'; exit 0 ;;
+    'get t37 --json') echo '{"address":"t37","state":"finished","cwd":"'"$repo"'","labels":{"role":"coordinator"},"exit_code":143,"finished_ms":1000}'; exit 0 ;;
+    'get t38 --json') code=129; test ! -f "$TMPDIR/normal" || code=0
+      test ! -f "$TMPDIR/other" || repo="$TMPDIR"
+      echo '{"address":"t38","state":"finished","cwd":"'"$repo"'","labels":{"role":"coordinator"},"exit_code":'"$code"',"finished_ms":'"$ended_ms"'}'; exit 0 ;;
+  esac
+fi
+case "$1" in
+ls) if test -f "$TMPDIR/parallel"; then echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/two"; then echo '{"terminals":[{"address":"t42","state":"live"},{"address":"t43","state":"live"}]}'; elif test -f "$TMPDIR/root"; then echo '{"terminals":[{"address":"t99","state":"finished"},{"address":"t42","state":"live"}]}'; elif test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/offline"; then exit 1; else echo '{"terminals":[{"address":"t99","state":"live"}]}'; fi ;;
+label) echo "$*" >> "$TMPDIR/labels"; if test "$3" = role=; then touch "$TMPDIR/unlabelled-$2"; else touch "$TMPDIR/selected-$2"; fi; exec "$0" get "$2" --json ;;
 get) if test -f "$TMPDIR/root"; then
   test "$2" = t42 || test "$2" = t43 || exit 11
   read -r root < "$TMPDIR/root"
-  echo '{"address":"'"$2"'","state":"live","labels":{"role":"coordinator"},"foreground":{"cwd":"'"$root"'","name":"pi"},"status":{"app":"pi","state":"done"}}'
+  labels='{"role":"coordinator"}'
+  test ! -f "$TMPDIR/unlabelled-$2" || test -f "$TMPDIR/selected-$2" || labels='{}'
+  echo '{"address":"'"$2"'","state":"live","labels":'"$labels"',"foreground":{"cwd":"'"$root"'","name":"pi"},"status":{"app":"pi","state":"done"}}'
   exit 0
 fi
-if test "$2" = t55; then echo '{"state":"live","labels":{"ticket":"test-1.1"}}'; exit 0; fi; echo '{"labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
+if test "$2" = t55; then
+  tickets=test-1.1
+  if test -s "$TMPDIR/build"; then read -r tickets < "$TMPDIR/build"; fi
+  status=null
+  test ! -f "$TMPDIR/turn-ended" || status='{"state":"done"}'
+  echo '{"state":"live","labels":{"ticket":"'"$tickets"'"},"status":'"$status"'}'
+  exit 0
+fi
+echo '{"cwd":"'"$TMPDIR"'","labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
 send) if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
 esac"#,
     );
-    fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc");
-    let output = Command::new(env::current_exe().expect("runner"))
-        .args(["--exact", &format!("input_tests::wake::{test}")])
+    fs::rename(bin.join("gh"), bin.join("hc")).expect("hc");
+}
+
+fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
+    let mut executable = env::current_exe().expect("runner");
+    if test == "coordinator_controls" {
+        let dir = bin.path().join("running docket");
+        fs::create_dir(&dir).unwrap();
+        let docket = dir.join("docket");
+        fs::hard_link(&executable, &docket).unwrap();
+        executable = docket;
+        stub(bin.path(), "exit 1");
+        fs::rename(bin.path().join("gh"), bin.path().join("docket")).unwrap();
+    }
+    let mut runner = Command::new(executable);
+    if test.starts_with("steps::") {
+        runner.env_clear().env("HOME", bin.path());
+        if let Some(dir) = env::var_os("DOCKET_STEP_SHOTS") {
+            runner.env("DOCKET_STEP_SHOTS", dir);
+        }
+    }
+    if test.starts_with("onboarding::") {
+        super::isolated_homes(&mut runner, bin.path());
+    } else {
+        runner.envs(super::scratch_homes(bin.path()));
+    }
+    let output = runner
+        .args(["--exact", case])
         .env("DOCKET_WAKE_TEST", "1")
-        .env("STATUS", if test == "pulls" { "done" } else { "working" })
+        .env(
+            "STATUS",
+            if matches!(test, "pulls" | "approved_merge" | "send_back::watched") {
+                "done"
+            } else {
+                "working"
+            },
+        )
+        .env("HOME", bin.path())
         .env("TMPDIR", bin.path())
         .env(
             "PATH",
@@ -47,6 +138,393 @@ esac"#,
             .contains("1 passed")
     );
     false
+}
+fn tree(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(dir).expect("tree") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            files.extend(tree(&path));
+            files.insert(path, Vec::new());
+        } else {
+            files.insert(path.clone(), fs::read(path).expect("read"));
+        }
+    }
+    files
+}
+
+fn watch_shot(s: &mut Session, name: &str) {
+    if let Some(dir) = env::var_os("DOCKET_WATCH_SHOTS") {
+        let png = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
+        fs::File::create_new(Path::new(&dir).join(format!("watch-{name}.png")))
+            .expect("file")
+            .write_all(&png)
+            .expect("png");
+    }
+}
+
+fn watched_checkouts(s: &Session) {
+    for name in ["gamma", "delta"] {
+        let root = s.dir.path().join(name);
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .arg(&root)
+                .status()
+                .expect("git")
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .current_dir(&root)
+                .args([
+                    "remote",
+                    "add",
+                    "origin",
+                    &format!("git@github.com:demo/{name}.git")
+                ])
+                .status()
+                .expect("remote")
+                .success()
+        );
+    }
+}
+
+fn assert_pull_only(s: &mut Session) {
+    s.app.update(|cx| {
+        let targets = &cx.global::<super::Targets>().0;
+        assert!(targets.contains_key("Pull requests"));
+        for label in [
+            "Answered",
+            "Questions",
+            "Go",
+            "Start coordinator",
+            "Use this one",
+            "choose t42",
+            "choose t43",
+        ] {
+            assert!(
+                !targets.contains_key(label),
+                "unexpected {label}: {:?}",
+                targets.keys()
+            );
+        }
+    });
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(
+            shell
+                .decision_transition(crate::Event::ShowGo, None)
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn watched_connections_never_offer_start_or_choice() {
+    if !isolated("watched_connections_never_offer_start_or_choice") {
+        return;
+    }
+    let mut s = Session::sized(1198., 720.);
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "watch = [{root:?}]\nnotifications = false\ncoordinator_start = '/bin/false'"
+    )
+    .expect("write");
+    stub(s.dir.path(), "echo '[]'");
+    for ambiguous in [false, true] {
+        if ambiguous {
+            coordinator_at(&root);
+            fs::File::create_new(env::temp_dir().join("two")).expect("two");
+        }
+        install(&mut s, Model::read(config.path()));
+        s.draw();
+        assert_pull_only(&mut s);
+        s.shell.update(&mut s.app, |shell, _| {
+            assert_eq!(shell.connection_text(&root, false), None);
+            assert_eq!(shell.connection_text(&root, true), None);
+        });
+    }
+}
+
+#[test]
+fn watched_repo_with_an_open_step_shows_only_pulls() {
+    if !isolated("watched_repo_with_an_open_step_shows_only_pulls") {
+        return;
+    }
+    let mut s = Session::sized(1198., 720.);
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    writeln!(
+        fs::File::create_new(root.join("docket.toml")).unwrap(),
+        "prefix='test'"
+    )
+    .unwrap();
+    fs::create_dir(root.join("tickets")).unwrap();
+    let steps = docket_core::steps::Steps::open(&root).unwrap();
+    steps
+        .create(None, "Connect the display", "I will check it", None, "t99")
+        .unwrap();
+    assert_eq!(steps.list().unwrap().len(), 1);
+    let mut config = tempfile::NamedTempFile::new().unwrap();
+    writeln!(config, "watch = [{root:?}]\nnotifications = false").unwrap();
+    stub(s.dir.path(), "echo '[]'");
+    let model = Model::read(config.path());
+    assert!(!model.steps.contains_key(&root));
+    install(&mut s, model);
+    s.draw();
+    assert_pull_only(&mut s);
+    s.app.update(|cx| {
+        let targets = &cx.global::<super::Targets>().0;
+        for label in ["Your steps", "waiting steps gamma", "Divider"] {
+            assert!(!targets.contains_key(label), "unexpected {label}");
+        }
+    });
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(
+            shell
+                .decision_transition(crate::Event::ShowSteps, None)
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn watch_only_startup() {
+    if !isolated("watch_only_startup") {
+        return;
+    }
+    let mut s = Session::sized(658., 720.);
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "watch = ['{}']\nnotifications = false",
+        root.display()
+    )
+    .expect("write");
+    let model = Model::read(config.path());
+    assert!(model.notices.is_empty(), "{:?}", model.notices);
+    assert!(model.questions.is_empty());
+    stub(
+        s.dir.path(),
+        &format!("echo '{}'", SAMPLE.replace("alpha", "gamma")),
+    );
+    install(&mut s, model);
+    s.draw();
+    assert_eq!(s.state().screen, "Pulls");
+    assert_pull_only(&mut s);
+    s.check_selectable("Watched for pull requests only.", "Watched");
+    s.hit("Approve");
+    s.draw();
+    assert_eq!(s.state().pulls_by_repo[&root], 0);
+    assert_eq!(messages(), "");
+}
+
+fn watch_listing(with_new_pull: bool) -> String {
+    let original = SAMPLE.replace("alpha", "gamma");
+    let gamma = if with_new_pull {
+        let next = original
+            .replace("pull/7", "pull/8")
+            .replace("number\":7", "number\":8")
+            .replace("Rebuild index", "Refresh daily rewards")
+            .replace("test-1.1-index", "daily-rewards");
+        format!(
+            "{},{}",
+            next.trim_end_matches(']'),
+            original.trim_start_matches('[')
+        )
+    } else {
+        original
+    };
+    format!(
+        "case $4 in */gamma) echo '{gamma}' ;; */delta) echo '{}' ;; *) echo '[]' ;; esac",
+        SAMPLE.replace("alpha", "delta")
+    )
+}
+
+#[test]
+fn watched_close_rechecks_pull_scope() {
+    if !isolated("watched_close_rechecks_pull_scope") {
+        return;
+    }
+    let mut s = Session::open();
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "watch = [{root:?}]\nnotifications = false\ncoordinator = 't99'"
+    )
+    .expect("write");
+    stub(s.dir.path(), &watch_listing(false));
+    install(&mut s, Model::read(config.path()));
+    assert_eq!(s.state().pulls_by_repo[&root], 1);
+    coordinator_at(&root);
+    stub(
+        s.dir.path(),
+        r#"case "$2" in
+list) echo '[]' ;;
+view) echo '{"state":"CLOSED"}' ;;
+esac"#,
+    );
+    s.wait(120_000);
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+    assert_eq!(
+        messages(),
+        "send --json t42 [docket] gamma #7 closed without merge\n"
+    );
+}
+
+#[test]
+fn watched_merge_stays_with_the_approval_recipient() {
+    if !isolated("watched_merge_stays_with_the_approval_recipient") {
+        return;
+    }
+    let mut s = Session::open();
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let mut config = tempfile::NamedTempFile::new().unwrap();
+    writeln!(
+        config,
+        "watch = [{root:?}]\nnotifications = false\ncoordinator = 't99'"
+    )
+    .unwrap();
+    stub(s.dir.path(), &watch_listing(false));
+    install(&mut s, Model::read(config.path()));
+    s.hit("Approve");
+    s.draw();
+    let approval = messages();
+    assert!(approval.contains("t99") && approval.contains("docket pull show"));
+    coordinator_at(&root);
+    stub(
+        s.dir.path(),
+        r#"case "$2" in
+list) echo '[]' ;;
+view) echo '{"state":"MERGED"}' ;;
+esac"#,
+    );
+    s.wait(120_000);
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+    assert_eq!(messages(), approval);
+}
+
+#[test]
+fn watched_approval() {
+    if !isolated("watched_approval") {
+        return;
+    }
+    let mut s = Session::sized(1198., 720.);
+    watched_checkouts(&s);
+    let root = s.dir.path().join("gamma");
+    let before = tree(&root);
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(config, "repos = ['{0}/alpha','{0}/beta']\nwatch = ['{0}/alpha','{0}/gamma','{0}/delta']\nnotifications = false\n[coordinators]\n'{0}/gamma' = 't99'", s.dir.path().display()).expect("write");
+    let model = Model::read(config.path());
+    assert_eq!(model.repos.len(), 4);
+    assert!(model.repos[0].readable().is_some());
+    assert!(model.repos[2].message().is_none());
+    assert!(model.notices.is_empty(), "{:?}", model.notices);
+    assert_eq!(
+        model
+            .routing
+            .resolve(&root, &docket_core::herdr::snapshot()),
+        docket_core::coordinator::Route::NotConfigured
+    );
+    stub(s.dir.path(), &watch_listing(false));
+    install(&mut s, model);
+    s.hit("gamma");
+    assert_eq!(s.state().screen, "Pulls");
+    s.hit("Approve");
+    s.draw();
+    assert_eq!(s.state().pulls_by_repo[&root], 0);
+    assert_eq!(messages().lines().count(), 1);
+    assert!(messages().contains("docket pull show https://github.com/demo/gamma/pull/7 --json"));
+    let listing = watch_listing(true);
+    for width in [658., 1198.] {
+        let mut fresh = Session::sized(width, 720.);
+        fresh
+            .app
+            .simulate_window_scale_factor_change(fresh.handle.into(), 1.);
+        stub(fresh.dir.path(), &listing);
+        install(&mut fresh, Model::read(config.path()));
+        fresh.draw();
+        fresh.shell.update(&mut fresh.app, |shell, _| {
+            shell.set_split(Some(55)).expect("split");
+        });
+        fresh.draw();
+        watch_shot(&mut fresh, &format!("strip-{width}"));
+        fresh.hit("gamma");
+        fresh.draw();
+        assert_eq!(fresh.state().pulls_by_repo[&root], 1);
+        assert_eq!(fresh.state().screen, "Pulls");
+        assert_pull_only(&mut fresh);
+        fresh.shell.update(&mut fresh.app, |shell, _| {
+            assert_eq!(
+                shell.connection_text(&root, false).as_deref(),
+                Some("Coordinator: lead")
+            );
+            assert!(!shell.split_visible());
+            assert!(!shell.tickets_visible());
+            assert!(shell.set_split(Some(60)).is_err());
+            assert!(shell.transition(crate::Event::ShowQuestions, None).is_err());
+            assert!(shell.transition(crate::Event::ShowBacklog, None).is_err());
+        });
+        watch_shot(&mut fresh, &format!("selected-{width}"));
+        fresh.hit("pull row");
+        assert_eq!(fresh.state().screen, "PullReading");
+        fresh.hit("Close");
+        fresh.hit("alpha");
+        fresh.shell.update(&mut fresh.app, |shell, cx| {
+            shell.travel(gpui::NavigationDirection::Back, cx);
+        });
+        assert_eq!(fresh.state().repo.as_deref(), Some("gamma"));
+        fresh.shell.update(&mut fresh.app, |shell, cx| {
+            shell.travel(gpui::NavigationDirection::Forward, cx);
+        });
+        assert_eq!(fresh.state().repo.as_deref(), Some("alpha"));
+        assert_eq!(fresh.state().split_basis_points, 5500);
+        fresh.shell.update(&mut fresh.app, |shell, _| {
+            assert_eq!(shell.split_visible(), width > 860.);
+        });
+    }
+    assert_eq!(messages().lines().count(), 1);
+    assert_eq!(tree(&root), before);
+    watched_head_change(&mut s, &root);
+    assert_eq!(tree(&root), before);
+}
+
+fn watched_head_change(s: &mut Session, root: &Path) {
+    let url = "https://github.com/demo/gamma/pull/7";
+    assert!(
+        docket_core::pull::Approval::read(url)
+            .expect("verify")
+            .is_some()
+    );
+    let head = crate::pulls::tests::HEAD;
+    assert!(docket_core::pull::Approval::publish(root, url, head).is_err());
+    let moved = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    stub(s.dir.path(), &watch_listing(false).replace(head, moved));
+    s.hit("Refresh");
+    s.draw();
+    assert_eq!(s.state().pulls_by_repo[root], 1);
+    assert!(s.visible("Approved at an earlier version · changed since you approved"));
+    s.hit("Approve");
+    s.draw();
+    assert_eq!(s.state().pulls_by_repo[root], 0);
+    for oid in [head, moved] {
+        let approval = docket_core::pull::Approval::for_display(url, oid)
+            .expect("read")
+            .expect("receipt");
+        assert_eq!(approval.head.as_deref(), Some(oid));
+    }
 }
 fn messages() -> String {
     let path = env::temp_dir().join("messages");
@@ -80,6 +558,11 @@ fn reload_override(s: &mut Session) {
     install(s, Model::read(config.path()));
 }
 fn install(s: &mut Session, mut model: Model) {
+    // Dispatch fixtures need room unless testing the unset control itself.
+    model.limits.global.get_or_insert(8);
+    install_with_limits(s, model);
+}
+fn install_with_limits(s: &mut Session, mut model: Model) {
     let builds = model.refresh_routes();
     s.shell.update(&mut s.app, |shell, cx| {
         shell.set_builds(builds);
@@ -88,14 +571,65 @@ fn install(s: &mut Session, mut model: Model) {
     });
     s.draw();
 }
-fn timeline_click(s: &mut Session, x: f32, y: f32) {
+fn timeline_click(s: &mut Session, id: &str, action: &str) {
+    let row = s.bounds(id);
     s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-        position: gpui::point(gpui::px(x), gpui::px(y)),
+        position: row.center(),
         ..Default::default()
     }));
     s.draw();
-    s.click(x, y);
-    assert_eq!(s.state().screen, "Timeline");
+    let target = format!("{id} {action}");
+    let button = s.bounds(&target);
+    assert!(row.contains(&button.center()));
+    assert!(button.right() <= row.right());
+    let before = s.state().ticket_selection;
+    s.hit(&target);
+    assert_eq!(s.state().tickets, "Timeline");
+    assert_eq!(s.state().ticket_selection, before);
+}
+
+fn approve_epic(root: &Path) {
+    docket_core::Repository::load(root)
+        .unwrap()
+        .edit_go("test-1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+}
+
+#[test]
+fn new_decision_batch() {
+    if !isolated("new_decision_batch") {
+        return;
+    }
+    let mut s = Session::open();
+    let (tx, rx) = std::sync::mpsc::channel();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.alerts = crate::alerts::Alerts::new(move |notice| {
+            tx.send(notice.body.clone()).unwrap();
+            Ok(())
+        });
+    });
+    reload_override(&mut s);
+    let root = s.dir.path().join("alpha");
+    for title in ["Remember folder", "Remember tab"] {
+        docket_core::Repository::write(&root, |repo| repo.new_task(title.into(), None)).unwrap();
+    }
+    reload_override(&mut s);
+    reload_override(&mut s);
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        ["2 new tickets need your decision in Go"]
+    );
+    let ids = docket_core::Repository::load(&root)
+        .unwrap()
+        .new_tickets()
+        .iter()
+        .map(|t| t.id.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(
+        messages(),
+        format!("send --json --if working t99 [docket] needs your decision in Go: {ids}\n")
+    );
 }
 
 #[test]
@@ -104,6 +638,7 @@ fn triage() {
         return;
     }
     let mut s = Session::open();
+    approve_epic(&s.dir.path().join("alpha"));
     fs::OpenOptions::new()
         .append(true)
         .open(s.dir.path().join("alpha/tickets/test-1.md"))
@@ -111,28 +646,35 @@ fn triage() {
         .write_all(b"\n## Notes\n- 2026-12-12 owner: still wanted\n")
         .expect("note");
     reload_override(&mut s);
-    s.click(250., 698.);
+    s.hit("Timeline");
     let path = s.dir.path().join("alpha/tickets/test-1.1.md");
     let ticket = || fs::read_to_string(&path).expect("ticket");
     let original = ticket();
-    timeline_click(&mut s, 920., 140.);
-    timeline_click(&mut s, 920., 140.);
-    timeline_click(&mut s, 950., 140.);
-    assert_eq!(messages(), "");
+    timeline_click(&mut s, "test-1", "Close as stale");
+    timeline_click(&mut s, "test-1", "Confirm close");
+    timeline_click(&mut s, "test-1", "Dismiss");
+    assert_eq!(
+        messages(),
+        "send --json --if working t99 [docket] ready: test-1.1\n"
+    );
     assert!(
         fs::read_to_string(s.dir.path().join("alpha/tickets/test-1.md"))
             .expect("parent")
             .contains("status: open")
     );
-    for (x, action, expected) in [
-        (750., "still-wanted", "owner: still wanted"),
-        (830., "defer", "status: deferred"),
-        (920., "close-stale", "close_reason: \"stale\""),
+    for (label, action, expected) in [
+        ("Still wanted", "still-wanted", "owner: still wanted"),
+        ("Backlog", "park", "status: deferred"),
+        ("Close as stale", "close-stale", "close_reason: \"stale\""),
     ] {
-        timeline_click(&mut s, x, 194.);
+        timeline_click(&mut s, "test-1.1", label);
+        if action == "park" {
+            assert_eq!(ticket(), original);
+            timeline_click(&mut s, "test-1.1", "Park");
+        }
         if action == "close-stale" {
             assert_eq!(ticket(), original);
-            timeline_click(&mut s, x, 194.);
+            timeline_click(&mut s, "test-1.1", "Confirm close");
         }
         assert!(ticket().contains(expected), "{action}: {}", ticket());
         reload_override(&mut s);
@@ -144,11 +686,14 @@ fn triage() {
                 .count(),
             1
         );
-        timeline_click(&mut s, 950., 194.);
+        timeline_click(&mut s, "test-1.1", "Undo");
         assert_eq!(ticket(), original);
         reload_override(&mut s);
     }
-    assert_eq!(messages().lines().count(), 6);
+    assert_eq!(
+        messages().lines().filter(|l| l.contains("triage:")).count(),
+        6
+    );
     assert_eq!(
         messages()
             .lines()
@@ -166,13 +711,14 @@ fn triage_build_refusal() {
     for live in [false, true] {
         let mut s = Session::open();
         let root = s.dir.path().join("alpha");
+        approve_epic(&root);
         if live {
             fs::File::create_new(env::temp_dir().join("build")).expect("live build");
         } else {
             fs::File::create_new(env::temp_dir().join("offline")).expect("offline");
             docket_core::Repository::write(&root, |repo| {
                 let mut ticket = repo.get("test-1.1").expect("child").clone();
-                ticket.status = docket_core::Status::InProgress;
+                ticket.transition(docket_core::status::Event::Start, "");
                 Ok(ticket)
             })
             .expect("start");
@@ -180,9 +726,10 @@ fn triage_build_refusal() {
         reload_override(&mut s);
         let path = root.join("tickets/test-1.1.md");
         let before = fs::read(&path).expect("before");
-        s.click(250., 698.);
-        timeline_click(&mut s, 920., 194.);
-        timeline_click(&mut s, 920., 194.);
+        s.hit("Timeline");
+        timeline_click(&mut s, "test-1.1", "Close as stale");
+        timeline_click(&mut s, "test-1.1", "Confirm close");
+        timeline_click(&mut s, "test-1.1", "Dismiss");
         assert_eq!(fs::read(&path).expect("after"), before);
         assert_eq!(messages(), "");
     }
@@ -197,7 +744,7 @@ fn triage_stale_claim() {
     let root = s.dir.path().join("alpha");
     docket_core::Repository::write(&root, |repo| {
         let mut ticket = repo.get("test-1.1").expect("child").clone();
-        ticket.status = docket_core::Status::InProgress;
+        ticket.transition(docket_core::status::Event::Start, "");
         Ok(ticket)
     })
     .expect("claim");
@@ -205,9 +752,9 @@ fn triage_stale_claim() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.live = Some(std::collections::BTreeSet::new());
     });
-    s.click(250., 698.);
-    timeline_click(&mut s, 920., 194.);
-    timeline_click(&mut s, 920., 194.);
+    s.hit("Timeline");
+    timeline_click(&mut s, "test-1.1", "Close as stale");
+    timeline_click(&mut s, "test-1.1", "Confirm close");
     assert!(
         fs::read_to_string(root.join("tickets/test-1.1.md"))
             .expect("ticket")
@@ -217,6 +764,26 @@ fn triage_stale_claim() {
         messages(),
         "send --json --if working t99 [docket] triage: test-1.1 close-stale\n"
     );
+}
+
+#[test]
+fn triage_stays_in_its_checkout_and_leaves_the_reader_alone() {
+    for width in [548., 1198., 1400.] {
+        let mut s = Session::sized(width, 689.);
+        approve_epic(&s.dir.path().join("alpha"));
+        s.hit("Timeline");
+        if width > 860. {
+            s.hit("test-1");
+            assert_eq!(s.state().decisions, "Ticket");
+        }
+        timeline_click(&mut s, "test-1.1", "Still wanted");
+        s.bounds("test-1.1 Undo");
+        s.hit("beta");
+        s.bounds("test-1.1 Still wanted");
+        s.hit("alpha");
+        timeline_click(&mut s, "test-1.1", "Undo");
+        s.bounds("test-1.1 Still wanted");
+    }
 }
 
 #[test]
@@ -262,7 +829,7 @@ view) echo "$*" >> "$TMPDIR/checks"; echo '{"state":"MERGED"}' ;;
 esac"#;
     refresh(&mut s, gone);
     refresh(&mut s, gone);
-    assert_eq!(messages(), "send --json t99 [docket] alpha #7 merged\n");
+    assert_eq!(messages(), "");
     refresh(
         &mut s,
         &format!(
@@ -275,7 +842,7 @@ esac"#;
     refresh(&mut s, &gone.replace("MERGED", "CLOSED"));
     assert_eq!(
         messages(),
-        "send --json t99 [docket] alpha #7 merged\nsend --json t99 [docket] alpha #8 closed without merge\n"
+        "send --json t99 [docket] alpha #8 closed without merge\n"
     );
     assert_eq!(
         fs::read_to_string(env::temp_dir().join("checks"))
@@ -285,6 +852,48 @@ esac"#;
         2
     );
 }
+#[test]
+fn approved_merge() {
+    if !isolated("approved_merge") {
+        return;
+    }
+    let mut s = Session::open();
+    let _question = s.ask(None);
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    reload_override(&mut s);
+    s.draw();
+    s.reveal("Pull requests", "›");
+    s.hit("Pull requests");
+    s.draw();
+    let gone = r#"case "$2" in
+list) echo '[]' ;;
+view) echo '{"state":"MERGED"}' ;;
+esac"#;
+    stub(s.dir.path(), gone);
+    s.hit("Approve");
+    s.draw();
+    let first = messages();
+    assert_eq!(
+        first.matches("[docket] alpha #7 is merged.").count(),
+        1,
+        "{first}"
+    );
+    for body in [&format!("echo '{SAMPLE}'"), gone] {
+        stub(s.dir.path(), body);
+        s.wait(120_000);
+        s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+        s.draw();
+    }
+    let sent = messages();
+    assert_eq!(sent.matches("[docket question").count(), 1, "{sent}");
+    assert_eq!(
+        sent.matches("[docket] alpha #7 is merged.").count(),
+        1,
+        "{sent}"
+    );
+    assert_eq!(sent.lines().count(), 2);
+}
+
 #[test]
 fn epic() {
     if !isolated("epic") {
@@ -315,6 +924,8 @@ fn epic() {
         })
         .expect("add child");
     }
+    reload_override(&mut s);
+    assert_eq!(messages(), "");
     reload_override(&mut s);
     assert_eq!(
         messages(),
@@ -357,6 +968,646 @@ fn preview_all(s: &mut Session) {
 }
 
 #[test]
+fn history_restores_map_scroll_and_graph_camera() {
+    use gpui::NavigationDirection::{Back, Forward};
+    if !isolated("history_restores_map_scroll_and_graph_camera") {
+        return;
+    }
+    let mut s = board_fixture(1198., 20);
+    s.hit("Cross-blocked");
+    s.hit("tile-test-2");
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.side(Back);
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    s.side(Forward);
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.graph();
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.hit("Epic map");
+    s.hit("All");
+    let visits = s.state().history_length;
+    let offset = wheel_map(&mut s);
+    let tile = (5..=20)
+        .find(|i| {
+            let y = s.bounds(&format!("tile-test-{i}")).center().y;
+            y > gpui::px(310.) && y < gpui::px(500.)
+        })
+        .expect("visible tile");
+    s.hit(&format!("tile-test-{tile}"));
+    let fit = s.state().zoom;
+    s.wheel(210.);
+    s.draw();
+    let focused = s.state();
+    assert_ne!(focused.zoom, fit);
+    assert_eq!(focused.history_length, visits.saturating_add(1));
+    s.hit("→");
+    let next = s.state().epic;
+    assert_ne!(next, focused.epic);
+    s.side(Back);
+    assert_eq!(s.state().epic, focused.epic);
+    assert_eq!(s.state().zoom, focused.zoom);
+    assert_eq!(s.state().pan, focused.pan);
+    s.side(Back);
+    assert_eq!(s.state().map_scroll, Some(offset));
+    s.side(Forward);
+    assert_eq!(s.state().zoom, focused.zoom);
+    s.side(Forward);
+    assert_eq!(s.state().epic, next);
+}
+
+#[test]
+fn graph_first_history() {
+    use gpui::NavigationDirection::{Back, Forward};
+    if !isolated("graph_first_history") {
+        return;
+    }
+    let mut s = board_fixture(1198., 5);
+    let start = s.state().history_position;
+    s.graph();
+    let first = s.state();
+    assert_eq!(first.history_position, start.saturating_add(1));
+    assert_eq!(first.epic.as_deref(), Some("test-1"));
+    s.graph();
+    assert_eq!(s.state().history_length, first.history_length);
+    s.wheel(210.);
+    s.draw();
+    let zoom = s.state().zoom;
+    assert_ne!(zoom, first.zoom);
+    s.hit("Epic map");
+    let map = s.state();
+    assert_eq!(map.history_position, start.saturating_add(2));
+    s.side(Back);
+    assert_eq!(s.state().epic, first.epic);
+    s.graph();
+    s.side(Forward);
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    s.list_key("escape");
+    assert_eq!(s.state().epic, first.epic);
+    assert_eq!(s.state().history_position, start.saturating_add(3));
+    s.side(Back);
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    s.hit("tile-test-2");
+    assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+    s.side(Back);
+    s.list_key("escape");
+    assert_eq!(s.state().epic, first.epic);
+    assert_eq!(s.state().zoom, zoom);
+    s.side(Forward);
+    assert_eq!(s.state().epic, first.epic);
+    s.hit("Board");
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+}
+
+#[test]
+fn graph_first() {
+    if !isolated("graph_first") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let mut s = board_fixture(width, 5);
+        let tickets = s.dir.path().join("alpha/tickets");
+        let first = fs::read_to_string(tickets.join("test-1.1.md")).expect("task");
+        let second = first
+            .replace("test-1.1", "test-1.2")
+            .replace("blocked_by: []", "blocked_by: [\"test-1.1\"]");
+        fs::File::create_new(tickets.join("test-1.2.md"))
+            .unwrap()
+            .write_all(second.as_bytes())
+            .unwrap();
+        reload_override(&mut s);
+        s.graph();
+        if let Some(dir) = env::var_os("DOCKET_GRAPH_SHOTS") {
+            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+            fs::File::create_new(Path::new(&dir).join(format!("graph-{width}.png")))
+                .unwrap()
+                .write_all(&png)
+                .unwrap();
+        }
+        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+        assert!(s.visible("test-1.1") && s.visible("test-1.2"));
+        assert!(s.shell.update(&mut s.app, |shell, _| {
+            shell.graph.has_edge("test-1.1", "test-1.2")
+        }));
+        s.hit("Epic map");
+        s.hit("tile-test-2");
+        let fit = s.state().zoom;
+        s.wheel(210.);
+        s.draw();
+        let before = s.state();
+        assert_eq!(before.epic.as_deref(), Some("test-2"));
+        assert_ne!(before.zoom, fit);
+        s.graph();
+        assert_eq!(s.state().epic, before.epic);
+        assert_eq!(s.state().zoom, before.zoom);
+        s.hit("Epic map");
+        s.list_key("escape");
+        assert_eq!(s.state().epic, before.epic);
+        assert_eq!(s.state().zoom, before.zoom);
+        assert_eq!(s.state().pan, before.pan);
+        s.hit("Epic map");
+        s.hit("Board");
+        assert!(s.visible("tile-test-2"));
+        s.graph();
+        assert_eq!(s.state().epic, before.epic);
+        assert_eq!(s.state().zoom, before.zoom);
+    }
+}
+
+#[test]
+fn epic_map() {
+    if !isolated("epic_map") {
+        return;
+    }
+    for width in [1198., 658., 480.] {
+        for count in [1, 2] {
+            let mut small = map_fixture(width, count);
+            assert_eq!(small.state().graph_mode.as_deref(), Some("focus"));
+            assert_eq!(small.state().epic.as_deref(), Some("test-1"));
+            small.hit("Epic map");
+            small.hit(&format!("tile-test-{count}"));
+            assert_eq!(small.state().epic, Some(format!("test-{count}")));
+            small.list_key("escape");
+            assert_eq!(small.state().graph_mode.as_deref(), Some("map"));
+            small.hit("Active");
+            resume_graph(&mut small);
+            small.graph();
+            assert_reset(&mut small);
+        }
+        let mut s = map_fixture(width, 20);
+        let root = s.dir.path().join("alpha");
+        check_map(&mut s);
+        s.click_graph("Mark 17 go");
+        verify_map_batch(&root, &mut s);
+        // Undo parks the 17 tasks, so the Active map no longer scrolls.
+        assert_eq!(s.state().backlog_by_repo[&root], 18);
+        let mut active = map_fixture(width, 20);
+        active.hit("Active");
+        scroll_map(&mut active);
+    }
+}
+
+#[test]
+fn board_map() {
+    if !isolated("board_map") {
+        return;
+    }
+    for width in [1198., 658., 480.] {
+        let mut s = board_fixture(width, 20);
+        assert_reset(&mut s);
+        for i in 1..=20 {
+            assert!(s.visible(&format!("tile-test-{i}")), "{width} {i}");
+        }
+        for (label, id) in [
+            ("Active", 1),
+            ("Cross-blocked", 2),
+            ("Idle", 3),
+            ("Finished", 4),
+            ("All", 1),
+        ] {
+            s.hit(label);
+            assert_eq!(s.state().graph_filter, Some(label.to_ascii_lowercase()));
+            assert!(s.visible(&format!("tile-test-{id}")));
+            assert_eq!(
+                s.visible("tile-test-2"),
+                matches!(label, "All" | "Cross-blocked")
+            );
+        }
+        // All has enough rows for this offset in both tile layouts.
+        let offset = wheel_map(&mut s);
+        s.graph();
+        s.hit("Epic map");
+        assert_eq!(s.state().map_scroll, Some(offset));
+        s.hit("Board");
+        assert_eq!(s.state().map_scroll, Some(offset));
+        // Graph's shorter rows may hit the bottom before Board does. That
+        // layout clamp must not overwrite the owner's position on return.
+        s.hit("Active");
+        let offset = wheel_map(&mut s);
+        s.graph();
+        s.hit("Epic map");
+        s.hit("Board");
+        assert_eq!(s.state().map_scroll, Some(offset));
+        s.hit("Cross-blocked");
+        s.graph();
+        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
+        s.hit("Board");
+        s.hit("tile-test-2");
+        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        s.hit("Blocked only");
+        assert!(s.visible("test-2.1"));
+        s.hit("All work");
+        s.graph();
+        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        s.hit("Board");
+        assert!(s.visible("test-2.1"));
+        s.list_key("escape");
+        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
+        s.list_key("tab");
+        s.list_key("enter");
+        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        s.hit("Epic map");
+        s.hit("List");
+        reload_override(&mut s);
+        s.hit("Board");
+        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
+        s.hit("Board");
+        assert_reset(&mut s);
+        for n in [1, 2] {
+            let mut small = board_fixture(width, n);
+            assert!(small.visible("test-1.1"));
+            assert_eq!(small.visible("test-2.1"), n == 2);
+            small.hit("Board");
+            assert_reset(&mut small);
+            small.hit("tile-test-1");
+            assert!(!small.visible("test-2.1"));
+        }
+    }
+}
+
+#[test]
+fn board_finished_and_unassigned() {
+    if !isolated("board_finished_and_unassigned") {
+        return;
+    }
+    let mut s = board_fixture(658., 4);
+    let tickets = s.dir.path().join("alpha/tickets");
+    let template = fs::read_to_string(tickets.join("test-4.1.md")).expect("done");
+    for i in 2..=6 {
+        fs::File::create_new(tickets.join(format!("test-4.{i}.md")))
+            .expect("ticket")
+            .write_all(
+                template
+                    .replace("test-4.1", &format!("test-4.{i}"))
+                    .as_bytes(),
+            )
+            .expect("task");
+    }
+    let task = fs::read_to_string(tickets.join("test-1.1.md")).expect("task");
+    fs::File::create_new(tickets.join("test-5.md"))
+        .expect("ticket")
+        .write_all(
+            task.replace("test-1.1", "test-5")
+                .replace("parent: test-1", "parent: null")
+                .as_bytes(),
+        )
+        .expect("unassigned");
+    reload_override(&mut s);
+    s.graph();
+    s.hit("→");
+    let last = s.state().epic;
+    assert_ne!(last.as_deref(), Some("test-1"));
+    s.hit("Board");
+    s.hit("Active");
+    s.hit("tile-@none");
+    assert!(s.visible("test-5"));
+    assert!(!s.visible("test-1.1"));
+    s.graph();
+    assert_eq!(s.state().epic, last);
+    s.side(gpui::NavigationDirection::Back);
+    assert!(s.visible("test-5"));
+    s.graph();
+    assert_eq!(s.state().epic, last);
+    s.hit("Board");
+    s.hit("Finished");
+    s.hit("tile-test-4");
+    assert!(!s.visible("View all"));
+    s.hit("Show Done");
+    s.hit("View all");
+    assert_eq!(s.state().screen, "List");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(!shell.list_contains("test-1.1"));
+        for i in 1..=6 {
+            assert!(shell.list_contains(&format!("test-4.{i}")));
+        }
+    });
+    s.hit("Board");
+    assert_eq!(s.state().epic.as_deref(), Some("test-4"));
+    assert!(s.visible("View all"));
+}
+
+#[test]
+fn board_after_graph_link() {
+    if !isolated("board_after_graph_link") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = map_fixture(width, 5);
+        s.hit("needs-test-2-test-1.1");
+        s.hit("Board");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
+        assert!(s.visible("tile-test-1"));
+        assert!(!s.visible("needs-test-2-test-1.1"));
+        assert!(!s.visible("graph-back"));
+        s.graph();
+        s.hit("graph-back");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
+        s.hit("Cross-blocked");
+        s.hit("needs-test-2-test-1.1");
+        s.hit("Board");
+        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+        assert!(s.visible("test-1.1"));
+        assert!(!s.visible("test-2.1"));
+        s.graph();
+        s.list_key("escape");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
+        s.hit("needs-test-2-test-1.1");
+        s.hit("Board");
+        s.list_key("escape");
+        assert!(s.visible("tile-test-2"));
+        s.graph();
+        assert!(!s.visible("graph-back"));
+        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
+    }
+}
+
+#[test]
+fn epic_links() {
+    if !isolated("epic_links") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = map_fixture(width, 5);
+        s.hit("needs-test-2-test-1.1");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
+        s.list_key("escape");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
+        add_map_blockers(&mut s);
+        s.hit("Cross-blocked");
+        assert!(!s.visible("needs-test-2-port-1"));
+        s.hit("more-test-2");
+        s.hit("needs-test-2-port-1");
+        assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+        assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+        assert!(
+            s.state().graph_blockers["test-2"]
+                .iter()
+                .any(|b| b.repo.as_deref() == Some("beta"))
+        );
+        s.hit("needs-test-2-test-1.1");
+        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+        s.hit("graph-back");
+        assert!(s.visible("needs-test-2-port-1"));
+        assert_eq!(s.state().graph_filter.as_deref(), Some("cross-blocked"));
+        s.hit("Active");
+        s.hit("needs-test-5-test-2.1");
+        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        s.hit("needs-test-2-test-1.1");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
+        s.hit("graph-back");
+        assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        s.list_key("escape");
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-5"));
+        assert_eq!(s.state().graph_filter.as_deref(), Some("active"));
+        for (filter, tile) in [("Idle", "tile-test-3"), ("Finished", "tile-test-4")] {
+            s.hit(filter);
+            s.hit(tile);
+            for _ in 0..5 {
+                if s.visible("needs-test-2-test-1.1") {
+                    break;
+                }
+                s.hit("←");
+            }
+            s.hit("needs-test-2-test-1.1");
+            assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+            s.list_key("escape");
+            assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+            s.hit("Epic map");
+            assert_eq!(s.state().graph_filter, Some(filter.to_ascii_lowercase()));
+            assert!(s.visible(tile));
+        }
+    }
+}
+
+#[test]
+fn scrolled_epic_links() {
+    use gpui::{MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px};
+    if !isolated("scrolled_epic_links") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = map_fixture(width, 20);
+        let position = point(px(150.), px(400.));
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-1200.))),
+            ..Default::default()
+        }));
+        s.draw();
+        let offset = s.state().map_scroll.expect("scroll");
+        assert!(offset < 0.);
+        s.hit("needs-test-2-test-1.1");
+        s.draw();
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
+        assert!(s.state().map_scroll.expect("revealed") > offset);
+        assert!(s.bounds("tile-test-1").center().y > px(210.));
+        s.list_key("escape");
+        assert_eq!(s.state().map_scroll, Some(offset));
+        assert_eq!(s.state().graph_highlight.as_deref(), Some("test-2"));
+    }
+}
+
+fn add_map_blockers(s: &mut Session) {
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    for (root, id, parent, blocker) in [
+        (&beta, "port-1", "null", "[]"),
+        (&alpha, "test-2.2", "test-2", "[\"port-1\"]"),
+        (&alpha, "test-5.2", "test-5", "[\"test-2.1\"]"),
+    ] {
+        let text = include_str!("../../../docket-core/tests/fixtures/canonical.ticket")
+            .replace("test-1", id)
+            .replace("parent: null", &format!("parent: {parent}"))
+            .replace("blocked_by: []", &format!("blocked_by: {blocker}"));
+        fs::File::create_new(root.join(format!("tickets/{id}.md")))
+            .expect("new")
+            .write_all(text.as_bytes())
+            .expect("write");
+    }
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "repos = ['{}', '{}']",
+        alpha.display(),
+        beta.display()
+    )
+    .expect("config");
+    install(s, Model::read(config.path()));
+}
+
+fn map_fixture(width: f32, count: usize) -> Session {
+    let mut s = board_fixture(width, count);
+    s.graph();
+    if count >= 3 {
+        s.hit("Epic map");
+    }
+    s
+}
+
+fn board_fixture(width: f32, count: usize) -> Session {
+    let mut s = Session::sized(width, 600.);
+    stub(s.dir.path(), "echo '[]'");
+    let tickets = s.dir.path().join("alpha/tickets");
+    let template = fs::read_to_string(tickets.join("test-1.md")).expect("epic");
+    for i in 2..=count {
+        let id = format!("test-{i}");
+        let epic = template.replace("test-1", &id);
+        fs::File::create_new(tickets.join(format!("{id}.md")))
+            .expect("new epic")
+            .write_all(epic.as_bytes())
+            .expect("epic");
+        let task = epic
+            .replace("type: epic", "type: task")
+            .replace(&id, &format!("{id}.1"))
+            .replace("parent: null", &format!("parent: {id}"));
+        let task = match i {
+            2 => task.replace("blocked_by: []", "blocked_by: [\"test-1.1\"]"),
+            3 => {
+                task.replace("status: open", "status: deferred")
+                    + "\n## Notes\n- 2026-12-13 owner: Backlog\n"
+            }
+            4 => task
+                .replace("status: open", "status: closed")
+                .replace("closed: null", "closed: 2026-12-13")
+                .replace("close_reason: null", "close_reason: Done"),
+            _ => task,
+        };
+        fs::File::create_new(tickets.join(format!("{id}.1.md")))
+            .expect("new task")
+            .write_all(task.as_bytes())
+            .expect("task");
+    }
+    reload_override(&mut s);
+    s
+}
+
+fn resume_graph(s: &mut Session) {
+    let before = s.state();
+    s.hit("Board");
+    reload_override(s);
+    s.graph();
+    if before.graph_mode.as_deref() == Some("map") && s.state().epic.is_some() {
+        s.hit("Epic map");
+    }
+    let after = s.state();
+    assert_eq!(after.graph_mode, before.graph_mode);
+    assert_eq!(after.graph_filter, before.graph_filter);
+    assert_eq!(after.map_scroll, before.map_scroll);
+    assert_eq!(
+        (after.epic, after.zoom, after.pan),
+        (before.epic, before.zoom, before.pan)
+    );
+}
+
+fn assert_reset(s: &mut Session) {
+    let state = s.state();
+    assert_eq!(state.graph_mode.as_deref(), Some("map"));
+    assert_eq!(state.graph_filter.as_deref(), Some("all"));
+    assert_eq!(state.map_scroll, Some(0.));
+    assert_eq!(state.epic, None);
+}
+
+fn check_map(s: &mut Session) {
+    assert_eq!(s.state().graph_mode.as_deref(), Some("map"));
+    for i in 1..=20 {
+        assert!(s.visible(&format!("tile-test-{i}")), "{i}");
+    }
+    for (label, id) in [
+        ("Cross-blocked", 2),
+        ("Idle", 3),
+        ("Finished", 4),
+        ("All", 1),
+        ("Active", 1),
+    ] {
+        s.hit(label);
+        assert_eq!(s.state().graph_filter, Some(label.to_ascii_lowercase()));
+        assert!(s.visible(&format!("tile-test-{id}")));
+        assert_eq!(
+            s.shell
+                .update(&mut s.app, |shell, _| shell.graph.frame_pending()),
+            matches!(label, "All" | "Active")
+        );
+        assert_eq!(
+            s.visible("tile-test-2"),
+            matches!(label, "All" | "Cross-blocked")
+        );
+    }
+}
+fn verify_map_batch(root: &Path, s: &mut Session) {
+    assert_eq!(
+        docket_core::Repository::load(root)
+            .expect("marked")
+            .ready_go(None, None)
+            .len(),
+        17
+    );
+    s.click_graph("Undo");
+    assert_eq!(
+        docket_core::Repository::load(root)
+            .expect("undone")
+            .ready_go(None, None)
+            .len(),
+        0
+    );
+}
+fn wheel_map(s: &mut Session) -> f32 {
+    use gpui::{MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px};
+    let position = point(px(150.), px(400.));
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.dispatch(PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-160.))),
+        ..Default::default()
+    }));
+    s.draw();
+    let offset = s.state().map_scroll.expect("offset");
+    assert!(offset < 0.);
+    offset
+}
+
+fn scroll_map(s: &mut Session) {
+    use gpui::px;
+    let offset = wheel_map(s);
+    resume_graph(s);
+    let tile = (5..=20)
+        .find(|i| {
+            let y = s.bounds(&format!("tile-test-{i}")).center().y;
+            y > px(310.) && y < px(500.)
+        })
+        .expect("visible");
+    s.hit(&format!("tile-test-{tile}"));
+    assert_eq!(s.state().epic, Some(format!("test-{tile}")));
+    let fit = s.state().zoom;
+    s.wheel(210.);
+    s.draw();
+    assert_ne!(fit, s.state().zoom);
+    resume_graph(s);
+    reload_override(s);
+    s.hit("Epic map");
+    assert_eq!(s.state().graph_filter.as_deref(), Some("active"));
+    assert_eq!(s.state().map_scroll, Some(offset));
+    resume_graph(s);
+    s.list_key("tab");
+    s.list_key("tab");
+    s.list_key("enter");
+    assert_eq!(s.state().graph_mode.as_deref(), Some("focus"));
+    let epic = s.state().epic;
+    s.graph();
+    assert_eq!(s.state().epic, epic);
+    s.hit("Epic map");
+    s.hit("Idle");
+    s.graph();
+    assert_eq!(s.state().epic, epic);
+    assert_eq!(s.state().graph_filter.as_deref(), Some("idle"));
+}
+
+#[test]
 fn graph_batch() {
     if !isolated("graph_batch") {
         return;
@@ -365,16 +1616,16 @@ fn graph_batch() {
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     for (id, source) in [("test-2", "test-1"), ("test-2.1", "test-1.1")] {
-        docket_core::Repository::write(&root, |repo| {
-            let mut ticket = repo.get(source).expect("template").clone();
-            ticket.id = id.into();
-            ticket.parent = ticket.parent.map(|_| "test-2".into());
-            Ok(ticket)
-        })
-        .expect("fixture");
+        let template = fs::read_to_string(root.join(format!("tickets/{source}.md"))).unwrap();
+        fs::File::create_new(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(template.replace("test-1", "test-2").as_bytes())
+            .unwrap();
     }
     reload_override(&mut s);
+    s.hit("Pull requests");
     s.graph();
+    assert_eq!(s.state().decisions, "Pulls");
     preview_all(&mut s);
     let lock = root.join(".git/.foreman-write-lock");
     fs::create_dir(&lock).expect("lock");
@@ -387,7 +1638,13 @@ fn graph_batch() {
             .is_some_and(|e| e.contains("locked"))
     }));
     fs::remove_dir(lock).expect("unlock");
+    let tickets = || {
+        ["test-1", "test-1.1", "test-2", "test-2.1"]
+            .map(|id| fs::read(root.join(format!("tickets/{id}.md"))).expect("ticket"))
+    };
+    let before = tickets();
     s.click_graph("All epics · Mark 2 go");
+    assert_eq!(tickets(), before);
     assert_eq!(
         s.shell.update(&mut s.app, |shell, _| shell
             .repo()
@@ -415,6 +1672,24 @@ fn graph_batch() {
             .len(),
         0
     );
+    assert_eq!(
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .backlog()
+            .len(),
+        2
+    );
+    // The remaining batch checks need pre-migration rows again.
+    for (id, bytes) in ["test-1", "test-1.1", "test-2", "test-2.1"]
+        .into_iter()
+        .zip(before)
+    {
+        fs::File::create(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(&bytes)
+            .unwrap();
+    }
+    reload_override(&mut s);
     s.click_graph("This epic · Mark 1 go");
     assert_eq!(
         batch_records(&mut s),
@@ -426,6 +1701,10 @@ fn graph_batch() {
             r#"{"kind":"batch_go","scope":"epic","count":1,"ids":["test-1.1"]}"#,
         ]
     );
+    check_graph_undo_expiry(s, &root);
+}
+
+fn check_graph_undo_expiry(mut s: Session, root: &Path) {
     let can_undo = |s: &mut Session| {
         s.shell.update(&mut s.app, |shell, _| {
             shell.graph.graph_targets.contains_key("Undo")
@@ -438,7 +1717,7 @@ fn graph_batch() {
     assert!(!can_undo(&mut s), "next mark attempt retires previous undo");
     fs::remove_dir(lock).expect("unlock");
     assert_eq!(
-        docket_core::Repository::load(&root)
+        docket_core::Repository::load(root)
             .expect("repo")
             .ready_go(None, None)
             .len(),
@@ -461,6 +1740,505 @@ fn coordinator_at(root: &Path) {
 }
 
 #[test]
+fn session_before_start() {
+    if !isolated("session_before_start") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "repos = [{root:?}]\ncoordinator_start = '/bin/false'"
+    )
+    .expect("write");
+    install(&mut s, Model::read(config.path()));
+    coordinator_at(&root);
+    s.reveal("Go", "›");
+    s.hit("Go");
+    s.draw();
+    assert_eq!(s.state().coordinators[&root], "t42 (role=coordinator)");
+    s.app.update(|cx| {
+        assert!(
+            !cx.global::<super::Targets>()
+                .0
+                .contains_key("Start coordinator")
+        );
+    });
+}
+
+#[test]
+fn session_between_render_and_click() {
+    if !isolated("session_between_render_and_click") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let bin = env::temp_dir();
+    stub(&bin, "touch \"$TMPDIR/unexpected\"");
+    let launcher = bin.join("probe");
+    fs::rename(bin.join("gh"), &launcher).expect("launcher");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(
+        config,
+        "repos = [{root:?}]\ncoordinator_start = {launcher:?}"
+    )
+    .expect("config");
+    install(&mut s, Model::read(config.path()));
+    s.reveal("Go", "›");
+    s.hit("Go");
+    s.hit("Mark go");
+    install(&mut s, Model::read(config.path()));
+    coordinator_at(&root);
+    s.hit("Start coordinator");
+    assert!(!bin.join("unexpected").exists());
+    assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
+}
+
+#[test]
+fn ended_coordinator() {
+    if !isolated("ended_coordinator") {
+        return;
+    }
+    let bin = env::temp_dir();
+    stub(
+        &bin,
+        r#"printf '%s\n' "$@" >> "$TMPDIR/calls"
+if test "$2" = --expect; then
+  echo "alpha: focused $3"
+elif test "$2" = --fresh; then
+  if test -f "$TMPDIR/old"; then echo 'unrecognized arguments: --fresh' >&2; exit 2; fi
+  echo "$3" > "$TMPDIR/root"
+  echo 'alpha: started at t42'
+else
+  echo "$2" > "$TMPDIR/root"
+  echo 'alpha: last coordinator t38 ended by hang-up at 12:34'
+  echo 'alpha: resumed t38 at t42'
+fi"#,
+    );
+    fs::rename(bin.join("gh"), bin.join("coordinator-start")).expect("launcher");
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 689.);
+        let root = s.dir.path().join("alpha");
+        stub(s.dir.path(), "echo '[]'");
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.alerts = crate::alerts::Alerts::new(move |notice| {
+                tx.send(notice.body.clone()).expect("notice");
+                Ok(())
+            });
+        });
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        for (file, value) in [
+            ("ended", root.display().to_string()),
+            ("ended-ms", now.to_string()),
+        ] {
+            writeln!(fs::File::create_new(bin.join(file)).unwrap(), "{value}").unwrap();
+        }
+        fs::File::create(bin.join("normal")).unwrap();
+        reload(&mut s, None);
+        s.bounds("Start coordinator");
+        fs::remove_file(bin.join("normal")).unwrap();
+        fs::File::create(bin.join("offline")).unwrap();
+        reload(&mut s, None);
+        fs::remove_file(bin.join("offline")).unwrap();
+        coordinator_at(&root);
+        reload(&mut s, None);
+        s.bounds("Coordinator: t42");
+        assert!(rx.try_recv().is_err());
+        fs::remove_file(bin.join("root")).unwrap();
+        reload(&mut s, Some("t99"));
+        let resume = s.bounds("Resume coordinator");
+        let fresh = s.bounds("Start a new one");
+        let focus = s.bounds("global-focus");
+        assert_eq!(resume.origin.y, fresh.origin.y);
+        assert!(focus.origin.y < resume.origin.y);
+        assert!(fresh.right() < s.bounds("build indicator").left());
+        s.shell.update(&mut s.app, |shell, _| {
+            let text = shell.connection_text(&root, true).unwrap();
+            assert!(
+                text.starts_with("Coordinator ended ") && text.ends_with(" ago · lead (global)")
+            );
+        });
+        watch_shot(&mut s, &format!("ended-global-{width}"));
+        assert_eq!(rx.try_recv().unwrap(), "alpha: coordinator ended");
+        assert!(!s.visible("lead (global)"));
+        s.hit("Resume coordinator");
+        s.bounds("Coordinator: t42");
+        fs::remove_file(bin.join("root")).unwrap();
+        reload(&mut s, None);
+        watch_shot(&mut s, &format!("ended-{width}"));
+        fs::File::create(bin.join("old")).unwrap();
+        s.hit("Start a new one");
+        s.bounds("this launcher cannot start fresh: update coordinator-start");
+        fs::remove_file(bin.join("old")).unwrap();
+        s.hit("Start a new one");
+        s.bounds("Coordinator: t42");
+        assert!(rx.try_recv().is_err());
+        assert_eq!(
+            fs::read_to_string(bin.join("calls")).unwrap(),
+            format!(
+                "--focus\n{0}\n--focus\n--fresh\n{0}\n--focus\n--fresh\n{0}\n",
+                root.display()
+            )
+        );
+        fs::remove_file(bin.join("root")).unwrap();
+        fs::File::create(bin.join("other")).unwrap();
+        reload(&mut s, None);
+        s.bounds("Resume coordinator");
+        assert_eq!(rx.try_recv().unwrap(), "alpha: coordinator ended");
+        for file in ["calls", "other", "ended", "ended-ms"] {
+            fs::remove_file(bin.join(file)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn global_unsupported() {
+    if !isolated("global_unsupported") {
+        return;
+    }
+    let bin = env::temp_dir();
+    stub(&bin, "echo usage >&2; echo unknown --global >&2; exit 2");
+    fs::rename(bin.join("gh"), bin.join("coordinator-start")).unwrap();
+    let mut s = Session::sized(658., 689.);
+    stub(s.dir.path(), "echo '[]'");
+    reload(&mut s, None);
+    s.hit("global-start");
+    s.bounds("Update coordinator-start to manage the global coordinator.");
+    s.bounds("Start coordinator");
+}
+
+#[test]
+fn global_controls() {
+    if !isolated("global_controls") {
+        return;
+    }
+    let bin = env::temp_dir();
+    stub(
+        &bin,
+        r#"echo "$*" >> "$TMPDIR/calls"
+case "$*" in
+'--global --focus --expect t99') echo 'global: focused t99' ;;
+'--global --focus'|'--global --focus --fresh')
+ touch "$TMPDIR/global"
+ if test -f "$TMPDIR/global-ended" && test "$#" = 2; then
+   echo 'global: last coordinator t90 ended by hang-up at noon'
+   echo 'global: resumed t90 at t99'
+ else echo 'global: started at t99'; fi ;;
+*) exit 2 ;;
+esac"#,
+    );
+    fs::rename(bin.join("gh"), bin.join("coordinator-start")).unwrap();
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 689.);
+        stub(s.dir.path(), "echo '[]'");
+        reload(&mut s, None);
+        s.bounds("No global coordinator");
+        s.hit("global-start");
+        s.bounds("Global coordinator: t99");
+        s.hit("global-focus");
+        watch_shot(&mut s, &format!("present-{width}"));
+        for (flag, message) in [
+            (
+                "several",
+                "Remove extra role=global-coordinator labels from t98, t99. Keep one.",
+            ),
+            (
+                "both",
+                "t99 has both roles. Remove role=coordinator or role=global-coordinator.",
+            ),
+        ] {
+            fs::File::create(bin.join(flag)).unwrap();
+            reload(&mut s, None);
+            s.bounds(message);
+            assert!(!s.visible("global-focus"));
+            fs::remove_file(bin.join(flag)).unwrap();
+        }
+        fs::File::create(bin.join("global-ended")).unwrap();
+        for action in ["global-resume", "global-fresh"] {
+            fs::remove_file(bin.join("global")).unwrap();
+            reload(&mut s, None);
+            s.bounds("Global coordinator ended");
+            if action == "global-resume" {
+                watch_shot(&mut s, &format!("global-ended-{width}"));
+            }
+            s.hit(action);
+            s.bounds("Global coordinator: t99");
+        }
+        assert_eq!(
+            fs::read_to_string(bin.join("calls")).unwrap(),
+            "--global --focus\n--global --focus --expect t99\n--global --focus\n--global --focus --fresh\n"
+        );
+        for file in ["calls", "global", "global-ended"] {
+            fs::remove_file(bin.join(file)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn coordinator_controls() {
+    if !isolated("coordinator_controls") {
+        return;
+    }
+    let bin = env::temp_dir();
+    stub(
+        &bin,
+        r#"printf '%s\n' "$@" >> "$TMPDIR/calls"
+test "$1" = --focus || exit 2
+printf '%s\n' "$PATH" "$(command -v docket)" > "$TMPDIR/path"
+if test "$2" = --expect; then
+  test "$#" = 4 || exit 2
+  if test "$3" = t99; then echo "alpha: already running at $3"; else echo "alpha: focused $3"; fi
+else
+  test "$#" = 2 || exit 2
+  echo "$2" > "$TMPDIR/root"
+  echo 'alpha: started at t42'
+fi"#,
+    );
+    fs::rename(bin.join("gh"), bin.join("coordinator-start")).expect("launcher");
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 689.);
+        let root = s.dir.path().join("alpha");
+        stub(s.dir.path(), "echo '[]'");
+        reload(&mut s, None);
+        watch_shot(&mut s, &format!("none-{width}"));
+        s.hit("Start coordinator");
+        watch_shot(&mut s, &format!("connected-{width}"));
+        s.hit("Coordinator: t42");
+        assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
+        let exe = env::current_exe().unwrap();
+        assert_eq!(
+            fs::read_to_string(bin.join("path")).unwrap(),
+            format!(
+                "{}:{}\n{}\n",
+                exe.parent().unwrap().display(),
+                env::var("PATH").unwrap(),
+                exe.display()
+            )
+        );
+        fs::remove_file(bin.join("root")).expect("gone");
+        reload(&mut s, Some("t99"));
+        watch_shot(&mut s, &format!("global-{width}"));
+        assert!(!s.visible("Coordinator: lead (global)"));
+        s.bounds("Global coordinator: t99");
+        s.bounds("coordinator is deprecated. Use role=global-coordinator.");
+        s.hit("Start coordinator");
+        s.hit("Coordinator: t42");
+        assert_eq!(
+            fs::read_to_string(bin.join("calls")).expect("calls"),
+            format!(
+                "--focus\n{0}\n--focus\n--expect\nt42\n{0}\n--focus\n{0}\n--focus\n--expect\nt42\n{0}\n",
+                root.display()
+            )
+        );
+        for file in ["calls", "root"] {
+            fs::remove_file(bin.join(file)).expect("reset");
+        }
+    }
+}
+
+#[test]
+fn coordinator_failures() {
+    if !isolated("coordinator_failures") {
+        return;
+    }
+    let bin = env::temp_dir();
+    let mut s = Session::sized(658., 689.);
+    let root = s.dir.path().join("alpha");
+    stub(s.dir.path(), "echo '[]'");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    let launcher = bin.join("not installed");
+    writeln!(
+        config,
+        "repos = [{root:?}]\ncoordinator_start = {launcher:?}"
+    )
+    .expect("config");
+    install(&mut s, Model::read(config.path()));
+    s.hit("Start coordinator");
+    s.bounds("Launcher not found. Install coordinator-start or set coordinator_start.");
+    stub(
+        &bin,
+        r#"echo "$*" >> "$TMPDIR/calls"
+test "$2" = --expect || exit 1
+if test -f "$TMPDIR/old"; then
+  echo 'usage: coordinator-start [--focus] [repo]' >&2
+  echo 'unrecognized arguments: --expect' >&2
+  exit 2
+fi
+echo 'Terminal t42 is gone.' >&2
+echo 'extra detail' >&2
+mv "$TMPDIR/root" "$TMPDIR/gone"
+exit 1"#,
+    );
+    fs::rename(bin.join("gh"), launcher).expect("launcher");
+    coordinator_at(&root);
+    install(&mut s, Model::read(config.path()));
+    fs::File::create_new(bin.join("old")).expect("old");
+    s.hit("Coordinator: t42");
+    s.bounds("This launcher cannot focus: update coordinator-start");
+    install(&mut s, Model::read(config.path()));
+    assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
+    fs::remove_file(bin.join("old")).expect("updated");
+    s.hit("Coordinator: t42");
+    s.bounds("Terminal t42 is gone.");
+    s.bounds("Start coordinator");
+    coordinator_at(&root);
+    install(&mut s, Model::read(config.path()));
+    assert!(!s.visible("Terminal t42 is gone."));
+    fs::remove_file(bin.join("root")).expect("gone");
+    fs::File::create_new(bin.join("offline")).expect("offline");
+    s.hit("Coordinator: t42");
+    s.bounds("Herdr is offline.");
+    assert!(!s.visible("Start coordinator"));
+    assert_eq!(
+        fs::read_to_string(bin.join("calls")).expect("calls"),
+        format!(
+            "--focus --expect t42 {0}\n--focus --expect t42 {0}\n",
+            root.display()
+        )
+    );
+}
+
+#[test]
+fn start_live_session() {
+    if !isolated("start_live_session") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    let bin = env::temp_dir();
+    stub(
+        &bin,
+        r#"test "$1" = --focus || exit 2
+echo "$2" >> "$TMPDIR/launches"
+if test -f "$TMPDIR/fail-start"; then echo 'cannot start probe' >&2; exit 1; fi
+echo "$2" > "$TMPDIR/root"
+echo 'alpha: started at t42'"#,
+    );
+    let launcher = bin.join("launch probe");
+    fs::rename(bin.join("gh"), &launcher).expect("launcher");
+    stub(s.dir.path(), "echo '[]'");
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(config, "repos = [{root:?}]\ncoordinator_start = 'wrong'\n[coordinator_starts]\n{root:?} = {launcher:?}").expect("write");
+    let load = || Model::read(config.path());
+    fs::File::create_new(bin.join("offline")).expect("offline");
+    install(&mut s, load());
+    s.reveal("Go", "›");
+    s.hit("Go");
+    s.app.update(|cx| {
+        assert!(
+            !cx.global::<super::Targets>()
+                .0
+                .contains_key("Start coordinator")
+        );
+    });
+    fs::remove_file(bin.join("offline")).expect("online");
+    install(&mut s, load());
+    s.hit("Mark go");
+    install(&mut s, load());
+    s.bounds("No coordinator is running for alpha.");
+    s.bounds("Runs launch probe");
+    s.bounds("Go start coordinator");
+    s.check_selectable("No coordinator is running for alpha.", "No coordinator");
+    s.check_selectable("Runs launch probe", "Runs launch");
+    s.app.update(|cx| {
+        assert!(
+            !cx.global::<super::TextTargets>()
+                .0
+                .contains_key("Start coordinator")
+        );
+    });
+    fs::File::create_new(bin.join("fail-start")).expect("fail");
+    s.hit("Go start coordinator");
+    s.bounds("cannot start probe");
+    fs::remove_file(bin.join("fail-start")).expect("success");
+    s.hit("Start coordinator");
+    install(&mut s, load());
+    assert_eq!(
+        fs::read_to_string(bin.join("launches")).expect("launches"),
+        format!("{0}\n{0}\n", root.display())
+    );
+    assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
+}
+
+#[test]
+fn unlabelled_requires_click() {
+    if !isolated("unlabelled_requires_click") {
+        return;
+    }
+    let mut s = Session::sized(658., 689.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    coordinator_at(&root);
+    let bin = env::temp_dir();
+    fs::File::create_new(bin.join("unlabelled-t42")).unwrap();
+    reload(&mut s, None);
+    s.bounds("Start coordinator");
+    assert!(!s.visible("Coordinator: t42"));
+    s.hit("Decisions");
+    s.hit("Go");
+    assert!(!bin.join("labels").exists());
+    s.hit("choose t42");
+    assert_eq!(
+        fs::read_to_string(bin.join("labels")).unwrap(),
+        "label t42 role=coordinator --json\n"
+    );
+    s.bounds("Coordinator: t42");
+}
+
+#[test]
+fn choose_live_session() {
+    use docket_core::coordinator::link::State;
+    if !isolated("choose_live_session") {
+        return;
+    }
+    let mut s = Session::sized(658., 689.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    coordinator_at(&root);
+    fs::File::create_new(env::temp_dir().join("two")).expect("two");
+    reload(&mut s, Some("t999"));
+    let config = s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_ref().expect("model").routing.clone()
+    });
+    let observe = || {
+        config
+            .link(&root, &docket_core::herdr::snapshot())
+            .expect("configured")
+    };
+    assert_eq!(observe().state(false), State::Choose);
+    s.shell.update(&mut s.app, |shell,_| {
+        assert_eq!(shell.connection_text(&root,false).as_deref(),Some("Two agent sessions are running for alpha (t42, t43). Choose one in Go. · Configured address unavailable: t999"));
+    });
+    assert_eq!(observe().stale, ["t999"]);
+    s.hit("Decisions");
+    s.hit("Go");
+    s.check_selectable("t43 · t43 · pi · age unknown", "t43");
+    s.app.update(|cx| {
+        assert!(
+            !cx.global::<super::TextTargets>()
+                .0
+                .contains_key("Use this one")
+        );
+    });
+    s.hit("choose t43");
+    assert_eq!(
+        fs::read_to_string(env::temp_dir().join("labels")).expect("labels"),
+        "label t43 role=coordinator --json\nlabel t42 role= --json\n"
+    );
+    let link = observe();
+    assert_eq!(link.route.address(), Some("t43"));
+    assert_eq!(link.state(false), State::Own);
+    assert_eq!(link.state(true), State::Trouble);
+}
+
+#[test]
 fn catch_up_once() {
     if !isolated("catch_up_once") {
         return;
@@ -469,38 +2247,37 @@ fn catch_up_once() {
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     reload(&mut s, None);
-    s.click(440., 205.);
-    s.draw();
-    s.click(860., 85.);
+    s.hit("test-1.1");
+    s.hit("Mark go");
     reload(&mut s, None);
     assert_eq!(
         s.state()
             .coordinator_warnings
             .get(&root)
             .map(String::as_str),
-        Some("No coordinator is running for alpha: 1 Go mark is waiting")
+        Some("No coordinator is running for alpha. 1 Go mark is waiting.")
+    );
+    s.check_selectable(
+        "No coordinator is running for alpha. 1 Go mark is waiting.",
+        "No coordinator",
     );
     let offline = env::temp_dir().join("offline");
     fs::File::create_new(&offline).expect("offline");
     reload_override(&mut s);
-    assert!(
-        s.state()
-            .coordinator_warnings
-            .get(&root)
-            .expect("offline")
-            .contains("Herdr is unavailable")
-    );
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(
+            shell.connection_text(&root, false).as_deref(),
+            Some("Herdr is unavailable for alpha. 1 Go mark is waiting.")
+        );
+    });
     fs::remove_file(offline).expect("online");
     coordinator_at(&root);
     let two = env::temp_dir().join("two");
     fs::File::create_new(&two).expect("two");
     reload_override(&mut s);
-    assert!(
-        s.state()
-            .coordinator_warnings
-            .get(&root)
-            .expect("conflict")
-            .contains("t42, t43")
+    assert_eq!(
+        s.state().coordinator_warnings[&root],
+        "Two agent sessions are running for alpha (t42, t43). Choose one in Go."
     );
     assert_eq!(messages(), "");
     fs::remove_file(two).expect("unique");
@@ -511,6 +2288,64 @@ fn catch_up_once() {
 }
 
 #[test]
+fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
+    use docket_wire::{Action, Reply, Request, Response};
+    let mut s = Session::sized(658., 689.);
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    let (_, id) = s.ask(None);
+    s.hit("Decisions");
+    s.shell.update(&mut s.app, |shell, cx| {
+        let reply = shell
+            .request(Request::Send(Action::Answer(id, Response::Accept)))
+            .0;
+        assert!(matches!(reply, Reply::State(_)), "{reply:?}");
+        let model = shell.model.as_mut().expect("model");
+        // Checkouts can share a question ID and revision, but never a delivery result.
+        model
+            .questions
+            .insert(beta.clone(), model.questions[&alpha].clone());
+        model.routing.repos = vec![alpha.clone(), beta.clone()];
+        model.routes = model
+            .routing
+            .links(&Ok(docket_core::herdr::Snapshot::default()));
+        shell.deliver_using(cx, |_, _, _, _, _| {
+            ("coordinator".into(), Err("offline".into()))
+        });
+        shell.request(Request::Send(Action::Repo("beta".into())));
+    });
+    s.app.run_until_parked();
+    s.draw();
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    for repo in ["alpha", "beta"] {
+        let state = s.state();
+        assert_eq!(state.undelivered_answers.len(), 1);
+        assert_eq!(state.undelivered_answers.get(&alpha), Some(&1));
+        assert_eq!(state.coordinator_warnings.len(), 1);
+        assert!(state.coordinator_warnings[&alpha].contains("1 answer is waiting"));
+        let mark = s.bounds("warning alpha");
+        assert!(s.bounds("repo frame alpha").contains(&mark.center()));
+        assert!(s.bounds("alpha").right() <= mark.origin.x);
+        assert!(mark.right() <= s.bounds("waiting go alpha").origin.x);
+        s.hit(repo);
+        if repo == "alpha" {
+            let warning = s.bounds("coordinator warning");
+            let builds = s.bounds("build indicator");
+            assert!(warning.right() < builds.origin.x);
+            assert!(builds.right() <= gpui::px(658.));
+        } else {
+            s.app.update(|cx| {
+                assert!(
+                    !cx.global::<super::Targets>()
+                        .0
+                        .contains_key("coordinator warning")
+                );
+            });
+        }
+    }
+}
+
+#[test]
 fn unlisted_repo_has_no_wake_target() {
     use docket_core::question::delivery::Wake;
     if !isolated("unlisted_repo_has_no_wake_target") {
@@ -518,13 +2353,15 @@ fn unlisted_repo_has_no_wake_target() {
     }
     let mut s = Session::open();
     let root = s.dir.path().join("alpha");
-    let mut model = Model::default();
-    model.routing.coordinator = Some("t99".into());
-    let route = model
-        .routing
-        .resolve(&root, &docket_core::herdr::snapshot());
-    model.routes.insert(root.clone(), route);
-    s.shell.update(&mut s.app, |_, cx| {
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().expect("model");
+        model.routing.repos = vec![s.dir.path().join("beta")];
+        model.routing.coordinator = Some("t99".into());
+        model.routing.coordinator_start = Some("launcher".into());
+        let snapshot = docket_core::herdr::snapshot();
+        assert!(model.routing.link(&root, &snapshot).is_none());
+        model.routes = model.routing.links(&snapshot);
+        assert!(!model.routes.contains_key(&root));
         for wake in [
             Wake::Ready(vec!["test-1".into()]),
             Wake::Merged("alpha".into(), 7),
@@ -533,6 +2370,12 @@ fn unlisted_repo_has_no_wake_target() {
         ] {
             crate::Shell::wake(&root, model.coordinator(&root), wake, cx);
         }
+        assert!(shell.connection_text(&root, false).is_none());
+        assert!(
+            shell
+                .connection_panel(&root, crate::theme::Theme::default(), cx)
+                .is_none()
+        );
     });
     s.app.run_until_parked();
     assert_eq!(messages(), "");
@@ -590,9 +2433,8 @@ fn replaced_coordinator() {
     let root = s.dir.path().join("alpha");
     coordinator_at(&root);
     reload_override(&mut s);
-    s.click(440., 205.);
-    s.draw();
-    s.click(860., 85.);
+    s.hit("test-1.1");
+    s.hit("Mark go");
     reload_override(&mut s);
     reload_override(&mut s);
     assert!(
@@ -605,6 +2447,1025 @@ fn replaced_coordinator() {
 }
 
 #[test]
+fn closed_dependant_labels_its_open_blocker_in_review() {
+    if !isolated("closed_dependant_labels_its_open_blocker_in_review") {
+        return;
+    }
+    let mut s = Session::sized(1198., 689.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    docket_core::Repository::write(&root, |repo| {
+        let mut task = repo.new_task("Completed work".into(), Some("test-1".into()))?;
+        task.blocked_by.push("test-1.1".into());
+        task.transition(docket_core::status::Event::Close, "2026-12-14");
+        task.close_reason = Some("Done".into());
+        Ok(task)
+    })
+    .unwrap();
+    reload(&mut s, Some("t99"));
+    s.graph();
+    assert!(s.visible("node test-1.1 in review"));
+    watch_shot(&mut s, "review-graph");
+    s.hit("Board");
+    s.draw();
+    assert!(s.visible("board test-1.1 · in review"));
+    watch_shot(&mut s, "review-board");
+}
+
+#[test]
+fn go_wording_on_graph_and_reader() {
+    if !isolated("go_wording_on_graph_and_reader") {
+        return;
+    }
+    for width in [658., 1198.] {
+        for (mark, label, action) in [
+            (
+                Some("test-1"),
+                "Go via test-1",
+                "Keep Go if the epic loses it",
+            ),
+            (Some("test-1.1"), "Go", "Remove go"),
+            (None, "", "Mark go"),
+        ] {
+            let mut s = Session::sized(width, 689.);
+            stub(s.dir.path(), "echo '[]'");
+            let root = s.dir.path().join("alpha");
+            if let Some(id) = mark {
+                docket_core::Repository::load(&root)
+                    .unwrap()
+                    .edit_go(id, true, Some(docket_core::Role::Owner))
+                    .unwrap();
+            }
+            reload(&mut s, Some("t99"));
+            s.graph();
+            for status in ["Go", "Go via test-1"] {
+                assert_eq!(
+                    s.visible(&format!("node test-1.1 {status}")),
+                    label == status
+                );
+            }
+            s.hit("test-1.1");
+            s.draw();
+            for status in ["Go", "Go via test-1"] {
+                assert_eq!(s.visible(&format!("reader {status}")), label == status);
+            }
+            for button in ["Keep Go if the epic loses it", "Remove go", "Mark go"] {
+                assert_eq!(s.visible(button), action == button);
+            }
+            if mark == Some("test-1") {
+                watch_shot(&mut s, &format!("inherited-{width}"));
+                s.hit(action);
+                s.draw();
+                assert!(s.visible("Remove go"));
+                let mut repo = docket_core::Repository::load(&root).unwrap();
+                let owner = Some(docket_core::Role::Owner);
+                repo.edit_go("test-1", false, owner).unwrap();
+                assert_eq!(repo.go_source("test-1.1").unwrap().id, "test-1.1");
+                repo.edit_go("test-1", true, owner).unwrap();
+                s.hit("Remove go");
+                s.draw();
+                assert!(s.visible("reader Go via test-1"));
+                assert!(!s.visible("Mark go"));
+            }
+        }
+    }
+}
+
+#[test]
+fn ended_turn_on_go_and_board() {
+    if !isolated("ended_turn_on_go_and_board") {
+        return;
+    }
+    fs::File::create(env::temp_dir().join("build")).unwrap();
+    fs::File::create(env::temp_dir().join("turn-ended")).unwrap();
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+            .unwrap();
+        reload(&mut s, Some("t99"));
+        if width < 800. {
+            s.hit("Decisions");
+        }
+        s.hit("Go");
+        let state = s.state();
+        watch_shot(&mut s, &format!("go-{width}"));
+        if width < 800. {
+            s.hit("Tickets");
+        }
+        s.hit("Board");
+        if s.visible("tile-test-1") {
+            s.hit("tile-test-1");
+        }
+        watch_shot(&mut s, &format!("board-{width}"));
+        assert_eq!(state.pickup_by_repo[&root]["test-1.1"].pickup, "turn_ended");
+        assert_eq!(state.stalled_by_repo[&root], 1);
+        let repo = docket_core::Repository::load(&root).unwrap();
+        s.shell
+            .update(&mut s.app, |shell, _| shell.dashboard(&repo))
+            .rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .flat_map(|cell| &cell.cards)
+            .find(|card| {
+                card.ticket.id == "test-1.1" && card.compact.as_deref() == Some("turn ended")
+            })
+            .expect("Board names the ended turn");
+
+        stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+        s.wait(120_000);
+        s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+        s.draw();
+        reload(&mut s, Some("t99"));
+        let reviewed = s.state();
+        assert_eq!(reviewed.stalled_by_repo[&root], 0);
+        assert_eq!(
+            reviewed.pickup_by_repo[&root]["test-1.1"].pickup,
+            "waiting_on_you"
+        );
+        watch_shot(&mut s, &format!("review-{width}"));
+    }
+}
+
+#[test]
+fn stalled_go_group_and_status_follow_the_same_observation() {
+    if !isolated("stalled_go_group_and_status_follow_the_same_observation") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        let first = root.join("tickets/test-1.1.md");
+        let template = fs::read_to_string(&first).unwrap();
+        for (id, title, blocker) in [
+            ("test-1.1", "Define invoice fields", ""),
+            ("test-1.2", "Land the integration branch", ""),
+            ("test-1.3", "Refresh the export index", "test-1.2"),
+            ("test-1.4", "Choose an invoice format", ""),
+            ("test-1.5", "Preview invoices", "test-1.1"),
+        ] {
+            fs::File::create(root.join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(
+                    template
+                        .replace("test-1.1", id)
+                        .replace("Read me", title)
+                        .replace("Hello.", "Use the fields shared by both exports.")
+                        .replace("blocked_by: []", &format!("blocked_by: [{blocker}]"))
+                        .as_bytes(),
+                )
+                .unwrap();
+        }
+        let mut repo = docket_core::Repository::load(&root).unwrap();
+        for id in ["test-1.2", "test-1.3", "test-1.4"] {
+            repo.edit_go(id, true, Some(docket_core::Role::Owner))
+                .unwrap();
+        }
+        reload(&mut s, Some("t99"));
+        if width < 800. {
+            s.hit("Decisions");
+        }
+        s.hit("Go");
+        let state = s.state();
+        assert_eq!(state.stalled_by_repo[&root], 3);
+        assert_eq!(
+            state.stalled[&root][1].why,
+            "blocked by test-1.2, which is stalled"
+        );
+        assert_eq!(state.go_by_repo[&root], 2);
+        assert!(s.bounds("Stalled").bottom() < s.bounds("Not ready yet").top());
+        s.bounds("3 stalled");
+        watch_shot(&mut s, &format!("stalled-{width}"));
+        s.text_at("Nothing is working on this", 0);
+        for id in ["test-1.2", "test-1.4"] {
+            repo.hold(id, "Revisit scope", "rescope", "t99", &[])
+                .unwrap();
+        }
+        reload(&mut s, Some("t99"));
+        assert_eq!(s.state().stalled_by_repo[&root], 0);
+        assert!(s.state().stalled[&root].is_empty());
+    }
+}
+
+#[test]
+fn pending_go_clicks() {
+    if !isolated("pending_go_clicks") {
+        return;
+    }
+    fs::File::create_new(env::temp_dir().join("build"))
+        .unwrap()
+        .write_all(b"test-1.3\n")
+        .unwrap();
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 980.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        let first = root.join("tickets/test-1.1.md");
+        let template = fs::read_to_string(&first).unwrap();
+        fs::File::create(&first)
+            .unwrap()
+            .write_all(
+                template
+                    .replace("Read me", "Define invoice fields")
+                    .replace("Hello.", "List the fields used by both exports.")
+                    .as_bytes(),
+            )
+            .unwrap();
+        for (id, title) in [
+            ("test-1.2", "Export invoices"),
+            ("test-1.3", "Preview the export"),
+        ] {
+            fs::File::create_new(root.join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(
+                    template
+                        .replace("test-1.1", id)
+                        .replace("Read me", title)
+                        .replace("Hello.", "Use the shared invoice fields.")
+                        .replace("blocked_by: []", "blocked_by: [test-1.1]")
+                        .as_bytes(),
+                )
+                .unwrap();
+        }
+        reload(&mut s, None);
+        if width < 800. {
+            s.hit("Decisions");
+        }
+        s.hit("Go");
+        assert_eq!(s.state().go_by_repo[&root], 3);
+        watch_shot(&mut s, &format!("decisions-{width}"));
+        s.hit("Mark all go");
+        s.hit("Confirm");
+        assert_eq!(s.state().go_by_repo[&root], 2);
+        s.hit("mark go test-1.2");
+        assert_eq!(s.state().go_by_repo[&root], 1);
+        s.hit("park go test-1.3");
+        s.hit("Park");
+        reload(&mut s, None);
+        assert_eq!(s.state().go_by_repo[&root], 0);
+        let repo = docket_core::Repository::load(&root).unwrap();
+        assert!(repo.go_source("test-1.2").is_some());
+        assert_eq!(repo.ready_go(None, None).len(), 1);
+        assert_eq!(repo.backlog()[0].ticket.id, "test-1.3");
+    }
+}
+
+#[test]
+fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
+    if !isolated("go_tab_batch_only_marks_the_reviewed_waiting_set") {
+        return;
+    }
+    let mut s = Session::sized(1198., 840.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let first = root.join("tickets/test-1.1.md");
+    let template = fs::read_to_string(&first).unwrap();
+    for id in ["test-1.2", "test-1.3"] {
+        fs::File::create_new(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(template.replace("test-1.1", id).as_bytes())
+            .unwrap();
+    }
+    reload(&mut s, None);
+    s.hit("Go");
+    s.hit("park go test-1.2");
+    s.hit("Park");
+    reload(&mut s, None);
+    assert_eq!(s.state().go_by_repo[&root], 2);
+    s.hit("Mark all go");
+    s.hit("Cancel");
+    let marked = || {
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .ready_go(None, None)
+            .iter()
+            .map(|t| t.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(marked(), Vec::<String>::new());
+    s.hit("Mark all go");
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&first)
+        .unwrap()
+        .write_all(b"New information.\n")
+        .unwrap();
+    s.hit("Confirm");
+    assert_eq!(marked(), Vec::<String>::new());
+    reload(&mut s, None);
+    s.hit("Mark all go");
+    s.hit("Confirm");
+    assert_eq!(marked(), ["test-1.1", "test-1.3"]);
+    reload(&mut s, None);
+    s.hit("Undo Go");
+    assert_eq!(marked(), Vec::<String>::new());
+    assert_eq!(s.state().go_by_repo[&root], 0);
+    assert_eq!(s.state().backlog_by_repo[&root], 3);
+}
+
+#[test]
+fn backlog_approval_refuses_an_unseen_edit() {
+    if !isolated("backlog_approval_refuses_an_unseen_edit") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::triage(
+        &root,
+        "test-1.1",
+        docket_core::Triage::Park,
+        docket_core::Role::Owner,
+    )
+    .unwrap();
+    reload(&mut s, None);
+    s.hit("Backlog tab");
+    fs::OpenOptions::new()
+        .append(true)
+        .open(root.join("tickets/test-1.1.md"))
+        .unwrap()
+        .write_all(b"Changed scope.\n")
+        .unwrap();
+    s.hit("backlog Mark go test-1.1");
+    let repo = docket_core::Repository::load(&root).unwrap();
+    assert_eq!(repo.backlog().len(), 1);
+    assert!(repo.get("test-1.1").unwrap().own_go().is_none());
+}
+
+#[test]
+fn backlog_history_never_parks_or_brings_back() {
+    use gpui::{
+        EntityInputHandler,
+        NavigationDirection::{Back, Forward},
+    };
+    if !isolated("backlog_history_never_parks_or_brings_back") {
+        return;
+    }
+    let mut s = Session::sized(1198., 800.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let ticket = root.join("tickets/test-1.1.md");
+    let refresh = |s: &mut Session| {
+        let mut model = Model::default();
+        model.add_repo(docket_core::Repository::load(&root).expect("alpha"));
+        install(s, model);
+    };
+    s.hit("waiting go alpha");
+    s.hit("park go test-1.1");
+    let editor = s.shell.update(&mut s.app, |shell, _| {
+        shell.backlog.editor.clone().expect("reason")
+    });
+    let type_reason = |s: &mut Session, text: &str| {
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| {
+                editor.update(cx, |input, cx| {
+                    assert!(input.focus.is_focused(w));
+                    input.replace_text_in_range(None, text, w, cx);
+                });
+            })
+            .expect("type reason");
+        s.draw();
+    };
+    type_reason(&mut s, "Wat");
+    s.list_key("alt-left");
+    assert_eq!(s.state().screen, "Go");
+    type_reason(&mut s, "i");
+    s.list_key("enter");
+    refresh(&mut s);
+    assert_eq!(
+        docket_core::Repository::load(&root)
+            .expect("repo")
+            .backlog()
+            .first()
+            .expect("parked")
+            .reason,
+        Some("Wait")
+    );
+    let parked = fs::read(&ticket).expect("parked");
+    let sent = messages();
+    s.side(Back);
+    assert_eq!(s.state().history_position, 0);
+    assert_eq!(fs::read(&ticket).expect("still parked"), parked);
+    s.side(Forward);
+    s.hit("Backlog tab");
+    s.hit("read backlog test-1.1");
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+    s.side(Back);
+    assert_eq!(s.state().tickets, "Backlog");
+    assert_eq!(s.state().ticket_selection, None);
+    s.side(Forward);
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+    s.hit("Close");
+    assert_eq!(fs::read(&ticket).expect("unchanged"), parked);
+    assert_eq!(messages(), sent);
+    approve_epic(&root);
+    refresh(&mut s);
+    s.hit("Bring back");
+    refresh(&mut s);
+    let active = fs::read(&ticket).expect("active");
+    assert_ne!(active, parked);
+    let sent = messages();
+    s.side(Back);
+    assert_eq!(s.state().tickets, "Backlog");
+    assert_eq!(s.state().ticket_selection, None);
+    s.side(Forward);
+    assert_eq!(s.state().ticket_selection, None);
+    assert_eq!(fs::read(&ticket).expect("still active"), active);
+    assert_eq!(messages(), sent);
+}
+
+#[test]
+fn backlog_dates_only_when_recorded() {
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        let root = s.dir.path().join("alpha");
+        // An older deferred ticket can conflict with a local Go mark.
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+            .unwrap();
+        let first = root.join("tickets/test-1.1.md");
+        let deferred = fs::read_to_string(&first)
+            .unwrap()
+            .replace("status: open", "status: deferred");
+        fs::File::create(first)
+            .unwrap()
+            .write_all(deferred.as_bytes())
+            .unwrap();
+        let dated = deferred
+            .replace("test-1.1", "test-1.2")
+            .replace("Read me", "Check invoices");
+        fs::File::create_new(root.join("tickets/test-1.2.md"))
+            .unwrap()
+            .write_all(
+                format!("{dated}\n## Notes\n- 2026-12-13 owner: Backlog: Wait for feedback\n")
+                    .as_bytes(),
+            )
+            .unwrap();
+        let mut model = Model::default();
+        model.add_repo(docket_core::Repository::load(&root).unwrap());
+        install(&mut s, model);
+        s.hit("Backlog tab");
+        watch_shot(&mut s, &format!("backlog-{width}"));
+        s.text_at("test-1.2 · Parked 2026-12-13", 0);
+        s.text_at("test-1.1", 0);
+        assert!(s.app.update(|cx| {
+            !cx.global::<super::TextTargets>()
+                .0
+                .keys()
+                .any(|text| text.contains("date unknown"))
+        }));
+    }
+}
+
+#[test]
+fn backlog_round_trip() {
+    use gpui::EntityInputHandler;
+    if !isolated("backlog_round_trip") {
+        return;
+    }
+    for width in [658., 1198., 1800.] {
+        let mut s = Session::sized(width, 800.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        let beta = s.dir.path().join("beta");
+        let refresh = |s: &mut Session| {
+            let mut model = Model::default();
+            for repo in [&root, &beta] {
+                model.add_repo(docket_core::Repository::load(repo).unwrap());
+            }
+            install(s, model);
+        };
+        s.hit("waiting go alpha");
+        s.hit("park go test-1.1");
+        s.list_key("escape");
+        assert_eq!(s.state().go_by_repo[&root], 1);
+        s.hit("park go test-1.1");
+        let editor = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.backlog.editor.clone().unwrap());
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| {
+                editor.update(cx, |input, cx| {
+                    assert!(input.focus.is_focused(w));
+                    input.replace_text_in_range(None, "Wait for\nfeedback", w, cx);
+                });
+            })
+            .unwrap();
+        s.draw();
+        s.list_key("enter");
+        refresh(&mut s);
+        let state = s.state();
+        assert_eq!(state.go_by_repo[&root], 0);
+        assert_eq!(state.backlog[&root], ["test-1.1"]);
+        assert_eq!(state.backlog_by_repo[&beta], 0);
+        let read = || docket_core::Repository::load(&root).unwrap();
+        assert_eq!(
+            read().backlog().first().unwrap().reason,
+            Some("Wait for feedback")
+        );
+        assert_eq!(read().ready(None, None).len(), 0);
+        assert!(docket_core::graph::dashboard(&read(), None).rows.is_empty());
+        if width < 800. {
+            s.hit("Tickets");
+        }
+        s.hit("Backlog tab");
+        s.hit("read backlog test-1.1");
+        assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+        s.hit("Close");
+        assert_eq!(s.state().tickets, "Backlog");
+        s.hit("backlog Mark go test-1.1");
+        refresh(&mut s);
+        assert_eq!(read().ready_go(None, None).len(), 1);
+        s.hit("backlog Undo test-1.1");
+        refresh(&mut s);
+        assert!(read().get("test-1.1").unwrap().own_go().is_none());
+        s.hit("Bring back");
+        refresh(&mut s);
+        assert_eq!(s.state().go_by_repo[&root], 0);
+        assert_eq!(s.state().backlog[&root], ["test-1.1"]);
+        assert!(
+            read()
+                .get("test-1.1")
+                .unwrap()
+                .body
+                .contains("Still in Backlog")
+        );
+        s.hit("backlog Undo test-1.1");
+        refresh(&mut s);
+        s.hit("Close as stale");
+        s.hit("Confirm close");
+        refresh(&mut s);
+        assert_eq!(
+            read().get("test-1.1").unwrap().close_reason.as_deref(),
+            Some("stale")
+        );
+    }
+}
+
+#[test]
+fn pickup_pull() {
+    if !isolated("pickup_pull") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages(), "");
+    assert_eq!(
+        s.state().pickup_by_repo[&root]["test-1.1"].pickup,
+        "waiting_on_you"
+    );
+    stub(
+        s.dir.path(),
+        r#"case "$2" in
+list) echo '[]' ;;
+view) echo '{"state":"CLOSED"}' ;;
+esac"#,
+    );
+    s.wait(120_000);
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages().matches("ready: test-1.1").count(), 1);
+}
+
+fn step_questions(s: &mut Session) {
+    let (questions, id) = s.ask(None);
+    questions
+        .respond(
+            &questions.show(&id).unwrap(),
+            docket_core::question::Action::Accept,
+        )
+        .unwrap();
+    let _question = s.ask(None);
+}
+fn step_tickets(alpha: &Path) {
+    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+    for (id, title, status) in [
+        ("test-2", "Verify the first backup", "open"),
+        ("test-3", "Retire the old drive", "deferred"),
+        ("test-4", "Check the theme in daylight", "deferred"),
+        ("test-5", "Move settings to the new layout", "open"),
+        ("test-6", "Verify the new display", "open"),
+    ] {
+        let mut text = template
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("status: open", &format!("status: {status}"));
+        if status == "deferred" {
+            text.push_str("\n## Notes\n- 2026-12-13 owner: Backlog\n");
+        }
+        fs::File::create_new(alpha.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+}
+
+fn step_fixture(s: &mut Session) {
+    trial_fixture(s, false);
+}
+fn trial_fixture(s: &mut Session, linked: bool) {
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    step_questions(s);
+    writeln!(
+        fs::File::create_new(beta.join("docket.toml")).unwrap(),
+        "prefix='{}'",
+        if linked { "beta" } else { "test" }
+    )
+    .unwrap();
+    step_tickets(&alpha);
+    let rows = [
+        (
+            Some("test-2"),
+            "Attach the backup drive and run the first backup.",
+            "I'll verify the archive and schedule nightly runs.",
+            Some("just backup --first"),
+        ),
+        (
+            None,
+            "Check the new theme in daylight.",
+            "I'll publish the palette.",
+            None,
+        ),
+        (
+            Some("test-1.1"),
+            "Close the app and run the cutover.",
+            "I'll compare the old and new indexes.",
+            Some("just cutover"),
+        ),
+        (
+            None,
+            "Link the shared settings folder.",
+            "I'll check that sync picks it up.",
+            Some("ln -s ~/Shared/settings ~/.settings"),
+        ),
+        (
+            Some("test-5"),
+            "Run the migration in the main checkout.",
+            "I'll check the migrated settings.",
+            Some("just migrate"),
+        ),
+        (
+            None,
+            "Connect the second display.",
+            "I'll verify the layout.",
+            None,
+        ),
+        (
+            None,
+            "Sign in to the preview build.",
+            "I'll check the account sync.",
+            None,
+        ),
+        (
+            None,
+            "Open the sample project.",
+            "I'll check the import report.",
+            Some("~/Samples/Maps"),
+        ),
+    ];
+    for (root, items) in [(&alpha, &rows[..5]), (&beta, &rows[5..])] {
+        let store = docket_core::steps::Steps::open(root).unwrap();
+        for &(ticket, what, then, copy) in items {
+            store.create(ticket, what, then, copy, "t99").unwrap();
+        }
+    }
+    let mut repo = docket_core::Repository::load(&alpha).unwrap();
+    repo.edit_go("test-6", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    let trial = "Connect the second monitor. You should see the desktop on both screens.";
+    if linked {
+        let step = docket_core::steps::Steps::open(&alpha)
+            .unwrap()
+            .create(Some("test-6"), trial, "Check the layout.", None, "t99")
+            .unwrap();
+        repo.hold(
+            "test-6",
+            "Waiting on the owner's answer",
+            &step.id,
+            "t99",
+            std::slice::from_ref(&alpha),
+        )
+        .unwrap();
+    } else {
+        repo.hold("test-6", trial, "owner", "t99", &[]).unwrap();
+    }
+    let config = docket_platform::window_config().unwrap();
+    assert!(config.starts_with(env::temp_dir()));
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    writeln!(
+        fs::File::create(&config).unwrap(),
+        "repos = [{alpha:?},{beta:?}]\ncoordinator = 't99'"
+    )
+    .unwrap();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    install(s, Model::read(&config));
+    s.shell.update(&mut s.app, crate::Shell::start_pulls);
+    s.draw();
+    s.draw();
+}
+mod steps;
+
+#[test]
+fn two_tickets_one_build() {
+    if !isolated("two_tickets_one_build") {
+        return;
+    }
+    fs::File::create_new(env::temp_dir().join("build"))
+        .unwrap()
+        .write_all(b"test-1.1,test-2\n")
+        .unwrap();
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").unwrap().clone();
+        ticket.id = "test-2".into();
+        Ok(ticket)
+    })
+    .unwrap();
+    let mut repo = docket_core::Repository::load(&root).unwrap();
+    for id in ["test-1.1", "test-2"] {
+        repo.edit_go(id, true, Some(docket_core::Role::Owner))
+            .unwrap();
+    }
+    reload(&mut s, Some("t99"));
+    s.bounds("Builds 1/8");
+    assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
+    s.hit("Go");
+    s.bounds("building test-1.1");
+    s.bounds("building test-2");
+    assert!(!s.visible("Choose Set build limit below to let approved work start."));
+    assert_eq!(messages(), "");
+}
+
+fn pickup_shot(s: &mut Session, width: f32, view: &str) {
+    if let Some(dir) = env::var_os("DOCKET_PICKUP_SHOTS") {
+        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+        fs::File::create_new(Path::new(&dir).join(format!("{view}-{width}.png")))
+            .unwrap()
+            .write_all(&png)
+            .unwrap();
+    }
+}
+
+fn check_limit_prompt(s: &mut Session, width: f32) {
+    let label = "Set build limit · 1 running";
+    assert!(s.bounds(label).right() <= gpui::px(width));
+    s.bounds("Choose Set build limit below to let approved work start.");
+    pickup_shot(s, width, "go");
+    s.hit(label);
+    s.bounds("Clear");
+    s.hit(label);
+}
+
+fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
+    let mut full = Model::read(config);
+    full.limits.global = Some(1);
+    install_with_limits(s, full);
+    s.hit("Board");
+    s.hit("tile-test-1");
+    assert!(
+        s.visible("board test-4 · Waiting for a slot") || s.visible("board Waiting for a slot")
+    );
+    pickup_shot(s, width, "full");
+    install_with_limits(s, Model::read(config));
+    pickup_shot(s, width, "board");
+    assert!(s.visible("board test-4 · Builds: set limit") || s.visible("board Builds: set limit"));
+    assert_eq!(s.bounds("test-4").origin.x, s.bounds("test-2").origin.x);
+}
+
+#[test]
+fn pickup_rows() {
+    if !isolated("pickup_rows") {
+        return;
+    }
+    fs::File::create_new(env::temp_dir().join("parallel")).unwrap();
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        let config = s.dir.path().join("config.toml");
+        writeln!(
+            fs::File::create_new(&config).unwrap(),
+            "repos = [{root:?}]\ncoordinator='t99'\nunclaimed_minutes=0"
+        )
+        .unwrap();
+        for (id, title) in [
+            ("test-1.1", "Make the ticket list searchable"),
+            ("test-2", "Add keyboard navigation"),
+            ("test-3", "Group related notes"),
+            ("test-4", "Export the weekly report"),
+        ] {
+            docket_core::Repository::write(&root, |repo| {
+                let mut ticket = repo.get("test-1.1").unwrap().clone();
+                id.clone_into(&mut ticket.id);
+                title.clone_into(&mut ticket.title);
+                ticket.set_go(false, Some(docket_core::Role::Owner))?;
+                Ok(ticket)
+            })
+            .unwrap();
+            docket_core::Repository::load(&root)
+                .unwrap()
+                .edit_go(id, true, Some(docket_core::Role::Owner))
+                .unwrap();
+        }
+        let repo = docket_core::Repository::load(&root).unwrap();
+        repo.hold(
+            "test-2",
+            "Try Tab and Shift+Tab in the ticket list.",
+            "owner",
+            "t99",
+            &[],
+        )
+        .unwrap();
+        repo.hold(
+            "test-3",
+            "Split the notes editor into a separate ticket.",
+            "rescope",
+            "t99",
+            &[],
+        )
+        .unwrap();
+        check_slot_rows(&mut s, &config, width);
+        s.hit("Backlog tab");
+        // Owner steps are not in the Go count, so there is no count to click.
+        if width < 880. {
+            s.hit("Decisions");
+        }
+        s.hit("Go");
+        assert_eq!(s.state().tickets, "Backlog");
+        for label in [
+            "building test-1.1",
+            "waiting on you test-2",
+            "held test-3",
+            "waiting for a slot test-4",
+        ] {
+            s.bounds(label);
+        }
+        let state = s.state();
+        assert_eq!(state.stalled_by_repo[&root], 0);
+        assert!(state.pickup_by_repo[&root]["test-4"].warning.is_none());
+        assert_eq!(
+            state.pickup_by_repo[&root]["test-4"].pickup,
+            "waiting_for_slot"
+        );
+        check_limit_prompt(&mut s, width);
+        let position = s.bounds("building test-1.1").center();
+        s.dispatch(gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-150.))),
+            ..Default::default()
+        }));
+        s.hit("held test-3");
+        assert_eq!(s.state().ticket_selection.as_deref(), Some("test-3"));
+        if width > 1000. {
+            use gpui::NavigationDirection::{Back, Forward};
+            let sent = messages();
+            s.side(Back);
+            assert_eq!(s.state().tickets, "Backlog");
+            assert_eq!(s.state().decisions, "Go");
+            s.bounds("held test-3");
+            s.side(Forward);
+            assert_eq!(s.state().ticket_selection.as_deref(), Some("test-3"));
+            assert_eq!(messages(), sent);
+        }
+    }
+}
+
+#[test]
+fn pickup_edges() {
+    if !isolated("pickup_edges") {
+        return;
+    }
+    let mut s = Session::sized(658., 800.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let config = s.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&config).unwrap(),
+        "repos = [{root:?}]\ncoordinator='t99'\nunclaimed_minutes=0\n[builds]\nglobal=2"
+    )
+    .unwrap();
+    let refresh = |s: &mut Session| install(s, Model::read(&config));
+    let repo = || docket_core::Repository::load(&root).unwrap();
+    let id = "test-1.1";
+    repo()
+        .edit_go(id, true, Some(docket_core::Role::Owner))
+        .unwrap();
+    repo()
+        .hold(id, "Try the shortcut", "owner", "t99", &[])
+        .unwrap();
+    refresh(&mut s);
+    refresh(&mut s);
+    assert_eq!(messages(), "");
+    // An owner step has no Mark go button, so it is not in the Go count.
+    s.hit("Decisions");
+    s.hit("Go");
+    s.bounds("waiting on you test-1.1");
+    assert_eq!(s.state().go_by_repo[&root], 0);
+    repo().release(id).unwrap();
+    refresh(&mut s);
+    refresh(&mut s);
+    let line =
+        "send --json --if working t99 [docket] ready: test-1.1 This repo has no coordinator.\n";
+    assert_eq!(messages(), line);
+    s.bounds("unclaimed test-1.1");
+    s.bounds("warning alpha");
+    let (store, q) = s.ask(None);
+    refresh(&mut s);
+    refresh(&mut s);
+    assert!(s.state().coordinator_warnings.is_empty());
+    assert_eq!(messages(), line);
+    let file = root.join(".git/docket/questions").join(format!("{q}.md"));
+    let saved = fs::read(&file).unwrap();
+    fs::File::create(&file)
+        .unwrap()
+        .write_all(b"unreadable")
+        .unwrap();
+    refresh(&mut s);
+    assert_eq!(messages(), line);
+    fs::File::create(&file).unwrap().write_all(&saved).unwrap();
+    refresh(&mut s);
+    store
+        .change(
+            &q,
+            docket_core::question::Action::Accept,
+            Some(docket_core::Role::Owner),
+        )
+        .unwrap();
+    refresh(&mut s);
+    refresh(&mut s);
+    assert_eq!(messages(), line.repeat(2));
+    repo()
+        .hold(id, "Split scope", "rescope", "t99", &[])
+        .unwrap();
+    refresh(&mut s);
+    s.bounds("held test-1.1");
+    assert!(s.state().coordinator_warnings.is_empty());
+    fs::File::create_new(env::temp_dir().join("build")).unwrap();
+    refresh(&mut s);
+    s.bounds("building test-1.1");
+    fs::File::create_new(root.join("tickets/test-2.md"))
+        .unwrap()
+        .write_all(
+            include_str!("../../../docket-core/tests/fixtures/canonical.ticket")
+                .replace("test-1", "test-2")
+                .as_bytes(),
+        )
+        .unwrap();
+    docket_core::Repository::write(&root, |repo| {
+        let mut work = repo.get(id).unwrap().clone();
+        work.blocked_by.push("test-2".into());
+        Ok(work)
+    })
+    .unwrap();
+    refresh(&mut s);
+    s.bounds("building test-1.1");
+}
+
+#[test]
+fn go_tab_wakes_once() {
+    if !isolated("go_tab_wakes_once") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    reload(&mut s, Some("t99"));
+    s.reveal("Go", "›");
+    s.hit("Go");
+    assert_eq!(s.state().go_by_repo[&root], 1);
+    s.hit("Mark go");
+    reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
+    assert_eq!(s.state().go_by_repo[&root], 0);
+    assert_eq!(
+        messages(),
+        "send --json --if working t99 [docket] ready: test-1.1 This repo has no coordinator.\n"
+    );
+    s.hit("Undo");
+    assert_eq!(s.state().go_by_repo[&root], 0);
+    assert_eq!(s.state().backlog[&root], ["test-1.1"]);
+}
+
+#[test]
 fn stale_claim_go() {
     if !isolated("stale_claim_go") {
         return;
@@ -612,19 +3473,22 @@ fn stale_claim_go() {
     let mut s = Session::open();
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
-    docket_core::Repository::write(&root, |repo| {
-        let mut ticket = repo.get("test-1.1").expect("ticket").clone();
-        ticket.status = docket_core::Status::InProgress;
-        Ok(ticket)
-    })
-    .expect("claim");
+    // Only pre-migration files can have an unapproved active claim.
+    let path = root.join("tickets/test-1.1.md");
+    let text = fs::read_to_string(&path)
+        .unwrap()
+        .replace("status: open", "status: in_progress");
+    fs::File::create(path)
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
     s.shell.update(&mut s.app, |shell, _| {
         shell.live = Some(docket_core::herdr::live_tickets().expect("listing"));
     });
     reload(&mut s, Some("t99"));
-    s.click(440., 205.);
+    s.hit("test-1.1");
     s.draw();
-    s.click(860., 85.);
+    s.hit("Mark go");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
     assert!(
@@ -635,7 +3499,7 @@ fn stale_claim_go() {
     );
     assert_eq!(
         messages(),
-        "send --json --if working t99 [docket] ready: test-1.1\n"
+        "send --json --if working t99 [docket] ready: test-1.1 This repo has no coordinator.\n"
     );
 }
 
@@ -644,13 +3508,78 @@ fn busy_queue() -> Session {
     stub(s.dir.path(), "echo '[]'");
     fs::File::create_new(env::temp_dir().join("busy")).expect("busy");
     reload(&mut s, Some("t99"));
-    s.click(440., 205.);
-    s.draw();
-    s.click(860., 85.);
+    s.hit("test-1.1");
+    s.hit("Mark go");
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages(), "");
     reload(&mut s, Some("t99"));
     assert_eq!(messages(), "refused\n");
     assert!(s.state().coordinator_warnings.is_empty());
     s
+}
+
+fn reload_both(s: &mut Session) {
+    let mut model = Model::default();
+    model.routing.coordinator = Some("t99".into());
+    for name in ["alpha", "beta"] {
+        let root = s.dir.path().join(name);
+        model.add_repo(docket_core::Repository::load(&root).expect("repo"));
+        model.routing.repos.push(root);
+    }
+    install(s, model);
+}
+
+#[test]
+fn go_tab_retries_single_and_batch_while_another_checkout_is_open() {
+    if !isolated("go_tab_retries_single_and_batch_while_another_checkout_is_open") {
+        return;
+    }
+    for batch in [false, true] {
+        let mut s = Session::sized(1198., 689.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        if batch {
+            let child = fs::read_to_string(root.join("tickets/test-1.1.md")).expect("child");
+            fs::File::create_new(root.join("tickets/test-1.2.md"))
+                .expect("second child")
+                .write_all(child.replace("test-1.1", "test-1.2").as_bytes())
+                .expect("write child");
+        }
+        let busy = env::temp_dir().join("busy");
+        fs::File::create_new(&busy).expect("busy");
+        reload_both(&mut s);
+        s.hit("Go");
+        if batch {
+            s.hit("Mark all go");
+            s.hit("Confirm");
+        } else {
+            s.hit("Mark go");
+        }
+        s.hit("beta");
+        reload_both(&mut s);
+        assert_eq!(messages(), "");
+        reload_both(&mut s);
+        assert_eq!(messages(), "refused\n");
+        assert!(s.state().coordinator_warnings.is_empty());
+        fs::remove_file(busy).expect("free");
+        s.wait(1100);
+        assert_eq!(s.state().repo.as_deref(), Some("beta"));
+        let ids = if batch {
+            "test-1.1 test-1.2"
+        } else {
+            "test-1.1"
+        };
+        let expected = format!(
+            "refused\nsend --json --if working t99 [docket] ready: {ids} This repo has no coordinator.\n"
+        );
+        assert_eq!(messages(), expected);
+        s.hit("alpha");
+        reload_both(&mut s);
+        s.wait(8000);
+        assert_eq!(messages(), expected);
+        assert!(s.state().coordinator_warnings.is_empty());
+        fs::remove_file(env::temp_dir().join("messages")).expect("clear log");
+    }
 }
 
 #[test]
@@ -667,7 +3596,7 @@ fn busy_then_free() {
     s.wait(8000);
     assert_eq!(
         messages(),
-        "refused\nsend --json --if working t99 [docket] ready: test-1.1\n"
+        "refused\nsend --json --if working t99 [docket] ready: test-1.1 This repo has no coordinator.\n"
     );
     assert!(s.state().coordinator_warnings.is_empty());
 }
@@ -724,9 +3653,28 @@ fn ambiguous_until_claimed() {
     let mut s = busy_queue();
     fs::remove_file(env::temp_dir().join("busy")).expect("free");
     fs::File::create_new(env::temp_dir().join("fail")).expect("ambiguous");
+    reload_both(&mut s);
+    s.hit("beta");
     s.wait(1100);
-    reload(&mut s, Some("t99"));
+    reload_both(&mut s);
     s.wait(8000);
+    s.draw();
+    assert_eq!(s.state().repo.as_deref(), Some("beta"));
+    s.bounds("warning alpha");
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, _| {
+        let link = &shell.model.as_ref().expect("model").routes[&root];
+        assert_eq!(
+            link.state(shell.delivery_trouble(&root)),
+            docket_core::coordinator::link::State::Trouble
+        );
+        assert!(!link.state(shell.delivery_trouble(&root)).can_start());
+        assert!(!link.state(shell.delivery_trouble(&root)).can_focus());
+        let text = shell.connection_text(&root, false).expect("trouble status");
+        assert_eq!(text.matches("may not have reached").count(), 1);
+        assert!(!text.contains("Coordinator:"));
+    });
+    assert_eq!(s.state().coordinator_warnings.len(), 1);
     assert!(
         s.state()
             .coordinator_warnings
@@ -735,11 +3683,13 @@ fn ambiguous_until_claimed() {
     );
     docket_core::Repository::write(&s.dir.path().join("alpha"), |repo| {
         let mut ticket = repo.get("test-1.1").expect("ticket").clone();
-        ticket.status = docket_core::Status::InProgress;
+        ticket.transition(docket_core::status::Event::Start, "");
         Ok(ticket)
     })
     .expect("claim");
-    reload(&mut s, Some("t99"));
+    reload_both(&mut s);
+    assert!(s.state().coordinator_warnings.is_empty());
+    s.hit("alpha");
     assert!(s.state().coordinator_warnings.is_empty());
     assert_eq!(messages().lines().count(), 2);
 }
@@ -769,9 +3719,135 @@ fn exhausted_then_success() {
         .edit_go("test-1.2", true, Some(docket_core::Role::Owner))
         .expect("approve child");
     reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
     assert!(s.state().coordinator_warnings.is_empty());
     assert_eq!(messages().lines().count(), 5);
-    assert!(messages().ends_with("ready: test-1.2\n"));
+    assert!(messages().ends_with("ready: test-1.2 This repo has no coordinator.\n"));
+}
+
+fn marked() -> Session {
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    reload(&mut s, Some("t99"));
+    s.hit("test-1.1");
+    s.hit("Mark go");
+    s
+}
+
+#[test]
+fn lone_mark_refreshes_without_more_file_changes() {
+    if !isolated("lone_mark_refreshes_without_more_file_changes") {
+        return;
+    }
+    let mut s = marked();
+    reload(&mut s, Some("t99"));
+    let config = s.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&config).unwrap(),
+        "repos = ['{}/alpha']\ncoordinator='t99'\n[builds]\nglobal=8",
+        s.dir.path().display()
+    )
+    .unwrap();
+    s.shell.update(&mut s.app, |shell, cx| {
+        // A partial update must not settle the mark on the same disk snapshot.
+        shell.wake_ready(cx);
+        cx.spawn(async move |this, cx| {
+            let watch = docket_platform::Watch::new().unwrap();
+            crate::Shell::wait_for_refresh(&this, &watch, cx)
+                .await
+                .unwrap();
+            let mut model = Model::read(&config);
+            let builds = model.refresh_routes();
+            this.update(cx, |shell, cx| {
+                shell.set_builds(builds);
+                assert!(shell.install(model, Instant::now(), cx));
+            })
+            .unwrap();
+        })
+        .detach();
+    });
+    s.draw();
+    s.wait(14_000);
+    assert_eq!(messages(), "");
+    s.wait(2_000);
+    assert_eq!(messages().matches("ready: test-1.1").count(), 1);
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages().matches("ready: test-1.1").count(), 1);
+}
+
+#[test]
+fn claimed_before_settling() {
+    if !isolated("claimed_before_settling") {
+        return;
+    }
+    let mut s = marked();
+    reload(&mut s, Some("t99"));
+    fs::File::create_new(env::temp_dir().join("parallel")).unwrap();
+    reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages(), "");
+}
+
+fn close(root: &Path, id: &str) {
+    docket_core::Repository::write(root, |repo| {
+        let mut ticket = repo.get(id).unwrap().clone();
+        ticket.transition(docket_core::status::Event::Close, "2026-12-13");
+        Ok(ticket)
+    })
+    .unwrap();
+}
+
+#[test]
+fn sync_closed() {
+    if !isolated("sync_closed") {
+        return;
+    }
+    let mut s = marked();
+    let root = s.dir.path().join("alpha");
+    let path = root.join("tickets/test-1.1.md");
+    // Git changes tracked files, not the common-dir Go mark.
+    let open = fs::read_to_string(&path).unwrap();
+    let closed = open
+        .replace("status: open", "status: closed")
+        .replace("closed: null", "closed: 2026-12-13");
+    for version in [&closed, &open, &closed, &open, &closed, &closed] {
+        fs::File::create(&path)
+            .unwrap()
+            .write_all(version.as_bytes())
+            .unwrap();
+        reload(&mut s, Some("t99"));
+    }
+    assert_eq!(messages(), "");
+}
+
+#[test]
+fn dependency_closes() {
+    if !isolated("dependency_closes") {
+        return;
+    }
+    let mut s = marked();
+    let root = s.dir.path().join("alpha");
+    fs::File::create_new(root.join("tickets/test-2.md"))
+        .unwrap()
+        .write_all(
+            include_str!("../../../docket-core/tests/fixtures/canonical.ticket")
+                .replace("test-1", "test-2")
+                .as_bytes(),
+        )
+        .unwrap();
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").unwrap().clone();
+        ticket.blocked_by.push("test-2".into());
+        Ok(ticket)
+    })
+    .unwrap();
+    reload(&mut s, Some("t99"));
+    close(&root, "test-2");
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages(), "");
+    reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
+    assert_eq!(messages().matches("ready: test-1.1").count(), 1);
 }
 
 #[test]
@@ -791,12 +3867,13 @@ fn queue() {
             .success()
     );
     reload(&mut s, Some("t99"));
-    s.click(440., 205.);
+    s.hit("test-1.1");
     s.draw();
-    s.click(860., 85.);
+    s.hit("Mark go");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
-    let line = "send --json --if working t99 [docket] ready: test-1.1\n";
+    let line =
+        "send --json --if working t99 [docket] ready: test-1.1 This repo has no coordinator.\n";
     assert_eq!(messages(), line);
     fs::File::create_new(root.join("tickets/test-2.md"))
         .expect("fixture")

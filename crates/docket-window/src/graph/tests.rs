@@ -1,6 +1,16 @@
 use super::*;
 use std::io::Write;
 
+impl Viewport {
+    pub(crate) fn has_edge(&self, from: &str, to: &str) -> bool {
+        self.diagram().is_some_and(|d| {
+            d.lines
+                .iter()
+                .any(|line| line.from == from && line.to == to)
+        })
+    }
+}
+
 #[test]
 fn pan_is_in_screen_pixels_and_zoom_keeps_the_cursor_fixed() {
     let mut view = Camera::default();
@@ -83,7 +93,7 @@ fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
         .epics
         .first()
         .ok_or_else(|| std::io::Error::other("missing epic"))?;
-    check_clearance(&Diagram::new(epic, &repo));
+    check_clearance(&Diagram::new(epic, &repo, &BTreeSet::new()));
     Ok(())
 }
 fn check_clearance(diagram: &Diagram) {
@@ -192,12 +202,14 @@ fn go_lights_follow_direct_and_inherited_approval() {
         let repo = Repository::load(dir.path()).expect("repo");
         let mut viewport = Viewport::default();
         viewport.prepare(&repo, None, &mut None);
+        let summary = &viewport.diagram().expect("epic").summary;
+        assert_eq!((summary.go, summary.ready, summary.total), (1, 1, 1));
         let card = viewport
             .diagram()
             .and_then(|d| d.cards.first())
             .expect("child");
         assert_eq!(
-            motion::motion(card.state, card.go, None),
+            motion::motion(card.state, card.go.is_some(), None),
             motion::Motion::Waiting
         );
     }

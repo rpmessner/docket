@@ -1,0 +1,290 @@
+//! A projection of a single observation, not a stored status or a pickup rule.
+use crate::{
+    Decision, Repository, Status, Ticket, TicketType, pickup::Hold, question::Question, steps,
+};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Accounted {
+    Building { terminal: String },
+    TurnEnded { terminal: String },
+    BuildBlocked { terminal: String },
+    BuildError { terminal: String },
+    Asked { id: String },
+    Held { reason: String },
+    InReview { pull: u64 },
+    WaitingForSlot { why: crate::capacity::SlotWait },
+    BlockedBy { ticket: String, reason: String },
+    Stalled { root: String, why: String },
+}
+
+impl Accounted {
+    /// Root and explanation for the human report and window's Stalled group.
+    #[must_use]
+    pub fn problem<'a>(&'a self, id: &'a str) -> Option<(&'a str, String)> {
+        let why = match self {
+            Self::Stalled { root, why } => return Some((root, why.clone())),
+            Self::TurnEnded { terminal } => format!("{terminal} finished its turn, not closed out"),
+            Self::BuildBlocked { terminal } => format!("build blocked in {terminal}"),
+            Self::BuildError { terminal } => format!("build error in {terminal}"),
+            Self::Building { .. }
+            | Self::Asked { .. }
+            | Self::Held { .. }
+            | Self::InReview { .. }
+            | Self::WaitingForSlot { .. }
+            | Self::BlockedBy { .. } => return None,
+        };
+        Some((id, why))
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Evidence<'a> {
+    pub terminals: Option<BTreeMap<String, crate::herdr::Build>>,
+    pub capacity: Option<crate::capacity::Capacity>,
+    pub questions: &'a [Question],
+    pub steps: &'a [steps::OwnerStep],
+    pub holds: Option<&'a BTreeMap<String, Hold>>,
+    pub pulls: BTreeMap<String, u64>,
+}
+
+// Match dispatch's stale_holds grace period for coordinator re-scoping.
+const RESCOPE_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
+
+impl Evidence<'_> {
+    fn direct(&self, id: &str, now: jiff::Timestamp, pull: Option<u64>) -> Option<Accounted> {
+        use crate::herdr::Turn;
+        let build = self
+            .terminals
+            .as_ref()
+            .and_then(|map| map.get(id))
+            .map(|b| {
+                let terminal = b.terminal.clone();
+                match b.turn {
+                    Turn::Building => Accounted::Building { terminal },
+                    Turn::Ended => Accounted::TurnEnded { terminal },
+                    Turn::Blocked => Accounted::BuildBlocked { terminal },
+                    Turn::Error => Accounted::BuildError { terminal },
+                }
+            });
+        if matches!(build, Some(Accounted::Building { .. })) {
+            return build;
+        }
+        if let Some(question) = crate::pickup::open_question(self.questions, id) {
+            return Some(Accounted::Asked {
+                id: question.header.id.clone(),
+            });
+        }
+        if let Some(step) = self
+            .steps
+            .iter()
+            .find(|s| s.ticket.as_deref() == Some(id) && s.state == steps::State::Open)
+        {
+            return Some(Accounted::Asked {
+                id: step.id.clone(),
+            });
+        }
+        if let Some(hold) = self.holds.and_then(|holds| holds.get(id)) {
+            if crate::pickup::ask_id(&hold.waits_on) {
+                return Some(Accounted::Asked {
+                    id: hold.waits_on.clone(),
+                });
+            }
+            if hold.waits_on == "rescope"
+                && let Ok(at) = hold.at.parse::<jiff::Timestamp>()
+                && now.duration_since(at) > RESCOPE_GRACE
+            {
+                return Some(Accounted::Stalled {
+                    root: id.into(),
+                    why: format!("held over an hour without a wait target: {}", hold.reason),
+                });
+            }
+            return Some(Accounted::Held {
+                reason: hold.reason.clone(),
+            });
+        }
+        pull.map(|pull| Accounted::InReview { pull }).or(build)
+    }
+}
+
+fn waiting(
+    repo: &Repository,
+    ticket: &Ticket,
+    known: &BTreeMap<String, Accounted>,
+    terminals_unknown: bool,
+) -> Accounted {
+    use Accounted::{Asked, BlockedBy, Building, Held, InReview, Stalled};
+    let mut first = None;
+    for id in &ticket.blocked_by {
+        if repo.blocker_closed(ticket, id) {
+            continue;
+        }
+        let stalled = |why| Stalled {
+            root: id.clone(),
+            why,
+        };
+        let reason = match known.get(id) {
+            Some(Stalled { root, .. }) => {
+                return Stalled {
+                    root: root.clone(),
+                    why: format!("blocked by {id}, which is stalled"),
+                };
+            }
+            Some(
+                Accounted::TurnEnded { .. }
+                | Accounted::BuildBlocked { .. }
+                | Accounted::BuildError { .. },
+            ) => {
+                return stalled(format!("blocked by {id}, which is stalled"));
+            }
+            Some(Building { terminal }) => format!("building in {terminal}"),
+            Some(Asked { id }) => format!("waiting for {id}"),
+            Some(Held { reason }) => format!("held: {reason}"),
+            Some(InReview { pull }) => format!("pull request #{pull}"),
+            Some(Accounted::WaitingForSlot { .. }) => "waiting for a slot".into(),
+            Some(BlockedBy { ticket, .. }) => format!("blocked by {ticket}"),
+            None => match repo.get(id).map(Ticket::decision) {
+                Some(Decision::Backlog { .. }) => "in Backlog".into(),
+                Some(Decision::Undecided) => {
+                    return stalled(format!("blocked by {id}, which has no Go"));
+                }
+                Some(Decision::Go(_)) => return stalled(format!("dependency cycle through {id}")),
+                None if ticket.foreign_blockers.get(id).and_then(|edge| edge.status)
+                    == Some(Status::Deferred) =>
+                {
+                    "in Backlog".into()
+                }
+                None => {
+                    return stalled(format!(
+                        "blocked by {}, whose progress is unknown",
+                        ticket.blocker_label(id)
+                    ));
+                }
+            },
+        };
+        first.get_or_insert_with(|| BlockedBy {
+            ticket: id.clone(),
+            reason,
+        });
+    }
+    first.unwrap_or_else(|| Stalled {
+        root: ticket.id.clone(),
+        why: if terminals_unknown {
+            "build status unknown; no other progress observed".into()
+        } else {
+            "Nothing is working on this".into()
+        },
+    })
+}
+
+/// Resolve each blocker once, before its dependants. Direct evidence wins over
+/// dependencies. A single unaccounted open blocker is enough to stall the row.
+#[must_use]
+pub fn account(repo: &Repository, evidence: &Evidence<'_>) -> BTreeMap<String, Accounted> {
+    account_at(repo, evidence, jiff::Timestamp::now())
+}
+
+/// Use a single observation time for all tickets and their blockers.
+#[must_use]
+pub fn account_at(
+    repo: &Repository,
+    evidence: &Evidence<'_>,
+    now: jiff::Timestamp,
+) -> BTreeMap<String, Accounted> {
+    // Capacity does not read pulls. Keep its queue order, then let review
+    // evidence win for the ticket itself without reallocating its slot.
+    let waits = evidence.capacity.as_ref().map(|capacity| {
+        capacity.slot_waits(repo, |ticket| {
+            evidence.direct(&ticket.id, now, None).is_none()
+        })
+    });
+    let mut known = BTreeMap::new();
+    let mut visiting = BTreeSet::new();
+    let mut stack: Vec<_> = repo.approved_work().map(|t| (t, false)).collect();
+    while let Some((ticket, returning)) = stack.pop() {
+        let id = &ticket.id;
+        if known.contains_key(id)
+            || ticket.status() == Status::Closed
+            || !matches!(ticket.decision(), Decision::Go(_))
+        {
+            continue;
+        }
+        if returning {
+            known.insert(
+                id.clone(),
+                waiting(repo, ticket, &known, evidence.terminals.is_none()),
+            );
+        } else if let Some(value) = evidence.direct(id, now, evidence.pulls.get(id).copied()) {
+            known.insert(id.clone(), value);
+        } else if let Some(&why) = waits.as_ref().and_then(|map| map.get(id)) {
+            known.insert(id.clone(), Accounted::WaitingForSlot { why });
+        } else if visiting.insert(id) {
+            stack.push((ticket, true));
+            stack.extend(
+                ticket
+                    .blocked_by
+                    .iter()
+                    .filter_map(|b| repo.get(b))
+                    .map(|b| (b, false)),
+            );
+        }
+    }
+    known.retain(|id, _| {
+        repo.get(id)
+            .is_some_and(|t| t.ticket_type != TicketType::Epic)
+    });
+    known
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Evidence;
+    use crate::{herdr::Snapshot, pickup::Pickup};
+    use serde::Deserialize;
+
+    #[test]
+    fn terminal_priority_is_per_ticket_not_listing_order() {
+        #[derive(Deserialize)]
+        struct Row {
+            kind: String,
+            terminal: String,
+        }
+        let mut snapshot = Snapshot::default();
+        for (address, word, ids) in [
+            ("t1", "idle", "test-1,test-2,test-3,test-4"),
+            ("t2", "blocked", "test-2,test-3,test-4"),
+            ("t3", "error", "test-3,test-4"),
+            ("t4", "working", "test-4"),
+            ("t5", "done", "test-4"),
+        ] {
+            let reply = format!(
+                r#"{{"state":"live","labels":{{"ticket":"{ids}"}},"status":{{"state":"{word}"}}}}"#
+            );
+            snapshot
+                .terminals
+                .insert(address.into(), serde_json::from_str(&reply).unwrap());
+        }
+        let builds = snapshot.ticket_terminals();
+        let evidence = Evidence {
+            terminals: Some(builds.clone()),
+            ..Evidence::default()
+        };
+        for (id, terminal, kind) in [
+            ("test-1", "t1", "turn_ended"),
+            ("test-2", "t2", "build_blocked"),
+            ("test-3", "t3", "build_error"),
+            ("test-4", "t4", "building"),
+        ] {
+            let result = evidence
+                .direct(id, jiff::Timestamp::UNIX_EPOCH, None)
+                .unwrap();
+            let row: Row = serde_json::from_slice(&serde_json::to_vec(&result).unwrap()).unwrap();
+            assert_eq!(row.kind, kind);
+            assert_eq!(row.terminal, terminal);
+            assert_eq!(result.problem(id).is_some(), kind != "building");
+            assert_eq!(Pickup::from(builds[id].turn).key(), kind);
+        }
+    }
+}

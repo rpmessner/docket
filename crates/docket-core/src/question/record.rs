@@ -27,6 +27,10 @@ pub struct Draft {
 pub struct Entry {
     pub at: String,
     pub action: Action,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -120,6 +124,9 @@ fn evidence(s: &str) -> bool {
     {
         return !url.is_empty() && !url.starts_with('/') && !url.contains(char::is_whitespace);
     }
+    local_evidence(s)
+}
+pub(crate) fn local_evidence(s: &str) -> bool {
     crate::valid_id(s)
         || (!s.contains("://")
             && std::path::Path::new(s)
@@ -165,7 +172,18 @@ impl Question {
         })
     }
     #[must_use]
-    pub fn approves(&self, pull_request: &str) -> bool {
+    pub fn approves(&self, pull_request: &str, current: &str, merged: bool) -> bool {
+        self.accepted_pull(pull_request)
+            && self.history.last().is_some_and(|entry| {
+                entry.action == Action::Accept
+                    && entry.head.as_deref().map_or(merged, |head| {
+                        crate::pull::valid_head(head) && head == current
+                    })
+            })
+    }
+    /// Historical acceptance for activity displays, not permission to merge.
+    #[must_use]
+    pub fn accepted_pull(&self, pull_request: &str) -> bool {
         self.header
             .status
             .accepted(self.header.kind, self.header.answer.as_ref())
@@ -211,9 +229,30 @@ impl Question {
         if let Action::AddEvidence(items) = &action {
             self.evidence.extend_from_slice(items);
         }
-        self.history.push(Entry { at, action });
+        self.history.push(Entry {
+            at,
+            action,
+            remote_id: None,
+            head: None,
+        });
         self.header.status = next.to;
         Ok(next)
+    }
+    fn single_pull(&self) -> bool {
+        let mut urls = self
+            .evidence
+            .iter()
+            .filter(|item| pull_identity(item).is_some());
+        urls.next()
+            .is_some_and(|first| urls.all(|url| url == first))
+    }
+    pub(super) fn bind_head(&mut self, head: &str) -> io::Result<()> {
+        let entry = self
+            .history
+            .last_mut()
+            .ok_or_else(|| Error::other("missing acceptance"))?;
+        entry.head = Some(head.into());
+        self.validate()
     }
     // Replay on read: never expose stale approval metadata after a reopening.
     fn validate(&self) -> io::Result<()> {
@@ -250,12 +289,21 @@ impl Question {
         for entry in &self.history {
             entry.at.parse::<jiff::Timestamp>().map_err(Error::other)?;
             entry.action.validate(h)?;
+            if let Some(head) = &entry.head
+                && (entry.action != Action::Accept || !crate::pull::valid_head(head))
+            {
+                return Err(Error::other("invalid pull approval head"));
+            }
             if let Action::AddEvidence(items) = &entry.action {
                 added.extend_from_slice(items);
             }
             state = transition(state, entry.action.event(Some(crate::Role::Owner)))?.to;
         }
         let answer = self.history.last().filter(|_| state == State::Answered);
+        // Evidence can grow after a reopen. Only the live acceptance binds today's evidence.
+        if answer.is_some_and(|entry| entry.head.is_some()) && !self.single_pull() {
+            return Err(Error::other("ambiguous pull approval"));
+        }
         if state != h.status
             || h.answer.as_ref() != answer.map(|e| &e.action)
             || h.answered.as_ref() != answer.map(|e| &e.at)

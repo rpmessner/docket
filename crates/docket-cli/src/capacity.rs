@@ -3,6 +3,7 @@ use docket_core::{
     Repository,
     capacity::{Capacity, Limits},
     herdr,
+    pickup::Pickup,
 };
 use serde::Serialize;
 use std::{
@@ -14,37 +15,66 @@ use std::{
 struct Report<'a> {
     #[serde(flatten)]
     capacity: Capacity,
-    ids: Option<Vec<String>>,
     status: &'static str,
     next: Vec<&'a str>,
+    excluded: Option<Excluded>,
+}
+
+#[derive(Default, Serialize)]
+struct Excluded {
+    held: usize,
+    waiting_on_you: usize,
+    waiting_for_slot: usize,
+    building: usize,
+    #[serde(flatten)]
+    stopped: std::collections::BTreeMap<&'static str, usize>,
 }
 
 pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let limits = Limits::read(&docket_platform::window_config()?)?;
-    let (ids, status) = match herdr::live_builds() {
-        Ok(ids) => (Some(ids), "available"),
+    let (snapshot, status) = match herdr::snapshot() {
+        Ok(observed) => (Some(observed), "available"),
         Err(_unavailable) => (None, "running count unknown"),
     };
-    let capacity = limits.capacity(repo.prefix(), repo.repo_limit, ids.as_deref());
+    let builds = snapshot.as_ref().map(|s| s.builds.as_slice());
+    let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds);
     let status = match capacity.remaining {
         Some(0) => "limit reached",
-        None if ids.is_some() => "no limit configured",
+        None if capacity.limit.is_none() => "global limit unset",
         _ => status,
     };
-    let next = ids.as_ref().map_or_else(Vec::new, |live| {
-        let labels = live.iter().cloned().collect();
-        repo.ready_go_with_live(None, None, Some(&labels))
-            .into_iter()
-            .take(capacity.remaining.unwrap_or(usize::MAX))
-            .map(|ticket| ticket.id.as_str())
-            .collect()
-    });
+    let mut next = Vec::new();
+    let excluded = if let Some(observed) = &snapshot {
+        let facts = output::Facts::read(repo, Some(observed))?.with_slots(repo, &capacity);
+        let mut counts = Excluded::default();
+        // Apply liveness at pickup, not readiness, so otherwise ready builds get counted.
+        for ticket in repo.ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
+        {
+            let count = match facts.pickup(ticket) {
+                stopped @ (Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError) => {
+                    counts.stopped.entry(stopped.key()).or_default()
+                }
+                Pickup::Held => &mut counts.held,
+                Pickup::WaitingOnYou => &mut counts.waiting_on_you,
+                Pickup::Building => &mut counts.building,
+                Pickup::WaitingForSlot => &mut counts.waiting_for_slot,
+                Pickup::Unclaimed => {
+                    next.push(ticket.id.as_str());
+                    continue;
+                }
+            };
+            *count = count.saturating_add(1);
+        }
+        Some(counts)
+    } else {
+        None
+    };
     if json {
         output::json(&Report {
             capacity,
-            ids,
             status,
             next,
+            excluded,
         })
     } else {
         let mut out = io::stdout().lock();
@@ -61,14 +91,17 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             count(capacity.repo_running),
             limit(capacity.repo_limit)
         )?;
-        if let Some(ids) = ids {
+        if capacity.limit.is_none() {
+            writeln!(out, "Waiting for the owner to set the global build limit.")?;
+        }
+        if let Some(ids) = capacity.ids {
             writeln!(out, "Running: {}", ids.join(", "))?;
             writeln!(
                 out,
                 "Remaining: {}",
                 capacity
                     .remaining
-                    .map_or_else(|| "unlimited".into(), |n| n.to_string())
+                    .map_or_else(|| "global limit unset".into(), |n| n.to_string())
             )?;
         } else {
             writeln!(

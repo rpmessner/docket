@@ -10,8 +10,10 @@ pub(super) struct Card {
     pub id: String,
     pub title: String,
     pub state: Status,
-    pub go: bool,
+    pub go: Option<String>,
+    pub finished: bool,
     pub sample: super::motion::Sample,
+    pub in_review: bool,
     pub unblocks: usize,
     pub origin: Pos,
 }
@@ -28,6 +30,8 @@ impl Line {
     }
 }
 pub(super) struct Diagram {
+    pub summary: graph::Summary,
+    pub light: u64,
     pub id: String,
     pub title: String,
     pub cards: Vec<Card>,
@@ -38,7 +42,11 @@ fn index(i: usize) -> i64 {
     i64::try_from(i).unwrap_or(i64::MAX)
 }
 impl Diagram {
-    pub(super) fn new(epic: &graph::Epic<'_>, repo: &super::Repository) -> Self {
+    pub(super) fn new(
+        epic: &graph::Epic<'_>,
+        repo: &super::Repository,
+        review: &super::BTreeSet<&str>,
+    ) -> Self {
         let tracks = epic
             .edges
             .iter()
@@ -71,8 +79,13 @@ impl Diagram {
                 id: n.ticket.id.clone(),
                 title: n.ticket.title.clone(),
                 state: n.state,
-                go: repo.go_source(&n.ticket.id).is_some(),
+                finished: repo.finished_epic(&n.ticket.id).is_some(),
+                go: repo.finished_epic(&n.ticket.id).map_or_else(
+                    || crate::go::wording(n.ticket).label,
+                    |_| Some("Finished".into()),
+                ),
                 sample: super::motion::Sample::default(),
+                in_review: review.contains(n.ticket.id.as_str()),
                 unblocks: n.unblocks,
                 origin: point(x(n.layer), y(n.row)),
             })
@@ -115,6 +128,8 @@ impl Diagram {
             .max()
             .unwrap_or_default();
         Self {
+            summary: epic.summary(repo),
+            light: 0,
             id: epic.id.to_owned(),
             title: epic.title.to_owned(),
             cards,

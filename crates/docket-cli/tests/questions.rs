@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use docket_core::question::{Action, Question, State};
@@ -48,8 +49,7 @@ mod tests {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
             cmd.current_dir(&self.cwd)
                 .env_remove("HC_TERMINAL_ID")
-                .env("XDG_CONFIG_HOME", &self.cwd)
-                .env("PATH", "/usr/bin:/bin")
+                .envs(super::support::sandbox(&self.cwd))
                 .arg("question")
                 .args(args);
             cmd
@@ -86,6 +86,7 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice(&output.stdout).expect("JSON")
     }
+    const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const URL: &str = "https://github.com/demo/alpha/pull/7";
     #[test]
     fn pull_approval_requests_belong_on_the_pull_requests_tab() {
@@ -212,7 +213,7 @@ mod tests {
     fn window_approval(repo: &Repo) -> String {
         let q = docket_core::question::Questions::open(&repo.cwd)
             .expect("store")
-            .approve_pull(URL.into())
+            .approve_pull(URL.into(), HEAD)
             .expect("Approve");
         assert_eq!(q.evidence, [URL]);
         q.header.id
@@ -247,17 +248,19 @@ mod tests {
         let out = repo.cmd(&["show", &id, "--json"]).output().expect("show");
         let q = success(&out);
         assert_eq!(q.header.pull.as_deref(), Some(URL));
-        assert!(q.approves(URL));
+        assert!(q.approves(URL, HEAD, false));
         assert!(
             std::str::from_utf8(&out.stdout)
                 .expect("json")
                 .contains("\"ticket\":null")
         );
-        let text = fs::read_to_string(repo.cwd.join(format!("questions/{id}.md"))).expect("file");
+        let text = fs::read_to_string(repo.cwd.join(format!(".git/docket/questions/{id}.md")))
+            .expect("file");
         assert!(!text.contains("\"ticket\":"));
         assert!(
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(&repo.cwd)
+                .envs(super::support::sandbox(&repo.cwd))
                 .arg("check")
                 .output()
                 .expect("check")
@@ -272,21 +275,27 @@ mod tests {
         let bin = Path::new(env!("CARGO_BIN_EXE_docket"))
             .parent()
             .expect("bin");
-        let path = std::env::join_paths(std::iter::once(bin.to_owned()).chain(
-            std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
-        ))
-        .expect("path");
+        assert!(
+            !bin.join("hc")
+                .try_exists()
+                .expect("no real client beside docket")
+        );
+        let path = std::env::join_paths([bin, Path::new("/usr/bin")]).expect("path");
         let check = |url: &str, accepted: bool| {
             let out = repo.cmd(&["ls", "--json"]).output().expect("list");
             let questions: Vec<Question> = serde_json::from_slice(&out.stdout).expect("questions");
             assert_eq!(questions.len(), 1);
-            assert_eq!(questions.iter().any(|q| q.approves(url)), accepted);
+            assert_eq!(
+                questions.iter().any(|q| q.approves(url, HEAD, false)),
+                accepted
+            );
             // Also run the external policy when supplied. Only Python receives the command text.
             let Some(script) = std::env::var_os("DOCKET_MERGE_HOOK") else {
                 return;
             };
             let mut hook = Command::new("python3")
                 .arg(script)
+                .envs(super::support::sandbox(&repo.cwd))
                 .env("PATH", &path)
                 .current_dir(&repo.cwd)
                 .stdin(Stdio::piped())
@@ -313,10 +322,64 @@ mod tests {
         repo.ok(&["reopen", &id, "--owner"]);
         check(URL, false);
         repo.ok(&["answer", &id, "--owner", "--accept"]);
-        check(URL, true);
+        check(URL, false);
         check("https://github.com/demo/alpha/pull/8", false);
         repo.ok(&["reopen", &id, "--owner"]);
         check(URL, false);
+    }
+    #[test]
+    fn copied_question_survives_checkout_changes_and_check_reports_missing_ticket() {
+        let repo = Repo::new();
+        let id = repo.ask();
+        let local = repo.cwd.join(format!(".git/docket/questions/{id}.md"));
+        let legacy = repo.cwd.join(format!("questions/{id}.md"));
+        fs::create_dir(repo.cwd.join("questions")).unwrap();
+        fs::rename(&local, &legacy).unwrap();
+        let copied = docket_core::Repository::copy_records(&repo.cwd).unwrap();
+        assert_eq!(copied, [format!("questions/{id}.md")]);
+        assert_eq!(fs::read(&local).unwrap(), fs::read(&legacy).unwrap());
+        fs::File::create(legacy).unwrap();
+        assert_eq!(repo.ok(&["show", &id]).header.id, id);
+        fs::rename(repo.cwd.join("tickets/test-1.md"), repo.cwd.join("old")).unwrap();
+        let report = docket_core::check::check(&repo.cwd);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.file.ends_with(&format!("questions/{id}.md"))
+                    && e.reason.contains("missing ticket test-1"))
+        );
+    }
+    #[test]
+    fn local_reopen_shadows_legacy_approval_and_copy_never_restores_it() {
+        let repo = Repo::new();
+        let id = window_approval(&repo);
+        let local = repo.cwd.join(format!(".git/docket/questions/{id}.md"));
+        let legacy = repo.cwd.join(format!("questions/{id}.md"));
+        fs::create_dir(repo.cwd.join("questions")).unwrap();
+        fs::rename(&local, &legacy).unwrap();
+        let before = fs::read(&legacy).unwrap();
+        assert!(repo.ok(&["show", &id]).approves(URL, HEAD, false));
+        repo.ok(&["reopen", &id, "--owner"]);
+        let copied = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(&repo.cwd)
+            .envs(super::support::sandbox(&repo.cwd))
+            .arg("copy-records")
+            .output()
+            .unwrap();
+        assert!(copied.status.success(), "{copied:?}");
+        assert_eq!(fs::read(legacy).unwrap(), before);
+        assert!(!repo.ok(&["show", &id]).approves(URL, HEAD, false));
+        let list: Vec<Question> =
+            serde_json::from_slice(&repo.cmd(&["ls"]).output().unwrap().stdout).unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(!list[0].approves(URL, HEAD, false));
+        fs::File::create(local)
+            .unwrap()
+            .write_all(b"broken")
+            .unwrap();
+        repo.refused(&["show", &id]);
+        repo.refused(&["ls"]);
     }
     #[test]
     fn worktree_uses_main_and_warns_on_missing_context() {
@@ -335,7 +398,13 @@ mod tests {
         repo.cwd.push("build");
         let id = repo.ask();
         assert!(id.starts_with("test-q-"));
-        assert!(repo.dir.path().join(format!("questions/{id}.md")).is_file());
+        assert!(
+            repo.dir
+                .path()
+                .join(format!(".git/docket/questions/{id}.md"))
+                .is_file()
+        );
+        assert!(!repo.dir.path().join("questions").exists());
         assert!(!repo.cwd.join("questions").exists());
         let q = repo.ok(&["show", &id]);
         assert_eq!(q.ask, "ship?\n\n## Evidence\n- old");
@@ -391,7 +460,7 @@ esac
             if expected {
                 assert!(fs::read_to_string(log).expect("notice").contains(id));
             } else {
-                assert_eq!(out.stderr, b"not a configured repo: no notice sent\n");
+                assert_eq!(out.stderr, b"this repo is not in the owner's docket config; the window will not show this; run docket repo request\n");
                 assert!(!log.exists());
             }
         };
@@ -513,15 +582,13 @@ esac
             r#"#!/bin/sh
 case "$1" in
   get) printf '{"address":"t99","name":"builder","status":{"app":"claude-code","state":"%s"},"foreground":{"name":"claude"},"state":"live"}' "${TEST_STATE:-working}" ;;
-  send) cp questions/*.md delivered; echo "$*" > message; exit 1 ;;
+  send) cp .git/docket/questions/*.md delivered; echo "$*" > message; exit 1 ;;
 esac
 "#,
         );
         fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).expect("mode");
-        let path = std::env::join_paths(std::iter::once(repo.cwd.clone()).chain(
-            std::env::split_paths(&std::env::var_os("PATH").expect("path")),
-        ))
-        .expect("paths");
+        let path =
+            std::env::join_paths([repo.cwd.as_path(), Path::new("/usr/bin")]).expect("paths");
         let run = |args: &[&str]| {
             repo.cmd(args)
                 .env("PATH", &path)
@@ -551,7 +618,7 @@ esac
             assert_eq!(repo.ok(&["show", &id]), changed);
             assert_eq!(
                 fs::read(repo.cwd.join("delivered")).expect("snapshot"),
-                fs::read(repo.cwd.join(format!("questions/{id}.md"))).expect("record")
+                fs::read(repo.cwd.join(format!(".git/docket/questions/{id}.md"))).expect("record")
             );
             let message = fs::read_to_string(repo.cwd.join("message")).expect("message");
             assert!(
@@ -652,7 +719,7 @@ esac
         let repo = Repo::new();
         let id = repo.ask();
         repo.ok(&["answer", &id, "--owner", "--accept"]);
-        let path = repo.cwd.join(format!("questions/{id}.md"));
+        let path = repo.cwd.join(format!(".git/docket/questions/{id}.md"));
         let mut file = fs::OpenOptions::new()
             .append(true)
             .open(&path)
@@ -674,10 +741,8 @@ esac
         let hc = repo.cwd.join("hc");
         seed(&hc, "#!/bin/sh\nexec sleep 3\n");
         fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).expect("mode");
-        let path = std::env::join_paths(std::iter::once(repo.cwd.clone()).chain(
-            std::env::split_paths(&std::env::var_os("PATH").expect("path")),
-        ))
-        .expect("paths");
+        let path =
+            std::env::join_paths([repo.cwd.as_path(), Path::new("/usr/bin")]).expect("paths");
         let start = std::time::Instant::now();
         let out = repo
             .cmd(&[
@@ -750,13 +815,22 @@ esac
             State::NeedsEvidence
         );
         assert_eq!(repo.ok(&["evidence", &id, pr]).header.status, State::Open);
-        assert!(!repo.ok(&["answer", &id, "--owner", "accept"]).approves(pr));
+        assert!(
+            !repo
+                .ok(&["answer", &id, "--owner", "accept"])
+                .approves(pr, HEAD, true)
+        );
         repo.ok(&["reopen", &id, "--owner"]);
         repo.ok(&["answer", &id, "--owner", "--accept"]);
         let q = repo.ok(&["show", &id]);
-        assert!(q.approves(pr));
-        assert!(!q.approves("https://github.com/example/repo/pull/2"));
-        assert!(!repo.ok(&["reopen", &id, "--owner"]).approves(pr));
+        assert!(q.approves(pr, HEAD, true));
+        assert!(!q.approves(pr, HEAD, false));
+        assert!(!q.approves("https://github.com/example/repo/pull/2", HEAD, true));
+        assert!(
+            !repo
+                .ok(&["reopen", &id, "--owner"])
+                .approves(pr, HEAD, true)
+        );
     }
     #[test]
     fn waits_through_open_and_set_aside_then_prints_other_process_answer() {

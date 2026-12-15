@@ -13,10 +13,13 @@ use std::{
 
 docket_fsm::machine! {
     states { First, Loading, Live }
-    events { Question, Pull, Pending, Settled, Suppressed, Unreadable }
+    events { Question, Pull, Pending, Settled, Suppressed, Unreadable, NewTickets }
     effects { Count, Send, Summarize }
     refusals {}
     transitions {
+        First + NewTickets => First;
+        Loading + NewTickets => Loading / [Send];
+        Live + NewTickets => Live / [Send];
         First + Unreadable => First;
         Loading + Unreadable => Loading / [Send];
         Live + Unreadable => Live / [Send];
@@ -68,7 +71,7 @@ impl Alerts {
             self.seen.insert(question_key(after));
             // Reopening a confirmation can also put its pull back on the badge.
             for url in &before.evidence {
-                if before.approves(url) {
+                if before.accepted_pull(url) {
                     self.seen.insert(url.clone());
                 }
             }
@@ -177,18 +180,45 @@ impl Shell {
         }
     }
 
+    pub(super) fn check_ended(&mut self, cx: &Context<Self>) {
+        let Some(model) = &self.model else { return };
+        if model.notifications == Some(false) {
+            return;
+        }
+        for (root, link) in &model.routes {
+            if let Some(ended) = &link.ended {
+                let key = format!("coordinator-ended:{}", ended.address);
+                if self.alerts.seen.insert(key.clone()) {
+                    self.alerts.dispatch(
+                        Notification {
+                            key,
+                            title: "docket".into(),
+                            body: format!("{}: coordinator ended", name(root)),
+                        },
+                        cx,
+                    );
+                }
+            }
+        }
+    }
+
     pub(super) fn check_alerts(&mut self, cx: &Context<Self>) {
+        self.check_ended(cx);
         let Some(model) = &self.model else { return };
         let mut settled = true;
         let mut questions = BTreeSet::new();
         let mut pulls = BTreeSet::new();
         for (index, repo) in model.repos.iter().enumerate() {
-            if repo.readable().is_none() {
+            if !repo.lists_pulls() {
                 continue;
             }
+            let visible = self.decisions_visible();
             let event = |screen, item| {
                 if model.notifications == Some(false)
-                    || (self.active && index == self.repo && self.screen == screen)
+                    || (self.active
+                        && index == self.repo
+                        && visible
+                        && self.desk.decision == screen)
                 {
                     Event::Suppressed
                 } else {
@@ -196,6 +226,41 @@ impl Shell {
                 }
             };
             let root = &repo.root;
+            if let Some(project) = repo.readable() {
+                let ids: Vec<_> = project
+                    .new_tickets()
+                    .into_iter()
+                    .filter(|t| {
+                        self.alerts
+                            .seen
+                            .insert(format!("new:{}:{}", root.display(), t.id))
+                    })
+                    .map(|t| t.id.clone())
+                    .collect();
+                let Ok(next) = step(self.alerts.phase, Event::NewTickets);
+                if !ids.is_empty() && next.effects.contains(&Effect::Send) {
+                    if event(Screen::Go, Event::NewTickets) != Event::Suppressed {
+                        self.alerts.dispatch(
+                            Notification {
+                                key: format!("new:{}", root.display()),
+                                title: format!("docket · {}", name(root)),
+                                body: if ids.len() == 1 {
+                                    format!("{} needs your decision in Go", ids.join(" "))
+                                } else {
+                                    format!("{} new tickets need your decision in Go", ids.len())
+                                },
+                            },
+                            cx,
+                        );
+                    }
+                    Self::wake(
+                        root,
+                        model.coordinator(root),
+                        docket_core::question::delivery::Wake::NewTickets(ids),
+                        cx,
+                    );
+                }
+            }
             let records = model.questions.get(root).map_or(&[][..], Vec::as_slice);
             let question = event(Screen::Questions, Event::Question);
             for q in records.iter().filter(|q| q.header.status == Status::Open) {
@@ -209,15 +274,15 @@ impl Shell {
             settled &= self.pulls.settled(root);
             let pull = event(Screen::Pulls, Event::Pull);
             if let Some(rows) = self.pulls.waiting(root, records) {
-                for (url, number, text) in rows {
+                for (url, number, text, key) in rows {
                     self.alerts.observe(
                         pull,
-                        url.to_owned(),
+                        key.clone(),
                         root,
                         || format!("#{number} {text}"),
                         cx,
                     );
-                    if pull == Event::Pull && self.alerts.startup.contains(url) {
+                    if pull == Event::Pull && self.alerts.startup.contains(&key) {
                         pulls.insert(url);
                     }
                 }

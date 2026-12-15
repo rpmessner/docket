@@ -1,10 +1,13 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use std::{fs, io::Write, process::Command};
 
     #[test]
     fn command_line_contracts() {
+        let config = tempfile::tempdir().expect("scratch config");
         let output = Command::new("python3")
+            .envs(super::support::sandbox(config.path()))
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/commands.py"))
             .arg(env!("CARGO_BIN_EXE_docket"))
             .output()
@@ -32,6 +35,7 @@ mod tests {
         file.write_all(b"---\nid: test-1\ntitle: \"Read me\"\ntype: task\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-12\nclosed: null\nclose_reason: null\n---\n\nHello.\n").expect("fixture write");
         let output = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(&repo)
+            .envs(super::support::sandbox(&repo))
             .args(["show", "test-1", "--json"])
             .output()
             .expect("docket");

@@ -2,7 +2,7 @@
 id: docket-dnc.37.10
 title: "Epic map on the Board: lane summaries per epic"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: ["docket-dnc.37.8"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "Board epic map on the shared Map and Focus table; rendered tests at 658 and 1198; gate exits 0 merged with 2da1015; captures on pr-assets 79813c4"
 ---
 
 ## What to build

@@ -2,7 +2,7 @@
 id: docket-dnc
 title: "docket: Rust ticket tracker, questions and native window"
 type: epic
-status: open
+status: deferred
 priority: 2
 parent: null
 blocked_by: []
@@ -282,3 +282,6 @@ Screen states and their words:
 - Text output format on a terminal.
 - The config file's name and location, following platform convention.
 - Whether graph layout is recomputed on every change or cached.
+
+## Notes
+- 2026-12-14 docket: Backlog: No Go mark or approved epic (park-unmarked)

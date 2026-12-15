@@ -1,0 +1,130 @@
+//! Keys are opaque to the receiving window, never local paths.
+mod actions;
+pub use actions::*;
+#[cfg(test)]
+mod tests;
+use crate::{Repository, graph, question::Question, steps::OwnerStep};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, path::PathBuf};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Overview {
+    pub v: u32,
+    pub store: String,
+    pub receipts: Vec<Receipt>,
+    pub as_of: String,
+    pub config: Config,
+    pub reason: Option<String>,
+    pub projects: Vec<Project>,
+    pub next: (),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Config {
+    Ok,
+    Missing,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Repos,
+    Watch,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Project {
+    pub key: String,
+    pub name: String,
+    pub kind: Kind,
+    pub sections: Sections,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Sections {
+    pub questions: Section<Card>,
+    pub steps: Section<OwnerStep>,
+    pub step_versions: Option<std::collections::BTreeMap<String, String>>,
+    pub go: Section<Work>,
+    pub pulls: Section<Pull>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Section<T> {
+    pub as_of: String,
+    pub rows: Option<Vec<T>>,
+    pub error: Option<String>,
+}
+
+#[must_use]
+pub fn now() -> String {
+    jiff::Timestamp::now().to_string()
+}
+
+impl<T> Section<T> {
+    #[must_use]
+    pub fn new(data: Result<Vec<T>, &'static str>) -> Self {
+        let (rows, error) = match data {
+            Ok(rows) => (Some(rows), None),
+            Err(reason) => (None, Some(reason.into())),
+        };
+        Self {
+            as_of: now(),
+            rows,
+            error,
+        }
+    }
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        !self.as_of.is_empty()
+            && matches!((&self.rows, &self.error), (Some(_), None) | (None, Some(_)))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Work {
+    pub id: String,
+    pub title: String,
+    pub priority: u8,
+    pub approved_by: Option<String>,
+    pub blocked_by: Vec<String>,
+    pub progress: String,
+    pub hold: Option<String>,
+}
+
+#[must_use]
+pub fn work(repo: &Repository, roots: &[PathBuf], live: Option<&BTreeSet<String>>) -> Vec<Work> {
+    let holds = repo.observed_holds(roots);
+    repo.waiting_go(live)
+        .into_iter()
+        .chain(repo.approved_work())
+        .map(|t| Work {
+            id: t.id.clone(),
+            title: t.title.clone(),
+            priority: t.priority,
+            approved_by: repo.go_source(&t.id).map(|mark| mark.id.clone()),
+            blocked_by: t.blocked_by.clone(),
+            progress: format!("{:?}", graph::state(repo, t, live)),
+            hold: holds.get(&t.id).map(|h| h.reason.clone()),
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Pull {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    #[serde(rename = "isDraft")]
+    pub draft: bool,
+    #[serde(rename = "headRefName")]
+    pub head: String,
+    #[serde(rename = "baseRefName")]
+    pub base: String,
+    #[serde(rename = "headRefOid")]
+    pub oid: String,
+    pub body: String,
+    pub approved: Option<bool>,
+}

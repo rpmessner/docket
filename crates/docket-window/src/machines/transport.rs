@@ -1,0 +1,233 @@
+use docket_core::{
+    herdr,
+    remote::{Config, Overview},
+};
+use serde::Deserialize;
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, serde::Serialize)]
+pub(super) struct Identity {
+    pub id: String,
+    pub session: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct Machine {
+    pub name: String,
+    #[serde(flatten)]
+    pub key: Identity,
+    pub state: String,
+    pub since_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Directory {
+    machines: Vec<Machine>,
+}
+
+pub(super) fn directory() -> Option<Vec<Machine>> {
+    let end = Instant::now().checked_add(Duration::from_secs(2))?;
+    let Ok(list) = herdr::query::<Directory>(&["machine", "ls", "--json"], end) else {
+        return None;
+    };
+    let mut names = BTreeSet::new();
+    for m in &list.machines {
+        if m.key.id.is_empty()
+            || m.name.is_empty()
+            || m.name.starts_with('-')
+            || m.name.chars().any(char::is_whitespace)
+            || !names.insert(&m.name)
+        {
+            return None;
+        }
+    }
+    Some(list.machines)
+}
+
+#[derive(Deserialize)]
+struct Reply {
+    code: i32,
+    #[serde(rename = "signal")]
+    _signal: (),
+    timed_out: bool,
+    truncated: bool,
+    stdout: String,
+    stderr: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Problem {
+    Missing,
+    Old,
+    Failed(&'static str),
+    Lost,
+}
+
+pub(super) fn send(machine: &Machine, op: herdr::Far<'_>) -> Option<docket_core::remote::Receipt> {
+    let deadline = Instant::now().checked_add(Duration::from_secs(15))?;
+    if !directory()?
+        .iter()
+        .any(|m| m.key == machine.key && m.name == machine.name && m.state == "connected")
+    {
+        return None;
+    }
+    let Ok(reply) = herdr::far::<Reply>(&machine.name, deadline, op) else {
+        return None;
+    };
+    if reply.code != 0 || reply.timed_out || reply.truncated {
+        return None;
+    }
+    let Ok(receipt) = serde_json::from_slice(&decode(&reply.stdout)?) else {
+        return None;
+    };
+    Some(receipt)
+}
+
+pub(super) fn fetch(machine: &Machine, lookup: &[String]) -> Result<Overview, Problem> {
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(15))
+        .ok_or(Problem::Failed("Invalid deadline"))?;
+    let reply = herdr::far::<Reply>(&machine.name, deadline, herdr::Far::Snapshot(lookup));
+    // The route may have been renamed or replaced during exec. Never install
+    // data solely on the strength of the alias we submitted.
+    if !directory().is_some_and(|list| {
+        list.iter()
+            .any(|m| m.key == machine.key && m.name == machine.name && m.state == "connected")
+    }) {
+        return Err(Problem::Lost);
+    }
+    unpack(&reply.map_err(|_error| Problem::Failed("No complete reply from docket"))?)
+}
+
+fn unpack(reply: &Reply) -> Result<Overview, Problem> {
+    #[derive(Deserialize)]
+    struct Version {
+        v: Option<u32>,
+        error: Option<String>,
+        as_of: Option<String>,
+        store: Option<String>,
+    }
+    const INVALID: Problem = Problem::Failed("Incomplete reply from docket");
+    if reply.timed_out || reply.truncated {
+        return Err(INVALID);
+    }
+    if reply.code != 0 {
+        let err =
+            String::from_utf8(decode(&reply.stderr).ok_or(INVALID)?).map_err(|_error| INVALID)?;
+        if reply.code == 127
+            && err.contains("docket")
+            && (err.contains("not found") || err.contains("No such file"))
+        {
+            return Err(Problem::Missing);
+        }
+        if err.contains("unknown command 'remote'")
+            || err.contains("unknown command 'remote snapshot'")
+        {
+            return Err(Problem::Old);
+        }
+        return Err(Problem::Failed("Couldn’t read the projects"));
+    }
+    let bytes = decode(&reply.stdout).ok_or(INVALID)?;
+    let value: Version = serde_json::from_slice(&bytes).map_err(|_error| INVALID)?;
+    if value.error.as_deref() == Some("unsupported") || value.v.is_some_and(|v| v != 1) {
+        return Err(Problem::Old);
+    }
+    if value.v == Some(1) && value.as_of.is_some() && value.store.is_none() {
+        return Err(Problem::Old);
+    }
+    let data: Overview = serde_json::from_slice(&bytes).map_err(|_error| INVALID)?;
+    let mut keys = BTreeSet::new();
+    if data.as_of.is_empty()
+        || data.store.is_empty()
+        || (data.config == Config::Error && data.reason.is_none())
+        || data.projects.iter().any(|p| {
+            let s = &p.sections;
+            let mut targets = BTreeSet::new();
+            p.key.is_empty()
+                || p.name.is_empty()
+                || !keys.insert(&p.key)
+                || !s.questions.valid()
+                || s.questions.rows.iter().flatten().any(|q| {
+                    q.version.is_empty()
+                        || q.question.header.id.is_empty()
+                        || !targets.insert(&q.question.header.id)
+                })
+                || !s.steps.valid()
+                || s.steps.rows.iter().flatten().any(|step| {
+                    step.id.is_empty()
+                        || !targets.insert(&step.id)
+                        || s.step_versions
+                            .as_ref()
+                            .is_some_and(|v| v.get(&step.id).is_none_or(String::is_empty))
+                })
+                || s.step_versions
+                    .as_ref()
+                    .is_some_and(|v| v.len() != s.steps.rows.as_ref().map_or(0, Vec::len))
+                || !s.go.valid()
+                || !s.pulls.valid()
+        })
+    {
+        return Err(INVALID);
+    }
+    Ok(data)
+}
+
+// Standard padded base64, as in the farview probe.
+fn decode(text: &str) -> Option<Vec<u8>> {
+    let data = text.trim_end_matches('=');
+    if !text.len().is_multiple_of(4) || text.len().saturating_sub(data.len()) > 2 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let mut bits = 0_u32;
+    let mut count = 0_u32;
+    for c in data.bytes() {
+        let digit = match c {
+            b'A'..=b'Z' => c.checked_sub(b'A')?,
+            b'a'..=b'z' => c.checked_sub(b'a')?.checked_add(26)?,
+            b'0'..=b'9' => c.checked_sub(b'0')?.checked_add(52)?,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = bits << 6 | u32::from(digit);
+        count = count.saturating_add(6);
+        if count >= 8 {
+            count = count.saturating_sub(8);
+            bytes.push((bits >> count).to_le_bytes().first().copied()?);
+            bits &= (1_u32 << count).saturating_sub(1);
+        }
+    }
+    (bits == 0 && count < 6).then_some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Problem, Reply, unpack};
+    #[test]
+    fn only_complete_compatible_replies_install() {
+        let mut r:Reply=serde_json::from_str(r#"{"code":0,"signal":null,"timed_out":false,"truncated":false,"stdout":"eyJ2IjoxLCJzdG9yZSI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwicmVjZWlwdHMiOltdLCJhc19vZiI6IjIwMjYtMTItMTRUMDA6MDA6MDBaIiwiY29uZmlnIjoib2siLCJyZWFzb24iOm51bGwsInByb2plY3RzIjpbXSwibmV4dCI6bnVsbH0=","stderr":""}"#).unwrap();
+        assert!(unpack(&r).unwrap().projects.is_empty());
+        r.truncated = true;
+        assert!(matches!(unpack(&r), Err(Problem::Failed(_))));
+        r.truncated = false;
+        r.timed_out = true;
+        assert!(unpack(&r).is_err());
+        r.timed_out = false;
+        for body in ["!!!!", "e30=", "eyJ2IjoxfQ=="] {
+            body.clone_into(&mut r.stdout);
+            assert!(matches!(unpack(&r), Err(Problem::Failed(_))));
+        }
+        "eyJ2IjoyfQ==".clone_into(&mut r.stdout);
+        assert_eq!(unpack(&r).unwrap_err(), Problem::Old);
+        r.code = 2;
+        "ZXJyb3I6IHVua25vd24gY29tbWFuZCAncmVtb3RlJw==".clone_into(&mut r.stderr);
+        assert_eq!(unpack(&r).unwrap_err(), Problem::Old);
+        r.code = 127;
+        "ZG9ja2V0OiBjb21tYW5kIG5vdCBmb3VuZA==".clone_into(&mut r.stderr);
+        assert_eq!(unpack(&r).unwrap_err(), Problem::Missing);
+    }
+}

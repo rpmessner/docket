@@ -1,5 +1,6 @@
 //! Shared ticket and question domain. No terminal or window dependencies.
 pub mod ages;
+pub mod backlog;
 pub mod capacity;
 pub mod check;
 mod codec;
@@ -10,11 +11,17 @@ pub mod forge;
 pub mod graph;
 pub mod herdr;
 mod layout;
+pub mod onboarding;
+pub mod pickup;
+pub mod pull;
 pub mod question;
+pub mod remote;
 mod repository;
+pub mod stalled;
 pub mod status;
 mod ticket;
 
 pub use codec::{ParseError, parse, print};
+pub use repository::{ForeignBlocker, steps};
 pub use repository::{GoReceipt, Repository, RepositoryError, Tree, Triage, TriageReceipt};
-pub use ticket::{Role, Status, Ticket, TicketType, natural_cmp, valid_id};
+pub use ticket::{Approval, Decision, Role, Status, Ticket, TicketType, natural_cmp, valid_id};

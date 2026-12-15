@@ -2,7 +2,7 @@
 id: docket-dnc.38
 title: "The window's own records reach git: Go marks and answers are not left as uncommitted edits"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "Questions and owner steps live in the clone store beside Go and holds; old in-tree records still read; copy-records; gate exit 0 on the merged branch. Ticket status edits from the window still touch tracked files (follow-up)."
 ---
 
 ## Problem

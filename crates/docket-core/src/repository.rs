@@ -1,4 +1,8 @@
+mod blockers;
+pub use blockers::ForeignBlocker;
 mod store;
+pub use store::steps;
+pub(crate) use store::{read as read_record, records::Records};
 mod write;
 pub use write::{GoReceipt, Triage, TriageReceipt};
 
@@ -12,7 +16,7 @@ use std::{
 
 use serde::Serialize;
 
-use crate::{ParseError, Status, Ticket, TicketType, natural_cmp, parse, ticket};
+use crate::{Approval, Decision, ParseError, Status, Ticket, TicketType, natural_cmp, ticket};
 
 #[derive(Debug)]
 pub enum RepositoryError {
@@ -52,16 +56,35 @@ pub(crate) fn io(path: &Path, source: std::io::Error) -> RepositoryError {
     }
 }
 
+#[derive(Debug, Default)]
+struct HoldSnapshot {
+    records: BTreeMap<String, crate::pickup::Hold>,
+    approvals: BTreeSet<String>,
+}
+
 /// One validated checkout snapshot, including live steering at read time.
+#[derive(Debug, Default)]
+struct EpicWork {
+    children: usize,
+    closed: usize,
+    open_descendants: usize,
+}
+
 #[derive(Debug)]
 pub struct Repository {
+    work: BTreeMap<String, EpicWork>,
     pub root: PathBuf,
     pub(crate) config: crate::config::Config,
     tickets: BTreeMap<String, Ticket>,
     legacy: BTreeMap<String, ticket::GoMark>,
+    kept: BTreeMap<String, ticket::GoMark>,
+    pub(crate) conflicts: BTreeSet<String>,
     stale: Vec<String>,
     unknown: Vec<String>,
+    holds: Box<HoldSnapshot>,
+    hashes: BTreeMap<String, String>,
     pub repo_limit: Option<u32>,
+    pub(crate) dependency_errors: Vec<(String, String)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -119,21 +142,68 @@ impl Repository {
     /// # Errors
     /// Reports non-regular files, invalid UTF-8/frontmatter, missing edges and cycles.
     pub fn load(root: &Path) -> Result<Self, RepositoryError> {
-        if root.join(".git").try_exists().map_err(|e| io(root, e))? {
+        Self::load_with(root, None)
+    }
+
+    /// Use the caller's configured checkout list, or read it lazily for foreign edges.
+    /// # Errors
+    /// Reports the same local failures as `load`.
+    pub fn load_with(root: &Path, roots: Option<&[PathBuf]>) -> Result<Self, RepositoryError> {
+        let mut repo = if root.join(".git").try_exists().map_err(|e| io(root, e))? {
             let common = Self::common_dir(root)?;
             let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
             lock.lock_shared().map_err(|e| io(&common, e))?;
-            Self::load_snapshot(root, None, Some(&common.join("docket")))
+            Self::local_snapshot(root, None, Some(&common.join("docket")))?
         } else {
-            Self::load_snapshot(root, None, None)
-        }
+            Self::local_snapshot(root, None, None)?
+        };
+        repo.resolve_with(roots);
+        Ok(repo)
     }
 
     fn load_snapshot(
         root: &Path,
+        sources: Option<&mut BTreeMap<PathBuf, String>>,
+        store: Option<&Path>,
+    ) -> Result<Self, RepositoryError> {
+        let mut repo = Self::local_snapshot(root, sources, store)?;
+        repo.resolve_blockers();
+        Ok(repo)
+    }
+
+    /// Record the single prefix found in existing tickets without rewriting them.
+    /// # Errors
+    /// Refuses invalid tickets, ambiguous prefixes and existing config.
+    pub fn adopt(root: &Path) -> Result<String, RepositoryError> {
+        Self::with_write_lock(root, || {
+            let repo = Self::local_snapshot(root, None, None)?;
+            let mut prefixes = repo
+                .tickets
+                .keys()
+                .filter_map(|id| id.split_once('-').map(|p| p.0));
+            let prefix = prefixes
+                .next()
+                .ok_or_else(|| invalid(root, "no ticket IDs to adopt"))?;
+            if prefixes.any(|other| other != prefix) {
+                return Err(invalid(root, "mixed ticket prefixes"));
+            }
+            Self::publish(
+                &root.join("docket.toml"),
+                &format!("prefix = \"{prefix}\"\n"),
+                false,
+                "",
+                || Ok(()),
+            )?;
+            Ok(prefix.to_owned())
+        })
+    }
+
+    fn local_snapshot(
+        root: &Path,
         mut sources: Option<&mut BTreeMap<PathBuf, String>>,
         store: Option<&Path>,
     ) -> Result<Self, RepositoryError> {
+        use sha2::{Digest as _, Sha256};
         let directory = root.join("tickets");
         let metadata = fs::symlink_metadata(&directory).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -154,7 +224,9 @@ impl Repository {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| io(&directory, error))?;
         paths.sort();
+        let mut hashes = BTreeMap::new();
         let mut tickets = BTreeMap::new();
+        let mut legacy = BTreeMap::new();
         for path in paths {
             if path.extension().is_none_or(|extension| extension != "md") {
                 continue;
@@ -169,31 +241,63 @@ impl Repository {
                 ));
             }
             let text = fs::read_to_string(&path).map_err(|error| io(&path, error))?;
-            let ticket = parse(&text).map_err(|source| RepositoryError::Parse {
-                path: path.clone(),
-                source,
-            })?;
+            let (ticket, mark) =
+                crate::codec::parse_stored(&text).map_err(|source| RepositoryError::Parse {
+                    path: path.clone(),
+                    source,
+                })?;
             if path.file_stem().and_then(|name| name.to_str()) != Some(ticket.id.as_str()) {
                 return Err(invalid(&path, "id must match filename"));
             }
+            hashes.insert(
+                ticket.id.clone(),
+                Sha256::digest(text.as_bytes()).iter().try_fold(
+                    String::with_capacity(64),
+                    |mut hex, byte| {
+                        use std::fmt::Write as _;
+                        write!(hex, "{byte:02x}").map_err(|e| invalid(&path, e.to_string()))?;
+                        Ok::<_, RepositoryError>(hex)
+                    },
+                )?,
+            );
             if let Some(files) = &mut sources {
                 files.insert(path, text);
+            }
+            if let Some(mark) = mark {
+                legacy.insert(ticket.id.clone(), mark);
             }
             tickets.insert(ticket.id.clone(), ticket);
         }
         let mut repository = Self {
             root: root.into(),
-            legacy: BTreeMap::new(),
+            work: BTreeMap::new(),
+            legacy,
+            kept: BTreeMap::new(),
+            conflicts: BTreeSet::new(),
             stale: Vec::new(),
             unknown: Vec::new(),
+            holds: Box::default(),
+            hashes,
             repo_limit: None,
+            dependency_errors: Vec::new(),
             config: crate::config::Config::load(root)?,
             tickets,
         };
         repository.validate()?;
+        let mut marks = repository.legacy.clone();
         if let Some(dir) = store {
-            repository.join_store(dir)?;
+            repository.join_store(dir, &mut marks)?;
         }
+        for (id, go) in marks {
+            if let Some(ticket) = repository.tickets.get_mut(&id) {
+                if ticket.is_backlogged() {
+                    repository.conflicts.insert(id);
+                } else {
+                    ticket.load_mark(go);
+                }
+            }
+        }
+        repository.resolve_inheritance();
         Ok(repository)
     }
 
@@ -223,7 +327,7 @@ impl Repository {
     #[must_use]
     pub fn open_ticket(&self, id: &str) -> Option<&Ticket> {
         self.get(id)
-            .filter(|t| matches!(t.status, Status::Open | Status::InProgress))
+            .filter(|t| t.status() != Status::Closed && !t.is_backlogged())
     }
 
     #[must_use]
@@ -232,7 +336,7 @@ impl Repository {
             .tickets
             .values()
             .filter(|ticket| {
-                status.is_none_or(|value| value == ticket.status.as_str())
+                status.is_none_or(|value| value == ticket.status().as_str())
                     && ticket_type.is_none_or(|value| value == ticket.ticket_type.as_str())
             })
             .collect();
@@ -269,22 +373,115 @@ impl Repository {
         tickets
     }
 
+    pub(crate) fn approved_work(&self) -> impl Iterator<Item = &Ticket> {
+        self.tickets.values().filter(|t| {
+            t.ticket_type != TicketType::Epic
+                && t.status() != Status::Closed
+                && matches!(t.decision(), Decision::Go(_))
+        })
+    }
+
+    /// Closed dependants and their known, still-open blockers (including foreign edges).
+    pub fn review_edges(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.tickets
+            .values()
+            .filter(|t| t.status() == Status::Closed)
+            .flat_map(move |t| {
+                t.blocked_by.iter().filter_map(move |id| {
+                    let status = self
+                        .get(id)
+                        .map(Ticket::status)
+                        .or_else(|| t.foreign_blockers.get(id)?.status)?;
+                    (status != Status::Closed).then_some((t.id.as_str(), id.as_str()))
+                })
+            })
+    }
+
+    /// Direct child count for an open epic awaiting closure. Parked descendants
+    /// and open sub-epics still count as outstanding work.
     #[must_use]
-    pub fn go_source(&self, id: &str) -> Option<&Ticket> {
-        let mut ticket = self.get(id)?;
-        if ticket.status == Status::Closed {
-            return None;
-        }
-        if ticket.go.is_some() {
-            return Some(ticket);
-        }
-        while let Some(parent) = ticket.parent.as_deref() {
-            ticket = self.get(parent)?;
-            if ticket.ticket_type == TicketType::Epic && ticket.go.is_some() {
-                return Some(ticket);
+    pub fn finished_epic(&self, id: &str) -> Option<usize> {
+        self.open_ticket(id)?;
+        let work = self.work.get(id)?;
+        (work.open_descendants == 0).then_some(work.children)
+    }
+
+    pub(crate) fn epic_counts(&self, id: &str) -> Option<(usize, usize)> {
+        self.work.get(id).map(|work| (work.closed, work.children))
+    }
+
+    pub(crate) fn open_below(&self, id: &str) -> bool {
+        self.work.get(id).is_some_and(|w| w.open_descendants != 0)
+    }
+
+    /// Predict the notice from the locked pre-close snapshot, even when an
+    /// intervening parent was closed out of order.
+    #[must_use]
+    pub fn epic_finished_by(&self, id: &str) -> Option<(&str, usize)> {
+        let ticket = self.get(id).filter(|t| t.status() != Status::Closed)?;
+        let mut next = ticket.parent.as_deref();
+        while let Some(parent) = next {
+            if let Some(work) = self.work.get(parent)
+                && work.open_descendants == 1
+                && self.open_ticket(parent).is_some()
+            {
+                return Some((parent, work.children));
             }
+            next = self.get(parent)?.parent.as_deref();
         }
         None
+    }
+
+    #[must_use]
+    pub fn waiting_go(&self, live: Option<&BTreeSet<String>>) -> Vec<&Ticket> {
+        let mut rows: Vec<_> = self
+            .tickets
+            .values()
+            .filter(|t| !self.work.contains_key(&t.id) && t.unmarked())
+            .collect();
+        rows.sort_by(|a, b| {
+            b.created
+                .cmp(&a.created)
+                .then_with(|| natural_cmp(&a.id, &b.id))
+        });
+        rows.sort_by_cached_key(|t| {
+            crate::graph::state(self, t, live) != crate::graph::State::Ready
+        });
+        rows
+    }
+
+    fn resolve_inheritance(&mut self) {
+        let inherited: Vec<_> = self
+            .tickets
+            .values()
+            .filter(|t| t.status() != Status::Closed && !t.is_backlogged() && t.own_go().is_none())
+            .filter_map(|t| {
+                let mut ancestor = t.parent.as_deref();
+                while let Some(parent) = ancestor.and_then(|id| self.get(id)) {
+                    if parent.ticket_type == TicketType::Epic && parent.own_go().is_some() {
+                        return Some((t.id.clone(), Some(parent.id.clone())));
+                    }
+                    ancestor = parent.parent.as_deref();
+                }
+                matches!(t.decision(), Decision::Go(Approval::Inherited { .. }))
+                    .then(|| (t.id.clone(), None))
+            })
+            .collect();
+        for (id, epic) in inherited {
+            if let Some(ticket) = self.tickets.get_mut(&id) {
+                ticket.inherit(epic);
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn go_source(&self, id: &str) -> Option<&Ticket> {
+        let ticket = self.get(id)?;
+        match ticket.decision() {
+            Decision::Go(Approval::Own { .. }) => Some(ticket),
+            Decision::Go(Approval::Inherited { go_from }) => self.get(go_from),
+            Decision::Backlog { .. } | Decision::Undecided => None,
+        }
     }
 
     #[must_use]
@@ -299,8 +496,12 @@ impl Repository {
         ticket_type: Option<&str>,
         live: Option<&BTreeSet<String>>,
     ) -> Vec<&Ticket> {
-        let mut tickets = self.ready_with_live(status, ticket_type, live);
-        tickets.retain(|t| self.go_source(&t.id).is_some());
+        let mut tickets = self.list(status, ticket_type);
+        tickets.retain(|t| {
+            t.ticket_type != TicketType::Epic
+                && self.go_source(&t.id).is_some()
+                && crate::graph::eligibility(self, t, live) == crate::graph::State::Ready
+        });
         tickets.sort_by(|a, b| {
             a.priority
                 .cmp(&b.priority)
@@ -322,7 +523,8 @@ impl Repository {
         children(&self.list(None, None), None)
     }
 
-    fn validate(&self) -> Result<(), RepositoryError> {
+    fn validate(&mut self) -> Result<(), RepositoryError> {
+        let mut work = BTreeMap::<String, EpicWork>::new();
         for ticket in self.tickets.values() {
             let path = self.root.join("tickets").join(format!("{}.md", ticket.id));
             if let Some(parent) = &ticket.parent
@@ -331,7 +533,7 @@ impl Repository {
                 return Err(invalid(&path, format!("missing parent: {parent}")));
             }
             for blocker in &ticket.blocked_by {
-                if !self.tickets.contains_key(blocker) {
+                if !self.tickets.contains_key(blocker) && !self.foreign(blocker) {
                     return Err(invalid(&path, format!("missing blocker: {blocker}")));
                 }
             }
@@ -342,6 +544,18 @@ impl Repository {
             while let Some(ancestor) = parent.and_then(|id| self.get(id)) {
                 if !ancestors.insert(&ancestor.id) {
                     return Err(invalid(&path, "parent cycle"));
+                }
+                if ancestor.ticket_type == TicketType::Epic {
+                    let entry = work.entry(ancestor.id.clone()).or_default();
+                    if ticket.parent.as_ref() == Some(&ancestor.id) {
+                        entry.children = entry.children.saturating_add(1);
+                        if ticket.status() == Status::Closed {
+                            entry.closed = entry.closed.saturating_add(1);
+                        }
+                    }
+                    if ticket.status() != Status::Closed {
+                        entry.open_descendants = entry.open_descendants.saturating_add(1);
+                    }
                 }
                 if ancestor.ticket_type == TicketType::Epic
                     && ticket.blocked_by.contains(&ancestor.id)
@@ -354,6 +568,7 @@ impl Repository {
                 parent = ancestor.parent.as_deref();
             }
         }
+        self.work = work;
         Ok(())
     }
 

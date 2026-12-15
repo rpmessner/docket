@@ -11,11 +11,13 @@ pub(super) struct Args<'a> {
     pub cmd: &'static Command,
     pub json: bool,
     pub words: Vec<&'a str>,
+    pub step_evidence: Vec<String>,
     pub options: BTreeMap<&'a str, &'a str>,
 }
 
 pub(super) enum Request<'a> {
     Help(Option<&'static Command>),
+    MigrationHelp,
     Skill,
     Version,
     Run(Args<'a>),
@@ -29,6 +31,9 @@ fn filter(arg: &str) -> bool {
 }
 
 pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
+    if matches!(input, [help, topic] if help == "help" && topic == "migration") {
+        return Ok(Request::MigrationHelp);
+    }
     let mut args = input.iter().map(String::as_str).peekable();
     let mut json = false;
     let mut prefix = Vec::new();
@@ -118,6 +123,7 @@ fn options<'a>(
             || (!matches!(cmd.job, Job::Documents | Job::Window) && !io::stdout().is_terminal()),
         words: Vec::new(),
         options: BTreeMap::new(),
+        step_evidence: vec![],
     };
     let mut tail = args.peekable();
     let mut warned = false;
@@ -136,7 +142,10 @@ fn options<'a>(
                 if cmd.path == "question new" && key == "--pull" {
                     return Err(help::error(current, &crate::question::PULL_REFUSAL));
                 }
-                let key = if arg == "--ryan" && cmd.flags.iter().any(|f| f.0 == "--owner") {
+                let key = if arg == "--ryan"
+                    && !cmd.path.starts_with("step ")
+                    && cmd.flags.iter().any(|f| f.0 == "--owner")
+                {
                     if !warned {
                         writeln!(
                             io::stderr().lock(),
@@ -179,7 +188,21 @@ fn options<'a>(
                         result.words.extend(tail);
                         break;
                     }
-                } else if result.options.insert(key, value).is_some() && cmd.job == Job::Write {
+                } else if key == "--evidence" {
+                    result.step_evidence.push(value.to_owned());
+                } else if result
+                    .options
+                    .insert(
+                        key,
+                        if key == "--status" && value.eq_ignore_ascii_case("backlog") {
+                            "deferred"
+                        } else {
+                            value
+                        },
+                    )
+                    .is_some()
+                    && cmd.job == Job::Write
+                {
                     return Err(help::error(current, &format!("duplicate option {key}")));
                 }
             }
@@ -196,14 +219,30 @@ fn options<'a>(
 impl Args<'_> {
     fn validate(&self) -> io::Result<()> {
         let valid = match self.cmd.path {
-            "init" | "capacity" | "ls" | "ages" | "ready" | "check" | "ui" | "ui state"
+            "repo request"
+            | "repo status"
+            | "repo withdraw"
+            | "init"
+            | "capacity"
+            | "stalled"
+            | "ls"
+            | "park-unmarked"
+            | "copy-records"
+            | "ages"
+            | "ready"
+            | "check"
+            | "ui"
+            | "ui install-launcher"
+            | "ui state"
             | "ui events" => self.words.is_empty(),
             "ui send" => !self.words.is_empty(),
-            "tree" | "graph" => self.words.len() <= 1,
+            "tree" | "graph" | "pull sent-back" => self.words.len() <= 1,
             "go" if self.options.contains_key("--migrate") => {
                 self.words.is_empty() && !self.options.contains_key("--clear")
             }
-            "ui shot" | "show" | "update" | "reopen" | "go" | "close" => self.words.len() == 1,
+            "pull show" | "ui shot" | "show" | "update" | "reopen" | "go" | "close" => {
+                self.words.len() == 1
+            }
             "stage" => {
                 matches!(self.words.as_slice(), [_] if self.options.contains_key("--clear"))
                     || matches!(self.words.as_slice(), [_,_] if self.options.is_empty())
@@ -224,3 +263,6 @@ impl Args<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

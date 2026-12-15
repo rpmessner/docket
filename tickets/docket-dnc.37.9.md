@@ -2,7 +2,7 @@
 id: docket-dnc.37.9
 title: "Epic map: cross-epic blockers named and linked"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: ["docket-dnc.37.8"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "Epic map names outside blockers, links to them and returns; gate ok at c6b56b3 plus change"
 ---
 
 ## What to build

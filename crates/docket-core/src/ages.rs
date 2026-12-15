@@ -6,7 +6,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
-    process::Command,
 };
 
 #[derive(Debug, Serialize)]
@@ -36,7 +35,7 @@ pub enum IdleBasis {
 /// Shared Timeline and owner queue. An owner reaffirmation resets idleness
 /// even before the commit, without guessing idle days for other untracked files.
 pub fn triage_order(today: &str, ages: &mut Vec<Age<'_>>) {
-    ages.retain(|a| a.ticket.status != Status::Closed);
+    ages.retain(|a| a.ticket.status() != Status::Closed);
     for age in &mut *ages {
         if let Some(days) = notes(&age.ticket.body)
             .filter(|(_, text)| *text == "owner: still wanted")
@@ -50,7 +49,7 @@ pub fn triage_order(today: &str, ages: &mut Vec<Age<'_>>) {
     }
     ages.sort_by_key(|a| {
         (
-            a.ticket.status == Status::Deferred,
+            a.ticket.is_backlogged(),
             std::cmp::Reverse(a.effective_idle_days),
             a.ticket.priority,
         )
@@ -74,7 +73,7 @@ fn last_note(body: &str) -> Option<&str> {
     notes(body).last().map(|(date, _)| date)
 }
 
-fn notes(body: &str) -> impl Iterator<Item = (&str, &str)> {
+pub(crate) fn notes(body: &str) -> impl Iterator<Item = (&str, &str)> {
     body.lines()
         .skip_while(|line| line.trim_end() != "## Notes")
         .skip(1)
@@ -113,7 +112,7 @@ impl History<'_> {
     }
 }
 
-fn log(root: &Path) -> Option<String> {
+fn complete_log(root: &Path) -> Option<String> {
     let main = if root.join(".git").is_file() {
         let Ok(main) = Repository::main_checkout(root) else {
             return None;
@@ -125,10 +124,13 @@ fn log(root: &Path) -> Option<String> {
     if main.join(".git/shallow").try_exists().unwrap_or(true) {
         return None;
     }
+    log(root, &[])
+}
+
+fn log(root: &Path, revisions: &[&str]) -> Option<String> {
     // Full-context hunks give us both HEAD bytes and historical frontmatter,
     // without a git show or a dirty check per ticket.
-    let Ok(output) = Command::new("git")
-        .current_dir(root)
+    let Ok(output) = Repository::checkout_git(root)
         .args([
             "-c",
             "diff.suppressBlankEmpty=false",
@@ -142,9 +144,9 @@ fn log(root: &Path) -> Option<String> {
             "--dst-prefix=b/",
             "--no-show-signature",
             "-U1000000",
-            "--",
-            "tickets/*.md",
         ])
+        .args(revisions)
+        .args(["--", "tickets/*.md"])
         .output()
     else {
         return None;
@@ -177,19 +179,44 @@ fn postimage(patch: &str) -> String {
     text
 }
 
+fn patches(commit: &str) -> impl Iterator<Item = (&str, &str)> {
+    commit
+        .split("\ndiff --git a/tickets/")
+        .skip(1)
+        .filter_map(|patch| {
+            let (id, _) = patch.split_once(".md b/tickets/")?;
+            Some((id, patch))
+        })
+}
+
+// Check needs only the newest image, not every historical ticket's status.
+pub(crate) fn ticket_heads(root: &Path) -> Option<BTreeMap<String, String>> {
+    // Follow merge results, not competing side-branch versions. An unborn
+    // HEAD has no images: even the first ticket can be overdue.
+    let log = log(root, &["--first-parent", "--ignore-missing", "HEAD"])?;
+    let mut heads = BTreeMap::new();
+    for (id, patch) in log.split('\0').flat_map(patches) {
+        // A permissions-only change has no blob change. Keep looking for the bytes.
+        if patch.contains("\nold mode ") && !patch.contains("\nindex ") {
+            continue;
+        }
+        heads
+            .entry(id.to_owned())
+            .or_insert_with(|| postimage(patch));
+    }
+    Some(heads)
+}
+
 fn histories(log: &str) -> BTreeMap<&str, History<'_>> {
     let mut files = BTreeMap::<_, History<'_>>::new();
     for commit in log.split('\0').skip(1) {
         let Some(date) = commit.lines().next() else {
             continue;
         };
-        for patch in commit.split("\ndiff --git a/tickets/").skip(1) {
-            let Some((id, _)) = patch.split_once(".md b/tickets/") else {
-                continue;
-            };
+        for (id, patch) in patches(commit) {
             let history = files.entry(id).or_default();
             let text = postimage(patch);
-            let status = parse(&text).map_or(None, |ticket| Some(ticket.status));
+            let status = parse(&text).map_or(None, |ticket| Some(ticket.status()));
             if history.revisions.is_empty() {
                 history.head = text;
             }
@@ -243,7 +270,7 @@ impl Repository {
             };
             Some(count)
         };
-        let log = log(&self.root);
+        let log = complete_log(&self.root);
         let files = histories(log.as_deref().unwrap_or_default());
         let ready: BTreeSet<_> = self
             .ready_with_live(None, None, live)
@@ -271,7 +298,7 @@ impl Repository {
                     commits,
                     last_note,
                     status_since: history
-                        .and_then(|file| file.status_since(ticket.status, &ticket.created)),
+                        .and_then(|file| file.status_since(ticket.status(), &ticket.created)),
                     idle_days,
                     effective_idle_days,
                     idle_basis,

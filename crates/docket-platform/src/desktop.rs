@@ -1,7 +1,7 @@
 use gpui::{AppContext, HeadlessAppContext, Pixels, Render, Size};
 use std::{
     env,
-    fs::{File, Metadata, OpenOptions},
+    fs::{Metadata, OpenOptions},
     io::{self, Cursor},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -44,8 +44,10 @@ pub fn journal_id(metadata: &Metadata) -> u64 {
 
 /// # Errors
 /// Rejects symlink traversal, escapes and inaccessible evidence.
-pub fn open_beneath(root: &Path, path: &Path) -> io::Result<File> {
+#[cfg(target_os = "linux")]
+pub fn open_beneath(root: &Path, path: &Path) -> io::Result<std::fs::File> {
     use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+    use std::fs::File;
     let root = File::open(root)?;
     let fd = openat2(
         &root,
@@ -62,6 +64,17 @@ pub fn paste_item(cx: &gpui::App) -> Option<gpui::ClipboardItem> {
     cx.read_from_clipboard()
 }
 
+#[cfg(target_os = "linux")]
+pub fn select_text(cx: &gpui::App, text: &str) {
+    cx.write_to_primary(gpui::ClipboardItem::new_string(text.to_owned()));
+}
+
+#[must_use]
+#[cfg(target_os = "linux")]
+pub fn primary_text(cx: &gpui::App) -> Option<String> {
+    cx.read_from_primary().and_then(|item| item.text())
+}
+
 pub fn copy_text(cx: &gpui::App, text: &str) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
 }
@@ -74,8 +87,19 @@ pub fn open_external(cx: &gpui::App, path: &Path) {
     }
 }
 
+/// GPUI asks `AppKit` to terminate the process instead of returning from `run`.
+pub const QUIT_TERMINATES_PROCESS: bool = cfg!(target_os = "macos");
+
 #[must_use]
 pub fn application() -> gpui::Application {
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::Write;
+        drop(writeln!(
+            io::stderr(),
+            "docket: file watching, protected file reads, desktop notifications and primary selection are unavailable on macOS"
+        ));
+    }
     gpui_platform::application()
 }
 

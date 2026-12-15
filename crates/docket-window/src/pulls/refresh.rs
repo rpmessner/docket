@@ -37,6 +37,8 @@ pub(crate) enum Trigger {
 #[derive(Clone)]
 pub(super) struct Cache {
     pub(super) remote: Remote,
+    pub(super) watched: bool,
+    pub(super) approvals: std::collections::BTreeMap<String, Option<String>>,
     state: State,
     started: Instant,
     read: Option<Instant>,
@@ -49,6 +51,8 @@ impl Cache {
     pub(super) fn new(now: Instant) -> Self {
         Self {
             remote: Remote::Missing,
+            watched: false,
+            approvals: std::collections::BTreeMap::new(),
             state: State::Idle,
             started: now,
             read: None,
@@ -59,13 +63,23 @@ impl Cache {
     }
     // A checkout can change upstream while its old reader is still running.
     // Replace the displayed data immediately, not the single-flight guard.
-    pub(super) fn retarget(&mut self, remote: &Remote) {
-        if &self.remote != remote {
+    pub(super) fn retarget(&mut self, remote: &Remote, watched: bool) {
+        if &self.remote != remote || self.watched != watched {
             *self = Self {
                 remote: remote.clone(),
+                watched,
                 state: self.state,
                 ..Self::new(self.started)
             };
+        }
+    }
+    pub(super) fn approved(&self, p: &Pull, questions: &[super::Question]) -> bool {
+        if self.watched {
+            self.approvals.get(&p.url).and_then(Option::as_ref) == Some(&p.head_ref_oid)
+        } else {
+            questions
+                .iter()
+                .any(|q| q.approves(&p.url, &p.head_ref_oid, false))
         }
     }
     pub(super) fn discard(&mut self, now: Instant) -> bool {
@@ -80,11 +94,7 @@ impl Cache {
     }
     pub(super) fn age(&self, now: Instant) -> Option<String> {
         let seconds = now.saturating_duration_since(self.read?).as_secs();
-        Some(if seconds < 60 {
-            format!("read {seconds}s ago")
-        } else {
-            format!("read {} min ago", seconds / 60)
-        })
+        Some(format!("read {} ago", crate::view::elapsed_label(seconds)))
     }
     fn advance(&mut self, event: Event, now: Instant) -> bool {
         let Ok(next) = step(self.state, event) else {

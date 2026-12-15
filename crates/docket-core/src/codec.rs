@@ -32,6 +32,16 @@ type Fields<'a> = BTreeMap<&'a str, &'a Yaml>;
 /// # Errors
 /// Returns the field and reason for malformed frontmatter or invalid ticket facts.
 pub fn parse(text: &str) -> Result<Ticket, ParseError> {
+    let (mut ticket, mark) = parse_stored(text)?;
+    if let Some(go) = mark {
+        ticket.load_mark(go);
+    }
+    Ok(ticket)
+}
+
+pub(crate) fn parse_stored(
+    text: &str,
+) -> Result<(Ticket, Option<crate::ticket::GoMark>), ParseError> {
     let (header, body) = frontmatter(text)?;
     let documents = YamlLoader::load_from_str(header)
         .map_err(|error| ParseError::new("frontmatter", &error.to_string()))?;
@@ -79,14 +89,11 @@ pub fn parse(text: &str) -> Result<Ticket, ParseError> {
         None
     };
     let ticket = Ticket {
+        foreign_blockers: BTreeMap::new(),
         id: id(&fields, "id")?,
         title: string(&fields, "title")?,
         ticket_type,
-        status,
-        go: fields
-            .get("go")
-            .map(|value| go_mark(value, status))
-            .transpose()?,
+        record: crate::ticket::Record::new(status, body),
         stage: fields
             .contains_key("stage")
             .then(|| string(&fields, "stage"))
@@ -110,7 +117,11 @@ pub fn parse(text: &str) -> Result<Ticket, ParseError> {
         kind,
         body: body.trim_start_matches('\n').into(),
     };
-    Ok(ticket)
+    let mark = fields
+        .get("go")
+        .map(|value| go_mark(value, status))
+        .transpose()?;
+    Ok((ticket, mark))
 }
 
 impl std::str::FromStr for TicketType {
@@ -313,7 +324,7 @@ pub fn print(ticket: &Ticket) -> Result<String, serde_json::Error> {
         ("id", ticket.id.clone()),
         ("title", serde_json::to_string(&ticket.title)?),
         ("type", ticket.ticket_type.as_str().into()),
-        ("status", ticket.status.as_str().into()),
+        ("status", ticket.status().as_str().into()),
         ("priority", ticket.priority.to_string()),
         ("parent", bare(ticket.parent.as_deref())),
         ("blocked_by", sorted_json(&ticket.blocked_by)?),

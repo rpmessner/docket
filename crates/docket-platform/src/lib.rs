@@ -1,17 +1,29 @@
 //! Host services shared by the command line and the optional desktop window.
 #[cfg(feature = "client")]
+pub mod checkout;
+#[cfg(feature = "client")]
 pub mod control;
 #[cfg(feature = "window")]
 mod desktop;
+#[cfg(feature = "client")]
+pub mod launcher;
 #[cfg(feature = "window")]
 mod notification;
 #[cfg(feature = "window")]
-pub use notification::{Notification, notify};
-#[cfg(feature = "window")]
+pub use notification::Notification;
+#[cfg(all(feature = "window", target_os = "linux"))]
+pub use notification::notify;
+#[cfg(all(feature = "window", not(target_os = "linux")))]
+mod unavailable;
+#[cfg(all(test, feature = "window", target_os = "linux"))]
+pub mod unavailable;
+#[cfg(all(feature = "window", target_os = "linux"))]
 mod watch;
 #[cfg(feature = "window")]
 pub use desktop::*;
-#[cfg(feature = "window")]
+#[cfg(all(feature = "window", not(target_os = "linux")))]
+pub use unavailable::{Watch, notify, open_beneath, primary_text, select_text};
+#[cfg(all(feature = "window", target_os = "linux"))]
 pub use watch::Watch;
 
 use std::{env, io, path::PathBuf};
@@ -25,6 +37,18 @@ pub fn window_config() -> io::Result<PathBuf> {
         .or_else(|| env::home_dir().map(|h| h.join(".config")))
         .ok_or_else(|| io::Error::other("no user config directory"))?
         .join("docket/config.toml"))
+}
+
+/// Durable user records shared by the window and CLI.
+/// # Errors
+/// Fails when no user data directory is available.
+pub fn data_dir() -> io::Result<PathBuf> {
+    Ok(env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| env::home_dir().map(|home| home.join(".local/share")))
+        .ok_or_else(|| io::Error::other("no user data directory"))?
+        .join("docket"))
 }
 
 #[must_use]

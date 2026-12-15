@@ -27,9 +27,75 @@ pub struct Limits {
 pub struct Capacity {
     pub limit: Option<u32>,
     pub running: Option<usize>,
+    pub ids: Option<Vec<String>>,
     pub repo_limit: Option<u32>,
     pub repo_running: Option<usize>,
     pub remaining: Option<usize>,
+}
+
+// A grouped build uses one slot, identified by its first valid ticket.
+// Any member can bring the group under a repo cap.
+fn primary_ids<'a>(labels: &'a [String], prefix: Option<&str>) -> Vec<&'a str> {
+    let mut seen = std::collections::BTreeSet::new();
+    labels
+        .iter()
+        .filter(|label| {
+            prefix.is_none_or(|key| {
+                crate::herdr::ticket_ids(label)
+                    .any(|id| id.split_once('-').is_some_and(|(p, _)| p == key))
+            })
+        })
+        .filter_map(|label| crate::herdr::ticket_ids(label).next())
+        .filter(|id| seen.insert(*id))
+        .collect()
+}
+
+fn free((limit, count): (u32, usize)) -> usize {
+    usize::try_from(limit)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(count)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SlotWait {
+    LimitUnset,
+    LimitReached,
+}
+
+impl Capacity {
+    /// Rank the whole ready queue before any view filters. Unknown liveness
+    /// grants no slots but is not evidence of a wait either.
+    pub fn slot_waits(
+        &self,
+        repo: &crate::Repository,
+        unclaimed: impl Fn(&crate::Ticket) -> bool,
+    ) -> BTreeMap<String, SlotWait> {
+        if self.running.is_none() {
+            return BTreeMap::new();
+        }
+        let why = if self.limit.is_none() {
+            SlotWait::LimitUnset
+        } else {
+            SlotWait::LimitReached
+        };
+        repo.ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
+            .into_iter()
+            .filter(|ticket| unclaimed(ticket))
+            .skip(self.remaining.unwrap_or_default())
+            .map(|ticket| (ticket.id.clone(), why))
+            .collect()
+    }
+
+    /// With a live count and room under the repo cap, only the owner's choice is missing.
+    #[must_use]
+    pub fn waiting_for_limit(&self) -> bool {
+        self.limit.is_none()
+            && self.running.is_some()
+            && self
+                .repo_limit
+                .is_none_or(|limit| self.repo_running.is_some_and(|n| free((limit, n)) > 0))
+    }
 }
 
 impl Limits {
@@ -40,24 +106,26 @@ impl Limits {
         repo_limit: Option<u32>,
         live: Option<&[String]>,
     ) -> Capacity {
-        let running = live.map(<[String]>::len);
-        let repo_running = prefix.zip(live).map(|(key, ids)| {
-            ids.iter()
-                .filter(|id| id.split_once('-').is_some_and(|(p, _)| p == key))
-                .count()
+        let ids = live.map(|labels| {
+            primary_ids(labels, None)
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
         });
-        let remaining = [self.global.zip(running), repo_limit.zip(repo_running)]
-            .into_iter()
-            .flatten()
-            .map(|(limit, count)| {
-                usize::try_from(limit)
-                    .unwrap_or(usize::MAX)
-                    .saturating_sub(count)
-            })
-            .min();
+        let running = ids.as_ref().map(Vec::len);
+        let repo_running = prefix
+            .zip(live)
+            .map(|(key, labels)| primary_ids(labels, Some(key)).len());
+        let remaining = self.global.zip(running).map(free).map(|slots| {
+            repo_limit
+                .zip(repo_running)
+                .map(free)
+                .map_or(slots, |repo| slots.min(repo))
+        });
         Capacity {
             limit: self.global,
             running,
+            ids,
             repo_limit,
             repo_running,
             remaining,
@@ -76,38 +144,48 @@ impl Limits {
     /// # Errors
     /// Refuses malformed config, competing writers and failed publication.
     pub fn set_global(path: &Path, limit: Option<u32>) -> io::Result<Self> {
-        let dir = path
-            .parent()
-            .ok_or_else(|| io::Error::other("missing config directory"))?;
-        fs::create_dir_all(dir)?;
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(dir.join("config.lock"))?;
-        lock.try_lock().map_err(io::Error::other)?;
-        if path.is_symlink() {
-            return Err(io::Error::other("cannot replace symlinked config"));
-        }
-        let text = source(path)?;
-        let mut doc = text.parse::<DocumentMut>().map_err(io::Error::other)?;
-        let builds = table(doc.as_table_mut(), "builds")?;
-        if let Some(value) = limit {
-            builds.insert("global", toml_edit::value(i64::from(value)));
-        } else {
-            builds.remove("global");
-        }
-        let updated = doc.to_string();
-        let settings = toml::from_str::<Settings>(&updated).map_err(io::Error::other)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-        tmp.write_all(updated.as_bytes())?;
-        tmp.as_file().sync_all()?;
-        if source(path)? != text {
-            return Err(io::Error::other("config changed; retry"));
-        }
-        tmp.persist(path).map_err(|e| e.error)?;
-        Ok(settings.builds)
+        edit_config(path, |doc| {
+            let builds = table(doc.as_table_mut(), "builds")?;
+            if let Some(value) = limit {
+                builds.insert("global", toml_edit::value(i64::from(value)));
+            } else {
+                builds.remove("global");
+            }
+            Ok(())
+        })
     }
+}
+
+pub(crate) fn edit_config(
+    path: &Path,
+    edit: impl FnOnce(&mut DocumentMut) -> io::Result<()>,
+) -> io::Result<Limits> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing config directory"))?;
+    fs::create_dir_all(dir)?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("config.lock"))?;
+    lock.try_lock().map_err(io::Error::other)?;
+    if path.is_symlink() {
+        return Err(io::Error::other("cannot replace symlinked config"));
+    }
+    let text = source(path)?;
+    let mut doc = text.parse::<DocumentMut>().map_err(io::Error::other)?;
+    edit(&mut doc)?;
+    let updated = doc.to_string();
+    let settings = toml::from_str::<Settings>(&updated).map_err(io::Error::other)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(updated.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    if source(path)? != text {
+        return Err(io::Error::other("config changed; retry"));
+    }
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(settings.builds)
 }
 
 fn source(path: &Path) -> io::Result<String> {

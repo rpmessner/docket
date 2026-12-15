@@ -1,0 +1,716 @@
+//! Owner requests are records. Drafts, disclosure and notice receipts live in this window.
+use crate::{
+    Shell,
+    editor::Editor,
+    selection::Pane::Steps as StepText,
+    theme::Theme,
+    wake::{
+        self,
+        receipt::{self, Effect, Event, State as Delivery},
+    },
+};
+use docket_core::{
+    Role,
+    steps::{Action, Notice, OwnerStep, State, Steps},
+};
+use gpui::{Div, Entity, ScrollHandle, SharedString, div, prelude::*, px, rgb};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    time::Duration,
+};
+
+#[derive(Clone)]
+struct Line {
+    root: PathBuf,
+    id: String,
+    outcome: String,
+    state: Delivery,
+    reason: Option<String>,
+}
+impl Line {
+    fn apply(&mut self, event: Event) -> Option<Effect> {
+        let Ok(next) = receipt::step(self.state, event) else {
+            return None;
+        };
+        self.state = next.to;
+        next.effects.first().copied()
+    }
+    fn render(&self, t: Theme, route_problem: Option<&str>) -> Div {
+        let (status, color) = match self.state {
+            Delivery::Sending | Delivery::Waiting | Delivery::Baseline => ("Sending", t.muted),
+            Delivery::Retrying => ("Retrying", t.colors[0]),
+            Delivery::Delivered => ("Delivered", t.colors[1]),
+            Delivery::Uncertain => ("Delivery uncertain", t.colors[0]),
+            Delivery::Failed | Delivery::Retired => ("Failed", t.colors[2]),
+        };
+        let mut text = format!("{} · {status}", self.outcome);
+        if let Some(why) = self
+            .reason
+            .as_deref()
+            .filter(|why| Some(*why) != route_problem)
+        {
+            text.push_str(": ");
+            text.push_str(why);
+        }
+        div()
+            .relative()
+            .map(crate::hit!(status))
+            .map(crate::hit!(format!("receipt {text}")))
+            .py_2()
+            .text_color(rgb(color))
+            .child(text)
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Field {
+    Reason,
+    Result,
+}
+
+impl Field {
+    pub(super) fn send_label(self) -> &'static str {
+        match self {
+            Self::Reason => "Send reason",
+            Self::Result => "Done & send",
+        }
+    }
+    pub(super) fn input(self, t: Theme, editor: Option<Entity<Editor>>, draft: &str) -> Div {
+        let label = match self {
+            Self::Reason => "Reason",
+            Self::Result => "Result",
+        };
+        if self == Self::Reason
+            && let Some(field) = &editor
+        {
+            return div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(label)
+                .child(div().flex_1().min_w_0().child(field.clone()));
+        }
+        let mut input = div()
+            .flex_1()
+            .min_w_0()
+            .when(self == Self::Reason, |d| d.h(px(34.)))
+            .border_1()
+            .border_color(rgb(t.accent))
+            .px_2()
+            .py_1()
+            .overflow_hidden();
+        input = match editor {
+            Some(editor) => input.child(editor),
+            None => input.child(
+                div()
+                    .when(self == Self::Result, |line| line.min_h(px(52.)))
+                    .child(draft.to_owned()),
+            ),
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(label)
+            .child(input)
+    }
+}
+#[derive(Default)]
+pub(super) struct Panel {
+    pub(super) scroll: ScrollHandle,
+    pub(super) focus: Option<String>,
+    expanded: BTreeSet<PathBuf>,
+    editing: Option<(String, Field)>,
+    pub(super) editor: Option<Entity<Editor>>,
+    draft: String,
+    pending: BTreeSet<String>,
+    errors: BTreeMap<String, String>,
+    copies: Option<String>,
+    copy_timer: Option<gpui::Task<()>>,
+    notices: Vec<Line>,
+}
+impl Panel {
+    pub(super) fn focus(&mut self, id: Option<String>) {
+        self.focus = id;
+        self.scroll = ScrollHandle::default();
+    }
+    pub(super) fn snapshot(&self) -> Self {
+        let scroll = ScrollHandle::default();
+        scroll.set_offset(self.scroll.offset());
+        Self {
+            scroll,
+            focus: self.focus.clone(),
+            expanded: self.expanded.clone(),
+            editing: self.editing.clone(),
+            draft: self.draft.clone(),
+            pending: self.pending.clone(),
+            errors: self.errors.clone(),
+            copies: self.copies.clone(),
+            notices: self.notices.clone(),
+            ..Self::default()
+        }
+    }
+    fn cancel(&mut self) {
+        if let Some((id, _)) = self.editing.take() {
+            self.errors.remove(&id);
+        }
+        self.editor = None;
+        self.draft.clear();
+    }
+}
+fn outcome(state: State) -> &'static str {
+    match state {
+        State::Done => "Done",
+        State::CannotDo => "Cannot do",
+        State::Withdrawn => "Withdrawn",
+        State::Open => "Open",
+    }
+}
+pub(super) fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> Div {
+    let date = match record
+        .resolved
+        .as_ref()
+        .map(|s| s.parse::<jiff::Timestamp>())
+    {
+        Some(Ok(ts)) => ts.to_zoned(jiff::tz::TimeZone::system()).date().to_string(),
+        Some(Err(_)) | None => "Date unavailable".to_owned(),
+    };
+    div()
+        .relative()
+        .map(crate::hit!(format!("history {}", record.id)))
+        .py_1()
+        .text_size(px(13.))
+        .flex()
+        .flex_wrap()
+        .gap_x_2()
+        .child(div().min_w_0().truncate().child(StepText.plain(
+            cx,
+            format!(
+                "{date} · {} · {}",
+                outcome(record.state),
+                record.instruction
+            ),
+        )))
+        .when_some(record.result.as_ref(), |row, result| {
+            row.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .map(crate::hit!(format!("Result {}", record.id)))
+                    .child(StepText.plain(cx, format!("Result: {result}"))),
+            )
+        })
+        .when_some(record.reason.as_ref(), |row, reason| {
+            row.child(
+                div()
+                    .min_w_0()
+                    .text_color(rgb(t.muted))
+                    .child(StepText.plain(cx, format!("Reason: {reason}"))),
+            )
+        })
+}
+impl Shell {
+    fn owner_rows(&self, index: usize) -> &[OwnerStep] {
+        self.model
+            .as_ref()
+            .and_then(|m| m.steps.get(&m.repos.get(index)?.root))
+            .map_or(&[], Vec::as_slice)
+    }
+    pub(super) fn step_badge(&self, index: usize) -> usize {
+        self.owner_rows(index)
+            .iter()
+            .filter(|r| r.state == State::Open)
+            .count()
+    }
+    pub(super) fn step_list(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let mut list = div().flex().flex_col().flex_none().px_4();
+        let Some(repo) = self.repo() else {
+            return list;
+        };
+        let root = repo.root.clone();
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|m| m.unreadable_steps.contains(&root))
+        {
+            return list.child(
+                div()
+                    .py_3()
+                    .child("Could not read your steps. Check the repository notice."),
+            );
+        }
+        // The footer already explains the current missing or ambiguous route.
+        // Preserve unrelated send failures and receipts from an earlier route.
+        let route_problem = self
+            .model
+            .as_ref()
+            .and_then(|m| m.routes.get(&root))
+            .filter(|link| link.route.address().is_none())
+            .map(|link| link.route.to_string());
+        list = list.children(
+            self.steps
+                .notices
+                .iter()
+                .filter(|l| l.root == root)
+                .map(|l| l.render(t, route_problem.as_deref())),
+        );
+        let (mut open, mut done): (Vec<_>, Vec<_>) = self
+            .owner_rows(self.repo)
+            .iter()
+            .partition(|s| s.state == State::Open);
+        open.sort_by_key(|s| Some(&s.id) != self.steps.focus.as_ref());
+        if open.is_empty() {
+            list = list.child(
+                div()
+                    .relative()
+                    .map(crate::hit!("Nothing needs you here."))
+                    .py_3()
+                    .child("Nothing needs you here."),
+            );
+        }
+        for record in open {
+            list = list.child(self.step_row(record, t, cx));
+        }
+        if done.is_empty() {
+            return list;
+        }
+        let expanded = self.steps.expanded.contains(&root);
+        let label = format!(
+            "{} done ({})",
+            if expanded { "Hide" } else { "Show" },
+            done.len()
+        );
+        list = list.child(
+            div()
+                .id("step-history")
+                .map(crate::hit!(label.clone()))
+                .cursor_pointer()
+                .py_3()
+                .text_color(rgb(t.accent))
+                .hover(Styled::underline)
+                .child(label)
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if !s.steps.expanded.remove(&root) {
+                        s.steps.expanded.insert(root.clone());
+                    }
+                    cx.notify();
+                })),
+        );
+        if expanded {
+            done.sort_by(|a, b| b.resolved.cmp(&a.resolved));
+            list = list.children(done.into_iter().map(|s| history_row(s, t, cx)));
+        }
+        list
+    }
+    pub(super) fn next_action(
+        r: &OwnerStep,
+        pane: crate::selection::Pane,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        div()
+            .text_color(rgb(t.muted))
+            .text_size(px(13.))
+            .child(pane.plain(cx, format!("Agent's next step: {}", r.then)))
+    }
+
+    pub(super) fn trial_card(
+        &self,
+        id: &str,
+        pane: crate::selection::Pane,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let hold = self.repo()?.owner_hold(id, self.live.as_ref())?;
+        let step = self.owner_rows(self.repo).iter().find(|s| {
+            s.ticket.as_deref() == Some(id) && s.created == hold.at && s.state == State::Open
+        })?;
+        let row = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .py_1()
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(pane.plain(cx, step.instruction.clone())),
+            )
+            .child(Self::next_action(step, pane, t, cx))
+            .when_some(self.steps.errors.get(&step.id), |d, error| {
+                d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
+            });
+        Some(self.step_actions(step, row, t, cx))
+    }
+
+    fn step_row(&self, r: &OwnerStep, t: Theme, cx: &Context<Self>) -> Div {
+        let link = |name: String| {
+            let target = name.clone();
+            #[cfg(test)]
+            let hit = format!("{} link {name}", r.id);
+            crate::evidence::link(
+                SharedString::from(format!("{}-{name}", r.id)),
+                name,
+                t,
+                cx,
+                true,
+                move |s, cx| {
+                    s.open_step_link(&target);
+                    cx.notify();
+                },
+            )
+            .underline()
+            .map(crate::hit!(hit))
+        };
+        let links = crate::prose::step_links(r, self.evidence_root(true));
+        let row = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_1()
+            .py_2()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_start()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_size(px(16.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .when(self.steps.focus.as_ref() == Some(&r.id), |d| {
+                                d.text_color(rgb(t.accent))
+                            })
+                            .child(StepText.plain(cx, r.instruction.clone())),
+                    )
+                    .when_some(r.ticket.clone(), |d, id| {
+                        d.child(div().flex_none().text_size(px(12.)).child(link(id)))
+                    }),
+            )
+            .child(Self::next_action(r, StepText, t, cx))
+            .when(!links.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x_3()
+                        .text_size(px(13.))
+                        .children(links.into_iter().map(link)),
+                )
+            })
+            .when_some(self.steps.errors.get(&r.id), |d, error| {
+                d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
+            });
+        self.step_actions(r, row, t, cx)
+    }
+    pub(super) fn copy_line(&self, id: &str, text: &str, t: Theme, cx: &Context<Self>) -> Div {
+        let command = text.to_owned();
+        let key = id.to_owned();
+        let label = if self.steps.copies.as_deref() == Some(id) {
+            "Copied"
+        } else {
+            "Copy"
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .child(
+                t.button(
+                    SharedString::from(format!("copy-{id}")),
+                    label.into(),
+                    false,
+                )
+                .map(crate::hit!(format!("Copy {id}")))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    docket_platform::copy_text(cx, &command);
+                    s.steps.copies = Some(key.clone());
+                    s.steps.copy_timer = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(1500))
+                            .await;
+                        drop(this.update(cx, |s, cx| {
+                            s.steps.copies = None;
+                            cx.notify();
+                        }));
+                    }));
+                    cx.notify();
+                })),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(px(13.))
+                    .text_color(rgb(t.accent))
+                    .child(StepText.plain(cx, text.to_owned())),
+            )
+    }
+    fn step_actions(&self, record: &OwnerStep, mut row: Div, t: Theme, cx: &Context<Self>) -> Div {
+        let id = record.id.clone();
+        let mut actions = div().flex().flex_wrap().items_center().gap_2().pt_1();
+        let editing = self
+            .steps
+            .editing
+            .as_ref()
+            .filter(|(key, _)| key == &id)
+            .map(|(_, field)| *field);
+        if let Some(text) = &record.copy {
+            let line = self.copy_line(&id, text, t, cx);
+            if self.desk.layout.narrow() && editing.is_none() {
+                actions = actions.child(line);
+            } else {
+                row = row.child(line);
+            }
+        }
+        actions = actions.child(div().flex_1());
+        if self.steps.pending.contains(&id) {
+            return row.child(actions.child("Saving…"));
+        }
+        if let Some(field) = editing {
+            let send = field.send_label();
+            row = row.child(field.input(t, self.steps.editor.clone(), &self.steps.draft));
+            actions = actions
+                .child(
+                    t.button("step-cancel", "Cancel".into(), false)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.steps.cancel();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    t.button("step-send", send.into(), true)
+                        .on_click(cx.listener(move |s, event, _, cx| {
+                            if s.selection.is_click(event)
+                                && let Some(input) = &s.steps.editor
+                            {
+                                s.respond_step(&id, Some((field, input.read(cx).text.clone())), cx);
+                            }
+                        })),
+                );
+        } else {
+            for (kind, label) in [(Field::Result, "Add result"), (Field::Reason, "Cannot do")] {
+                let key = id.clone();
+                actions = actions.child(
+                    t.button(
+                        SharedString::from(format!("{label}-{id}")),
+                        label.into(),
+                        false,
+                    )
+                    .map(crate::hit!(format!("{label} {id}")))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.edit_step(key.clone(), kind, t, w, cx);
+                    })),
+                );
+            }
+            actions = actions.child(
+                t.button(
+                    SharedString::from(format!("done-{id}")),
+                    "Done".into(),
+                    true,
+                )
+                .map(crate::hit!(format!("Done {id}")))
+                .on_click(cx.listener(move |s, event, _, cx| {
+                    if s.selection.is_click(event) {
+                        s.respond_step(&id, None, cx);
+                    }
+                })),
+            );
+        }
+        row.child(actions)
+    }
+    fn edit_step(
+        &mut self,
+        key: String,
+        kind: Field,
+        t: Theme,
+        w: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.steps.cancel();
+        let field = cx.new(|cx| match kind {
+            Field::Reason => Editor::reason(t, cx),
+            Field::Result => Editor::new(t, cx),
+        });
+        field.read(cx).focus.clone().focus(w, cx);
+        cx.observe(&field, |s, field, cx| {
+            if s.steps.editor.as_ref() == Some(&field) {
+                s.steps.draft.clone_from(&field.read(cx).text);
+            }
+        })
+        .detach();
+        self.steps.editor = Some(field);
+        self.steps.editing = Some((key, kind));
+        cx.notify();
+    }
+    fn respond_step(
+        &mut self,
+        id: &str,
+        response: Option<(Field, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.repo().map(|r| r.root.clone()) else {
+            return;
+        };
+        let Some(seen) = self
+            .owner_rows(self.repo)
+            .iter()
+            .find(|r| r.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        if let Some((kind, text)) = &response
+            && text.trim().is_empty()
+        {
+            let message = match kind {
+                Field::Reason => "Enter a reason before sending.",
+                Field::Result => "Enter a result or cancel and choose Done.",
+            };
+            self.steps.errors.insert(id.to_owned(), message.into());
+            cx.notify();
+            return;
+        }
+        if !self.steps.pending.insert(id.to_owned()) {
+            return;
+        }
+        let id = id.to_owned();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let target = root.clone();
+            let result = cx
+                .background_spawn(async move {
+                    let action = match &response {
+                        None => Action::Done(None),
+                        Some((Field::Result, text)) => Action::Done(Some(text)),
+                        Some((Field::Reason, text)) => Action::CannotDo(text),
+                    };
+                    Steps::open(&target)?.respond(&seen, action, Role::Owner)
+                })
+                .await;
+            drop(this.update(cx, |s, cx| {
+                s.steps.pending.remove(&id);
+                cx.notify();
+                match result {
+                    Ok((record, notice)) => {
+                        s.last_write = Some(std::time::Instant::now());
+                        if s.steps.editing.as_ref().is_some_and(|(key, _)| key == &id) {
+                            s.steps.cancel();
+                        }
+                        s.steps.errors.remove(&id);
+                        let label = record.ticket.as_ref().map_or_else(
+                            || outcome(record.state).into(),
+                            |ticket| format!("{ticket} · {}", outcome(record.state)),
+                        );
+                        if let Some(model) = s.model.as_mut() {
+                            // One step can account for tickets in several checkouts.
+                            // Only update the view; the next scan confirms retirement on disk.
+                            for holds in model.holds.values_mut() {
+                                holds.retain(|_, hold| hold.waits_on != record.id);
+                            }
+                            if let Some(ticket) = &record.ticket
+                                && let Some(holds) = model.holds.get_mut(&root)
+                                && holds.get(ticket).is_some_and(|h| {
+                                    h.waits_on == "owner" && h.at == record.created
+                                })
+                            {
+                                holds.remove(ticket);
+                                if let Some(checkout) =
+                                    model.repos.iter_mut().find(|r| r.root == root)
+                                    && let crate::model::Health::Readable(repo) =
+                                        &mut checkout.health
+                                {
+                                    repo.observe_step_outcome(&record);
+                                }
+                            }
+                            if let Some(row) = model
+                                .steps
+                                .get_mut(&root)
+                                .and_then(|rows| rows.iter_mut().find(|r| r.id == id))
+                            {
+                                *row = record;
+                            }
+                        }
+                        if let Some(notice) = notice {
+                            s.send_step(root, id, label, notice, cx);
+                        }
+                    }
+                    Err(e) => {
+                        s.steps
+                            .errors
+                            .insert(id, format!("Could not save step: {e}"));
+                    }
+                }
+            }));
+        })
+        .detach();
+    }
+    fn send_step(
+        &mut self,
+        root: PathBuf,
+        id: String,
+        label: String,
+        notice: Notice,
+        cx: &Context<Self>,
+    ) {
+        self.steps
+            .notices
+            .retain(|l| l.root != root || l.state != Delivery::Delivered);
+        let mut line = Line {
+            root,
+            id: id.clone(),
+            outcome: label,
+            state: Delivery::Waiting,
+            reason: None,
+        };
+        if line.apply(Event::Reachable) != Some(Effect::Send) {
+            return;
+        }
+        self.steps.notices.push(line);
+        cx.spawn(async move |this, cx| {
+            let mut notice = notice;
+            let mut delays = wake::BACKOFF.iter();
+            loop {
+                let (returned, result) = cx
+                    .background_spawn(async move {
+                        let result = notice.attempt();
+                        (notice, result)
+                    })
+                    .await;
+                notice = returned;
+                let event = wake::response(&result, delays.len() > 0);
+                let Ok(Some(Effect::Schedule)) = this.update(cx, |s, cx| {
+                    let line = s.steps.notices.iter_mut().find(|l| l.id == id)?;
+                    line.reason = result
+                        .err()
+                        .map(docket_core::question::delivery::DeliveryError::reason);
+                    cx.notify();
+                    line.apply(event)
+                }) else {
+                    break;
+                };
+                let Some(&delay) = delays.next() else {
+                    break;
+                };
+                cx.background_executor()
+                    .timer(Duration::from_secs(delay))
+                    .await;
+                if !matches!(
+                    this.update(cx, |s, _| s
+                        .steps
+                        .notices
+                        .iter_mut()
+                        .find(|l| l.id == id)?
+                        .apply(Event::Due)),
+                    Ok(Some(Effect::Send))
+                ) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}

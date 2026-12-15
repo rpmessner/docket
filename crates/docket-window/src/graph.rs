@@ -1,6 +1,8 @@
 //! The core owns the route. This view converts slots to pixels and handles gestures.
-mod batch;
+pub(super) mod batch;
 mod diagram;
+mod map;
+pub(super) use map::MapPosition;
 mod motion;
 mod paint;
 #[cfg(test)]
@@ -53,7 +55,7 @@ fn position(p: Point<Pixels>) -> Pos {
 
 // Translation stays in hundredths of a pixel until rasterization.
 #[derive(Clone, Copy)]
-struct Camera {
+pub(super) struct Camera {
     offset: Pos,
     percent: i64,
 }
@@ -131,6 +133,8 @@ docket_fsm::machine! {
 
 pub(super) struct Viewport {
     batch: batch::Batch,
+    pub(crate) map: crate::overview::Overview,
+    projects: Option<Vec<crate::board::Project>>,
     #[cfg(test)]
     pub(crate) graph_targets: std::collections::BTreeMap<String, Point<Pixels>>,
     diagrams: Option<std::io::Result<Vec<Diagram>>>,
@@ -138,9 +142,11 @@ pub(super) struct Viewport {
     pub(super) capture_motion: Option<bool>,
     anchor: Option<Pos>,
     current: usize,
+    parked_epic: Option<String>,
+    board_only: bool,
     origin: Pos,
     frame: Pos,
-    manual: Option<Camera>,
+    pub(super) manual: Option<Camera>,
     gesture: State,
     last: Pos,
     press: (State, Pos),
@@ -150,6 +156,8 @@ impl Default for Viewport {
     fn default() -> Self {
         Self {
             batch: batch::Batch::default(),
+            map: crate::overview::Overview::default(),
+            projects: None,
             #[cfg(test)]
             graph_targets: std::collections::BTreeMap::new(),
             diagrams: None,
@@ -157,6 +165,8 @@ impl Default for Viewport {
             capture_motion: None,
             anchor: None,
             current: 0,
+            parked_epic: None,
+            board_only: false,
             origin: Pos::default(),
             frame: Pos::default(),
             manual: None,
@@ -168,8 +178,53 @@ impl Default for Viewport {
     }
 }
 impl Viewport {
+    // The shell reuses its selection for the other finder. Keep the epic by
+    // ID, not diagram index: reloads can reorder epics while Graph is hidden.
+    pub(super) fn park(&mut self, epic: Option<String>) {
+        self.parked_epic = if self.on_map() && !self.many_epics() {
+            None
+        } else {
+            epic
+        };
+        self.map.leave_graph();
+        self.selected = None;
+        self.invalidate();
+    }
+    pub(super) fn many_epics(&self) -> bool {
+        self.diagrams().len() >= 3
+    }
+    pub(super) fn resume(&mut self) -> Option<String> {
+        if std::mem::take(&mut self.board_only) && !self.on_map() {
+            drop(self.map.navigate(crate::overview::Event::Return, None));
+        }
+        self.parked_epic.take()
+    }
     pub(super) fn invalidate(&mut self) {
         self.diagrams = None;
+        self.projects = None;
+    }
+    pub(crate) fn projects(&self) -> &[crate::board::Project] {
+        self.projects.as_deref().unwrap_or_default()
+    }
+    pub(crate) fn prepare_board(&mut self, repo: &Repository, live: Option<&BTreeSet<String>>) {
+        if self.projects.is_some() {
+            return;
+        }
+        let projects = crate::board::projects(repo, live);
+        if let Some(id) = self.board_epic()
+            && !projects
+                .iter()
+                .any(|p| p.id.as_deref().unwrap_or(crate::board::UNASSIGNED) == id)
+        {
+            self.parked_epic = None;
+            self.board_only = false;
+            self.manual = None;
+            drop(self.map.navigate(crate::overview::Event::Return, None));
+        }
+        self.projects = Some(projects);
+        if self.board_has_map() {
+            self.map.load(self.projects().len());
+        }
     }
     // Never re-read documents or run layout on mouse movement. The shell
     // invalidates the projection on repo, file and live-status changes.
@@ -197,8 +252,10 @@ impl Viewport {
                 }
                 self.manual = None;
             }
-            self.current = prior.unwrap_or_default();
-            *requested = graph.epics.get(self.current).map(|e| e.id.to_owned());
+            if graph.epics.len() < 3 && requested.as_deref() == Some(crate::board::UNASSIGNED) {
+                drop(self.map.navigate(crate::overview::Event::Return, None));
+            }
+            self.map.load_graph(graph.epics.len());
             let ready = repo.unmarked_ready(live);
             self.batch.ready = graph
                 .epics
@@ -207,11 +264,17 @@ impl Viewport {
                 .filter(|node| ready.contains(&node.ticket.id))
                 .map(|node| node.ticket.id.clone())
                 .collect();
-            graph
+            let review = repo.review_edges().map(|(_, id)| id).collect();
+            let diagrams: Vec<_> = graph
                 .epics
                 .iter()
-                .map(|epic| Diagram::new(epic, repo))
-                .collect()
+                .map(|epic| Diagram::new(epic, repo, &review))
+                .collect();
+            self.current = prior.unwrap_or_else(|| {
+                crate::overview::first_epic(diagrams.iter().map(|d| d.summary.group))
+            });
+            *requested = diagrams.get(self.current).map(|d| d.id.clone());
+            diagrams
         }));
         cancelled
     }
@@ -239,19 +302,30 @@ impl Viewport {
         )
     }
     pub(super) fn available(&self, event: Nav, target: Option<&str>) -> bool {
+        if self.on_map()
+            && matches!(
+                event,
+                Nav::Next | Nav::Previous | Nav::Toggle | Nav::ZoomIn | Nav::ZoomOut | Nav::Reset
+            )
+        {
+            return false;
+        }
         match event {
             Nav::Toggle => self
                 .diagram()
                 .is_some_and(|d| d.cards.iter().any(|c| Some(c.id.as_str()) == target)),
             Nav::Next | Nav::Previous => self.diagrams().len() > 1,
             Nav::ZoomIn | Nav::ZoomOut | Nav::Reset => self.diagram().is_some(),
-            Nav::Home
+            Nav::ShowSteps
+            | Nav::Home
             | Nav::ShowGraph
             | Nav::ShowQuestions
             | Nav::ShowTimeline
             | Nav::ShowPulls
             | Nav::ShowList
             | Nav::Switch
+            | Nav::ShowGo
+            | Nav::ShowBacklog
             | Nav::Pick
             | Nav::OpenDocument
             | Nav::Back
@@ -297,13 +371,16 @@ impl Viewport {
                 );
                 self.manual = Some(camera);
             }
-            Nav::Home
+            Nav::ShowSteps
+            | Nav::Home
             | Nav::ShowGraph
             | Nav::ShowQuestions
             | Nav::ShowTimeline
             | Nav::ShowPulls
             | Nav::ShowList
             | Nav::Switch
+            | Nav::ShowGo
+            | Nav::ShowBacklog
             | Nav::Go
             | Nav::Ungo
             | Nav::OpenDocument
@@ -369,6 +446,9 @@ impl Viewport {
         Some(action)
     }
     pub(super) fn render(&self, t: Theme, shell: &Shell, cx: &Context<Shell>) -> Div {
+        if shell.all_projects() && self.on_map() {
+            return shell.grouped_graph(t, cx);
+        }
         if let Some(Err(error)) = &self.diagrams {
             return div().p_4().child(format!(
                 "Could not draw the graph: {error}. Check the tickets and reopen Graph."
@@ -379,6 +459,14 @@ impl Viewport {
                 .p_4()
                 .child("This repo has no epics. Tickets without a parent are on the Board.");
         };
+        let bar = if self.on_map() {
+            self.map.map_bar(t, cx)
+        } else {
+            self.focus_bar(t, diagram, shell.ticket_width(), cx)
+        };
+        self.content(bar.flex_none(), t, diagram, shell, cx)
+    }
+    fn focus_bar(&self, t: Theme, diagram: &Diagram, width: u32, cx: &Context<Shell>) -> Div {
         let count = self.diagrams().len();
         let mut bar = div()
             .flex()
@@ -387,6 +475,7 @@ impl Viewport {
             .gap_2()
             .px_4()
             .py_2();
+        bar = bar.child(t.map_return(cx));
         if count > 1 {
             for (label, event) in [("←", Nav::Previous), ("→", Nav::Next)] {
                 bar = bar.child(t.button(label, label.into(), false).on_click(cx.listener(
@@ -401,18 +490,23 @@ impl Viewport {
                     .child(format!("Epic {}/{count}", self.current.saturating_add(1))),
             );
         }
+        let heading = diagram
+            .cards
+            .iter()
+            .find(|c| Some(&c.id) == self.selected.as_ref())
+            .map_or_else(
+                || diagram.title.clone(),
+                |c| format!("{} · {}", c.id, c.title),
+            );
+        let compact = width < 548;
         bar = bar
+            .flex_wrap()
             .child(
-                div().flex_1().min_w_0().truncate().child(
-                    diagram
-                        .cards
-                        .iter()
-                        .find(|c| Some(&c.id) == self.selected.as_ref())
-                        .map_or_else(
-                            || diagram.title.clone(),
-                            |c| format!("{} · {}", c.id, c.title),
-                        ),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(!compact, |el| el.child(heading.clone())),
             )
             .child(
                 div()
@@ -426,25 +520,69 @@ impl Viewport {
                         s.navigate(Nav::Reset, cx);
                     })),
             );
+        if compact {
+            div()
+                .flex()
+                .flex_col()
+                .child(bar)
+                .child(div().px_4().pb_1().child(heading))
+        } else {
+            bar
+        }
+    }
+    fn content(
+        &self,
+        bar: Div,
+        t: Theme,
+        diagram: &Diagram,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> Div {
         div()
             .flex()
             .flex_col()
             .size_full()
             .child(bar)
-            .when_some(self.batch.root.as_ref(), InteractiveElement::track_focus)
-            .on_key_down(cx.listener(|_, e: &gpui::KeyDownEvent, window, cx| {
-                if e.keystroke.key == "tab" {
-                    if e.keystroke.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
-                    cx.notify();
-                }
-            }))
+            .map(|el| self.map_keys(el, cx))
+            .children(self.back_link(t, cx))
+            .children(
+                shell
+                    .repo()
+                    .and_then(|repo| shell.epic_message(repo, t, cx)),
+            )
             .child(self.batch_bar(t, diagram, cx))
-            .child(self.surface(t, diagram, shell, cx))
-            .child(legend(t))
+            .map(|el| {
+                if self.on_map() {
+                    el.child(
+                        self.map
+                            .tiles(self.diagrams(), shell.ticket_width(), t, cx, |d| {
+                                shell
+                                    .repo()
+                                    .and_then(|repo| shell.finished_action(repo, &d.id, t, cx))
+                                    .or_else(|| self.needs(d, t, cx))
+                            }),
+                    )
+                } else {
+                    el.children(
+                        shell
+                            .repo()
+                            .and_then(|repo| shell.finished_action(repo, &diagram.id, t, cx))
+                            .map(Styled::px_4),
+                    )
+                    .when_some(self.needs(diagram, t, cx), |el, needs| {
+                        el.child(
+                            div()
+                                .id(("focus-needs", self.current))
+                                .px_4()
+                                .max_h(px(112.))
+                                .overflow_y_scroll()
+                                .child(needs),
+                        )
+                    })
+                    .child(self.surface(t, diagram, shell, cx))
+                    .child(legend(t))
+                }
+            })
     }
     fn surface(&self, t: Theme, diagram: &Diagram, view: &Shell, cx: &Context<Shell>) -> Div {
         let camera = self.camera();
@@ -522,12 +660,15 @@ impl Viewport {
             });
             let preview = self.batch.previewing();
             let highlighted = self.batch.ready.contains(&card.id);
+            let badge = view
+                .repo()
+                .and_then(|repo| view.badge(repo, &card.id, t, cx));
             let mut node = if preview {
-                camera.card(t, card, highlighted, !highlighted)
+                camera.card(t, card, highlighted, !highlighted, badge.is_some())
             } else {
-                camera.card(t, card, selected == Some(&card.id), faded)
+                camera.card(t, card, selected == Some(&card.id), faded, badge.is_some())
             };
-            if let Some(badge) = view.badge(&card.id, t, cx) {
+            if let Some(badge) = badge {
                 #[cfg(test)]
                 let badge = measured_target(format!("badge-{}", card.id), badge, cx);
                 node = node.child(badge.absolute().right_0().top_0());
@@ -545,16 +686,43 @@ pub(super) struct Gesture {
 impl Shell {
     pub(super) fn prepare_graph(
         &mut self,
-        narrow: bool,
         start: std::time::Instant,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        let visible =
-            self.screen.graph() && !(narrow && self.screen.drawer()) && self.repo().is_some();
-        self.graph.animate(visible, self.started, start, cx);
-        if visible {
-            self.graph.prepare_batch(window, cx);
+        let visible = self.finder_visible() && self.screen.graph() && self.repo().is_some();
+        // Combined tiles use summaries, not the hidden project’s animated diagrams.
+        let animate = visible && !(self.all_projects() && self.graph.on_map());
+        self.graph.animate(animate, self.started, start, cx);
+        let board = self.finder_visible()
+            && self.finder() == crate::State::Dashboard
+            && (self.graph.on_map() || self.graph.board_epic().is_some());
+        if visible || board {
+            // After a tab switch the desk may own the fallback focus. In narrow
+            // mode there is no divider to forward Tab into the Graph.
+            let desk_focused = self
+                .desk_focus
+                .as_ref()
+                .is_some_and(|h| h.is_focused(window))
+                && matches!(
+                    self.current(),
+                    crate::State::Graph | crate::State::Dashboard
+                );
+            let g = &mut self.graph;
+            g.prepare_batch(window, desk_focused, cx);
+            if g.capture_motion.is_none() {
+                if board {
+                    g.map.prepare_tiles(
+                        g.projects.as_deref().unwrap_or_default(),
+                        g.batch.root.as_ref(),
+                        window,
+                        cx,
+                    );
+                } else if let Some(Ok(diagrams)) = &g.diagrams {
+                    g.map
+                        .prepare_tiles(diagrams, g.batch.root.as_ref(), window, cx);
+                }
+            }
         }
     }
     pub(super) fn cancel_gesture(&mut self) {
@@ -661,13 +829,13 @@ impl Camera {
         let right = self.project(sum(origin, point(WIDTH, 0))).x;
         (top, point(right, top.y.saturating_add(height)))
     }
-    fn card(self, t: Theme, card: &diagram::Card, chosen: bool, faded: bool) -> Div {
-        let [building, ready, blocked] = t.colors;
-        let color = match card.state {
-            Status::Building => building,
-            Status::Ready => ready,
-            Status::Blocked => blocked,
-            Status::Closed => t.closed,
+    fn card(self, t: Theme, card: &diagram::Card, chosen: bool, faded: bool, badge: bool) -> Div {
+        let color = if card.finished {
+            t.closed
+        } else if card.state == Status::Ready && card.in_review {
+            t.accent
+        } else {
+            t.color(card.state)
         };
         let closed = matches!(card.state, Status::Closed);
         let (min, max) = self.card_bounds(card.origin);
@@ -676,6 +844,7 @@ impl Camera {
         let unit = |n| pixels(self.length(n));
         let compact = dimensions.y < px(27.);
         let meta = div()
+            .when(badge, Styled::pr_3)
             .flex()
             .items_center()
             .gap(unit(6))
@@ -708,11 +877,25 @@ impl Camera {
                     }),
             )
             .child(div().flex_1().min_w_0().truncate().child(card.id.clone()))
-            .when(card.go, |s| {
-                s.child(div().text_color(rgb(t.accent)).child("Go"))
+            .when(card.in_review, |s| {
+                s.child(
+                    div()
+                        .map(crate::hit!(format!("node {} in review", card.id)))
+                        .child("in review"),
+                )
+            })
+            .when_some(card.go.as_ref(), |s, label| {
+                s.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(t.accent))
+                        .map(crate::hit!(format!("node {} {label}", card.id)))
+                        .child(label.clone()),
+                )
             })
             .when(
-                unit(WIDTH) >= px(155.) && !closed && card.unblocks > 0,
+                !card.in_review && unit(WIDTH) >= px(155.) && !closed && card.unblocks > 0,
                 |s| s.child(format!("unblocks {}", card.unblocks)),
             );
         div()
@@ -734,6 +917,7 @@ impl Camera {
             .bg(rgb(if chosen { t.border } else { t.surface }))
             .hover(|s| s.bg(rgb(t.border)))
             .when(faded, |s| s.opacity(0.35))
+            .map(crate::hit!(card.id.clone()))
             .child(meta)
             .when(!compact, |s| {
                 s.child(

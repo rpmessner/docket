@@ -1,0 +1,608 @@
+use super::{Action, Preview};
+use crate::backlog::Place::Go;
+use crate::{Event, Shell, theme::Theme};
+use docket_core::{
+    Repository, Ticket, TicketType,
+    ages::days_ago,
+    graph::{self, State, stale_claim},
+    status::today,
+};
+use gpui::{Div, SharedString, div, prelude::*, px, rgb};
+use std::collections::BTreeSet;
+
+use crate::selection::Pane::Go as GoText;
+fn why(body: &str) -> String {
+    let mut lines = body
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .peekable();
+    if lines.peek().is_some_and(|line| line.starts_with('#')) {
+        lines.next();
+    }
+    let mut sentence = String::new();
+    for word in lines
+        .take_while(|line| !line.starts_with('#'))
+        .flat_map(str::split_whitespace)
+    {
+        if !sentence.is_empty() {
+            sentence.push(' ');
+        }
+        sentence.push_str(word);
+        if word.ends_with(['.', '!', '?']) {
+            break;
+        }
+    }
+    sentence
+}
+pub(crate) fn epic<'a>(repo: &'a Repository, ticket: &'a Ticket) -> Option<&'a str> {
+    let mut parent = ticket.parent.as_deref();
+    while let Some(t) = parent.and_then(|id| repo.get(id)) {
+        if t.ticket_type == TicketType::Epic {
+            return Some(&t.title);
+        }
+        parent = t.parent.as_deref();
+    }
+    None
+}
+fn wait_line(repo: &Repository, ticket: &Ticket, state: State) -> Option<String> {
+    match state {
+        State::Building => Some("Building".into()),
+        State::Blocked => {
+            let labels = ticket
+                .blocked_by
+                .iter()
+                .filter(|id| !repo.blocker_closed(ticket, id))
+                .map(|id| {
+                    repo.get(id)
+                        .map(|t| t.title.as_str())
+                        .or_else(|| ticket.foreign_blockers.get(id)?.title.as_deref())
+                        .unwrap_or_else(|| ticket.blocker_label(id))
+                })
+                .collect::<Vec<_>>();
+            if labels.is_empty() {
+                ticket
+                    .parent
+                    .as_deref()
+                    .and_then(|id| repo.get(id))
+                    .map(|t| format!("Parent closed: {}", t.title))
+            } else {
+                Some(format!("Waiting on {}", labels.join(", ")))
+            }
+        }
+        State::Closed | State::Ready => None,
+    }
+}
+
+fn approved_foreign_waits(repo: &Repository) -> Vec<(&Ticket, String)> {
+    repo.list(None, None)
+        .into_iter()
+        .filter(|ticket| {
+            repo.go_source(&ticket.id).is_some() && repo.finished_epic(&ticket.id).is_none()
+        })
+        .filter_map(|ticket| {
+            let labels = ticket
+                .foreign_blockers
+                .values()
+                .filter(|edge| edge.status != Some(docket_core::Status::Closed))
+                .map(|edge| edge.label.as_str())
+                .collect::<Vec<_>>();
+            (!labels.is_empty()).then(|| (ticket, labels.join(", ")))
+        })
+        .collect()
+}
+
+fn line() -> Div {
+    div().flex().items_center().gap_1().flex_wrap()
+}
+fn column() -> Div {
+    div().flex().flex_col().gap_1().min_w_0()
+}
+
+impl Shell {
+    pub(crate) fn go_heading(name: &'static str) -> Div {
+        div()
+            .px_3()
+            .pt_3()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .map(crate::hit!(name))
+            .child(name)
+    }
+    pub(crate) fn go_panel(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
+        let mut rows = repo.waiting_go(self.live.as_ref());
+        let ready =
+            |ticket: &Ticket| graph::state(repo, ticket, self.live.as_ref()) == State::Ready;
+        let ids = rows
+            .iter()
+            .take_while(|r| ready(r))
+            .map(|r| r.id.clone())
+            .collect();
+        if let Some((index, id)) = &self.go.inline
+            && let Some(ticket) = repo.get(id)
+            && ticket.own_go().is_some()
+            && repo.finished_epic(id).is_none()
+        {
+            rows.insert((*index).min(rows.len()), ticket);
+        }
+        let mut panel = column()
+            .flex_1()
+            .min_h_0()
+            .text_sm()
+            .children(self.connection_panel(&repo.root, t, cx))
+            .child(self.go_bar(t, ids, cx))
+            .children(self.epic_message(repo, t, cx))
+            .children(self.park_message((&repo.root, Go), t, cx));
+        let stalled = self.stalled(repo);
+        let ids: BTreeSet<_> = stalled.iter().map(|row| &row.id).collect();
+        let mut approved = self.approved(repo);
+        panel = panel.children(self.limit_notice(repo, &approved, t));
+        approved.retain(|row| {
+            !ids.contains(&row.ticket.id) && repo.finished_epic(&row.ticket.id).is_none()
+        });
+        let mut blocked = approved_foreign_waits(repo);
+        blocked.retain(|(ticket, _)| !ids.contains(&ticket.id));
+        let mut sections = self.new_and_finished_rows(repo, t, cx);
+        if sections.is_empty()
+            && rows.is_empty()
+            && approved.is_empty()
+            && blocked.is_empty()
+            && stalled.is_empty()
+        {
+            panel = panel.child(Self::empty_go(repo, t));
+        }
+        let date = today();
+        let split = rows.partition_point(|r| ready(r));
+        let heading = Self::go_heading;
+        let mut decisions = rows.iter().enumerate().map(|(index, ticket)| {
+            let age = match days_ago(&date, &ticket.created) {
+                Some(0) => "today".into(),
+                Some(days) => format!("{days}d"),
+                None => ticket.created.clone(),
+            };
+            self.go_row(repo, ticket, index, &age, t, cx)
+        });
+        if split > 0 && (!sections.is_empty() || split < rows.len() || !stalled.is_empty()) {
+            sections.push(heading("Ready"));
+        }
+        sections.extend(decisions.by_ref().take(split));
+        if !stalled.is_empty() {
+            sections.push(heading("Stalled"));
+            sections.extend(
+                stalled
+                    .into_iter()
+                    .map(|row| self.stalled_row(repo, row, t, cx)),
+            );
+        }
+        if split < rows.len() {
+            sections.push(heading("Not ready yet"));
+            sections.extend(decisions);
+        }
+        if !approved.is_empty() {
+            sections.push(heading("Approved").pb_1());
+            for row in &approved {
+                sections.push(self.approved_row(row, t, cx));
+            }
+        }
+        Self::blocked_rows(&mut sections, blocked, t, cx);
+        panel.child(
+            div()
+                .id("waiting-go")
+                .track_scroll(&self.go.scroll)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(sections),
+        )
+    }
+
+    fn empty_go(repo: &Repository, t: Theme) -> Div {
+        let marked = repo
+            .list(None, None)
+            .iter()
+            .filter(|r| r.own_go().is_some())
+            .count();
+        column()
+            .p_3()
+            .child("Nothing is waiting for your Go.")
+            .when(marked > 0, |c| {
+                c.child(
+                    div()
+                        .text_color(rgb(t.muted))
+                        .child(format!("{marked} already marked")),
+                )
+            })
+    }
+
+    fn limit_notice(
+        &self,
+        repo: &Repository,
+        rows: &[super::pickup::Approved<'_>],
+        t: Theme,
+    ) -> Option<Div> {
+        if !rows
+            .iter()
+            .any(|row| row.state == docket_core::pickup::Pickup::WaitingForSlot)
+        {
+            return None;
+        }
+        let capacity = self.model.as_ref()?.limits.capacity(
+            repo.prefix(),
+            repo.repo_limit,
+            self.builds.as_deref(),
+        );
+        capacity.waiting_for_limit().then(|| {
+            let message = "Choose Set build limit below to let approved work start.";
+            div()
+                .px_3()
+                .py_1()
+                .text_color(rgb(t.colors[0]))
+                .map(crate::hit!(message))
+                .child(message)
+        })
+    }
+
+    fn new_and_finished_rows(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Vec<Div> {
+        let mut rows = Vec::new();
+        let new = repo.new_tickets();
+        if !new.is_empty() {
+            rows.push(Self::go_heading("New, needs your decision"));
+            rows.extend(new.iter().map(|ticket| Self::new_row(repo, ticket, t, cx)));
+        }
+        let mut finished = repo
+            .list(None, Some("epic"))
+            .into_iter()
+            .filter_map(|epic| {
+                self.finished_action(repo, &epic.id, t, cx).map(|action| {
+                    column()
+                        .px_3()
+                        .py_2()
+                        .child(format!("{} · {}", epic.id, epic.title))
+                        .child(action)
+                })
+            })
+            .peekable();
+        if finished.peek().is_some() {
+            rows.push(Self::go_heading("Finished epics"));
+            rows.extend(finished);
+        }
+        rows
+    }
+
+    fn stalled_row(
+        &self,
+        repo: &Repository,
+        row: docket_wire::StalledTicket,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let id = row.id;
+        let warning = self.pickup_warning(&repo.root, &id);
+        let go = repo
+            .get(&id)
+            .and_then(|ticket| super::wording(ticket).label);
+        column()
+            .px_3()
+            .py_2()
+            .child(
+                div()
+                    .id(SharedString::from(format!("stalled-{id}")))
+                    .map(crate::hit!(format!("unclaimed {id}")))
+                    .cursor_pointer()
+                    .text_color(rgb(t.accent))
+                    .hover(Styled::underline)
+                    .child(GoText.plain(cx, format!("{id} · {}", row.title)))
+                    .children(go)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.decision_transition(Event::Pick, Some(id.clone())).is_ok() {
+                            cx.notify();
+                        }
+                    })),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(GoText.plain(cx, row.why)),
+            )
+            .when_some(warning, |c, text| {
+                c.child(
+                    div()
+                        .text_color(rgb(t.colors[0]))
+                        .child(GoText.plain(cx, text)),
+                )
+            })
+    }
+    fn blocked_rows(
+        sections: &mut Vec<Div>,
+        blocked: Vec<(&Ticket, String)>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) {
+        if !blocked.is_empty() {
+            sections.push(
+                div()
+                    .px_3()
+                    .pt_3()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Blocked"),
+            );
+            for (ticket, labels) in blocked {
+                let id = ticket.id.clone();
+                sections.push(
+                    column()
+                        .px_3()
+                        .py_2()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("blocked-{id}")))
+                                .map(crate::hit!(format!("blocked go {id}")))
+                                .cursor_pointer()
+                                .text_color(rgb(t.accent))
+                                .hover(Styled::underline)
+                                .child(GoText.plain(cx, format!("{id} · {}", ticket.title)))
+                                .children(super::wording(ticket).label)
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    if s.decision_transition(Event::Pick, Some(id.clone())).is_ok()
+                                    {
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.muted))
+                                .child(GoText.plain(cx, format!("Waiting on {labels}"))),
+                        ),
+                );
+            }
+        }
+    }
+
+    fn approved_row(&self, row: &super::pickup::Approved<'_>, t: Theme, cx: &Context<Self>) -> Div {
+        let id = row.ticket.id.clone();
+        let label = row.state.label();
+        let trial = self.trial_card(&id, GoText, t, cx);
+        let go = super::wording(row.ticket).label.filter(|_| trial.is_none());
+        let title = div()
+            .id(SharedString::from(format!("approved-{id}")))
+            .map(crate::hit!(format!("{label} {id}")))
+            .cursor_pointer()
+            .text_color(rgb(t.accent))
+            .hover(Styled::underline)
+            .child(GoText.plain(cx, row.ticket.title.clone()))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.decision_transition(Event::Pick, Some(id.clone())).is_ok() {
+                    cx.notify();
+                }
+            }));
+        column()
+            .px_3()
+            .py_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(if row.warning.is_some() {
+                        t.colors[0]
+                    } else {
+                        t.muted
+                    }))
+                    .child(GoText.plain(cx, format!("{} · {label}", row.ticket.id)))
+                    .children(go),
+            )
+            .child(title)
+            .when_some(
+                row.reason.clone().filter(|_| trial.is_none()),
+                |d, reason| d.child(GoText.plain(cx, reason)),
+            )
+            .children(trial)
+            .when_some(row.owner_step.clone(), |c, step| {
+                c.child(
+                    div()
+                        .id(SharedString::from(format!("open-{step}")))
+                        .map(crate::hit!(format!("View step {}", row.ticket.id)))
+                        .cursor_pointer()
+                        .text_color(rgb(t.accent))
+                        .hover(Styled::underline)
+                        .child("View step →")
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.activate(Event::ShowSteps, Some(step.clone()), cx);
+                        })),
+                )
+            })
+            .when_some(row.warning.clone(), |c, text| {
+                c.child(
+                    div()
+                        .text_color(rgb(t.colors[0]))
+                        .child(GoText.plain(cx, text)),
+                )
+            })
+    }
+
+    fn go_bar(&self, t: Theme, ids: BTreeSet<String>, cx: &Context<Self>) -> Div {
+        let mut actions = line();
+        if let Preview::Confirm(preview) = &self.go.preview
+            && preview == &ids
+        {
+            let all = Action::All(ids.clone());
+            actions = actions
+                .child(if ids.len() == 1 {
+                    "Mark 1 ready ticket go?".into()
+                } else {
+                    format!("Mark {} ready tickets go?", ids.len())
+                })
+                .child(
+                    t.button("confirm-go", "Confirm".into(), true)
+                        .on_click(cx.listener(move |s, _, _, cx| s.go_action(&all, cx))),
+                )
+                .child(
+                    t.button("cancel-go", "Cancel".into(), false)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.go.preview = Preview::Off;
+                            cx.notify();
+                        })),
+                );
+        } else if !ids.is_empty() {
+            let selection = ids.clone();
+            actions = actions
+                .child(
+                    t.button("all-go", "Mark all go".into(), false)
+                        .on_hover(cx.listener(|s, over: &bool, _, cx| {
+                            if !matches!(s.go.preview, Preview::Confirm(_)) {
+                                s.go.preview = if *over { Preview::Hover } else { Preview::Off };
+                                cx.notify();
+                            }
+                        }))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.go.preview = Preview::Confirm(selection.clone());
+                            cx.notify();
+                        })),
+                )
+                .child(div().text_xs().text_color(rgb(t.muted)).child("Ready only"));
+        }
+        let mut bar = column().flex_none().px_3().pt_2().child(actions);
+        if !matches!(self.go.preview, Preview::Off) && !ids.is_empty() {
+            bar = bar.child(
+                div()
+                    .id("go-preview")
+                    .max_h(px(64.))
+                    .overflow_y_scroll()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(ids.into_iter().collect::<Vec<_>>().join(" · ")),
+            );
+        }
+        if let Some(receipt) = &self.go.receipt
+            && self.go.inline.is_none()
+        {
+            let label = receipt.message();
+            bar = bar.child(line().child(label).child(Self::go_undo(t, cx)));
+        }
+        bar.when_some(self.go.error.clone(), |bar, message| {
+            bar.child(div().text_color(rgb(t.colors[2])).child(message))
+        })
+    }
+    fn go_undo(t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        t.button("undo-waiting", "Undo".into(), false)
+            .map(crate::hit!("Undo Go"))
+            .on_click(cx.listener(|s, _, _, cx| s.go_action(&Action::Undo, cx)))
+    }
+    pub(super) fn go_title(ticket: &Ticket, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let id = &ticket.id;
+        let target = id.clone();
+        div()
+            .id(SharedString::from(format!("go-read-{id}")))
+            .map(crate::hit!(format!("read go {id}")))
+            .cursor_pointer()
+            .text_color(rgb(t.accent))
+            .hover(Styled::underline)
+            .child(GoText.plain(cx, ticket.title.clone()))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.decision_transition(Event::Pick, Some(target.clone()))
+                    .is_ok()
+                {
+                    cx.notify();
+                }
+            }))
+    }
+    fn go_row(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+        index: usize,
+        age: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let id = &ticket.id;
+        let go = super::wording(ticket);
+        let done = go.label.is_some();
+        let state = graph::state(repo, ticket, self.live.as_ref());
+        let mut actions = line().flex_none();
+        if let Some(label) = go.label {
+            actions = actions.child(label).child(Self::go_undo(t, cx));
+        } else {
+            let mark = Action::Mark(index, id.clone());
+            actions = actions
+                .child(
+                    t.button(
+                        SharedString::from(format!("mark-{id}")),
+                        go.action.into(),
+                        true,
+                    )
+                    .map(crate::hit!(format!("mark go {id}")))
+                    .on_click(cx.listener(move |s, _, _, cx| s.go_action(&mark, cx))),
+                )
+                .child(Self::park_button(id, (&repo.root, Go), t, cx));
+        }
+        let title = Self::go_title(ticket, t, cx);
+        let meta = line()
+            .text_xs()
+            .text_color(rgb(t.muted))
+            .child(GoText.plain(cx, format!("{id} · {age}")))
+            .when(stale_claim(ticket, self.live.as_ref()), |m| {
+                m.child(
+                    div()
+                        .text_color(rgb(t.colors[0]))
+                        .child(GoText.plain(cx, "Stale claim")),
+                )
+            });
+        let detail = column()
+            .flex_1()
+            .child(meta)
+            .child(title)
+            .when_some(wait_line(repo, ticket, state), |c, wait| {
+                c.child(
+                    div()
+                        .truncate()
+                        .text_color(rgb(t.muted))
+                        .child(GoText.plain(cx, wait)),
+                )
+            })
+            .when_some(epic(repo, ticket), |c, parent| {
+                c.child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(rgb(t.muted))
+                        .child(GoText.plain(cx, parent.to_owned())),
+                )
+            })
+            .child(
+                div()
+                    .truncate()
+                    .text_color(rgb(t.muted))
+                    .child(GoText.plain(cx, why(&ticket.body))),
+            );
+        let width = u32::from(self.size.width);
+        let narrow = self.desk.layout.split() && width.saturating_sub(self.ticket_width()) < 400;
+        let row = div()
+            .flex()
+            .gap_2()
+            .p_3()
+            .when(
+                !done && state == State::Ready && !matches!(self.go.preview, Preview::Off),
+                |r| r.border_l_2().border_color(rgb(t.colors[1])),
+            )
+            .when(narrow, Styled::flex_col)
+            .when(!narrow, Styled::items_center)
+            .child(detail)
+            .child(actions);
+        column()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .child(row)
+            .when_some(self.park_field(id, (&repo.root, Go), t, cx), |d, f| {
+                d.child(f.px_3().pb_2())
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn why_stops_at_the_first_sentence_or_section() {
+        assert_eq!(super::why("## Why\n\nFirst\nline. Second."), "First line.");
+        assert_eq!(super::why("## Why\nOne\n## Acceptance\nNext"), "One");
+    }
+}

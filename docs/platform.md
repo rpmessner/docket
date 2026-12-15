@@ -2,6 +2,14 @@
 
 `docket-platform` serves four callers: core finds the legacy registry, the CLI finds a window, wire frames its messages and the window serves them. Putting this in the window would make headless builds depend on it. Core needs only the dependency-free path functions. CLI and wire enable `client` for Unix control connections, local date and private PNG files. Only the window enables `window` (GPUI, async I/O and rustix). Policy such as which evidence is safe to launch, which directories to watch, journal rotation and snapshot restoration stays with the caller. `docket_platform::notify` sends normal-urgency desktop notices via the existing `notify-rust` session bus backend on Linux. The window deduplicates by key and sends on a background worker. A macOS backend can replace the unsupported fallback without changing that policy.
 
+## First macOS window
+
+Build from the checkout with Rust stable, full Xcode and the Metal toolchain. Check `xcodebuild -version`, `xcrun --sdk macosx --show-sdk-path`, `xcrun --sdk macosx metal --version` and `xcrun --sdk macosx --find metallib` first. GPUI 0.3.0 builds its shader library on an Apple host. A Linux cross-check alone cannot produce it.
+
+Run `cargo run --locked -p docket-cli -- ui` with a local checkout listed in `repos` in `$XDG_CONFIG_HOME/docket/config.toml` (default `~/.config/docket/config.toml`). Git is required, Herdr is not. Select the repo and open a ticket in List. Close the window to exit. GPUI asks AppKit to terminate, so window-open failures must be printed before quitting.
+
+The Mac build selects GPUI's native backend without Wayland or notify-rust. It loads a snapshot without a watcher; reopen to see edits. Protected document, evidence and cache reads and desktop notifications return `Unsupported`. Selecting text leaves the clipboard alone; explicit copy and paste still use GPUI. Without an absolute `XDG_RUNTIME_DIR` the control socket reports an error but the window still opens. There is no app bundle or window reuse yet. The [macOS spec](specs/macos.md) tracks the remaining checks.
+
 ## Inventory before the move
 
 Locations are pinned to `0c97dcb` under `crates/docket-<crate>/src/` so they remain searchable with `git show` after moves. Unix means shared with macOS, not portable to every Rust target.
@@ -10,6 +18,7 @@ Locations are pinned to `0c97dcb` under `crates/docket-<crate>/src/` so they rem
 |---|---|---|
 | Watch | window/watch.rs:4,10,26,35 Linux inotify via rustix, nonblocking fd, nearest existing ancestor, wake on edit or replacement | Replace with a directory watcher (e.g. kqueue); preserve arming before reads, missing directories and rename wakeups. |
 | Open beneath repo | window/drawer.rs:32–42, evidence.rs:50,96 Linux openat2, beneath root without symlinks, nonblocking | Implement equivalent race-safe descriptor-relative traversal; don't substitute a path check followed by open. |
+| Watched approvals | `docket_platform::data_dir()` uses absolute XDG_DATA_HOME or ~/.local/share, then docket/. | Keep durable records separate from caches and shared by CLI and window. |
 | Config and registry | window/lib.rs:283 absolute XDG_CONFIG_HOME or ~/.config; core/config.rs:58 FOREMAN_CONFIG_DIR or ~/.config/foreman independently. Portable home lookup for `~`: core/config.rs:51, window/model.rs:127. | Choose a user config location, retain overrides and legacy lookup. |
 | Journal | window/journal.rs:35 XDG_STATE_HOME or ~/.local/state; :26,108,118 Unix 0600, no-follow and inode cursor; :50 portable file lock | Choose persistent state directory; verify no-follow, locking and identity across rotation. |
 | Theme source | window/theme.rs:28, model.rs:101 Omarchy colors.toml under the same state base (Linux desktop convention) | Supply a watchable palette or use the existing dark fallback. |
@@ -23,7 +32,7 @@ Only `x86_64-unknown-linux-gnu` was installed. No Apple target was compiled. Two
 
 ## Tool integrations, not platform backends
 
-- window/pulls/forge.rs owns `gh` and checkout remote discovery; core/forge.rs owns URL validation and links; core/herdr.rs:74–79 owns `hc` (terminal address input in core/question/delivery.rs:63). Both need the tool on PATH and its normal session or credentials on either OS.
+- core/forge.rs describes `gh` requests, errors, URL validation and links. The CLI and window use platform/checkout.rs for remote discovery and bounded execution; core/herdr.rs:74–79 owns `hc` (terminal address input in core/question/delivery.rs:63). Both need the tool on PATH and its normal session or credentials on either OS.
 - `hyprctl` is Linux/Hyprland-only. No Rust caller: AGENTS.md:58,65 owns the scratch-window procedure. Replace that procedure for macOS.
 - Portable Git subprocesses: core/repository.rs:86 (root), repository/write.rs:94 (Git directory), config.rs:114 (discovery), check.rs:60,143 (staged paths and hook), ages.rs:102 (history). Keep Git available on PATH.
 

@@ -29,7 +29,9 @@ class Commands(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         from unittest.mock import patch
-        self.enterContext(patch.dict(os.environ, PATH='/usr/bin'))
+        self.assertFalse(Path('/usr/bin/hc').exists(), 'fixture PATH exposes a real hc')
+        self.enterContext(patch.dict(os.environ, PATH='/usr/bin', XDG_RUNTIME_DIR=str(self.root),
+                                     XDG_CONFIG_HOME=str(self.root)))
         subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
         (self.root / "tickets").mkdir()
 
@@ -70,6 +72,10 @@ class Commands(unittest.TestCase):
         old = '--ryan'
         with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), PATH='/usr/bin'):
             os.environ.pop('HC_TERMINAL_ID', None)
+            for verb in ['done', 'cannot-do']:
+                result = self.run_cli('step', verb, 'test-s-0123456789abcdef', old)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('unknown option', result.stderr)
             question = self.read('question', 'new', '--ticket', 'test-1', '--kind', 'text',
                                  '--title', 'Release', '--ask', 'When?')['id']
             for cmd, args in [(['go'], ['test-1', old]), (['build-limit'], ['2', old]),
@@ -79,7 +85,7 @@ class Commands(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 warnings = f'warning: {old} is deprecated; use --owner\n'
                 if 'question' in cmd:
-                    warnings += 'not a configured repo: no notice sent\n'
+                    warnings += "this repo is not in the owner's docket config; the window will not show this; run docket repo request\n"
                     self.assertIs(json.loads(result.stdout)['delivered'], False)
                 self.assertEqual(result.stderr, warnings)
                 if 'answer' in cmd:
@@ -88,6 +94,116 @@ class Commands(unittest.TestCase):
                 self.assertNotIn(old, help_text)
                 self.assertIn('--owner', help_text)
         self.assertNotIn(old, self.run_cli('--skill').stdout)
+
+    def test_hold_survives_sync(self):
+        self.put('test-1')
+        self.put('test-2', status='in_progress')
+        path = self.root / 'tickets/test-1.md'
+        with unittest.mock.patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), HC_TERMINAL_ID='t8'):
+            hc = self.root / 'hc'
+            hc.write_text('''#!/bin/sh
+echo "$@" >> calls
+echo '{"terminals":[]}'
+''')
+            hc.chmod(0o755)
+            os.environ['PATH'] = f'{self.root}:/usr/bin'
+            self.read('go', 'test-1', '--owner')
+            result = self.run_cli('hold', 'test-1', '--reason', 'Wait', '--waits-on', 'test-2')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr.count('docket repo request'), 1)
+            hold = json.loads(result.stdout)
+            for rewrite in [{'status': 'in_progress'}, None,
+                            {'status': 'in_progress', 'blocked_by': ['test-2']}]:
+                with self.subTest(rewrite=rewrite):
+                    if rewrite is None:
+                        path.unlink()
+                    else:
+                        self.put('test-1', **rewrite)
+                    rows = self.read('ready', '--go')
+                    if rewrite == {'status': 'in_progress'}:
+                        self.assertEqual(rows[0]['pickup'], 'building')
+                    self.put('test-1')
+                    self.assertEqual(self.read('hold', '--list'), {'test-1': hold})
+                    self.assertFalse(self.read('ready', '--go', '--unclaimed'))
+
+    def test_owner_hold_outcomes_require_main_and_retire_immediately(self):
+        self.put('test-1')
+        (self.root / 'docket.toml').write_text('prefix = "test"\n')
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Demo', '-c', 'user.email=t@example.org',
+                            *args], cwd=self.root, check=True)
+        git('add', '.')
+        git('commit', '-qm', 'base')
+        with tempfile.TemporaryDirectory() as linked, unittest.mock.patch.dict(
+                os.environ, XDG_CONFIG_HOME=str(self.root), HC_TERMINAL_ID='t8'):
+            git('worktree', 'add', '-q', '-b', 'other', linked)
+            self.read('go', 'test-1', '--owner')
+            path = self.root / '.git/docket/hold/test-1'
+            for verb, extra in [('done', []), ('cannot-do', ['--reason', 'Unavailable'])]:
+                with self.subTest(verb=verb):
+                    self.read('hold', 'test-1', '--reason', 'Try it', '--waits-on', 'owner')
+                    step, = self.read('step', 'list', cwd=linked)
+                    args = ['step', verb, step['id'], '--owner', *extra]
+                    refused = self.run_cli(*args, cwd=linked)
+                    self.assertNotEqual(refused.returncode, 0)
+                    self.assertIn('main checkout', refused.stderr)
+                    self.assertTrue(path.is_file())
+                    self.assertEqual(self.read('step', 'list'), [step])
+                    outcome = self.read(*args)
+                    self.assertFalse(path.exists())  # no intervening refresh
+                    self.assertEqual(outcome['state'], verb.replace('-', '_'))
+                    self.assertEqual(self.read('step', 'show', step['id'])['state'], outcome['state'])
+
+    def test_linked_owner_edits_require_main(self):
+        import shlex
+        self.put('test-1')
+        self.put('test-2', status='deferred')
+        self.put('test-3')
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Demo', '-c', 'user.email=t@example.org', *args],
+                           cwd=self.root, check=True)
+        git('add', 'tickets')
+        git('commit', '-qm', 'base')
+        with tempfile.TemporaryDirectory() as branch:
+            git('worktree', 'add', '-q', '--detach', branch)
+            linked = Path(branch)
+            def snapshot():
+                roots = (self.root / 'tickets', linked / 'tickets', self.root / '.git/docket')
+                return {p: p.read_bytes() if p.is_file() else None
+                        for root in roots if root.exists() for p in (root, *root.rglob('*'))}
+
+            def refused(*args):
+                before = snapshot()
+                result = self.run_cli(*args, cwd=linked / 'tickets')
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn('main checkout', result.stderr)
+                self.assertIn(str(self.root.resolve()), result.stderr)
+                self.assertIn(shlex.join(['docket', *args]), result.stderr)
+                self.assertEqual(snapshot(), before)
+
+            approve = ('go', 'test-2', '--owner')
+            refused(*approve)
+            self.read('go', 'test-1', '--owner')
+            clear = ('go', 'test-1', '--clear', '--owner')
+            park = ('triage', 'test-1', 'park', '--owner', '--reason', "don't ship $yet")
+            bring = ('triage', 'test-2', 'bring-back', '--owner')
+            stale = ('triage', 'test-1', 'close-stale', '--owner')
+            wanted = ('triage', 'test-3', 'still-wanted', '--owner')
+            migrate = ('go', '--migrate', '--owner')
+            clean = ('check', '--clean-go', '--owner')
+            for args in (clear, park, bring, stale, wanted, migrate, clean, ('park-unmarked',)):
+                refused(*args)
+            self.assertIn('go', self.read('show', 'test-1'))
+            self.assertTrue(self.read('triage', '--backlog', cwd=linked))
+            self.read(*migrate)
+            self.read(*clean)
+            self.read(*bring)
+            self.assertEqual(self.read(*approve)['status'], 'open')
+            self.assertEqual(self.read(*clear)['status'], 'deferred')
+            self.read('go', 'test-1', '--owner')
+            self.assertEqual(self.read(*park)['status'], 'deferred')
+            self.read(*wanted)
+            self.assertEqual(self.read(*stale)['status'], 'closed')
 
     def test_linked_store(self):
         self.put('test-1')
@@ -98,7 +214,11 @@ class Commands(unittest.TestCase):
         with tempfile.TemporaryDirectory() as linked:
             git('worktree', 'add', '-q', '-b', 'other', linked)
             mark = self.read('go', 'test-1', '--owner')
-            self.assertEqual(self.read('ready', '--go', cwd=linked), [mark])
+            self.assertEqual(self.read('ready', '--go', cwd=linked),
+                             [dict(mark, pickup='unclaimed', pulls_checked=False)])
+            with unittest.mock.patch.dict(os.environ, HC_TERMINAL_ID='t8'):
+                hold = self.read('hold', 'test-1', '--reason', 'Split it', cwd=linked)
+            self.assertEqual(self.read('hold', '--list'), {'test-1': hold})
             self.read('build-limit', '--repo', '2', '--owner', cwd=linked)
             self.assertEqual((self.root / '.git/docket/build-limit').read_text().strip(), '2')
             for path in [linked, self.root]:
@@ -108,18 +228,24 @@ class Commands(unittest.TestCase):
             git('merge', '--ff-only', 'other')
             self.assertEqual(self.read('show', 'test-1')['go'], mark['go'])
             self.assertNotIn('go:', (self.root / 'tickets/test-1.md').read_text())
-            self.read('go', 'test-1', '--clear', '--owner', cwd=linked)
+            self.read('go', 'test-1', '--clear', '--owner')
+            record = self.root / '.git/docket/hold/test-1'
+            for _ in range(2):
+                self.assertFalse(self.read('hold', '--list', cwd=linked))
+                self.assertTrue(record.exists())
             self.assertFalse(self.read('ready', '--go'))
-            # A competing writer either sees the first timestamp or refuses a stale edit.
+            self.assertFalse(record.exists())
+            self.assertFalse(self.read('hold', '--list'))
+            # Main writers can contend for the checkout lock or see a stale ticket.
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(2) as pool:
                 results = list(pool.map(lambda p: self.run_cli('go', 'test-1', '--owner', cwd=p),
-                                        [linked, self.root]))
+                                        [self.root, self.root]))
             winner = self.read('show', 'test-1')['go']
             self.assertTrue(any(r.returncode == 0 for r in results))
             for result in results:
                 if result.returncode:
-                    self.assertIn('Ticket changed', result.stderr)
+                    self.assertRegex(result.stderr, 'Ticket changed|foreman-write-lock: File exists')
                 else:
                     self.assertEqual(json.loads(result.stdout)['go'], winner)
             with tempfile.TemporaryDirectory() as clone:
@@ -136,17 +262,23 @@ class Commands(unittest.TestCase):
         with tempfile.TemporaryDirectory() as linked:
             git('worktree', 'add', '-q', '-b', 'older', linked)
             self.put('test-2')
+            # An older branch cannot distinguish deleted tickets from newly filed ones.
             mark = self.read('go', 'test-2', '--owner')
+            with unittest.mock.patch.dict(os.environ, HC_TERMINAL_ID='t8'):
+                self.read('hold', 'test-2', '--reason', 'Split it')
+            self.assertFalse(self.read('hold', '--list', cwd=linked))
             check = self.run_cli('check', cwd=linked)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
             result = json.loads(check.stdout)
             self.assertTrue(result['valid'])
-            self.assertFalse(result.get('warnings'))
+            self.assertEqual(result['warnings'], ['ticket test-1 has no Go; run docket park-unmarked'])
             self.assertFalse(self.read('ready', '--go', cwd=linked))
             cleaned = self.run_cli('check', '--clean-go', '--owner', cwd=linked)
             self.assertNotEqual(cleaned.returncode, 0)
             self.assertIn('main checkout', cleaned.stderr)
-            self.assertEqual(self.read('ready', '--go'), [mark])
+            self.read('release', 'test-2')
+            self.assertEqual(self.read('ready', '--go'),
+                             [dict(mark, pickup='unclaimed', pulls_checked=False)])
             self.read('update', 'test-1', '--title', 'Change', cwd=linked)
             hook = self.root / '.git/hooks/pre-commit'
             hook.parent.mkdir(exist_ok=True)
@@ -158,7 +290,20 @@ class Commands(unittest.TestCase):
             (self.root / '.git/docket/go/test-2').write_text('{}')
             self.assertEqual(self.run_cli('check', cwd=linked).returncode, 2)
 
+    def test_obsolete_not_now_is_ignored(self):
+        self.read('build-limit', '1', '--owner')
+        self.put('test-1', status='deferred')
+        entry = self.root / '.git/docket/not-now/test-2'
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_text('0' * 64)
+        report = self.read('check')
+        self.assertTrue(report['valid'])
+        self.assertFalse(report.get('warnings'))
+        self.read('check', '--clean-go', '--owner')
+        self.assertTrue(entry.exists())
+
     def test_store_check(self):
+        self.read('build-limit', '1', '--owner')
         self.put('test-1')
         mark = self.read('go', 'test-1', '--owner')['go']
         path = self.root / '.git/docket/go/test-1'
@@ -169,8 +314,9 @@ class Commands(unittest.TestCase):
         path.rename(path.with_name('test-2'))
         report = self.read('check')
         self.assertTrue(report['valid'])
-        self.assertEqual(len(report['warnings']), 1)
-        self.assertIn('test-2', report['warnings'][0])
+        self.assertEqual(len(report['warnings']), 2)
+        self.assertIn('ticket test-1 has no Go; run docket park-unmarked', report['warnings'])
+        self.assertTrue(any('test-2' in warning for warning in report['warnings']))
         self.read('check', '--clean-go', '--owner')
         self.assertFalse(path.with_name('test-2').exists())
         for invalid in [{}, mark | {'by': 'agent'}, mark | {'at': 'today'}, mark | {'x': 1}]:
@@ -206,7 +352,146 @@ class Commands(unittest.TestCase):
         self.read('update', 'test-1', '--title', 'Changed')
         self.assertNotIn('go:', path.read_text())
 
-    def test_capacity_counts_terminals_and_applies_both_limits(self):
+    def capacity_fixture(self):
+        hc = self.root / 'hc'
+        hc.write_text('''#!/bin/sh
+echo "$@" >> calls
+echo '{"terminals":[]}'
+''')
+        hc.chmod(0o700)
+        os.environ.update(PATH=f'{self.root}:/usr/bin', XDG_CONFIG_HOME=str(self.root),
+                          XDG_RUNTIME_DIR=str(self.root / 'run'), HC_TERMINAL_ID='t8')
+        (self.root / 'run').mkdir()
+        (self.root / 'docket.toml').write_text('prefix = "test"\n')
+
+    def test_check_warns_only_until_global_limit_is_set(self):
+        self.capacity_fixture()
+        self.read('build-limit', '2', '--repo', '--owner')
+        warning = 'Global build limit unset. The owner can set it in Builds.'
+        self.assertIn(warning, self.read('check', '--json')['warnings'])
+        for limit in ['1', '0']:
+            self.read('build-limit', limit, '--owner')
+            self.assertFalse(self.read('check', '--json').get('warnings'))
+
+    def test_capacity_requires_global_limit(self):
+        self.capacity_fixture()
+        self.put('test-1')
+        self.read('go', 'test-1', '--owner')
+        for repo_limit in [None, 2]:
+            if repo_limit:
+                self.read('build-limit', str(repo_limit), '--repo', '--owner')
+            result = self.read('capacity', '--json')
+            self.assertEqual(result['status'], 'global limit unset')
+            self.assertIsNone(result['limit'])
+            self.assertIsNone(result['remaining'])
+            self.assertEqual(result['next'], [])
+        for limit, status, ids in [(1, 'available', ['test-1']), (0, 'limit reached', [])]:
+            self.read('build-limit', str(limit), '--owner')
+            result = self.read('capacity', '--json')
+            self.assertEqual((result['status'], result['remaining'], result['next']),
+                             (status, limit, ids))
+
+    def test_slot_waits_agree_across_commands(self):
+        self.capacity_fixture()
+        ids = ['test-2', 'test-1']
+        for priority, ident in enumerate(ids):
+            self.put(ident, priority=priority)
+            self.read('go', ident, '--owner')
+        hc = self.root / 'hc'
+        hc.write_text('''#!/bin/sh
+case "$1" in
+ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
+get) echo '{"state":"live","labels":{"ticket":"test-9"}}' ;;
+esac
+''')
+        for limit, repo, slots, why in [
+            ('--clear', '--clear', 0, 'limit_unset'),
+            ('1', '--clear', 0, 'limit_reached'),
+            ('3', '1', 0, 'limit_reached'),
+            ('3', '--clear', 2, None),
+            ('2', '--clear', 1, 'limit_reached'),
+            ('--clear', '--clear', None, None),
+        ]:
+            with self.subTest(limit=limit, repo=repo, slots=slots):
+                self.read('build-limit', limit, '--owner')
+                self.read('build-limit', repo, '--repo', '--owner')
+                if slots is None:
+                    hc.write_text('#!/bin/sh\nexit 1\n')
+                cap = self.read('capacity', '--json')
+                ready = self.read('ready', '--go', '--json')
+                stalled = self.read('stalled', '--json')['tickets']
+                accounts = {r['id']: r['accounted'] for r in stalled}
+                self.assertEqual(cap['next'], ids[:slots or 0])
+                self.assertEqual([r['id'] for r in ready], ids)
+                for row in ready:
+                    account = accounts[row['id']]
+                    if row['id'] in ids[:slots]:
+                        self.assertEqual(row['pickup'], 'unclaimed')
+                        self.assertNotIn('why', row)
+                        self.assertEqual(account['kind'], 'stalled')
+                    else:
+                        self.assertEqual(row['pickup'], 'waiting_for_slot')
+                        self.assertEqual(row['why'], why)
+                        self.assertEqual(account, dict(kind='waiting_for_slot', why=why))
+                if slots is not None:
+                    self.assertEqual(cap['excluded']['waiting_for_slot'], len(ids) - slots)
+
+    def test_stopped_turn_outranks_slot_wait_and_wait_accounts_for_dependants(self):
+        self.capacity_fixture()
+        for ident, blockers in [('test-1', []), ('test-2', []), ('test-3', ['test-2'])]:
+            self.put(ident, blocked_by=blockers)
+            self.read('go', ident, '--owner')
+        (self.root / 'hc').write_text('''#!/bin/sh
+case "$1" in
+ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
+get) echo '{"state":"live","labels":{"ticket":"test-1"},"status":{"state":"done"}}' ;;
+esac
+''')
+        self.assertEqual([r['pickup'] for r in self.read('ready', '--go', '--json')],
+                         ['turn_ended', 'waiting_for_slot'])
+        self.assertEqual({r['id']: r['accounted']['kind'] for r in self.read('stalled', '--json')['tickets']},
+                         {'test-1': 'turn_ended', 'test-2': 'waiting_for_slot', 'test-3': 'blocked_by'})
+        counts = self.read('capacity', '--json')['excluded']
+        self.assertEqual((counts['turn_ended'], counts['waiting_for_slot']), (1, 1))
+
+    def test_capacity_filters_pickup_before_filling_slots(self):
+        self.capacity_fixture()
+        for ident in ['test-1', 'test-2', 'test-3', 'test-4', 'test-5', 'test-6']:
+            self.put(ident)
+            self.read('go', ident, '--owner')
+        self.read('hold', 'test-1', '--reason', 'Rescope')
+        self.read('hold', 'test-2', '--reason', 'Check', '--waits-on', 'owner')
+        self.read('step', 'create', 'Verify', '--then', 'Ship', '--ticket', 'test-3')
+        self.read('hold', 'test-4', '--reason', 'Review')
+        self.read('update', 'test-4', '--status', 'in_progress')
+        self.assertFalse(self.read('ready', '--go', '--unclaimed'))
+        self.read('build-limit', '4', '--owner')
+        free = self.read('ready', '--go', '--unclaimed')
+        self.assertEqual([t['id'] for t in free], ['test-5', 'test-6'])
+        for slots, expected in [(1, ['test-5']), (0, [])]:
+            self.read('build-limit', str(slots), '--repo', '--owner')
+            result = self.read('capacity', '--json')
+            self.assertEqual(result['next'], expected)
+            self.assertEqual(result['excluded'], dict(held=1, waiting_on_you=2, building=1,
+                                                      waiting_for_slot=2 - slots))
+
+    def test_capacity_respects_foreign_blocker(self):
+        self.capacity_fixture()
+        other = self.root / 'other'
+        subprocess.run(['git', 'init', '-q', str(other)], check=True)
+        (other / 'tickets').mkdir()
+        (other / 'docket.toml').write_text('prefix = "other"\n')
+        (other / 'tickets/other-1.md').write_text(ticket('other-1'))
+        (self.root / 'docket').mkdir()
+        (self.root / 'docket/config.toml').write_text(f'repos = ["{other}"]\n')
+        self.put('test-1', blocked_by=['other-1'])
+        self.read('build-limit', '1', '--owner')
+        self.read('go', 'test-1', '--owner')
+        self.assertEqual(self.read('capacity')['next'], [])
+        self.read('close', 'other-1', '--reason', 'Done', cwd=other)
+        self.assertEqual(self.read('capacity')['next'], ['test-1'])
+
+    def test_capacity_counts_distinct_builds_and_applies_both_limits(self):
         from unittest.mock import patch
         for ident in ['test-1', 'test-2', 'test-3']:
             self.put(ident, priority=1 if ident == 'test-3' else 2,
@@ -227,10 +512,11 @@ esac
             result = self.read('capacity')
             self.assertIsNone(result['limit'])
             self.assertIsNone(result['remaining'])
-            self.assertEqual(result['running'], 3)
-            self.assertCountEqual(result['ids'], ['test-1', 'test-1', 'other-1'])
-            self.assertEqual(result['next'], ['test-3', 'test-2'])
-            self.assertEqual([t['id'] for t in self.read('ready', '--go')], result['next'])
+            self.assertEqual(result['running'], 2)
+            self.assertCountEqual(result['ids'], ['test-1', 'other-1'])
+            self.assertEqual(result['next'], [])
+            self.assertEqual(result['excluded']['building'], 1)
+            self.assertEqual([t['id'] for t in self.read('ready', '--go')], ['test-3', 'test-2'])
             config = self.root / 'docket/config.toml'
             config.parent.mkdir()
             original = ('# Keep this\nrepos = ["~/demo"]\ncoordinator = "t1"\n'
@@ -238,15 +524,15 @@ esac
             config.write_text(original)
             self.assertIn('owner', self.run_cli('build-limit', '4').stderr)
             self.assertEqual(config.read_text(), original)
-            self.read('build-limit', '4', '--owner')
+            self.read('build-limit', '3', '--owner')
             result = self.read('capacity')
-            self.assertEqual((result['limit'], result['remaining'], result['next']), (4, 1, ['test-3']))
+            self.assertEqual((result['limit'], result['remaining'], result['next']), (3, 1, ['test-3']))
             self.read('build-limit', '1', '--repo', '--owner')
             expected = tomllib.loads(original)
-            expected['builds'] = {'global': 4}
+            expected['builds'] = {'global': 3}
             self.assertEqual(tomllib.loads(config.read_text()), expected)
             result = self.read('capacity')
-            self.assertEqual((result['repo_limit'], result['repo_running']), (1, 2))
+            self.assertEqual((result['repo_limit'], result['repo_running']), (1, 1))
             self.assertEqual((result['remaining'], result['next']), (0, []))
             self.read('build-limit', '--clear', '--repo', '--owner')
             self.read('build-limit', '0', '--owner')
@@ -261,6 +547,7 @@ esac
             os.environ['PATH'] = str(self.root)
             result = self.read('capacity')
             self.assertIsNone(result['running'])
+            self.assertIsNone(result['excluded'])
             fallback = self.run_cli('ready', '--go')
             self.assertIn('liveness unknown', fallback.stderr)
             self.assertEqual([t['id'] for t in json.loads(fallback.stdout)], ['test-1', 'test-2'])

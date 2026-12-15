@@ -69,12 +69,32 @@ fn resolve(root: &Path, name: &str) -> Result<(Route, PathBuf), String> {
 }
 
 use crate::{
-    Event, Shell, State,
+    Event, Shell,
     markdown::{self, Block, Span, Style},
     theme::Theme,
 };
 use gpui::{Div, div, prelude::*, rgb};
 use std::{io::Read, sync::Arc};
+
+pub(super) fn link(
+    id: impl Into<gpui::ElementId>,
+    label: impl IntoElement,
+    t: Theme,
+    cx: &Context<Shell>,
+    active: bool,
+    open: impl Fn(&mut Shell, &mut Context<Shell>) + 'static,
+) -> gpui::Stateful<Div> {
+    div().id(id).min_w_0().child(label).when(active, |item| {
+        item.cursor_pointer()
+            .text_color(rgb(t.accent))
+            .hover(Styled::underline)
+            .on_click(cx.listener(move |s, event, _, cx| {
+                if s.selection.is_click(event) {
+                    open(s, cx);
+                }
+            }))
+    })
+}
 
 fn relative(root: &Path, path: &Path) -> Result<String, String> {
     path.strip_prefix(root)
@@ -119,8 +139,15 @@ struct Page {
     name: String,
     source: String,
     blocks: Arc<[Block]>,
+    picture: Option<Arc<gpui::Image>>,
 }
 impl Evidence {
+    pub(super) fn name(&self) -> Option<&str> {
+        Some(&self.page.as_ref()?.name)
+    }
+    pub(super) fn is_open(&self) -> bool {
+        self.page.is_some() || self.error.is_some()
+    }
     pub(super) fn clear(&mut self) {
         self.page = None;
         self.error = None;
@@ -174,28 +201,54 @@ fn folder(root: &Path, path: &Path) -> Result<Vec<Block>, String> {
 }
 
 impl Shell {
-    pub(super) fn evidence_root(&self) -> Option<&Path> {
-        let root = &self.repo()?.root;
-        if matches!(self.screen, State::Questions | State::Evidence) {
-            self.model.as_ref()?.roots.get(root).map(PathBuf::as_path)
+    pub(super) fn evidence_root(&self, decision: bool) -> Option<&Path> {
+        if decision {
+            self.model
+                .as_ref()?
+                .roots
+                .get(self.decision_root()?)
+                .map(PathBuf::as_path)
         } else {
-            Some(root)
+            Some(&self.repo()?.root)
         }
     }
-    fn page(&self, name: &str) -> Result<Page, String> {
-        let canonical = self
-            .evidence_root()
-            .ok_or("No repository.")?
-            .canonicalize()
-            .map_err(|e| e.to_string())?;
+    fn page(&self, name: &str, decision: bool) -> Result<Page, String> {
+        let index = if decision {
+            self.model
+                .as_ref()
+                .and_then(|m| {
+                    m.repos
+                        .iter()
+                        .position(|r| Some(r.root.as_path()) == self.decision_root())
+                })
+                .ok_or("No decision project")?
+        } else {
+            self.ticket_index().ok_or("No ticket project")?
+        };
+        self.page_at(index, name, decision)
+    }
+    fn page_at(&self, index: usize, name: &str, decision: bool) -> Result<Page, String> {
+        let model = self.model.as_ref().ok_or("No repository.")?;
+        let repo = model
+            .repos
+            .get(index)
+            .and_then(|r| r.readable())
+            .ok_or("No repository.")?;
+        let root = if decision {
+            model.roots.get(&repo.root).ok_or("No repository.")?
+        } else {
+            &repo.root
+        };
+        let canonical = root.canonicalize().map_err(|e| e.to_string())?;
         let root = canonical.as_path();
         let mut source = name.to_owned();
-        let blocks = if let Some(ticket) = self.repo().and_then(|repo| repo.get(name)) {
+        let mut picture = None;
+        let blocks = if let Some(ticket) = repo.get(name) {
             source = format!("tickets/{}.md", ticket.id);
             markdown::parse(&format!(
                 "# {}\n\n{} · P{}\n\n{}",
                 ticket.title,
-                ticket.status.as_str(),
+                ticket.status().label(),
                 ticket.priority,
                 ticket.body
             ))
@@ -210,20 +263,112 @@ impl Shell {
                     source.clear();
                     folder(root, &path)?
                 }
-                Route::Image | Route::Desktop | Route::Browser => {
-                    return Err("Document changed type.".into());
+                Route::Desktop => {
+                    let text = crate::drawer::read_path(root, &relative(root, &path)?)
+                        .map_err(|_e| format!("Could not read {name} as text."))?;
+                    vec![Block {
+                        kind: markdown::Kind::Code,
+                        spans: vec![Span {
+                            image: false,
+                            text,
+                            style: Style::default(),
+                        }],
+                        ..Block::default()
+                    }]
                 }
+                Route::Image => {
+                    picture = Some(image(root, name)?);
+                    Vec::new()
+                }
+                Route::Browser => return Err("Only local documents open here.".into()),
             }
         };
         Ok(Page {
             name: name.to_owned(),
             source,
             blocks: blocks.into(),
+            picture,
         })
     }
+    pub(super) fn history_page(
+        &self,
+        index: usize,
+        name: Option<&str>,
+        decision: bool,
+    ) -> Option<Evidence> {
+        let Ok(page) = name
+            .map(|name| self.page_at(index, name, decision))
+            .transpose()
+        else {
+            return None;
+        };
+        Some(Evidence {
+            page,
+            ..Evidence::default()
+        })
+    }
+    pub(super) fn open_step_link(&mut self, name: &str) {
+        self.begin_visit();
+        self.desk.step_preview.clear();
+        match self.page(name, true) {
+            Ok(page) => self.desk.step_preview.page = Some(page),
+            Err(error) => self.desk.step_preview.error = Some(error),
+        }
+        self.scroll.preview = gpui::ScrollHandle::default();
+    }
+    pub(super) fn step_document(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let preview = &self.desk.step_preview;
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .p_3()
+            .gap_2()
+            .child(
+                div().flex().child(
+                    t.button("step-back", "Back to steps".into(), false)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.begin_visit();
+                            s.desk.step_preview.clear();
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(
+                div()
+                    .id("step-document")
+                    .track_scroll(&self.scroll.preview)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .when_some(preview.error.clone(), |d, error| {
+                        d.child(div().text_color(rgb(t.colors[2])).child(error))
+                    })
+                    .children(self.render_page(preview, None, true, t, cx)),
+            )
+    }
     pub(super) fn refresh_evidence(&mut self) {
+        if let Some(name) = self.desk.step_preview.name() {
+            match self.page(name, true) {
+                Ok(page) => self.desk.step_preview.page = Some(page),
+                Err(error) => {
+                    self.desk.step_preview.clear();
+                    self.desk.step_preview.error = Some(error);
+                }
+            }
+        }
+        if let Some(page) = &self.desk.preview.page {
+            match self.page(&page.name, true) {
+                Ok(updated) => self.desk.preview.page = Some(updated),
+                Err(error) => {
+                    self.desk.preview.clear();
+                    self.desk.preview.error = Some(error);
+                }
+            }
+        }
         if let Some(page) = &self.evidence.page {
-            match self.page(&page.name) {
+            match self.page(&page.name, false) {
                 Ok(page) => self.evidence.page = Some(page),
                 Err(e) => {
                     self.evidence.clear();
@@ -233,18 +378,49 @@ impl Shell {
         }
     }
     pub(super) fn evidence_view(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        let page = self.evidence.page.as_ref()?;
-        let prose = crate::prose::Prose::new(t, self, cx).document(&page.source, &page.blocks);
+        self.render_page(&self.evidence, None, false, t, cx)
+    }
+    pub(super) fn preview_view(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        if let Some(error) = &self.desk.preview.error {
+            return Some(div().text_color(rgb(t.colors[2])).child(error.clone()));
+        }
+        self.render_page(&self.desk.preview, self.desk.question.clone(), false, t, cx)
+    }
+    fn render_page(
+        &self,
+        data: &Evidence,
+        question: Option<String>,
+        step: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let page = data.page.as_ref()?;
+        let prose = crate::prose::Prose::new(t, self, cx)
+            .step_document(step)
+            .question(question)
+            .document(&page.source, &page.blocks);
         Some(
             div()
                 .flex()
                 .flex_col()
-                .child(div().text_color(rgb(t.accent)).child(page.name.clone()))
+                .child(
+                    div()
+                        .text_color(rgb(t.accent))
+                        .when(step, crate::hit!(format!("Step document {}", page.name)))
+                        .child(prose.plain(page.name.clone())),
+                )
+                .when_some(page.picture.clone(), |d, picture| {
+                    d.child(
+                        gpui::img(picture)
+                            .w_full()
+                            .object_fit(gpui::ObjectFit::Contain),
+                    )
+                })
                 .children(
                     page.blocks
                         .iter()
                         .enumerate()
-                        .map(|(i, b)| prose.block(i, b)),
+                        .map(|(i, b)| prose.block(i, b).map(crate::hit!("preview text"))),
                 ),
         )
     }
@@ -259,11 +435,17 @@ impl Shell {
         }
         self.evidence.error = None;
         let root = self
-            .evidence_root()
+            .evidence_root(question.is_some())
             .ok_or("No repository.")?
             .canonicalize()
             .map_err(|e| e.to_string())?;
-        let ticket = self.repo().is_some_and(|repo| repo.get(name).is_some());
+        let repo = if question.is_some() {
+            self.decision_checkout()
+                .and_then(crate::model::Checkout::readable)
+        } else {
+            self.repo()
+        };
+        let ticket = repo.is_some_and(|repo| repo.get(name).is_some());
         let name = if ticket {
             name.to_owned()
         } else {
@@ -292,14 +474,23 @@ impl Shell {
                             paths.len().saturating_sub(1)
                         });
                     self.viewer = Some(crate::viewer::Viewer::open(root, paths, index)?);
+                    self.desk.image_question = question.map(str::to_owned);
+                    if question.is_some() {
+                        self.layout(crate::desk::Event::Decisions);
+                        self.desk.question.clone_from(&self.desk.image_question);
+                    }
                     return Ok(());
                 }
                 Route::Folder | Route::Markdown => relative(&root, &path)?,
             }
         };
-        let page = self.page(&name)?;
+        let page = self.page(&name, question.is_some())?;
+        self.begin_visit();
         if let Some(id) = question {
-            self.transition(Event::Inspect, Some(id.to_owned()))?;
+            self.decision_transition(Event::Inspect, Some(id.to_owned()))?;
+            self.scroll.preview = gpui::ScrollHandle::default();
+            self.desk.preview.page = Some(page);
+            return Ok(());
         } else if !self.screen.document() {
             self.transition(Event::OpenDocument, Some(name))?;
         }
@@ -318,7 +509,7 @@ impl Shell {
             .collect::<Vec<_>>();
         let path = format!("{prefix}{name}");
         if matches!(
-            resolve(self.evidence_root().ok_or("No repo.")?, &path),
+            resolve(self.evidence_root(false).ok_or("No repo.")?, &path),
             Ok((Route::Markdown, _))
         ) {
             return self.transition(Event::OpenDocument, Some(name.into()));

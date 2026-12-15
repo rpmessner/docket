@@ -7,8 +7,499 @@ use gpui::{
 };
 use std::{fs, io::Write, time::Duration};
 
+use crate::pulls::tests::HEAD;
+mod answered;
+mod divider;
+mod finished;
+mod history;
 mod list;
+mod pane_pulls;
+mod projects;
+mod selection;
+
+pub(super) fn isolate_herdr() {
+    use std::env;
+    let recording = env::var_os("DOCKET_WAKE_TEST").is_some()
+        || env::var_os("DOCKET_TEST_PULL_NOTICE").is_some();
+    let client = recording.then(|| {
+        let dir = env::temp_dir();
+        let runtime = dir.join("runtime");
+        assert_eq!(
+            env::var_os("XDG_RUNTIME_DIR").as_deref(),
+            Some(runtime.as_os_str())
+        );
+        let hc = dir.join("hc");
+        assert!(hc.symlink_metadata().expect("recording hc").is_file());
+        assert!(
+            fs::read(&hc)
+                .expect("recording script")
+                .starts_with(b"#!/bin/sh\n")
+        );
+        hc
+    });
+    docket_core::herdr::isolate_client(client.as_deref()).expect("fixed Herdr fixture");
+}
+
+#[test]
+fn ordinary_window_tests_cannot_contact_herdr() {
+    isolate_herdr();
+    assert_eq!(
+        docket_core::herdr::snapshot().expect_err("no hc").kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+}
+
+fn isolated_homes(runner: &mut std::process::Command, dir: &std::path::Path) {
+    runner
+        .env("XDG_RUNTIME_DIR", dir.join("runtime"))
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_STATE_HOME", dir.join("state"))
+        .env("XDG_CONFIG_HOME", dir.join("config"));
+}
+
+fn scratch_homes(dir: &std::path::Path) -> [(&'static str, std::path::PathBuf); 4] {
+    [
+        ("XDG_RUNTIME_DIR", dir.join("runtime")),
+        ("XDG_DATA_HOME", dir.to_owned()),
+        ("XDG_CONFIG_HOME", dir.to_owned()),
+        ("XDG_STATE_HOME", dir.to_owned()),
+    ]
+}
+
+#[derive(Default)]
+pub(super) struct Targets(
+    std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>>,
+    std::collections::BTreeMap<String, gpui::Pixels>,
+);
+#[derive(Default)]
+pub(super) struct TextTargets(pub std::collections::BTreeMap<String, gpui::TextLayout>);
+impl gpui::Global for TextTargets {}
+impl gpui::Global for Targets {}
+pub(super) fn target(name: impl Into<String>) -> impl gpui::IntoElement {
+    use gpui::Styled;
+    let name = name.into();
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, (), window, cx| {
+            let font = window.text_style().font_size.to_pixels(window.rem_size());
+            let targets = cx.default_global::<Targets>();
+            targets.1.insert(name.clone(), font);
+            targets.0.insert(name, bounds);
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+pub(super) fn bounds(cx: &gpui::App, label: &str) -> gpui::Bounds<gpui::Pixels> {
+    let items = &cx.global::<Targets>().0;
+    *items
+        .get(label)
+        .unwrap_or_else(|| panic!("missing {label}: {:?}", items.keys()))
+}
+
+#[test]
+fn split_preserves_ticket_while_answering() {
+    use docket_wire::{Action, Reply, Response};
+    for view in [
+        Action::Board,
+        Action::List,
+        Action::Graph(None),
+        Action::Timeline,
+    ] {
+        let mut s = Session::open();
+        let (_, id) = s.ask(None);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.request(Request::Send(view));
+            let ticket = shell.state().screen;
+            let reply = shell
+                .request(Request::Send(Action::Answer(id, Response::Accept)))
+                .0;
+            assert!(matches!(reply, Reply::State(_)), "{reply:?}");
+            assert_eq!(
+                serde_json::to_value(shell.state()).expect("state")["tickets"],
+                ticket
+            );
+        });
+    }
+}
+
+#[test]
+fn focus_and_narrow_toggle_keep_each_selection_and_scroll() {
+    use docket_wire::Action;
+    for width in [859., 860.] {
+        let mut s = Session::sized(width, 480.);
+        let (_, id) = s.ask(None);
+        s.draw();
+        s.hit("List");
+        if width < 860. {
+            s.hit("Decisions");
+        }
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.request(Request::Send(Action::Question(id.clone())));
+            shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
+        });
+        s.draw();
+        let offset = s.state().scroll.questions;
+        assert!(offset[1] < 0.);
+        if width < 860. {
+            s.hit("Tickets");
+        } else {
+            s.hit("Focus tickets");
+        }
+        assert_eq!(s.state().screen, "List");
+        s.hit("test-1.1");
+        assert_eq!(s.state().screen, "ListReading");
+        assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
+        s.hit("Close");
+        if width < 860. {
+            s.hit("Decisions");
+        } else {
+            s.hit("Show decisions");
+        }
+        let after = s.state();
+        assert_eq!(after.question, Some(id));
+        assert_eq!(after.scroll.questions, offset);
+    }
+}
+#[test]
+fn repo_change_restores_evidence_and_blocks_stale_answers() {
+    use docket_wire::{Action, Reply, Response};
+    let mut s = Session::open();
+    let (store, id) = s.ask(None);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.request(Request::Send(Action::Evidence(id.clone(), 0)));
+    });
+    s.draw();
+    s.hit("test-1.1");
+    assert_eq!(s.state().close_to.as_deref(), Some("Evidence"));
+    s.hit("Close");
+    assert_eq!(s.state().decisions, "Evidence");
+    s.hit("beta");
+    let state = s.state();
+    assert_eq!(state.question, None);
+    assert_eq!(state.decisions, "Questions");
+    assert_eq!(state.repo.as_deref(), Some("beta"));
+    let mut line = serde_json::to_value(state).expect("serialize state");
+    assert!(line.get("decision_repo").is_none());
+    line["decision_repo"] = "alpha".into();
+    let old: docket_wire::WindowState = serde_json::from_value(line).expect("read old state");
+    assert_eq!(old.repo.as_deref(), Some("beta"));
+    s.shell.update(&mut s.app, |shell, _| {
+        assert!(matches!(
+            shell
+                .request(Request::Send(Action::Answer(id.clone(), Response::Accept)))
+                .0,
+            Reply::Error(_)
+        ));
+    });
+    assert_eq!(store.show(&id).expect("unchanged").history.len(), 0);
+    s.hit("alpha");
+    assert_eq!(s.state().decisions, "Evidence");
+    assert_eq!(s.state().question, Some(id));
+}
+#[test]
+fn repo_switch_restores_question_draft_and_finder() {
+    use gpui::EntityInputHandler;
+    let mut s = Session::open();
+    let (_, id) = s.ask(None);
+    s.draw();
+    s.hit("question badge");
+    let editor = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            editor.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "unfinished", w, cx);
+            });
+        })
+        .expect("type answer");
+    s.hit("Timeline");
+    s.hit("beta");
+    assert_eq!(s.state().question, None);
+    s.hit("List");
+    s.hit("Pull requests");
+    s.hit("alpha");
+    assert_eq!(s.state().tickets, "Timeline");
+    assert_eq!(s.state().decisions, "Questions");
+    assert_eq!(s.state().question, Some(id.clone()));
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert_eq!(shell.inbox.editors[&id].read(cx).text, "unfinished");
+    });
+    s.hit("beta");
+    assert_eq!(s.state().tickets, "List");
+    assert_eq!(s.state().decisions, "Pulls");
+}
+#[test]
+fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::sized(1198., 689.);
+    let long = SAMPLE.replace(
+        r#""body":"""#,
+        &format!(r#""body":"{}""#, "Paragraph.\\n\\n".repeat(50)),
+    );
+    stub(s.dir.path(), &format!("echo '{long}'"));
+    s.hit("Pull requests");
+    s.draw();
+    s.hit("pull row");
+    assert_eq!(s.state().screen, "PullReading");
+    fs::File::create_new(s.dir.path().join("beta/docket.toml"))
+        .expect("config")
+        .write_all(b"prefix='test'\n")
+        .expect("write");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.scroll.pull_card.set_offset(point(px(0.), px(-60.)));
+    });
+    s.draw();
+    let beta = SAMPLE.replace("alpha", "beta");
+    stub(s.dir.path(), &format!("echo '{beta}'"));
+    s.hit("beta");
+    s.draw();
+    assert_eq!(s.state().screen, "Pulls");
+    s.hit("Approve");
+    s.draw();
+    let store = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
+    assert!(store.list().expect("cards").iter().any(|q| q.approves(
+        "https://github.com/demo/beta/pull/7",
+        HEAD,
+        false
+    )));
+    assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 1);
+    stub(s.dir.path(), &format!("echo '{long}'"));
+    s.hit("alpha");
+    s.draw();
+    assert_eq!(s.state().screen, "PullReading");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(
+            shell.desk.pull.as_deref(),
+            Some("https://github.com/demo/alpha/pull/7")
+        );
+        assert_eq!(shell.scroll.pull_card.offset().y, px(-60.));
+    });
+}
+#[test]
+fn pull_card_survives_ticket_and_question_navigation() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    let (_, id) = s.ask(None);
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.draw();
+    s.hit("question badge");
+    s.reveal("Pull requests", "›");
+    s.hit("Pull requests");
+    s.draw();
+    s.hit("pull row");
+    s.hit("Timeline");
+    assert_eq!(s.state().decisions, "PullReading");
+    s.reveal("Questions", "‹");
+    s.hit("Questions");
+    assert_eq!(s.state().question, Some(id));
+    s.reveal("Pull requests", "›");
+    s.hit("Pull requests");
+    assert_eq!(s.state().screen, "PullReading");
+    assert_eq!(s.state().tickets, "Timeline");
+    s.hit("Approve");
+}
+#[test]
+fn repo_pull_count_reaches_approval_in_two_clicks_even_from_hidden_decisions() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    for width in [760., 1198.] {
+        let mut s = Session::sized(width, 689.);
+        let (store, _) = s.ask(None);
+        stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+        s.shell.update(&mut s.app, Shell::start_pulls);
+        s.draw();
+        s.draw();
+        if width >= 860. {
+            let height = s.bounds("Focus tickets").size.height;
+            s.hit("Focus tickets");
+            assert_eq!(s.bounds("Show decisions").size.height, height);
+        }
+        s.hit("waiting pulls alpha");
+        s.hit("Approve");
+        assert!(store.list().expect("cards").iter().any(|q| q.approves(
+            "https://github.com/demo/alpha/pull/7",
+            HEAD,
+            false
+        )));
+    }
+}
+#[test]
+fn pull_list_and_card_scroll_survive_switching_decision_tabs() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::sized(1198., 490.);
+    let sample = SAMPLE.replace(
+        r#""body":"""#,
+        &format!(r#""body":"{}""#, "Long paragraph.\\n\\n".repeat(30)),
+    );
+    let rows = (1..=5)
+        .map(|n| {
+            sample
+                .trim_matches(['[', ']'])
+                .replace("\"number\":7", &format!("\"number\":{n}"))
+                .replace("pull/7", &format!("pull/{n}"))
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    stub(s.dir.path(), &format!("echo '[{rows}]'"));
+    s.hit("Pull requests");
+    s.draw();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.scroll.pulls.set_offset(point(px(0.), px(-50.)));
+    });
+    s.draw();
+    s.hit("Questions");
+    s.hit("Pull requests");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(shell.scroll.pulls.offset().y, px(-50.));
+        shell.request(Request::Send(docket_wire::Action::Select(
+            "https://github.com/demo/alpha/pull/1".into(),
+        )));
+    });
+    s.draw();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.scroll.pull_card.set_offset(point(px(0.), px(-60.)));
+    });
+    s.draw();
+    s.hit("Questions");
+    s.hit("Pull requests");
+    s.hit("test-1.1");
+    assert_eq!(s.state().close_to.as_deref(), Some("PullReading"));
+    s.hit("Close");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(shell.scroll.pull_card.offset().y, px(-60.));
+    });
+    s.hit("Close");
+    s.shell.update(&mut s.app, |shell, _| {
+        assert_eq!(shell.scroll.pulls.offset().y, px(-50.));
+    });
+}
+#[test]
+fn narrow_toggle_remembers_pulls() {
+    let mut s = Session::sized(750., 610.);
+    s.hit("Decisions");
+    s.hit("Pull requests");
+    s.hit("Tickets");
+    assert_eq!(s.state().screen, "Dashboard");
+    s.hit("Decisions");
+    assert_eq!(s.state().screen, "Pulls");
+}
+#[test]
+fn narrow_remembers_ticket() {
+    use docket_wire::Action;
+    let mut s = Session::sized(859., 600.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.request(Request::Send(Action::Timeline));
+        shell.request(Request::Send(Action::Questions));
+        let state = serde_json::to_value(shell.state()).expect("state");
+        assert_eq!(state["layout"], "NarrowDecisions");
+        assert_eq!(state["tickets"], "Timeline");
+    });
+}
 mod wake;
+
+#[test]
+fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
+    let mut s = Session::sized(1198., 689.);
+    drop(s.ask(None));
+    for finder in ["Graph", "Timeline", "List", "Board"] {
+        s.hit(finder);
+        let before = s.state().tickets;
+        s.hit("Go");
+        s.hit("read go test-1.1");
+        assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+        s.hit("Close");
+        assert_eq!(s.state().tickets, before);
+        assert_eq!(s.state().screen, "Go");
+        s.hit("waiting questions alpha");
+        assert_eq!(s.state().screen, "Questions");
+    }
+}
+
+#[test]
+fn go_tab_reads_and_marks_in_the_selected_checkout() {
+    for width in [658., 860., 1198., 1600.] {
+        let mut s = Session::sized(width, 689.);
+        s.hit("waiting go beta");
+        assert_eq!(s.state().decisions, "Go");
+        s.hit("read go test-1.1");
+        assert_eq!(s.state().close_to.as_deref(), Some("Go"));
+        s.hit("Close");
+        assert_eq!(s.state().screen, "Go");
+        let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
+        s.hit("Mark go");
+        assert!(mark.exists());
+        assert!(!s.dir.path().join("alpha/.git/docket/go/test-1.1").exists());
+        s.hit("Undo");
+        assert!(!mark.exists());
+        s.hit("alpha");
+        s.hit("Questions");
+        s.hit("beta");
+        assert_eq!(s.state().decisions, "Go");
+        assert_eq!(s.state().backlog_by_repo[&s.dir.path().join("beta")], 1);
+        let mut s = Session::sized(width, 689.);
+        s.hit("waiting go beta");
+        let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
+        s.hit("Mark all go");
+        assert!(!mark.exists());
+        s.hit("Confirm");
+        assert!(mark.exists());
+        s.hit("Undo");
+        assert!(!mark.exists());
+    }
+}
+
+#[test]
+fn foreign_blocker_opens_from_go_and_ticket_reader() {
+    for width in [658., 1198.] {
+        let dir = tempfile::tempdir().expect("fixture");
+        let mut model = Model::default();
+        for (name, id, blockers) in [("alpha", "aa-1", "[\"bb-1\"]"), ("beta", "bb-1", "[]")] {
+            let root = dir.path().join(name);
+            fs::create_dir_all(root.join("tickets")).expect("tickets");
+            assert!(
+                std::process::Command::new("git")
+                    .args(["init", "-q"])
+                    .current_dir(&root)
+                    .status()
+                    .expect("git")
+                    .success()
+            );
+            let text = include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+                .replace("test-1", id)
+                .replace("Read me", &format!("Work in {name}"))
+                .replace("blocked_by: []", &format!("blocked_by: {blockers}"));
+            fs::File::create_new(root.join(format!("tickets/{id}.md")))
+                .expect("fixture")
+                .write_all(text.as_bytes())
+                .expect("write");
+            model.routing.repos.push(root);
+        }
+        for root in model.routing.repos.clone() {
+            let repo = docket_core::Repository::load_with(&root, Some(&model.routing.repos))
+                .expect("load");
+            if let Some(ticket) = repo.get("aa-1") {
+                assert_eq!(
+                    ticket.foreign_blockers["bb-1"].title.as_deref(),
+                    Some("Work in beta")
+                );
+            }
+            model.add_repo(repo);
+        }
+        let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
+        shell.model = Some(model);
+        let mut s = Session::with_shell(shell, dir, width, 689.);
+        if width < 800. {
+            s.hit("Decisions");
+        }
+        s.hit("Go");
+        s.hit("read go aa-1");
+        assert_eq!(s.state().ticket_selection.as_deref(), Some("aa-1"));
+        s.hit("Waiting on bb-1");
+        assert_eq!(s.state().repo.as_deref(), Some("beta"));
+        assert_eq!(s.state().ticket_selection.as_deref(), Some("bb-1"));
+    }
+}
 
 struct Session {
     app: HeadlessAppContext,
@@ -16,6 +507,9 @@ struct Session {
     shell: Entity<Shell>,
     dir: tempfile::TempDir,
 }
+mod machines;
+mod new_decisions;
+
 impl Session {
     fn open() -> Self {
         Self::sized(1000., 720.)
@@ -64,6 +558,9 @@ impl Session {
             model.add_repo(docket_core::Repository::load(&repo).expect("load"));
         }
         shell.model = Some(model);
+        Self::with_shell(shell, dir, width, height)
+    }
+    fn with_shell(shell: Shell, dir: tempfile::TempDir, width: f32, height: f32) -> Self {
         let mut app = HeadlessAppContext::new(gpui_platform::current_platform(true).text_system());
         let shell = app.new(|_| shell);
         let handle = app
@@ -78,7 +575,28 @@ impl Session {
         test.draw();
         test
     }
+    fn bounds(&mut self, label: &str) -> gpui::Bounds<gpui::Pixels> {
+        self.app.update(|cx| bounds(cx, label))
+    }
+    fn visible(&mut self, label: &str) -> bool {
+        self.app
+            .update(|cx| cx.global::<Targets>().0.contains_key(label))
+    }
+    fn reveal(&mut self, label: &str, edge: &str) {
+        for _ in 0..4 {
+            if self.visible(label) {
+                return;
+            }
+            self.hit(edge);
+        }
+        assert!(self.visible(label));
+    }
+    fn hit(&mut self, label: &str) {
+        let p = self.bounds(label).center();
+        self.click(p.x.into(), p.y.into());
+    }
     fn draw(&mut self) {
+        self.app.update(|cx| cx.set_global(Targets::default()));
         self.app
             .update_window(self.handle.into(), |_, window, cx| {
                 window.draw(cx).clear(cx);
@@ -129,7 +647,7 @@ impl Session {
         self.click(point.x.into(), point.y.into());
     }
     fn graph(&mut self) {
-        self.click(180., 698.);
+        self.hit("Graph");
         self.draw();
         assert_eq!(self.state().screen, "Graph");
     }
@@ -257,21 +775,21 @@ fn evidence_opens_in_place_without_replacing_the_question() {
     send(&mut session, Action::Evidence(id.clone(), 1));
     session.draw();
     assert_eq!(session.state().viewer.as_deref(), Some("a.png"));
-    session.click(120., 20.);
+    session.hit("→");
     assert_eq!(session.state().viewer.as_deref(), Some("b.png"));
     send(&mut session, Action::ViewerPrevious);
     assert_eq!(session.state().viewer.as_deref(), Some("a.png"));
     send(&mut session, Action::ViewerNext);
     assert_eq!(session.state().viewer.as_deref(), Some("b.png"));
     session.draw();
-    session.click(850., 20.);
+    session.hit("Open in image viewer");
     assert_eq!(
         session.state().recorded_open.as_deref(),
         root.join("b.png").to_str()
     );
-    session.wheel(500.);
+    session.wheel(825.);
     session.draw();
-    session.click(40., 350.);
+    session.click(680., 350.);
     assert!(session.state().viewer.is_some(), "zoom fills the letterbox");
     session.dispatch(PlatformInput::KeyDown(gpui::KeyDownEvent {
         keystroke: gpui::Keystroke {
@@ -285,7 +803,7 @@ fn evidence_opens_in_place_without_replacing_the_question() {
     assert!(session.state().viewer.is_none());
     send(&mut session, Action::Evidence(id.clone(), 2));
     session.draw();
-    session.click(40., 350.);
+    session.click(825., 220.);
     assert!(session.state().viewer.is_none(), "outside the fitted image");
     send(&mut session, Action::Evidence(id, 2));
     send(&mut session, Action::ViewerClose);
@@ -321,7 +839,11 @@ fn ask_path_and_relative_markdown_link_open_html() {
         cx.notify();
     });
     session.draw();
-    session.click(100., 198.);
+    let ask = session.bounds("ask text");
+    session.click(
+        (ask.origin.x + px(65.)).into(),
+        (ask.origin.y + px(10.)).into(),
+    );
     assert_eq!(
         session.state().recorded_open.as_deref(),
         html.to_str(),
@@ -333,7 +855,11 @@ fn ask_path_and_relative_markdown_link_open_html() {
         cx.notify();
     });
     session.draw();
-    session.click(662., 151.);
+    let preview = session.bounds("preview text");
+    session.click(
+        (preview.origin.x + px(20.)).into(),
+        (preview.origin.y + px(10.)).into(),
+    );
     assert_eq!(
         session.state().recorded_open.as_deref(),
         html.to_str(),
@@ -382,15 +908,21 @@ fn desktop_alerts_ignore_pull_made_waiting_by_local_reopen() {
     use crate::pulls::tests::{SAMPLE, stub};
     use docket_wire::{Action, Reply, Response};
     let mut s = Session::open();
-    let (_, id) = s.ask_with_evidence(None, "https://github.com/demo/alpha/pull/7");
+    let url = "https://github.com/demo/alpha/pull/7";
+    let (store, id) = s.ask_with_evidence(None, url);
+    let approved = store
+        .accept_pull(&store.show(&id).expect("open"), url, HEAD)
+        .expect("approve displayed head");
     let (tx, rx) = std::sync::mpsc::channel();
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
     s.shell.update(&mut s.app, |shell, cx| {
+        shell
+            .model
+            .as_mut()
+            .expect("model")
+            .questions
+            .insert(s.dir.path().join("alpha"), vec![approved]);
         shell.request(Request::Send(Action::Questions));
-        let reply = shell
-            .request(Request::Send(Action::Answer(id.clone(), Response::Accept)))
-            .0;
-        assert!(matches!(reply, Reply::State(_)));
         shell.alerts = crate::alerts::Alerts::new(move |notice| {
             tx.send(notice.body.clone()).expect("record");
             Ok(())
@@ -439,9 +971,9 @@ fn unreadable_pulls_only_link_a_resolved_remote() {
             );
             let theme = model.theme;
             shell.model = Some(model);
-            shell.screen = crate::State::Pulls;
+            shell.desk.decision = crate::State::Pulls;
             assert_eq!(shell.outage_heading(theme, cx).is_some(), known);
-            shell.screen = crate::State::Questions;
+            shell.desk.decision = crate::State::Questions;
             assert!(shell.outage_heading(theme, cx).is_none());
         });
     }
@@ -530,7 +1062,7 @@ fn desktop_alerts_suppress_only_while_viewing_that_repo_or_disabled() {
         shell.start_pulls(cx);
         shell.check_alerts(cx);
         shell.active = true;
-        shell.screen = crate::State::Questions;
+        assert!(shell.questions_visible());
     });
     s.draw();
     for (repo, enabled, count) in [(0, true, 0), (1, false, 0), (1, true, 1)] {
@@ -579,6 +1111,18 @@ fn desktop_alerts_follow_badges_once_even_when_delivery_fails() {
     assert_eq!(pull.body, "#7 Rebuild index");
     assert_ne!(question.key, pull.key);
     assert!(rx.try_recv().is_err());
+    s.hit("waiting pulls alpha");
+    s.hit("Approve");
+    s.draw();
+    s.hit("beta");
+    let moved = SAMPLE.replace(HEAD, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    stub(s.dir.path(), &format!("echo '{moved}'"));
+    s.wait(60_000);
+    s.wait(60_000);
+    let again = rx.try_recv().expect("changed after approval");
+    assert_ne!(again.key, pull.key);
+    assert_eq!(again.body, pull.body);
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]
@@ -614,15 +1158,15 @@ fn host_link_opens_the_selected_checkout_even_without_rows() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    for (x, y, body) in [
-        (415., 698., "exit 1".into()),
-        (950., 85., "echo '[]'".into()),
-        (950., 85., format!("echo '{SAMPLE}'")),
+    for (label, body) in [
+        ("Pull requests", "exit 1".into()),
+        ("Refresh", "echo '[]'".into()),
+        ("Refresh", format!("echo '{SAMPLE}'")),
     ] {
         stub(s.dir.path(), &body);
-        s.click(x, y);
+        s.hit(label);
         s.draw();
-        s.click(210., 85.);
+        s.hit("host pulls");
         assert_eq!(
             s.state().recorded_open.as_deref(),
             Some("https://github.com/demo/alpha/pulls")
@@ -630,9 +1174,9 @@ fn host_link_opens_the_selected_checkout_even_without_rows() {
         s.shell
             .update(&mut s.app, |shell, _| shell.evidence.recorded = None);
     }
-    s.click(970., 25.);
+    s.hit("beta");
     s.draw();
-    s.click(210., 85.);
+    s.hit("host pulls");
     assert_eq!(
         s.state().recorded_open.as_deref(),
         Some("https://github.com/demo/beta/pulls")
@@ -649,18 +1193,18 @@ fn pulls_switch_refreshes_only_destination_and_refresh_keeps_last_good() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
+    s.hit("Pull requests");
     s.draw();
     assert_eq!(s.state().pulls[&beta], [7]);
     stub(s.dir.path(), "echo '[]'");
-    s.click(970., 25.);
+    s.hit("beta");
     assert_eq!(s.state().pulls.get(&beta), Some(&Vec::new()));
     assert_eq!(s.state().pulls[&alpha], [7]);
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
-    s.click(950., 85.);
+    s.hit("Refresh");
     assert_eq!(s.state().pulls[&beta], [7]);
     stub(s.dir.path(), "exit 1");
-    s.click(950., 85.);
+    s.hit("Refresh");
     assert_eq!(s.state().pulls[&beta], [7]);
 }
 
@@ -673,7 +1217,7 @@ fn approval_failure_names_the_checkout_problem_and_can_retry() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(390., 667.);
+    s.hit("Pull requests");
     s.draw();
     let config = s.dir.path().join("alpha/.git/config");
     let original = fs::read_to_string(&config).expect("git config");
@@ -682,7 +1226,7 @@ fn approval_failure_names_the_checkout_problem_and_can_retry() {
         "{original}\n[core]\n bare = true"
     )
     .expect("bare fixture");
-    s.click(1090., 149.);
+    s.hit("Approve");
     s.draw();
     let failure = s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.failure("https://github.com/demo/alpha/pull/7")
@@ -696,28 +1240,33 @@ fn approval_failure_names_the_checkout_problem_and_can_retry() {
         .expect("config")
         .write_all(original.as_bytes())
         .expect("restore");
-    s.click(1090., 149.);
-    assert!(
-        store
-            .list()
-            .expect("retry")
-            .iter()
-            .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
-    );
+    s.hit("Approve");
+    assert!(store.list().expect("retry").iter().any(|q| q.approves(
+        "https://github.com/demo/alpha/pull/7",
+        HEAD,
+        false
+    )));
 }
 
 #[test]
 fn pulls_approve_across_painted_button_logs_once_and_refetches() {
     use crate::pulls::tests::{SAMPLE, stub};
-    for (x, y) in [(1057., 138.), (1090., 149.), (1127., 157.)] {
+    for spot in [0, 1, 2] {
         let mut s = Session::sized(1158., 689.);
         let (store, _) = s.ask(None);
         stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
         s.shell.update(&mut s.app, |shell, _| {
             shell.pulls.path = Some(s.dir.path().into());
         });
-        s.click(390., 667.);
+        s.hit("Pull requests");
         s.draw();
+        let rect = s.bounds("Approve").inset(px(4.));
+        let p = match spot {
+            0 => rect.origin,
+            1 => rect.center(),
+            _ => rect.bottom_right(),
+        };
+        let (x, y) = (p.x.into(), p.y.into());
         s.press(x, y);
         // Complete a failed background refresh between mouse down and up.
         stub(s.dir.path(), "exit 1");
@@ -727,13 +1276,11 @@ fn pulls_approve_across_painted_button_logs_once_and_refetches() {
         s.draw();
         stub(s.dir.path(), "echo '[]'");
         s.release(x, y);
-        assert!(
-            store
-                .list()
-                .expect("cards")
-                .iter()
-                .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
-        );
+        assert!(store.list().expect("cards").iter().any(|q| q.approves(
+            "https://github.com/demo/alpha/pull/7",
+            HEAD,
+            false
+        )));
         let records = s.records();
         let clicks: Vec<_> = records
             .iter()
@@ -764,7 +1311,7 @@ fn pull_branch_match_notifies_resting_coordinator_after_publication() {
             r#"case "$1" in
 ls) echo '{"terminals":[{"address":"t99","state":"live"}]}' ;;
 get) echo '{"labels":{},"address":"t99","name":"lead","status":{"app":"claude-code","state":"done"},"foreground":{"name":"claude"},"state":"live"}' ;;
-send) grep -q '"answer": "accept"' "$TMPDIR"/.tmp*/alpha/questions/*.md || exit 1; echo "$*" >> "$TMPDIR/message"; echo '{}' ;;
+send) grep -q '"answer": "accept"' "$TMPDIR"/.tmp*/alpha/.git/docket/questions/*.md || exit 1; echo "$*" >> "$TMPDIR/message"; echo '{}' ;;
 esac"#,
         );
         fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc stub");
@@ -774,6 +1321,7 @@ esac"#,
                 "input_tests::pull_branch_match_notifies_resting_coordinator_after_publication",
             ])
             .env("DOCKET_TEST_PULL_NOTICE", "1")
+            .envs(scratch_homes(bin.path()))
             .env("TMPDIR", bin.path())
             .env(
                 "PATH",
@@ -812,13 +1360,17 @@ esac"#,
         shell.model = Some(model);
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
     s.draw();
-    s.click(930., 150.);
+    s.hit("Pull requests");
+    s.draw();
+    s.hit("Approve");
     assert!(
-        store.list().expect("cards").iter().any(
-            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
-        )
+        store
+            .list()
+            .expect("cards")
+            .iter()
+            .any(|q| q.header.ticket.is_none()
+                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
     );
     s.shell.update(&mut s.app, |shell, cx| {
         use docket_wire::{Action, Reply, Response};
@@ -843,13 +1395,16 @@ fn pull_description_approves_in_one_click() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
+    s.hit("Pull requests");
     s.draw();
-    s.click(930., 150.);
+    s.hit("Approve");
     assert!(
-        store.list().expect("cards").iter().any(
-            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
-        )
+        store
+            .list()
+            .expect("cards")
+            .iter()
+            .any(|q| q.header.ticket.is_none()
+                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
     );
 }
 #[test]
@@ -871,13 +1426,16 @@ fn pull_added_child_does_not_use_ancestor() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
+    s.hit("Pull requests");
     s.draw();
-    s.click(930., 150.);
+    s.hit("Approve");
     assert!(
-        store.list().expect("cards").iter().any(
-            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
-        )
+        store
+            .list()
+            .expect("cards")
+            .iter()
+            .any(|q| q.header.ticket.is_none()
+                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
     );
 }
 #[test]
@@ -896,9 +1454,10 @@ fn pull_added_top_level_ticket_approves_once_without_creating_a_ticket() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
+    s.hit("Pull requests");
     s.draw();
-    s.click(930., 150.);
+    let first = s.bounds("Approve").center();
+    s.hit("Approve");
     let root = s.dir.path().join("alpha");
     let count = || {
         docket_core::Repository::load(&root)
@@ -913,11 +1472,11 @@ fn pull_added_top_level_ticket_approves_once_without_creating_a_ticket() {
             .list()
             .expect("cards")
             .iter()
-            .filter(|q| q.approves(url))
+            .filter(|q| q.approves(url, HEAD, false))
             .count(),
         1
     );
-    s.click(930., 150.);
+    s.click(first.x.into(), first.y.into());
     assert_eq!(count(), 2);
     assert_eq!(store.list().expect("cards").len(), 2);
 }
@@ -933,13 +1492,16 @@ fn ambiguous_tickets_do_not_block_approval() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
+    s.hit("Pull requests");
     s.draw();
-    s.click(930., 150.);
+    s.hit("Approve");
     assert!(
-        store.list().expect("cards").iter().any(
-            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
-        )
+        store
+            .list()
+            .expect("cards")
+            .iter()
+            .any(|q| q.header.ticket.is_none()
+                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
     );
 }
 #[test]
@@ -953,15 +1515,16 @@ fn pull_without_ticket_records_approval_once() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
+    s.hit("Pull requests");
     s.draw();
-    s.click(100., 130.);
+    s.hit("pull row");
     assert_eq!(s.state().screen, "PullReading");
-    s.click(80., 85.);
+    s.hit("Open on GitHub ↗");
     assert_eq!(s.state().recorded_open.as_deref(), Some(url));
-    s.click(945., 85.);
-    s.click(930., 150.);
-    s.click(930., 150.);
+    s.hit("Close");
+    let p = s.bounds("Approve").center();
+    s.hit("Approve");
+    s.click(p.x.into(), p.y.into());
     assert_eq!(
         s.records()
             .iter()
@@ -977,7 +1540,10 @@ fn pull_without_ticket_records_approval_once() {
         2
     );
     let cards = store.list().expect("after approval");
-    let q = cards.iter().find(|q| q.approves(url)).expect("accepted");
+    let q = cards
+        .iter()
+        .find(|q| q.approves(url, HEAD, false))
+        .expect("accepted");
     assert_eq!(q.header.pull.as_deref(), Some(url));
     assert_eq!(q.header.ticket, None);
 }
@@ -992,27 +1558,30 @@ fn pull_retry_does_not_write_a_ticket() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
+    s.hit("Pull requests");
     s.draw();
     let lock = root.join(".git/.foreman-write-lock");
     fs::create_dir(&lock).expect("busy checkout");
-    s.click(930., 150.);
+    s.hit("Approve");
     let load = || docket_core::Repository::load(&root).expect("reload");
     assert_eq!(load().list(None, None).len(), 2);
     assert_eq!(store.list().expect("no approval").len(), 1);
     fs::remove_dir(lock).expect("release");
-    let bad = root.join("questions/broken.md");
+    let bad = root.join(".git/docket/questions/broken.md");
     fs::File::create_new(&bad).expect("block question publication");
-    s.click(930., 150.);
+    s.hit("Approve");
     assert_eq!(load().list(None, None).len(), 2);
     fs::rename(bad, root.join("broken.txt")).expect("repair questions");
     assert_eq!(store.list().expect("no approval").len(), 1);
-    s.click(930., 150.);
+    s.hit("Approve");
     assert_eq!(load().list(None, None).len(), 2);
     assert!(
-        store.list().expect("retry").iter().any(
-            |q| q.header.ticket.is_none() && q.approves("https://github.com/demo/alpha/pull/7")
-        )
+        store
+            .list()
+            .expect("retry")
+            .iter()
+            .any(|q| q.header.ticket.is_none()
+                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
     );
 }
 #[test]
@@ -1039,10 +1608,15 @@ fn pull_reuses_confirmation_even_on_closed_ticket() {
             .expect("repo") = docket_core::Repository::load(&root).expect("reload").into();
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
+    s.hit("Pull requests");
     s.draw();
-    s.click(930., 150.);
-    assert!(store.show(&id).expect("question").approves(url));
+    s.hit("Approve");
+    assert!(
+        store
+            .show(&id)
+            .expect("question")
+            .approves(url, HEAD, false)
+    );
     assert_eq!(store.list().expect("cards").len(), 1);
 }
 #[test]
@@ -1070,11 +1644,15 @@ fn pull_card_renders_screenshot_pair_and_opens_viewer() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
+    s.hit("Pull requests");
     s.draw();
-    s.click(320., 145.);
+    s.hit("pull row");
     s.draw();
-    s.click(180., 330.);
+    s.hit("original");
+    assert_eq!(s.state().viewer.as_deref(), Some(before));
+    s.hit("test-1.1");
+    assert_eq!(s.state().viewer, None);
+    s.hit("Close");
     assert_eq!(s.state().viewer.as_deref(), Some(before));
     s.shell
         .update(&mut s.app, |shell, _| {
@@ -1100,21 +1678,19 @@ fn pull_failed_image_keeps_link_and_one_click_approval() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
+    s.hit("Pull requests");
     s.draw();
-    s.click(320., 145.);
+    s.hit("pull row");
     s.draw();
-    s.click(100., 240.);
+    s.hit("failed image");
     assert_eq!(s.state().recorded_open.as_deref(), Some(url));
     assert!(s.state().viewer.is_none());
-    s.click(930., 150.);
-    assert!(
-        store
-            .list()
-            .expect("confirmed")
-            .iter()
-            .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
-    );
+    s.hit("Approve");
+    assert!(store.list().expect("confirmed").iter().any(|q| q.approves(
+        "https://github.com/demo/alpha/pull/7",
+        HEAD,
+        false
+    )));
 }
 #[test]
 fn pull_card_opens_empty_description_approves_and_closes() {
@@ -1125,27 +1701,25 @@ fn pull_card_opens_empty_description_approves_and_closes() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
+    s.hit("Pull requests");
     s.draw();
-    s.click(320., 145.);
+    s.hit("pull row");
     assert_eq!(s.state().screen, "PullReading");
     assert_eq!(store.list().expect("no approval").len(), 1);
-    s.click(930., 154.);
-    assert!(
-        store
-            .list()
-            .expect("list")
-            .iter()
-            .any(|q| q.approves("https://github.com/demo/alpha/pull/7"))
-    );
-    s.click(945., 85.);
+    s.hit("Approve");
+    assert!(store.list().expect("list").iter().any(|q| q.approves(
+        "https://github.com/demo/alpha/pull/7",
+        HEAD,
+        false
+    )));
+    s.hit("Close");
     assert_eq!(s.state().screen, "Pulls");
 }
 #[test]
 fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
     use crate::pulls::tests::{SAMPLE, stub};
     use docket_core::question::{Draft, Kind};
-    let mut s = Session::open();
+    let mut s = Session::sized(860., 780.);
     let (store, _) = s.ask(None);
     let url = "https://github.com/demo/alpha/pull/7";
     let card = store
@@ -1162,9 +1736,11 @@ fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
         })
         .expect("pull");
     let id = card.header.id.clone();
-    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    let long = SAMPLE.replace("Rebuild index", &"Rebuild the offline index. ".repeat(6));
+    stub(s.dir.path(), &format!("echo '{long}'"));
     s.shell.update(&mut s.app, |shell, cx| {
         shell.pulls.path = Some(s.dir.path().into());
+        shell.start_pulls(cx);
         shell
             .model
             .as_mut()
@@ -1178,12 +1754,33 @@ fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
         cx.notify();
     });
     s.draw();
-    s.click(160., 138.);
-    assert_eq!(s.state().recorded_open.as_deref(), Some(url));
-    s.click(415., 698.);
     s.draw();
-    s.click(930., 150.);
-    assert!(store.show(&id).expect("question").approves(url));
+    let questions = s.bounds("Questions");
+    s.reveal("Pull requests", "›");
+    let pulls = s.bounds("Pull requests");
+    assert_eq!(questions.origin.y, pulls.origin.y);
+    assert!(pulls.right() <= px(860.));
+    let subject = s.bounds("pull subject");
+    assert!(subject.right() <= px(830.));
+    assert!(subject.size.height < px(25.));
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: subject.center(),
+        ..Default::default()
+    }));
+    s.wait(600);
+    s.draw();
+    assert!(s.bounds("full pull title").size.height > subject.size.height);
+    s.hit("pull subject");
+    assert_eq!(s.state().recorded_open.as_deref(), Some(url));
+    s.hit("Pull requests");
+    s.draw();
+    s.hit("Approve");
+    assert!(
+        store
+            .show(&id)
+            .expect("question")
+            .approves(url, HEAD, false)
+    );
     assert_eq!(store.list().expect("cards").len(), 2);
 }
 #[test]
@@ -1198,15 +1795,20 @@ fn approve_pull_reuses_open_confirm() {
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
-    s.click(415., 698.);
+    s.hit("Pull requests");
     s.draw();
     assert_eq!(s.state().screen, "Pulls");
     assert_eq!(
         s.state().pulls_by_repo.get(&s.dir.path().join("alpha")),
         Some(&1)
     );
-    s.click(930., 150.);
-    assert!(store.show(&id).expect("question").approves(url));
+    s.hit("Approve");
+    assert!(
+        store
+            .show(&id)
+            .expect("question")
+            .approves(url, HEAD, false)
+    );
     assert_eq!(store.list().expect("list").len(), 1);
     assert_eq!(
         s.state().pulls_by_repo.get(&s.dir.path().join("alpha")),
@@ -1224,10 +1826,10 @@ fn go_failure_explains_a_busy_checkout_and_can_retry() {
     s.ask(None);
     let lock = s.dir.path().join("alpha/.git/.foreman-write-lock");
     fs::create_dir(&lock).expect("busy");
-    s.click(440., 205.);
+    s.hit("test-1.1");
     s.draw();
     assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
-    s.click(860., 85.);
+    s.hit("Mark go");
     s.shell.update(&mut s.app, |shell, _| {
         assert_eq!(
             shell.evidence.error.as_deref(),
@@ -1236,7 +1838,7 @@ fn go_failure_explains_a_busy_checkout_and_can_retry() {
     });
     fs::remove_dir(lock).expect("unlock");
     s.draw();
-    s.click(860., 85.);
+    s.hit("Mark go");
     s.shell.update(&mut s.app, |shell, _| {
         assert!(shell.evidence.error.is_none());
         assert_eq!(shell.repo().expect("alpha").ready_go(None, None).len(), 1);
@@ -1255,7 +1857,7 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
             .expect("git")
             .success()
     );
-    session.click(440., 205.);
+    session.hit("test-1.1");
     session.draw();
     let ready = || {
         docket_core::Repository::load(&root)
@@ -1263,10 +1865,10 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
             .ready_go(None, None)
             .len()
     };
-    session.click(860., 85.);
+    session.hit("Mark go");
     assert_eq!(ready(), 1);
     session.draw();
-    session.click(860., 85.);
+    session.hit("Remove go");
     assert_eq!(ready(), 0);
     for name in ["Go", "Ungo"] {
         assert!(session.records().iter().any(|r| {
@@ -1281,7 +1883,7 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
         Ok(ticket)
     })
     .expect("concurrent update");
-    session.click(860., 85.);
+    session.hit("Mark go");
     assert_eq!(ready(), 0);
     assert!(session.records().iter().any(|r| {
         matches!(&r.detail, Detail::Navigation(t) if t.event == "Go" && t.refused.is_some())
@@ -1289,14 +1891,162 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
 }
 
 #[test]
+fn right_reader_keeps_each_finder_in_place_and_restores_questions() {
+    for tab in ["Board", "List", "Graph", "Timeline"] {
+        let mut s = Session::sized(1198., 480.);
+        let (_, id) = s.ask(None);
+        s.hit("question badge");
+        s.hit(tab);
+        if tab == "Board" {
+            s.hit("tile-test-1");
+        }
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
+        });
+        s.draw();
+        let before = s.state();
+        assert!(before.scroll.questions[1] < 0.);
+        let rect = s.bounds("test-1.1");
+        s.hit("test-1.1");
+        let open = s.state();
+        assert_eq!(open.tickets, before.tickets);
+        assert_eq!(open.decisions, "Ticket");
+        assert_eq!(open.ticket_selection.as_deref(), Some("test-1.1"));
+        assert_eq!(s.bounds("test-1.1"), rect);
+        assert!(s.bounds("Close").origin.x > rect.right());
+        assert_eq!(open.scroll.timeline, before.scroll.timeline);
+        assert_eq!(open.scroll.board, before.scroll.board);
+        assert_eq!(open.scroll.list, before.scroll.list);
+        assert_eq!((open.pan, open.zoom), (before.pan, before.zoom));
+        s.hit("Close");
+        let after = s.state();
+        assert_eq!(after.decisions, "Questions");
+        assert_eq!(after.question, Some(id));
+        assert_eq!(after.scroll.questions, before.scroll.questions);
+    }
+}
+#[test]
+fn right_reader_returns_to_scrolled_list_in_both_layouts() {
+    for width in [760., 1198.] {
+        let mut s = Session::sized(width, 520.);
+        let root = s.dir.path().join("alpha");
+        let template = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        for i in 2..=24 {
+            let id = format!("test-{i}");
+            fs::File::create_new(root.join(format!("tickets/{id}.md")))
+                .expect("ticket")
+                .write_all(template.replace("test-1", &id).as_bytes())
+                .expect("write");
+        }
+        s.shell.update(&mut s.app, |shell, cx| {
+            let mut model = Model::default();
+            model.add_repo(docket_core::Repository::load(&root).expect("repo"));
+            model
+                .add_repo(docket_core::Repository::load(&s.dir.path().join("beta")).expect("beta"));
+            assert!(shell.install(model, std::time::Instant::now(), cx));
+        });
+        s.hit("List");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell
+                .list_scroll
+                .0
+                .borrow()
+                .base_handle
+                .set_offset(point(px(0.), px(-90.)));
+        });
+        s.draw();
+        let before = s.state().scroll.list;
+        assert!(before[1] < 0.);
+        let id = s.shell.update(&mut s.app, |shell, cx| {
+            let viewport = shell.list_scroll.0.borrow().base_handle.bounds();
+            cx.global::<Targets>()
+                .0
+                .iter()
+                .find(|(id, rect)| id.starts_with("test-") && viewport.contains(&rect.center()))
+                .expect("visible list row")
+                .0
+                .clone()
+        });
+        s.hit(&id);
+        assert_eq!(s.state().ticket_selection, Some(id));
+        s.hit("Close");
+        assert_eq!(s.state().scroll.list, before);
+        s.hit("beta");
+        assert_eq!(s.state().scroll.list, [0., 0.]);
+        s.hit("alpha");
+        assert_eq!(s.state().scroll.list, before);
+    }
+}
+#[test]
+fn right_reader_child_link_replaces_parent_without_a_back_stack() {
+    let mut s = Session::sized(760., 689.);
+    s.hit("Timeline");
+    s.hit("test-1");
+    s.hit("Children test-1.1");
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+    s.hit("Close");
+    assert_eq!(s.state().screen, "Timeline");
+}
+#[test]
+fn right_reader_replaces_then_returns_to_open_pull() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    let mut s = Session::open();
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.hit("Timeline");
+    s.hit("Pull requests");
+    s.draw();
+    s.hit("pull row");
+    s.hit("test-1");
+    s.hit("test-1.1");
+    assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
+    s.hit("brief.md");
+    s.hit("Close");
+    assert_eq!(s.state().decisions, "Ticket");
+    s.list_key("escape");
+    assert_eq!(s.state().decisions, "PullReading");
+    s.hit("Open on GitHub ↗");
+    assert_eq!(
+        s.state().recorded_open.as_deref(),
+        Some("https://github.com/demo/alpha/pull/7")
+    );
+}
+#[test]
+fn right_reader_focus_narrow_and_repo_change() {
+    let mut s = Session::open();
+    s.hit("Focus tickets");
+    s.hit("test-1.1");
+    s.bounds("Questions");
+    s.hit("Close");
+    assert_eq!(s.state().layout, "Focused");
+    s.hit("test-1.1");
+    s.hit("beta");
+    assert_eq!(s.state().ticket_selection, None);
+    assert_eq!(s.state().decisions, "Questions");
+    s.hit("alpha");
+    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+    s.hit("Questions");
+    assert_eq!(s.state().ticket_selection, None);
+    let (_, id) = s.ask(None);
+    s.hit("test-1.1");
+    s.hit("View open question");
+    assert_eq!(s.state().question, Some(id));
+    assert_eq!(s.state().decisions, "Questions");
+    let mut s = Session::sized(760., 689.);
+    s.hit("List");
+    s.hit("test-1.1");
+    s.hit("Close");
+    assert_eq!(s.state().screen, "List");
+    s.bounds("test-1.1");
+}
+#[test]
 fn timeline_row_opens_ticket_and_close_keeps_timeline() {
     let mut session = Session::open();
-    session.click(250., 698.);
+    session.hit("Timeline");
     assert_eq!(session.state().screen, "Timeline");
-    session.click(110., 150.);
+    session.hit("test-1");
     assert_eq!(session.state().screen, "TimelineReading");
     assert_eq!(session.state().selection.as_deref(), Some("test-1"));
-    session.click(950., 85.);
+    session.hit("Close");
     assert_eq!(session.state().screen, "Timeline");
 }
 #[test]
@@ -1306,10 +2056,8 @@ fn badges_focus_the_question_instead_of_the_ticket() {
         let (_store, id) = session.ask(None);
         if graph {
             session.graph();
-            session.click_graph("badge-test-1.1");
-        } else {
-            session.click(640., 210.);
         }
+        session.hit("question badge");
         assert_eq!(
             session.state().screen,
             "Questions",
@@ -1323,9 +2071,9 @@ fn badges_focus_the_question_instead_of_the_ticket() {
 fn confirm_card_publishes_from_a_real_pointer_click() {
     let mut session = Session::open();
     let (store, id) = session.ask(None);
-    session.click(330., 698.);
+    session.hit("Questions");
     assert_eq!(session.state().screen, "Questions");
-    session.click(64., 305.);
+    session.hit("Accept");
     let card = store.show(&id).expect("saved");
     assert_eq!(
         card.header.answer,
@@ -1358,7 +2106,7 @@ fn confirm_card_publishes_from_a_real_pointer_click() {
 fn inactive_repo_badge_tracks_asks_and_answers_without_switching() {
     use docket_core::question::Action;
     let mut session = Session::open();
-    session.click(970., 25.);
+    session.hit("beta");
     let alpha = session.dir.path().join("alpha");
     let beta = session.dir.path().join("beta");
     let counts = |session: &mut Session, expected| {
@@ -1416,7 +2164,7 @@ fn watcher_refresh_does_not_reorder_or_duplicate_overlapping_receipts() {
     let (_, second) = session.ask(None);
     let started = std::time::Instant::now();
     let stale = Model::read(&config);
-    session.click(330., 698.);
+    session.hit("Questions");
     let send = |session: &mut Session, id: &str, response| {
         session.shell.update(&mut session.app, |s, cx| {
             let (reply, _) = s.request(Request::Send(Action::Answer(id.to_owned(), response)));
@@ -1471,8 +2219,8 @@ fn reduced_motion_keeps_the_receipt_but_skips_leaving() {
     session
         .shell
         .update(&mut session.app, |_, cx| cx.set_reduce_motion(true));
-    session.click(330., 698.);
-    session.click(64., 305.);
+    session.hit("Questions");
+    session.hit("Accept");
     session.wait(1199);
     assert_eq!(session.state().question_exits.get(&id).unwrap(), "Receipt");
     session.wait(1);
@@ -1491,8 +2239,8 @@ fn a_stale_card_cannot_replace_a_newer_decision() {
         .change(&id, Action::Reopen, Some(docket_core::Role::Owner))
         .expect("reopen");
     assert!(store.respond(&card, Action::Accept).is_err());
-    session.click(330., 698.);
-    session.click(64., 305.);
+    session.hit("Questions");
+    session.hit("Accept");
     assert!(session.state().question_exits.is_empty());
     session.shell.update(&mut session.app, |s, _| {
         assert!(
@@ -1518,6 +2266,7 @@ fn answers_are_published_before_delivery_and_never_logged() {
     let reply = || Action::Answer(id.clone(), Response::Write(secret.into()));
     let (tx, rx) = std::sync::mpsc::channel();
     session.shell.update(&mut session.app, |s, cx| {
+        send(s, Action::Focus);
         assert!(matches!(send(s, reply()), Reply::Error(_)));
         assert!(matches!(
             send(s, Action::Question(id.clone())),
@@ -1555,7 +2304,7 @@ fn hidden_document_command_cannot_open_an_external_file() {
     let mut session = Session::open();
     fs::File::create_new(session.dir.path().join("alpha/builds/test-1.1/index.html"))
         .expect("mock");
-    session.click(440., 205.);
+    session.hit("test-1.1");
     session.shell.update(&mut session.app, |s, _| {
         let doc = |name: &str| Request::Send(Action::Document(name.into()));
         assert!(matches!(s.request(doc("brief.md")).0, Reply::State(_)));
@@ -1568,7 +2317,7 @@ fn reopen_during_receipt_restarts_the_timer_and_allows_the_same_answer_again() {
     use docket_wire::{Action, Reply, Response};
     let mut session = Session::open();
     let (store, id) = session.ask(None);
-    session.click(330., 698.);
+    session.hit("Questions");
     let send = |session: &mut Session, response| {
         session.shell.update(&mut session.app, |s, cx| {
             let reply = s
@@ -1620,9 +2369,10 @@ fn receipt_ignores_image_clicks_and_refuses_evidence_send() {
     image::RgbaImage::new(16, 12)
         .save(session.dir.path().join("alpha/chart.png"))
         .expect("image");
-    session.click(330., 698.);
+    session.hit("Questions");
     session.draw();
-    let click_image = |s: &mut Session| s.click(72., 276.);
+    let p = session.bounds("evidence").center();
+    let click_image = |s: &mut Session| s.click(p.x.into(), p.y.into());
     click_image(&mut session);
     assert_eq!(session.state().viewer.as_deref(), Some("chart.png"));
     session.shell.update(&mut session.app, |s, cx| {
@@ -1676,18 +2426,16 @@ fn drawer_document_and_back_from_both_screens() {
         let mut test = Session::open();
         if graph {
             test.graph();
-            test.click(500., 375.);
-        } else {
-            test.click(440., 205.);
         }
+        test.hit("test-1.1");
         let reading = if graph { "GraphReading" } else { "Reading" };
         assert_eq!(test.state().screen, reading);
-        test.click(765., 346.);
+        test.hit("brief.md");
         assert_eq!(
             test.state().screen,
             if graph { "GraphDocument" } else { "Document" }
         );
-        test.click(660., 85.);
+        test.hit("Back to test-1.1");
         assert_eq!(test.state().screen, reading);
         assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
     }
@@ -1727,15 +2475,15 @@ fn builds_button_opens_limit_controls() {
 #[test]
 fn clicks_name_the_board_ticket_repo_and_controls() {
     let mut test = Session::open();
-    test.click(440., 205.);
+    test.hit("test-1.1");
     assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
-    test.click(950., 85.);
+    test.hit("Close");
     assert_eq!(test.state().screen, "Dashboard");
-    test.click(970., 25.);
+    test.hit("beta");
     test.graph();
-    test.click(500., 375.);
-    test.click(330., 698.);
-    test.click(40., 698.);
+    test.hit("test-1.1");
+    test.hit("Questions");
+    test.hit("Board");
     let records = test.records();
     let mut clicks = records.iter().filter(|r| r.source == "click");
     let mut state = "Dashboard";
@@ -1801,13 +2549,15 @@ fn graph_frames_stop_for_idle_reduced_and_hidden_views() {
 fn small_pointer_motion_still_selects_a_graph_card() {
     let mut test = Session::open();
     test.graph();
-    test.press(500., 375.);
+    let p = test.bounds("test-1.1").center();
+    test.press(p.x.into(), p.y.into());
+    let end = point(p.x + px(3.), p.y);
     test.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-        position: point(px(503.), px(375.)),
+        position: end,
         pressed_button: Some(MouseButton::Left),
         ..Default::default()
     }));
-    test.release(503., 375.);
+    test.release(end.x.into(), end.y.into());
     assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
     let records = test.records();
     assert!(

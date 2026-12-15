@@ -1,6 +1,12 @@
+pub(crate) mod panes;
+mod picker;
+pub(super) use picker::{Picker, width as header_width};
+mod requests;
+mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
-use docket_core::{Repository, graph};
+use docket_core::Repository;
 use gpui::{Div, Window, div, prelude::*, px, rgb};
+pub(super) use strip::Strip;
 
 fn row() -> Div {
     div().flex().items_center().gap_2()
@@ -17,47 +23,61 @@ fn count_label(count: usize) -> Option<String> {
     }
 }
 
+pub(crate) fn elapsed_label(seconds: u64) -> String {
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else {
+        format!("{} min", seconds / 60)
+    }
+}
 impl Theme {
-    fn counted(
+    pub(crate) fn read_only_note(self) -> Div {
+        div()
+            .text_sm()
+            .text_color(rgb(self.muted))
+            .map(crate::hit!("Read only for now"))
+            .child("Read only for now")
+    }
+    fn dot(self, label: String, color: u32) -> Div {
+        div()
+            .flex_none()
+            .size(px(20.))
+            .rounded_full()
+            .border_2()
+            .border_color(rgb(self.background))
+            .bg(rgb(color))
+            .text_color(rgb(self.background))
+            .text_size(px(10.))
+            .line_height(px(12.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(label)
+    }
+    /// A count beside a tab's label, clear of the selection underline.
+    fn counted_inline(
         self,
-        button: gpui::Stateful<Div>,
+        tab: gpui::Stateful<Div>,
         count: usize,
-        pulls: bool,
+        color: u32,
     ) -> gpui::Stateful<Div> {
-        let [gold, ..] = self.colors;
-        button
-            .relative()
-            .when_some(count_label(count), |button, label| {
-                button.child(
-                    div()
-                        .absolute()
-                        .map(|dot| {
-                            if pulls {
-                                dot.bottom(px(-7.))
-                            } else {
-                                dot.top(px(-7.))
-                            }
-                        })
-                        .right(px(-6.))
-                        .size(px(20.))
-                        .rounded_full()
-                        .border_2()
-                        .border_color(rgb(self.background))
-                        .bg(rgb(if pulls { gold } else { self.accent }))
-                        .text_color(rgb(self.background))
-                        .text_size(px(10.))
-                        .line_height(px(12.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(label),
-                )
-            })
+        tab.when_some(count_label(count), |tab, label| {
+            tab.child(self.dot(label, color))
+        })
     }
     pub(super) fn button(
         self,
         id: impl Into<gpui::ElementId>,
         label: String,
+        active: bool,
+    ) -> gpui::Stateful<Div> {
+        self.button_frame(id, active)
+            .map(crate::hit!(label.clone()))
+            .child(label)
+    }
+    pub(crate) fn button_frame(
+        self,
+        id: impl Into<gpui::ElementId>,
         active: bool,
     ) -> gpui::Stateful<Div> {
         div()
@@ -94,20 +114,46 @@ impl Theme {
                             .inset(),
                     ])
             })
-            .child(label)
     }
 }
 
 impl Shell {
-    fn body(&self, t: Theme, repo: &Repository, narrow: bool, cx: &Context<Self>) -> Div {
+    pub(crate) fn section(root: &std::path::Path, count: usize, t: Theme) -> Div {
+        let name = model::name(root);
+        div()
+            .w_full()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .py_2()
+            .bg(rgb(t.surface))
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .map(crate::hit!(format!("Section {name}")))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(name),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.muted))
+                    .child(count.to_string()),
+            )
+    }
+    fn body(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_1().min_h_0();
-        let drawer = self.screen.drawer();
-        let narrow = narrow || (self.screen.pulls() && self.size.width < px(1360.));
-        if (!drawer || !narrow) && self.screen.list() {
+        if self.screen.list() {
             body = body.child(self.list_view(t, cx));
-        } else if (!drawer || !narrow) && self.screen.timeline() {
+        } else if self.screen.backlog() {
+            body = body.child(self.backlog_view(t, cx));
+        } else if self.screen.timeline() {
             body = body.child(self.timeline_view(t, cx));
-        } else if (!drawer || !narrow) && self.screen.graph() {
+        } else if self.screen.graph() {
             body = body.child(
                 div()
                     .flex_1()
@@ -116,14 +162,8 @@ impl Shell {
                     .overflow_hidden()
                     .child(self.graph.render(t, self, cx)),
             );
-        } else if !drawer || !narrow {
-            let content = if matches!(self.screen, State::Questions | State::Evidence) {
-                self.question_cards(t, cx)
-            } else if self.screen.pulls() {
-                self.pull_cards(repo, t, cx)
-            } else {
-                t.board(&graph::dashboard(repo, self.live.as_ref()), self, cx)
-            };
+        } else {
+            let content = self.board_view(repo, t, cx);
             body = body.child(
                 div()
                     .id(("body", self.repo))
@@ -134,11 +174,24 @@ impl Shell {
                     .child(content),
             );
         }
-        if drawer {
-            body = body.child(self.drawer_view(t, repo, narrow, cx));
-        }
         body
     }
+    fn open_repo_badge(&mut self, index: usize, event: Event, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if self.repo != index || self.all_projects() {
+            self.change_repo(index);
+            self.navigate(Event::Switch, cx);
+        }
+        if self.decision_image() {
+            drop(self.viewer_event(crate::viewer::Event::Close, None));
+        }
+        if event == Event::ShowPulls {
+            self.begin_visit();
+            self.desk.pull = None;
+        }
+        self.navigate(event, cx);
+    }
+
     fn repo_button(
         &self,
         t: Theme,
@@ -147,16 +200,90 @@ impl Shell {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let label = model::name(&repo.root);
-        let active = index == self.repo;
-        let button = if repo.readable().is_some() {
-            let label = if self.coordinator_warning(&repo.root).is_some() {
-                format!("{label}  !")
-            } else {
-                label
-            };
-            t.button(("repo", index), label, active)
-                .map(|button| t.counted(button, self.waiting_count(index), false))
-                .map(|button| t.counted(button, self.pull_count(index).unwrap_or_default(), true))
+        let active = index == self.repo && !self.all_projects();
+        let button = if repo.lists_pulls() {
+            let mut button = t
+                .button_frame(("repo", index), active)
+                .when(repo.watched() && !active, |b| {
+                    b.bg(rgb(t.background))
+                        .border_1()
+                        .border_color(rgb(t.border))
+                        .text_color(rgb(t.muted))
+                })
+                .when_some(self.connection_text(&repo.root, true), |button, text| {
+                    button.tooltip(move |_, cx| {
+                        cx.new(|_| crate::connection::Tip(text.clone(), t)).into()
+                    })
+                })
+                .relative()
+                .map(crate::hit!(format!("repo frame {label}")))
+                .child(
+                    div()
+                        .relative()
+                        .map(crate::hit!(label.clone()))
+                        .child(label),
+                )
+                .flex()
+                .items_center()
+                .flex_none()
+                .px_2()
+                .gap_0p5()
+                .when(
+                    !repo.watched() && self.coordinator_warning(&repo.root).is_some(),
+                    |button| {
+                        button.child(
+                            div()
+                                .relative()
+                                .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
+                                .flex_none()
+                                .px_0p5()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(rgb(if active { t.background } else { t.colors[0] }))
+                                .child("!"),
+                        )
+                    },
+                );
+            for (name, event, color, n) in [
+                (
+                    "questions",
+                    Event::ShowQuestions,
+                    t.accent,
+                    self.waiting_count(index),
+                ),
+                (
+                    "steps",
+                    Event::ShowSteps,
+                    t.colors[2],
+                    self.step_badge(index),
+                ),
+                (
+                    "pulls",
+                    Event::ShowPulls,
+                    t.colors[0],
+                    self.pull_count(index).unwrap_or_default(),
+                ),
+                ("go", Event::ShowGo, t.colors[1], self.go_count(index)),
+            ] {
+                if repo.watched() && event != Event::ShowPulls {
+                    continue;
+                }
+                if let Some(count) = count_label(n) {
+                    button = button.child(
+                        t.dot(count, color)
+                            .id((name, index))
+                            .map(crate::hit!(format!("repo {index} {name} {n}")))
+                            .map(crate::hit!(format!(
+                                "waiting {name} {}",
+                                model::name(&repo.root)
+                            )))
+                            .hover(|dot| dot.border_color(rgb(t.foreground)))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.open_repo_badge(index, event, cx);
+                            })),
+                    );
+                }
+            }
+            button
         } else {
             t.button(("repo", index), format!("{label}  !"), active)
                 .bg(rgb(if active { t.colors[2] } else { t.surface }))
@@ -164,61 +291,78 @@ impl Shell {
         };
         button.on_click(cx.listener(move |shell, _, _, cx| {
             shell.flush_wheel();
-            shell.repo = index;
+            shell.change_repo(index);
             shell.navigate(Event::Switch, cx);
         }))
     }
 
-    fn footer(&self, t: Theme, cx: &Context<Self>) -> Div {
+    fn reader_keys(&self, root: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        if !self.desk.layout.reading() || (self.viewer.is_some() && !self.decision_image()) {
+            return root;
+        }
+        // Keep List keyboard navigation alive while the reader covers Decisions.
+        let root = if let Some(search) = &self.search {
+            if !search.focus.contains_focused(w, cx)
+                && !self.divider_focus.as_ref().is_some_and(|h| h.is_focused(w))
+            {
+                search.focus.focus(w, cx);
+            }
+            root
+        } else {
+            let focus = w
+                .use_state(cx, |window, cx| {
+                    let handle = cx.focus_handle();
+                    handle.focus(window, cx);
+                    handle
+                })
+                .read(cx)
+                .clone();
+            root.track_focus(&focus)
+        };
+        root.capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
+            if e.keystroke.key == "escape" && !s.divider.dragging() {
+                cx.stop_propagation();
+                window.prevent_default();
+                s.navigate(Event::Close, cx);
+            }
+        }))
+    }
+    fn footer(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         let mut footer = row()
-            .flex_wrap()
+            .flex_none()
             .px_4()
             .py_2()
             .border_t_1()
             .border_color(rgb(t.border));
-        for (label, event, active) in [
-            (
-                "Board",
-                Event::Home,
-                matches!(
-                    self.screen,
-                    State::Dashboard | State::Reading | State::Document
-                ),
-            ),
-            ("List", Event::ShowList, self.screen.list()),
-            ("Graph", Event::ShowGraph, self.screen.graph()),
-            ("Timeline", Event::ShowTimeline, self.screen.timeline()),
-            (
-                "Questions",
-                Event::ShowQuestions,
-                matches!(self.screen, State::Questions | State::Evidence),
-            ),
-            ("Pull requests", Event::ShowPulls, self.screen.pulls()),
-        ] {
-            footer = footer.child(
-                t.button(label, label.into(), active)
-                    .when(matches!(event, Event::ShowQuestions), |button| {
-                        t.counted(button, self.waiting_count(self.repo), false)
-                    })
-                    .when(event == Event::ShowPulls, |button| {
-                        t.counted(button, self.pull_count(self.repo).unwrap_or_default(), true)
-                    })
-                    .on_click(cx.listener(move |shell, _, _, cx| shell.navigate(event, cx))),
+        if self.watched() {
+            let text = self.connection_text(self.checkout_root()?, false)?;
+            return Some(
+                footer
+                    .text_sm()
+                    .child(crate::selection::Pane::Status.plain(cx, text)),
             );
         }
         if let Some(indicator) = self.build_indicator(t, cx) {
-            footer = footer.child(div().flex_1()).child(indicator);
-            if let Some(warning) = self.repo().and_then(|r| self.coordinator_warning(&r.root)) {
-                footer = footer.child(
-                    div()
-                        .w_full()
-                        .text_right()
-                        .text_color(rgb(t.colors[2]))
-                        .child(warning),
-                );
-            }
+            let status = self
+                .repo()
+                .and_then(|r| self.connection_controls(&r.root, t, cx));
+            let count = self.repo().map_or(0, |repo| self.stalled(repo).len());
+            footer = footer
+                .child(div().flex_1().min_w_0().pr_2().children(status))
+                .when(count > 0, |bar| {
+                    let label = format!("{count} stalled");
+                    bar.child(
+                        div()
+                            .flex_none()
+                            .text_sm()
+                            .text_color(rgb(t.colors[0]))
+                            .map(crate::hit!(label.clone()))
+                            .child(label),
+                    )
+                })
+                .child(indicator.map(crate::hit!("build indicator")));
         }
-        footer
+        Some(footer)
     }
 }
 impl Render for Shell {
@@ -226,79 +370,156 @@ impl Render for Shell {
         let start = std::time::Instant::now();
         if self.size != window.viewport_size() {
             self.size = window.viewport_size();
+            self.resize_desk();
             self.record(docket_wire::Detail::Resize {
                 size: self.state().size,
             });
         }
         self.scale = window.scale_factor();
+        if let Some(name) = self.machines.selected.clone() {
+            window.set_window_title(&format!("docket · {name}"));
+            let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
+            return self.machine_screen(&name, t, window, cx);
+        }
+        window.set_window_title("docket");
         self.prepare();
-        let narrow = self.size.width < px(860.);
-        self.prepare_graph(narrow, start, window, cx);
+        self.finish_visit();
+        self.prepare_graph(start, window, cx);
         let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
+        self.selection.frame(t.border);
         self.prepare_editors(t, cx);
         self.prepare_search(t, window, cx);
+        self.prepare_divider(window, cx);
         self.prepare_timeline(window, cx);
         self.refresh_pulls(cx);
-        let mut header = row().p_3().border_b_1().border_color(rgb(t.border));
-        let mut body = div().flex_1();
+        self.check_start(cx);
+        let mut header = row()
+            .p_3()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .child(self.machine_bar(t, cx));
+        let mut body = self.panes(t, window, cx);
         let mut notices = div()
             .id("notices")
             .track_scroll(&self.scroll.notices)
             .max_h(px(120.))
             .overflow_y_scroll();
         if let Some(model) = &self.model {
-            notices = notices.children(
-                model
-                    .notices
-                    .iter()
-                    .chain(&model.question_notices)
-                    .map(|n| div().px_4().py_2().child(n.clone())),
-            );
-            if let Some(repo) = model.repos.get(self.repo) {
-                header = header.child(div().flex_1().truncate().child(model::name(&repo.root)));
-                if let Some(snapshot) = repo.readable() {
-                    body = self.body(t, snapshot, narrow, cx);
-                } else {
-                    body = body
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .p_6()
-                        .children(self.outage_heading(t, cx))
-                        .child(div().text_color(rgb(t.colors[2])).children(repo.message()));
-                }
-            }
+            notices = notices.children(model.notices.iter().chain(&model.question_notices).map(
+                |n| {
+                    div()
+                        .px_4()
+                        .py_2()
+                        .child(crate::selection::Pane::Notices.plain(cx, n.clone()))
+                },
+            ));
             let mut switcher = row()
                 .id("repos")
-                // Leave room inside the scroll clip without moving the last tab.
-                .py(px(7.))
-                .my(px(-7.))
-                .pr(px(6.))
-                .mr(px(-6.))
+                .min_w_0()
                 .track_scroll(&self.scroll.repos)
                 .overflow_x_scroll();
-            for (index, repo) in model.repos.iter().enumerate() {
-                switcher = switcher.child(self.repo_button(t, index, repo, cx));
+            for (index, request) in model.requests.iter().enumerate() {
+                switcher = switcher.child(Self::request_button(t, index, request, cx));
             }
-            header = header.child(switcher);
+            header = self
+                .project_header(header, switcher, model, window, cx)
+                .children(self.global_control(t, cx));
+            notices = notices.children(
+                model
+                    .routing
+                    .deprecations()
+                    .into_iter()
+                    .map(|n| div().map(crate::hit!(n)).px_4().text_sm().child(n)),
+            );
         } else {
-            body = body.children(model::loading(self.started.elapsed()));
+            body = div()
+                .flex_1()
+                .children(model::loading(self.started.elapsed()));
         }
-        let this = cx.entity();
-        let monitor = gpui::canvas(
+        let monitor = Self::monitor(cx.entity(), start);
+        let root = stack().when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus);
+        self.root_keys(root, window, cx)
+            .size_full()
+            .gap_0()
+            .bg(rgb(t.background))
+            .text_color(rgb(t.foreground))
+            .text_size(px(13.))
+            .child(header)
+            .children(self.request_detail(t, cx))
+            .child(notices)
+            .child(body)
+            .children(self.limit_controls(t, cx))
+            .children(self.footer(t, cx))
+            .child(monitor)
+            .children(self.project_menu(t, cx))
+    }
+}
+impl Shell {
+    fn monitor(this: gpui::Entity<Self>, start: std::time::Instant) -> impl IntoElement {
+        gpui::canvas(
             |_, _, _| (),
             move |_, (), window, cx| {
                 this.read(cx).slow("frame", start);
+                this.read(cx).scroll_selection(window, this.downgrade());
+                // A drag can finish over an occluding divider or outside the
+                // root hitbox. Observe both ends at window scope.
+                let pressing = this.clone();
+                window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, w, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        pressing.update(cx, |s, cx| {
+                            // The picker and divider can occlude the root hitbox.
+                            if let gpui::MouseButton::Navigate(direction) = e.button {
+                                cx.stop_propagation();
+                                s.travel(direction, cx);
+                            } else {
+                                s.text_down(e, w, cx);
+                            }
+                        });
+                    }
+                });
+                let releasing = this.clone();
+                window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        releasing.update(cx, |s, cx| {
+                            if s.text_up(e, cx) {
+                                s.handled_release = true;
+                            }
+                        });
+                    }
+                });
+                let moving = this.clone();
+                window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture && !moving.read(cx).divider.dragging()
+                    {
+                        moving.update(cx, |s, cx| s.text_move(e, cx));
+                    }
+                });
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
-                        this.update(cx, |shell, cx| shell.scroll_tick(e, cx));
+                        if this.read(cx).divider.dragging() {
+                            cx.stop_propagation();
+                        } else {
+                            this.update(cx, |shell, cx| shell.scroll_tick(e, cx));
+                        }
                     }
                 });
             },
         )
-        .absolute();
-        stack()
-            .capture_any_mouse_up(cx.listener(|s, _, _, cx| {
+        .absolute()
+    }
+    fn root_keys(&self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.picker.open() {
+            return root.capture_key_down(cx.listener(Self::picker_key));
+        }
+        let root = root.capture_key_down(cx.listener(Self::text_key));
+        self.reader_keys(root, window, cx)
+            .capture_key_down(cx.listener(Self::divider_key))
+            .capture_key_down(cx.listener(Self::answer_key))
+            .on_key_down(cx.listener(Self::history_key))
+            .capture_any_mouse_up(cx.listener(|s, e: &gpui::MouseUpEvent, _, cx| {
+                if matches!(e.button, gpui::MouseButton::Navigate(_)) || s.divider.dragging() {
+                    return;
+                }
                 s.flush_wheel();
                 s.handled_release = false;
                 let this = cx.entity();
@@ -309,20 +530,6 @@ impl Render for Shell {
                     }
                 });
             }))
-            .size_full()
-            .gap_0()
-            .bg(rgb(t.background))
-            .text_color(rgb(t.foreground))
-            .text_size(px(13.))
-            .child(header)
-            .child(notices)
-            .child(body)
-            .children(self.limit_controls(t, cx))
-            .child(self.footer(t, cx))
-            .child(monitor)
-            .when(self.repo().is_some(), |page| {
-                page.children(self.modal(t, window, cx))
-            })
     }
 }
 

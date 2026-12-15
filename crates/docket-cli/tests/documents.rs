@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use std::io::{self, Write};
@@ -11,6 +12,7 @@ mod tests {
     struct Reply {
         path: Option<String>,
         valid: Option<bool>,
+        legacy_skipped: Option<usize>,
         #[serde(default)]
         errors: Vec<Issue>,
         #[serde(default)]
@@ -39,10 +41,12 @@ mod tests {
         git(dir.path(), &["init", "-q"]);
         fs::create_dir(dir.path().join("tickets")).expect("tickets");
         put(dir.path().join("docket.toml"), "prefix='ex'\n").expect("config");
+        result(&docket(dir.path(), &["build-limit", "1", "--owner"]), 0);
         dir
     }
     fn docket(root: &Path, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_docket"))
+            .envs(super::support::sandbox(root))
             .current_dir(root)
             .env("FOREMAN_CONFIG_DIR", root)
             .args(args)
@@ -112,7 +116,7 @@ mod tests {
         };
         error(&["ready"], "docket init");
         fs::create_dir(root.join("tickets")).expect("tickets");
-        let example = "prefix = \"app\"";
+        let example = "run docket init --adopt";
         error(&["new", "First"], example);
         error(&["question", "ls"], example);
         error(&["doc", "path", "brief", "app-1"], example);
@@ -122,6 +126,7 @@ mod tests {
         )
         .expect("ambiguous registry");
         error(&["doc", "path", "brief", "app-1"], example);
+        let example = "prefix = \"app\"";
         put(root.join("docket.toml"), "prefix='other'").expect("different prefix");
         error(&["doc", "path", "brief", "app-1"], example);
         put(root.join("docket.toml"), "").expect("empty config");
@@ -174,6 +179,66 @@ mod tests {
         assert_eq!(errors.len(), 2);
         for path in ["tracked.html", "builds/ex-a/report-r1.md"] {
             assert!(errors.iter().any(|issue| issue.file == path && issue.reason == "not a document layout path"));
+        }
+    }
+    #[test]
+    fn legacy_documents_are_counted_without_hiding_layout_errors() {
+        let repo = fixture();
+        let root = repo.path();
+        put(
+            root.join("docket.toml"),
+            "prefix='ex'\n[docs]\nlegacy=['old']",
+        )
+        .expect("rules");
+        stage(root, &["old/archive/page.md", "docs/source.md"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "archive",
+            ],
+        );
+        put(root.join("old/archive/page.md"), "edited").expect("edit");
+        let modes = [&["check", "--all"][..], &["check"][..]];
+        for args in modes {
+            let existing = result(&docket(root, args), 0);
+            assert_eq!(existing.valid, Some(true));
+            assert_eq!(existing.legacy_skipped, Some(1));
+            assert_eq!(existing.warnings, Vec::<String>::new());
+        }
+        stage(root, &["older/outside.md"]);
+        let mixed = result(&docket(root, &["check", "--all"]), 2);
+        assert_eq!(mixed.legacy_skipped, Some(1));
+        assert_eq!(mixed.errors.len(), 1);
+        assert!(mixed.errors.iter().any(|e| e.file == "older/outside.md"));
+        stage(root, &["old/new.html"]);
+        put(root.join("old/untracked.md"), "").expect("untracked");
+        git(root, &["mv", "old/archive/page.md", "old/moved.md"]);
+        git(root, &["mv", "docs/source.md", "old/incoming.md"]);
+        for args in modes {
+            let rejected = result(&docket(root, args), 2);
+            assert_eq!(rejected.legacy_skipped, None);
+            assert_eq!(rejected.errors.len(), 5);
+            for file in [
+                "old/new.html",
+                "old/untracked.md",
+                "old/moved.md",
+                "old/incoming.md",
+            ] {
+                assert!(
+                    rejected.errors.iter().any(|e| e.file == file
+                        && e.reason.contains("new files are refused")
+                        && e.command
+                            .as_deref()
+                            .is_some_and(|cmd| cmd.starts_with("docket doc path "))),
+                    "{file} {args:?}"
+                );
+            }
         }
     }
     #[test]
@@ -241,7 +306,6 @@ mod tests {
                 .iter()
                 .any(|e| e.command.as_deref() == Some("docket doc path report ex-a.2 --next"))
         );
-        assert!(errors.iter().any(|e| e.reason.contains("legacy")));
     }
     #[test]
     fn foreman_fallback_is_read_only_and_local_config_wins() {
@@ -297,13 +361,16 @@ mod tests {
         let bin = Path::new(env!("CARGO_BIN_EXE_docket"))
             .parent()
             .expect("bin");
-        let path = std::env::join_paths(std::iter::once(bin.to_owned()).chain(
-            std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
-        ))
-        .expect("PATH");
+        assert!(
+            !bin.join("hc")
+                .try_exists()
+                .expect("no real client beside docket")
+        );
+        let path = std::env::join_paths([bin, Path::new("/usr/bin")]).expect("PATH");
         let commit = || {
             Command::new("git")
                 .current_dir(root)
+                .envs(super::support::sandbox(root))
                 .env("PATH", &path)
                 .env("FOREMAN_CONFIG_DIR", root)
                 .args([
@@ -323,22 +390,113 @@ mod tests {
         let file = root.join("tickets/test-1.md");
         put(&file, ticket.replace("status: open", "status: broken")).expect("invalid status");
         git(root, &["add", "tickets"]);
+        // Exercise the hook and direct check against the same deprecated setting.
+        fs::create_dir_all(root.join("docket")).expect("scratch config directory");
+        put(root.join("docket/config.toml"), "coordinator = 't77'\n").expect("scratch config");
         let rejected = commit();
         assert!(!rejected.status.success(), "{rejected:?}");
         let check = docket(root, &["check"]);
         assert_eq!(check.status.code(), Some(2));
         assert_eq!(rejected.stderr, check.stdout);
+        assert!(
+            result(&check, 2)
+                .warnings
+                .iter()
+                .any(|w| w.contains("role=global-coordinator"))
+        );
         put(file, ticket).expect("repair");
         git(root, &["add", "tickets"]);
         let accepted = commit();
         assert!(accepted.status.success(), "{accepted:?}");
     }
     #[test]
+    fn check_warns_only_for_old_unpublished_tickets_in_the_main_checkout() {
+        use std::time::{Duration, SystemTime};
+
+        let repo = fixture();
+        let root = repo.path();
+        let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        let write = |dir: &Path, id: &str, body: &str| {
+            let path = dir.join(format!("tickets/{id}.md"));
+            put(
+                &path,
+                ticket
+                    .replace("test-1", id)
+                    .replace("status: open", "status: deferred")
+                    + body,
+            )
+            .expect("ticket");
+            path
+        };
+        for id in ["test-1", "test-2", "test-3"] {
+            write(root, id, "");
+        }
+        let old = SystemTime::now()
+            .checked_sub(Duration::from_hours(25))
+            .expect("yesterday");
+        let backdate = |path: std::path::PathBuf| {
+            fs::File::open(path)
+                .expect("ticket")
+                .set_modified(old)
+                .expect("mtime");
+        };
+        backdate(root.join("tickets/test-3.md"));
+        let report = result(&docket(root, &["check", "--json"]), 0);
+        assert_eq!(
+            report.warnings,
+            [
+                "ticket test-3 has been uncommitted for 25 hours; publish it in a records pull request"
+            ]
+        );
+        let commit = |message: &str| {
+            git(
+                root,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.org",
+                    "commit",
+                    "-qm",
+                    message,
+                ],
+            );
+        };
+        git(root, &["add", "tickets", "docket.toml"]);
+        commit("base");
+        // A mode-only commit has no patch body but the ticket is still clean.
+        git(root, &["add", "--chmod=+x", "tickets/test-3.md"]);
+        commit("mode only");
+        git(root, &["checkout-index", "-f", "tickets/test-3.md"]);
+        backdate(root.join("tickets/test-3.md"));
+        git(root, &["worktree", "add", "--detach", "linked"]);
+        let linked = root.join("linked");
+        write(root, "test-2", "Fresh edit");
+        backdate(write(root, "test-1", "Old edit"));
+        backdate(write(root, "test-4", "Untracked"));
+        backdate(write(&linked, "test-2", "Linked edit"));
+        for dir in [root, linked.as_path()] {
+            if dir == linked {
+                git(root, &["add", "tickets/test-1.md"]);
+            }
+            let report = result(&docket(dir, &["check", "--json"]), 0);
+            assert_eq!(report.valid, Some(true));
+            assert_eq!(
+                report.warnings,
+                [
+                    "ticket test-1 has been uncommitted for 25 hours; publish it in a records pull request",
+                    "ticket test-4 has been uncommitted for 25 hours; publish it in a records pull request",
+                ]
+            );
+        }
+    }
+    #[test]
     fn validates_tickets_and_warns_only_before_hook_cutover() {
         let repo = fixture();
         let root = repo.path();
         let file = root.join("tickets/test-1.md");
-        let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+            .replace("status: open", "status: deferred");
         put(
             &file,
             ticket.replace("blocked_by: []", "blocked_by: [test-9]"),
@@ -352,7 +510,7 @@ mod tests {
         );
         put(
             &file,
-            ticket.replace("status: open", "status: open\nstage: review"),
+            ticket.replace("status: deferred", "status: deferred\nstage: review"),
         )
         .expect("stage");
         stage(root, &["questions/ex-q1.md"]);
@@ -363,7 +521,7 @@ mod tests {
         let warnings = result(&docket(root, &["check"]), 0).warnings.join(" ");
         assert!(
             warnings.contains("stage")
-                && warnings.contains("questions/")
+                && !warnings.contains("questions/")
                 && warnings.contains("foreman")
         );
         put(&hook, "#!/bin/sh\n# foreman check\ndocket check\n").expect("cutover");
@@ -425,7 +583,7 @@ mod tests {
     }
 
     #[test]
-    fn questions_alone_warn_only_for_foreman_check() {
+    fn questions_no_longer_trigger_foreman_warnings() {
         let dir = fixture();
         let root = dir.path();
         fs::create_dir(root.join("questions")).expect("questions");
@@ -438,8 +596,7 @@ mod tests {
         );
         put(&hook, "run: foreman check").expect("hook");
         let warnings = result(&docket(root, &["check"]), 0).warnings;
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("questions/"));
+        assert_eq!(warnings, Vec::<String>::new());
     }
 
     #[test]
@@ -489,6 +646,7 @@ mod tests {
         let resolve = |args: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(root)
+                .envs(super::support::sandbox(root))
                 .env("FOREMAN_CONFIG_DIR", root)
                 .env(
                     "GIT_CEILING_DIRECTORIES",

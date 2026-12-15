@@ -1,13 +1,13 @@
 use crate::{Shell, markdown};
 use docket_core::{Repository, Status, Ticket};
 
-use crate::State;
 use std::io::{self, Read};
 
 #[derive(Default)]
 pub(super) struct Sections {
     waiting: Vec<String>,
     unblocks: Vec<String>,
+    children: Vec<String>,
     pub documents: Vec<String>,
     question: bool,
     blocks: Option<Vec<markdown::Block>>,
@@ -27,12 +27,20 @@ pub(super) fn read_path(root: &std::path::Path, path: &str) -> io::Result<String
     Ok(text)
 }
 impl Sections {
+    fn groups(&self) -> impl Iterator<Item = (&'static str, &[String])> {
+        [
+            ("Waiting on", self.waiting.as_slice()),
+            ("Unblocks", self.unblocks.as_slice()),
+        ]
+        .into_iter()
+        .chain((!self.children.is_empty()).then_some(("Children", self.children.as_slice())))
+    }
     pub(super) fn links(&self, id: &str) -> bool {
-        self.waiting.iter().chain(&self.unblocks).any(|s| s == id)
+        self.groups().any(|(_, ids)| ids.iter().any(|s| s == id))
     }
     fn read(repo: &Repository, ticket: &Ticket, document: Option<&str>, question: bool) -> Self {
         let open_first = |mut tickets: Vec<&Ticket>| {
-            tickets.sort_by_key(|t| t.status == Status::Closed);
+            tickets.sort_by_key(|t| t.status() == Status::Closed);
             tickets.into_iter().map(|t| t.id.clone()).collect()
         };
         let listing = docket_core::graph::drawer_documents(&repo.root, &ticket.id);
@@ -50,18 +58,24 @@ impl Sections {
             }
             Some(_) => None,
         };
+        let tickets = repo.list(None, None);
         Self {
-            waiting: open_first(
-                ticket
-                    .blocked_by
+            waiting: {
+                let mut ids = ticket.blocked_by.clone();
+                ids.sort_by_key(|id| repo.blocker_closed(ticket, id));
+                ids
+            },
+            unblocks: open_first(
+                tickets
                     .iter()
-                    .filter_map(|id| repo.get(id))
+                    .copied()
+                    .filter(|t| t.blocked_by.contains(&ticket.id))
                     .collect(),
             ),
-            unblocks: open_first(
-                repo.list(None, None)
+            children: open_first(
+                tickets
                     .into_iter()
-                    .filter(|t| t.blocked_by.contains(&ticket.id))
+                    .filter(|t| t.parent.as_ref() == Some(&ticket.id))
                     .collect(),
             ),
             documents,
@@ -73,9 +87,7 @@ impl Sections {
 }
 impl Shell {
     pub(super) fn ticket_id(&self) -> Option<&str> {
-        if self.screen.pulls() {
-            None
-        } else if self.screen.graph() {
+        if self.screen.graph() {
             self.graph.state().0
         } else {
             self.selected.as_deref()
@@ -108,23 +120,24 @@ impl Shell {
 use crate::{Event, theme::Theme};
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 
-fn heading(text: &'static str, t: Theme) -> Div {
+fn heading(text: &'static str, t: Theme, cx: &Context<Shell>) -> Div {
     div()
         .pt_2()
         .text_xs()
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(t.muted))
-        .child(text)
+        .child(crate::selection::Pane::Reader.plain(cx, text))
 }
 impl Shell {
     pub(super) fn write_go(&mut self, target: Option<&str>, enabled: bool) -> Result<(), String> {
         let id = target
             .filter(|id| Some(*id) == self.ticket_id())
             .ok_or("Open that ticket first.")?;
+        let index = self.ticket_index().ok_or("Repository unavailable.")?;
         let checkout = self
             .model
             .as_mut()
-            .and_then(|model| model.repos.get_mut(self.repo))
+            .and_then(|model| model.repos.get_mut(index))
             .ok_or("Repository unavailable.")?;
         let crate::model::Health::Readable(repo) = &mut checkout.health else {
             return Err("Repository unavailable.".into());
@@ -134,78 +147,52 @@ impl Shell {
             .map_err(|e| format!("Go not saved. {}. Try again.", crate::model::cause(&e)))
     }
 
-    pub(super) fn go_marker(&self, id: &str, t: Theme) -> Option<Div> {
-        self.repo()?.go_source(id)?;
+    pub(super) fn go_marker(repo: &Repository, id: &str, t: Theme) -> Option<Div> {
+        let label = crate::go::wording(repo.get(id)?).label?;
         Some(
             div()
-                .flex_none()
+                .min_w_0()
+                .truncate()
                 .px_1()
                 .text_xs()
                 .font_weight(FontWeight::BOLD)
                 .text_color(rgb(t.accent))
-                .child("Go"),
+                .child(label),
         )
     }
 
-    pub(super) fn drawer_view(
-        &self,
-        t: Theme,
-        repo: &Repository,
-        narrow: bool,
-        cx: &Context<Self>,
-    ) -> Div {
+    pub(super) fn ticket_reading(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
         let mut bar = div().flex().items_center().flex_none().gap_2();
         if let Some(id) = self.ticket_id() {
             if self.screen.document() {
                 bar = bar.child(
-                    t.button(
-                        "back",
-                        if self.screen == State::Evidence {
-                            "Back to question".into()
-                        } else {
-                            format!("Back to {id}")
-                        },
-                        false,
-                    )
-                    .bg(rgb(t.background))
-                    .text_color(rgb(t.accent))
-                    .min_w_0()
-                    .truncate()
-                    .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
+                    t.button("back", format!("Back to {id}"), false)
+                        .bg(rgb(t.background))
+                        .text_color(rgb(t.accent))
+                        .min_w_0()
+                        .truncate()
+                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
                 );
             } else {
                 bar = bar.child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .truncate()
                         .text_color(rgb(t.accent))
-                        .child(id.to_owned()),
+                        .child(crate::selection::Pane::Title.plain(cx, id.to_owned())),
                 );
             }
         }
-        if self.screen.pulls() {
-            bar = bar.child(self.pull_link(t, cx));
-        }
-        bar = bar.child(div().flex_1());
+        bar = bar.when(self.screen.document(), |b| b.child(div().flex_1()));
         if !self.screen.document()
             && let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id))
-            && ticket.status != Status::Closed
+            && ticket.status() != Status::Closed
         {
-            let id = ticket.id.clone();
-            let marked = ticket.go.is_some();
-            let (event, label) = if marked {
-                (Event::Ungo, "Go · clear")
-            } else {
-                (Event::Go, "Mark go")
-            };
-            bar = bar.child(
-                t.button("go", label.to_owned(), marked)
-                    .min_w_0()
-                    .truncate()
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.evidence.error = s.pointer_transition(event, Some(id.clone())).err();
-                        cx.notify();
-                    })),
-            );
+            let go = crate::go::wording(ticket);
+            if !go.secondary() {
+                bar = bar.child(Self::go_button(t, ticket, &go, cx));
+            }
         }
         bar = bar.child(
             t.button("close", "Close".into(), false)
@@ -220,16 +207,14 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll();
         content = match self.ticket_id() {
-            _ if self.screen.pulls() => content.child(self.pull_description(repo, t, cx)),
             _ if let Some(page) = self.evidence_view(t, cx) => content.child(page),
-            _ if self.screen == State::Evidence => content.child("Evidence no longer available."),
             None => content.child("Pick a ticket to read it here."),
             Some(id) => {
                 if let Some(ticket) = repo.get(id) {
                     content.child(self.details(t, repo, ticket, cx))
                 } else {
                     content.child(format!(
-                        "{id} was removed. Close this drawer and pick another ticket."
+                        "{id} was removed. Close this ticket and pick another."
                     ))
                 }
             }
@@ -237,14 +222,25 @@ impl Shell {
         div()
             .flex()
             .flex_col()
-            .flex_none()
-            .w(px(if self.screen.pulls() { 760. } else { 380. }))
-            .when(narrow, Styled::w_full)
-            .h_full()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .bg(rgb(t.surface))
             .p_4()
             .gap_2()
             .child(bar)
+            .when(!self.screen.document(), |reader| {
+                reader.children(self.ticket_id().and_then(|id| repo.get(id)).map(|ticket| {
+                    div()
+                        .id("reader-title")
+                        .flex_none()
+                        .max_h(px(90.))
+                        .overflow_y_scroll()
+                        .text_size(px(18.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(crate::selection::Pane::Title.plain(cx, ticket.title.clone()))
+                }))
+            })
             .children(
                 self.evidence
                     .error
@@ -260,15 +256,21 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         let id = self.waiting_question(ticket)?.header.id.clone();
+        let root = self.repo()?.root.clone();
         Some(
             div()
                 .id("question")
+                .map(crate::hit!("View open question"))
                 .cursor_pointer()
                 .text_color(rgb(t.accent))
                 .hover(Styled::underline)
                 .child("View open question →")
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    s.activate(Event::ShowQuestions, Some(id.clone()), cx);
+                    if s.all_projects() {
+                        s.ticket_question(&root, &id, cx);
+                    } else {
+                        s.activate(Event::ShowQuestions, Some(id.clone()), cx);
+                    }
                 })),
         )
     }
@@ -280,103 +282,198 @@ impl Shell {
         self.evidence.launch(cx);
         cx.notify();
     }
-    fn inherited_go(t: Theme, repo: &Repository, ticket: &Ticket) -> Option<Div> {
-        let source = repo.go_source(&ticket.id)?;
-        (source.id != ticket.id).then(|| {
-            div()
-                .text_color(rgb(t.accent))
-                .child(format!("Go via {}", source.id))
-        })
+    fn go_button(
+        t: Theme,
+        ticket: &Ticket,
+        go: &crate::go::Wording,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let id = ticket.id.clone();
+        let event = go.event;
+        t.button("go", go.action.into(), event == Event::Ungo)
+            .flex_none()
+            .when(event == Event::Go, |button| button.bg(rgb(t.background)))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.evidence.error = s.pointer_transition(event, Some(id.clone())).err();
+                cx.notify();
+            }))
+    }
+
+    fn go_status(t: Theme, ticket: &Ticket, cx: &Context<Self>) -> Option<Div> {
+        let go = crate::go::wording(ticket);
+        let label = go.label.as_ref()?;
+        let status = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_color(rgb(t.accent))
+            .map(crate::hit!(format!("reader {label}")))
+            .child(crate::selection::Pane::Reader.plain(cx, label.clone()));
+        Some(
+            status.when(go.secondary() && ticket.status() != Status::Closed, |row| {
+                row.child(Self::go_button(t, ticket, &go, cx).text_xs())
+            }),
+        )
     }
 
     fn claim_status(&self, ticket: &Ticket) -> String {
         if docket_core::graph::stale_claim(ticket, self.live.as_ref()) {
             "claimed, nothing running".to_owned()
         } else {
-            ticket.status.as_str().replace('_', " ")
+            ticket.status().label().replace('_', " ")
         }
     }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_col().gap_1().pb_4();
+        let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
         let title = div().text_size(px(18.)).font_weight(FontWeight::BOLD);
         if let Some(name) = &self.document {
-            body = body.child(title.child(name.clone()));
+            body = body.child(title.child(text(name.clone())));
             if self.drawer.blocks.is_none() {
                 return body.child(format!("Could not read builds/{}/{name}. Check that the file exists and is readable text.",ticket.id));
             }
         } else {
-            body = body.child(title.child(ticket.title.clone())).child(format!(
+            let trial = self.trial_card(&ticket.id, crate::selection::Pane::Reader, t, cx);
+            let status = if trial.is_some() {
+                "Waiting on you".to_owned()
+            } else {
+                self.claim_status(ticket)
+            };
+            body = body.child(text(format!(
                 "{} · {} · P{}",
-                self.claim_status(ticket),
+                status,
                 ticket.ticket_type.as_str(),
                 ticket.priority
-            ));
-            body = body.children(Self::inherited_go(t, repo, ticket));
+            )));
+            body = body.children(trial.or_else(|| Self::go_status(t, ticket, cx)));
             if !ticket.labels.is_empty() {
-                body = body.child(ticket.labels.join(" · "));
+                body = body.child(text(ticket.labels.join(" · ")));
             }
             let mut dates = format!("Created {}", ticket.created);
             if let Some(date) = &ticket.closed {
                 dates.push_str(" · Closed ");
                 dates.push_str(date);
             }
-            body = body.child(div().text_xs().text_color(rgb(t.muted)).child(dates));
+            body = body.child(div().text_xs().text_color(rgb(t.muted)).child(text(dates)));
             if self.drawer.question {
                 body = body.children(self.question_link(&ticket.id, t, cx));
             }
-            for (label, ids) in [
-                ("Waiting on", &self.drawer.waiting),
-                ("Unblocks", &self.drawer.unblocks),
-            ] {
-                body = body.child(heading(label, t));
-                if ids.is_empty() {
-                    body = body.child("None");
-                }
-                for (index, id) in ids.iter().enumerate() {
-                    if let Some(other) = repo.get(id) {
-                        let target = id.clone();
-                        body = body.child(
-                            div()
-                                .id((label, index))
-                                .cursor_pointer()
-                                .py_1()
-                                .text_color(rgb(t.accent))
-                                .hover(Styled::underline)
-                                .child(format!(
-                                    "{id} · {} · {}",
-                                    other.status.as_str().replace('_', " "),
-                                    other.title
-                                ))
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.activate(Event::Pick, Some(target.clone()), cx);
-                                })),
-                        );
-                    }
-                }
-            }
-            body = body.child(heading("Documents", t));
+            body = self.relationships(body, t, repo, ticket, cx);
+            body = body.child(heading("Documents", t, cx));
             if self.drawer.listing_failed {
                 body =
                     body.child("Could not list documents. Check the build directory permissions.");
             } else if self.drawer.documents.is_empty() {
-                body = body.child("None");
+                body = body.child(text("None".into()));
             }
-            for (index, name) in self.drawer.documents.iter().enumerate() {
-                let target = name.clone();
-                body = body.child(
-                    div()
-                        .id(("document", index))
-                        .py_1()
-                        .cursor_pointer()
-                        .text_color(rgb(t.accent))
-                        .hover(Styled::underline)
-                        .child(name.clone())
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.click_document(&target, cx);
-                        })),
-                );
+            body = self.document_links(body, t, cx);
+        }
+        self.markdown_body(body, t, ticket, cx)
+    }
+    fn foreign_ticket(
+        &self,
+        edge: &docket_core::ForeignBlocker,
+        id: &str,
+    ) -> Option<(usize, &Ticket)> {
+        let root = edge.repo.as_ref()?;
+        let (index, checkout) = self
+            .model
+            .as_ref()?
+            .repos
+            .iter()
+            .enumerate()
+            .find(|(_, r)| &r.root == root)?;
+        Some((index, checkout.readable()?.get(id)?))
+    }
+    pub(super) fn follow_blocker(&mut self, id: &str) -> Result<(), String> {
+        let Some(edge) = self
+            .repo()
+            .and_then(|r| r.get(self.ticket_id()?))
+            .and_then(|t| t.foreign_blockers.get(id))
+        else {
+            return Ok(());
+        };
+        let (index, _) = self
+            .foreign_ticket(edge, id)
+            .ok_or("Blocker unavailable.")?;
+        self.change_repo(index);
+        self.transition(Event::Switch, None)?;
+        self.transition(Event::Home, None)
+    }
+    fn relationships(
+        &self,
+        mut body: Div,
+        t: Theme,
+        repo: &Repository,
+        ticket: &Ticket,
+        cx: &Context<Self>,
+    ) -> Div {
+        let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
+        for (label, ids) in self.drawer.groups() {
+            if label == "Waiting on"
+                && ids.is_empty()
+                && repo.owner_hold(&ticket.id, self.live.as_ref()).is_some()
+            {
+                continue;
+            }
+            body = body.child(heading(label, t, cx));
+            if ids.is_empty() {
+                body = body.child(text("None".into()));
+            }
+            for (index, id) in ids.iter().enumerate() {
+                let foreign = ticket.foreign_blockers.get(id);
+                let other = repo
+                    .get(id)
+                    .or_else(|| Some(self.foreign_ticket(foreign?, id)?.1));
+                if let Some(other) = other {
+                    let target = id.clone();
+                    body = body.child(
+                        div()
+                            .id((label, index))
+                            .map(crate::hit!(format!("{label} {id}")))
+                            .cursor_pointer()
+                            .py_1()
+                            .text_color(rgb(t.accent))
+                            .hover(Styled::underline)
+                            .child(text(format!(
+                                "{} · {} · {}",
+                                ticket.blocker_label(id),
+                                other.status().label().replace('_', " "),
+                                other.title
+                            )))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.activate(Event::Pick, Some(target.clone()), cx);
+                            })),
+                    );
+                } else if let Some(edge) = foreign {
+                    body = body.child(text(format!("{} · unavailable", edge.label)));
+                }
             }
         }
+        body
+    }
+    fn document_links(&self, mut body: Div, t: Theme, cx: &Context<Self>) -> Div {
+        let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
+        for (index, name) in self.drawer.documents.iter().enumerate() {
+            let target = name.clone();
+            body = body.child(
+                div()
+                    .id(("document", index))
+                    .map(crate::hit!(name.clone()))
+                    .py_1()
+                    .cursor_pointer()
+                    .text_color(rgb(t.accent))
+                    .hover(Styled::underline)
+                    .child(text(name.clone()))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.click_document(&target, cx);
+                    })),
+            );
+        }
+        body
+    }
+    fn markdown_body(&self, mut body: Div, t: Theme, ticket: &Ticket, cx: &Context<Self>) -> Div {
         body = body.child(div().my_2().border_t_1().border_color(rgb(t.border)));
         if let Some(blocks) = &self.drawer.blocks {
             if blocks.is_empty() {

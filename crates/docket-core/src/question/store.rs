@@ -2,7 +2,7 @@ use super::{Action, Draft, Effect, Question, State};
 use crate::{
     Repository, RepositoryError,
     config::document_root,
-    repository::{invalid, io},
+    repository::{Records, invalid, io},
 };
 use std::{
     fs,
@@ -51,38 +51,43 @@ impl Questions {
         &self.root
     }
 
-    fn directory(&self) -> Result<PathBuf, RepositoryError> {
-        let dir = self.root.join("questions");
-        if dir.is_symlink() {
-            return Err(invalid(&dir, "refusing symlinked questions directory"));
-        }
-        Ok(dir)
+    #[must_use]
+    pub fn watch_paths(&self) -> [PathBuf; 2] {
+        Records::Questions.dirs(&self.root)
     }
-    fn path(&self, id: &str) -> Result<PathBuf, RepositoryError> {
+
+    fn directory(&self) -> Result<PathBuf, RepositoryError> {
+        Records::Questions.local(&self.root)
+    }
+    fn read(&self, id: &str) -> Result<(Question, String), RepositoryError> {
         if !valid_question_id(id) || !id.starts_with(&format!("{}-q-", self.prefix)) {
             return Err(invalid(&self.root, "invalid question id"));
         }
-        Ok(self.directory()?.join(format!("{id}.md")))
+        self.read_file(id)
     }
-    fn read(&self, id: &str) -> Result<(Question, String), RepositoryError> {
-        let path = self.path(id)?;
-        if !fs::symlink_metadata(&path)
-            .map_err(|e| io(&path, e))?
-            .is_file()
-        {
-            return Err(invalid(&path, "expected regular question file"));
-        }
-        let text = fs::read_to_string(&path).map_err(|e| io(&path, e))?;
-        let q = Question::decode(&text).map_err(|e| io(&path, e))?;
-        if q.header.id != id
+    // IDs come from a validated argument or a single file stem in the store.
+    fn read_file(&self, id: &str) -> Result<(Question, String), RepositoryError> {
+        let path = Records::Questions.source(&self.root, id)?;
+        let text = crate::repository::read_record(&path)?;
+        Ok((Self::decode(&path, &self.prefix, &text)?, text))
+    }
+    pub(crate) fn decode(
+        path: &Path,
+        prefix: &str,
+        text: &str,
+    ) -> Result<Question, RepositoryError> {
+        let q = Question::decode(text).map_err(|e| io(path, e))?;
+        if !valid_question_id(&q.header.id)
+            || path.file_stem() != Some(q.header.id.as_ref())
+            || !q.header.id.starts_with(&format!("{prefix}-q-"))
             || q.header
                 .ticket
                 .as_ref()
-                .is_some_and(|id| !id.starts_with(&format!("{}-", self.prefix)))
+                .is_some_and(|id| !id.starts_with(&format!("{prefix}-")))
         {
-            return Err(invalid(&path, "question id or ticket prefix mismatch"));
+            return Err(invalid(path, "question id or ticket prefix mismatch"));
         }
-        Ok((q, text))
+        Ok(q)
     }
     /// # Errors
     /// Returns a missing or malformed record error rather than stale data.
@@ -92,20 +97,9 @@ impl Questions {
     /// # Errors
     /// Refuses unreadable directories and malformed questions.
     pub fn list(&self) -> Result<Vec<Question>, RepositoryError> {
-        let dir = self.directory()?;
         let mut questions = Vec::new();
-        if !dir.try_exists().map_err(|e| io(&dir, e))? {
-            return Ok(questions);
-        }
-        for file in fs::read_dir(&dir).map_err(|e| io(&dir, e))? {
-            let path = file.map_err(|e| io(&dir, e))?.path();
-            if path.extension().is_some_and(|s| s == "md") {
-                let id = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .ok_or_else(|| invalid(&path, "invalid question name"))?;
-                questions.push(self.show(id)?);
-            }
+        for id in Records::Questions.joined(&self.root)? {
+            questions.push(self.read_file(&id)?.0);
         }
         questions.sort_by_key(|q| {
             (
@@ -119,12 +113,17 @@ impl Questions {
     /// # Errors
     /// Refuses unknown tickets, invalid drafts, lock conflicts or publication errors.
     pub fn create(&self, draft: Draft) -> Result<Question, RepositoryError> {
-        Repository::with_write_lock(&self.root, || self.insert(draft, false))
+        Repository::with_write_lock(&self.root, || self.insert(draft, None))
     }
     /// Accept the displayed confirmation, including a legacy ticket question.
     /// # Errors
     /// Refuses a stale card, ambiguous pull request or failed publication.
-    pub fn accept_pull(&self, card: &Question, url: &str) -> Result<Question, RepositoryError> {
+    pub fn accept_pull(
+        &self,
+        card: &Question,
+        url: &str,
+        head: &str,
+    ) -> Result<Question, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
             if !card.can_accept_pull(url) {
                 return Err(invalid(
@@ -137,6 +136,7 @@ impl Questions {
                 Action::Accept,
                 Some(crate::Role::Owner),
                 Some(card),
+                Some(head),
             )
             .map(|change| change.question)
         })
@@ -146,12 +146,12 @@ impl Questions {
     /// # Errors
     /// Refuses duplicates, invalid URLs and publication failures. Existing
     /// confirmations must instead go through `accept_pull` with the displayed card.
-    pub fn approve_pull(&self, url: String) -> Result<Question, RepositoryError> {
+    pub fn approve_pull(&self, url: String, head: &str) -> Result<Question, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
             if self
                 .list()?
                 .iter()
-                .any(|q| q.approves(&url) || q.open_confirmation(&url))
+                .any(|q| q.approves(&url, head, false) || q.open_confirmation(&url))
             {
                 return Err(invalid(
                     &self.root,
@@ -170,11 +170,11 @@ impl Questions {
                     ask: "Merge this pull request?".into(),
                     evidence: Vec::new(),
                 },
-                true,
+                Some(head),
             )
         })
     }
-    fn insert(&self, draft: Draft, accept: bool) -> Result<Question, RepositoryError> {
+    fn insert(&self, draft: Draft, head: Option<&str>) -> Result<Question, RepositoryError> {
         if let Some(id) = &draft.ticket
             && (!id.starts_with(&format!("{}-", self.prefix))
                 || Repository::load(&self.root)?.get(id).is_none())
@@ -185,11 +185,11 @@ impl Questions {
         let random = getrandom::u64().map_err(|e| invalid(&dir, e.to_string()))?;
         let id = format!("{}-q-{random:016x}", self.prefix);
         let mut q = Question::create(id, draft).map_err(|e| io(&dir, e))?;
-        if accept {
+        if let Some(head) = head {
             q.apply(Action::Accept, Some(crate::Role::Owner))
                 .map_err(|e| io(&dir, e))?;
+            q.bind_head(head).map_err(|e| io(&dir, e))?;
         }
-        fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
         self.save(&q, None)?;
         Ok(q)
     }
@@ -224,7 +224,34 @@ impl Questions {
         expected: Option<&Question>,
     ) -> Result<Change, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
-            self.publish_locked(id, action, role, expected)
+            self.publish_locked(id, action, role, expected, None)
+        })
+    }
+    pub(crate) fn remote_change(
+        &self,
+        request: &crate::remote::Request,
+        action: Option<Action>,
+        mut prepare: impl FnMut(&Change) -> std::io::Result<()>,
+    ) -> Result<Option<Change>, RepositoryError> {
+        use crate::remote::version;
+        Repository::with_write_lock(&self.root, || {
+            let (question, original) = self.read(&request.target)?;
+            if version(&question).map_err(|e| io(&self.root, e))? != request.version {
+                return Ok(None);
+            }
+            let Some(action) = action else {
+                return Ok(Some(Change {
+                    question,
+                    notification: None,
+                }));
+            };
+            let mut change = self.prepare(question, action, Some(crate::Role::Owner))?;
+            if let Some(entry) = change.question.history.last_mut() {
+                entry.remote_id = Some(request.id.clone());
+            }
+            prepare(&change).map_err(|e| io(&self.root, e))?;
+            self.save(&change.question, Some(&original))?;
+            Ok(Some(change))
         })
     }
     fn publish_locked(
@@ -233,21 +260,41 @@ impl Questions {
         action: Action,
         role: Option<crate::Role>,
         expected: Option<&Question>,
+        head: Option<&str>,
     ) -> Result<Change, RepositoryError> {
-        let (mut question, original) = self.read(id)?;
+        let (question, original) = self.read(id)?;
         if expected.is_some_and(|card| card != &question) {
             return Err(invalid(
                 &self.root,
                 "question changed; read it again before responding",
             ));
         }
-        let path = self.path(id)?;
+        let mut change = self.prepare(question, action, role)?;
+        if let Some(head) = head {
+            change
+                .question
+                .bind_head(head)
+                .map_err(|e| io(&self.root, e))?;
+        }
+        self.save(&change.question, Some(&original))?;
+        Ok(change)
+    }
+    fn prepare(
+        &self,
+        mut question: Question,
+        action: Action,
+        role: Option<crate::Role>,
+    ) -> Result<Change, RepositoryError> {
+        let id = question.header.id.clone();
+        let path = self.directory()?.join(format!("{id}.md"));
         let next = question.apply(action, role).map_err(|e| io(&path, e))?;
+        if !next.effects.contains(&Effect::Publish) {
+            return Err(invalid(&path, "question transition does not publish"));
+        }
         let mut notification = None;
         for effect in next.effects {
             match effect {
-                Effect::RecordAnswer | Effect::ClearAnswer => {}
-                Effect::Publish => self.save(&question, Some(&original))?,
+                Effect::RecordAnswer | Effect::ClearAnswer | Effect::Publish => {}
                 Effect::Notify => {
                     let answer = question
                         .header
@@ -276,15 +323,21 @@ impl Questions {
         })
     }
     fn save(&self, q: &Question, original: Option<&str>) -> Result<(), RepositoryError> {
-        let path = self.path(&q.header.id)?;
+        let dir = self.directory()?;
+        let path = dir.join(format!("{}.md", q.header.id));
         let text = q.encode().map_err(|e| io(&path, e))?;
         if Question::decode(&text).map_err(|e| io(&path, e))? != *q {
             return Err(invalid(&path, "question failed round trip"));
         }
+        fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
+        let source = Records::Questions.source(&self.root, &q.header.id)?;
+        if original.is_none() && source.try_exists().map_err(|e| io(&source, e))? {
+            return Err(invalid(&source, "question already exists"));
+        }
         Repository::publish(
             &path,
             &text,
-            original.is_some(),
+            original.is_some() && source == path,
             "read-only question",
             || {
                 if let Some(old) = original

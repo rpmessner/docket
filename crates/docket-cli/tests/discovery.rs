@@ -1,3 +1,4 @@
+mod support;
 #[cfg(test)]
 mod tests {
     use docket_core::question::{Action, Question, State};
@@ -37,11 +38,8 @@ mod tests {
             let mut cmd = Command::new(BIN);
             cmd.current_dir(self.0.path())
                 .env_remove("HC_TERMINAL_ID")
-                .env("XDG_CONFIG_HOME", self.0.path())
+                .envs(super::support::sandbox(self.0.path()))
                 .args(args);
-            if args.first() == Some(&"question") {
-                cmd.env("PATH", "/usr/bin:/bin");
-            }
             cmd
         }
         fn ticket(&self, args: &[&str]) -> Ticket {
@@ -57,7 +55,7 @@ mod tests {
             let out = Command::new("script")
                 .current_dir(self.0.path())
                 .env("DOCKET_BIN", BIN)
-                .env("PATH", "/usr/bin")
+                .envs(super::support::sandbox(self.0.path()))
                 .env("SHELL", "/bin/sh")
                 .args(["-qec", &format!("\"$DOCKET_BIN\" {args}"), "/dev/null"])
                 .output()
@@ -88,7 +86,9 @@ mod tests {
             assert!(guide.contains(&format!("docket {command}")));
         }
         assert!(guide.contains("Only the owner"));
-        repo.ticket(&["new", "Fix search"]);
+        let created = repo.ticket(&["new", "Fix search"]);
+        assert_eq!(created.status, "deferred");
+        repo.ticket(&["go", &created.id, "--owner"]);
         let [ticket]: [Ticket; 1] = repo.json(&["ready"]);
         let id = &ticket.id;
         assert_eq!(repo.ticket(&["show", id]).title, "Fix search");
@@ -149,6 +149,28 @@ mod tests {
         let repo = Repo::new();
         let ticket = repo.ticket(&["new", "First"]);
         let id = &ticket.id;
+        let root = repo.0.path();
+        let path =
+            std::env::join_paths([root, std::path::Path::new("/usr/bin")]).expect("fixture path");
+        let hc = root.join("hc");
+        fs::File::create_new(&hc)
+            .unwrap()
+            .write_all(
+                br#"#!/bin/sh
+echo "$*" >> "$XDG_RUNTIME_DIR/calls"
+test "$1" = ls || exit 1
+echo '{"terminals":[]}'
+"#,
+            )
+            .unwrap();
+        assert!(
+            Command::new("chmod")
+                .arg("700")
+                .arg(hc)
+                .status()
+                .unwrap()
+                .success()
+        );
         for args in [
             &["note", id, "Saved once"][..],
             &["show", id],
@@ -162,10 +184,21 @@ mod tests {
         ] {
             let (reader, writer) = std::io::pipe().expect("pipe");
             drop(reader);
-            let out = repo.cmd(args).stdout(writer).output().expect("docket");
+            let out = repo
+                .cmd(args)
+                .env("PATH", &path)
+                .stdout(writer)
+                .output()
+                .expect("docket");
             assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
             assert_eq!(out.stderr, b"");
         }
+        assert!(
+            fs::read_to_string(root.join("calls"))
+                .unwrap()
+                .lines()
+                .all(|line| line.starts_with("ls "))
+        );
         assert_eq!(
             repo.ticket(&["show", id])
                 .body
@@ -235,7 +268,10 @@ mod tests {
         assert_eq!(repo.terminal("tree"), "No root tickets.");
         assert_eq!(repo.terminal("ls"), "No tickets.");
         let active = repo.ticket(&["new", "First", "--status", "in_progress"]);
-        repo.ticket(&["new", "Second", "--blocked-by", &active.id]);
+        repo.ticket(&["go", &active.id, "--owner"]);
+        repo.ticket(&["update", &active.id, "--status", "in_progress"]);
+        let blocked = repo.ticket(&["new", "Second", "--blocked-by", &active.id]);
+        repo.ticket(&["go", &blocked.id, "--owner"]);
         repo.ticket(&["new", "Container", "--type", "epic"]);
         assert_eq!(
             repo.terminal("ready"),

@@ -119,6 +119,7 @@ impl Shell {
                 return tile.child(
                     div()
                         .id(key)
+                        .map(crate::hit!(alt.to_owned()))
                         .cursor_pointer()
                         .w_full()
                         .child(
@@ -137,7 +138,10 @@ impl Shell {
                                 .filter_map(|(u, p)| Some((u.clone(), Arc::clone(p.as_ref()?))))
                                 .collect();
                             match crate::viewer::Viewer::screenshots(loaded, &name) {
-                                Ok(viewer) => s.viewer = Some(viewer),
+                                Ok(viewer) => {
+                                    s.desk.image_question = None;
+                                    s.viewer = Some(viewer);
+                                }
                                 Err(error) => s.evidence.error = Some(error),
                             }
                             cx.notify();
@@ -152,18 +156,23 @@ impl Shell {
             }
         }
         let name = url.to_owned();
-        let link = div().id(key).truncate().child(name.clone()).when(
-            url.starts_with("https://") && !url.contains(char::is_control),
-            |d| {
-                d.cursor_pointer()
-                    .text_color(rgb(t.accent))
-                    .underline()
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.evidence.external(name.clone().into());
-                        s.evidence.launch(cx);
-                    }))
-            },
-        );
+        let link = div()
+            .id(key)
+            .map(crate::hit!("failed image"))
+            .truncate()
+            .child(name.clone())
+            .when(
+                url.starts_with("https://") && !url.contains(char::is_control),
+                |d| {
+                    d.cursor_pointer()
+                        .text_color(rgb(t.accent))
+                        .underline()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.evidence.external(name.clone().into());
+                            s.evidence.launch(cx);
+                        }))
+                },
+            );
         tile.p_2()
             .text_sm()
             .bg(rgb(t.background))
@@ -172,9 +181,9 @@ impl Shell {
     }
     pub(super) fn prepare_description(&mut self, cx: &Context<Self>) {
         let source = self
-            .selected
+            .desk
+            .pull
             .as_deref()
-            .filter(|_| self.screen == crate::State::PullReading)
             .and_then(|url| self.pull(url))
             .map_or_else(Arc::default, |p| Arc::clone(&p.body));
         if self.pulls.description.source == source {

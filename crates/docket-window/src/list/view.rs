@@ -8,7 +8,7 @@ use std::path::PathBuf;
 pub(crate) struct Search {
     root: PathBuf,
     pub(crate) editor: Entity<Editor>,
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
 }
 fn label(state: State) -> &'static str {
     match state {
@@ -18,10 +18,54 @@ fn label(state: State) -> &'static str {
         State::Closed => "Done",
     }
 }
+fn row_status(repo: Option<&docket_core::Repository>, row: &Row, waiting: bool) -> &'static str {
+    if waiting {
+        "Waiting on you"
+    } else if repo
+        .and_then(|r| r.get(&row.id))
+        .is_some_and(docket_core::Ticket::is_backlogged)
+    {
+        "Backlog"
+    } else {
+        label(row.state)
+    }
+}
+
 fn line() -> Div {
     div().flex().items_center().gap_2().flex_wrap()
 }
+enum Entry {
+    Section(PathBuf, usize),
+    Ticket(PathBuf, Row),
+}
+#[derive(Default)]
+struct Results {
+    entries: Vec<Entry>,
+    total: usize,
+    matches: usize,
+}
 impl Shell {
+    fn results(&self) -> Results {
+        let mut results = Results::default();
+        let filters = self.filters();
+        for repo in self.ticket_repos() {
+            let rows = self.ticket_rows(repo);
+            let indices = filters.select(&rows);
+            results.total = results.total.saturating_add(rows.len());
+            results.matches = results.matches.saturating_add(indices.len());
+            if self.all_projects() && !indices.is_empty() {
+                results
+                    .entries
+                    .push(Entry::Section(repo.root.clone(), indices.len()));
+            }
+            results.entries.extend(
+                indices
+                    .into_iter()
+                    .filter_map(|i| Some(Entry::Ticket(repo.root.clone(), rows.get(i)?.clone()))),
+            );
+        }
+        results
+    }
     pub(crate) fn board_filter(&mut self, event: mode::Event, cx: &mut Context<Self>) {
         self.edit_filters(|f| {
             let Ok(next) = mode::step(f.board, event);
@@ -37,13 +81,14 @@ impl Shell {
         cx.notify();
     }
     pub(crate) fn view_all(&mut self, epic: Option<&str>, state: State, cx: &mut Context<Self>) {
+        self.begin_visit();
         self.edit_filters(|f| f.preset(epic, state));
         self.search = None;
         self.list_scroll = gpui::UniformListScrollHandle::default();
         self.navigate(Event::ShowList, cx);
     }
     pub(crate) fn prepare_search(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) {
-        let visible = self.screen.list() && (!self.screen.drawer() || self.size.width >= px(860.));
+        let visible = self.finder_visible() && self.screen.list();
         let Some(repo) = self.repo().filter(|_| visible) else {
             self.search = None;
             return;
@@ -80,7 +125,7 @@ impl Shell {
         self.edit_filters(|f| text.clone_into(&mut f.query));
         self.list_scroll = gpui::UniformListScrollHandle::default();
         self.record(docket_wire::Detail::Search {
-            results: self.filters().select(&self.ticket_rows()).len(),
+            results: self.results().matches,
         });
         cx.notify();
     }
@@ -96,14 +141,14 @@ impl Shell {
                 cx.notify();
             }
             "enter" => {
-                let rows = self.ticket_rows();
-                if let Some(row) = self
-                    .filters()
-                    .select(&rows)
-                    .first()
-                    .and_then(|i| rows.get(*i))
+                if let Some(Entry::Ticket(root, row)) = self
+                    .results()
+                    .entries
+                    .into_iter()
+                    .find(|e| matches!(e, Entry::Ticket(..)))
+                    && self.target_project(&root)
                 {
-                    drop(self.transition(Event::Pick, Some(row.id.clone())));
+                    drop(self.transition(Event::Pick, Some(row.id)));
                     cx.notify();
                 }
             }
@@ -148,13 +193,7 @@ impl Shell {
         }
         controls
     }
-    pub(crate) fn list_view(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let Some(search) = &self.search else {
-            return div();
-        };
-        let rows = self.ticket_rows();
-        let filters = self.filters();
-        let indices = filters.select(&rows);
+    fn list_heading(t: Theme, filters: &Filters, matches: usize, cx: &Context<Self>) -> Div {
         let mut heading =
             line()
                 .child("List")
@@ -162,10 +201,10 @@ impl Shell {
                     div()
                         .text_xs()
                         .text_color(rgb(t.muted))
-                        .child(if indices.len() == 1 {
+                        .child(if matches == 1 {
                             "1 ticket".into()
                         } else {
-                            format!("{} tickets", indices.len())
+                            format!("{matches} tickets")
                         }),
                 );
         if let Some(epic) = &filters.epic {
@@ -188,6 +227,19 @@ impl Shell {
                     ),
             );
         }
+        heading
+    }
+    pub(crate) fn list_view(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let Some(search) = &self.search else {
+            return div();
+        };
+        let filters = self.filters();
+        let Results {
+            entries,
+            total,
+            matches,
+        } = self.results();
+        let heading = Self::list_heading(t, &filters, matches, cx);
         let mut view = div()
             .flex()
             .flex_col()
@@ -213,25 +265,39 @@ impl Shell {
                     .text_sm()
                     .child("Search ID or title  /")
                     .child(div().flex_1().min_w_0().child(search.editor.clone()))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.muted))
-                            .child("Enter opens first · Esc clears"),
-                    ),
+                    .child(div().text_xs().text_color(rgb(t.muted)).child(
+                        if self.desk.layout.reading() {
+                            "Enter opens first · Esc closes"
+                        } else {
+                            "Enter opens first · Esc clears"
+                        },
+                    )),
             )
             .child(Self::list_controls(t, &filters, cx));
-        if indices.is_empty() {
-            return view.child(div().py_3().child(filters.empty(rows.len())));
+        if entries.is_empty() {
+            return view.child(div().py_3().child(filters.empty(total)));
         }
         view = view.child(
             uniform_list(
                 "tickets",
-                indices.len(),
+                entries.len(),
                 cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
                     range
-                        .filter_map(|i| rows.get(*indices.get(i)?))
-                        .map(|row| s.list_row(row, t, cx))
+                        .filter_map(|i| {
+                            Some(match entries.get(i)? {
+                                Entry::Section(root, count) => div()
+                                    .w_full()
+                                    .h(px(64.))
+                                    .flex()
+                                    .flex_col()
+                                    .justify_end()
+                                    .child(Self::section(root, *count, t))
+                                    .into_any_element(),
+                                Entry::Ticket(root, row) => {
+                                    s.list_row(i, root, row, t, cx).into_any_element()
+                                }
+                            })
+                        })
                         .collect()
                 }),
             )
@@ -241,24 +307,51 @@ impl Shell {
         );
         view
     }
-    fn list_row(&self, r: &Row, t: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn list_row(
+        &self,
+        index: usize,
+        root: &std::path::Path,
+        r: &Row,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        // Six text cells per virtual row, independent of the visible range.
+        let cell = |column, text| {
+            crate::selection::Pane::List.list_cell(
+                cx,
+                index.saturating_mul(6).saturating_add(column),
+                text,
+            )
+        };
         let id = r.id.clone();
+        let repo = self
+            .model
+            .as_ref()
+            .and_then(|m| m.repos.iter().find(|r| r.root == root)?.readable());
+        let waiting = repo
+            .and_then(|r| r.owner_hold(&id, self.live.as_ref()))
+            .is_some();
+        let root = root.to_owned();
         let epic = if r.is_epic {
             "Epic"
         } else {
             r.epic
                 .as_deref()
-                .and_then(|id| self.repo()?.get(id))
+                .and_then(|id| repo?.get(id))
                 .map_or("No project", |e| e.title.as_str())
         };
         div()
             .id(gpui::SharedString::from(id.clone()))
+            .map(crate::hit!(id.clone()))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                crate::selection::Pane::List.padding(cx),
+            )
             .flex()
             .items_center()
             .gap_3()
             .w_full()
             .h(px(64.))
-            .px_2()
             .border_b_1()
             .border_color(rgb(t.border))
             .cursor_pointer()
@@ -271,13 +364,17 @@ impl Shell {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().child(r.title.clone()))
+                    .child(div().truncate().child(cell(0, r.title.clone())))
                     .child(
                         div()
                             .truncate()
                             .text_xs()
                             .text_color(rgb(t.muted))
-                            .child(format!("{id}  ·  {epic}")),
+                            .child(cell(1, format!("{id}  ·  {epic}"))),
+                    )
+                    .children(
+                        repo.filter(|_| !waiting)
+                            .and_then(|r| Self::go_marker(r, &id, t)),
                     ),
             )
             .child(
@@ -286,22 +383,29 @@ impl Shell {
                     .flex_none()
                     .w(px(72.))
                     .text_color(rgb(t.color(r.state)))
-                    .child(label(r.state)),
+                    .child(cell(2, row_status(repo, r, waiting).to_owned())),
             )
-            .child(format!("P{}", r.priority))
+            .child(cell(3, format!("P{}", r.priority)))
             .child(
                 div()
                     .flex_none()
                     .w(px(128.))
                     .text_xs()
                     .text_color(rgb(t.muted))
-                    .child(div().child(format!("Age {}d", r.age)))
-                    .child(div().child(if r.changed == 0 {
-                        "Changed today".into()
-                    } else {
-                        format!("Changed {}d ago", r.changed)
-                    })),
+                    .child(div().child(cell(4, format!("Age {}d", r.age))))
+                    .child(div().child(cell(
+                        5,
+                        if r.changed == 0 {
+                            "Changed today".into()
+                        } else {
+                            format!("Changed {}d ago", r.changed)
+                        },
+                    ))),
             )
-            .on_click(cx.listener(move |s, _, _, cx| s.activate(Event::Pick, Some(id.clone()), cx)))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.target_project(&root) {
+                    s.activate(Event::Pick, Some(id.clone()), cx);
+                }
+            }))
     }
 }

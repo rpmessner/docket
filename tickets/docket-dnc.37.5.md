@@ -2,7 +2,7 @@
 id: docket-dnc.37.5
 title: "Project picker for 20 projects, and All projects decision queues"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-dnc.37
 blocked_by: ["docket-dnc.37.4"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "Searchable project picker with pins and All projects for Questions and Pull requests; decisions route by checkout path; gate ok on merge with c6b56b3"
 ---
 
 ## What to build

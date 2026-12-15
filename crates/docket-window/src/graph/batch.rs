@@ -100,14 +100,19 @@ impl Viewport {
         self.batch.focus = None;
         self.batch.handles.clear();
     }
-    pub(crate) fn prepare_batch(&mut self, window: &mut Window, cx: &mut Context<Shell>) {
+    pub(crate) fn prepare_batch(
+        &mut self,
+        window: &mut Window,
+        desk_focused: bool,
+        cx: &mut Context<Shell>,
+    ) {
         #[cfg(test)]
         self.graph_targets.clear();
         if self.capture_motion.is_some() {
             return;
         }
         let root = self.batch.root.get_or_insert_with(|| cx.focus_handle());
-        if window.focused(cx).is_none() {
+        if desk_focused || window.focused(cx).is_none() {
             root.focus(window, cx);
         }
         if self.batch.handles.is_empty() {
@@ -137,11 +142,21 @@ impl Viewport {
     }
     pub(super) fn batch_bar(&self, t: Theme, diagram: &Diagram, cx: &Context<Shell>) -> Div {
         let mut row = div().flex().items_center().flex_wrap().gap_2().text_sm();
+        if self.on_map() {
+            let ready: usize = self.diagrams().iter().map(|d| d.summary.ready).sum();
+            row = row.child(format!(
+                "All epics · {ready} ready · {} unmarked",
+                self.batch.ready.len()
+            ));
+        }
         for (action, handle) in &self.batch.handles {
             let action = *action;
             let ids = self.targets(action, diagram);
             let label = match action {
-                Action::Epic if !ids.is_empty() => format!("This epic · Mark {} go", ids.len()),
+                Action::Epic if !self.on_map() && !ids.is_empty() => {
+                    format!("This epic · Mark {} go", ids.len())
+                }
+                Action::All if self.on_map() && !ids.is_empty() => format!("Mark {} go", ids.len()),
                 Action::All if !ids.is_empty() && self.diagrams().len() > 1 => {
                     format!("All epics · Mark {} go", ids.len())
                 }
@@ -315,10 +330,11 @@ impl Shell {
         effect: Effect,
         ids: &BTreeSet<String>,
     ) -> Result<Option<GoReceipt>, BatchError> {
+        let index = self.ticket_index().ok_or("Repository unavailable")?;
         let checkout = self
             .model
             .as_mut()
-            .and_then(|model| model.repos.get_mut(self.repo))
+            .and_then(|model| model.repos.get_mut(index))
             .ok_or("Repository unavailable")?;
         let Health::Readable(repo) = &mut checkout.health else {
             return Err("Repository unavailable".into());

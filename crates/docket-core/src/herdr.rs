@@ -29,10 +29,12 @@ struct Summary {
 pub(crate) struct Terminal {
     pub(crate) address: Option<String>,
     pub(crate) name: Option<String>,
+    pub(crate) created_ms: Option<u64>,
+    pub(crate) finished_ms: Option<u64>,
+    pub(crate) exit_code: Option<i32>,
     state: State,
     pub(crate) labels: Option<Labels>,
     pub(crate) cwd: Option<PathBuf>,
-    pub(crate) parent: Option<String>,
     pub(crate) status: Option<Status>,
     pub(crate) foreground: Option<Program>,
 }
@@ -49,9 +51,42 @@ pub(crate) struct Status {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Labels {
     pub(crate) ticket: Option<String>,
+    pub(crate) scratch: Option<String>,
     pub(crate) role: Option<String>,
 }
+/// Higher variants win when several live terminals name the same ticket.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Turn {
+    Ended,
+    Blocked,
+    Error,
+    Building,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Build {
+    pub terminal: String,
+    pub turn: Turn,
+}
+
 impl Terminal {
+    fn build(&self) -> Option<(&str, Turn)> {
+        let labels = self.labels.as_ref()?;
+        if !self.live() || labels.scratch.as_deref() == Some("1") {
+            return None;
+        }
+        let label = labels.ticket.as_deref()?;
+        ticket_ids(label).next()?;
+        let turn = match self.status.as_ref().map(|s| s.state.as_str()) {
+            Some("done" | "idle") => Turn::Ended,
+            Some("blocked") => Turn::Blocked,
+            Some("error") => Turn::Error,
+            // Working, plain programs and unrecognised future words retain the claim.
+            _ => Turn::Building,
+        };
+        Some((label, turn))
+    }
+
     pub(crate) fn live(&self) -> bool {
         matches!(self.state, State::Live)
     }
@@ -83,6 +118,41 @@ impl Terminal {
 pub struct Snapshot {
     pub builds: Vec<String>,
     pub(crate) terminals: BTreeMap<String, Terminal>,
+    pub(crate) finished: BTreeMap<String, Terminal>,
+}
+
+impl Snapshot {
+    #[must_use]
+    pub fn ticket_terminals(&self) -> BTreeMap<String, Build> {
+        let mut result = BTreeMap::<String, Build>::new();
+        for (address, terminal) in &self.terminals {
+            let Some((label, turn)) = terminal.build() else {
+                continue;
+            };
+            for id in ticket_ids(label) {
+                if result.get(id).is_none_or(|old| old.turn < turn) {
+                    result.insert(
+                        id.to_owned(),
+                        Build {
+                            terminal: address.clone(),
+                            turn,
+                        },
+                    );
+                }
+            }
+        }
+        result
+    }
+
+    /// Display name of a live terminal, never a routing address.
+    #[must_use]
+    pub fn terminal_name(&self, address: &str) -> Option<&str> {
+        self.terminals
+            .get(address)?
+            .name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+    }
 }
 
 /// A successful empty result differs from an unavailable or incomplete snapshot.
@@ -91,14 +161,65 @@ pub struct Snapshot {
 /// Returns an error on missing, failed, malformed or slow `hc` replies.
 /// Pass `None` to `build` in that case to fall back to ticket status.
 pub fn live_tickets() -> io::Result<BTreeSet<String>> {
-    live_builds().map(|ids| ids.into_iter().collect())
+    live_builds().map(|labels| building_ids(&labels))
 }
 
-/// One ticket label per live terminal, including repeated IDs.
+/// IDs in launch order. The first valid ID represents the terminal in summaries.
+pub fn ticket_ids(label: &str) -> impl Iterator<Item = &str> {
+    label
+        .split(',')
+        .map(str::trim)
+        .filter(|id| crate::valid_id(id))
+}
+
+/// Membership for ticket lookups, not a count of running terminals.
+#[must_use]
+pub fn building_ids(labels: &[String]) -> BTreeSet<String> {
+    labels
+        .iter()
+        .flat_map(|label| ticket_ids(label))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// One ticket label per running build, including repeated IDs.
 /// # Errors
 /// Returns an error rather than a partial count if any query fails.
 pub fn live_builds() -> io::Result<Vec<String>> {
     snapshot().map(|s| s.builds)
+}
+
+/// History is optional and never participates in routing or build counts. Read live
+/// terminals last so a replacement during the history scan wins.
+/// # Errors
+/// Returns the live snapshot error if Herdr is unavailable.
+pub fn window_snapshot() -> io::Result<Snapshot> {
+    let history = coordinator_history();
+    let mut live = snapshot()?;
+    // Never surface an older hang-up from a partial scan.
+    if let Ok(finished) = history {
+        live.finished = finished;
+    }
+    Ok(live)
+}
+
+fn coordinator_history() -> io::Result<BTreeMap<String, Terminal>> {
+    let deadline = Instant::now()
+        .checked_add(Duration::from_millis(250))
+        .ok_or(io::ErrorKind::TimedOut)?;
+    let mut finished = BTreeMap::new();
+    for label in ["role=coordinator", "role=global-coordinator"] {
+        let listing: Listing = query(&["ls", "--all", "--label", label, "--json"], deadline)?;
+        for entry in listing.terminals {
+            if matches!(entry.state, State::Finished) {
+                let t: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
+                if !t.live() && t.address.as_ref() == Some(&entry.address) {
+                    finished.insert(entry.address, t);
+                }
+            }
+        }
+    }
+    Ok(finished)
 }
 
 /// Read build labels and coordinator candidates under one deadline.
@@ -116,9 +237,9 @@ pub fn snapshot() -> io::Result<Snapshot> {
         if matches!(entry.state, State::Live) {
             let terminal: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
             if terminal.live() {
-                let labels = terminal.labels.as_ref().ok_or(io::ErrorKind::InvalidData)?;
-                if let Some(id) = &labels.ticket {
-                    result.builds.push(id.clone());
+                terminal.labels.as_ref().ok_or(io::ErrorKind::InvalidData)?;
+                if let Some((label, Turn::Building)) = terminal.build() {
+                    result.builds.push(label.to_owned());
                 }
                 if terminal
                     .address
@@ -140,18 +261,136 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
         .ok_or_else(|| io::ErrorKind::TimedOut.into())
 }
 
+// Integration tests link a non-cfg(test) copy of core. Pin the client once for
+// the entire process, including GPUI's background workers. Never fall back to PATH.
+static FIXTURE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
+/// Restrict this process to one recording client, or disable Herdr entirely.
+/// # Errors
+/// A process cannot change its client after isolation.
+#[doc(hidden)]
+pub fn isolate_client(client: Option<&std::path::Path>) -> io::Result<()> {
+    if FIXTURE
+        .get_or_init(|| client.map(std::path::Path::to_owned))
+        .as_deref()
+        != client
+    {
+        return Err(io::Error::other("Herdr fixture changed"));
+    }
+    Ok(())
+}
+
+fn client() -> io::Result<Command> {
+    match FIXTURE.get() {
+        Some(Some(path)) if path.is_absolute() => Ok(Command::new(path)),
+        None if !cfg!(test) => Ok(Command::new("hc")),
+        _ => Err(io::ErrorKind::PermissionDenied.into()),
+    }
+}
+
 /// Run one `hc` command with a caller-supplied deadline.
 /// # Errors
 /// Returns an error on failed execution, timeout, oversized or invalid JSON.
 pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Result<T> {
+    run(client()?.args(args), deadline, None)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Far<'a> {
+    Snapshot(&'a [String]),
+    Act(&'a crate::remote::Request),
+    Retire(&'a crate::remote::Key),
+}
+
+/// Only these commands can cross the machine boundary.
+/// # Errors
+/// Refuses invalid names, failed commands, oversize replies and timeouts.
+pub fn far<T: DeserializeOwned>(name: &str, deadline: Instant, op: Far<'_>) -> io::Result<T> {
+    far_command(&mut client()?, name, deadline, op)
+}
+
+fn far_command<T: DeserializeOwned>(
+    command: &mut Command,
+    name: &str,
+    deadline: Instant,
+    op: Far<'_>,
+) -> io::Result<T> {
+    if name.is_empty() || name.starts_with('-') || name.chars().any(char::is_whitespace) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let (args, bytes): (&[&str], _) = match op {
+        Far::Snapshot(ids) => (
+            &["snapshot"],
+            serde_json::to_vec(&crate::remote::Lookup {
+                v: 1,
+                read: "overview",
+                lookup: ids,
+            })?,
+        ),
+        Far::Act(request) => (&["act", "--owner"], serde_json::to_vec(request)?),
+        Far::Retire(key) => (&["retire"], serde_json::to_vec(key)?),
+    };
+    run(
+        command
+            .args([
+                "exec",
+                "--on",
+                name,
+                "--json",
+                "--timeout",
+                "15",
+                "-i",
+                "--",
+                "docket",
+                "remote",
+            ])
+            .args(args)
+            .arg("--json"),
+        deadline,
+        Some(&bytes),
+    )
+}
+
+fn run<T: DeserializeOwned>(
+    command: &mut Command,
+    deadline: Instant,
+    input: Option<&[u8]>,
+) -> io::Result<T> {
+    use std::io::Write;
     remaining(deadline)?;
-    let mut child = Command::new("hc")
-        .args(args)
-        .stdin(Stdio::null())
+    let mut child = command
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()?;
-    let result = read_reply(&mut child, deadline);
+    let result = match (input, child.stdin.take()) {
+        (Some(data), Some(mut pipe)) => {
+            // An answer can exceed the pipe buffer. A stalled client must not
+            // keep the card in Sent past the same deadline as the reply.
+            let bytes = data.to_owned();
+            let (tx, rx) = mpsc::channel();
+            thread::Builder::new()
+                .spawn(move || {
+                    drop(tx.send(pipe.write_all(&bytes)));
+                })
+                .and_then(|_writer| {
+                    rx.recv_timeout(remaining(deadline)?)
+                        .map_err(|error| match error {
+                            mpsc::RecvTimeoutError::Timeout => {
+                                io::Error::from(io::ErrorKind::TimedOut)
+                            }
+                            mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
+                        })??;
+                    read_reply(&mut child, deadline, 12_000_000)
+                })
+        }
+        (None, _) => read_reply(&mut child, deadline, 1_048_576),
+        (Some(_), None) => Err(io::Error::other("missing hc stdin")),
+    };
     if result.is_err() {
         // Always reap the client, including after a timeout or reader failure.
         if child.try_wait()?.is_none() {
@@ -160,6 +399,56 @@ pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Resul
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, Duration, Far, Instant, far_command};
+    #[test]
+    fn far_client_enumerates_only_three_verbs() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let hc = dir.path().join("hc");
+        std::fs::File::create_new(&hc)
+            .unwrap()
+            .write_all(
+                br#"set -eu
+[ "$*" = "exec --on work_mac --json --timeout 15 -i -- docket remote $VERB --json" ]
+request=$(head -c 4096)
+[ -n "$request" ]
+printf true
+"#,
+            )
+            .unwrap();
+        let request = crate::remote::Request {
+            v: 1,
+            store: "s".into(),
+            id: "a".into(),
+            project: "p".into(),
+            target: "q".into(),
+            version: "v".into(),
+            op: "answer".into(),
+            args: crate::remote::Args::Write {
+                write: "not argv".into(),
+            },
+        };
+        let key = request.key();
+        let end = Instant::now().checked_add(Duration::from_secs(3)).unwrap();
+        for op in [Far::Snapshot(&[]), Far::Act(&request), Far::Retire(&key)] {
+            let verb = match op {
+                Far::Snapshot(_) => "snapshot",
+                Far::Act(_) => "act --owner",
+                Far::Retire(_) => "retire",
+            };
+            let mut fake = Command::new("sh");
+            fake.arg(&hc).env("VERB", verb);
+            assert!(far_command::<bool>(&mut fake, "work_mac", end, op).unwrap());
+        }
+        assert!(
+            far_command::<bool>(&mut Command::new("sh"), "--owner", end, Far::Snapshot(&[]))
+                .is_err()
+        );
+    }
 }
 
 /// A documented refusal before input, unlike an arbitrary nonzero client exit.
@@ -173,8 +462,11 @@ impl std::fmt::Display for Refused {
 }
 impl std::error::Error for Refused {}
 
-fn read_reply<T: DeserializeOwned>(child: &mut Child, deadline: Instant) -> io::Result<T> {
-    const LIMIT: u64 = 1_048_576;
+fn read_reply<T: DeserializeOwned>(
+    child: &mut Child,
+    deadline: Instant,
+    limit: u64,
+) -> io::Result<T> {
     let stdout = child
         .stdout
         .take()
@@ -184,7 +476,7 @@ fn read_reply<T: DeserializeOwned>(child: &mut Child, deadline: Instant) -> io::
     let (sender, receiver) = mpsc::channel();
     thread::Builder::new().spawn(move || {
         let mut bytes = Vec::new();
-        let read = stdout.take(LIMIT).read_to_end(&mut bytes).map(|_| bytes);
+        let read = stdout.take(limit).read_to_end(&mut bytes).map(|_| bytes);
         drop(sender.send(read));
     })?;
     let bytes = receiver
@@ -193,7 +485,7 @@ fn read_reply<T: DeserializeOwned>(child: &mut Child, deadline: Instant) -> io::
             mpsc::RecvTimeoutError::Timeout => io::Error::from(io::ErrorKind::TimedOut),
             mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
         })??;
-    if u64::try_from(bytes.len()).is_ok_and(|size| size >= LIMIT) {
+    if u64::try_from(bytes.len()).is_ok_and(|size| size >= limit) {
         return Err(io::Error::other("hc output too large"));
     }
     loop {

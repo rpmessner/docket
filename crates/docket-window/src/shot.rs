@@ -9,25 +9,40 @@ impl Shell {
             .base_handle
             .set_offset(self.list_scroll.0.borrow().base_handle.offset());
         let snapshot = Self {
+            machines: self.machines.snapshot(),
             list_scroll,
             model: self.model.take(),
             started: self.started,
             repo: self.repo,
+            scope: std::mem::replace(&mut self.scope, crate::scope::Scope::Project),
+            picker: self.picker.clone(),
+            review: self.review.clone(),
+            review_error: self.review_error.clone(),
+            views: std::mem::take(&mut self.views),
             filters: self.filters.clone(),
             time_view: self.time_view,
             triage: self.triage.snapshot(),
+            backlog: self.backlog.snapshot(),
             pulls: self.pulls.snapshot(),
             graph: std::mem::take(&mut self.graph),
+            go: std::mem::take(&mut self.go),
             selected: self.selected.clone(),
             document: self.document.clone(),
             drawer: std::mem::take(&mut self.drawer),
             inbox: self.inbox.snapshot(),
+            steps: self.steps.snapshot(),
             viewer: self.viewer.clone(),
             evidence: self.evidence.clone(),
             screen: self.screen,
+            desk: self.desk.clone(),
+            divider: self.divider.clone(),
+            strip: self.strip.clone(),
+            selection: self.selection.snapshot(),
             live: self.live.clone(),
+            terminals: self.terminals.clone(),
             builds: self.builds.clone(),
             wakes: self.wakes.clone(),
+            connections: std::mem::take(&mut self.connections),
             limits: self.limits,
             limit_error: self.limit_error.clone(),
             scroll: self.scroll.copy(),
@@ -36,8 +51,12 @@ impl Shell {
         docket_platform::capture(snapshot, self.size, self.scale, |snapshot| {
             self.inbox.restore_exits(&mut snapshot.inbox);
             self.model = snapshot.model.take();
+            self.scope = std::mem::replace(&mut snapshot.scope, crate::scope::Scope::Project);
+            self.views = std::mem::take(&mut snapshot.views);
             self.drawer = std::mem::take(&mut snapshot.drawer);
             self.graph = std::mem::take(&mut snapshot.graph);
+            self.go = std::mem::take(&mut snapshot.go);
+            self.connections = std::mem::take(&mut snapshot.connections);
         })
     }
 }

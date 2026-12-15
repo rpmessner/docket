@@ -44,10 +44,21 @@ impl Journal {
         epic: Option<String>,
         detail: Detail,
     ) {
+        self.record_on("Local", source, repo, epic, detail);
+    }
+    pub(super) fn record_on(
+        &self,
+        machine: &str,
+        source: &str,
+        repo: Option<String>,
+        epic: Option<String>,
+        detail: Detail,
+    ) {
         let time = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
         let record = Record {
+            machine: machine.into(),
             time: u64::try_from(time).unwrap_or(u64::MAX),
             pid: std::process::id(),
             source: source.to_owned(),
@@ -133,6 +144,7 @@ mod tests {
     #[test]
     fn empty_click_is_timestamped_and_escaped() {
         let record = line(&Record {
+            machine: "Local".into(),
             time: 123,
             pid: 77,
             source: "window".into(),

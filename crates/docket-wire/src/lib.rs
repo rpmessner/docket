@@ -12,9 +12,19 @@ use std::{
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Board,
+    List,
+    Focus,
+    Split(Option<u8>),
+    Tickets,
+    Decisions,
     Graph(Option<String>),
+    EpicMap(Option<String>),
+    FocusEpic(String),
+    FollowBlocker { epic: String, ticket: String },
+    GraphBack,
     Questions,
     Timeline,
+    Backlog,
     Pulls,
     Question(String),
     Evidence(String, usize),
@@ -23,6 +33,7 @@ pub enum Action {
     ViewerClose,
     Answer(String, Response),
     Repo(String),
+    AllProjects,
     Select(String),
     Go(String),
     Ungo(String),
@@ -74,13 +85,59 @@ pub enum Reply {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct PendingRequest {
+    pub path: PathBuf,
+    pub prefix: String,
+    pub tickets: usize,
+    pub requester: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct StalledTicket {
+    pub id: String,
+    pub title: String,
+    pub why: String,
+    pub root: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct WindowState {
+    #[serde(default = "local")]
+    pub machine: String,
+    #[serde(default)]
+    pub stalled: std::collections::BTreeMap<PathBuf, Vec<StalledTicket>>,
+    #[serde(default)]
+    pub stalled_by_repo: std::collections::BTreeMap<PathBuf, usize>,
     pub pid: u32,
+    #[serde(default)]
+    pub requests: Vec<PendingRequest>,
+    #[serde(default)]
+    pub history_length: usize,
+    /// Zero-based index in this window's history.
+    #[serde(default)]
+    pub history_position: usize,
     pub screen: String,
+    #[serde(default)]
+    pub layout: String,
+    #[serde(default)]
+    pub split_basis_points: u32,
+    #[serde(default)]
+    pub tickets: String,
+    #[serde(default)]
+    pub ticket_selection: Option<String>,
+    #[serde(default)]
+    pub decisions: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_to: Option<String>,
+    #[serde(default)]
+    pub question: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recorded_open: Option<String>,
+    #[serde(default)]
+    pub all_projects: bool,
     pub repo: Option<String>,
     pub selection: Option<String>,
     #[serde(default)]
@@ -96,16 +153,59 @@ pub struct WindowState {
     #[serde(default)]
     pub pulls_by_repo: std::collections::BTreeMap<PathBuf, usize>,
     #[serde(default)]
+    pub go_by_repo: std::collections::BTreeMap<PathBuf, usize>,
+    #[serde(default)]
+    pub pickup_by_repo:
+        std::collections::BTreeMap<PathBuf, std::collections::BTreeMap<String, Pickup>>,
+    #[serde(default)]
+    pub backlog_by_repo: std::collections::BTreeMap<PathBuf, usize>,
+    #[serde(default)]
+    pub backlog: std::collections::BTreeMap<PathBuf, Vec<String>>,
+    #[serde(default)]
     pub pulls: std::collections::BTreeMap<PathBuf, Vec<u64>>,
     pub epic: Option<String>,
+    pub graph_mode: Option<String>,
+    pub graph_filter: Option<String>,
+    pub map_scroll: Option<f32>,
+    #[serde(default)]
+    pub graph_blockers: std::collections::BTreeMap<String, Vec<GraphBlocker>>,
+    #[serde(default)]
+    pub graph_highlight: Option<String>,
     pub zoom: Option<i64>,
     pub pan: Option<[i64; 2]>,
     pub scroll: Scroll,
     pub size: [f32; 2],
 }
 #[derive(Debug, Serialize, Deserialize)]
+pub struct GraphBlocker {
+    pub ticket: String,
+    pub title: Option<String>,
+    pub epic: Option<String>,
+    pub epic_title: Option<String>,
+    pub repo: Option<String>,
+    pub resolved: bool,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Pickup {
+    pub pickup: String,
+    pub reason: Option<String>,
+    pub warning: Option<String>,
+    pub pulls_checked: bool,
+}
+
+fn local() -> String {
+    "Local".into()
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Scroll {
     pub board: [f32; 2],
+    #[serde(default)]
+    pub questions: [f32; 2],
+    #[serde(default)]
+    pub list: [f32; 2],
+    #[serde(default)]
+    pub timeline: [f32; 2],
     pub drawer: [f32; 2],
     pub repos: [f32; 2],
     pub notices: [f32; 2],
@@ -114,6 +214,8 @@ pub struct Scroll {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Record {
+    #[serde(default = "local")]
+    pub machine: String,
     pub time: u64,
     pub pid: u32,
     pub source: String,
@@ -146,6 +248,9 @@ pub enum Detail {
         ids: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+    },
+    SentBack {
+        number: u64,
     },
     Approved {
         number: u64,
