@@ -778,7 +778,7 @@ Screen states and their words:
     | Live build reporting `blocked` | `build_blocked`: terminal | `build_blocked` |
     | Live build reporting `done` or `idle` | `turn_ended`: terminal | `turn_ended` |
     | Otherwise unclaimed ready approval outside `capacity.next` with known liveness | `waiting_for_slot`: why (`limit_unset` or `limit_reached`) | `waiting_for_slot` with the same `why` in JSON |
-    | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason | omitted from ready |
+    | All unfinished blockers have Go and are outside Backlog | `blocked_by`: ticket and reason | omitted from ready |
     | Otherwise | `stalled`: root cause ID and why | `unclaimed` if ready |
 
     A coordinator can stop while the owner decides on an open pull, even if the build
@@ -786,8 +786,11 @@ Screen states and their words:
     terminal evidence. Use `stalled` for the stop decision.
 
     `turn_ended`, `build_blocked` and `build_error` count as stalled, not accounted for.
-    Ignore closed blockers. A stalled or legacy unmarked blocker stalls its dependants. Name the
-    immediate blocker and group by root. Never infer progress from a cycle or unknown edge.
+    Ignore closed blockers. Report a stalled Go ticket once, not again for each dependant.
+    `blocked_by.ticket` names the first unfinished blocker; the window shows “Waiting on” with
+    the blocker IDs and titles. Use the same rule for resolved foreign Go blockers. A blocker
+    in Backlog or without Go stalls its direct dependant: name it in `root` and `why`.
+    Never infer progress from a cycle, unknown edge or a stalled epic omitted from the report.
     Report unavailable terminal and pull reads in `skipped`; omit their evidence. JSON lists
     all Go work in `tickets`; human output lists only stalled work and a count. Success exits
     0 regardless of count. The window uses the same rule with its current observations.
