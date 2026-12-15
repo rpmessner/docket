@@ -2539,9 +2539,10 @@ fn design_pickup_rows() {
         }
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
-        s.text_at("Needs design approval", 0);
-        s.text_at("Waiting for your choice.", 0);
-        s.text_at("No options yet. The coordinator needs to send mockups.", 0);
+        s.bounds("View options test-1.1");
+        s.bounds("Mockups not started test-2");
+        assert!(!s.visible("Stuck · nobody on it"));
+        assert!(!s.visible("View options test-2"));
         pickup_shot(&mut s, width, "callout");
         let state = s.state();
         assert_eq!(state.stalled_by_repo[&root], 1);
@@ -2550,7 +2551,7 @@ fn design_pickup_rows() {
             assert_eq!(row.pickup, "needs_design");
             assert_eq!(row.reason.as_deref(), Some(why));
         }
-        s.hit("Open question");
+        s.hit("View options");
         assert_eq!(s.state().question, Some(question.clone()));
         assert!(store.show(&question).unwrap().header.answer.is_none());
     }
@@ -3045,9 +3046,9 @@ fn stalled_go_group_and_status_follow_the_same_observation() {
             ["test-1.2", "test-1.4"]
         );
         assert_eq!(state.go_by_repo[&root], 2);
-        assert!(s.bounds("Stalled").bottom() < s.bounds("Blocked, awaiting approval").top());
+        assert!(s.bounds("read go test-1.5").bottom() < s.bounds("Stuck · nobody on it 2").top());
         s.bounds("2 stalled");
-        s.text_at("Waiting on test-1.2 Land the integration branch", 0);
+        s.bounds("1 waiting on test-1.2");
         watch_shot(&mut s, &format!("stalled-{width}"));
         s.text_at("Nothing is working on this", 0);
         for id in ["test-1.2", "test-1.4"] {
@@ -3743,7 +3744,8 @@ fn pickup_rows() {
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-150.))),
             ..Default::default()
         }));
-        s.hit("held test-3");
+        s.hit("expand test-3");
+        s.hit("read go test-3");
         assert_eq!(s.state().ticket_selection.as_deref(), Some("test-3"));
         if width > 1000. {
             use gpui::NavigationDirection::{Back, Forward};
@@ -3796,7 +3798,7 @@ fn pickup_edges() {
     let line =
         "send --json --if working t99 [docket] ready: test-1.1 This repo has no coordinator.\n";
     assert_eq!(messages(), line);
-    s.bounds("unclaimed test-1.1");
+    s.bounds("reason test-1.1");
     s.bounds("warning alpha");
     let (store, q) = s.ask(None);
     refresh(&mut s);

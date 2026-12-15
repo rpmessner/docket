@@ -14,7 +14,6 @@ use std::{
 pub(crate) struct Approved<'a> {
     pub ticket: &'a Ticket,
     pub state: Pickup,
-    pub owner_step: Option<String>,
     pub reason: Option<String>,
     pub warning: Option<String>,
     pulls_checked: bool,
@@ -101,9 +100,6 @@ impl Model {
         Approved {
             ticket,
             state,
-            owner_step: step
-                .filter(|_| state == Pickup::WaitingOnYou)
-                .map(|s| s.id.clone()),
             reason,
             warning: None,
             pulls_checked: pulls.checked(root),
@@ -143,15 +139,12 @@ impl Shell {
         self.live.as_ref().map(|ids| ids.contains(id))
     }
 
-    pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
-        use docket_core::stalled::{Evidence, account};
-        let Some(model) = &self.model else {
-            return Vec::new();
-        };
-        if model.parked.contains(&repo.root) {
-            return Vec::new();
-        }
-        let evidence = Evidence {
+    pub(super) fn work_evidence(
+        &self,
+        repo: &Repository,
+    ) -> Option<docket_core::stalled::Evidence<'_>> {
+        let model = self.model.as_ref()?;
+        Some(docket_core::stalled::Evidence {
             terminals: self.live.as_ref().map(|_| self.terminals.clone()),
             capacity: Some(model.limits.capacity(
                 repo.prefix(),
@@ -162,8 +155,20 @@ impl Shell {
             steps: model.steps.get(&repo.root).map_or(&[], Vec::as_slice),
             holds: model.holds.get(&repo.root),
             pulls: self.pulls.ticket_reviews(&repo.root),
+        })
+    }
+    pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|m| m.parked.contains(&repo.root))
+        {
+            return Vec::new();
+        }
+        let Some(evidence) = self.work_evidence(repo) else {
+            return Vec::new();
         };
-        let mut rows: Vec<_> = account(repo, &evidence)
+        let mut rows: Vec<_> = docket_core::stalled::account(repo, &evidence)
             .into_iter()
             .filter_map(|(id, value)| {
                 let (root, why) = value.problem(&id)?;

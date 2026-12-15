@@ -288,26 +288,28 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         let target = id.to_owned();
         let root = root.to_owned();
-        t.button(
-            SharedString::from(format!("park-{id}")),
-            "Move to Backlog".into(),
-            false,
-        )
-        .when(place == Timeline, |b| {
-            b.focusable()
-                .tab_stop(true)
-                .focus_visible(|s| s.border_1().border_color(rgb(t.accent)))
-                .px_2()
-        })
-        .map(crate::hit!(if place == Place::Go {
-            format!("park go {id}")
+        let key = SharedString::from(format!("park-{id}"));
+        let button = if place == Place::Go {
+            crate::kit::secondary(t, key, "Move to Backlog".into(), crate::kit::State::Rest)
         } else {
-            format!("{id} Backlog")
-        }))
-        .on_click(cx.listener(move |s, _, w, cx| {
-            cx.stop_propagation();
-            s.begin_park(&root, place, &target, t, w, cx);
-        }))
+            t.button(key, "Move to Backlog".into(), false)
+        };
+        button
+            .when(place == Timeline, |b| {
+                b.focusable()
+                    .tab_stop(true)
+                    .focus_visible(|s| s.border_1().border_color(rgb(t.accent)))
+                    .px_2()
+            })
+            .map(crate::hit!(if place == Place::Go {
+                format!("park go {id}")
+            } else {
+                format!("{id} Backlog")
+            }))
+            .on_click(cx.listener(move |s, _, w, cx| {
+                cx.stop_propagation();
+                s.begin_park(&root, place, &target, t, w, cx);
+            }))
     }
     pub(crate) fn begin_park(
         &mut self,
@@ -413,34 +415,50 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         let target = id.to_owned();
         let key = (place.0.to_owned(), place.1);
-        t.button(
-            SharedString::from(format!("{id}-{label}")),
-            label.into(),
-            matches!(label, "Park" | "Use epic approval")
-                || (place.1 == Place::Epic && event != Event::Cancel),
-        )
-        .when(place.1 == Backlog, |b| {
-            b.focusable()
-                .tab_stop(true)
-                .flex_none()
-                .when(matches!(label, "Approve" | "Close as stale"), |b| {
-                    b.border_color(rgb(t.muted))
-                        .map(crate::hit!(format!("{label} {id}")))
-                })
-                .when(label == "Approve", |b| b.text_color(rgb(t.accent)))
-                .focus_visible(|s| s.border_color(rgb(t.accent)))
-        })
-        .map(crate::hit!(format!("{id} {label}")))
-        .map(crate::hit!(format!("backlog {label} {id}")))
-        .on_click(cx.listener(move |s, _, _, cx| {
-            cx.stop_propagation();
-            s.park_event(key.clone(), &target, event, cx);
-        }))
+        let button_id = SharedString::from(format!("{id}-{label}"));
+        let button = if place.1 == Place::Epic {
+            crate::kit::secondary(t, button_id, label.into(), crate::kit::State::Rest)
+        } else {
+            t.button(
+                button_id,
+                label.into(),
+                matches!(label, "Park" | "Use epic approval"),
+            )
+        };
+        button
+            .when(place.1 == Backlog, |b| {
+                b.focusable()
+                    .tab_stop(true)
+                    .flex_none()
+                    .when(matches!(label, "Approve" | "Close as stale"), |b| {
+                        b.border_color(rgb(t.muted))
+                            .map(crate::hit!(format!("{label} {id}")))
+                    })
+                    .when(label == "Approve", |b| b.text_color(rgb(t.accent)))
+                    .focus_visible(|s| s.border_color(rgb(t.accent)))
+            })
+            .map(crate::hit!(format!("{id} {label}")))
+            .map(crate::hit!(format!("backlog {label} {id}")))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                cx.stop_propagation();
+                s.park_event(key.clone(), &target, event, cx);
+            }))
     }
     pub(crate) fn finished_action(
         &self,
         repo: &Repository,
         id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        self.finished_controls(repo, id, true, t, cx)
+    }
+
+    pub(crate) fn finished_controls(
+        &self,
+        repo: &Repository,
+        id: &str,
+        with_count: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
@@ -467,6 +485,7 @@ impl Shell {
                     .child(button("Confirm", Event::Confirm))
                     .child(button("Cancel", Event::Cancel)),
             ),
+            _ if !with_count => Some(line.child(button("Close epic", Event::Close))),
             _ => Some(
                 line.child(
                     div()
@@ -496,33 +515,24 @@ impl Shell {
     ) -> Option<Div> {
         let row = self.parked_row(place)?;
         let mut line = div().flex().items_center().gap_2().text_xs().px_2().py_1();
-        if place.1 == Backlog
-            && row.state == State::Done
-            && let Some(title) = &row.approved_title
-        {
-            let id = &row.id;
+        if row.state == State::Done && row.receipt.is_some() && place.1 != Timeline {
+            let id = row.id.clone();
+            let key = (place.0.to_owned(), place.1);
+            let message = row.approved_title.as_ref().map_or_else(
+                || format!("{id} · {}", row.message),
+                |title| format!("Approved {id} · {title}"),
+            );
             return Some(
-                line.my_2()
-                    .py_2()
-                    .gap_4()
-                    .rounded_md()
-                    .bg(rgb(t.wash(t.foreground, 8)))
-                    .child(
-                        t.pill(t.closed)
-                            .bg(rgb(t.closed))
-                            .text_color(rgb(t.on(t.closed)))
-                            .map(crate::hit!("Approved"))
-                            .child("Approved"),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .text_sm()
-                            .text_color(rgb(t.closed))
-                            .child(format!("{id} · {title}")),
-                    )
-                    .child(Self::row_button(place, id, "Undo", Event::Undo, t, cx)),
+                crate::go::receipts::row(
+                    format!("backlog Undo {id}"),
+                    message,
+                    t,
+                    cx,
+                    move |s, cx| s.park_event(key.clone(), &id, Event::Undo, cx),
+                )
+                .when(row.approved_title.is_some(), |d| {
+                    d.map(crate::hit!("Approved"))
+                }),
             );
         }
         match row.state {

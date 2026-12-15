@@ -325,17 +325,8 @@ impl Shell {
                         .map(crate::hit!("reader error"))
                         .child(error.clone()),
                 );
-            } else if let Some(receipt) = &self.go.receipt
-                && self.go.receipt_root.as_ref() == Some(&repo.root)
-            {
-                panel = panel.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(receipt.message())
-                        .child(Self::go_undo(t, cx)),
-                );
+            } else if let Some(saved) = self.go.latest(&repo.root) {
+                panel = panel.child(saved.row(false, t, cx));
             }
         } else {
             panel = panel.children(self.reader_park(repo, id, t, cx));
