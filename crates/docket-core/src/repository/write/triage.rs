@@ -190,7 +190,9 @@ impl Repository {
             "",
             crate::Role::Owner,
             |repo| {
-                self.get(id) == repo.get(id) && repo.get(id).is_some_and(|t| repo.needs_decision(t))
+                self.hashes.get(id) == repo.hashes.get(id)
+                    && self.get(id) == repo.get(id)
+                    && repo.get(id).is_some_and(|t| repo.needs_decision(t))
             },
         )?;
         self.tickets.insert(id.to_owned(), ticket);
@@ -217,10 +219,13 @@ impl Repository {
                     ));
                 }
                 let mut ticket = repo.triage_edit(id, action, reason.trim())?;
+                if action == Triage::BringBack {
+                    return Ok((ticket, super::Proposal::Required));
+                }
                 if action == Triage::MarkGo {
                     ticket.set_go(true, Some(owner))?;
                 }
-                Ok(ticket)
+                Ok((ticket, super::Proposal::Exempt))
             })?;
             let mut receipt = receipt.ok_or_else(|| invalid(root, "ticket was not changed"))?;
             receipt.finished = action == Triage::CloseFinished;

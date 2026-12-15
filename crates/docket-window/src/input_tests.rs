@@ -527,6 +527,20 @@ struct Session {
 mod machines;
 mod new_decisions;
 
+const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+
+fn proposed_task(
+    repo: &docket_core::Repository,
+    title: String,
+    parent: Option<String>,
+) -> std::io::Result<docket_core::Ticket> {
+    let mut task = repo.new_task(title, parent)?;
+    task.body = docket_core::parse(COMPLETE)
+        .map_err(std::io::Error::other)?
+        .body;
+    Ok(task)
+}
+
 impl Session {
     fn open() -> Self {
         Self::sized(1000., 720.)
@@ -550,7 +564,7 @@ impl Session {
             let repo = dir.path().join(name);
             let tickets = repo.join("tickets");
             fs::create_dir_all(&tickets).expect("tickets");
-            let template = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+            let template = COMPLETE;
             for (id, text) in [
                 ("test-1", template.replace("type: task", "type: epic")),
                 (
