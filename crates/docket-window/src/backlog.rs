@@ -1,7 +1,7 @@
 //! One inline reason editor; each checkout keeps its own action receipts.
 use crate::{Shell, editor::Editor, theme::Theme};
 use docket_core::{Repository, Role, Triage, TriageReceipt, question::delivery::Wake};
-use gpui::{Div, Entity, KeyDownEvent, SharedString, div, prelude::*, rgb};
+use gpui::{Div, Entity, KeyDownEvent, SharedString, div, prelude::*, px, rgb};
 use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 mod notice;
 
@@ -116,7 +116,7 @@ impl Shell {
                 let ids = r
                     .readable()
                     .into_iter()
-                    .flat_map(Repository::decided_backlog)
+                    .flat_map(Repository::backlog)
                     .map(|row| row.ticket.id.clone())
                     .collect();
                 (r.root.clone(), ids)
@@ -422,6 +422,12 @@ impl Shell {
         .when(place.1 == Backlog, |b| {
             b.focusable()
                 .tab_stop(true)
+                .flex_none()
+                .when(matches!(label, "Approve" | "Close as stale"), |b| {
+                    b.border_color(rgb(t.muted))
+                        .map(crate::hit!(format!("{label} {id}")))
+                })
+                .when(label == "Approve", |b| b.text_color(rgb(t.accent)))
                 .focus_visible(|s| s.border_color(rgb(t.accent)))
         })
         .map(crate::hit!(format!("{id} {label}")))
@@ -600,9 +606,11 @@ impl Shell {
             .overflow_y_scroll();
         let mut empty = true;
         for repo in self.ticket_repos() {
-            let count = repo.decided_backlog().len();
+            let rows = repo.backlog();
+            let count = rows.len();
+            let feedback = self.backlog_feedback(repo, t, cx);
             let message = self.park_message((&repo.root, Backlog), t, cx);
-            if count == 0 && message.is_none() {
+            if count == 0 && message.is_none() && feedback.is_none() {
                 continue;
             }
             empty &= count == 0;
@@ -613,7 +621,8 @@ impl Shell {
                         d.child(Self::section(&repo.root, count, t))
                     })
                     .children(message)
-                    .child(self.backlog_rows(repo, t, cx)),
+                    .children(feedback)
+                    .child(self.backlog_rows(repo, rows, t, cx)),
             );
         }
         let mut panel = div().flex().flex_col().flex_1().min_w_0().text_sm();
@@ -624,83 +633,181 @@ impl Shell {
         }
         panel.child(list)
     }
-    fn backlog_rows(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
-        let key = (repo.root.as_path(), Backlog);
-        div().children(repo.decided_backlog().into_iter().map(|row| {
-            let root = repo.root.clone();
-            let id = &row.ticket.id;
-            let target = id.clone();
-            let mut meta = id.clone();
-            if row.ticket.ticket_type == docket_core::TicketType::Epic {
-                meta.push_str(" · Epic");
+    fn backlog_rows(
+        &self,
+        repo: &Repository,
+        rows: Vec<docket_core::backlog::Parked<'_>>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let new: std::collections::BTreeSet<_> =
+            repo.new_tickets().into_iter().map(|t| &t.id).collect();
+        let (fresh, kept): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|row| new.contains(&row.ticket.id));
+        let mut list = div();
+        for (pending, label, color, group) in [
+            (true, "New, not decided", t.needs_you, fresh),
+            (false, "Kept in Backlog", t.muted, kept),
+        ] {
+            if group.is_empty() {
+                continue;
             }
-            if let Some(date) = row.parked {
-                meta.push_str(" · Parked ");
-                meta.push_str(date);
-            }
-            let problem = docket_core::work_approval::incomplete(row.ticket);
-            let inherit = repo.can_use_epic_approval(row.ticket);
-            let text = |value: String| crate::selection::Pane::Backlog.plain(cx, value);
-            let button = |label, event| Self::row_button(key, id, label, event, t, cx);
-            let actions = div().flex().flex_wrap().gap_2().items_center();
-            let actions = if self
-                .parked_row(key)
-                .is_some_and(|r| r.id == *id && r.state == State::Confirming)
-            {
-                actions
-                    .child(button("Cancel", Event::Cancel))
-                    .child(button("Confirm close", Event::Confirm))
-            } else {
-                let approval = |label, event| {
-                    if problem.is_some() {
-                        Self::locked_button(&repo.root, id, label, event, t, cx).into_any_element()
-                    } else {
-                        button(label, event).into_any_element()
-                    }
-                };
-                actions
-                    .when(inherit, |a| {
-                        a.child(approval("Use epic approval", Event::BringBack))
-                    })
-                    .child(approval("Approve", Event::MarkGo))
-                    .child(button("Close as stale", Event::Close))
-            };
-            div()
-                .flex()
-                .flex_col()
-                .py_3()
-                .gap_1()
-                .border_b_1()
-                .border_color(rgb(t.border))
-                .child(div().text_xs().text_color(rgb(t.muted)).child(text(meta)))
+            let count = group.len();
+            list = list
                 .child(
                     div()
-                        .id(SharedString::from(format!("read-backlog-{id}")))
-                        .map(crate::hit!(format!("read backlog {id}")))
-                        .cursor_pointer()
-                        .text_color(rgb(t.foreground))
-                        .hover(|d| d.underline().text_color(rgb(t.accent)))
-                        .child(text(row.ticket.title.clone()))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if s.target_project(&root) {
-                                s.activate(crate::Event::Pick, Some(target.clone()), cx);
-                            }
-                        })),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .h(px(36.))
+                        .bg(rgb(t.wash(color, 8)))
+                        .text_color(rgb(color))
+                        .map(crate::hit!(format!("{label} {count}")))
+                        .child(label)
+                        .child(t.pill(color).child(count.to_string())),
                 )
-                .when_some(crate::go::epic(repo, row.ticket), |d, parent| {
-                    d.child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.muted))
-                            .child(text(parent.title.clone()))
-                            .map(|line| crate::number::named_line(line, id, &parent.id, t)),
-                    )
+                .children(
+                    group
+                        .into_iter()
+                        .map(|row| self.backlog_row(repo, &row, pending, t, cx)),
+                );
+        }
+        list
+    }
+
+    fn backlog_row(
+        &self,
+        repo: &Repository,
+        row: &docket_core::backlog::Parked<'_>,
+        pending: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let root = repo.root.clone();
+        let id = &row.ticket.id;
+        let (actions, note, included) = if pending {
+            Self::new_actions(repo, row.ticket, true, t, cx)
+        } else {
+            (self.kept_actions(repo, row.ticket, t, cx), None, None)
+        };
+        let target = id.clone();
+        let epic = row.ticket.ticket_type == docket_core::TicketType::Epic;
+        let problem = docket_core::work_approval::incomplete(row.ticket);
+        let inherit = repo.can_use_epic_approval(row.ticket);
+        let text = |value: String| crate::selection::Pane::Backlog.plain(cx, value);
+        let reason = row.reason.filter(|r| !pending && *r != "Kept in Backlog");
+        let dated = row.parked.filter(|_| !pending);
+        let number = match (dated, reason) {
+            (Some(date), Some(_)) => format!("{id} · Parked {date}"),
+            _ => id.clone(),
+        };
+        let meta = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(rgb(t.muted))
+            .map(crate::hit!(format!("backlog meta {id}")))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(crate::theme::mono(cx))
+                    .child(text(number)),
+            )
+            .when(epic, |d| {
+                d.child(t.pill(t.accent).child("Epic"))
+                    .when_some(included, |d, count| {
+                        let noun = if count == 1 { "child" } else { "children" };
+                        d.child(format!("{count} {noun}"))
+                    })
+            })
+            .when_some(dated.filter(|_| reason.is_none()), |d, date| {
+                d.child(format!("Kept {date}"))
+            });
+        let title = div()
+            .id(SharedString::from(format!("read-backlog-{id}")))
+            .map(crate::hit!(format!("read backlog {id}")))
+            .cursor_pointer()
+            .max_w(px(740.))
+            .text_color(rgb(t.foreground))
+            .hover(|d| d.underline().text_color(rgb(t.accent)))
+            .child(text(row.ticket.title.clone()))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.target_project(&root) {
+                    s.activate(crate::Event::Pick, Some(target.clone()), cx);
+                }
+            }));
+        let detail = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(meta)
+            .child(title)
+            .when_some(reason, |d, r| d.child(text(r.to_owned())))
+            .children(note);
+        div()
+            .map(crate::hit!(format!("backlog row {id}")))
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .px_2()
+            .py_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(detail)
+                    .child(actions.flex_none()),
+            )
+            .when_some(problem, |d, problem| {
+                d.child(self.proposal_notice(&repo.root, &problem, inherit, t, cx))
+            })
+    }
+
+    fn kept_actions(
+        &self,
+        repo: &Repository,
+        ticket: &docket_core::Ticket,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let key = (repo.root.as_path(), Backlog);
+        let id = &ticket.id;
+        let inherit = repo.can_use_epic_approval(ticket);
+        let problem = docket_core::work_approval::incomplete(ticket);
+        let button = |label, event| Self::row_button(key, id, label, event, t, cx);
+        let actions = div()
+            .flex()
+            .gap_2()
+            .items_center()
+            .when(inherit, Styled::flex_col);
+        if self
+            .parked_row(key)
+            .is_some_and(|r| r.id == *id && r.state == State::Confirming)
+        {
+            actions
+                .child(button("Cancel", Event::Cancel))
+                .child(button("Confirm close", Event::Confirm))
+        } else {
+            let approval = |label, event| {
+                if problem.is_some() {
+                    Self::locked_button(&repo.root, id, label, event, t, cx).into_any_element()
+                } else {
+                    button(label, event).into_any_element()
+                }
+            };
+            actions
+                .when(inherit, |a| {
+                    a.child(approval("Use epic approval", Event::BringBack))
                 })
-                .when_some(row.reason, |d, reason| d.child(text(reason.to_owned())))
-                .when_some(problem, |d, problem| {
-                    d.child(self.proposal_notice(&repo.root, &problem, inherit, t, cx))
-                })
-                .child(actions.mt_1())
-        }))
+                .child(approval("Approve", Event::MarkGo))
+                .child(button("Close as stale", Event::Close))
+        }
     }
 }

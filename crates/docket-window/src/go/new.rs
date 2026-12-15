@@ -62,6 +62,127 @@ fn descendants(tree: &docket_core::Tree<'_>) -> usize {
 }
 
 impl Shell {
+    fn new_action_at(
+        &mut self,
+        root: &std::path::Path,
+        action: &Action,
+        backlog: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.repos.iter().position(|r| r.root == root))
+        else {
+            return;
+        };
+        self.go_action_at(index, action, cx);
+        if backlog {
+            self.go.backlog_root = Some(root.to_owned());
+        }
+    }
+
+    pub(crate) fn backlog_feedback(
+        &self,
+        repo: &Repository,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let root = repo.root.clone();
+        if self.go.backlog_root.as_ref() != Some(&root) {
+            return None;
+        }
+        let receipt = self
+            .go
+            .receipt
+            .as_ref()
+            .filter(|_| self.go.receipt_root.as_ref() == Some(&root));
+        if receipt.is_none() && self.go.error.is_none() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .py_2()
+                .when_some(receipt, |d, saved| {
+                    d.child(saved.message()).child(
+                        t.button("undo-new", "Undo".into(), false)
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.new_action_at(&root, &Action::Undo, true, cx);
+                            })),
+                    )
+                })
+                .when_some(self.go.error.clone(), |d, message| {
+                    d.child(div().text_color(rgb(t.colors[2])).child(message))
+                }),
+        )
+    }
+
+    pub(crate) fn new_actions(
+        repo: &Repository,
+        ticket: &Ticket,
+        backlog: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Div, Option<String>, Option<usize>) {
+        let id = &ticket.id;
+        let epic = ticket.ticket_type == TicketType::Epic;
+        let mut note = None;
+        let mut included = None;
+        let (label, approve) = if epic {
+            let (ids, excluded) = repo.preview_new_epic(id);
+            let count = ids.len();
+            included = Some(count);
+            if excluded > 0 {
+                note = Some(format!(
+                    "Staying in Backlog: {excluded} (kept or not eligible)."
+                ));
+            }
+            (
+                format!("Approve epic + {count}"),
+                Action::Epic(id.clone(), ids),
+            )
+        } else {
+            ("Approve".to_owned(), Action::Approve(id.clone()))
+        };
+        let eligible = docket_core::work_approval::incomplete(ticket).is_none();
+        let actions = div()
+            .flex()
+            .gap_2()
+            .items_center()
+            .when(!backlog, |d| d.mt(px(2.)).flex_wrap())
+            .children(
+                [
+                    (label, approve, true),
+                    ("Keep in Backlog".into(), Action::Keep(id.clone()), false),
+                ]
+                .into_iter()
+                .filter(|(_, _, primary)| !primary || eligible)
+                .map(|(label, action, primary)| {
+                    let root = repo.root.clone();
+                    let active = primary && (!backlog || epic);
+                    t.button_frame(SharedString::from(format!("{label}-{id}")), active)
+                        .map(crate::hit!(label.clone()))
+                        .map(crate::hit!(format!("{label} {id}")))
+                        .child(label)
+                        .when(backlog, |b| {
+                            b.flex_none()
+                                .focusable()
+                                .tab_stop(true)
+                                .focus_visible(|s| s.border_color(rgb(t.accent)))
+                                .when(!active, |b| b.border_color(rgb(t.muted)))
+                                .when(primary && !epic, |b| b.text_color(rgb(t.accent)))
+                        })
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.new_action_at(&root, &action, backlog, cx);
+                        }))
+                }),
+            );
+        (actions, note, included)
+    }
+
     pub(super) fn new_row(repo: &Repository, ticket: &Ticket, t: Theme, cx: &Context<Self>) -> Div {
         let id = &ticket.id;
         let mut meta = format!("{id} · {}", ticket.ticket_type.as_str());
@@ -73,7 +194,7 @@ impl Shell {
             meta = format!("{meta} · {count} open {noun}");
         }
         let proposal = docket_core::work_approval::check(ticket);
-        let eligible = proposal.gaps.is_empty();
+        let (actions, note, _) = Self::new_actions(repo, ticket, false, t, cx);
         let meta = div()
             .font_family(crate::theme::mono(cx))
             .text_size(px(11.5))
@@ -90,24 +211,7 @@ impl Shell {
             .child(card::header(meta, &proposal, t))
             .child(Self::go_title(ticket, t, cx))
             .child(card::answers(proposal, t, cx))
-            .child(
-                div().mt(px(2.)).flex().flex_wrap().gap_2().children(
-                    [
-                        ("Approve", Action::Approve(id.clone()), true),
-                        ("Keep in Backlog", Action::Keep(id.clone()), false),
-                    ]
-                    .into_iter()
-                    .filter(|(_, _, primary)| !primary || eligible)
-                    .map(|(label, action, primary)| {
-                        t.button(
-                            SharedString::from(format!("{label}-{id}")),
-                            label.into(),
-                            primary,
-                        )
-                        .map(crate::hit!(format!("{label} {id}")))
-                        .on_click(cx.listener(move |s, _, _, cx| s.go_action(&action, cx)))
-                    }),
-                ),
-            )
+            .children(note)
+            .child(actions)
     }
 }

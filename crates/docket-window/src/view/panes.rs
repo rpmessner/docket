@@ -128,14 +128,18 @@ impl Shell {
                         ))
                     })
                     .when(event == Event::ShowBacklog, |b| {
-                        // A plain count: parked work is not asking for attention.
                         let parked = self
                             .ticket_repos()
                             .iter()
-                            .map(|r| r.decided_backlog().len())
+                            .map(|r| r.backlog().len())
                             .fold(0, usize::saturating_add);
                         b.map(crate::hit!("Backlog tab")).when(parked > 0, |b| {
-                            b.child(div().text_color(rgb(t.muted)).child(format!("({parked})")))
+                            b.child(
+                                div()
+                                    .map(crate::hit!(format!("Backlog count {parked}")))
+                                    .text_color(rgb(t.muted))
+                                    .child(format!("({parked})")),
+                            )
                         })
                     })
                     .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
