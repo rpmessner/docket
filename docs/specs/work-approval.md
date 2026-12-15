@@ -157,6 +157,8 @@ No
 
 ### 2. Refuse incomplete filings and direct Go grants
 
+This counts as a visual change because it changes the copy people read on the command line.
+
 ```markdown
 ## For you
 An agent must correct an incomplete filing before you see it. The command names every gap and shows how to retry.

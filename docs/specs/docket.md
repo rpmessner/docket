@@ -425,7 +425,7 @@ Screen states and their words:
     Open → Done or Cannot do (reason required) publishes before notifying the coordinator;
     Open → Withdrawn is for the asker and sends nothing. All three outcomes are final.
     Read each active `--waits-on owner` hold as a step keyed by ticket and hold timestamp.
-    A hold targeting a question or step ID never adds a step. On resolution of an owner hold,
+    A hold targeting a question, step or pull request never adds a step. On resolution of an owner hold,
     save its history before retiring that exact hold under the shared writer lock. Until
     then it follows the hold rules in 33a. Steps never add to the Work approvals badge.
 
@@ -488,7 +488,7 @@ Screen states and their words:
     show ready approvals and live builds for approved work. See decision 39 for the order
     shared with `stalled` and the evidence available to each reader.
 
-    `docket hold ID --reason TEXT [--waits-on owner|ID]` records a coordinator's statement,
+    `docket hold ID --reason TEXT [--waits-on owner|ID|PULL_URL]` records a coordinator's statement,
     never approval. The shared `hold/<ticket-id>` file stores the reason, target (`rescope`
     by default), session address, UTC time and effective approval timestamp. `release ID`
     removes it, not Go. `hold --list --json` shows active holds. (docket-lpu)
@@ -497,6 +497,15 @@ Screen states and their words:
     step. Name the ask. Also refuse instructions beginning with waits, waiting, blocked or
     pending (case insensitive). The owner needs what to do and what to expect. Use `step
     create --copy` without a hold for a command to copy.
+
+    (docket-axl) The open pull request is the only approval request. Refuse owner holds
+    and step instructions asking to approve or merge a pull request, including numbered
+    references. Keep existing steps. Accept a canonical GitHub pull URL as `waits_on`
+    without fetching it. Report the URL in both lists and `pickup: held` on the Go queue.
+    Only `pull show` sees explicit MERGED or CLOSED evidence. Apply that observation
+    across both local scans in the resolved main checkout, skipping replacement holds
+    and holds written during lookup. Cleanup never changes the pull verdict or output.
+    Without that read, do not infer closure from approval, absence or elapsed time.
 
     `waits_on` may instead name an open question or step in a configured repo. Keep `reason`
     as the coordinator's note. Join `ask_text` (question title or step instruction) on read,
@@ -507,6 +516,7 @@ Screen states and their words:
     | --- | --- |
     | Agent releases the hold | Remove immediately |
     | Held ticket closes | Remove after confirmation |
+    | `pull show` observes the awaited pull merged or closed | Remove after confirmation |
     | Awaited ticket closes in a configured repo | Remove after confirmation |
     | Awaited question answered or withdrawn, or step done, cannot do or withdrawn | Remove after confirmation |
     | Owner marks the hold’s step Done or Cannot do | Save outcome, then remove immediately in the main checkout |

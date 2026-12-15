@@ -410,6 +410,7 @@ From a Herdr session, record what needs to happen before a build can start:
 docket hold app-1 --waits-on owner --reason 'Open Filters and choose Saved. You should see your last search.'
 docket hold app-2 --reason 'Wait for the new API' --waits-on lib-7
 docket hold app-3 --reason 'Split the import and export tasks'  # re-scope
+docket hold app-4 --reason 'Wait for review' --waits-on https://github.com/demo/app/pull/12
 docket hold --list --json
 docket release app-2
 ```
@@ -419,6 +420,12 @@ without clearing Go. Existing `--waits-on owner` holds appear in Your steps. In 
 checkout, Done or Cannot do saves the outcome and immediately releases that exact hold.
 The owner sees `--reason` as an instruction. Say what to do and what to expect.
 For a command to copy, use `docket step create --copy` instead, with no hold.
+
+The open pull request itself asks for approval. Use its URL instead of `owner` or
+`step create`. This adds nothing to Your steps. `ready --go --json` shows `held`
+and the URL in `hold.waits_on` without checking GitHub. After merge or close, run
+`docket pull show <url>` to clear matching holds in that repository’s main checkout.
+Until then, the usual release, ticket closure and Go revocation rules apply.
 
 An open question or step already accounts for its ticket. To record why work waits,
 use `--waits-on` with the open question or step ID from a configured repo instead of

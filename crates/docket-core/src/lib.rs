@@ -20,6 +20,7 @@ mod repository;
 pub mod stalled;
 pub mod status;
 mod ticket;
+pub mod work_approval;
 
 pub use codec::{ParseError, parse, print};
 pub use repository::{ForeignBlocker, steps};
