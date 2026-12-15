@@ -7,13 +7,7 @@ fn capture(s: &mut Session, width: u32, view: &str) {
     let Some(dir) = std::env::var_os("DOCKET_PANE_SHOTS") else {
         return;
     };
-    let png = s
-        .shell
-        .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
-    fs::File::create_new(std::path::Path::new(&dir).join(format!("{width}-{view}.png")))
-        .expect("new capture")
-        .write_all(&png)
-        .expect("png");
+    s.save_offscreen_fixture(dir, &format!("{width}-{view}"));
 }
 
 #[test]
