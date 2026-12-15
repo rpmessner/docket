@@ -64,6 +64,48 @@ fn legacy_approval_is_unknown() {
 }
 
 impl Machines {
+    pub(crate) fn pull_fixture(&mut self, conflict: bool) {
+        self.fixture("connected", vec![]);
+        let data = self.session_mut().unwrap().data.as_mut().unwrap();
+        let p = data
+            .projects
+            .first_mut()
+            .unwrap()
+            .sections
+            .pulls
+            .rows
+            .as_mut()
+            .unwrap()
+            .first_mut()
+            .unwrap();
+        p.oid = "a41bc27".repeat(6).chars().take(40).collect();
+        p.body
+            .push_str("\n![Project picker](https://github.com/user-attachments/assets/abc)");
+        p.details.image_version = Some(p.image_version().unwrap());
+        p.details.fix_version = Some(if conflict { "blocked" } else { "clean" }.into());
+        p.details.mergeable = Some(if conflict { "CONFLICTING" } else { "MERGEABLE" }.into());
+        p.details.files = Some(vec![remote::PullFile {
+            path: "src/selection.rs".into(),
+            additions: 18,
+            deletions: 4,
+        }]);
+    }
+    pub(crate) fn pull_reply(&mut self, outcome: remote::Outcome) {
+        let key = self.current().unwrap().clone();
+        let id = self.answers.lookup(&key).first().unwrap().clone();
+        self.routes = vec![route("core")];
+        let s = self.session_mut().unwrap();
+        let mut data = s.data.clone().unwrap();
+        data.receipts = vec![remote::Receipt {
+            v: 1,
+            id,
+            store: data.store.clone(),
+            outcome,
+        }];
+        s.apply(Event::Refresh, None);
+        s.finish(s.generation, Ok(data));
+        assert!(self.reconcile(&key).is_empty());
+    }
     pub(crate) fn restart_answers(&mut self, dir: &std::path::Path) {
         self.answers = super::decisions::Answers::default();
         self.answers.open(dir);

@@ -36,7 +36,7 @@ docket_fsm::machine! {
     }
 }
 
-fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, &'static str> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, &'static str> {
     use image::ImageDecoder;
     let format = image::guess_format(bytes).map_err(|_error| "Unknown image")?;
     if !matches!(
@@ -121,7 +121,7 @@ pub(super) struct Description {
     card: Option<(String, String)>,
 }
 
-fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
+pub(crate) fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
     let mut urls = Vec::new();
     for block in blocks {
         let mut collect = |span: &markdown::Span| {

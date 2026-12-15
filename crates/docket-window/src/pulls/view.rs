@@ -357,8 +357,6 @@ impl Shell {
             .flex_none()
             .child(pull_summary(title, meta))
             .child(p.url.clone())
-            .when(!p.body.is_empty(), |d| d.child(p.body.clone()))
-            .child(t.read_only_note())
     }
     fn pull_content(
         cx: &Context<Self>,

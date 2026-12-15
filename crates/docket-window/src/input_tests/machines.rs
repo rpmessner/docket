@@ -477,6 +477,59 @@ fn a_lost_send_is_retired_only_after_a_complete_changed_read() {
 }
 
 #[test]
+fn far_pull_card() {
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 720.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.fixture("list", vec![]);
+        });
+        s.draw();
+        s.hit("work_mac");
+        s.shell
+            .update(&mut s.app, |shell, _| shell.machines.pull_fixture(false));
+        s.draw();
+        s.hit("Pull requests");
+        assert!(s.visible("Read only on work_mac"));
+        assert!(s.visible("src/selection.rs   +18 −4"));
+        assert!(!s.visible("Approve") && !s.visible("Send back for a fix"));
+        capture(&mut s, width, "pull-details");
+        s.hit("Load image");
+        assert!(s.visible("Pull image"));
+        capture(&mut s, width, "pull-image");
+        s.shell
+            .update(&mut s.app, |shell, _| shell.machines.pull_fixture(true));
+        s.draw();
+        capture(&mut s, width, "pull-conflict");
+        s.hit("Send back for a fix");
+        assert!(s.visible("Sent"));
+        assert!(!s.visible("Send back for a fix"));
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.fixture("offline", vec![]);
+        });
+        s.draw();
+        assert!(s.visible("Sent, not confirmed"));
+        assert!(!s.visible("Send again"));
+        let intent = s.shell.update(&mut s.app, |shell, _| {
+            let m = &mut shell.machines;
+            m.restart_answers(s.dir.path());
+            m.pull_reply(docket_core::remote::Outcome::Absent);
+            m.intent()
+        });
+        s.draw();
+        s.hit("Send again");
+        assert_eq!(
+            intent,
+            s.shell
+                .update(&mut s.app, |shell, _| shell.machines.intent())
+        );
+        let req: docket_core::remote::Request = serde_json::from_str(&intent).unwrap();
+        assert_eq!(req.op, "send_back");
+        assert_eq!(req.project, "project-a");
+    }
+}
+
+#[test]
 fn machine_switch() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 720.);
@@ -522,7 +575,7 @@ fn machine_switch() {
         s.hit("Pull requests");
         s.draw();
         assert!(s.visible("#42   Keep the selected project"));
-        assert!(s.visible("Read only for now"));
+        assert!(s.visible("Read only on work_mac"));
         assert!(!s.visible("Approve"));
         capture(&mut s, width, "pulls");
         s.hit("Work approvals");
