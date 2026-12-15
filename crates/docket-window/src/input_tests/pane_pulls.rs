@@ -92,11 +92,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
         s.hit("Close");
         s.hit("Approve");
         s.draw();
-        assert!(store.list().expect("questions").iter().any(|q| q.approves(
-            "https://github.com/demo/alpha/pull/7",
-            HEAD,
-            false
-        )));
+        assert_approved(&store, ALPHA_PULL, HEAD);
         assert!(!s.visible("Approve"));
         capture(&mut s, width.into(), "receipt");
     }
@@ -109,16 +105,9 @@ fn assert_covered_approvals(recorded: &str) {
     assert_eq!(recorded.lines().count(), 3, "{recorded}");
     assert_eq!(
         recorded
-            .matches("] answered. This repo has no coordinator.")
+            .matches("[docket pull] Approved. Verify: docket pull show https://github.com/demo/alpha/pull/7 --json This repo has no coordinator.")
             .count(),
-        1,
-        "{recorded}"
-    );
-    assert_eq!(
-        recorded
-            .matches("] answered accept. This repo has no coordinator.")
-            .count(),
-        2,
+        3,
         "{recorded}"
     );
 }

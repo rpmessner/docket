@@ -188,7 +188,7 @@ impl Shell {
             let name = crate::model::name(&root);
             let url = p.url.clone();
             let questions = self.checkout_questions(&root);
-            let status = match p.decision(cache.approved(p, questions)) {
+            let status = match p.decision(cache.approved(p)) {
                 State::Approved => "Approved",
                 State::Mergeable => "Ready",
                 State::Draft => "Draft",
@@ -625,7 +625,7 @@ impl Shell {
         let questions = self.checkout_questions(&repo.root);
         let receipt = self.pulls.receipts.get(&p.url);
         let cache = self.pulls.listings.get(&repo.root);
-        let approved = cache.is_some_and(|c| c.approved(p, questions));
+        let approved = cache.is_some_and(|c| c.approved(p));
         let card = questions.iter().find(|q| q.open_confirmation(&p.url));
         let state = p.decision(approved);
         let stripe = pull_color(t, state);
@@ -674,7 +674,6 @@ impl Shell {
             let root = repo.root.clone();
             let watched = repo.watched();
             let pull = p.clone();
-            let card = card.cloned();
             let primary = status.1.is_none();
             row = row.child(
                 t.button(("approve", p.number), "Approve on Local".into(), primary)
@@ -689,7 +688,7 @@ impl Shell {
                             .decision_checkout()
                             .is_some_and(|r| watched == r.watched())
                         {
-                            shell.approve(&root, &pull, card.clone(), cx);
+                            shell.approve(&root, &pull, cx);
                         }
                     })),
             );
