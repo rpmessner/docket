@@ -214,7 +214,8 @@ impl Shell {
             .iter()
             .filter_map(|(u, p)| Some((u.clone(), Arc::clone(p.as_ref()?))))
             .collect();
-        match crate::viewer::Viewer::screenshots(loaded, name) {
+        let entries = crate::paired::entries(&self.pulls.description.source);
+        match crate::viewer::Viewer::screenshots(loaded, name, entries) {
             Ok(viewer) => {
                 self.desk.image_question = None;
                 self.viewer = Some(viewer);
