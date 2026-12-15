@@ -142,6 +142,14 @@ fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
     urls
 }
 
+pub(super) fn includes_captures(source: &str, review: &docket_core::design_review::Review) -> bool {
+    let urls = screenshot_urls(&markdown::parse(source));
+    review
+        .images
+        .iter()
+        .all(|picture| urls.contains(&picture.url))
+}
+
 pub(super) fn screenshot_count(source: &str) -> usize {
     screenshot_urls(&markdown::parse(source)).len()
 }

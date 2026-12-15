@@ -121,6 +121,57 @@ pub(crate) fn json(value: &impl Serialize) -> io::Result<()> {
     serde_json::to_writer(&mut out, value)?;
     writeln!(out)
 }
+pub(crate) fn sent_back(
+    out: &mut impl Write,
+    r: docket_core::pull::sent_back::Record,
+) -> io::Result<()> {
+    writeln!(out, "{} {} at {} · {:?}", r.at, r.pull, r.head, r.delivery)?;
+    if let Some(base) = r.conflicts_with {
+        writeln!(out, "  conflicts with {base:?}")?;
+    }
+    for check in r.checks {
+        writeln!(
+            out,
+            "  {:?}: {:?} {:?}",
+            check.name,
+            check.conclusion,
+            check.link.unwrap_or_default()
+        )?;
+    }
+    for gap in r.design_gaps {
+        writeln!(out, "  {}", gap.replace(char::is_control, " "))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod sent_back_tests {
+    #[test]
+    fn only_design_records_gain_gaps() {
+        let original = r#"{"pull":"https://github.com/demo/app/pull/42","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"2026-12-14T00:00:00Z","conflicts_with":"main","checks":[],"delivery":"local"}"#;
+        let mut r: docket_core::pull::sent_back::Record = serde_json::from_str(original).unwrap();
+        assert_eq!(serde_json::to_string(&r).unwrap(), original);
+        let text = "2026-12-14T00:00:00Z https://github.com/demo/app/pull/42 at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa · Local\n  conflicts with \"main\"\n";
+        let mut out = Vec::new();
+        super::sent_back(&mut out, r.clone()).unwrap();
+        assert_eq!(out, text.as_bytes());
+        r.design_gaps = vec![
+            "test-1: missing Design".into(),
+            "test-1/badge: missing After".into(),
+        ];
+        assert_eq!(
+            serde_json::to_value(&r).unwrap()["design_gaps"],
+            serde_json::json!(r.design_gaps)
+        );
+        out.clear();
+        super::sent_back(&mut out, r).unwrap();
+        assert_eq!(
+            out,
+            format!("{text}  test-1: missing Design\n  test-1/badge: missing After\n").as_bytes()
+        );
+    }
+}
+
 fn summary(out: &mut impl Write, ticket: &Ticket, indent: &str) -> io::Result<()> {
     writeln!(
         out,

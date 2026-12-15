@@ -208,8 +208,19 @@ impl<'a> Store<'a> {
     /// # Errors
     /// Refuses changed origins, redirected stores, bad history or duplicate clicks.
     pub fn publish(&self, head: &str) -> Result<(), crate::RepositoryError> {
+        self.publish_checked(head, || Ok(()))
+    }
+
+    /// Run the window's live evidence check inside the same locks as publication.
+    /// # Errors
+    /// As for `publish`, or if the displayed inputs are no longer current.
+    pub fn publish_checked(
+        &self,
+        head: &str,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> Result<(), crate::RepositoryError> {
         let write = || {
-            self.publish_locked(head)
+            self.publish_locked(head, check)
                 .map_err(|e| crate::repository::io(&self.base, e))
         };
         if self.watched {
@@ -220,7 +231,7 @@ impl<'a> Store<'a> {
         }
     }
 
-    fn publish_locked(&self, head: &str) -> io::Result<()> {
+    fn publish_locked(&self, head: &str, check: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
         if !valid_head(head) || matches_origin(&self.checkout, self.slug) != Ok(true) {
             return Err(io::Error::other("Cannot verify saved approval"));
         }
@@ -235,6 +246,7 @@ impl<'a> Store<'a> {
         if !matches!(self.check(head), Verdict::Missing | Verdict::Stale) {
             return Err(io::Error::other("Cannot verify saved approval"));
         }
+        check()?;
         let mut temp = tempfile::NamedTempFile::new_in(self.base.join("approvals"))?;
         serde_json::to_writer(
             &mut temp,

@@ -122,10 +122,29 @@ pub fn sent_back(
         }
         reasons.push(format!("checks failed: {}", names.join(", ")));
     }
+    if !record.design_gaps.is_empty() {
+        let gaps = record
+            .design_gaps
+            .iter()
+            .map(|gap| {
+                gap.split(": ")
+                    .map(identifier)
+                    .collect::<Vec<_>>()
+                    .join(": ")
+            })
+            .collect::<Vec<_>>();
+        reasons.push(format!("design evidence: {}", gaps.join(", ")));
+    }
     let reason = reasons.join(", ");
-    let line = format!(
+    let mut line = format!(
         "[docket] {repo} #{number} sent back: {reason} at {sha}. Run: docket pull sent-back {url}"
     );
+    if line.len() > 4096 && !record.design_gaps.is_empty() {
+        line = format!(
+            "[docket] {repo} #{number} sent back at {sha}. See all {} design gaps: docket pull sent-back {url}",
+            record.design_gaps.len()
+        );
+    }
     if line.len() > 4096 {
         return Err("Send-back notice too long".into());
     }
