@@ -63,7 +63,15 @@ fn question_frame(t: Theme) -> Div {
         .border_1()
         .border_color(rgb(t.border))
 }
-fn title_line(t: Theme, kind: Kind, title: impl IntoElement) -> Div {
+fn card_text(text: impl IntoElement, compact: bool) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .whitespace_normal()
+        .when(compact, |d| d.line_clamp(2).text_ellipsis())
+        .child(text)
+}
+fn title_line(t: Theme, kind: Kind, title: impl IntoElement, first_line: bool) -> Div {
     let icon = match kind {
         Kind::Confirm => Icon::Approved,
         Kind::Design | Kind::Choice | Kind::Multi => Icon::Layers,
@@ -72,9 +80,10 @@ fn title_line(t: Theme, kind: Kind, title: impl IntoElement) -> Div {
     div()
         .flex()
         .items_center()
+        .when(first_line, Styled::items_start)
         .gap_2()
         .text_color(rgb(t.foreground))
-        .child(icon.draw(14., t.muted))
+        .child(icon.draw(14., t.muted).when(first_line, |i| i.mt(px(5.))))
         .text_size(px(15.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title)
@@ -534,7 +543,7 @@ impl Shell {
             .p_3()
             .flex_none()
             .child(meta)
-            .child(title_line(t, h.kind, h.title.clone()).map(crate::hit!(h.title.clone())))
+            .child(title_line(t, h.kind, h.title.clone(), false).map(crate::hit!(h.title.clone())))
             .child(q.ask.clone());
         for option in &h.options {
             card = card.child(format!("• {option}"));
@@ -563,18 +572,26 @@ impl Shell {
         }
         card
     }
-    fn question_title(q: &Question, t: Theme, cx: &Context<Self>) -> Div {
+    fn compact_question(&self, q: &Question) -> bool {
         let h = &q.header;
-        let title = Questions.plain(cx, h.title.clone());
-        if h.kind == Kind::Design {
-            title_line(
-                t,
-                h.kind,
-                div().flex_1().min_w_0().whitespace_normal().child(title),
-            )
-        } else {
-            title_line(t, h.kind, title)
-        }
+        h.kind != Kind::Design
+            && h.status == Status::Open
+            && self.desk.engaged.as_ref() != Some(&h.id)
+    }
+    fn question_title(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
+        let h = &q.header;
+        let title = card_text(
+            Questions.plain(cx, h.title.clone()),
+            self.compact_question(q),
+        )
+        .map(crate::hit!("title slot"));
+        title_line(t, h.kind, title, h.kind != Kind::Design)
+    }
+    fn question_recommendation(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        let rec = q.header.recommendation.as_ref()?;
+        let text = card_text(Questions.plain(cx, rec.clone()), self.compact_question(q))
+            .map(crate::hit!("recommendation slot"));
+        Some(recommendation(t, text))
     }
     pub(crate) fn question_card(
         &self,
@@ -616,7 +633,7 @@ impl Shell {
             .text_size(px(13.))
             .text_color(rgb(t.muted))
             .child(self.question_meta(q, t, cx))
-            .child(Self::question_title(q, t, cx))
+            .child(self.question_title(q, t, cx))
             .child(if exit.is_some() {
                 Questions.plain(cx, q.ask.clone())
             } else {
@@ -624,10 +641,8 @@ impl Shell {
                     .map(crate::hit!("ask text"))
                     .child(crate::prose::Prose::new(t, self, cx).ask(q))
                     .into_any_element()
-            });
-        if let Some(rec) = &h.recommendation {
-            card = card.child(recommendation(t, Questions.plain(cx, rec.clone())));
-        }
+            })
+            .children(self.question_recommendation(q, t, cx));
         let mut skip = 0;
         if let Some(exit) = exit
             && h.kind == Kind::Design
