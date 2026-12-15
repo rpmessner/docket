@@ -221,7 +221,7 @@ impl Repository {
                 }
             } else if target == WaitTarget::Ask {
                 let Some((Status::Open, text)) = asks
-                    .and_then(|store| store.lookup(&current, waits_on))
+                    .and_then(|store| store.lookup_locked(&current, waits_on))
                     .or(external)
                 else {
                     return Err(ask_error());
@@ -415,7 +415,7 @@ impl Repository {
                         Some(Status::Closed)
                     } else if let Some(store) = asks {
                         store
-                            .lookup(&current, &hold.waits_on)
+                            .lookup_locked(&current, &hold.waits_on)
                             .map(|(status, _)| status)
                     } else {
                         current.get(&hold.waits_on).map(crate::Ticket::status)

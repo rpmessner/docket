@@ -78,6 +78,16 @@ impl Questions {
             .any(|row| row.header.supersedes.as_ref() == Some(&q.header.id)))
     }
 
+    // Local holds already own the repository write lock. Validate the chain
+    // without acquiring it again; a hold needs status, not approval.
+    pub(crate) fn show_locked(&self, id: &str) -> Result<Question, RepositoryError> {
+        let (q, _) = self.read(id)?;
+        if q.header.kind == Kind::Design {
+            self.current(&q)?;
+        }
+        Ok(q)
+    }
+
     /// Read the current verdict, never a stored assertion of approval.
     /// # Errors
     /// Refuses unreadable records, lock conflicts and invalid proposal chains.
