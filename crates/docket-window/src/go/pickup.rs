@@ -56,16 +56,16 @@ impl Model {
                 })
                 .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created))
         });
-        let state = match classify_turn(
+        let mut state = classify_turn(
             build.map(|b| b.turn),
             building,
             target,
             question.is_some() || step.is_some(),
             pull.is_some(),
-        ) {
-            Pickup::InReview => Pickup::WaitingOnYou,
-            other => other,
-        };
+        );
+        if state == Pickup::InReview {
+            state = Pickup::WaitingOnYou;
+        }
         let reason = if state == Pickup::Building {
             None
         } else {

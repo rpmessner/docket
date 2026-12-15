@@ -248,14 +248,23 @@ impl Facts {
         } else {
             Vec::new()
         };
-        Ok(Self {
-            reviews: crate::stalled::reviews(&repo.root),
+        let mut facts = Self {
+            reviews: None,
             waits: std::collections::BTreeMap::new(),
             terminals,
             holds,
             questions,
             steps,
-        })
+        };
+        // A pull can only change an unclaimed pickup. Keep fully held queues offline.
+        if repo
+            .ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
+            .into_iter()
+            .any(|t| facts.base_pickup(t) == docket_core::pickup::Pickup::Unclaimed)
+        {
+            facts.reviews = crate::stalled::reviews(&repo.root);
+        }
+        Ok(facts)
     }
     pub(super) fn with_slots(
         mut self,
