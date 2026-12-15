@@ -2,9 +2,11 @@
 mod actions;
 mod coordinators;
 mod pulls;
+mod tickets;
 pub use actions::*;
 pub use coordinators::*;
 pub use pulls::pulls;
+pub use tickets::{Document, DocumentReply, DocumentRequest, TicketRow, tickets};
 #[cfg(test)]
 mod tests;
 use crate::{Repository, graph, question::Question, steps::OwnerStep};
@@ -50,6 +52,8 @@ pub struct Project {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sections {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tickets: Option<Section<TicketRow>>,
     pub questions: Section<Card>,
     pub steps: Section<OwnerStep>,
     pub step_versions: Option<std::collections::BTreeMap<String, String>>,

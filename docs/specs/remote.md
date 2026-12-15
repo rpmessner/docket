@@ -243,7 +243,24 @@ also exits zero. An invalid action reply means unknown outcome, not refusal.
 Check the connection separately. Only diagnose missing or old docket from a
 definite missing executable, unsupported command or version response.
 
-**Proposed extensions** (not yet available): detail reads, cursors, global
+**Ticket reads (v1).** `read:"tickets"` is an opt-in overview with the same
+`lookup` and reply limit. Ordinary polling does not request ticket bodies or
+walk document trees. Each `repos` project adds `sections.tickets`; `watch`
+projects omit it. A missing section on a tracked project is not an empty list.
+Keep failures separate and age retained rows from their last successful receipt.
+Rows include the ticket body with notes, edges, far dates and idle basis,
+work state and `documents` (null on listing failure). Each listed name has a
+version bound to the checkout, ticket, name and text, or null for unavailable
+text, including non-UTF-8 and files over 1 MiB.
+
+To read a document, send `read:"detail"` with `v:1`, `store`, `project`,
+`target` (ticket ID), `document` (listed name) and `version`. The far CLI checks
+its configured repos, re-lists the drawer and opens beneath that checkout. A
+changed version returns an error, not new text. The reply includes `v`, `store`,
+`as_of`, `next:null` and `detail:{kind:"document",text,bytes:null,error}`.
+Only one of text and error is non-null. No ticket write or owner assertion.
+
+**Proposed extensions** (not yet available): other detail reads, cursors, global
 limits and `notify`. Future example for a machine with no projects:
 
 ```json
