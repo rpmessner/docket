@@ -68,6 +68,8 @@ impl Picture {
                 .text_color(rgb(t.colors[2]))
                 .child("Image unavailable"),
             None => tile
+                .relative()
+                .child(super::images::prioritize(Arc::clone(&self.visible)))
                 .p_1()
                 .text_xs()
                 .text_color(rgb(t.colors[0]))
@@ -143,7 +145,7 @@ impl Shell {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
-                        s.load_design(&key, true, cx);
+                        s.load_design(&key, true, None, cx);
                         cx.notify();
                     })),
             );
@@ -263,6 +265,7 @@ impl Shell {
                 for &(n, p) in pair {
                     if let Some(Err(reason)) = p.result {
                         let key = id.clone();
+                        let url = p.url.clone();
                         body = body.child(
                             row()
                                 .text_xs()
@@ -277,7 +280,7 @@ impl Shell {
                                     t.compact_button(("retry-image", n), "Retry".into(), false)
                                         .flex_none()
                                         .on_click(cx.listener(move |s, _, _, cx| {
-                                            s.load_design(&key, false, cx);
+                                            s.load_design(&key, false, Some(&url), cx);
                                             cx.notify();
                                         })),
                                 ),
