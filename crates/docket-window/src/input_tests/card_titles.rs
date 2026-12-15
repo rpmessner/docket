@@ -45,13 +45,13 @@ fn decision_card_titles() {
         let mut s = Session::sized(width, 1150.);
         let root = s.dir.path().join("alpha");
         let mut model = Model::default();
-        std::fs::write(
-            root.join("tickets/test-2.md"),
-            COMPLETE
-                .replace("test-1", "test-2")
-                .replace("Read me", TITLE),
-        )
-        .unwrap();
+        let ticket = COMPLETE
+            .replace("test-1", "test-2")
+            .replace("Read me", TITLE);
+        std::fs::File::create_new(root.join("tickets/test-2.md"))
+            .unwrap()
+            .write_all(ticket.as_bytes())
+            .unwrap();
         model.add_repo(docket_core::Repository::load(&root).unwrap());
         let step = docket_core::steps::Steps::open(&root)
             .unwrap()

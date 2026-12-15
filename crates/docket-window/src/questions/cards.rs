@@ -55,6 +55,7 @@ fn label(text: &'static str, t: Theme) -> Div {
 }
 fn question_frame(t: Theme) -> Div {
     stack()
+        .map(crate::hit!("measured question"))
         .p(px(18.))
         .gap(px(12.))
         .rounded(px(11.))
@@ -586,7 +587,6 @@ impl Shell {
         let exit = self.inbox.exits.get(id);
         let key = id.clone();
         let mut card = question_frame(t)
-            .map(crate::hit!("measured question"))
             .when(h.kind == Kind::Design, |frame| frame.gap_1().p_3())
             .id(SharedString::from(id.clone()))
             .when(exit.is_none() && !q.evidence.is_empty(), |d| {
