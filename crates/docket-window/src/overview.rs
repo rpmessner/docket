@@ -71,6 +71,17 @@ pub(crate) fn first_epic(groups: impl ExactSizeIterator<Item = EpicGroup>) -> us
         .map_or(0, |(index, _)| index)
 }
 
+fn group_title(name: &str, items: &[&impl Item]) -> String {
+    if items
+        .first()
+        .is_some_and(|d| d.id() == crate::board::UNASSIGNED)
+    {
+        name.to_owned()
+    } else {
+        format!("{name} · {}", items.len())
+    }
+}
+
 fn columns(width: u32) -> usize {
     match width {
         0..=499 => 1,
@@ -199,11 +210,20 @@ impl Overview {
         &self,
         items: &'a [I],
     ) -> impl Iterator<Item = (&'static str, Vec<&'a I>)> {
-        FILTERS.into_iter().filter_map(|(name, group)| {
+        let epics = FILTERS.into_iter().filter_map(|(name, group)| {
             let group = group.filter(|g| self.includes(*g))?;
-            let items: Vec<_> = items.iter().filter(|d| d.group() == group).collect();
+            let items: Vec<_> = items
+                .iter()
+                .filter(|d| d.id() != crate::board::UNASSIGNED && d.group() == group)
+                .collect();
             (!items.is_empty()).then_some((name, items))
-        })
+        });
+        let outside = items
+            .iter()
+            .find(|d| d.id() == crate::board::UNASSIGNED)
+            .filter(|d| self.includes(d.group()))
+            .map(|d| ("Outside epics", vec![d]));
+        epics.chain(outside)
     }
     pub(crate) fn reveal_tile(&self, items: &[impl Item], window: &gpui::Window, width: u32) {
         self.scroll_to(items, width, |d| {
@@ -291,7 +311,8 @@ impl Overview {
                     .flex_none()
                     .text_sm()
                     .text_color(rgb(t.muted))
-                    .child(format!("{name} · {}", items.len())),
+                    .map(crate::hit!(format!("map group {name}")))
+                    .child(group_title(name, &items)),
             );
             for chunk in items.chunks(columns) {
                 let mut line = div()
@@ -326,7 +347,7 @@ impl Overview {
                 div()
                     .text_xs()
                     .text_color(rgb(t.muted))
-                    .child(format!("{label} · {}", group.len())),
+                    .child(group_title(label, &group)),
             );
             for chunk in group.chunks(columns) {
                 grid = grid.child(

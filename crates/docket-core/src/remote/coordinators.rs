@@ -1,0 +1,288 @@
+//! Herdr owns sessions. Only the reviewed version and owner receipt are durable.
+use super::{Args, Notice, Outcome, Overview, Request, actions::digest, now};
+use crate::{
+    coordinator::{
+        Config, Route,
+        global::Global,
+        link::{self, Ended, Session},
+    },
+    herdr,
+};
+use docket_platform::{checkout, expand_home};
+use serde::{Deserialize, Serialize};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+// The wire uses null for the machine-wide scope. No project key is empty.
+pub(super) mod scope {
+    use serde::{Deserialize, Deserializer, Serializer};
+    pub(crate) fn serialize<S: Serializer>(key: &str, s: S) -> Result<S::Ok, S::Error> {
+        if key.is_empty() {
+            s.serialize_none()
+        } else {
+            s.serialize_str(key)
+        }
+    }
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+        match Option::<String>::deserialize(d)? {
+            None => Ok(String::new()),
+            Some(key) if key.is_empty() => Err(serde::de::Error::custom("Empty project key")),
+            Some(key) => Ok(key),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum Presence {
+    Missing,
+    Offline,
+    Live { address: String },
+    Ended { ended: Ended },
+    Choose,
+    Trouble { reason: String },
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Coordinator {
+    pub version: String,
+    pub group: String,
+    pub launch_enabled: bool,
+    #[serde(flatten)]
+    pub presence: Presence,
+    pub covered: Option<String>,
+    pub warning: Option<String>,
+    pub candidates: Vec<Session>,
+}
+impl Overview {
+    #[must_use]
+    pub fn coordinator(&self, key: &str) -> Option<&Coordinator> {
+        if key.is_empty() {
+            return self.global.as_ref();
+        }
+        self.projects
+            .iter()
+            .find(|p| p.key == key && p.kind == super::Kind::Repos)?
+            .coordinator
+            .as_ref()
+    }
+}
+#[must_use]
+pub fn terminal_id(address: &str) -> bool {
+    address
+        .strip_prefix('t')
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+fn launcher(config: &Config, key: &str) -> Option<PathBuf> {
+    let root = Path::new(key);
+    if config.coordinator_start.is_some()
+        || config
+            .coordinator_starts
+            .keys()
+            .any(|p| expand_home(p.clone()) == root)
+    {
+        return config.launcher(root);
+    }
+    Some(expand_home(
+        "~/.claude/skills/dispatch/scripts/coordinator-start".into(),
+    ))
+}
+impl Coordinator {
+    #[must_use]
+    pub fn observe(
+        config: &Config,
+        snapshot: &io::Result<herdr::Snapshot>,
+        key: &str,
+    ) -> Option<Self> {
+        let mut c = Self {
+            version: String::new(),
+            group: String::new(),
+            launch_enabled: false,
+            presence: Presence::Offline,
+            covered: None,
+            warning: None,
+            candidates: vec![],
+        };
+        if key.is_empty() {
+            c.presence = match config.global(snapshot) {
+                Global::Global { address } => Presence::Live { address },
+                Global::GlobalConfig { address } => Presence::Trouble {
+                    reason: format!("Label {address} role=global-coordinator before focusing."),
+                },
+                Global::Missing => Presence::Missing,
+                Global::Offline => Presence::Offline,
+                Global::Conflict { fix } => Presence::Trouble { reason: fix },
+                Global::Ended { ended } => Presence::Ended { ended },
+            };
+        } else {
+            let root = Path::new(key);
+            if !root.is_absolute()
+                || !config
+                    .repos
+                    .iter()
+                    .cloned()
+                    .map(expand_home)
+                    .any(|p| p == root)
+            {
+                return None;
+            }
+            if let Some(link) = config.link(root, snapshot) {
+                let Ok(group) = digest(&link.main) else {
+                    return None;
+                };
+                c.group = group;
+                c.project(link);
+            } else if config.resolve(root, snapshot) == Route::Parked {
+                return None;
+            }
+        }
+        let executable = launcher(config, key);
+        if executable.is_none() && matches!(c.presence, Presence::Missing | Presence::Ended { .. })
+        {
+            c.warning = Some(format!(
+                "{}Launcher disabled. Set coordinator_start.",
+                c.warning.map_or_else(String::new, |w| format!("{w} "))
+            ));
+        }
+        c.launch_enabled = executable.is_some();
+        let Ok(version) = digest(&(key, &c, executable)) else {
+            return None;
+        };
+        c.version = version;
+        Some(c)
+    }
+    fn project(&mut self, link: link::Link) {
+        let state = link.state(false);
+        if let Route::Covered {
+            global_address,
+            warning,
+        } = &link.route
+        {
+            self.covered = Some(global_address.clone());
+            self.warning.clone_from(warning);
+        }
+        if link::step(state, link::Event::Select).is_ok() {
+            self.candidates = link.sessions;
+        }
+        self.presence = match link.route {
+            Route::Label { address } => Presence::Live { address },
+            Route::Repo { address } => Presence::Trouble {
+                reason: format!("Label {address} role=coordinator before focusing."),
+            },
+            Route::Conflict { fix } => Presence::Trouble { reason: fix },
+            _ if state == link::State::Choose => Presence::Choose,
+            _ if state.can_resume()
+                && let Some(ended) = link.ended =>
+            {
+                Presence::Ended { ended }
+            }
+            _ if state.can_start() => Presence::Missing,
+            Route::Parked
+            | Route::NotConfigured
+            | Route::Covered { .. }
+            | Route::Ambiguous { .. }
+            | Route::Unreachable { .. } => Presence::Offline,
+        };
+    }
+}
+fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<String, &'static str> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Reply {
+        address: String,
+    }
+    let mut cmd =
+        Command::new(launcher(config, &r.project).ok_or("Coordinator launcher disabled")?);
+    cmd.args(["--headless", "--json"]);
+    match (&c.presence, r.op.as_str(), &r.args) {
+        (Presence::Missing, "start", Args::Empty {}) => (),
+        (Presence::Ended { ended }, "resume", Args::Empty {}) if terminal_id(&ended.address) => {
+            cmd.args(["--resume-from", &ended.address]);
+        }
+        (Presence::Ended { .. }, "fresh", Args::Empty {}) => {
+            cmd.arg("--fresh");
+        }
+        _ => return Err("Coordinator action unavailable"),
+    }
+    cmd.arg(if r.project.is_empty() {
+        "--global"
+    } else {
+        &r.project
+    });
+    let exe = std::env::current_exe().map_err(|_error| "Cannot locate docket")?;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let paths = std::env::join_paths(
+        exe.parent()
+            .into_iter()
+            .map(Path::to_owned)
+            .chain(std::env::split_paths(&path)),
+    )
+    .map_err(|_error| "Invalid launcher path")?;
+    let output = checkout::run(
+        Path::new("."),
+        Some(&paths),
+        Duration::from_secs(10),
+        4096,
+        cmd,
+    )
+    .map_err(|_error| "Cannot confirm launch. Check coordinator-start and Herdr.")?;
+    if !output.status.success() {
+        return Err("Coordinator launch failed. Check coordinator-start on that machine.");
+    }
+    let reply: Reply = serde_json::from_slice(&output.stdout)
+        .map_err(|_error| "Invalid reply from coordinator-start")?;
+    Ok(reply.address)
+}
+fn perform(config: &Config, r: &Request, c: &Coordinator) -> Result<String, &'static str> {
+    if let ("choose_coordinator", Args::Address { address }) = (r.op.as_str(), &r.args) {
+        let selected = c
+            .candidates
+            .iter()
+            .find(|s| s.address == *address && terminal_id(address))
+            .ok_or("Not an offered coordinator")?;
+        config
+            .choose(Path::new(&r.project), selected)
+            .map_err(|_error| "Could not set coordinator labels. Check Herdr.")?;
+        return Ok(address.clone());
+    }
+    launch(config, r, c)
+}
+pub(super) fn execute(config: &Config, r: &Request) -> Outcome {
+    let Some(c) = Coordinator::observe(config, &herdr::coordinator_snapshot(), &r.project) else {
+        return Outcome::Refused {
+            reason: "Project unavailable".into(),
+        };
+    };
+    if r.version != c.version {
+        return Outcome::Changed {
+            reason: "Coordinator changed. Review the current sessions.".into(),
+        };
+    }
+    let address = match perform(config, r, &c) {
+        Ok(a) => a,
+        Err(reason) => {
+            return Outcome::Refused {
+                reason: reason.into(),
+            };
+        }
+    };
+    if terminal_id(&address)
+        && let Ok(latest) = Config::read()
+        && let Some(after) = Coordinator::observe(&latest, &herdr::snapshot(), &r.project)
+        && after.group == c.group
+        && matches!(&after.presence,Presence::Live{address:a} if *a==address)
+    {
+        return Outcome::Confirmed {
+            at: now(),
+            version: after.version,
+            notice: Notice::None,
+            address: Some(address),
+        };
+    }
+    Outcome::Refused {
+        reason: "Herdr could not verify that coordinator. Check the current sessions.".into(),
+    }
+}

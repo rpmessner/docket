@@ -2,7 +2,7 @@
 id: docket-mko
 title: "Park a whole project: the owner sets it aside, it leaves the top bar and gets no notices until he brings it back"
 type: task
-status: deferred
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "The owner can park and bring back a project from the picker or with park/unpark --owner; while parked it is out of the top bar, badges, All projects and notices, its pull requests still show, a running build is left running, and coordinator, stalled and capacity report it as parked; gate exits 0. Open: the pull request row does not say parked."
 ---
 
 ## Why
