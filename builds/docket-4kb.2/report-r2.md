@@ -1,12 +1,14 @@
 # docket-4kb.2 — Tab row
 
-Built on `feat/docket-4kb.2-toggle-icon`, clean at `a6b21730610f37bfca8a6add675f605bb52f28f9`. Merging `origin/feat/docket-dnc.37.3-split-desk` was already up to date. No push, PR, ticket close, live window or scratch terminal.
+Built on `feat/docket-4kb.2-toggle-icon`, clean at `ae0898a0fd68649fd4986b7a24a13f03a23b4ea6`. Merged `origin/feat/docket-dnc.37.3-split-desk` through 7584215 for PR 241. Only `assets/NOTICES` conflicted. Verified the result contains exactly the union of the parents’ entries, preserving both orders. No push, ticket close, live window or scratch terminal.
 
 The wide ticket tab row now ends with a Rail button. Its Lucide panel-right-close icon and “Hide decisions” name switch to panel-right-open and “Show decisions” when hidden. The hidden button shares the narrow Decisions tab’s total, including zero suppression and the 9+ cap. No new binding: click, Enter or Space sends the existing desk Focus event.
 
 ## Evidence
 
-Captured: 2fd6f308348f421de606d9f0131b70f93299d91e → a6b21730610f37bfca8a6add675f605bb52f28f9
+Captured: 758421511cfea3d3dd696118acd99117c276d9b7 ae0898a0fd68649fd4986b7a24a13f03a23b4ea6
+
+Retook all four PNGs with `Request::Shot` and the `server.rs` capture_motion guard. Before used an archive of 7584215; after used the merged worktree. Cargo reused the baseline test binary on the first after attempt; discarded that output, cleaned docket-window and rebuilt. Both split views have a uniform #101019 divider at x=775–782. Verified all four delivered files against the guarded outputs. Updated the local `pr.md` Captured line. Coordinator still needs to publish the new PNGs and replace the old asset pins.
 
 Whole-window GPUI captures, 1198×918 at 1×. Same temporary List fixture as the pick: alpha, six epics, 30 tasks, four questions and no waiting work approvals. Paths relative to this report:
 
@@ -17,7 +19,7 @@ UX critique: clickability, state visibility, action clarity and discoverability 
 
 ## Standards
 
-Ready. Reviewed the full diff from the captured base. Existing desk FSM, no new state or duplicate counting logic. The coordinator-approved `Tool` extension is opt-in; other buttons keep 16 px artwork and centered layout. Bundled both Lucide SVGs and updated NOTICES. No protected files or lint exceptions changed. No open findings.
+Ready. Reviewed the full diff from the captured base. The merged Tool changes leave the new Busy and menu row branches intact. `kit_busy_buttons_override_labels_and_stop_motion`, `menu_cells_keep_the_ellipsis_before_the_shortcut`, `rail_close` and `rail_decisions_toggle` passed together in the gate. Existing desk FSM, no new state or duplicate counting logic. The coordinator-approved `Tool` extension is opt-in; other buttons keep 16 px artwork and centered layout. Bundled both Lucide SVGs and updated NOTICES. No protected files or lint exceptions changed. No open findings.
 
 ## Spec
 
@@ -29,15 +31,15 @@ Ready. No persistence, protocol, public API, shared config or concurrency change
 
 ## Verification
 
-`CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 nice -n 19 scripts/gate.sh` exited 0. Full log: `target/toggle-gate.log` in the build worktree. Format, Clippy and workspace tests passed. The CLI fixture printed its missing evidence/recommendation warnings.
+`CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 nice -n 19 scripts/gate.sh` exited 0. Full log: `target/merge758.log` in the build worktree. Format, Clippy and workspace tests passed. The CLI fixture printed its missing evidence/recommendation warnings.
 
 ```text
-test result: ok. 511 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 111.94s
+test result: ok. 528 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 140.18s
 advisories ok, bans ok, licenses ok, sources ok
 lint floor ok (68 entries, 6 crates)
 crates/docket-platform/tests/boundary.rs: OK
-text guard ok (889 tests, 0 expectations)
-Ran 10 tests in 0.262s
+text guard ok (906 tests, 0 expectations)
+Ran 10 tests in 0.316s
 OK
 ```
 
