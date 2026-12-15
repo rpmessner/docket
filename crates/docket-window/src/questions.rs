@@ -173,10 +173,13 @@ impl Shell {
         self.inbox.heights.retain(|id, _| ids.contains(id));
         for id in ids {
             self.inbox.heights.entry(id.clone()).or_default();
-            self.inbox
-                .editors
-                .entry(id)
-                .or_insert_with(|| cx.new(|cx| Editor::new(t, cx)));
+            self.inbox.editors.entry(id).or_insert_with(|| {
+                cx.new(|cx| {
+                    let mut editor = Editor::new(t, cx);
+                    editor.focus = editor.focus.tab_stop(true);
+                    editor
+                })
+            });
         }
     }
     fn inspect(&mut self, id: &str, n: usize) -> Result<(), String> {

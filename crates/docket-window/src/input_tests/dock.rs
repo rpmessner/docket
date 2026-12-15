@@ -82,8 +82,8 @@ fn atlas(width: u16) -> Session {
     let mut s = Session::with_shell(shell, dir, f32::from(width), 850.);
     s.app
         .simulate_window_scale_factor_change(s.handle.into(), 1.);
-    if s.visible("Focus tickets") {
-        s.hit("Focus tickets");
+    if s.visible("Hide decisions") {
+        s.hit("Hide decisions");
     } else if s.visible("Tickets") {
         s.hit("Tickets");
     }

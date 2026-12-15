@@ -108,8 +108,8 @@ fn chart(width: f32, height: f32, stress: bool) -> Session {
     model.timelines.insert(root, timeline);
     shell.model = Some(model);
     let mut s = Session::with_shell(shell, dir, width, height);
-    if s.visible("Focus tickets") {
-        s.hit("Focus tickets");
+    if s.visible("Hide decisions") {
+        s.hit("Hide decisions");
     } else if s.visible("Tickets") {
         s.hit("Tickets");
     }
