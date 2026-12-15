@@ -242,9 +242,9 @@ fn pictured_options_must_load_before_pick() {
             .collect::<Vec<_>>(),
         ["zoom", "zoom", "badge", "badge"]
     );
-    for (i, job) in jobs.into_iter().enumerate() {
+    for job in jobs {
         assert!(review.finish(job.run(&cache, Some(dir.as_os_str()))));
-        assert_eq!(review.can_pick(&q, "Blue"), i >= 2);
+        assert!(!review.can_pick(&q, "Blue"));
     }
     assert!(!review.can_pick(&q, "Red"));
     assert!(review.viewer("Red", None).is_err());

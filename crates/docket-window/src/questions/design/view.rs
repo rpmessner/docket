@@ -1,4 +1,5 @@
 use super::{Picture, Review, State};
+mod grid;
 use crate::{Shell, theme::Theme};
 use docket_core::question::Question;
 use docket_wire::Response;
@@ -26,11 +27,11 @@ impl Picture {
             .is_some_and(|(stem, _)| stem.rsplit(['-', '_']).next() == Some(label))
     }
 
-    fn tile(&self, index: usize, t: Theme, cx: &Context<Shell>) -> Div {
+    fn tile(&self, index: usize, tight: bool, t: Theme, cx: &Context<Shell>) -> Div {
         let tile = div()
             .flex_1()
             .min_w_0()
-            .h(px(50.))
+            .h(px(if tight { 40. } else { 50. }))
             .rounded(px(7.))
             .bg(rgb(t.well))
             .overflow_hidden();
@@ -50,8 +51,8 @@ impl Picture {
                         .child(
                             img(Arc::clone(image))
                                 .w_full()
-                                .h(px(48.))
-                                .max_h(px(48.))
+                                .h(px(if tight { 38. } else { 48. }))
+                                .max_h(px(if tight { 38. } else { 48. }))
                                 .object_fit(ObjectFit::Contain),
                         )
                         .on_click(cx.listener(move |s, _, _, cx| {
@@ -179,11 +180,24 @@ impl Shell {
         }
         body = body.child(header);
         if expanded {
-            for (i, option) in q.header.options.iter().enumerate() {
-                body = body.child(self.design_option(review, option, i, t, cx));
-            }
+            body = body.child(self.design_choices(review, t, cx));
         }
         (body, count, expanded)
+    }
+
+    fn design_choices(&self, review: &Review, t: Theme, cx: &Context<Self>) -> Div {
+        if review.grid {
+            return self.design_grid(review, t, cx);
+        }
+        stack().children(
+            review
+                .card
+                .header
+                .options
+                .iter()
+                .enumerate()
+                .map(|(i, option)| self.design_option(review, option, i, t, cx)),
+        )
     }
 
     fn design_option(
@@ -204,7 +218,7 @@ impl Shell {
             .filter(|(_, p)| p.option == option)
             .collect();
         let mut title = row().flex_wrap().justify_between();
-        if !pictures.is_empty() {
+        if !pictures.is_empty() && !review.grid {
             title = title.child(
                 div()
                     .max_w_full()
@@ -235,6 +249,9 @@ impl Shell {
         if pictures.is_empty() && !super::waiting(q) {
             return div();
         }
+        if review.grid {
+            return title.justify_center();
+        }
         body = body.child(title);
         // The format allows arbitrary screenshots, not just comparisons.
         let paired = pictures.chunks(2).all(|pair| match pair {
@@ -257,7 +274,7 @@ impl Shell {
             for pair in change.chunks(2) {
                 let mut tiles = row().child(div().w(px(60.)).text_xs().child(first.change.clone()));
                 for &(n, p) in pair {
-                    tiles = tiles.child(p.tile(n, t, cx));
+                    tiles = tiles.child(p.tile(n, false, t, cx));
                 }
                 body = body.child(tiles);
                 for &(n, p) in pair {
@@ -300,6 +317,9 @@ impl Shell {
             return None;
         }
         let current = r.pictures.iter().find(|p| p.url == url)?;
+        if r.grid {
+            return Some((self.grid_tabs(r, current, t, cx), current.change.clone()));
+        }
         let mut options = row().gap_1().flex_wrap().max_w_full();
         for (n, key) in r.card.header.options.iter().enumerate() {
             let mut loaded = r

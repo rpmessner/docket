@@ -34,6 +34,7 @@ struct Picture {
     change: String,
     // Position in the proposal, before filtering failed loads (Before, After for a pair).
     position: usize,
+    shared: bool,
     url: String,
     state: State,
     pending: Option<Arc<str>>,
@@ -53,6 +54,8 @@ impl Fetch {
 pub(super) struct Review {
     card: Question,
     pictures: Vec<Picture>,
+    grid: bool,
+    first_column: usize,
 }
 
 impl Review {
@@ -64,22 +67,23 @@ impl Review {
         let mapping = h.design_options.as_ref().ok_or("Missing proposal")?;
         let mut pictures = Vec::new();
         for option in &h.options {
-            for (change, urls) in mapping.changes(option).ok_or("Missing option")? {
+            for (change, urls) in mapping.filed(option).ok_or("Missing option")? {
                 if urls.is_empty() {
                     return Err("Missing change images");
                 }
-                for (position, url) in urls.iter().enumerate() {
+                for (position, url) in urls.into_iter().enumerate() {
                     if pictures.len() >= images::COUNT {
                         return Err("Too many proposal images");
                     }
-                    if card.evidence.get(pictures.len()) != Some(url) {
+                    if card.evidence.get(pictures.len()).map(String::as_str) != Some(url) {
                         return Err("Proposal images do not match evidence");
                     }
                     pictures.push(Picture {
                         option: option.clone(),
                         change: change.into(),
                         position,
-                        url: url.clone(),
+                        shared: mapping.shared_before(change) == Some(url),
+                        url: url.to_owned(),
                         state: State::Idle,
                         pending: None,
                         result: None,
@@ -92,6 +96,8 @@ impl Review {
         }
         Ok(Self {
             card: card.clone(),
+            grid: mapping.named_sides(),
+            first_column: 0,
             pictures,
         })
     }
@@ -141,29 +147,12 @@ impl Review {
         card == &self.card
             && waiting(card)
             && card.header.options.iter().any(|key| key == option)
-            && self
-                .pictures
-                .iter()
-                .filter(|p| p.option == option)
-                .all(|p| p.state == State::Loaded)
+            && (!self.pictures.iter().any(|p| p.option == option)
+                || self.pictures.iter().all(|p| p.state == State::Loaded))
     }
 
     fn viewer(&self, option: &str, start: Option<&str>) -> Result<Viewer, String> {
-        let available: Vec<_> = self
-            .pictures
-            .iter()
-            .filter(|p| p.option == option)
-            .filter_map(|p| {
-                let Ok(image) = p.result.as_ref()? else {
-                    return None;
-                };
-                Some((p.url.clone(), Arc::clone(image)))
-            })
-            .collect();
-        let url = start
-            .or_else(|| available.first().map(|(url, _)| url.as_str()))
-            .ok_or("No preview available")?
-            .to_owned();
+        let mut available = Vec::new();
         let mut entries = Vec::new();
         if let Some(changes) = self
             .card
@@ -173,18 +162,48 @@ impl Review {
             .and_then(|map| map.changes(option))
         {
             for (name, images) in changes {
-                if let [before, after] = images {
+                for url in &images {
+                    if let Some(p) = self.pictures.iter().find(|p| p.url == *url)
+                        && let Some(Ok(image)) = &p.result
+                    {
+                        available.push((p.url.clone(), Arc::clone(image)));
+                    }
+                }
+                if let [after] = images.as_slice()
+                    && self.grid
+                {
                     entries.push(Entry::Pair {
-                        before: Some(before.clone()),
-                        after: after.clone(),
+                        before: None,
+                        after: (*after).to_owned(),
+                        caption: name.to_owned(),
+                    });
+                } else if let [before, after] = images.as_slice() {
+                    entries.push(Entry::Pair {
+                        before: Some((*before).to_owned()),
+                        after: (*after).to_owned(),
                         caption: name.to_owned(),
                     });
                 } else {
-                    entries.extend(images.iter().cloned().map(Entry::Single));
+                    entries.extend(images.into_iter().map(str::to_owned).map(Entry::Single));
                 }
             }
         }
-        Viewer::screenshots(available, &url, entries)
+        let url = start
+            .or_else(|| {
+                available
+                    .iter()
+                    .find(|(url, _)| {
+                        !self.grid || self.pictures.iter().any(|p| !p.shared && p.url == *url)
+                    })
+                    .map(|(url, _)| url.as_str())
+            })
+            .ok_or("No preview available")?
+            .to_owned();
+        let mut viewer = Viewer::screenshots(available, &url, entries)?;
+        if self.grid {
+            viewer.grid_option = Some(option.to_owned());
+        }
+        Ok(viewer)
     }
 }
 
@@ -217,7 +236,7 @@ impl Shell {
                     .as_ref()
                     .is_some_and(|r| r.can_pick(q, one))
             {
-                return Err("Wait for all images in this option to load.".into());
+                return Err("Wait for all proposal images to load.".into());
             }
         }
         Ok(())
@@ -360,8 +379,18 @@ impl Shell {
         if let Some(p) = r
             .pictures
             .iter()
-            .find(|p| p.state == State::Loaded && url.is_none_or(|u| u == p.url))
-            && let Ok(viewer) = r.viewer(&p.option, url)
+            .find(|p| p.state == State::Loaded && url.map_or(!p.shared, |u| u == p.url))
+            && let Ok(viewer) = r.viewer(
+                if p.shared
+                    && let Some(option) =
+                        self.viewer.as_ref().and_then(|v| v.grid_option.as_deref())
+                {
+                    option
+                } else {
+                    &p.option
+                },
+                url,
+            )
         {
             self.desk.image_question = Some(id.clone());
             self.viewer = Some(viewer);

@@ -212,7 +212,12 @@ create a history entry. Typing or changing the filter does not. Keep the list po
     URL. Creation adds it to evidence. A second pull request URL would authorize another merge
     and is refused. Files omit the unused field; JSON returns it as null.
     The ticket-only `design` kind adds named pictured options and a replayed verdict
-    in `question show --json`. See [Design approval](design-approval.md#proposal-and-answer)
+    in `question show --json`. In `--design-options`, map each pictured option to
+    change names with `{"before":"OLD","after":"NEW"}` or `{"after":"NEW"}`.
+    File the optional shared `before` once per change. List evidence in option
+    and change order, before then after, without repeating shared pictures.
+    Legacy lists retain their original hashes and cannot mix with named sides.
+    See [Design approval](design-approval.md#proposal-and-answer)
     for its format and rollout. It cannot authorize a merge.
 19. (agent call) Commands: `docket question new` (requires `--ticket`, kind, title and ask; refuses `--pull`; evidence and
     recommendation strongly expected and warned about when missing), `ls`, `show`, `answer`, `withdraw`,

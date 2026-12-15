@@ -417,7 +417,7 @@ fn failed_option_has_no_pick_until_retry() {
             .assert_ink("Image unavailable", |t| t.wash(t.colors[2], 9));
         card.capture("failed");
         assert!(!card.s.visible("Pick Bars"));
-        assert!(card.s.visible("Pick Peaks"));
+        assert!(!card.s.visible("Pick Peaks"));
         card.check(None);
         fs::remove_file(file).unwrap();
         card.click("Retry");

@@ -19,6 +19,27 @@ Which badge?
 }
 
 #[test]
+fn copied_befores_keep_the_original_answer_hash() {
+    let hash = "73088d3a03f2628659c3258aa07be1df50d9d7e0b26bb32dcd4209930747f38a";
+    let [blue, copy, red] = ["b.png", "copy.png", "d.png"].map(|name| IMAGE.replace("a.png", name));
+    let record = picked()
+        .replace("Neither", "Red")
+        .replace(HASH, hash)
+        .replace(
+            &format!(r#"["{IMAGE}"]}},"Red":{{}}"#),
+            &format!(r#"["{IMAGE}","{blue}"]}},"Red":{{"badge":["{copy}","{red}"]}}"#),
+        )
+        .replace(
+            &format!("- \"{IMAGE}\""),
+            &format!("- \"{IMAGE}\"\n- \"{blue}\"\n- \"{copy}\"\n- \"{red}\""),
+        );
+    let q = Question::decode(&record).expect("historical pairs");
+    let verdict = q.verdict(true).expect("replay");
+    assert_eq!(verdict.proposal, hash);
+    assert!(verdict.design_approved);
+}
+
+#[test]
 fn legacy_questions_still_reject_design_metadata_even_null() {
     let text = include_str!("../../../../../questions/docket-q-a803719ba89b740d.md");
     for field in ["design_options", "supersedes"] {
