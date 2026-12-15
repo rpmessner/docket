@@ -121,15 +121,99 @@ fn list_sign_geometry() {
                 assert_eq!(state.text(), "Building");
                 assert_eq!(changed.text(), "Changed 12d ago");
                 assert_eq!(s.bounds(&format!("List sign {id}")).left(), slot);
-                let overlay = s.bounds(&format!("List parent {PARENT}"));
-                assert_eq!(overlay, meta.bounds());
-                let button = s.bounds(&format!("Copy number {PARENT}"));
-                assert!(button.top() >= overlay.top() && button.bottom() <= overlay.bottom());
-                assert!(button.right() + px(8.) <= slot);
+                check_reveal(&mut s, title, meta, slot, width);
             }
         }
         s.copy_number(PARENT);
     }
+}
+
+fn check_reveal(
+    s: &mut Session,
+    title: &gpui::TextLayout,
+    meta: &gpui::TextLayout,
+    slot: gpui::Pixels,
+    width: f32,
+) {
+    let reveal = format!("Number area {PARENT}");
+    for position in [
+        title.bounds().center(),
+        gpui::point(
+            meta.position_for_index(2).unwrap().x,
+            meta.bounds().center().y,
+        ),
+    ] {
+        hover(s, position);
+        assert!(!s.visible(&reveal));
+    }
+    let epic_start = meta
+        .position_for_index(format!("{CHILD}  ·  ").len())
+        .unwrap()
+        .x;
+    hover(
+        s,
+        gpui::point(
+            meta.position_for_index(format!("{CHILD}  ·  K").len())
+                .unwrap()
+                .x,
+            meta.bounds().center().y,
+        ),
+    );
+    let overlay = s.bounds(&reveal);
+    assert_eq!(overlay.top(), meta.bounds().top());
+    assert_eq!(overlay.bottom(), meta.bounds().bottom());
+    let button = s.bounds(&format!("Copy number {PARENT}"));
+    assert!(button.top() >= overlay.top() && button.bottom() <= overlay.bottom());
+    assert!(u32::from(button.right()).saturating_add(8) <= u32::from(slot));
+    let parent = s.bounds(&format!("Parent ID {PARENT}"));
+    assert!(parent.left() >= overlay.left() && parent.right() <= button.left());
+    if width < 600. {
+        assert_eq!(overlay.left(), meta.bounds().left());
+        assert!(button.size.width < px(30.));
+        hover(s, button.center());
+        assert!(s.visible("Tooltip Copy number"));
+    } else {
+        assert!(overlay.left() >= epic_start);
+        assert!(button.size.width > px(70.));
+    }
+}
+
+#[test]
+fn epic_keyboard_reveal_and_compact_copy() {
+    for width in [548., 590., 658., 1198.] {
+        let mut s = fixture(width);
+        let reveal = format!("Number area {PARENT}");
+        for _ in 0..20 {
+            s.app
+                .update_window(s.handle.into(), |_, w, cx| w.focus_next(cx))
+                .unwrap();
+            s.draw();
+            if s.visible(&reveal) {
+                break;
+            }
+        }
+        let area = s.bounds(&reveal);
+        let button = s.bounds(&format!("Copy number {PARENT}"));
+        assert_eq!(button.size.width < px(30.), width < 600.);
+        assert_eq!(area.left() == px(50.), width < 560.);
+        s.list_key("enter");
+        assert_eq!(s.clipboard().as_deref(), Some(PARENT));
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| w.focus_next(cx))
+            .unwrap();
+        s.draw();
+        assert!(!s.visible(&reveal));
+    }
+}
+
+fn hover(s: &mut Session, position: gpui::Point<gpui::Pixels>) {
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.draw();
+    s.wait(800);
+    s.draw();
 }
 
 #[test]
@@ -149,14 +233,22 @@ fn list_sign_hover_and_navigation() {
             assert_eq!(sign.center().y, row.center().y);
             let tip = format!("Tooltip {label}");
             assert!(!s.visible(&tip));
-            s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-                position: sign.center(),
-                ..Default::default()
-            }));
-            s.draw();
-            s.wait(800);
-            s.draw();
-            assert!(s.bounds(&tip).bottom() > row.bottom());
+            hover(&mut s, sign.center());
+            assert!(!s.visible(&format!("Number area {PARENT}")));
+            let tooltip = s.bounds(&tip);
+            assert!(
+                tooltip.right() <= sign.left() && tooltip.left() >= row.left(),
+                "{tooltip:?} vs {sign:?}"
+            );
+            assert!((tooltip.center().y - row.center().y).abs() <= px(1.));
+            let layouts = s
+                .shell
+                .update(&mut s.app, |shell, _| shell.selection.list_layouts());
+            for [_, _, state, priority, age, changed] in layouts.as_chunks::<6>().0 {
+                for cell in [state, priority, age, changed] {
+                    assert!(!cell.bounds().intersects(&tooltip));
+                }
+            }
             assert_eq!(s.bounds(id), row);
             s.hit(&format!("List sign {id}"));
             assert_eq!(

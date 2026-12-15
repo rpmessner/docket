@@ -66,24 +66,75 @@ fn ticket_text(
                 .text_color(rgb(t.muted))
                 .child(cell(1, format!("{}  ·  {epic}", row.id)))
                 .when_some(parent, |line, parent| {
-                    crate::number::list_overlay(line, &parent.id, t)
+                    crate::number::list_overlay(line, &row.id, parent, t)
                 }),
         )
 }
 
-fn approval_sign(label: String, t: Theme) -> gpui::Stateful<Div> {
-    let sign = div()
-        .id("approval")
-        .role(gpui::Role::Image)
-        .aria_label(label.clone())
-        .child(Icon::Approved.draw(15., t.color(State::Ready)));
-    #[cfg(test)]
-    {
-        let mut node = gpui::accesskit::Node::new(sign.a11y_role().expect("approval role"));
-        sign.write_a11y_info(&mut node);
-        assert_eq!(node.label(), Some(label.as_str()));
+struct ApprovalTip {
+    label: String,
+    theme: Theme,
+    sign: Entity<gpui::Bounds<gpui::Pixels>>,
+}
+
+impl Render for ApprovalTip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sign = *self.sign.read(cx);
+        let tip = cx.new(|_| crate::connection::Tip(self.label.clone(), self.theme));
+        gpui::anchored()
+            .anchor(gpui::Anchor::RightCenter)
+            .position(sign.left_center())
+            .offset(gpui::point(px(-6.), px(0.)))
+            .child(
+                div()
+                    .max_w(gpui::Pixels::from(f64::from(
+                        u32::from(sign.left()).saturating_sub(24),
+                    )))
+                    .child(tip),
+            )
     }
-    sign.tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(label.clone(), t)).into())
+}
+
+#[derive(IntoElement)]
+struct ApprovalSign {
+    label: String,
+    theme: Theme,
+    #[cfg(test)]
+    id: String,
+}
+
+impl RenderOnce for ApprovalSign {
+    fn render(self, w: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
+        let label = self.label;
+        let t = self.theme;
+        let bounds = w.use_state(cx, |_, _| gpui::Bounds::default());
+        let measured = bounds.clone();
+        let sign = div()
+            .on_children_prepainted(move |children, _, cx| {
+                if let Some(icon) = children.first() {
+                    measured.update(cx, |bounds, _| *bounds = *icon);
+                }
+            })
+            .id("approval")
+            .role(gpui::Role::Image)
+            .aria_label(label.clone())
+            .child(Icon::Approved.draw(15., t.color(State::Ready)));
+        #[cfg(test)]
+        {
+            let mut node = gpui::accesskit::Node::new(sign.a11y_role().expect("approval role"));
+            sign.write_a11y_info(&mut node);
+            assert_eq!(node.label(), Some(label.as_str()));
+        }
+        sign.map(crate::hit!(format!("List sign {}", self.id)))
+            .tooltip(move |_, cx| {
+                cx.new(|_| ApprovalTip {
+                    label: label.clone(),
+                    theme: t,
+                    sign: bounds.clone(),
+                })
+                .into()
+            })
+    }
 }
 
 fn line() -> Div {
@@ -404,7 +455,6 @@ impl Shell {
         div()
             .id(gpui::SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
-            .group("ticket-number")
             .child(mark(cx, Subject::List(root.clone(), id.clone())))
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -436,9 +486,12 @@ impl Shell {
                     .items_center()
                     .w(px(15.))
                     .when_some(approval, |slot, label| {
-                        slot.child(
-                            approval_sign(label, t).map(crate::hit!(format!("List sign {id}"))),
-                        )
+                        slot.child(ApprovalSign {
+                            label,
+                            theme: t,
+                            #[cfg(test)]
+                            id: id.clone(),
+                        })
                     }),
             )
             .child(

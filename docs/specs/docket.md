@@ -404,8 +404,10 @@ Screen states and their words:
     The reader, Board, Graph, List, Timeline and Work approvals rows show approval, not readiness:
     **Approved** for a direct mark, `Approved via <epic>` for inherited approval and no badge otherwise.
     In List, a green circle-check beside the state carries those words in its tooltip and accessible name.
-    The legend sits beside the count. Rows stay 44 px high. On hover or keyboard focus the parent number
-    and **Copy number** cover only the second line, without moving the columns.
+    The tooltip opens to the left of the check, clear of the state and dates. The legend sits beside
+    the count. Rows stay 44 px high. Hover or focus the epic name to replace it with the parent number
+    and **Copy number**. Use a copy icon when space is tight. Only if both numbers and the icon cannot
+    fit may the parent number and icon take the whole second line.
     The local ticket header shows approval state and an **Approval** menu except on documents and closed tickets.
     Direct approval offers **Remove Go**, inherited approval offers **Approve separately**, and parked or
     unmarked work offers **Approve**. All but parked work offer **Move to Backlog**. Show the lock reason
