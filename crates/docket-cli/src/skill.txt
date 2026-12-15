@@ -120,7 +120,8 @@ inspect status:
 ## Ticket design proposals
 
 Upgrade all readers before creating a design: older versions reject the entire
-question list. Use question new --ticket ID --kind design with --title, --ask,
+question list. Design questions require exactly one GitHub URL for `origin`, even in a scratch repo.
+Use question new --ticket ID --kind design with --title, --ask,
 one --option per choice and --design-options JSON, for example:
 
     {"Blue":{"badge":["URL"]},"Neither":{}}
