@@ -346,6 +346,61 @@ pub(crate) fn disclosure(
         .hover(Styled::underline)
         .focus_visible(Styled::underline)
 }
+pub(crate) fn menu_panel(t: Theme) -> Div {
+    div()
+        .occlude()
+        .flex()
+        .flex_col()
+        .p(px(5.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(t.border))
+        .bg(rgb(t.chrome))
+        .shadow_lg()
+        .text_size(px(12.8))
+}
+
+// The invoking control retains focus. Pointer and keyboard share one highlight.
+pub(crate) fn menu_row(
+    t: Theme,
+    icon: Icon,
+    label: String,
+    selected: bool,
+    shortcut: Option<&'static str>,
+) -> Div {
+    div()
+        .map(crate::hit!(format!("menu {label}")))
+        .flex()
+        .items_center()
+        .h(px(32.))
+        .px(px(8.))
+        .gap(px(9.))
+        .rounded(px(5.))
+        .cursor_pointer()
+        .when(selected, |d| {
+            d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
+        })
+        .child(icon.draw(16., if selected { t.accent } else { t.muted }))
+        .child(
+            div()
+                .map(crate::hit!(format!("menu label {label}")))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(label),
+        )
+        .when_some(shortcut, |d, hint| {
+            d.child(
+                div()
+                    .map(crate::hit!(format!("menu hint {hint}")))
+                    .flex_none()
+                    .text_size(px(11.))
+                    .text_color(rgb(if selected { t.foreground } else { t.muted }))
+                    .child(hint),
+            )
+        })
+}
+
 fn menu(button: Button, t: Theme, state: State) -> Button {
     button
         .aria_expanded(state == State::On)
