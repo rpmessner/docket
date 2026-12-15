@@ -294,8 +294,14 @@ impl Shell {
         let root = if self.search.is_some() {
             root
         } else {
+            // Reclaim focus when the document dock (and its focused button) disappears.
+            let key = if self.screen.document() {
+                "document-focus"
+            } else {
+                "ticket-focus"
+            };
             let focus = w
-                .use_state(cx, |window, cx| {
+                .use_keyed_state(key, cx, |window, cx| {
                     let handle = cx.focus_handle();
                     handle.focus(window, cx);
                     handle

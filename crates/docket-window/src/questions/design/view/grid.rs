@@ -195,7 +195,10 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let mut tabs = row().flex_wrap();
+        let mut tabs = crate::kit::group(t)
+            .justify_center()
+            .max_w_full()
+            .flex_wrap();
         let mut choices: Vec<_> = review
             .pictures
             .iter()
@@ -217,25 +220,14 @@ impl Shell {
             };
             let url = p.url.clone();
             tabs = tabs.child(
-                row()
-                    .id(("grid-tab", n))
-                    .gap_1()
-                    .p_1()
-                    .rounded(px(7.))
-                    .cursor_pointer()
-                    .bg(rgb(t.surface))
-                    .border_1()
-                    .border_color(rgb(if active { t.accent } else { t.border }))
-                    .text_color(rgb(if active { t.accent } else { t.foreground }))
-                    .text_xs()
-                    .map(crate::hit!(label.clone()))
+                crate::viewer::segment(t, ("grid-tab", n), label, active)
+                    .h(px(36.))
                     .child(
                         img(Arc::clone(image))
                             .w(px(72.))
                             .h(px(28.))
                             .object_fit(ObjectFit::Contain),
                     )
-                    .child(label)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.show_design(Some(&url));

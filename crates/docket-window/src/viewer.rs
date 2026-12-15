@@ -26,7 +26,9 @@ docket_fsm::machine! {
  }
 }
 mod compare;
+mod dock;
 use crate::{Shell, paired, theme::Theme};
+pub(crate) use dock::segment;
 use gpui::{Div, MouseButton, Pixels, Point, Window, div, img, point, prelude::*, px, rgb};
 use std::{path::PathBuf, sync::Arc};
 
@@ -175,99 +177,6 @@ impl Shell {
         cx.stop_propagation();
         cx.notify();
     }
-    fn viewer_toolbar(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        let v = self.viewer.as_ref()?;
-        let button = |id: &'static str, label: &str, event| {
-            t.compact_button(id, label.into(), false)
-                .flex_none()
-                .on_click(cx.listener(move |s, _, _, cx| s.viewer_input(event, cx)))
-        };
-        let path = v.path()?;
-        let (options, name) = self.design_toolbar(path, t, cx).unzip();
-        if self.showing_pairs() || v.grid_option.is_some() && !v.changes.is_empty() {
-            return self.change_toolbar(v, options, t, cx);
-        }
-        let caption = format!(
-            "{} of {}   ·   {}",
-            v.index.saturating_add(1),
-            v.paths.len(),
-            name.as_deref().unwrap_or(path)
-        );
-        let narrow = self.size.width < px(860.) || self.split_visible();
-        // Narrow: the mode switch shares the caption line, so the controls keep one row.
-        let switch = self.mode_switch(v, t, cx);
-        let (above, inline) = if narrow {
-            (switch, None)
-        } else {
-            (None, switch)
-        };
-        let bar = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap_2()
-            .p_2()
-            .bg(rgb(t.chrome))
-            .text_size(px(11.5))
-            .text_color(rgb(t.muted))
-            .children(options)
-            .when(narrow, |bar| {
-                let text = div().flex_1().min_w_0().px_2().py_1();
-                let line = div().w_full().flex().items_center().gap_1();
-                bar.gap_1()
-                    .child(line.child(text.child(caption.clone())).children(above))
-            })
-            .children(inline)
-            .child(button(
-                "prev-image",
-                if narrow { "←" } else { "Previous" },
-                Event::Previous,
-            ))
-            .child(button(
-                "next-image",
-                if narrow { "→" } else { "Next" },
-                Event::Next,
-            ))
-            .when(!narrow, |bar| {
-                bar.child(div().flex_1().min_w_0().truncate().child(caption))
-            })
-            .child(button("smaller", "−", Event::Reduce))
-            .child(button("fit", "Fit", Event::Reset))
-            .child(button("larger", "+", Event::Enlarge))
-            .child(
-                t.compact_button(
-                    "external",
-                    match v.gallery {
-                        Gallery::Files(..) => "Open in image viewer",
-                        Gallery::Screenshots(_) => "Open in browser",
-                    }
-                    .into(),
-                    false,
-                )
-                .on_click(cx.listener(|s, _, _, cx| {
-                    if let Some(viewer) = &s.viewer
-                        && let Some(path) = viewer.path()
-                    {
-                        let target = match &viewer.gallery {
-                            Gallery::Files(root, _) => crate::evidence::desktop_image(root, path),
-                            Gallery::Screenshots(_) => Ok(PathBuf::from(path)),
-                        };
-                        match target {
-                            Ok(path) => s.evidence.external(path),
-                            Err(e) => {
-                                if let Some(v) = &mut s.viewer {
-                                    v.error = Some(e);
-                                }
-                            }
-                        }
-                    }
-                    s.evidence.launch(cx);
-                    cx.notify();
-                })),
-            )
-            .child(button("dismiss", "Close", Event::Close));
-        Some(bar)
-    }
     fn image_area(
         v: &Viewer,
         index: usize,
@@ -300,6 +209,7 @@ impl Shell {
             .with_fallback(|| div().child("Cannot display this image.").into_any_element());
         div()
             .id(("viewer-image", index))
+            .map(crate::hit!(format!("viewer zoom {}", v.zoom)))
             .track_scroll(&bounds)
             .flex_1()
             .min_h_0()
@@ -362,8 +272,8 @@ impl Shell {
             })
             .read(cx)
             .clone();
-        let bar = self.viewer_toolbar(t, cx)?;
         let comparisons = self.showing_pairs() || v.grid_option.is_some() && !v.changes.is_empty();
+        let bar = self.viewer_dock(v, comparisons, t, cx)?;
         let canvas = if comparisons {
             self.change_canvas(v, t, w, cx)?.into_any_element()
         } else {
@@ -378,6 +288,7 @@ impl Shell {
                 .flex_col()
                 .bg(rgb(t.background))
                 .track_focus(&focus)
+                .on_key_down(crate::kit::tab_key)
                 .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
                     let event = match e.keystroke.key.as_str() {
                         "escape" => Event::Close,
@@ -397,17 +308,9 @@ impl Shell {
                         }
                     }),
                 )
-                .child(bar)
                 .when_some(v.error.clone(), |d, error| {
                     d.child(div().px_2().text_color(rgb(t.colors[2])).child(error))
                 })
-                .when(
-                    matches!(v.gallery, Gallery::Screenshots(_)) && v.changes.is_empty(),
-                    |bar| {
-                        let reason = "No complete Before / After rows. Showing single screenshots.";
-                        bar.child(div().px_3().map(crate::hit!(reason)).child(reason))
-                    },
-                )
                 .child(
                     div()
                         .flex()
@@ -421,6 +324,7 @@ impl Shell {
                         )
                         .child(canvas),
                 )
+                .child(bar)
                 .when(comparisons, |modal| {
                     modal.child(
                         div()

@@ -132,7 +132,7 @@ fn timeline_captures() {
 
 // At 1× the native ellipsis ends in three short, separate ink runs. A
 // clipped title or a run into the idle column must not pass on box sizes alone.
-fn check_ellipsis(s: &mut Session, title: gpui::Bounds<gpui::Pixels>) {
+pub(in crate::input_tests) fn check_ellipsis(s: &mut Session, title: gpui::Bounds<gpui::Pixels>) {
     let png = s.shell.update(&mut s.app, |shell, _| {
         shell.scale = 1.;
         shell.shot().unwrap()
