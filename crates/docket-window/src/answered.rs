@@ -234,8 +234,16 @@ impl Shell {
                 .child(
                     line()
                         .child(
-                            t.button("history-back", "Back to list".into(), false)
-                                .on_click(cx.listener(|s, _, _, cx| s.back_to_answers(cx))),
+                            crate::kit::control(
+                                t,
+                                "history-back",
+                                "Back to list".into(),
+                                crate::kit::Kind::Link,
+                                t.accent,
+                                crate::kit::State::Rest,
+                            )
+                            .on_key_down(crate::kit::tab_key)
+                            .on_click(cx.listener(|s, _, _, cx| s.back_to_answers(cx))),
                         )
                         .when_some(stamp(q), |d, at| {
                             d.child(Pane::Questions.plain(cx, date(at, &Zoned::now(), true)))
