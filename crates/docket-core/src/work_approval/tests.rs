@@ -93,6 +93,12 @@ fn markdown_examples_are_not_answers() {
         "## Touches\n# Other\nCache",
         "## Touches\n## Other\nCache",
         "## Touches\n   ",
+        "- Example\n  ## Touches\n  Cache",
+        "## Touches\nOther section\n===\nCache",
+        "## Touches\nOther section\n---\nCache",
+        "## Touches\n[link]: https://example.org",
+        "## Touches\n[See here](https://example.org)",
+        "## Touches\n- https://example.org",
     ] {
         let body = CHORE.replace("## Touches\nCache", example) + "\n## Notes\n## Touches\nCache";
         let verdict = check(&chore(&body, &[]));
@@ -150,7 +156,10 @@ const BADGE: &str = include_str!("../../../../tickets/docket-av0.md");
 
 #[test]
 fn badge_proposal_lacks_every_answer() {
-    let verdict = check(&crate::parse(BADGE).expect("badge ticket"));
+    let ticket = crate::parse(BADGE).expect("badge ticket");
+    let before = crate::print(&ticket).expect("before");
+    let verdict = check(&ticket);
+    assert_eq!(crate::print(&ticket).expect("after"), before);
     assert_eq!(
         verdict
             .gaps

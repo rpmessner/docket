@@ -74,15 +74,18 @@ impl Block {
 pub(super) fn collect(body: &str, parts: &mut [Part]) {
     let mut block = Block::default();
     let mut current = None;
-    for (position, raw) in body.lines().enumerate() {
+    let mut lines = body.lines().enumerate().peekable();
+    while let Some((position, raw)) = lines.next() {
         let Some(text) = block.visible(raw) else {
             continue;
         };
-        let line = raw.trim();
+        // Only literal, flush-left template headings can start an answer.
+        // Trimming indentation would promote headings inside list items.
+        let line = raw.trim_end();
         if line == "## Notes" {
             break;
         }
-        if matches!(line.split_whitespace().next(), Some("#" | "##")) {
+        if line == line.trim_start() && matches!(line.split_whitespace().next(), Some("#" | "##")) {
             current = parts
                 .iter_mut()
                 .find(|part| part.heading == line)
@@ -90,6 +93,13 @@ pub(super) fn collect(body: &str, parts: &mut [Part]) {
                     part.entries.push((position, String::new()));
                     part.entries.last_mut()
                 });
+        } else if !text.trim().is_empty()
+            && !["- ", "* ", "+ "]
+                .iter()
+                .any(|marker| line.starts_with(marker))
+            && lines.peek().is_some_and(|(_, next)| is_underline(next))
+        {
+            current = None;
         } else if let Some((_, answer)) = &mut current {
             answer.push_str(text.trim_end());
             answer.push('\n');
@@ -97,12 +107,22 @@ pub(super) fn collect(body: &str, parts: &mut [Part]) {
     }
 }
 
+fn is_underline(line: &str) -> bool {
+    let line = line.trim_end();
+    !line.is_empty() && (line.chars().all(|c| c == '=') || line.chars().all(|c| c == '-'))
+}
+
 pub(super) fn has_prose(answer: &str, prompt: &str) -> bool {
     let mut lines = answer
         .lines()
         .map(|line| line.trim_matches([' ', '\t', '-', '+', '*', '_', '`', '~']))
         .filter(|line| {
-            line.chars().any(char::is_alphanumeric) && !line.split_whitespace().all(bare_link)
+            if line.starts_with('[') && line.contains("]:") {
+                return false;
+            }
+            line.chars().any(char::is_alphanumeric)
+                && !bare_link(line)
+                && !line.split_whitespace().all(bare_link)
         });
     let Some(first) = lines.next() else {
         return false;
@@ -112,8 +132,9 @@ pub(super) fn has_prose(answer: &str, prompt: &str) -> bool {
 
 fn bare_link(word: &str) -> bool {
     let target = word.trim_start_matches(['<', '[', '!']);
-    target.starts_with("https://")
-        || target.starts_with("http://")
-        || target.starts_with("www.")
+    (!word.contains(char::is_whitespace)
+        && (target.starts_with("https://")
+            || target.starts_with("http://")
+            || target.starts_with("www.")))
         || (word.starts_with('[') && word.contains("](") && word.ends_with(')'))
 }
