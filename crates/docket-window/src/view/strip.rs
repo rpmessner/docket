@@ -1,7 +1,7 @@
 //! Decisions scrolls in whole tabs. Pixel scrolling would clip labels and counts.
 use super::{
     Event as Nav, Shell, Theme,
-    panes::{group, tab},
+    panes::{tab, tab_row},
 };
 use crate::menu::{Subject, mark};
 use gpui::{AvailableSpace, Div, MouseButton, Pixels, Window, prelude::*, px, size};
@@ -30,7 +30,13 @@ impl Item {
         } else {
             tab(t, self.label, selected)
                 .flex_none()
-                .when(self.count > 0, |d| d.child(format!("({})", self.count)))
+                .when(self.count > 0, |d| {
+                    d.child(
+                        t.pill(t.muted)
+                            .bg(gpui::rgb(t.surface))
+                            .child(format!("({})", self.count)),
+                    )
+                })
         }
     }
 }
@@ -202,7 +208,7 @@ impl Shell {
             })
             .collect();
         let visible = self.strip.visible(&widths, self.repo, active, width);
-        let mut tabs = group(t).flex_nowrap().map(crate::hit!("Decision strip"));
+        let mut tabs = tab_row(t).flex_nowrap().map(crate::hit!("Decision strip"));
         if let Some(hidden) = items.get(..visible.start).filter(|h| !h.is_empty()) {
             tabs = tabs.child(edge(t, hidden, false, cx));
         }

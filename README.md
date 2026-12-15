@@ -696,6 +696,13 @@ For a new repo use `docket init --prefix app` instead. Skip init if `docket.toml
 already exists. Adoption writes only `docket.toml`. It needs at least one ticket
 and one common ID prefix. Fix any check failures before requesting access.
 
+To land work on an integration branch, add `work_branch = "team/next"` at the
+top of the tracked `docket.toml` by pull request. Run `docket branch --json`
+from that checkout to see `work_branch` and `default_branch`. Without the
+setting both name the default branch. Docket never fetches: it requires
+`origin`, a resolvable cached `origin/HEAD` and a cached remote branch for
+any configured target.
+
 Run `docket repo status` in the checkout to see `none`, `Requested`, `Added`,
 `Declined` or `Withdrawn`. Only repos listed in config count as `Added`.
 To confirm the window has a pending request, look for its path in the `requests`

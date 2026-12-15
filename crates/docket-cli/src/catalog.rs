@@ -186,6 +186,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "branch",
+        "Show the branch to target for work in this checkout.",
+        "",
+        "Prints work_branch from docket.toml or the default branch from origin/HEAD. Checks cached origin refs only, without fetching.",
+        &[],
+        ["branch", "branch --json"],
+        "work_branch and default_branch as short branch names."
+    ),
+    command!(
+        Read,
         "capacity",
         "Check build slots before dispatching go work.",
         "",

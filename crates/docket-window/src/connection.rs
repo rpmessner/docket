@@ -79,6 +79,37 @@ pub(super) fn choice(name: &str, link: &Link, tab: &str) -> String {
     }
 }
 
+fn coordinator_button(t: Theme, id: &'static str, name: &str) -> gpui::Stateful<Div> {
+    let text = gpui::StyledText::new(name.to_owned());
+    // Only the name participates in truncation. GPUI measures the glyphs
+    // against both the available space and the normal button's name budget.
+    let project = div()
+        .min_w_0()
+        .max_w(px(94.))
+        .text_ellipsis_middle()
+        .map(crate::hit!("coordinator name"));
+    #[cfg(test)]
+    let project = project.child(crate::input_tests::text_target(
+        "coordinator name",
+        text.layout().clone(),
+    ));
+    t.button_frame(id, false)
+        .map(crate::hit!(format!("Coordinator: {name}")))
+        .flex_none()
+        .h(px(24.))
+        .rounded(px(6.))
+        .px(px(10.))
+        .max_w_full()
+        .gap(px(3.))
+        .child(
+            div()
+                .flex_none()
+                .map(crate::hit!("coordinator prefix"))
+                .child("Coordinator:"),
+        )
+        .child(project.child(text))
+}
+
 fn absent(root: &Path) -> String {
     format!(
         "No coordinator is running for {}.",
@@ -194,7 +225,7 @@ impl Shell {
         root: &Path,
         t: Theme,
         cx: &Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<(Div, bool)> {
         let link = self.link(root)?;
         let status = crate::selection::Pane::Status;
         let mut group = div()
@@ -214,7 +245,7 @@ impl Shell {
         }
         let text = self.connection_text(root, false)?;
         if self.progress(link).is_some() {
-            return Some(group.child(status.plain(cx, text)));
+            return Some((group.child(status.plain(cx, text)), false));
         }
         let state = link.state(self.delivery_trouble(root));
         let focus = state.can_focus();
@@ -245,14 +276,17 @@ impl Shell {
         } else if state.can_start() {
             ("status-start", "Start coordinator".into(), Event::Start)
         } else {
-            return Some(group);
+            return Some((group, false));
         };
         let Some(launcher) = launcher else {
-            return Some(group.child(status.plain(cx, "Launcher needed. Set coordinator_start.")));
+            return Some((
+                group.child(status.plain(cx, "Launcher needed. Set coordinator_start.")),
+                false,
+            ));
         };
         if event == Event::Start && self.connections.visible.as_deref() == Some(root) {
             if self.connections.checking.is_some() {
-                return Some(group);
+                return Some((group, false));
             }
             if let Some(program) = launcher.file_name().and_then(|p| p.to_str()) {
                 let runs = format!("Runs {program}");
@@ -264,25 +298,24 @@ impl Shell {
                 );
             }
         }
+        let named = focus && !show_status;
+        let button = if named {
+            coordinator_button(t, id, link.name.as_deref().or(link.route.address())?)
+        } else {
+            t.button(id, label, false).max_w_full().truncate()
+        };
         let address = link.route.own_address().map(str::to_owned);
         let path = root.to_owned();
-        Some(
-            group.child(
-                t.button(id, label, false)
-                    .max_w_full()
-                    .truncate()
-                    .border_1()
-                    .border_color(rgb(t.border))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        if !focus
-                            || shell.link(&path).and_then(|l| l.route.own_address())
-                                == address.as_deref()
-                        {
-                            shell.coordinator_action(&path, event, cx);
-                        }
-                    })),
-            ),
-        )
+        Some((
+            group.child(button.on_click(cx.listener(move |shell, _, _, cx| {
+                if !focus
+                    || shell.link(&path).and_then(|l| l.route.own_address()) == address.as_deref()
+                {
+                    shell.coordinator_action(&path, event, cx);
+                }
+            }))),
+            named,
+        ))
     }
 
     // Opening Go must not expose a Start button from an earlier poll. Leaving
