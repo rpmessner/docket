@@ -48,8 +48,10 @@ compatible. The machine switch stays visible even with no projects.
 
 R4. (owner trial, docket-4bo.6 and docket-4bo.9; decisions 22c, 33, 42, 44)
 A GitHub pull is the same pull wherever the same URL is visible. Config, access
-and read times can yield different lists. Approve records a decision on the
-selected machine. It neither reviews nor merges on GitHub. Questions, answers,
+and read times can yield different lists. Approve records a decision only in the
+window running on the machine that holds it. From here, inspect the far card,
+load images on demand and Send back there. Open the window on work_mac to approve.
+Neither action reviews nor merges on GitHub. Questions, answers,
 steps, holds, Go marks and repo limits belong to that clone, shared across its
 worktrees. The global limit belongs to that machine. Ticket files can differ
 between checkouts. All projects means projects on the selected machine.
@@ -60,7 +62,8 @@ every screen, including readers, full-width views and error pages. At narrow
 widths, drop shortcuts before hiding the name. Keep decision 44's picker order,
 counts and overflow within the machine. Give each decision row, detail and
 confirmation a `machine · project` label. Label each pull `GitHub · #number`
-and its receipt or button `Approved on work_mac` or `Approve on work_mac`.
+and its receipt or label `Approved on work_mac` or `Read only on work_mac`.
+Never offer an active far Approve button.
 Use Local in the same places. Distinguish global from project limits by name.
 
 Use these messages only after a successful read. Substitute the selected machine
@@ -210,7 +213,12 @@ watch-only checkouts (`kind: watch`, empty ticket sections). A failed section ha
 - `go` carries `id`, `title`, `priority`, `blocked_by`, `progress`, nullable `hold`
   and `approved_by` (null for a decision, otherwise the granting ticket ID).
 - `pulls` carries `number`, `title`, `url`, `isDraft`, `headRefName`, `baseRefName`,
-  `headRefOid`, `body` and `approved` (null for unknown). No review is submitted.
+  `headRefOid`, `body`, `createdAt`, `mergeable`, `statusCheckRollup`, `files`,
+  `image_version`, `approval_version` and `approved`. Only `approval_version:1`
+  identifies the selected checkout's v1 verdict for this open URL and head.
+  Missing or stale receipts give false. Invalid or unreadable receipts give null.
+  Without the marker, show approval unknown even for a legacy true. This is a
+  display value, never merge evidence. No review is submitted.
 
 `overview` accepts an optional `lookup` array of action IDs. An unknown major
 returns `{"error":"unsupported","supported":[1]}`. The command refuses oversized
@@ -276,6 +284,11 @@ fields without probing a proposed checkout. Use `read:"detail"` with `project`,
 `target` and `version` for a document, evidence, folder or image. Return the same
 envelope with `detail:{kind,text,bytes,error}` instead of the overview lists.
 Use text for listings and prose, base64 for images and null for unused fields.
+For a pull image supply `store`, the project key, `target` (pull URL), `version`
+(the row's `image_version` over URL, head and body) and `image` (the Markdown
+image URL). The far side rechecks the open row and attachment before fetching
+up to 4,000,000 bytes from GitHub. Only GitHub user attachments and files in
+that same repository are supported. No local path or local GitHub fallback.
 Resolve only references offered by the snapshot, under the far checkout's existing
 containment rules. Never open a far path locally. Keep clipboard, web links,
 theme and rendering here. Step links stay inside the reader.
@@ -299,9 +312,9 @@ shortened examples. Generate a random 128-bit ID for each new intent.
 `target` is the reviewed row or group key. `version` covers all reviewed inputs,
 not the snapshot time. `args` is an object. Empty means `{}`. The following is
 the complete proposed window vocabulary, not a public agent interface.
-The first three rows and the two coordinator rows ship now. `docket remote act
+The first three rows, Send back and the two coordinator rows ship now. `docket remote act
 --owner --json` requires that exact owner assertion and, except for the global
-coordinator, a configured `repos` checkout. For example:
+coordinator, a configured `repos` checkout. Send back also supports `watch`. For example:
 
 ```json
 {"v":1,"store":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","project":"/projects/demo","target":"app-q-0123456789abcdef","version":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","op":"answer","args":{"write":"Use the second option."}}
@@ -327,7 +340,7 @@ installation fails the command. A failed command never proves absence.
 | `answer` | Exactly one of `{"accept":true}`, `{"pick":["key"]}` for one or more choices, `{"write":"text"}`. Validate kind, choices, ask, evidence, history and transition (16–21). Written text isn't acceptance. |
 | `set_aside`, `need_evidence`, `reopen`, `resend_notice` | Empty. Check current card and legal transition. Resend only a saved notice, never a second answer. |
 | `step_done`, `step_cannot_do` | Optional `result` string for Done, required nonblank `reason` for Cannot do. Require open step and exact hold timestamp. Save before retiring that hold in main (33). |
-| `approve_pull`, `send_back`, `retry_send_back` | `{"url":"…","head":"…"}`. Recheck exact GitHub URL, head, open state, checks, conflicts and existing decision. Use 22c and 38. Retry only the eligible failed or uncertain notice. |
+| `send_back`, `retry_send_back` | `{"url":"…","head":"…"}`. Target the pull URL and its `fix_version`. Recheck exact GitHub URL, head, open state, checks, conflicts and existing decision. Use 22c and 38. Retry only an undelivered or uncertain notice for that blocked head. |
 | `mark_go`, `clear_go` | Empty. Check ticket, direct and inherited grants, descendants and Backlog consequences. Reopen and mark together where required (31, 36). |
 | `batch_go` | `{"scope":"ready","ids":["…"]}`. Scope is `ready`, `epic` or `selected`. Recompute the exact preview and versions, refuse changed membership, publish all or roll back. |
 | `still_wanted`, `park_ticket`, `bring_back`, `close_stale` | Empty except optional one-line `reason` for parking. Apply 34 and 36, including confirmation, approval, child and live-build guards. |
@@ -338,11 +351,18 @@ installation fails the command. A failed command never proves absence.
 | `add_repo`, `decline_repo` | Empty. Only on the owner's Review click for an existing configured installation. Compare the exact pending request. Add revalidates main checkout, prefix and count. See R14a. |
 
 `--owner` asserts the role, not identity (32). Never infer authority from a
-machine name, message or receipt. Keep Approve on Pull requests. For `repos`,
-record or reuse an answered owner-accepted confirm with that exact pull URL in
-`pull` and evidence. For `watch`, publish the separate window approval outside
-Git, never a question. Send-back is neither. Existing merge verification still
-reads the current record, never a cached approval or an action ID.
+machine name, message or receipt. Owner decision docket-q-1b583f2a2b3d15ba:
+keep Approve local. `approve_pull` is not supported. The window on that machine
+alone publishes the v1 receipt for that URL and head, under Git common storage
+for `repos` or user data for `watch`. No question, copying or remote writer.
+The merge guard reads that machine's live verdict, never a cached approval or
+an action ID. Paired proof is future work (docket-vbl).
+
+The far card loads pictures on demand (docket-q-0752d70aef5aaaba). The snapshot
+includes `sent_back` for this head and `fix_version` over the project kind, pull
+and previous delivery. Send back publishes there under the head lock before
+notifying there. It neither grants nor revokes approval. If publication cannot
+be proved after interruption, the ID stays pending and is never replayed.
 
 R12. (accepted as drafted, 2026-12-14) Use the same result object for `act` and snapshot
 receipt lookups. For example:

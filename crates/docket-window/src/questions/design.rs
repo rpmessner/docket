@@ -3,7 +3,7 @@
 use super::{Kind, Question, Response, Shell, answered, waiting};
 use gpui::prelude::*;
 mod view;
-use crate::{pulls::images, viewer::Viewer};
+use crate::{paired::Entry, pulls::images, viewer::Viewer};
 use gpui::RenderImage;
 use std::{ffi::OsStr, path::Path, sync::Arc};
 
@@ -161,7 +161,27 @@ impl Review {
             .or_else(|| available.first().map(|(url, _)| url.as_str()))
             .ok_or("No preview available")?
             .to_owned();
-        Viewer::screenshots(available, &url)
+        let mut entries = Vec::new();
+        if let Some(changes) = self
+            .card
+            .header
+            .design_options
+            .as_ref()
+            .and_then(|map| map.changes(option))
+        {
+            for (name, images) in changes {
+                if let [before, after] = images {
+                    entries.push(Entry::Pair {
+                        before: Some(before.clone()),
+                        after: after.clone(),
+                        caption: name.to_owned(),
+                    });
+                } else {
+                    entries.extend(images.iter().cloned().map(Entry::Single));
+                }
+            }
+        }
+        Viewer::screenshots(available, &url, entries)
     }
 }
 

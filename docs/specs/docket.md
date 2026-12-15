@@ -449,7 +449,20 @@ Screen states and their words:
     `step show --json` includes `evidence` (a list of repo-relative paths or ticket IDs) and
     `result` (optional text, Done only). Missing fields on older records mean `[]` and `null`.
     Coordinators use `docket step create INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]...`,
-    `docket step list [--all] --json`, `docket step show ID` and, from the asking terminal,
+    optionally adding `--machine NAME` (label, not routing), `--report TEXT` and ordered
+    `--action TEXT [--run COMMAND] --expect RESULT` groups. Each action needs exactly one
+    expected result. Reject duplicate commands, orphan fields and mixing actions with `--copy`.
+    Require nonempty single lines. New titles and action labels have a 120-character limit
+    and cannot pack numbered actions into one line. Repeat `--note`, `--warning` and `--image`
+    before the first action for the step or after an action for that group. Use same-origin
+    immutable pr-assets PNG URLs as in design-approval.md (16 total). Store optional `details`
+    with `machine`, `report`, `context` (notes, warnings, images) and ordered `actions`
+    (action, run, expect, context); older records omit details and retain the old display.
+    In Your steps, Show actions expands all actions inline. Keep warnings before commands,
+    one Copy per command and the expected result immediately below it. Numbers indicate order,
+    never completion. Images open the slideshow. Only whole-step responses change the outcome.
+
+    Coordinators use `docket step list [--all] --json`, `docket step show ID` and, from the asking terminal,
     `docket step withdraw ID`. Only the owner uses `docket step done ID --owner [--result TEXT]` or
     `docket step cannot-do ID --reason TEXT --owner`. Resolve the configured repo's coordinator
     for each notice attempt. Send the ID and outcome pointer, plus the result only on a
