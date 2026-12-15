@@ -1,16 +1,17 @@
 use super::{
     Shell,
-    forge::{endpoint, fetch_image},
+    forge::{endpoint, fetch_image, immutable},
 };
 use crate::markdown::{self, Block, Kind};
 use gpui::{RenderImage, prelude::*};
 use std::{
+    collections::VecDeque,
     ffi::OsStr,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     io::{Cursor, Read, Write},
-    path::Path,
-    sync::Arc,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -74,6 +75,15 @@ pub(crate) fn load(
     url: &str,
     path: Option<&OsStr>,
 ) -> Result<Arc<RenderImage>, &'static str> {
+    read_image(dir, url, path, &[])
+}
+
+fn read_image(
+    dir: &Path,
+    url: &str,
+    path: Option<&OsStr>,
+    roots: &[(String, PathBuf)],
+) -> Result<Arc<RenderImage>, &'static str> {
     let mut hash = DefaultHasher::new();
     url.hash(&mut hash);
     let key = format!("{:016x}", hash.finish());
@@ -82,8 +92,10 @@ pub(crate) fn load(
     if let Ok(file) = docket_platform::open_beneath(dir, Path::new(&key))
         && file.metadata().is_ok_and(|m| {
             m.is_file()
-                && m.modified()
-                    .is_ok_and(|t| t.elapsed().is_ok_and(|age| age < Duration::from_secs(3600)))
+                && (immutable(url)
+                    || m.modified().is_ok_and(|t| {
+                        t.elapsed().is_ok_and(|age| age < Duration::from_secs(3600))
+                    }))
         })
     {
         let mut buf = Vec::new();
@@ -92,13 +104,14 @@ pub(crate) fn load(
             .read_to_end(&mut buf)
             .is_ok()
             && let Some(data) = buf.strip_prefix(prefix.as_bytes())
+            && data.len() < 8 * 1024 * 1024
             && let Ok(image) = decode(data)
         {
             return Ok(image);
         }
     }
     fs::create_dir_all(dir).map_err(|_error| "Cache unavailable")?;
-    let bytes = fetch_image(dir, path, url, LIMIT)?;
+    let bytes = fetch_image(dir, path, url, LIMIT, roots)?;
     let image = decode(&bytes)?;
     if let Ok(mut file) = tempfile::NamedTempFile::new_in(dir)
         && file
@@ -106,17 +119,60 @@ pub(crate) fn load(
             .and_then(|()| file.write_all(&bytes))
             .is_ok()
     {
-        drop(file.persist(dir.join(key)));
+        static WRITER: Mutex<()> = Mutex::new(());
+        let _writer = WRITER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if file.persist(dir.join(key)).is_ok() {
+            prune(dir, 500_000_000);
+        }
     }
     Ok(image)
 }
+
+fn prune(dir: &Path, budget: u64) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut total = 0_u64;
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.len() == 16
+            && name.as_encoded_bytes().iter().all(u8::is_ascii_hexdigit)
+            && let Ok(meta) = entry.metadata()
+            && meta.is_file()
+            && let Ok(time) = meta.modified()
+        {
+            total = total.saturating_add(meta.len());
+            files.push((time, entry.path(), meta.len()));
+        }
+    }
+    if total > budget {
+        files.sort_unstable();
+        for (_, path, size) in files {
+            if fs::remove_file(path).is_ok() {
+                total = total.saturating_sub(size);
+            }
+            if total <= budget {
+                break;
+            }
+        }
+    }
+}
+
+mod queue;
+#[cfg(test)]
+use queue::{Queue, turn};
+pub(crate) use queue::{Visibility, prioritize};
 
 #[derive(Default, Clone)]
 pub(super) struct Description {
     source: Arc<str>,
     pub(super) blocks: Arc<[Block]>,
     pictures: Vec<(String, Option<Arc<RenderImage>>)>,
-    completed: usize,
+    pending: std::collections::BTreeMap<usize, Visibility>,
+    tasks: Vec<Arc<gpui::Task<()>>>,
     // Only a resting-card request should open the viewer on completion.
     card: Option<(String, String)>,
 }
@@ -163,7 +219,7 @@ impl Description {
     fn card_state(&self, p: &super::Pull) -> State {
         if !self.matches_card(p) {
             State::Idle
-        } else if self.completed < self.pictures.len() {
+        } else if !self.pending.is_empty() {
             State::Loading
         } else if self.pictures.iter().any(|(_, image)| image.is_some()) {
             State::Ready
@@ -263,8 +319,10 @@ impl Shell {
                         })),
                 );
             }
-            if i >= description.completed {
+            if let Some(flag) = description.pending.get(&i) {
                 return tile
+                    .relative()
+                    .child(prioritize(Arc::clone(flag)))
                     .p_2()
                     .text_color(rgb(t.muted))
                     .child(format!("Loading image… {alt}"));
@@ -376,62 +434,52 @@ impl Shell {
             source,
             blocks: Arc::clone(&blocks),
             pictures: urls.iter().map(|url| (url.clone(), None)).collect(),
-            completed: 0,
+            pending: std::collections::BTreeMap::new(),
+            tasks: Vec::new(),
             card,
         };
         if urls.is_empty() {
             return;
         }
-        let path = self.pulls.path.clone();
-        let dir = self.journal.as_ref().map(|j| j.0.join("pull-images"));
-        cx.spawn(async move |this, cx| {
-            for (i, url) in urls.into_iter().enumerate() {
-                let dir = dir.clone();
-                let path = path.clone();
-                let image = cx
-                    .background_spawn(async move {
-                        load(
-                            dir.as_deref().ok_or("No state directory")?,
-                            &url,
-                            path.as_deref(),
-                        )
-                    })
+        let loader = self.picture_loader();
+        let clicked = self.pulls.description.card.is_some();
+        for (i, url) in urls.into_iter().enumerate() {
+            let loader = Arc::clone(&loader);
+            let blocks = Arc::clone(&blocks);
+            let flag = Visibility::default();
+            self.pulls.description.pending.insert(i, Arc::clone(&flag));
+            let task = cx.spawn(async move |this, cx| {
+                let image = loader
+                    .picture(&url, flag, clicked, cx.background_executor().clone())
                     .await;
-                if !this
-                    .update(cx, |s, cx| {
-                        let d = &mut s.pulls.description;
-                        // A second click can start a new request for the same body.
-                        if !Arc::ptr_eq(&d.blocks, &blocks) {
-                            return false;
-                        }
-                        if let Some((_, slot)) = d.pictures.get_mut(i)
-                            && let Ok(image) = image
-                        {
-                            *slot = Some(image);
-                        }
-                        d.completed = i.saturating_add(1);
-                        if d.completed == d.pictures.len()
-                            && let Some((url, _)) = &d.card
-                        {
-                            let url = url.clone();
-                            let event = if d.pictures.iter().any(|(_, image)| image.is_some()) {
-                                Event::Loaded
-                            } else {
-                                Event::Unavailable
-                            };
-                            s.card_event(&url, State::Loading, event, cx);
+                drop(this.update(cx, |s, cx| {
+                    let d = &mut s.pulls.description;
+                    // A second click can start a new request for the same body.
+                    if !Arc::ptr_eq(&d.blocks, &blocks) || d.pending.remove(&i).is_none() {
+                        return;
+                    }
+                    if let Some((_, slot)) = d.pictures.get_mut(i)
+                        && let Ok(image) = image
+                    {
+                        *slot = Some(image);
+                    }
+                    if d.pending.is_empty()
+                        && let Some((url, _)) = &d.card
+                    {
+                        let url = url.clone();
+                        let event = if d.pictures.iter().any(|(_, image)| image.is_some()) {
+                            Event::Loaded
                         } else {
-                            cx.notify();
-                        }
-                        true
-                    })
-                    .unwrap_or(false)
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+                            Event::Unavailable
+                        };
+                        s.card_event(&url, State::Loading, event, cx);
+                    } else {
+                        cx.notify();
+                    }
+                }));
+            });
+            self.pulls.description.tasks.push(Arc::new(task));
+        }
     }
 }
 
@@ -457,6 +505,131 @@ mod tests {
     }
 
     #[test]
+    fn only_the_matching_commit_and_path_can_bypass_github() {
+        let tmp = tempfile::tempdir().expect("scratch");
+        let dir = tmp.path();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(dir)
+                .env("HOME", dir)
+                .args(["-c", "user.name=Demo", "-c", "user.email=demo@example.com"])
+                .args(args)
+                .output()
+                .expect("git");
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout)
+                .expect("git output")
+                .trim()
+                .to_owned()
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "--allow-empty", "-m", "initial"]);
+        git(&["worktree", "add", "--detach", "sibling"]);
+        let file = dir.join("sibling/test image.png");
+        image::RgbImage::new(20, 10).save(&file).expect("png");
+        git(&["-C", "sibling", "add", "test image.png"]);
+        git(&["-C", "sibling", "commit", "-m", "picture"]);
+        let sha = git(&["-C", "sibling", "rev-parse", "HEAD"]);
+        fs::File::create(&file).expect("truncate working file");
+        let url = format!("https://github.com/demo/app/blob/{sha}/test%20image.png?raw=true");
+        let cache = dir.join("cache");
+        crate::pulls::tests::stub(dir, "echo network >> calls.txt; exit 1");
+        let read = |url: &str| {
+            read_image(
+                &cache,
+                url,
+                Some(dir.as_os_str()),
+                &[("demo/app".into(), dir.to_owned())],
+            )
+        };
+        assert!(read(&url).is_ok());
+        assert!(!cache.join("calls.txt").exists());
+        for wrong in [
+            url.replace("app/", "other/"),
+            url.replace("test%20", "Test%20"),
+            url.replace(&sha, &git(&["rev-parse", "HEAD"])),
+            url.replace(&sha, "main"),
+        ] {
+            assert!(read(&wrong).is_err());
+        }
+        assert_eq!(
+            fs::read_to_string(cache.join("calls.txt"))
+                .expect("fallback")
+                .lines()
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn prune_oldest_cache_entries_not_temporary_files() {
+        let tmp = tempfile::tempdir().expect("scratch");
+        let old = tmp.path().join("bbbbbbbbbbbbbbbb");
+        let new = tmp.path().join("aaaaaaaaaaaaaaaa");
+        let temporary = tmp.path().join(".partial");
+        for path in [&old, &new, &temporary] {
+            fs::File::create(path)
+                .expect("file")
+                .set_len(10)
+                .expect("size");
+        }
+        fs::File::open(&old)
+            .expect("old")
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .expect("age");
+        prune(tmp.path(), 10);
+        assert!(!old.exists() && new.exists() && temporary.exists());
+    }
+
+    #[test]
+    fn sixteen_pictures() {
+        let tmp = tempfile::tempdir().expect("scratch");
+        let dir = tmp.path();
+        let png = dir.join("image.png");
+        image::RgbImage::new(20, 10).save(&png).expect("png");
+        crate::pulls::tests::stub(
+            dir,
+            &format!(
+                "echo fetch >> calls.txt; /bin/sleep 0.4; exec /bin/cat '{}'",
+                png.display()
+            ),
+        );
+        let cache = dir.join("cache");
+        for expected in [16, 0] {
+            let start = std::time::Instant::now();
+            std::thread::scope(|scope| {
+                for i in 0..COUNT {
+                    let url = format!(
+                        "https://github.com/demo/app/blob/{}/ticket/a/{i}.png?raw=true",
+                        "a".repeat(40)
+                    );
+                    let cache = &cache;
+                    scope.spawn(move || {
+                        static POOL: Mutex<Queue> = Queue::new();
+                        let _turn = gpui::block_on(turn(&POOL, Visibility::default(), false));
+                        assert!(load(cache, &url, Some(dir.as_os_str())).is_ok());
+                    });
+                }
+            });
+            let log = cache.join("calls.txt");
+            let calls = fs::read_to_string(&log).expect("calls").lines().count();
+            assert!(
+                start.elapsed() < Duration::from_secs(4),
+                "serial loading: {:?}",
+                start.elapsed()
+            );
+            assert_eq!(calls, expected);
+            for entry in fs::read_dir(&cache).expect("entries") {
+                fs::File::open(entry.expect("entry").path())
+                    .expect("file")
+                    .set_modified(std::time::SystemTime::UNIX_EPOCH)
+                    .expect("age");
+            }
+            fs::File::create(log).expect("clear");
+        }
+    }
+
+    #[test]
     fn cache_uses_the_complete_url_and_does_not_store_errors() {
         let tmp = tempfile::tempdir().expect("scratch");
         let dir = tmp.path();
@@ -475,6 +648,16 @@ mod tests {
         assert!(load(&cache, url, path).is_ok());
         crate::pulls::tests::stub(dir, "exit 1");
         assert!(load(&cache, url, path).is_ok());
+        let entry = fs::read_dir(&cache)
+            .expect("entries")
+            .next()
+            .expect("entry")
+            .expect("file");
+        fs::File::open(entry.path())
+            .expect("file")
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .expect("age");
+        assert!(load(&cache, url, path).is_err());
         assert!(load(&cache, &url.replace("main", "other"), path).is_err());
         assert_eq!(fs::read_dir(cache).expect("cache").count(), 1);
         assert!(decode(b"<svg></svg>").is_err());

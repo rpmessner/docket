@@ -5,7 +5,7 @@ use gpui::prelude::*;
 mod view;
 use crate::{paired::Entry, pulls::images, viewer::Viewer};
 use gpui::RenderImage;
-use std::{ffi::OsStr, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 docket_fsm::machine! {
     states { Idle, Loading, Loaded, Failed }
@@ -35,13 +35,15 @@ struct Picture {
     url: String,
     state: State,
     pending: Option<Arc<str>>,
+    visible: images::Visibility,
+    task: Option<Arc<gpui::Task<()>>>,
     result: Option<ResultImage>,
 }
 
 struct Fetch(Arc<str>);
+#[cfg(test)]
 impl Fetch {
-    // Run on the background executor, just like pull screenshots.
-    fn run(self, cache: &Path, path: Option<&OsStr>) -> (Self, ResultImage) {
+    fn run(self, cache: &Path, path: Option<&std::ffi::OsStr>) -> (Self, ResultImage) {
         let result = images::load(cache, &self.0, path);
         (self, result)
     }
@@ -51,6 +53,7 @@ impl Fetch {
 pub(super) struct Review {
     card: Question,
     pictures: Vec<Picture>,
+    clicked: bool,
 }
 
 impl Review {
@@ -79,6 +82,8 @@ impl Review {
                         url: url.clone(),
                         state: State::Idle,
                         pending: None,
+                        visible: images::Visibility::default(),
+                        task: None,
                         result: None,
                     });
                 }
@@ -90,6 +95,7 @@ impl Review {
         Ok(Self {
             card: card.clone(),
             pictures,
+            clicked: false,
         })
     }
 
@@ -252,7 +258,7 @@ impl Shell {
                 .inbox
                 .design
                 .as_ref()
-                .is_some_and(|r| r.pictures.iter().any(|p| p.state == State::Loading))
+                .is_some_and(|r| r.clicked && r.pictures.iter().any(|p| p.state == State::Loading))
         {
             return;
         }
@@ -265,11 +271,11 @@ impl Shell {
         };
         if self.inbox.design.as_ref().is_none_or(|r| &r.card != q) {
             let id = q.header.id.clone();
-            self.load_design(&id, false, cx);
+            self.load_design(&id, false, None, cx);
         }
     }
 
-    fn load_design(&mut self, id: &str, show: bool, cx: &Context<Self>) {
+    fn load_design(&mut self, id: &str, show: bool, retry: Option<&str>, cx: &Context<Self>) {
         let Some(root) = self.inbox_root().map(Path::to_owned) else {
             return;
         };
@@ -291,61 +297,60 @@ impl Shell {
                 }
             }
         }
+        let loader = self.picture_loader();
         let Some(review) = &mut self.inbox.design else {
             return;
         };
-        let jobs = review.request();
+        let mut jobs = review.request();
+        jobs.sort_by_key(|job| retry != Some(job.0.as_ref()));
         if jobs.is_empty() {
             if show {
                 self.show_design(None);
             }
             return;
         }
-        let path = self.pulls.path.clone();
-        let dir = self.journal.as_ref().map(|j| j.0.join("pull-images"));
-        cx.spawn(async move |this, cx| {
-            for job in jobs {
-                let dir = dir.clone();
-                let path = path.clone();
-                let result = cx
-                    .background_spawn(async move {
-                        match dir {
-                            Some(cache) => job.run(&cache, path.as_deref()),
-                            None => (job, Err("No state directory")),
-                        }
-                    })
+        review.clicked = show;
+        for job in jobs {
+            let loader = Arc::clone(&loader);
+            let Some(slot) = review
+                .pictures
+                .iter_mut()
+                .find(|p| p.pending.as_ref().is_some_and(|t| Arc::ptr_eq(t, &job.0)))
+            else {
+                continue;
+            };
+            let flag = Arc::clone(&slot.visible);
+            let clicked = show || retry == Some(job.0.as_ref());
+            let root = root.clone();
+            let task = cx.spawn(async move |this, cx| {
+                let result = loader
+                    .picture(&job.0, flag, clicked, cx.background_executor().clone())
                     .await;
-                if !this
-                    .update(cx, |s, cx| {
-                        let active = s.inbox_root() == Some(root.as_path());
-                        let Some((inbox, _)) = s.question_view_mut(&root) else {
-                            return false;
-                        };
-                        let Some(r) = &mut inbox.design else {
-                            return false;
-                        };
-                        if !r.finish(result) {
-                            return false;
-                        }
-                        if show
-                            && active
-                            && !r.pictures.iter().any(|p| p.state == State::Loading)
-                            && s.viewer.is_none()
-                            && s.questions_visible()
-                            && s.desk.answers != answered::State::List
-                        {
-                            s.show_design(None);
-                        }
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false)
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+                drop(this.update(cx, |s, cx| {
+                    let active = s.inbox_root() == Some(root.as_path());
+                    let Some((inbox, _)) = s.question_view_mut(&root) else {
+                        return;
+                    };
+                    let Some(r) = &mut inbox.design else {
+                        return;
+                    };
+                    if !r.finish((job, result)) {
+                        return;
+                    }
+                    if show
+                        && active
+                        && !r.pictures.iter().any(|p| p.state == State::Loading)
+                        && s.viewer.is_none()
+                        && s.questions_visible()
+                        && s.desk.answers != answered::State::List
+                    {
+                        s.show_design(None);
+                    }
+                    cx.notify();
+                }));
+            });
+            slot.task = Some(Arc::new(task));
+        }
     }
 
     fn show_design(&mut self, url: Option<&str>) {
