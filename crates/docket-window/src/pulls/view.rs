@@ -315,16 +315,19 @@ impl Shell {
                         self.pull_row(repo, p, t, cx, false)
                             .id(("pull", p.number))
                             .map(crate::hit!("pull row"))
+                            .child(crate::menu::mark(
+                                cx,
+                                crate::menu::Subject::Pull(
+                                    repo.root.clone(),
+                                    url.clone(),
+                                    p.head_ref_oid.clone(),
+                                ),
+                            ))
                             .cursor_pointer()
                             .hover(|d| d.border_color(rgb(t.accent)))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.pull_click(&url);
-                                if s.decision_transition(crate::Event::Pick, Some(url.clone()))
-                                    .is_ok()
-                                {
-                                    cx.notify();
-                                }
-                            })),
+                            .on_click(
+                                cx.listener(move |s, _, _, cx| s.open_pull_card(url.clone(), cx)),
+                            ),
                     );
                 }
                 let help = if rows
@@ -339,6 +342,84 @@ impl Shell {
             }
         }
     }
+    fn open_pull_card(&mut self, url: String, cx: &mut Context<Self>) {
+        self.pull_click(&url);
+        if self
+            .decision_transition(crate::Event::Pick, Some(url))
+            .is_ok()
+        {
+            cx.notify();
+        }
+    }
+    pub(crate) fn pull_menu_target(
+        &self,
+        root: &std::path::Path,
+        url: &str,
+        head: &str,
+    ) -> Option<(crate::menu::Target, Option<String>)> {
+        if !self.pull_target(root, url)
+            || self.desk.decision != crate::State::Pulls
+            || !self.decisions_visible()
+            || self.all_projects()
+        {
+            return None;
+        }
+        let pull = self.pull(url).filter(|p| p.head_ref_oid == head)?;
+        let cache = self.pulls.listings.get(root)?;
+        let state = pull.decision(cache.approved(pull));
+        let fix = if self.pulls.sending.contains_key(&pull.key()) {
+            None
+        } else {
+            match decision::action(state, pull.sent_back.as_ref()) {
+                Some(Event::SendBack) => Some(crate::menu::Fix::Request),
+                Some(Event::Retry) => Some(crate::menu::Fix::Retry),
+                Some(Event::Approve) | None => None,
+            }
+        };
+        let (label, failed, loading) = self.pulls.description.card_label(pull);
+        let screenshots = pull.screenshots > 0 && !loading;
+        let retry = (screenshots && failed == pull.screenshots).then_some(label);
+        Some((crate::menu::Target::Pull { screenshots, fix }, retry))
+    }
+    pub(crate) fn run_pull_menu(
+        &mut self,
+        root: &std::path::Path,
+        url: String,
+        action: crate::menu::Action,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::menu::Action;
+        match action {
+            Action::OpenPull => self.open_pull_card(url, cx),
+            Action::OpenGithub => self.launch_pull(url, cx),
+            Action::ViewScreenshots => self.card_screenshots(&url, cx),
+            Action::SendBack | Action::SendAgain => {
+                if let Some(pull) = self.pull(&url).cloned() {
+                    let event = if action == Action::SendAgain {
+                        Event::Retry
+                    } else {
+                        Event::SendBack
+                    };
+                    self.send_back(root, &pull, event, cx);
+                }
+            }
+            Action::OpenTicket
+            | Action::OpenQuestion
+            | Action::Inspect(_)
+            | Action::CopyCommand
+            | Action::PreviewTicket
+            | Action::SelectTab
+            | Action::SelectProject
+            | Action::Pin
+            | Action::Unpin
+            | Action::CopySelection => {}
+        }
+    }
+    fn launch_pull(&mut self, url: String, cx: &mut Context<Self>) {
+        self.pull_click("Open pull request");
+        self.evidence.external(url.into());
+        self.evidence.launch(cx);
+    }
     pub(crate) fn pull_link(&self, t: Theme, cx: &Context<Self>) -> Div {
         let Some(url) = self.desk.pull.clone() else {
             return div();
@@ -347,9 +428,7 @@ impl Shell {
             t.button("host-pull", format!("Open on {} ↗", forge::HOST), false)
                 .text_color(rgb(t.accent))
                 .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.pull_click("Open pull request");
-                    shell.evidence.external(url.clone().into());
-                    shell.evidence.launch(cx);
+                    shell.launch_pull(url.clone(), cx);
                 })),
         )
     }

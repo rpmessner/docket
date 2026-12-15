@@ -76,7 +76,7 @@ const ASK: &[Flag] = &[
     (
         "--design-options",
         "JSON",
-        "Design only. Map each option to change names and their image URL arrays.",
+        "Design only. Map options to changes with an after URL. Give before once per change, before its after in evidence. Legacy URL arrays still work.",
     ),
     (
         "--supersedes",
@@ -199,7 +199,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ready",
         "Find unblocked work in priority order.",
         "[options]",
-        "Epics group work and never appear here. Pick a child ticket instead.\nOnly open tickets without unfinished blockers or a closed parent qualify.\nFilters match exactly and default to all eligible tickets.",
+        "Epics group work and never appear here. Pick a child ticket instead.\nOnly open tickets without unfinished blockers or a closed parent qualify.\nFilters match exactly and default to all eligible tickets.\nTickets labelled design need a pictured owner pick. Plain ready omits them\nuntil then. With --go, JSON reports pickup needs_design and why.",
         &[
             STATUS,
             TYPE,
@@ -216,7 +216,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--unclaimed",
                 "",
-                "With --go, omit known builds, holds, owner waits and slot waits. Check capacity and pull requests separately."
+                "With --go, omit known builds, holds, design waits, owner waits and slot waits. Check capacity and pull requests separately."
             )
         ],
         ["ready", "ready --type bug", "ready --go --json"],

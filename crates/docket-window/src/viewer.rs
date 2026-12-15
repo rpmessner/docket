@@ -40,6 +40,7 @@ pub(super) struct Viewer {
     gallery: Gallery,
     paths: Vec<String>,
     changes: Vec<paired::Change>,
+    pub(crate) grid_option: Option<String>,
     index: usize,
     zoom: u8,
     pan: Point<Pixels>,
@@ -80,6 +81,7 @@ impl Viewer {
             gallery,
             paths,
             changes: Vec::new(),
+            grid_option: None,
             index,
             zoom: 1,
             pan: Point::default(),
@@ -182,7 +184,7 @@ impl Shell {
         };
         let path = v.path()?;
         let (options, name) = self.design_toolbar(path, t, cx).unzip();
-        if self.showing_pairs() {
+        if self.showing_pairs() || v.grid_option.is_some() && !v.changes.is_empty() {
             return self.change_toolbar(v, options, t, cx);
         }
         let caption = format!(
@@ -361,7 +363,8 @@ impl Shell {
             .read(cx)
             .clone();
         let bar = self.viewer_toolbar(t, cx)?;
-        let canvas = if self.showing_pairs() {
+        let comparisons = self.showing_pairs() || v.grid_option.is_some() && !v.changes.is_empty();
+        let canvas = if comparisons {
             self.change_canvas(v, t, w, cx)?.into_any_element()
         } else {
             Self::image_area(v, v.index, w, cx).into_any_element()
@@ -410,15 +413,15 @@ impl Shell {
                         .flex()
                         .flex_1()
                         .min_h_0()
-                        .when(self.showing_pairs(), Styled::p_3)
-                        .when(!self.showing_pairs(), Styled::p_6)
+                        .when(comparisons, Styled::p_3)
+                        .when(!comparisons, Styled::p_6)
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|s, _, _, cx| s.viewer_input(Event::Close, cx)),
                         )
                         .child(canvas),
                 )
-                .when(self.showing_pairs(), |modal| {
+                .when(comparisons, |modal| {
                     modal.child(
                         div()
                             .flex()

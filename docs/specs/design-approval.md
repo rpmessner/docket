@@ -125,8 +125,8 @@ approval (reason)`. Keep plain JSON a list of ready tickets only. For an otherwi
 eligible Go ticket, `docket ready --go --json` retains the row with, for example,
 `"pickup":"needs_design","why":"pending"`. Use `missing`, `incomplete`, `pending`
 or `not_approved` for the four readable waits above. A read error fails the command.
-Keep `pulls_checked:false`. This extends [decisions 33a and 39](docket.md): preserve
-build and hold precedence, then check design before generic open asks and slot waits.
+Report `pulls_checked` as decision 33a does. This extends [decisions 33a and 39](docket.md): preserve
+build and hold precedence, then check design before generic open asks, `in_review` and slot waits.
 Show `Needs design approval` with the reason in Work approvals. Count the wait in
 `capacity.excluded.needs_design` when exclusions are known. Do not change slot reasons.
 

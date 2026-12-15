@@ -24,6 +24,11 @@ for work the owner approved directly or via an epic. Agents must never grant or 
 Go on real repos. Never pass `--owner`. `docket ui send go ID` and
 `docket ui send ungo ID` act as the owner: scratch tests only, with that ticket open.
 
+Plain `ready` omits tickets labelled `design` without a current pictured owner pick.
+With `ready --go --json`, skip `pickup: needs_design`. Read `why`: `missing`
+needs a proposal, `incomplete` needs evidence, `pending` awaits the owner and
+`not_approved` needs revision or a change of scope. Never use a cached pick.
+
 Only an open window sends coordinator wakes. It notices new `ready --go`
 entries on reload (including CLI edits) and checks previously listed pull
 requests for merge or closure when they disappear. Startup sets a baseline,
@@ -134,7 +139,12 @@ question list. Design questions require exactly one GitHub URL for `origin`, eve
 Use question new --ticket ID --kind design with --title, --ask,
 one --option per choice and --design-options JSON, for example:
 
-    {"Blue":{"badge":["URL"]},"Neither":{}}
+    {"Blue":{"badge":{"before":"OLD","after":"BLUE"}},"Red":{"badge":{"after":"RED"}},"Neither":{}}
+
+Give before once per change, shared across options. Omit it for a new screen.
+Each pictured change needs after. Here evidence order is OLD, BLUE, RED.
+Use the same fixture, state, width and capture path on both sides. Label mockup
+options as mockups. Legacy URL arrays still work; do not mix the two forms.
 
 Name each change in the ask. Replace URL with a same-origin image:
 https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true

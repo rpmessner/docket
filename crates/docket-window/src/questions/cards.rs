@@ -442,6 +442,13 @@ impl Shell {
         } else {
             h.status.as_str()
         };
+        if h.kind == Kind::Design
+            && self.split_visible()
+            && u32::from(self.size.width).saturating_sub(self.ticket_width()) < 560
+        {
+            meta = meta.child(items);
+            items = meta_items();
+        }
         let meta = meta.child(
             items
                 .child(item(asker.to_owned()))
@@ -519,6 +526,19 @@ impl Shell {
         }
         card
     }
+    fn question_title(q: &Question, t: Theme, cx: &Context<Self>) -> Div {
+        let h = &q.header;
+        let title = Questions.plain(cx, h.title.clone());
+        if h.kind == Kind::Design {
+            title_line(
+                t,
+                h.kind,
+                div().flex_1().min_w_0().whitespace_normal().child(title),
+            )
+        } else {
+            title_line(t, h.kind, title)
+        }
+    }
     pub(crate) fn question_card(
         &self,
         q: &Question,
@@ -532,6 +552,14 @@ impl Shell {
         let mut card = question_frame(t)
             .when(h.kind == Kind::Design, |frame| frame.gap_1().p_3())
             .id(SharedString::from(id.clone()))
+            .when(exit.is_none() && !q.evidence.is_empty(), |d| {
+                d.when_some(self.inbox_root(), |d, root| {
+                    d.child(crate::menu::mark(
+                        cx,
+                        crate::menu::Subject::Question(root.to_owned(), id.clone()),
+                    ))
+                })
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {
@@ -551,7 +579,7 @@ impl Shell {
             .text_size(px(13.))
             .text_color(rgb(t.muted))
             .child(self.question_meta(q, t, cx))
-            .child(title_line(t, h.kind, Questions.plain(cx, h.title.clone())))
+            .child(Self::question_title(q, t, cx))
             .child(if exit.is_some() {
                 Questions.plain(cx, q.ask.clone())
             } else {
