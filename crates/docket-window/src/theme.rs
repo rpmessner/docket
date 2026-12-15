@@ -1,4 +1,6 @@
 mod widgets;
+#[cfg(test)]
+pub(crate) use widgets::pin_input_font;
 pub(crate) use widgets::{Icon, font, mono, prose_fonts};
 
 #[cfg(test)]
