@@ -8,6 +8,9 @@ use std::{
     sync::Arc,
 };
 
+mod shortcuts;
+pub use shortcuts::{KeyMap, Shortcut, remote_shortcut, shortcut};
+
 fn state_home() -> Option<PathBuf> {
     env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
@@ -66,7 +69,9 @@ pub fn paste_item(cx: &gpui::App) -> Option<gpui::ClipboardItem> {
 
 #[cfg(target_os = "linux")]
 pub fn select_text(cx: &gpui::App, text: &str) {
-    cx.write_to_primary(gpui::ClipboardItem::new_string(text.to_owned()));
+    if KeyMap::current(cx) == KeyMap::Control {
+        cx.write_to_primary(gpui::ClipboardItem::new_string(text.to_owned()));
+    }
 }
 
 #[must_use]

@@ -627,6 +627,8 @@ impl Session {
     }
     fn with_shell(shell: Shell, dir: tempfile::TempDir, width: f32, height: f32) -> Self {
         let mut app = HeadlessAppContext::new(docket_platform::headless_text_system());
+        // Existing fixtures replay Linux input, including Alt-arrows and Ctrl-C.
+        app.update(|cx| cx.set_global(docket_platform::KeyMap::Control));
         let shell = app.new(|_| shell);
         let handle = app
             .open_window(size(px(width), px(height)), |_, _| shell.clone())

@@ -260,10 +260,16 @@ impl Shell {
         });
         choices
     }
-    fn machine_key(&mut self, e: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
+    fn machine_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let key = &e.keystroke;
-        if key.modifiers.alt && matches!(key.key.as_str(), "left" | "right") {
-            self.history_move(key.key == "left", cx);
+        if let Some(docket_platform::Shortcut::History(direction)) =
+            docket_platform::remote_shortcut(cx, key)
+        {
+            self.history_move(direction == gpui::NavigationDirection::Back, cx);
+            if docket_platform::KeyMap::current(cx) == docket_platform::KeyMap::Command {
+                cx.stop_propagation();
+                w.prevent_default();
+            }
             return;
         }
         if !self.machines.menu {
@@ -460,6 +466,7 @@ impl Shell {
         }
         stack()
             .track_focus(focus)
+            .capture_key_down(Self::window_key)
             .when(!adding, |root| {
                 root.capture_key_down(cx.listener(Self::machine_key))
             })

@@ -86,6 +86,79 @@ fn board_filters_survive_install_and_more_opens_all_closed_children() {
     assert_eq!(s.state().selection.as_deref(), Some("test-1.7"));
 }
 #[test]
+fn command_close_and_quit_reach_the_window_from_search() {
+    let mut s = Session::open();
+    s.hit("List");
+    s.type_search("text");
+    s.app
+        .update(|cx| cx.set_global(docket_platform::KeyMap::Command));
+    for key in ["cmd-q", "cmd-w"] {
+        let result = s
+            .app
+            .update_window(s.handle.into(), |_, w, cx| {
+                w.dispatch_event(
+                    PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke: Keystroke::parse(key).expect("key"),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                )
+            })
+            .expect("event");
+        // GPUI's test platform ignores application quit; close removes the window.
+        assert!(result.default_prevented, "{key}");
+    }
+    assert!(s.app.update(|cx| cx.windows().is_empty()));
+}
+
+#[test]
+fn command_editing_round_trips_unicode_without_copying_on_selection() {
+    let mut s = Session::open();
+    s.app.update(|cx| {
+        cx.set_global(docket_platform::KeyMap::Command);
+        docket_platform::copy_text(cx, "before");
+    });
+    s.hit("List");
+    s.type_search("café 🦀");
+    s.list_key("cmd-a");
+    s.list_key("ctrl-x");
+    assert_eq!(s.clipboard().as_deref(), Some("before"));
+    s.list_key("cmd-c");
+    assert_eq!(s.clipboard().as_deref(), Some("café 🦀"));
+    s.app.update(|cx| docket_platform::copy_text(cx, "other"));
+    s.list_key("cmd-x");
+    assert_eq!(s.clipboard().as_deref(), Some("café 🦀"));
+    let editor = s.shell.update(&mut s.app, |shell, _| {
+        shell.search.as_ref().expect("search").editor.clone()
+    });
+    s.app.update(|cx| assert_eq!(editor.read(cx).text, ""));
+    s.list_key("cmd-v");
+    s.app
+        .update(|cx| assert_eq!(editor.read(cx).text, "café 🦀"));
+}
+
+#[test]
+fn control_editing_ignores_command_shortcuts() {
+    let mut s = Session::open();
+    s.hit("List");
+    s.type_search("π");
+    s.list_key("ctrl-a");
+    s.list_key("cmd-x");
+    s.list_key("ctrl-c");
+    assert_eq!(s.clipboard().as_deref(), Some("π"));
+    s.list_key("ctrl-x");
+    s.list_key("ctrl-v");
+    s.list_key("ctrl-v");
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert_eq!(
+            shell.search.as_ref().expect("search").editor.read(cx).text,
+            "ππ"
+        );
+    });
+}
+
+#[test]
 fn list_search_is_private_and_keyboard_opens_a_result() {
     let mut s = Session::open();
     s.hit("List");

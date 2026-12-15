@@ -477,7 +477,9 @@ impl Shell {
         }
         match e.keystroke.key.as_str() {
             "escape" => self.selection.clear(),
-            "c" if e.keystroke.modifiers.control => {
+            _ if docket_platform::shortcut(cx, &e.keystroke)
+                == Some(docket_platform::Shortcut::Copy) =>
+            {
                 if let Some(text) = self.selection.text() {
                     docket_platform::copy_text(cx, &text);
                 }
