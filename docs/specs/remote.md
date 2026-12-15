@@ -69,7 +69,7 @@ Clear filters." Never replace an unreadable list with a zero badge.
 
 | Screen or region | Empty state |
 | --- | --- |
-| Project picker / All projects | "No projects configured on M." If config is missing, say "Set up docket on M in the checkout." Show the local setup command when docket-ftn supplies it. |
+| Project picker / All projects | "No projects configured on M." If config is missing, say "Set up docket on M in the checkout." Show `docket repo add --owner`. |
 | Repo requests | Hide the Review button when none are pending. If an open request disappears, say "This request is no longer pending on M." |
 | Board / List | "No tickets on this board on M." / "No tickets on M." |
 | Graph / epic map | "No tickets to graph on M." / "No epics on M." |
@@ -171,7 +171,8 @@ R10. (transport facts in docket-4bo.1 and .2) **Overview, question and step look
 
 Install the command line on the far machine from the same revision with
 `cargo install --locked --path crates/docket-cli --no-default-features --force`.
-Configure its own `docket/config.toml` and GitHub access. The sitting window runs
+On that machine, the owner runs `docket repo add --owner` in each checkout
+and configures GitHub access. The sitting window runs
 `hc exec --on NAME --json --timeout 15 -i -- docket remote snapshot --json`.
 The three commands accept one JSON object on stdin, up to 1,048,576 bytes:
 
@@ -200,6 +201,12 @@ watch-only checkouts (`kind: watch`, empty ticket sections). A failed section ha
   time of a hold step. An empty map means no steps. A missing map means
   “Update docket on <machine> to see steps”. A remote outcome adds `remote_id`
   to the stored step. Upgrade all readers of the checkout before first use.
+- `global` and each repo’s `coordinator` carry a coordinator observation. Null means
+  no control (parked or watch-only); older readers can omit these fields. The observation
+  includes `status` (missing, offline, trouble, choose, live or ended), `version`,
+  opaque checkout `group`, `launch_enabled`, `candidates`, `covered` and `warning`.
+  A live observation has an `address`, an ended one has `ended` (address, exit and
+  millisecond time), and trouble includes `reason`. Coverage is never a focus target.
 - `go` carries `id`, `title`, `priority`, `blocked_by`, `progress`, nullable `hold`
   and `approved_by` (null for a decision, otherwise the granting ticket ID).
 - `pulls` carries `number`, `title`, `url`, `isDraft`, `headRefName`, `baseRefName`,
@@ -229,7 +236,7 @@ Check the connection separately. Only diagnose missing or old docket from a
 definite missing executable, unsupported command or version response.
 
 **Proposed extensions** (not yet available): detail reads, cursors, global
-controls and `notify`. Future example for a machine with no projects:
+limits and `notify`. Future example for a machine with no projects:
 
 ```json
 {"v":1,"read":"overview","lookup":["a1"]}
@@ -292,8 +299,9 @@ shortened examples. Generate a random 128-bit ID for each new intent.
 `target` is the reviewed row or group key. `version` covers all reviewed inputs,
 not the snapshot time. `args` is an object. Empty means `{}`. The following is
 the complete proposed window vocabulary, not a public agent interface.
-Only the first three rows ship now. `docket remote act --owner --json` requires
-that exact owner assertion and a configured `repos` checkout. For example:
+The first three rows and the two coordinator rows ship now. `docket remote act
+--owner --json` requires that exact owner assertion and, except for the global
+coordinator, a configured `repos` checkout. For example:
 
 ```json
 {"v":1,"store":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","project":"/projects/demo","target":"app-q-0123456789abcdef","version":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","op":"answer","args":{"write":"Use the second option."}}
@@ -394,6 +402,12 @@ in the confirmed result. Reobserve the role and checkout before focusing the
 qualified address, for example `work_mac/t7`. Focus alone is navigation, never
 a launch. On mismatch show the failure and refresh. Never substitute a local
 terminal or start again after focus fails.
+
+`act --owner` uses `target: "coordinator"`, the project key (null for global),
+and the observation version. `choose_coordinator` takes `{"address":"t7"}`;
+`start`, `resume` and `fresh` take `{}`. A confirmation adds the verified
+`address`. Focus uses a new overview read, not an owner action. It checks the
+machine identity, store, version and address before calling the local Herdr app.
 
 R13b. (accepted as drafted, 2026-12-14) The open window tracks ready intervals and pull
 outcomes per machine. Establish startup baselines once. A reconnect isn't a new

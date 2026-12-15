@@ -22,7 +22,7 @@ fn new_backlog_decisions() {
             cx.notify();
         });
         s.draw();
-        s.hit("waiting go beta");
+        s.hit("needs you beta");
         if let Some(dir) = std::env::var_os("DOCKET_DECISION_SHOTS") {
             let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
             std::fs::File::create_new(
@@ -33,7 +33,11 @@ fn new_backlog_decisions() {
             .unwrap();
         }
         assert!(s.visible("New, needs your decision"));
-        assert!(s.visible("repo 1 go 2"));
+        assert!(s.visible("Work approvals"));
+        assert!(s.visible("Awaiting approval"));
+        assert!(s.bounds("Keep in Backlog").bottom() < s.bounds("Approve all ready").top());
+        assert!(s.bounds("read go test-1.1").bottom() < s.bounds("Move to Backlog").top());
+        assert!(s.visible("repo 1 needs you 2"));
         assert_eq!(s.state().backlog_by_repo[&root], 0);
         assert_eq!(s.state().go_by_repo[&root], 2);
         let id = ticket.id;
@@ -44,7 +48,7 @@ fn new_backlog_decisions() {
         assert_eq!(s.state().backlog_by_repo[&root], 1);
         s.hit("Undo");
         assert_eq!(s.state().go_by_repo[&root], 2);
-        s.hit("Approve");
+        s.hit(&format!("Approve {id}"));
         assert!(load().ready_go(None, None).iter().any(|t| t.id == id));
         assert_eq!(s.state().go_by_repo[&root], 1);
         s.hit("Undo");

@@ -151,8 +151,8 @@ fn alt_arrows_branch_and_defer_to_the_editor() {
     assert_eq!(s.state().tickets, "List");
     assert_eq!(s.state().history_length, 3);
     s.side(Back);
-    s.reveal("Go", "›");
-    s.hit("Go");
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
     s.side(Forward);
     let state = s.state();
     assert_eq!((state.history_length, state.history_position), (3, 2));
@@ -220,8 +220,8 @@ fn selected_question_scroll_and_removed_target() {
     s.draw();
     let offset = s.state().scroll.questions;
     assert!(offset[1] < 0.);
-    s.reveal("Go", "›");
-    s.hit("Go");
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
     s.shell.update(&mut s.app, |shell, _| {
         shell.scroll.questions.set_offset(point(px(0.), px(0.)));
     });
@@ -278,7 +278,7 @@ fn go_is_not_a_visit_and_history_does_not_replay_it() {
             .success()
     );
     s.hit("test-1.1");
-    s.hit("Mark go");
+    s.hit("Approve");
     s.side(Back);
     assert_eq!(s.state().history_position, 0);
     assert_eq!(
@@ -289,7 +289,7 @@ fn go_is_not_a_visit_and_history_does_not_replay_it() {
         1
     );
     s.side(Forward);
-    s.hit("Remove go");
+    s.hit("Withdraw approval");
     s.side(Back);
     s.side(Forward);
     assert_eq!(
@@ -327,8 +327,8 @@ fn graph_reader_and_go_return_across_repos() {
     let mut s = Session::open();
     s.graph();
     let epic = s.state().epic.expect("epic");
-    s.reveal("Go", "›");
-    s.hit("Go");
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
     s.hit("read go test-1.1");
     s.hit("beta");
     s.side(Back);

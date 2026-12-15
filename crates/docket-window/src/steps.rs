@@ -39,10 +39,10 @@ impl Line {
     fn render(&self, t: Theme, route_problem: Option<&str>) -> Div {
         let (status, color) = match self.state {
             Delivery::Sending | Delivery::Waiting | Delivery::Baseline => ("Sending", t.muted),
-            Delivery::Retrying => ("Retrying", t.colors[0]),
-            Delivery::Delivered => ("Delivered", t.colors[1]),
-            Delivery::Uncertain => ("Delivery uncertain", t.colors[0]),
-            Delivery::Failed | Delivery::Retired => ("Failed", t.colors[2]),
+            Delivery::Retrying => ("Retrying", t.foreground),
+            Delivery::Delivered => ("Delivered", t.muted),
+            Delivery::Uncertain => ("Delivery uncertain", t.foreground),
+            Delivery::Failed | Delivery::Retired => ("Failed", t.foreground),
         };
         let mut text = format!("{} · {status}", self.outcome);
         if let Some(why) = self
@@ -308,10 +308,18 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
+        let follow_up = r.then.trim();
+        if follow_up.is_empty()
+            || r.ticket
+                .as_ref()
+                .is_some_and(|id| follow_up == format!("Resume {id}"))
+        {
+            return div().hidden();
+        }
         div()
             .text_color(rgb(t.muted))
             .text_size(px(13.))
-            .child(pane.plain(cx, format!("Agent's next step: {}", r.then)))
+            .child(pane.plain(cx, format!("Agent's next step: {follow_up}")))
     }
 
     pub(super) fn trial_card(
@@ -337,7 +345,7 @@ impl Shell {
             )
             .child(Self::next_action(step, pane, t, cx))
             .when_some(self.steps.errors.get(&step.id), |d, error| {
-                d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
+                d.child(div().text_color(rgb(t.foreground)).child(error.clone()))
             });
         Some(self.step_actions(step, row, t, cx))
     }
@@ -402,7 +410,7 @@ impl Shell {
                 )
             })
             .when_some(self.steps.errors.get(&r.id), |d, error| {
-                d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
+                d.child(div().text_color(rgb(t.foreground)).child(error.clone()))
             });
         self.step_actions(r, row, t, cx)
     }
@@ -445,7 +453,7 @@ impl Shell {
                 div()
                     .min_w_0()
                     .text_size(px(13.))
-                    .text_color(rgb(t.accent))
+                    .text_color(rgb(t.foreground))
                     .child(StepText.plain(cx, text.to_owned())),
             )
     }

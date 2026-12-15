@@ -23,7 +23,7 @@ fn pull_block(t: Theme, color: u32, source: String) -> Div {
 fn pull_title_line(t: Theme, expanded: bool, title: impl IntoElement) -> Div {
     div()
         .when(!expanded, Styled::truncate)
-        .text_color(rgb(t.accent))
+        .text_color(rgb(t.foreground))
         .flex()
         .gap_1()
         .child("GitHub ·")
@@ -55,11 +55,12 @@ fn earlier_receipt(t: Theme, label: String) -> Div {
         .child(label)
 }
 
-fn approval_receipt(t: Theme, receipt: Option<&Receipt>) -> Div {
+fn approval_receipt(t: Theme, receipt: Option<&Receipt>, parked: bool) -> Div {
     let message = match receipt {
         Some(Receipt::Telling(target)) => format!("Approved ✓ · telling {target}…"),
         Some(Receipt::Sent(target)) => format!("Approved ✓ · sent to {target}"),
         Some(Receipt::Failed(target)) => format!("Approved ✓ · notice not delivered to {target}"),
+        Some(Receipt::Local) if parked => "Approved ✓ · project parked".into(),
         Some(Receipt::Local) => "Approved ✓ · no coordinator to tell".into(),
         Some(Receipt::Unsaved(_) | Receipt::Saving) | None => "Approved ✓".into(),
     };
@@ -133,7 +134,7 @@ impl Shell {
                 continue;
             };
             if let Some(reason) = cache.error {
-                list = list.child(div().text_color(rgb(t.colors[0])).child(format!(
+                list = list.child(div().text_color(rgb(t.foreground)).child(format!(
                     "{} · Stale · {reason}",
                     crate::model::name(&repo.root)
                 )));
@@ -167,7 +168,7 @@ impl Shell {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(t.border)))
                     .map(crate::hit!(format!("Pull {name} #{}", p.number)))
-                    .child(div().text_color(rgb(t.accent)).child(format!(
+                    .child(div().text_color(rgb(t.muted)).child(format!(
                         "Local · {name} · GitHub · #{} · {status}",
                         p.number
                     )))
@@ -201,7 +202,7 @@ impl Shell {
                 div()
                     .text_sm()
                     .min_w_0()
-                    .text_color(rgb(t.colors[0]))
+                    .text_color(rgb(t.foreground))
                     .child(format!("Stale · {reason}")),
             );
         } else if let Some(count) = self.pull_count(self.repo) {
@@ -303,7 +304,7 @@ impl Shell {
             .when(self.all_projects(), |d| {
                 d.child(
                     div()
-                        .text_color(rgb(t.accent))
+                        .text_color(rgb(t.foreground))
                         .child(crate::model::name(&repo.root)),
                 )
             })
@@ -327,9 +328,9 @@ impl Shell {
         p: &docket_core::remote::Pull,
     ) -> Div {
         let (status, color) = match p.approved {
-            Some(true) => ("Approved", t.colors[1]),
-            Some(false) => ("Not approved", t.accent),
-            None => ("Approval unknown", t.colors[2]),
+            Some(true) => ("Approved", t.muted),
+            Some(false) => ("Not approved", t.foreground),
+            None => ("Approval unknown", t.foreground),
         };
         let title = format!("#{}   {}", p.number, p.title);
         let title = pull_title_line(t, true, div().map(crate::hit!(title.clone())).child(title));
@@ -415,6 +416,7 @@ impl Shell {
                 },
             );
             let suffix = match &record.delivery {
+                Delivery::Local if self.parked(&repo.root) => "project parked".into(),
                 Delivery::Local => "no coordinator to tell".into(),
                 Delivery::Failed(target) => format!("notice not delivered to {target}"),
                 Delivery::Sent(target) => format!("sent to {target}"),
@@ -427,7 +429,7 @@ impl Shell {
             );
         }
         if let Some(error) = self.pulls.fix_errors.get(&key) {
-            controls = controls.child(div().text_color(rgb(t.colors[2])).child(error.clone()));
+            controls = controls.child(div().text_color(rgb(t.foreground)).child(error.clone()));
         }
         if let Some(event) = decision::action(state, p.sent_back.as_ref()) {
             let label = if event == Event::Retry {
@@ -468,7 +470,6 @@ impl Shell {
         cx: &Context<Self>,
         expanded: bool,
     ) -> Div {
-        let [gold, green, red] = t.colors;
         let pane = if expanded {
             crate::selection::Pane::PullCard
         } else {
@@ -476,9 +477,8 @@ impl Shell {
         };
         let status = p.status();
         let color = match status.0 {
-            State::Mergeable | State::Approved => green,
-            State::Pending | State::Draft => gold,
-            State::Failing | State::Conflicts | State::SentBack => red,
+            State::Approved | State::Pending | State::Draft => t.muted,
+            State::Mergeable | State::Failing | State::Conflicts | State::SentBack => t.foreground,
         };
         let mut row = div()
             .flex()
@@ -515,7 +515,7 @@ impl Shell {
         if blocked {
             row = row.child(self.fix_controls(repo, p, state, t, cx));
         } else if state == State::Approved {
-            row = row.child(approval_receipt(t, receipt));
+            row = row.child(approval_receipt(t, receipt, self.parked(&repo.root)));
         } else if matches!(receipt, Some(Receipt::Saving)) {
             row = row.child(t.recorded("Saving approval…".into(), true));
         } else if let Some(q) = card
@@ -560,7 +560,7 @@ impl Shell {
             && !approved
             && let Some(message) = self.pulls.failure(&p.url)
         {
-            block = block.child(div().text_color(rgb(red)).child(message));
+            block = block.child(div().text_color(rgb(t.foreground)).child(message));
         }
         block
     }

@@ -37,11 +37,19 @@ pub(super) enum Reviewed {
         version: String,
         step: Box<docket_core::steps::OwnerStep>,
     },
+    Coordinator {
+        coordinator_version: String,
+        group: String,
+    },
     Question(Box<Card>),
 }
 impl Reviewed {
     pub(super) fn version(&self) -> &str {
         match self {
+            Self::Coordinator {
+                coordinator_version,
+                ..
+            } => coordinator_version,
             Self::Question(q) => &q.version,
             Self::Step { version, .. } => version,
         }
@@ -97,7 +105,9 @@ impl Decision {
                     self.field = None;
                     self.marked.clear();
                 }
-                Effect::Save | Effect::Send | Effect::Retire => next = Some(*effect),
+                Effect::Navigate | Effect::Save | Effect::Send | Effect::Retire => {
+                    next = Some(*effect);
+                }
             }
         }
         next
@@ -119,8 +129,15 @@ impl Decision {
                 .then_some(original.as_ref());
         }
         let event = match reply.map(|r| &r.outcome) {
-            Some(Outcome::Confirmed { at, version, .. })
-                if !version.is_empty() && at.parse::<jiff::Timestamp>().is_ok() =>
+            Some(Outcome::Confirmed {
+                at,
+                version,
+                address,
+                ..
+            }) if (self.target.id != "coordinator"
+                || address.as_deref().is_some_and(remote::terminal_id))
+                && !version.is_empty()
+                && at.parse::<jiff::Timestamp>().is_ok() =>
             {
                 Event::Found
             }
@@ -222,6 +239,11 @@ impl Session {
     // None means incomplete; only a successful read can establish absence.
     fn matches_version(&self, key: &Target, version: &str) -> Option<bool> {
         let data = self.data.as_ref().filter(|d| d.config == Config::Ok)?;
+        if key.id == "coordinator" {
+            let c = data.coordinator(&key.project)?;
+            return (!matches!(c.presence, remote::Presence::Offline))
+                .then_some(c.version == version);
+        }
         let Some(p) = data.projects.iter().find(|p| p.key == key.project) else {
             return Some(false);
         };
@@ -347,6 +369,7 @@ impl Machines {
 
 #[derive(Clone)]
 pub(super) enum Click {
+    Coordinator(&'static str, Args),
     Reply(Response),
     Complete,
     Retry,
@@ -555,6 +578,16 @@ impl Shell {
                 if key.step && d.phase == State::Draft && d.reviewed.version() == q.version() =>
             {
                 d.submit_step()
+            }
+            Click::Coordinator(op, args) => {
+                let Reviewed::Coordinator { group, .. } = q else {
+                    return;
+                };
+                if m.busy_coordinator(key, group) {
+                    return;
+                }
+                d = fresh();
+                d.submit(op, args)
             }
             Click::Reply(response) => {
                 if d.phase == State::Confirmed {

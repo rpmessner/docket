@@ -2,7 +2,7 @@
 id: docket-ftn
 title: "Setting up docket on a machine is done on that machine: one local command creates the config and adds the checkout"
 type: bug
-status: deferred
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: docket-eol
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "docket repo add --owner, run in a checkout, creates the config if missing and lists the checkout, idempotently, then checks; commands that need a config say so and name it; the remote setup script is removed and the README rewritten; tried by the coordinator in a throwaway home; gate exits 0. Open: not run on macOS."
 ---
 
 ## What happens

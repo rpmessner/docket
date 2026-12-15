@@ -17,7 +17,8 @@ fn open(width: f32) -> (Session, Steps) {
     step_fixture(&mut s);
     let store = Steps::open(&s.dir.path().join("alpha")).unwrap();
     s.hit("Backlog tab");
-    s.hit("waiting steps alpha");
+    s.hit("needs you alpha");
+    s.hit("Your steps");
     assert_eq!(s.state().decisions, "Steps");
     (s, store)
 }
@@ -44,7 +45,8 @@ fn linked_trial() {
         let mut s = Session::sized(width, 1600.);
         super::trial_fixture(&mut s, true);
         s.hit("Backlog tab");
-        s.hit("waiting steps alpha");
+        s.hit("needs you alpha");
+        s.hit("Your steps");
         capture(&mut s, width, "linked");
         let rows = Steps::open(&s.dir.path().join("alpha"))
             .unwrap()
@@ -54,8 +56,8 @@ fn linked_trial() {
             .iter()
             .filter(|r| r.ticket.as_deref() == Some("test-6"))
             .collect::<Vec<_>>();
-        s.reveal("Go", "›");
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         s.bounds("waiting on you test-6");
         capture(&mut s, width, "linked-go");
         let root = s.dir.path().join("alpha");
@@ -95,8 +97,8 @@ fn owner_trial() {
             .iter()
             .find(|r| r.ticket.as_deref() == Some("test-6"))
             .unwrap();
-        s.reveal("Go", "›");
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         s.bounds("waiting on you test-6");
         capture(&mut s, width, "trial-go");
         s.text_at(&trial.instruction, 0);
@@ -105,7 +107,10 @@ fn owner_trial() {
         s.hit("waiting on you test-6");
         capture(&mut s, width, "trial-ticket");
         s.text_at(&trial.instruction, 0);
-        s.text_at(&format!("Agent's next step: {}", trial.then), 0);
+        s.app.update(|cx| {
+            let text = &cx.global::<crate::input_tests::TextTargets>().0;
+            assert!(!text.contains_key("Agent's next step: Resume test-6"));
+        });
         let expected = if width > 860. {
             s.hit("Close");
             s.hit(&format!("Done {}", trial.id));
@@ -242,13 +247,22 @@ fn clicks() {
         let second = &rows[1].id;
         assert_eq!(rows.len(), 6);
         s.bounds("tab Your steps 6");
-        s.bounds("repo 0 steps 6");
-        s.bounds("repo 1 steps 3");
+        s.bounds("repo 0 needs you 11");
+        s.bounds("needs you beta");
         s.bounds("tab Questions 1");
         s.bounds("tab Pull requests 1");
         capture(&mut s, width, "list");
+        s.app.update(|cx| {
+            let text = &cx.global::<crate::input_tests::TextTargets>().0;
+            assert!(text.contains_key("Agent's next step: I'll publish the palette."));
+            assert!(
+                !text
+                    .keys()
+                    .any(|line| line.starts_with("Agent's next step: Resume test-"))
+            );
+        });
         let top = s.bounds("Questions").origin.y;
-        for label in ["Your steps", "Pull requests", "Go", "Answered"] {
+        for label in ["Your steps", "Pull requests", "Work approvals", "Answered"] {
             s.reveal(label, "›");
             let bounds = s.bounds(label);
             assert_eq!(bounds.origin.y, top, "{width}: {label}");
@@ -286,13 +300,13 @@ fn clicks() {
             Some("The display is in storage.")
         );
         s.bounds("tab Your steps 5");
-        s.bounds("repo 0 steps 5");
+        s.bounds("repo 0 needs you 10");
         s.hit(&format!("Done {first}"));
         s.draw();
         s.bounds("Delivered");
         assert_eq!(store.list().unwrap()[0].state, State::Done);
-        s.reveal("Go", "›");
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         s.bounds("waiting on you test-6");
         s.hit("View step test-6");
         let hold = &rows[5].id;

@@ -72,6 +72,7 @@ fn overview(store: String, receipts: Vec<remote::Receipt>) -> Overview {
         config: Config::Ok,
         reason: None,
         projects: vec![],
+        global: None,
         next: (),
     };
     let config = docket_platform::window_config().and_then(|path| {
@@ -96,7 +97,7 @@ fn overview(store: String, receipts: Vec<remote::Receipt>) -> Overview {
         }
     };
     let watch = config.watched_roots();
-    let roots: Vec<_> = config.repos.into_iter().map(expand_home).collect();
+    let roots: Vec<_> = config.repos.iter().cloned().map(expand_home).collect();
     let live = herdr::live_tickets();
     let mut seen = BTreeSet::new();
     let projects: Vec<_> = roots
@@ -127,6 +128,14 @@ fn overview(store: String, receipts: Vec<remote::Receipt>) -> Overview {
                 }
             }
         });
+    }
+    // Observe last: a Focus check must not sit behind a slow GitHub read.
+    let snapshot = herdr::coordinator_snapshot();
+    result.global = remote::Coordinator::observe(&config, &snapshot, "");
+    for p in &mut result.projects {
+        if p.kind == Kind::Repos {
+            p.coordinator = remote::Coordinator::observe(&config, &snapshot, &p.key);
+        }
     }
     result
 }
@@ -191,6 +200,7 @@ fn project(
         ),
     };
     Project {
+        coordinator: None,
         key: root.to_string_lossy().into_owned(),
         name: root
             .file_name()
