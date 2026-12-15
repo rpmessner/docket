@@ -322,11 +322,12 @@ Rules, in the owner's terms:
     this is never a question. Read `docket pull show <url> --json` before merging a watched
     pull. Require `approved: true`, `by: "owner"`, `source: "window"`, a timestamp `at`,
     `kind: "confirm"`, `status: "answered"`, `answer: "accept"`, exact `pull` and that URL
-    alone in `evidence`, and `head` equal to GitHub's current head. `show` reports the latest local
-    receipt, not a live lookup. JSON always includes `approval_store: "watch"` on success.
-    A merge does not change the result: a receipt still gives `approved: true`; no receipt
+    alone in `evidence`, and `head` equal to GitHub's current head. The top-level fields report
+    the latest local receipt. JSON always includes `approval_store: "watch"` on success.
+    A merge does not change that result: a receipt still gives `approved: true`; no receipt
     gives `approved: false` even if a question approved the merged head. Neither value
-    reports merge state or authorizes another merge. Invalid records fail. Neither a
+    reports merge state or authorizes another merge. The separate [`verdict`](pull-approval.md)
+    checks a v1 receipt against the live pull. Invalid records fail. Neither a
     message nor a successful exit alone authorizes merging. This trusts local files, not
     authenticated authorship. It does not change external merge hooks.
 

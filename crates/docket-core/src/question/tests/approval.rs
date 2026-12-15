@@ -107,7 +107,9 @@ fn approval_head_table() {
         (Some(HEAD), MOVED, true, false),
     ] {
         q.history.last_mut().expect("accept").head = recorded.map(String::from);
-        let read = Question::decode(&q.encode().expect("encode")).expect("replay");
+        let text = q.encode().expect("encode");
+        let read = Question::decode(&text).expect("replay");
+        assert_eq!(read.encode().expect("round trip"), text);
         assert_eq!(read.approves(A, current, merged), expected);
         assert!(!read.approves(B, current, merged));
     }
