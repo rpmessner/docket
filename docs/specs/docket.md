@@ -211,6 +211,9 @@ create a history entry. Typing or changing the filter does not. Keep the list po
     request. Only `confirm` may concern a `pull`, a canonical `https://github.com/OWNER/REPO/pull/NUMBER`
     URL. Creation adds it to evidence. A second pull request URL would authorize another merge
     and is refused. Files omit the unused field; JSON returns it as null.
+    The ticket-only `design` kind adds named pictured options and a replayed verdict
+    in `question show --json`. See [Design approval](design-approval.md#proposal-and-answer)
+    for its format and rollout. It cannot authorize a merge.
 19. (agent call) Commands: `docket question new` (requires `--ticket`, kind, title and ask; refuses `--pull`; evidence and
     recommendation strongly expected and warned about when missing), `ls`, `show`, `answer`, `withdraw`,
     `evidence` (the asker adds evidence, returning a `needs evidence` question to `open`), `reopen`

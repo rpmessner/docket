@@ -1,6 +1,8 @@
 //! Question lifecycle. Only a successful publication can yield a notification.
 use serde::{Deserialize, Serialize};
 pub mod delivery;
+mod design;
+pub use design::{DesignOptions, DesignVerdict};
 mod record;
 pub(crate) use record::local_evidence;
 mod store;
@@ -41,6 +43,7 @@ docket_fsm::machine! {
 pub enum Kind {
     Confirm,
     Choice,
+    Design,
     Multi,
     Text,
 }
