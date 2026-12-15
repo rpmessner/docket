@@ -34,6 +34,12 @@ fn fixture(width: f32) -> Session {
             let text = COMPLETE
                 .replace("test-1", &format!("test-{id}"))
                 .replace("Read me", title);
+            let text = if id == 8 && name == "alpha" {
+                text.replace("labels: []", "labels: [design]")
+                    .replace("## Visual change\nNo", "## Visual change\nYes")
+            } else {
+                text
+            };
             fs::File::create(root.join(format!("tickets/test-{id}.md")))
                 .unwrap()
                 .write_all(text.as_bytes())

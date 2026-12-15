@@ -51,7 +51,8 @@ macro_rules! icons {
 }
 icons! {
     Check => "check", Down => "chevron-down", Left => "chevron-left", Right => "chevron-right",
-    Approved => "circle-check", Files => "files", Branch => "git-branch", Conflict => "git-compare",
+    Approved => "circle-check", Files => "files", Document => "file-text",
+    Branch => "git-branch", Conflict => "git-compare",
     Github => "github", Layers => "layers", Working => "loader-circle", Question => "messages-square",
     Monitor => "monitor", Refresh => "refresh-cw", Server => "server", Square => "square",
     Pen => "square-pen", Terminal => "terminal", Error => "x",

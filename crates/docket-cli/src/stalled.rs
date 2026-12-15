@@ -27,7 +27,7 @@ struct Pull {
     body: String,
 }
 
-fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
+pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
     let remote = Remote::parse(&checkout::remote_url(root)?);
     let request = forge::open_pulls(remote.repo()?);
     let Ok(bytes) = forge::response(checkout::run(

@@ -16,6 +16,8 @@ impl Shell {
             .base_handle
             .set_offset(self.list_scroll.0.borrow().base_handle.offset());
         let snapshot = Self {
+            // This is the same viewport, not a resize that should dismiss a menu.
+            size: self.size,
             machines: self.machines.snapshot(),
             list_scroll,
             model: self.model.take(),
@@ -23,6 +25,7 @@ impl Shell {
             repo: self.repo,
             scope: std::mem::replace(&mut self.scope, crate::scope::Scope::Project),
             picker: self.picker.clone(),
+            popup: self.popup.snapshot(),
             review: self.review.clone(),
             review_error: self.review_error.clone(),
             views: std::mem::take(&mut self.views),

@@ -245,6 +245,13 @@ pub(crate) enum List {
     Go { unclaimed: bool },
 }
 #[derive(Serialize)]
+#[serde(untagged)]
+enum Why {
+    Slot(docket_core::capacity::SlotWait),
+    Design(&'static str),
+}
+
+#[derive(Serialize)]
 struct Ready<'a> {
     #[serde(flatten)]
     ticket: &'a Ticket,
@@ -253,7 +260,7 @@ struct Ready<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pickup: Option<docket_core::pickup::Pickup>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    why: Option<docket_core::capacity::SlotWait>,
+    why: Option<Why>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hold: Option<&'a docket_core::pickup::Hold>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -261,10 +268,12 @@ struct Ready<'a> {
 }
 #[derive(Default)]
 pub(super) struct Facts {
+    reviews: Option<std::collections::BTreeMap<String, u64>>,
     waits: std::collections::BTreeMap<String, docket_core::capacity::SlotWait>,
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
     questions: Vec<docket_core::question::Question>,
+    designs: std::collections::BTreeMap<String, &'static str>,
     steps: std::collections::BTreeSet<String>,
 }
 impl Facts {
@@ -292,19 +301,28 @@ impl Facts {
             std::collections::BTreeSet::new()
         };
         let questions = if main.join("docket.toml").is_file() {
-            docket_core::question::Questions::open(&repo.root)
-                .and_then(|q| q.list())
-                .map_err(io::Error::other)?
+            questions(repo)?
         } else {
             Vec::new()
         };
-        Ok(Self {
+        let mut facts = Self {
+            reviews: None,
             waits: std::collections::BTreeMap::new(),
             terminals,
             holds,
+            designs: design_waits(&repo.list(None, None), &questions)?,
             questions,
             steps,
-        })
+        };
+        // A pull can only change an unclaimed pickup. Keep fully held queues offline.
+        if repo
+            .ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
+            .into_iter()
+            .any(|t| facts.base_pickup(t) == docket_core::pickup::Pickup::Unclaimed)
+        {
+            facts.reviews = crate::stalled::reviews(&repo.root);
+        }
+        Ok(facts)
     }
     pub(super) fn with_slots(
         mut self,
@@ -322,18 +340,63 @@ impl Facts {
         }
         self.base_pickup(ticket)
     }
+    fn why(&self, ticket: &Ticket) -> Option<Why> {
+        if let Some(wait) = self.waits.get(&ticket.id) {
+            return Some(Why::Slot(*wait));
+        }
+        let reason = self.designs.get(&ticket.id)?;
+        (self.pickup(ticket) == docket_core::pickup::Pickup::NeedsDesign)
+            .then_some(Why::Design(reason))
+    }
+    fn queue(
+        repo: &Repository,
+        snapshot: Option<&docket_core::herdr::Snapshot>,
+    ) -> io::Result<Self> {
+        let facts = Self::read(repo, snapshot)?;
+        let Some(observed) = snapshot else {
+            return Ok(facts);
+        };
+        let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
+        let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&observed.builds));
+        Ok(facts.with_slots(repo, &capacity))
+    }
     fn base_pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
         let hold = self.holds.get(&ticket.id);
-        docket_core::pickup::classify_turn(
-            self.terminals.get(&ticket.id).map(|build| build.turn),
+        let turn = self.terminals.get(&ticket.id).map(|build| build.turn);
+        let reviewed = self
+            .reviews
+            .as_ref()
+            .is_some_and(|map| map.contains_key(&ticket.id));
+        docket_core::pickup::dispatch(
+            turn,
             docket_core::pickup::building(ticket, hold, false),
             hold.map(|h| h.waits_on.as_str()),
+            self.designs.get(&ticket.id).copied(),
             self.steps.contains(&ticket.id)
                 || docket_core::pickup::open_question(&self.questions, &ticket.id).is_some(),
-            false,
+            turn.is_none() && reviewed,
         )
     }
 }
+fn questions(repo: &Repository) -> io::Result<Vec<docket_core::question::Question>> {
+    docket_core::question::Questions::open(&repo.root)
+        .and_then(|q| q.list())
+        .map_err(io::Error::other)
+}
+
+fn design_waits(
+    tickets: &[&Ticket],
+    rows: &[docket_core::question::Question],
+) -> io::Result<std::collections::BTreeMap<String, &'static str>> {
+    let mut waits = std::collections::BTreeMap::new();
+    for t in tickets {
+        if let Some(reason) = docket_core::question::design_wait(t, rows)? {
+            waits.insert(t.id.clone(), reason);
+        }
+    }
+    Ok(waits)
+}
+
 fn filter_description(status: Option<&str>, kind: Option<&str>) -> String {
     [
         status.map(|s| format!("status={}", if s == "deferred" { "Backlog" } else { s })),
@@ -400,6 +463,27 @@ fn nothing(
     writeln!(out, "No tickets match {filters}.")
 }
 
+fn omit_designs(repo: &Repository, tickets: &mut Vec<&Ticket>) -> io::Result<Vec<String>> {
+    let mut omitted = Vec::new();
+    if tickets
+        .iter()
+        .any(|t| t.labels.iter().any(|l| l == "design"))
+    {
+        let waits = design_waits(tickets, &questions(repo)?)?;
+        tickets.retain(|t| {
+            if let Some(reason) = waits.get(&t.id) {
+                omitted.push(format!(
+                    "Not ready: {} needs design approval ({reason})",
+                    t.id
+                ));
+                return false;
+            }
+            true
+        });
+    }
+    Ok(omitted)
+}
+
 pub(crate) fn tickets(
     repo: &Repository,
     status: Option<&str>,
@@ -433,15 +517,13 @@ pub(crate) fn tickets(
         List::Ready => repo.ready_with_live(status, kind, live),
         List::All => repo.list(status, kind),
     };
+    let omitted = if matches!(list, List::Ready) {
+        omit_designs(repo, &mut tickets)?
+    } else {
+        Vec::new()
+    };
     let facts = if matches!(list, List::Go { .. }) {
-        let facts = Facts::read(repo, snapshot.as_ref())?;
-        if let Some(observed) = &snapshot {
-            let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
-            let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&observed.builds));
-            facts.with_slots(repo, &capacity)
-        } else {
-            facts
-        }
+        Facts::queue(repo, snapshot.as_ref())?
     } else {
         Facts::default()
     };
@@ -473,15 +555,16 @@ pub(crate) fn tickets(
                     stale_claim: docket_core::graph::stale_claim(ticket, live)
                         && owner_wait(ticket).is_none(),
                     pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
-                    why: facts.waits.get(&ticket.id).copied(),
+                    why: facts.why(ticket),
                     hold: facts.holds.get(&ticket.id),
-                    pulls_checked: matches!(list, List::Go { .. }).then_some(false),
+                    pulls_checked: matches!(list, List::Go { .. })
+                        .then_some(facts.reviews.is_some()),
                 })
                 .collect::<Vec<_>>(),
         );
     }
     let mut out = io::stdout().lock();
-    if tickets.is_empty() {
+    if tickets.is_empty() && omitted.is_empty() {
         return nothing(&mut out, repo, status, kind, list, live);
     }
     for ticket in tickets {
@@ -491,6 +574,9 @@ pub(crate) fn tickets(
         } else if docket_core::graph::stale_claim(ticket, live) {
             writeln!(out, "  claimed, nothing running")?;
         }
+    }
+    for line in omitted {
+        writeln!(out, "{line}")?;
     }
     Ok(())
 }

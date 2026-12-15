@@ -1,13 +1,6 @@
 use super::{Action, Receipt, Shell, pickup::Approved};
-use crate::{
-    selection::Pane::Go as GoText,
-    theme::{Icon, Theme},
-};
-use docket_core::{
-    Repository, Ticket, graph,
-    pickup::Pickup,
-    question::{Kind, State as QuestionState},
-};
+use crate::theme::{Icon, Theme};
+use docket_core::{Repository, Ticket, graph, pickup::Pickup};
 use gpui::{Div, SharedString, div, prelude::*, rgb};
 
 docket_fsm::machine! {
@@ -169,10 +162,11 @@ impl Shell {
         let (label, color) = match row.state {
             Pickup::Building => ("Building", t.accent),
             Pickup::Held => ("Held", t.colors[0]),
-            Pickup::WaitingOnYou => ("Waiting on you", t.needs_you),
+            Pickup::WaitingOnYou | Pickup::NeedsDesign => ("Waiting on you", t.needs_you),
             _ if blocked => ("Blocked", t.colors[2]),
             Pickup::Unclaimed => ("Ready", t.closed),
-            Pickup::TurnEnded
+            Pickup::InReview
+            | Pickup::TurnEnded
             | Pickup::BuildBlocked
             | Pickup::BuildError
             | Pickup::WaitingForSlot => (row.state.label(), t.muted),
@@ -184,71 +178,6 @@ impl Shell {
             .bg(rgb(t.wash(color, 15)))
             .map(crate::hit!(format!("{label} {}", row.ticket.id)))
             .child(label)
-    }
-
-    pub(super) fn design_notice(
-        &self,
-        repo: &Repository,
-        row: &Approved<'_>,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let q = self.checkout_questions(&repo.root).iter().find(|q| {
-            q.header.kind == Kind::Design
-                && q.header.ticket.as_ref() == Some(&row.ticket.id)
-                && matches!(
-                    q.header.status,
-                    QuestionState::Open | QuestionState::SetAside
-                )
-        })?;
-        let id = q.header.id.clone();
-        let key_id = id.clone();
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .border_l_4()
-                .border_color(rgb(t.needs_you))
-                .bg(rgb(t.wash(t.needs_you, 12)))
-                .child(
-                    line()
-                        .text_color(rgb(t.needs_you))
-                        .child(Icon::Question.draw(17., t.needs_you))
-                        .child("Needs design approval"),
-                )
-                .child(
-                    line()
-                        .child(GoText.plain(cx, "Waiting for your choice."))
-                        .child(
-                            t.compact_button(
-                                SharedString::from(format!("design-{id}")),
-                                "Open question".into(),
-                                true,
-                            )
-                            .focusable()
-                            .tab_stop(true)
-                            .map(crate::hit!(format!("Open question {}", row.ticket.id)))
-                            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
-                                if activate(e) {
-                                    s.activate(
-                                        crate::Event::ShowQuestions,
-                                        Some(key_id.clone()),
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .on_click(cx.listener(
-                                move |s, _, _, cx| {
-                                    s.activate(crate::Event::ShowQuestions, Some(id.clone()), cx);
-                                },
-                            )),
-                        ),
-                ),
-        )
     }
 
     pub(super) fn withdrawal_controls(
