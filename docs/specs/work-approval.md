@@ -117,6 +117,8 @@ an inner scrollbar or a Show more link.
 Use the same answers on New and both legacy waiting lists. Keep the title link, ID, type,
 epic count and blocker context. Wrap answers in full before the actions. Never truncate scope.
 Keep the current empty state, receipts, Undo, pickup rules and Approved rows.
+The window still shows a matching branch pull as `waiting_on_you`. The CLI dispatch
+queue uses `in_review` for otherwise unclaimed work with an open pull (docket §33a).
 
 | Current ticket | Card and action |
 | --- | --- |
