@@ -154,6 +154,54 @@ mod tests {
     }
 
     #[test]
+    fn only_parked_non_epics_with_approved_ancestry_can_use_epic_approval() {
+        let dir = batch_fixture();
+        let tickets = dir.path().join("tickets");
+        for (id, parent, kind) in [
+            (12, 6, "task"),
+            (13, 6, "epic"),
+            (14, 9, "task"),
+            (15, 7, "task"),
+        ] {
+            rewrite(
+                &tickets.join(format!("test-{id}.md")),
+                &BASE
+                    .replace("id: test-1", &format!("id: test-{id}"))
+                    .replace("parent: null", &format!("parent: test-{parent}"))
+                    .replace("type: task", &format!("type: {kind}"))
+                    .replace("status: open", "status: deferred"),
+            );
+        }
+        let repo = Repository::load(dir.path()).expect("load");
+        let available: Vec<_> = repo
+            .backlog()
+            .into_iter()
+            .filter(|row| repo.can_use_epic_approval(row.ticket))
+            .map(|row| row.ticket.id.as_str())
+            .collect();
+        assert_eq!(available, ["test-12", "test-15"]);
+    }
+
+    #[test]
+    fn sweep_preserves_epics_with_active_children() {
+        for status in ["open", "in_progress", "closed", "deferred"] {
+            let dir = batch_fixture();
+            let path = dir.path().join("tickets/test-11.md");
+            let text = fs::read_to_string(&path).expect("child");
+            rewrite(
+                &path,
+                &text.replace("status: open", &format!("status: {status}")),
+            );
+            let parked = Repository::park_unmarked(dir.path()).expect("sweep");
+            assert_eq!(
+                parked.iter().any(|id| id == "test-9"),
+                matches!(status, "closed" | "deferred"),
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
     fn hold_survives_sync() {
         let dir = batch_fixture();
         let root = dir.path();
