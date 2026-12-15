@@ -314,17 +314,16 @@ impl Viewport {
         self.diagrams().get(self.current)
     }
     fn adjacent_epic(&self, event: Nav) -> Option<usize> {
-        let group = self.diagram()?.summary.group;
-        if self.on_map() || !self.map.includes(group) {
+        if self.on_map() {
             return None;
         }
-        // The map preserves diagram order within each group.
-        let diagrams = self.diagrams().iter().enumerate();
-        let peer = |(_, d): &(usize, &Diagram)| d.summary.group == group;
+        let mut peers = self
+            .map
+            .group_items(self.diagrams(), self.diagram()?.summary.group);
         let (index, _) = if event == Nav::Previous {
-            diagrams.take(self.current).rfind(peer)
+            peers.rfind(|(i, _)| *i < self.current)
         } else {
-            diagrams.skip(self.current.saturating_add(1)).find(peer)
+            peers.find(|(i, _)| *i > self.current)
         }?;
         Some(index)
     }
@@ -499,7 +498,6 @@ impl Viewport {
         self.content(bar.flex_none(), t, diagram, shell, cx)
     }
     fn focus_bar(&self, t: Theme, diagram: &Diagram, width: u32, cx: &Context<Shell>) -> Div {
-        let count = self.diagrams().len();
         let mut bar = div()
             .flex()
             .flex_none()
@@ -508,7 +506,7 @@ impl Viewport {
             .px_4()
             .py_2();
         bar = bar.child(t.map_return(cx));
-        if count > 1 {
+        if self.diagrams().len() > 1 {
             for (label, event) in [("←", Nav::Previous), ("→", Nav::Next)] {
                 let button = t.button(label, label.into(), false);
                 bar = bar.child(if self.available(event, None) {
@@ -517,10 +515,19 @@ impl Viewport {
                     button.opacity(0.5).cursor_default()
                 });
             }
+            let mut peers = self.map.group_items(self.diagrams(), diagram.summary.group);
+            // A reload can move the focused epic outside the saved filter. It then stands alone.
+            let position = peers
+                .position(|(i, _)| i == self.current)
+                .unwrap_or(0)
+                .saturating_add(1);
+            let count = position.saturating_add(peers.count());
+            let counter = format!("Epic {position}/{count}");
             bar = bar.child(
                 div()
+                    .map(crate::hit!(counter.clone()))
                     .text_color(rgb(t.muted))
-                    .child(format!("Epic {}/{count}", self.current.saturating_add(1))),
+                    .child(counter),
             );
         }
         let heading = diagram
