@@ -3,8 +3,8 @@ use super::{
     action::State as Phase,
     decisions::{Click, Decision, Reviewed, Target},
 };
-use crate::theme::Icon;
 use crate::theme::Theme;
+use crate::{kit, theme::Icon};
 use docket_core::remote::{Card, Notice, Outcome};
 use docket_core::{
     remote::{Config, Kind, Project, Section},
@@ -57,6 +57,12 @@ fn counts(p: &Project) -> [Option<usize>; 4] {
             .map(|v| v.iter().filter(|r| r.approved_by.is_none()).count()),
     ]
 }
+fn waiting(p: &Project) -> usize {
+    counts(p)
+        .into_iter()
+        .flatten()
+        .fold(0_usize, usize::saturating_add)
+}
 fn project_counts(s: &Session, key: Option<&str>) -> [usize; 4] {
     let mut totals = [0_usize; 4];
     for p in s
@@ -74,29 +80,6 @@ fn project_counts(s: &Session, key: Option<&str>) -> [usize; 4] {
         totals[3] = 0;
     }
     totals
-}
-fn picker_button(s: &Session, t: Theme) -> gpui::Stateful<Div> {
-    let key = s.prefs.page.project.as_deref();
-    let label = s
-        .data
-        .iter()
-        .flat_map(|d| &d.projects)
-        .find(|p| Some(p.key.as_str()) == key)
-        .map_or("All projects", |p| p.name.as_str());
-    t.button_frame("far-project", false)
-        .map(crate::hit!("Project picker"))
-        .flex()
-        .items_center()
-        .min_w_0()
-        .gap_2()
-        .max_w(px(300.))
-        .child(Shell::project_badges(
-            label,
-            project_counts(s, key),
-            false,
-            t,
-        ))
-        .child("▾")
 }
 fn tally(counts: impl Iterator<Item = Option<usize>>) -> String {
     let mut partial = false;
@@ -134,7 +117,7 @@ impl Shell {
         self.discover(cx);
         cx.notify();
     }
-    pub(crate) fn machine_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
+    fn local_machine(&self, t: Theme, grouped: bool, cx: &Context<Self>) -> Div {
         let selected = &self.machines.selected;
         let local = self.model.as_ref().map(|m| {
             tally(m.active_projects().flat_map(|(i, repo)| {
@@ -151,74 +134,138 @@ impl Shell {
         let local_label = local
             .as_ref()
             .map_or_else(|| "Local".to_owned(), |n| format!("Local  {n}"));
-        let mut bar = row().flex_none().gap_1().child(
-            t.button_frame("machine-local", false)
-                .items_center()
-                .gap(px(9.))
-                .bg(rgb(if selected.is_none() {
-                    t.border
+        kit::group(t).p_0().child(
+            kit::rail_tab(
+                t,
+                "machine-local",
+                "Local".into(),
+                grouped && selected.is_none(),
+                grouped,
+                self.compact_bar(),
+            )
+            .when(!grouped, |b| b.role(gpui::Role::Label))
+            .when_some(
+                self.picker
+                    .machine_focus
+                    .as_ref()
+                    .filter(|_| grouped && selected.is_none()),
+                InteractiveElement::track_focus,
+            )
+            .child(Icon::Monitor.draw(
+                15.,
+                if grouped && selected.is_none() {
+                    t.accent
                 } else {
-                    t.chrome
-                }))
-                .border_0()
-                .rounded(px(7.))
-                .h(px(28.))
-                .text_color(rgb(t.foreground))
-                .child(Icon::Monitor.draw(15., t.foreground))
-                .child("Local")
-                .child(Theme::spot(t.colors[1]))
-                .when_some(local.filter(|n| n != "0"), |b, n| b.child(t.dot(n)))
-                .map(crate::hit!("Local machine"))
-                .map(crate::hit!(local_label))
-                .px_2()
-                .on_click(cx.listener(|s, _, w, cx| s.switch(None, w, cx))),
-        );
-        let mut routes: Vec<_> = self
-            .machines
-            .routes
-            .iter()
-            .map(|m| m.name.clone())
-            .collect();
-        if let Some(name) = selected
-            && !routes.contains(name)
-        {
-            routes.push(name.clone());
+                    t.muted
+                },
+            ))
+            .child("Local")
+            .child(Theme::spot(t.colors[1]))
+            .when_some(local.filter(|n| n != "0"), |b, n| b.child(t.dot(n)))
+            .map(crate::hit!("Local machine"))
+            .map(crate::hit!(local_label))
+            .when(selected.is_some(), |b| {
+                b.on_click(cx.listener(|s, _, w, cx| s.switch(None, w, cx)))
+            }),
+        )
+    }
+    pub(crate) fn machine_grouped(&self) -> bool {
+        self.machines.selected.is_some() || !self.machines.routes.is_empty()
+    }
+    pub(crate) fn machine_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let selected = &self.machines.selected;
+        let grouped = self.machine_grouped();
+        let mut bar = self.local_machine(t, grouped, cx);
+        if !grouped {
+            return self.add_button(kit::group(t).child(bar), t, cx);
         }
-        routes.sort_by_key(|n| Some(n) != selected.as_ref());
+        // Keep keyboard traversal stable even as the strip promotes the
+        // current machine to the front of its scroll viewport.
+        let mut choices = vec![None];
+        let mut routes = Vec::new();
+        for m in &self.machines.routes {
+            let online = m.state == "connected";
+            if online || selected.as_ref() == Some(&m.name) {
+                choices.push(Some(m.name.clone()));
+            }
+            routes.push((m.name.clone(), online, self.machines.sessions.get(&m.key)));
+        }
+        if let Some(name) = selected
+            && !choices.contains(selected)
+        {
+            choices.push(selected.clone());
+            routes.push((name.clone(), false, None));
+        }
+        routes.sort_by_key(|(n, _, _)| Some(n) != selected.as_ref());
         let mut buttons = row()
-            .id("machine-routes")
+            .gap(px(2.))
+            .id(gpui::SharedString::from(format!(
+                "machine-routes-{selected:?}"
+            )))
             .min_w_0()
             .max_w(px(240.))
             .overflow_x_scroll();
-        for (i, name) in routes.into_iter().enumerate() {
-            let session = self
-                .machines
-                .routes
-                .iter()
-                .find(|m| m.name == name)
-                .and_then(|m| self.machines.sessions.get(&m.key));
+        for (i, (name, online, session)) in routes.into_iter().enumerate() {
+            let active = selected.as_ref() == Some(&name);
+            #[cfg(test)]
             let label = session.map_or_else(|| name.clone(), |s| format!("{name}  {}", total(s)));
             buttons = buttons.child(
-                t.button_frame(("machine", i), false)
-                    .gap_2()
-                    .h(px(28.))
-                    .border_0()
-                    .bg(rgb(if selected.as_ref() == Some(&name) {
-                        t.border
+                kit::rail_tab(
+                    t,
+                    ("machine", i),
+                    if online {
+                        name.clone()
                     } else {
-                        t.chrome
-                    }))
-                    .child(Icon::Server.draw(15., t.muted))
-                    .map(crate::hit!(label.clone()))
-                    .child(label)
-                    .map(crate::hit!(name.clone()))
-                    .px_2()
-                    .flex_none()
-                    .on_click(cx.listener(move |s, _, w, cx| s.switch(Some(name.clone()), w, cx))),
+                        format!("{name} Unreachable")
+                    },
+                    active,
+                    online,
+                    self.compact_bar(),
+                )
+                .when_some(
+                    self.picker.machine_focus.as_ref().filter(|_| active),
+                    InteractiveElement::track_focus,
+                )
+                .max_w(px(240.))
+                .child(Icon::Server.draw(15., if active { t.accent } else { t.muted }))
+                .map(crate::hit!(label.clone()))
+                .child(div().min_w_0().truncate().child(name.clone()))
+                .map(crate::hit!(name.clone()))
+                .when(!online, |b| {
+                    b.child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(t.needs_you))
+                            .map(crate::hit!("Unreachable"))
+                            .child("Unreachable"),
+                    )
+                })
+                .when_some(session.filter(|s| online || s.data.is_some()), |b, s| {
+                    b.child(t.dot(total(s)))
+                })
+                .when(online && !active, |b| {
+                    b.on_click(cx.listener(move |s, _, w, cx| s.switch(Some(name.clone()), w, cx)))
+                }),
             );
         }
         bar = bar.child(buttons);
-        self.add_button(bar, t, cx)
+        let tabs = bar
+            .id("machine-tabs")
+            .map(crate::hit!("Machine tabs"))
+            .role(gpui::Role::TabList)
+            .aria_label("Machines")
+            .on_key_down(cx.listener(move |s, e, w, cx| {
+                if let Some(next) = crate::view::adjacent(&choices, &s.machines.selected, e)
+                    .and_then(|i| choices.get(i))
+                {
+                    s.switch(next.clone(), w, cx);
+                    if let Some(h) = &s.picker.machine_focus {
+                        h.focus(w, cx);
+                    }
+                    cx.stop_propagation();
+                }
+            }));
+        self.add_button(kit::group(t).flex_none().child(tabs), t, cx)
     }
     fn machine_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.machines.menu = false;
@@ -273,7 +320,13 @@ impl Shell {
             return;
         }
         if !self.machines.menu {
-            self.ticket_key(e, cx);
+            if self.desk_focus.as_ref().is_some_and(|h| h.is_focused(w)) {
+                if key.key == "tab" {
+                    kit::tab_key(e, w, cx);
+                } else {
+                    self.ticket_key(e, cx);
+                }
+            }
             return;
         }
         cx.stop_propagation();
@@ -310,12 +363,19 @@ impl Shell {
         cx.notify();
     }
     fn machine_picker(&self, s: &Session, t: Theme, cx: &Context<Self>) -> Div {
-        let mut menu = stack()
+        let mut menu = kit::menu_panel(t)
+            .gap_2()
             .id("far-menu")
             .max_h(px(360.))
             .overflow_y_scroll()
-            .p_3()
-            .child(format!("Filter projects: {}", self.machines.filter));
+            .child(
+                div()
+                    .p_2()
+                    .truncate()
+                    .bg(rgb(t.background))
+                    .rounded_md()
+                    .child(format!("Filter projects: {}", self.machines.filter)),
+            );
         let choices = self.choices();
         if choices.is_empty() {
             menu = menu.child("No matches. Clear filters.");
@@ -323,7 +383,18 @@ impl Shell {
         for (i, (label, key)) in choices.into_iter().enumerate() {
             let page = s.prefs.page.in_project(key.clone());
             let mut choice = row().child(
-                t.button_frame(("project", i), i == self.machines.cursor)
+                row()
+                    .id(("project", i))
+                    .min_w_0()
+                    .flex_1()
+                    .h(px(32.))
+                    .px_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(i == self.machines.cursor, |d| {
+                        d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
+                    })
+                    .hover(|d| d.text_color(rgb(t.accent)))
                     .map(crate::hit!(format!("Choose {label}")))
                     .child(Shell::project_badges(
                         &label,
@@ -341,38 +412,26 @@ impl Shell {
                 } else {
                     "Pin"
                 };
-                choice = choice.child(t.button(("pin", i), pin.into(), false).on_click(
-                    cx.listener(move |shell, _, _, cx| {
-                        if let Some(session) = shell.machines.session_mut() {
-                            session.prefs.toggle_pin(&key);
-                        }
-                        shell.save_machine();
-                        cx.notify();
-                    }),
-                ));
+                choice = choice.child(
+                    kit::secondary(t, ("pin", i), pin.into(), kit::State::Rest).on_click(
+                        cx.listener(move |shell, _, _, cx| {
+                            if let Some(session) = shell.machines.session_mut() {
+                                session.prefs.toggle_pin(&key);
+                            }
+                            shell.save_machine();
+                            cx.notify();
+                        }),
+                    ),
+                );
             }
             menu = menu.child(choice);
         }
         div().child(menu)
     }
-    fn machine_shortcuts(
-        &self,
-        mut header: Div,
-        s: &Session,
-        t: Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        use crate::view::header_width;
+    fn remote_projects<'a>(&self, s: &'a Session) -> Vec<&'a Project> {
         let mut projects = s.projects();
         let direct = projects.len() <= 5;
         let limit = if self.size.width < px(860.) { 2 } else { 4 };
-        let waiting = |p: &Project| {
-            counts(p)
-                .into_iter()
-                .flatten()
-                .fold(0_usize, usize::saturating_add)
-        };
         let pins: Vec<_> = projects
             .iter()
             .filter(|p| s.prefs.pins.contains(&p.key))
@@ -381,8 +440,9 @@ impl Shell {
             .collect();
         projects.retain(|p| {
             direct
-                || (Some(&p.key) != s.prefs.page.project.as_ref()
-                    && (pins.contains(&&p.key) || waiting(p) > 0))
+                || Some(&p.key) == s.prefs.page.project.as_ref()
+                || pins.contains(&&p.key)
+                || waiting(p) > 0
         });
         if !direct {
             projects.sort_by_key(|p| {
@@ -393,56 +453,97 @@ impl Shell {
                 }
             });
         }
-        let fixed = row()
-            .child(self.machine_bar(t, cx))
-            .child(picker_button(s, t));
-        let mut remaining = u32::from(self.size.width)
-            .saturating_sub(header_width(fixed, window, cx))
-            .saturating_sub(32);
-        let mut hidden: Vec<_> = projects
+        projects
+    }
+    fn machine_shortcuts(
+        &self,
+        s: &Session,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use crate::view::{fit_tabs, more};
+        let projects = self.remote_projects(s);
+        let current = projects
             .iter()
-            .filter(|p| waiting(p) > 0)
-            .map(|p| p.key.clone())
-            .collect();
-        let more = |n| t.button("far-more", format!("+{n} more need you"), false);
-        for (i, p) in projects.iter().enumerate() {
-            let button = || {
-                t.button_frame(
-                    ("quick-project", i),
-                    Some(&p.key) == s.prefs.page.project.as_ref(),
-                )
-                .map(crate::hit!(p.name.clone()))
-                .flex()
-                .items_center()
-                .flex_none()
-                .px_2()
-                .max_w(px(180.))
-                .child(Shell::project_badges(
-                    &p.name,
-                    counts(p).map(Option::unwrap_or_default),
-                    false,
+            .position(|p| Some(&p.key) == s.prefs.page.project.as_ref());
+        let tab = |index: Option<usize>, _: &Context<Self>| {
+            let project = index.and_then(|i| projects.get(i));
+            let label = project.map_or("All projects", |p| p.name.as_str());
+            let tip = label.to_owned();
+            let active = index == current;
+            let totals = project.map_or_else(
+                || project_counts(s, None),
+                |p| counts(p).map(Option::unwrap_or_default),
+            );
+            Some(
+                kit::rail_tab(
                     t,
-                ))
-            };
-            let width = header_width(row().child(button()), window, cx).saturating_add(8);
-            let after = hidden.len().saturating_sub(usize::from(waiting(p) > 0));
-            let reserve = if after == 0 {
-                0
-            } else {
-                header_width(row().child(more(after)), window, cx).saturating_add(8)
-            };
-            if remaining < width.saturating_add(reserve) {
-                break;
-            }
-            remaining = remaining.saturating_sub(width);
-            hidden.retain(|id| *id != p.key);
-            let page = s.prefs.page.in_project(Some(p.key.clone()));
-            header = header.child(button().on_click(
-                cx.listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
-            ));
+                    ("quick-project", index.unwrap_or(projects.len())),
+                    label.into(),
+                    active,
+                    true,
+                    self.compact_bar(),
+                )
+                .when_some(
+                    self.picker.project_focus.as_ref().filter(|_| active),
+                    InteractiveElement::track_focus,
+                )
+                .map(crate::hit!(label.to_owned()))
+                .max_w(px(180.))
+                .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
+                .when(project.is_some(), |b| b.child(t.mark(label)))
+                .child(Shell::project_badges(label, totals, false, t)),
+            )
+        };
+        let needs = projects.iter().map(|p| waiting(p) > 0).collect::<Vec<_>>();
+        let shown = fit_tabs(
+            self.project_room(t, window, cx),
+            current,
+            &needs,
+            tab,
+            t,
+            window,
+            cx,
+        );
+        let mut hidden = Vec::new();
+        let mut visible = Vec::new();
+        let mut tabs = kit::group(t);
+        if current.is_none() {
+            tabs = tabs.children(tab(None, cx));
+            visible.push(None);
         }
+        for (i, p) in projects.iter().enumerate() {
+            if i >= shown && Some(i) != current {
+                if waiting(p) > 0 {
+                    hidden.push(p.key.clone());
+                }
+                continue;
+            }
+            let key = Some(p.key.clone());
+            let page = s.prefs.page.in_project(key.clone());
+            visible.push(key);
+            tabs = tabs.children(tab(Some(i), cx).map(|b| {
+                b.on_click(cx.listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)))
+            }));
+        }
+        let mut header = row().child(
+            tabs.id("remote-project-tabs")
+                .role(gpui::Role::TabList)
+                .aria_label("Projects")
+                .on_key_down(cx.listener(move |shell, e, _, cx| {
+                    if let Some(session) = shell.machines.session()
+                        && let Some(key) =
+                            crate::view::adjacent(&visible, &session.prefs.page.project, e)
+                                .and_then(|i| visible.get(i))
+                    {
+                        shell.machine_page(session.prefs.page.in_project(key.clone()), cx);
+                        cx.stop_propagation();
+                    }
+                })),
+        );
         if !hidden.is_empty() {
-            header = header.child(more(hidden.len()).on_click(cx.listener(
+            header = header.child(more(t, hidden.len()).on_click(cx.listener(
                 move |shell, _, _, cx| {
                     shell.machines.menu = true;
                     shell.machines.first.clone_from(&hidden);
@@ -461,7 +562,15 @@ impl Shell {
         });
         let adding = self.machine_form_focused(window, cx);
         let focus = self.desk_focus.get_or_insert_with(|| cx.focus_handle());
-        if !editing && !adding && !focus.is_focused(window) {
+        if !editing
+            && !adding
+            && !focus.contains_focused(window, cx)
+            && !self
+                .picker
+                .machine_focus
+                .as_ref()
+                .is_some_and(|h| h.is_focused(window))
+        {
             focus.focus(window, cx);
         }
         stack()
@@ -484,25 +593,25 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let mut root = self.machine_root(t, window, cx);
-        let mut header = row()
-            .p_3()
-            .border_b_1()
-            .border_color(rgb(t.border))
-            .child(self.machine_bar(t, cx));
+        let mut header = self.top_bar(t, cx).border_b_1().border_color(rgb(t.border));
         let session = self.machines.session();
         if let Some(s) = session
             && s.data
                 .as_ref()
                 .is_some_and(|data| !data.projects.is_empty())
         {
-            header = self.machine_shortcuts(header.child(div().flex_1()), s, t, window, cx);
-            header = header.child(picker_button(s, t).on_click(cx.listener(|shell, _, _, cx| {
-                shell.machines.menu = !shell.machines.menu;
-                shell.machines.first.clear();
-                shell.machines.filter.clear();
-                shell.machines.cursor = 0;
-                cx.notify();
-            })));
+            let projects = self.machine_shortcuts(s, t, window, cx);
+            header = header.child(projects.child(
+                crate::view::projects_button(t, self.machines.menu).on_click(cx.listener(
+                    |shell, _, _, cx| {
+                        shell.machines.menu = !shell.machines.menu;
+                        shell.machines.first.clear();
+                        shell.machines.filter.clear();
+                        shell.machines.cursor = 0;
+                        cx.notify();
+                    },
+                )),
+            ));
         }
         root = root
             .child(header)
@@ -537,16 +646,18 @@ impl Shell {
             .px_3()
             .child(status)
             .when(state != State::Refreshing, |d| {
-                d.child(t.button("retry", retry.into(), false).on_click(cx.listener(
-                    |shell, _, _, cx| {
-                        if let Some(s) = shell.machines.session_mut() {
-                            s.retry_document();
-                        }
-                        shell.machines.visit();
-                        shell.discover(cx);
-                        cx.notify();
-                    },
-                )))
+                d.child(
+                    kit::secondary(t, "retry", retry.into(), kit::State::Rest)
+                        .on_key_down(kit::tab_key)
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            if let Some(s) = shell.machines.session_mut() {
+                                s.retry_document();
+                            }
+                            shell.machines.visit();
+                            shell.discover(cx);
+                            cx.notify();
+                        })),
+                )
             })
     }
 
@@ -902,11 +1013,11 @@ impl Machines {
             if let Some((label, action)) = action {
                 let q = Reviewed::Question(Box::new(q.clone()));
                 return card.child(row().child(
-                    crate::kit::primary(t, label, label.into(), crate::kit::State::Rest).on_click(
-                        cx.listener(move |shell, _, _, cx| {
+                    kit::primary(t, label, label.into(), kit::State::Rest).on_click(cx.listener(
+                        move |shell, _, _, cx| {
                             shell.far_click(&key, &q, action.clone(), cx);
-                        }),
-                    ),
+                        },
+                    )),
                 ));
             }
             if !matches!(d.phase, Phase::Draft | Phase::Confirmed) {
