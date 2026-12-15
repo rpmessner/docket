@@ -125,6 +125,12 @@ impl<'a> Store<'a> {
         &self.checkout
     }
 
+    /// Watch-only receipts can be displayed but do not identify a merge target.
+    #[must_use]
+    pub fn tracked_checkout(&self) -> Option<&Path> {
+        (!self.watched).then_some(self.checkout())
+    }
+
     fn directory(&self, create: bool) -> Result<PathBuf, Verdict> {
         let mut dir = PathBuf::new();
         let (owner, repo) = self.slug.split_once('/').ok_or(Verdict::WrongPull)?;

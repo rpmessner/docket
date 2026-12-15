@@ -74,6 +74,14 @@ fn run() -> Result<ExitCode, CliError> {
     if input.is_empty() {
         require_config()?;
     }
+    if let [group, verb, url, format] = input.as_slice()
+        && group == "pull"
+        && verb == "checkout"
+        && format == "--json"
+    {
+        pull::checkout(url).map_err(CliError::Stdout)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if let [_, verb, ..] = input.as_slice()
         && (input == ["remote", "snapshot", "--json"]
             || input == ["remote", "act", "--owner", "--json"]

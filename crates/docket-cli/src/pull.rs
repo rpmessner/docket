@@ -23,9 +23,38 @@ struct Live {
     head_ref_oid: String,
 }
 
-fn lookup(url: &str) -> Result<(String, Verdict), Verdict> {
+fn resolve(url: &str) -> Result<Store<'_>, Verdict> {
     let config = Config::read().map_err(|_error| Verdict::Unavailable)?;
-    let store = Store::resolve(url, &config)?;
+    Store::resolve(url, &config)
+}
+
+pub(super) fn checkout(url: &str) -> io::Result<()> {
+    #[derive(Serialize)]
+    struct Location<'a, T> {
+        checkout: Option<&'a std::path::Path>,
+        reason: T,
+    }
+    match resolve(url) {
+        Err(reason) => output::json(&Location {
+            checkout: None,
+            reason,
+        }),
+        Ok(store) => {
+            let checkout = store.tracked_checkout();
+            output::json(&Location {
+                checkout,
+                reason: if checkout.is_some() {
+                    "tracked"
+                } else {
+                    "watch_only"
+                },
+            })
+        }
+    }
+}
+
+fn lookup(url: &str) -> Result<(String, Verdict), Verdict> {
+    let store = resolve(url)?;
     let command = forge::command(&["pr", "view", url, "--json", "url,state,headRefOid"]);
     let started = std::time::SystemTime::now();
     let bytes = forge::response(docket_platform::checkout::run(
