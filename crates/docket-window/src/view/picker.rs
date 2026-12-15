@@ -351,7 +351,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let t = model.theme;
+        let t = model.theme.for_window(window);
         let Some(repo) = model.repos.get(self.repo) else {
             return header.child(switcher);
         };

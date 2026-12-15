@@ -16,6 +16,11 @@ pub(super) struct Editor {
     marked: Option<Range<usize>>,
     layout: Option<TextLayout>,
     theme: Theme,
+    background: Background,
+}
+enum Background {
+    Plain,
+    Well,
 }
 fn byte(text: &str, utf16: usize) -> usize {
     let mut units = 0usize;
@@ -38,6 +43,7 @@ impl Editor {
             marked: None,
             layout: None,
             theme,
+            background: Background::Plain,
         }
     }
     pub(super) fn draft(theme: Theme, text: String, cx: &mut Context<Self>) -> Self {
@@ -54,6 +60,19 @@ impl Editor {
             text,
             ..Self::new(theme, cx)
         }
+    }
+    pub(super) fn machine(theme: Theme, text: String, cx: &mut Context<Self>) -> Self {
+        Self {
+            background: Background::Well,
+            ..Self::search(theme, text, cx)
+        }
+    }
+    fn palette(&self, appearance: Option<docket_platform::Appearance>) -> Theme {
+        let mut theme = self.theme.resolve(appearance);
+        if matches!(self.background, Background::Well) {
+            theme.background = theme.well;
+        }
+        theme
     }
     pub(super) fn reason(theme: Theme, cx: &mut Context<Self>) -> Self {
         Self::reason_draft(theme, String::new(), cx)
@@ -249,7 +268,7 @@ impl EntityInputHandler for Editor {
 }
 impl Render for Editor {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = self.theme;
+        let t = self.palette(docket_platform::THEME_SOURCE.appearance(w.appearance()));
         let focus = self.focus.clone();
         let entity = cx.entity();
         let mut text = StyledText::new(format!("{} ", self.text));
@@ -324,6 +343,23 @@ impl Render for Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn appearance_preserves_machine_wells_and_plain_search_backgrounds() {
+        use docket_platform::Appearance::{Dark, Light};
+        let mut app = gpui::HeadlessAppContext::new(docket_platform::headless_text_system());
+        let file = Theme::parse("background='#152030'\ndarker_background='#101420'");
+        let machine = app.new(|cx| Editor::machine(file, String::new(), cx));
+        let search = app.new(|cx| Editor::search(file, String::new(), cx));
+        app.update(|cx| {
+            for appearance in [None, Some(Light), Some(Dark)] {
+                let t = file.resolve(appearance);
+                assert_ne!(t.well, t.background);
+                assert_eq!(machine.read(cx).palette(appearance).background, t.well);
+                assert_eq!(search.read(cx).palette(appearance).background, t.background);
+            }
+        });
+    }
+
     #[test]
     fn native_input_replaces_unicode_and_wraps_lines() {
         let mut app = gpui::HeadlessAppContext::new(docket_platform::headless_text_system());

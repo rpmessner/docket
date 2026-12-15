@@ -68,6 +68,40 @@ impl Default for Theme {
     }
 }
 impl Theme {
+    pub(super) fn for_window(self, window: &gpui::Window) -> Self {
+        self.resolve(docket_platform::THEME_SOURCE.appearance(window.appearance()))
+    }
+
+    pub(super) fn resolve(self, appearance: Option<docket_platform::Appearance>) -> Self {
+        use docket_platform::Appearance;
+        use std::sync::LazyLock;
+        static DARK: LazyLock<Theme> = LazyLock::new(Theme::default);
+        static LIGHT: LazyLock<Theme> = LazyLock::new(|| {
+            let background = 0x00ef_f1f5;
+            let foreground = 0x0030_3446;
+            Theme {
+                background,
+                foreground,
+                accent: 0x0014_48a8,
+                surface: blend(background, foreground, 5),
+                border: 0x00bc_c5d6,
+                chrome: 0x00e6_e9ef,
+                well: 0x00dc_e0e8,
+                needs_you: 0x00d8_4e2b,
+                identity: 0x0004_a5e5,
+                muted: 0,
+                closed: 0,
+                colors: [0x0083_4800, 0x0019_612d, 0x00ac_173c],
+            }
+            .with_hierarchy()
+        });
+        match appearance {
+            None => self,
+            Some(Appearance::Dark) => *DARK,
+            Some(Appearance::Light) => *LIGHT,
+        }
+    }
+
     fn with_hierarchy(mut self) -> Self {
         let ink = if contrast(self.foreground, self.background, 4.5) {
             self.foreground
@@ -215,6 +249,22 @@ fn contrast(a: u32, b: u32, minimum: f64) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn live_appearance_replaces_cached_colors_but_file_themes_stay_put() {
+        use docket_platform::Appearance::{Dark, Light};
+        let file = Theme::parse("background='#123456'");
+        assert_eq!(file.resolve(None).background, 0x0012_3456);
+        let light = file.resolve(Some(Light));
+        assert_eq!(
+            (light.background, light.foreground),
+            (0x00ef_f1f5, 0x0030_3446)
+        );
+        let dark = light.resolve(Some(Dark));
+        assert_eq!(dark.background, 0x001e_1e2e);
+        assert_eq!(dark.foreground, 0x00cd_d6f4);
+        assert_eq!(dark.resolve(Some(Light)).background, light.background);
+    }
+
+    #[test]
     fn secondary_text_is_readable_and_quieter_than_titles() {
         for t in [
             Theme::default(),
@@ -273,9 +323,10 @@ mod tests {
     }
 
     #[test]
-    fn signal_ink_is_readable_on_dark_light_and_partial_palettes() {
+    fn signal_ink_is_readable_on_system_appearance_and_file_palettes() {
         for theme in [
             Theme::default(),
+            Theme::default().resolve(Some(docket_platform::Appearance::Light)),
             Theme::parse("background='#ffffff'\nforeground='#202030'"),
             Theme::parse(
                 "background='#eff1f5'\nforeground='#4c4f69'\nyellow='#df8e1d'\norange='#d84e2b'\ngreen='#40a02b'\nred='#d20f39'\naccent='#1e66f5'",
