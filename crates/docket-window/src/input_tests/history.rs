@@ -312,7 +312,7 @@ fn go_is_not_a_visit_and_history_does_not_replay_it() {
             .success()
     );
     s.hit("test-1.1");
-    s.hit("Approve");
+    s.reader_action("Approve");
     s.side(Back);
     assert_eq!(s.state().history_position, 0);
     assert_eq!(
@@ -323,7 +323,7 @@ fn go_is_not_a_visit_and_history_does_not_replay_it() {
         1
     );
     s.side(Forward);
-    s.hit("Withdraw approval");
+    s.reader_action("Remove Go");
     s.side(Back);
     s.side(Forward);
     assert_eq!(

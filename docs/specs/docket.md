@@ -403,8 +403,11 @@ Screen states and their words:
     `ls --json` and `show` report `go` for a direct mark or `go_from` for the granting epic.
     The reader, Board, Graph, List, Timeline and Work approvals rows show approval, not readiness:
     **Approved** for a direct mark, `Approved via <epic>` for inherited approval and no badge otherwise.
-    The reader offers **Withdraw approval** for a direct mark and **Approve** for parked or legacy unmarked work.
-    Beside inherited approval, **Approve separately** adds a direct mark. These window labels
+    The local ticket header shows approval state and an **Approval** menu except on documents and closed tickets.
+    Direct approval offers **Remove Go**, inherited approval offers **Approve separately**, and parked or
+    unmarked work offers **Approve**. All but parked work offer **Move to Backlog**. Show the lock reason
+    during builds or when build state is unknown. Use the same receipts as Work approvals and Backlog;
+    separate grants and grants on epics with children still use direct approval without Undo. These window labels
     do not rename `docket go`, wire fields, navigation events or agent notices.
 
     The optional JSON field is `"go":{"by":"owner","at":"2026-12-13T01:02:03Z"}`. Both keys

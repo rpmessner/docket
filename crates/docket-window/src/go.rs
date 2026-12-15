@@ -1,6 +1,7 @@
 //! Decisions → Work approvals. The finder owns the actual ticket reader, including documents.
 mod approved;
 mod new;
+mod reader;
 use new::Receipt;
 mod pickup;
 mod view;
@@ -43,13 +44,6 @@ pub(super) fn approval_error(error: &docket_core::RepositoryError) -> String {
 pub(super) struct Wording {
     pub label: Option<String>,
     pub action: &'static str,
-    pub event: crate::Event,
-}
-
-impl Wording {
-    pub(super) fn secondary(&self) -> bool {
-        self.label.is_some() && self.event == crate::Event::Go
-    }
 }
 
 // Core has already resolved direct marks, nearest epic and Backlog precedence.
@@ -58,18 +52,15 @@ pub(super) fn wording(ticket: &docket_core::Ticket) -> Wording {
     match ticket.decision() {
         Decision::Go(Approval::Own { .. }) => Wording {
             label: Some("Approved".into()),
-            action: "Withdraw approval",
-            event: crate::Event::Ungo,
+            action: "Remove Go",
         },
         Decision::Go(Approval::Inherited { go_from }) => Wording {
             label: Some(format!("Approved via {go_from}")),
             action: "Approve separately",
-            event: crate::Event::Go,
         },
         Decision::Undecided | Decision::Backlog { .. } => Wording {
             label: None,
             action: "Approve",
-            event: crate::Event::Go,
         },
     }
 }
@@ -108,6 +99,9 @@ pub(super) struct Panel {
     preview: Preview,
     disclosure: approved::Disclosure,
     receipt: Option<Receipt>,
+    receipt_root: Option<std::path::PathBuf>,
+    pub(super) menu: Option<String>,
+    reader_feedback: Option<String>,
     // Keep the clicked row in place until the watch catches up, then offer Undo in the bar.
     inline: Option<(usize, String)>,
     error: Option<String>,
@@ -152,7 +146,35 @@ impl Shell {
     }
 
     fn go_action(&mut self, action: &Action, cx: &mut Context<Self>) {
+        let index = if matches!(action, Action::Undo) && self.go.reader_feedback.is_some() {
+            let Some(index) = self.model.as_ref().and_then(|m| {
+                m.repos
+                    .iter()
+                    .position(|r| Some(&r.root) == self.go.receipt_root.as_ref())
+            }) else {
+                return;
+            };
+            index
+        } else {
+            self.repo
+        };
+        self.go_action_at(index, action, cx);
+    }
+
+    fn go_action_at(&mut self, index: usize, action: &Action, cx: &mut Context<Self>) {
         use docket_core::question::delivery::Wake;
+        let Some(root) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.repos.get(index))
+            .map(|r| r.root.clone())
+        else {
+            return;
+        };
+        if matches!(action, Action::Undo) && self.go.receipt_root.as_ref() != Some(&root) {
+            return;
+        }
+        self.go.reader_feedback = None;
         let notice = match (action, &self.go.receipt) {
             (Action::Remove(id), _) => Some(Wake::RemovedGo(id.clone())),
             (Action::Park(id), _) => {
@@ -167,7 +189,7 @@ impl Shell {
             Action::Remove(id) | Action::Park(id) => self
                 .model
                 .as_ref()
-                .and_then(|m| m.repos.get(self.repo)?.readable()?.get(id))
+                .and_then(|m| m.repos.get(index)?.readable()?.get(id))
                 .map_or(State::Locked, |ticket| self.withdrawal_state(ticket)),
             Action::Approve(_)
             | Action::Keep(_)
@@ -182,7 +204,7 @@ impl Shell {
             return;
         }
         self.go.preview = Preview::Off;
-        let result = self.persist_go(action);
+        let result = self.persist_go(index, action);
         let event = match &result {
             Ok(Some(_)) => Event::Saved,
             Ok(None) => Event::Cleared,
@@ -198,7 +220,7 @@ impl Shell {
                 Effect::Offer | Effect::Release => {
                     if let Some(wake) = notice
                         && let Some(model) = &self.model
-                        && let Some(checkout) = model.repos.get(self.repo)
+                        && let Some(checkout) = model.repos.get(index)
                     {
                         Self::wake(&checkout.root, model.coordinator(&checkout.root), wake, cx);
                     }
@@ -209,6 +231,7 @@ impl Shell {
                         None
                     };
                     if let Ok(receipt) = result {
+                        self.go.receipt_root = receipt.as_ref().map(|_| root);
                         self.go.receipt = receipt;
                     }
                     self.graph.invalidate();
@@ -220,11 +243,11 @@ impl Shell {
         }
         cx.notify();
     }
-    fn persist_go(&mut self, action: &Action) -> Result<Option<Receipt>, String> {
+    fn persist_go(&mut self, index: usize, action: &Action) -> Result<Option<Receipt>, String> {
         let checkout = self
             .model
             .as_mut()
-            .and_then(|m| m.repos.get_mut(self.repo))
+            .and_then(|m| m.repos.get_mut(index))
             .ok_or("Repository unavailable.")?;
         let Health::Readable(repo) = &mut checkout.health else {
             return Err("Repository unavailable.".into());

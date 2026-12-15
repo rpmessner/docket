@@ -3,7 +3,11 @@ use docket_core::{Repository, Role::Owner, pickup::Hold};
 use std::{fs, io::Write};
 
 fn fixture(width: f32) -> Session {
-    let mut s = Session::sized(width, 3400.);
+    sized_fixture(width, 3400.)
+}
+
+fn sized_fixture(width: f32, height: f32) -> Session {
+    let mut s = Session::sized(width, height);
     let mut model = Model::default();
     model.limits.global = Some(8);
     for name in ["alpha", "beta"] {
@@ -101,6 +105,84 @@ fn fixture(width: f32) -> Session {
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
     s
+}
+
+#[test]
+fn ticket_actions_capture() {
+    let Some(dir) = std::env::var_os("DOCKET_ACTION_SHOTS") else {
+        return;
+    };
+    for width in [658., 1198.] {
+        let mut s = sized_fixture(width, 930.);
+        s.save_offscreen_fixture(&dir, &format!("approved-{width}"));
+        s.shell.update(&mut s.app, |shell, _| {
+            shell
+                .decision_transition(crate::Event::Pick, Some("test-5".into()))
+                .unwrap()
+        });
+        s.draw();
+        if s.visible("Approval") {
+            s.hit("Approval");
+            s.draw();
+        }
+        s.save_offscreen_fixture(&dir, &format!("reader-{width}"));
+        let mut s = Session::sized(width, 930.);
+        s.hit("Epic map");
+        s.draw();
+        let position = s.bounds("tile-test-1").center();
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.draw();
+        s.draw();
+        s.save_offscreen_fixture(&dir, &format!("numbers-{width}"));
+    }
+}
+
+#[test]
+fn reader_approval_and_undo() {
+    let mut s = fixture(658.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell
+            .decision_transition(crate::Event::Pick, Some("test-5".into()))
+            .unwrap()
+    });
+    s.draw();
+    s.hit("Approval");
+    s.draw();
+    assert!(s.visible("Remove Go"));
+    s.list_key("escape");
+    assert!(!s.visible("Remove Go"));
+    s.hit("Approval");
+    s.draw();
+    s.hit("Move to Backlog");
+    s.draw();
+    assert!(s.visible("reader Backlog"));
+    s.hit("Undo");
+    s.draw();
+    assert!(s.visible("reader Approved"));
+}
+
+#[test]
+fn approval_menu_keyboard_and_build_lock() {
+    let mut s = fixture(658.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell
+            .decision_transition(crate::Event::Pick, Some("test-6".into()))
+            .unwrap()
+    });
+    s.draw();
+    s.list_key("tab");
+    s.list_key("enter");
+    assert!(s.visible("Remove Go"));
+    assert!(s.visible("Both actions are locked during a build."));
+    s.hit("Move to Backlog");
+    s.draw();
+    assert!(s.visible("reader Approved"));
+    s.hit("Approval");
+    s.draw();
+    assert!(!s.visible("Remove Go"));
 }
 
 fn pending_design(s: &mut Session) {

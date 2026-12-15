@@ -305,7 +305,18 @@ impl Shell {
             if e.keystroke.key == "escape" && !s.divider.dragging() {
                 cx.stop_propagation();
                 window.prevent_default();
-                s.navigate(Event::Close, cx);
+                if s.go.menu.take().is_some() {
+                    cx.notify();
+                } else {
+                    s.navigate(Event::Close, cx);
+                }
+            } else if e.keystroke.key == "tab" {
+                if e.keystroke.modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                cx.stop_propagation();
             }
         }))
     }

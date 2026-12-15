@@ -298,23 +298,52 @@ impl Shell {
         }))
         .on_click(cx.listener(move |s, _, w, cx| {
             cx.stop_propagation();
-            s.backlog.rows.retain(|_, r| r.state != State::Reason);
-            s.park_event((root.clone(), place), &target, Event::Ask, cx);
-            if s.parked_row((&root, place))
-                .is_some_and(|r| r.state == State::Reason)
-            {
-                let editor = cx.new(|cx| Editor::reason(t, cx));
-                editor.read(cx).focus.clone().focus(w, cx);
-                s.backlog.draft.clear();
-                cx.observe(&editor, |s, editor, cx| {
-                    if s.backlog.editor.as_ref() == Some(&editor) {
-                        s.backlog.draft.clone_from(&editor.read(cx).text);
-                    }
-                })
-                .detach();
-                s.backlog.editor = Some(editor);
-            }
+            s.begin_park(&root, place, &target, t, w, cx);
         }))
+    }
+    pub(crate) fn begin_park(
+        &mut self,
+        root: &std::path::Path,
+        place: Place,
+        target: &str,
+        t: Theme,
+        w: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.backlog.rows.retain(|_, r| r.state != State::Reason);
+        self.park_event((root.to_owned(), place), target, Event::Ask, cx);
+        if self
+            .parked_row((root, place))
+            .is_some_and(|r| r.state == State::Reason)
+        {
+            let editor = cx.new(|cx| Editor::reason(t, cx));
+            editor.read(cx).focus.clone().focus(w, cx);
+            self.backlog.draft.clear();
+            cx.observe(&editor, |s, editor, cx| {
+                if s.backlog.editor.as_ref() == Some(&editor) {
+                    s.backlog.draft.clone_from(&editor.read(cx).text);
+                }
+            })
+            .detach();
+            self.backlog.editor = Some(editor);
+        }
+    }
+    pub(crate) fn approve_parked(&mut self, root: PathBuf, id: &str, cx: &mut Context<Self>) {
+        self.park_event((root, Backlog), id, Event::MarkGo, cx);
+    }
+    pub(crate) fn reader_park(
+        &self,
+        repo: &Repository,
+        id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        [Place::Go, Backlog].into_iter().find_map(|place| {
+            let key = (repo.root.as_path(), place);
+            self.parked_row(key).filter(|r| r.id == id)?;
+            self.park_field(id, key, t, cx)
+                .or_else(|| self.park_message(key, t, cx))
+        })
     }
     pub(crate) fn park_field(
         &self,

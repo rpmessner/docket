@@ -202,14 +202,19 @@ impl Shell {
         let inherited = repo
             .go_source(&ticket.id)
             .filter(|source| source.id != ticket.id);
+        let choices = super::reader::choices(ticket);
         let mut controls = line().mt_1().text_xs();
         for (label, disabled, action) in [
             (
                 "Remove Go",
-                locked || inherited.is_some(),
+                locked || !choices.contains(&super::reader::Choice::Remove),
                 Action::Remove(ticket.id.clone()),
             ),
-            ("Move to Backlog", locked, Action::Park(ticket.id.clone())),
+            (
+                "Move to Backlog",
+                locked || !choices.contains(&super::reader::Choice::Move),
+                Action::Park(ticket.id.clone()),
+            ),
         ] {
             let key_action = action.clone();
             let button = t.compact_button(

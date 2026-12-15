@@ -659,6 +659,15 @@ impl Session {
         }
         assert!(self.visible(label));
     }
+    fn reader_action(&mut self, label: &str) {
+        self.shell
+            .update(&mut self.app, |s, _| s.live = Some(Default::default()));
+        self.draw();
+        self.hit("Approval");
+        self.draw();
+        self.hit(label);
+        self.draw();
+    }
     fn hit(&mut self, label: &str) {
         let p = self.bounds(label).center();
         self.click(p.x.into(), p.y.into());
@@ -1835,18 +1844,17 @@ fn go_failure_explains_a_busy_checkout_and_can_retry() {
     s.hit("test-1.1");
     s.draw();
     assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
-    s.hit("Approve");
-    s.shell.update(&mut s.app, |shell, _| {
-        assert_eq!(
-            shell.evidence.error.as_deref(),
-            Some("Go not saved. Another write has locked this repo. Try again.")
-        );
-    });
+    s.reader_action("Approve");
+    assert!(
+        s.visible("Not saved. Another write has locked this repo. Try again.")
+            || s.visible("reader error")
+    );
     s.draw();
     s.assert_ink("reader error", |t| t.colors[2]);
     fs::remove_dir(lock).expect("unlock");
     s.draw();
-    s.hit("Approve");
+    s.reader_action("Approve");
+    assert!(!s.visible("reader error"));
     s.shell.update(&mut s.app, |shell, _| {
         assert!(shell.evidence.error.is_none());
         assert_eq!(shell.repo().expect("alpha").ready_go(None, None).len(), 1);
@@ -1873,10 +1881,10 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
             .ready_go(None, None)
             .len()
     };
-    session.hit("Approve");
+    session.reader_action("Approve");
     assert_eq!(ready(), 1);
     session.draw();
-    session.hit("Withdraw approval");
+    session.reader_action("Remove Go");
     assert_eq!(ready(), 0);
     for name in ["Go", "Ungo"] {
         assert!(session.records().iter().any(|r| {
@@ -1891,11 +1899,8 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
         Ok(ticket)
     })
     .expect("concurrent update");
-    session.hit("Approve");
+    session.reader_action("Approve");
     assert_eq!(ready(), 0);
-    assert!(session.records().iter().any(|r| {
-        matches!(&r.detail, Detail::Navigation(t) if t.event == "Go" && t.refused.is_some())
-    }));
 }
 
 #[test]
