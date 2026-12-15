@@ -51,6 +51,89 @@ pub(super) fn propose(store: &Questions, previous: Option<String>) -> String {
         .id
 }
 
+#[test]
+fn dock_design_without_pairs() {
+    for width in [658, 1198] {
+        let mut card = Card::with_proposal(width, |store| {
+            let mut evidence = Vec::new();
+            let mut options = |name: &str| {
+                let mut change = |width| {
+                    let base = format!(
+                        "https://github.com/demo/alpha/blob/{}/test-1.1",
+                        "a".repeat(40)
+                    );
+                    let images = ["picture", "compare", "document"]
+                        .map(|mode| format!("{base}/viewer-{width}/{name}-{mode}.png?raw=true"));
+                    evidence.extend(images.clone());
+                    images
+                };
+                format!(
+                    r#"{{"viewer-658":{:?},"viewer-1198":{:?}}}"#,
+                    change(658),
+                    change(1198)
+                )
+            };
+            let mapping = format!(
+                r#"{{"Toolbar":{},"Dock":{}}}"#,
+                options("toolbar"),
+                options("dock")
+            );
+            store
+                .create_design(
+                    Draft {
+                        ticket: Some("test-1.1".into()),
+                        pull: None,
+                        kind: Kind::Design,
+                        title: "Where should the viewer tools go?".into(),
+                        ask: "Compare viewer-658 and viewer-1198.".into(),
+                        recommendation: Some("Dock".into()),
+                        options: vec!["Toolbar".into(), "Dock".into()],
+                        evidence,
+                        asked_by: None,
+                    },
+                    serde_json::from_str(&mapping).unwrap(),
+                    None,
+                )
+                .unwrap()
+                .header
+                .id
+        });
+        card.s
+            .app
+            .simulate_window_scale_factor_change(card.s.handle.into(), 1.);
+        card.click("View 12 images");
+        let reason = "No complete Before / After rows. Showing single screenshots.";
+        let dock = card.s.bounds("viewer dock");
+        for item in ["Toolbar", "Dock", "1 of 6", "Paired", reason, "Close"] {
+            let b = card.s.bounds(item);
+            assert!(
+                b.top() >= dock.top()
+                    && b.bottom() <= dock.bottom()
+                    && b.left() >= dock.left()
+                    && b.right() <= dock.right()
+            );
+        }
+        card.capture("dock-design");
+        card.click("Paired");
+        card.click("Dock");
+        assert!(
+            card.s
+                .state()
+                .viewer
+                .unwrap()
+                .contains("viewer-658/dock-picture")
+        );
+        card.s.list_key("right");
+        assert!(
+            card.s
+                .state()
+                .viewer
+                .unwrap()
+                .contains("viewer-658/dock-compare")
+        );
+    }
+}
+
 fn pictures(dir: &std::path::Path) {
     crate::pulls::tests::stub(
         dir,
@@ -219,7 +302,7 @@ fn switching_options_keeps_after_despite_identical_before_images() {
         }
         if paired {
             card.click("View 8 images");
-            card.click("→");
+            card.click("Next");
             card.click("Paired");
         } else {
             card.click("Review options");
@@ -257,8 +340,8 @@ fn switching_options_keeps_the_change_or_falls_back_if_the_side_is_unavailable()
     let mut card = Card::new(1198);
     fs::File::create_new(card.s.dir.path().join("fail")).unwrap();
     card.click("View 8 images");
-    card.click("→");
-    card.click("→");
+    card.click("Next");
+    card.click("Next");
     assert!(
         card.s
             .state()
@@ -269,7 +352,7 @@ fn switching_options_keeps_the_change_or_falls_back_if_the_side_is_unavailable()
     card.click("Bars");
     assert!(card.s.state().viewer.unwrap().contains("Alert/bars-before"));
     card.click("Peaks");
-    card.click("→");
+    card.click("Next");
     assert!(card.s.state().viewer.unwrap().contains("Alert/peaks-after"));
     // Alert/bars-after failed to load, so use the first available Bars image.
     card.click("Bars");
@@ -312,9 +395,9 @@ fn design_card_at_both_widths() {
         );
         card.click("Bars");
         assert!(card.s.state().viewer.unwrap().contains("Trend/bars-before"));
-        card.click("→");
+        card.click("Next");
         assert!(card.s.state().viewer.unwrap().contains("Trend/bars-after"));
-        assert_eq!(card.s.bounds("Close").top(), card.s.bounds("→").top());
+        assert_eq!(card.s.bounds("Close").top(), card.s.bounds("Next").top());
         card.capture("slideshow");
         card.click("Close");
         card.check(None);

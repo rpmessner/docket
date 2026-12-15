@@ -2,7 +2,7 @@ use super::*;
 
 mod advisory;
 mod screenshots;
-mod timeline;
+pub(super) mod timeline;
 use crate::pulls::tests::{SAMPLE, stub};
 
 fn capture(s: &mut Session, width: u32, view: &str) {

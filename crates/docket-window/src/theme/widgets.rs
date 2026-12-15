@@ -57,6 +57,7 @@ icons! {
     Github => "github", Layers => "layers", Working => "loader-circle", Question => "messages-square",
     Monitor => "monitor", Refresh => "refresh-cw", Server => "server", Square => "square",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
+    Plus => "plus", Minus => "minus", Fit => "scan", External => "external-link",
 }
 
 impl Theme {

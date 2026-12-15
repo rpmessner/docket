@@ -13,6 +13,7 @@ mod board_lanes;
 mod colours;
 mod design;
 mod divider;
+mod dock;
 mod finished;
 mod graph_input;
 mod history;
@@ -2526,7 +2527,7 @@ fn drawer_document_and_back_from_both_screens() {
             test.state().screen,
             if graph { "GraphDocument" } else { "Document" }
         );
-        test.hit("Back to test-1.1");
+        test.hit("Back to ticket");
         assert_eq!(test.state().screen, reading);
         assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
     }

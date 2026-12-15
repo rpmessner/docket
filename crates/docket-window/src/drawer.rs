@@ -161,36 +161,64 @@ impl Shell {
         )
     }
 
-    pub(super) fn ticket_reading(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
-        let mut bar = div().flex().items_center().flex_none().gap_2();
-        if let Some(id) = self.ticket_id() {
-            if self.screen.document() {
-                bar = bar.child(
-                    t.button("back", format!("Back to {id}"), false)
-                        .bg(rgb(t.background))
-                        .text_color(rgb(t.accent))
-                        .min_w_0()
-                        .truncate()
-                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
-                );
-            } else {
-                bar = bar.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(rgb(t.foreground))
-                        .child(crate::selection::Pane::Title.plain(cx, id.to_owned())),
-                );
-            }
+    fn reading_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
+        use crate::{kit, theme::Icon};
+        let bar = div().flex().items_center().flex_none().gap_2();
+        if self.screen.document() {
+            return bar
+                .map(crate::hit!("document dock"))
+                .p_2()
+                .rounded(px(8.))
+                .bg(rgb(t.chrome))
+                .when_some(self.ticket_id(), |d, id| {
+                    d.child(kit::icon_button(
+                        t,
+                        "back",
+                        "Back to ticket",
+                        Icon::Left,
+                        32.,
+                        kit::State::Rest,
+                        cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx)),
+                    ))
+                    .child(
+                        div()
+                            .map(crate::hit!("document ticket"))
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .text_color(rgb(t.accent))
+                            .child(id.to_owned()),
+                    )
+                })
+                .child(div().flex_1())
+                .child(kit::icon_button(
+                    t,
+                    "close",
+                    "Close",
+                    Icon::Error,
+                    32.,
+                    kit::State::Rest,
+                    cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx)),
+                ));
         }
-        bar = bar.when(self.screen.document(), |b| b.child(div().flex_1()));
-        bar = bar.child(
+        bar.when_some(self.ticket_id(), |bar, id| {
+            bar.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(t.foreground))
+                    .child(crate::selection::Pane::Title.plain(cx, id.to_owned())),
+            )
+        })
+        .child(
             t.button("close", "Close".into(), false)
                 .flex_none()
                 .bg(rgb(t.background))
                 .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx))),
-        );
+        )
+    }
+    pub(super) fn ticket_reading(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
         let mut content = div()
             .id("ticket")
             .map(crate::hit!("reader body"))
@@ -221,7 +249,9 @@ impl Shell {
             .p_4()
             .when(self.split_visible(), |reader| reader.px(px(10.)))
             .gap_2()
-            .child(bar)
+            .when(!self.screen.document(), |reader| {
+                reader.child(self.reading_bar(t, cx))
+            })
             .when(!self.screen.document(), |reader| {
                 reader.children(self.ticket_id().and_then(|id| repo.get(id)).map(|ticket| {
                     div()
@@ -253,6 +283,7 @@ impl Shell {
                     .child(e.replacen("Go not saved.", "Approval not saved.", 1))
             }))
             .child(content)
+            .when(self.screen.document(), |d| d.child(self.reading_bar(t, cx)))
     }
     fn question_link(
         &self,
