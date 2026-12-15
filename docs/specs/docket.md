@@ -567,9 +567,9 @@ Screen states and their words:
     does not reset the timer.
 
     `ready --go --json` keeps ready semantics (no running builds), adds `pickup` and any
-    active `hold`, and reports `pulls_checked: false`. `capacity.next` takes only unclaimed
+    active `hold`, and reports `pulls_checked` for the open pull listing. `capacity.next` takes only unclaimed
     `ready --go` IDs, in order, up to the free slots. `excluded` counts otherwise ready
-    approvals by pickup (`held`, `waiting_on_you`, `building`, `waiting_for_slot`, plus
+    approvals by pickup (`held`, `in_review`, `waiting_on_you`, `building`, `waiting_for_slot`, plus
     `turn_ended`, `build_blocked`, `build_error` when nonzero). The latter three need
     coordinator attention, not a second dispatch. Show their labels on Board cards.
     The Board's Building lane groups claimed work, including **turn ended · awaiting
@@ -578,9 +578,11 @@ Screen states and their words:
     `ready --go --json`: `limit_unset` without a global limit, otherwise `limit_reached`
     when the global or repo cap binds, including overflow behind higher-ranked IDs.
     Slot waits do not trigger unclaimed notices. Board counts them in Blocked.
-    Without Herdr, `next` is empty and `excluded` is null. The CLI never calls GitHub. Its
-    `--unclaimed` filter therefore cannot rule out a pull request. Only the window uses
-    the existing pull listing, including already-approved pulls still open on GitHub.
+    Without Herdr, `next` is empty and `excluded` is null. `ready --go` and `capacity`
+    use the same open pull listing as `stalled`. A match on otherwise unclaimed work
+    gives `in_review` before slot ranking, excluding it from `--unclaimed` and `next`.
+    If the listing fails or is unavailable, use local evidence alone (`pulls_checked: false`).
+    Plain `ready` lists unblocked tickets regardless of review, without a pickup label.
 
 33b. (docket-sjo) A plan edge is a bare ID in `blocked_by` on the waiting ticket only.
     Local IDs stay local. For a different prefix, use the configured checkout lookup
@@ -743,7 +745,7 @@ Screen states and their words:
     | Open question, then open owner step (including an active owner hold) | `asked`: id | `waiting_on_you` (`held` if also held for a ticket or re-scope) |
     | Re-scope hold without a wait target, strictly older than 60 minutes | `stalled`: ticket ID as root, why includes hold reason | `held` |
     | Other active hold (including re-scope at exactly 60 minutes) | `held`: reason | `held` |
-    | Open pull naming the ID in head branch, title or body | `in_review`: pull number | window: `waiting_on_you` for a branch match; CLI: — |
+    | Open pull naming the ID in head branch, title or body | `in_review`: pull number | window: `waiting_on_you` for a branch match; CLI: `in_review` without a build terminal |
     | Live build reporting `error` | `build_error`: terminal | `build_error` |
     | Live build reporting `blocked` | `build_blocked`: terminal | `build_blocked` |
     | Live build reporting `done` or `idle` | `turn_ended`: terminal | `turn_ended` |
@@ -752,8 +754,8 @@ Screen states and their words:
     | Otherwise | `stalled`: root cause ID and why | `unclaimed` if ready |
 
     A coordinator can stop while the owner decides on an open pull, even if the build
-    terminal sits idle. `ready --go` and `capacity` do not fetch pulls (33a): a pull alone
-    cannot override their terminal evidence. Use `stalled` for the stop decision.
+    terminal sits idle. In `ready --go` and `capacity` a pull alone cannot override
+    terminal evidence. Use `stalled` for the stop decision.
 
     `turn_ended`, `build_blocked` and `build_error` count as stalled, not accounted for.
     Ignore closed blockers. A stalled or legacy unmarked blocker stalls its dependants. Name the

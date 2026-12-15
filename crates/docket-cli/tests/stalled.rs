@@ -91,6 +91,11 @@ esac"#,
                 r#"#!/bin/sh
 [ "$1 $2" = 'pr list' ] || exit 1
 [ -f pull ] || exit 1
+read -r response < pull
+case "$response" in
+closed|merged) echo '[]'; exit 0;;
+invalid) echo 'not json'; exit 0;;
+esac
 body=docket-dnc.37.3
 branch=docket-dnc.380
 if [ -s pull ]; then body=docket-dnc.380; branch=docket-dnc.37.3; fi
@@ -225,6 +230,50 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
     }
 
     #[test]
+    fn review_without_terminal_agrees_across_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        assert_turn(root, "", "stalled", Some("unclaimed"), 0);
+        for (response, reviewed, checked) in [
+            ("branch", true, true),
+            ("closed", false, true),
+            ("", true, true), // body only
+            ("merged", false, true),
+            ("branch", true, true),
+            ("invalid", false, false),
+        ] {
+            fs::File::create(root.join("pull"))
+                .unwrap()
+                .write_all(response.as_bytes())
+                .unwrap();
+            let (kind, pickup) = if reviewed {
+                ("in_review", "in_review")
+            } else {
+                ("stalled", "unclaimed")
+            };
+            assert_turn(root, "", kind, Some(pickup), 0);
+            let ready = run(root, &["ready", "--go", "--json"]);
+            assert!(ready.contains(&format!("\"pulls_checked\":{checked}")));
+            let free = run(root, &["ready", "--go", "--unclaimed", "--json"]);
+            assert_eq!(free.contains(ROOT), !reviewed);
+            assert!(run(root, &["ready", "--json"]).contains(ROOT));
+        }
+    }
+
+    #[test]
+    fn review_frees_the_first_slot_for_the_next_ticket() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        run(root, &["build-limit", "1", "--owner"]);
+        run(root, &["update", ROOT, "--priority", "0"]);
+        add_wait(root, "pull");
+        assert_turn(root, "", "in_review", Some("in_review"), 0);
+        assert!(run(root, &["capacity", "--json"]).contains(LONE));
+    }
+
+    #[test]
     fn build_turns_agree_across_commands() {
         for (wait, kind, pickup) in [
             ("question", "asked", Some("waiting_on_you")),
@@ -246,7 +295,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
                 ("blocked", "build_blocked"),
                 ("error", "build_error"),
             ] {
-                // Only stalled reads pull requests; ready and capacity stay offline.
+                // A stopped terminal still needs coordinator attention in the queue.
                 assert_turn(root, state, kind, pickup.or(Some(stopped)), 0);
             }
             assert_turn(root, "working", "building", None, 1);
