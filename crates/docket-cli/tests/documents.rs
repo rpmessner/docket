@@ -1,3 +1,4 @@
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
@@ -92,7 +93,14 @@ mod tests {
             for part in ["tickets/", "docket.toml", prefix] {
                 assert!(text.contains(part), "{text}");
             }
-            assert!(docket(root, &["new", "First"]).status.success());
+            assert!(
+                docket(
+                    root,
+                    &["new", "First", "--body", super::fixtures::proposal()]
+                )
+                .status
+                .success()
+            );
             let original = fs::read(&config).expect("config");
             fs::rename(&tickets, root.join("saved")).expect("move tickets");
             assert_eq!(
@@ -421,7 +429,7 @@ mod tests {
 
         let repo = fixture();
         let root = repo.path();
-        let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        let ticket = include_str!("../../docket-core/tests/fixtures/complete.ticket");
         let write = |dir: &Path, id: &str, body: &str| {
             let path = dir.join(format!("tickets/{id}.md"));
             put(
@@ -429,6 +437,7 @@ mod tests {
                 ticket
                     .replace("test-1", id)
                     .replace("status: open", "status: deferred")
+                    + "## Details\n"
                     + body,
             )
             .expect("ticket");
@@ -501,7 +510,7 @@ mod tests {
         let repo = fixture();
         let root = repo.path();
         let file = root.join("tickets/test-1.md");
-        let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+        let ticket = include_str!("../../docket-core/tests/fixtures/complete.ticket")
             .replace("status: open", "status: deferred");
         put(
             &file,

@@ -48,6 +48,10 @@ impl Repository {
         self.kept.get(id)?.at.split_once('T').map(|(date, _)| date)
     }
 
+    pub(crate) fn waiting_for_approval(&self, ticket: &Ticket) -> bool {
+        ticket.unmarked() || (ticket.is_backlogged() && self.needs_decision(ticket))
+    }
+
     pub(crate) fn needs_decision(&self, ticket: &Ticket) -> bool {
         let from = match ticket.decision() {
             Decision::Backlog { .. } => State::Backlog,

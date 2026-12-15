@@ -560,6 +560,51 @@ pub(crate) fn graph(graph: &docket_core::graph::Graph<'_>, use_json: bool) -> io
     }
     Ok(())
 }
+pub(crate) fn repair(
+    command: &str,
+    problem: &docket_core::work_approval::Incomplete,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    let id = &problem.id;
+    let gaps = problem.diagnostics();
+    if command == "new" {
+        writeln!(out, "docket new: nothing saved. {gaps}")?;
+        writeln!(
+            out,
+            "Retry the same command with --body containing these headings in order."
+        )?;
+    } else {
+        writeln!(out, "docket {command} {id}: nothing saved. {gaps}")?;
+        writeln!(
+            out,
+            "Read docket show {id}. Preserve Notes and existing labels. Both options replace their contents."
+        )?;
+        if command == "update" {
+            writeln!(
+                out,
+                "Retry docket update {id} with the corrected --body and all intended options."
+            )?;
+        } else {
+            writeln!(
+                out,
+                "Repair with docket update {id} --body TEXT [--labels NAMES], then retry the original action."
+            )?;
+        }
+    }
+    writeln!(
+        out,
+        "For Yes, include design in --labels. For No, the ticket must not be marked design."
+    )?;
+    writeln!(
+        out,
+        "Put your answer below each heading. Replace the prompts, not the headings."
+    )?;
+    for (heading, prompt) in docket_core::work_approval::PARTS {
+        writeln!(out, "{heading}\n{prompt}")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn error(error: &impl std::fmt::Display) -> io::Result<()> {
     writeln!(io::stderr().lock(), "error: {error}")
 }

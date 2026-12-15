@@ -402,12 +402,12 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "new",
         "Create a ticket.",
-        "<title> [options]",
-        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nInherits Go from an approved epic; otherwise starts in Backlog.",
+        "<title> --body TEXT [options]",
+        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nInherits Go from an approved epic; otherwise starts in Backlog.\nUse the headings below in order, even for chores and children. Answer each\nbefore ## Notes. For visual changes (including copy), answer Yes and include\ndesign in --labels. Otherwise answer No without design.",
         FIELDS,
         [
-            "new 'Fix search' --type bug",
-            "new --title 'Index notes' --parent app-1"
+            "new 'Fix search' --type bug --body '## For you\nSearch finds archived notes.\n## Why now\nPast decisions are hard to find.\n## Touches\nSearch index.\n## Leaves alone\nSorting.\n## How to check\nArchive a note and find it by title.\n## Risk or cost\nMore disk space.\n## Visual change\nNo'",
+            "new --title 'Index notes' --parent app-1 --body \"$(cat proposal.md)\""
         ],
         TICKET
     ),
