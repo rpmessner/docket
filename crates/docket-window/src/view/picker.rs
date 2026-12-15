@@ -386,13 +386,42 @@ impl Shell {
                 .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx)))
         };
         if model.repos.len() <= 5 {
+            let fixed = row().child(self.machine_bar(t, cx)).child(button(cx));
+            // Two gutters and the two gaps not included in the measured row.
+            let available = u32::from(self.size.width)
+                .saturating_sub(40)
+                .saturating_sub(width(fixed, window, cx));
+            // Compact picker padding from 14 to 4 on each side before scrolling.
+            let compact = available.saturating_add(20);
+            let mut needed = 0_u32;
+            let mut whole = 0;
+            let mut include = |item_width: u32| {
+                if needed > 0 {
+                    needed = needed.saturating_add(8);
+                }
+                needed = needed.saturating_add(item_width);
+                if needed <= compact {
+                    whole = needed;
+                }
+            };
+            for (i, request) in model.requests.iter().enumerate() {
+                let item = row().child(Self::request_button(t, i, request, cx));
+                include(width(item, window, cx));
+            }
             for (i, r) in model.active_projects() {
+                let item = row().child(self.repo_button(t, i, r, cx));
+                include(width(item, window, cx));
                 switcher = switcher.child(self.repo_button(t, i, r, cx));
             }
-            return header
-                .child(div().flex_1())
-                .child(switcher)
-                .child(button(cx).flex_none());
+            // Leave the next project entirely beyond the initial viewport.
+            if needed > compact && (whole > 0 || model.requests.is_empty()) {
+                switcher = switcher.max_w(gpui::Pixels::from(whole));
+            }
+            return header.child(div().flex_1()).child(switcher).child(
+                button(cx)
+                    .flex_none()
+                    .when(needed > available, Styled::px_1),
+            );
         }
         let fixed = row()
             .child(self.machine_bar(t, cx))
