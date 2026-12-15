@@ -1135,6 +1135,13 @@ fn graph_arrows_stop_at_category_ends() {
         }
         s.hit("←");
         assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+        s.hit("Epic map");
+        s.hit("All");
+        s.hit("tile-test-2");
+        for arrow in ["←", "→"] {
+            s.hit(arrow);
+            assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        }
     }
 }
 
@@ -1157,11 +1164,10 @@ fn graph_arrows_follow_the_open_epic_after_it_finishes() {
     assert_eq!(s.state().epic.as_deref(), Some("test-1"));
     let tickets = s.dir.path().join("alpha/tickets");
     let done = fs::read_to_string(tickets.join("test-4.1.md")).expect("finished child");
-    fs::write(
-        tickets.join("test-1.1.md"),
-        done.replace("test-4", "test-1"),
-    )
-    .expect("finish");
+    fs::File::create(tickets.join("test-1.1.md"))
+        .expect("child")
+        .write_all(done.replace("test-4", "test-1").as_bytes())
+        .expect("finish");
     reload_override(&mut s);
     assert_eq!(s.state().epic.as_deref(), Some("test-1"));
     s.hit("→");

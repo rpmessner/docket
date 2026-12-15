@@ -283,10 +283,11 @@ fn selected_epic_survives_reload_while_another_tab_is_visible() {
     };
     reload(&mut s);
     s.graph();
-    let first = s.state().epic;
-    s.hit("→");
+    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+    s.hit("Epic map");
+    s.hit("tile-test-2");
     let selected = s.state().epic;
-    assert_ne!(selected, first);
+    assert_eq!(selected.as_deref(), Some("test-2"));
     s.hit("List");
     reload(&mut s);
     s.graph();
