@@ -20,8 +20,8 @@ Use `docket repo withdraw` to retract a pending request.
 ## Pick and finish work
 
 `docket ready` means unblocked, not approved. Use `docket ready --go --json`
-for work the owner approved directly or via an epic. Agents must never change
-marks on real repos. Never pass `--owner`. `docket ui send go ID` and
+for work the owner approved directly or via an epic. Agents must never grant or revoke
+Go on real repos. Never pass `--owner`. `docket ui send go ID` and
 `docket ui send ungo ID` act as the owner: scratch tests only, with that ticket open.
 
 Only an open window sends coordinator wakes. It notices new `ready --go`
@@ -57,6 +57,10 @@ Use `docket check --all` before staging documents. Plain `check` validates
 all tickets, newly staged documents and legacy folders. New documents in
 legacy folders fail both checks even before staging.
 
+Coordinators only: once a ticket is closed in the main checkout, run
+`docket check --clean-closed ID` there to remove only its stale Go mark.
+No `--owner` flag is needed.
+
 Pick an open non-epic from ready (priority 0 first). If none qualify, inspect
 `docket ls --status in_progress` and `docket tree`. Verify the work before
 closing. For new work use `docket new 'Fix search'` and keep the returned id.
@@ -71,26 +75,17 @@ requires `--ticket`. A GitHub pull request URL in the title, ask or evidence is
 allowed for other decisions unless the title or ask includes the whole word
 merge, approve, land or ship (case-insensitive).
 
-For `watch`-only repos, Approve writes a local record, never a question. Run
-`docket pull show <url> --json` before merging. Require approved=true, by=owner,
-source=window, a timestamp at and an exact pull URL. On error or missing approval,
-stop. Never substitute this command for question verification in `repos`.
+Approve saves a receipt for the displayed head and notifies the coordinator:
 
-For `repos`, Approve records a confirm question with the pull request URL as `pull` and in
-`evidence`. The owner's `accept` answer satisfies the merge-approval hook.
-The window sends the repo's coordinator this notice:
+    [docket pull] Approved. Verify: docket pull show <url> --json
 
-    [docket question <id>] answered accept. Run: docket question show <id>
-
-For a terminal in `done` or `error`, the notice omits the answer:
-
-    [docket question <id>] answered. Run: docket question show <id>
-
-Run `docket question show <id> --json` before merging. Merge only if `kind` is
-`confirm`, `status` is `answered`, `answer` is `accept` and `pull` exactly matches
-the pull request URL. There is no Decline button. A written refusal such as
-`{"write":"no"}` is not `accept`. `[docket] <repo> #<number> closed without merge`
-means stop.
+Run `docket pull show <url> --json`. Require exit zero and exactly five keys:
+version=1, pull matching the exact URL, head equal to the full current GitHub
+commit ID, approved=true and reason=owner_approved. Otherwise stop. Old answers,
+legacy receipts and notices never authorize a merge. A changed head needs a
+fresh click. Use one literal --match-head-commit pin for that head. Never defer.
+Stop during cutover. Do not merge watch-only pulls until both guards have
+passed identical exact-version checks and enabled watch.
 
 ## Ask the owner and wait
 
@@ -109,6 +104,22 @@ inspect status:
 - answered: read answer or run `docket question show <id>`.
 - needs_evidence: run `docket question evidence <id> <repo-path>` and wait again.
 - withdrawn: stop. To withdraw an obsolete request use `docket question withdraw <id>`.
+
+## Ticket design proposals
+
+Upgrade all readers before creating a design: older versions reject the entire
+question list. Use question new --ticket ID --kind design with --title, --ask,
+one --option per choice and --design-options JSON, for example:
+
+    {"Blue":{"badge":["URL"]},"Neither":{}}
+
+Name each change in the ask. Replace URL with a same-origin image:
+https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true
+Use 40 lowercase hex digits. Repeat --evidence URL in option and change order.
+To revise, withdraw an unanswered proposal first; pass --supersedes QUESTION
+on the new one. Only a current owner pick of a pictured option counts.
+Check question show QUESTION --json for design_approved, proposal and
+approved_option. This is neither Go nor permission to merge.
 
 ## Window notifications
 

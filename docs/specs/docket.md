@@ -178,6 +178,8 @@ accepts a request. `watch` alone does not count as a ticket repo.
 
 ### Questions
 
+For proposals, dispatch and captures before Approve, see [Design approval](design-approval.md).
+
 The Decisions pane opens on **Questions**. The tab row keeps its normal height and 13 px labels. When tabs overflow, the wheel, drag and edge chevrons scroll by whole tabs without changing selection. Each chevron uses the underline color if it hides the selected tab and shows the sum of hidden pending counts (omit zero, cap at 99+, exclude Answered). Opening, selecting a tab or resizing reveals the selection.
 
 Board, List, Graph, Timeline, Backlog and Answered inset headers and rows 16 logical pixels
@@ -209,6 +211,9 @@ create a history entry. Typing or changing the filter does not. Keep the list po
     request. Only `confirm` may concern a `pull`, a canonical `https://github.com/OWNER/REPO/pull/NUMBER`
     URL. Creation adds it to evidence. A second pull request URL would authorize another merge
     and is refused. Files omit the unused field; JSON returns it as null.
+    The ticket-only `design` kind adds named pictured options and a replayed verdict
+    in `question show --json`. See [Design approval](design-approval.md#proposal-and-answer)
+    for its format and rollout. It cannot authorize a merge.
 19. (agent call) Commands: `docket question new` (requires `--ticket`, kind, title and ask; refuses `--pull`; evidence and
     recommendation strongly expected and warned about when missing), `ls`, `show`, `answer`, `withdraw`,
     `evidence` (the asker adds evidence, returning a `needs evidence` question to `open`), `reopen`
@@ -218,7 +223,7 @@ create a history entry. Typing or changing the filter does not. Keep the list po
 20. (user) Answering in the window writes the answer to the file first, then sends it to the asking
     session's terminal through Herdr. The file is the record; the message only wakes the asker. If the
     send fails, the answer is still recorded, the card says it was not delivered, and `wait` still returns.
-21. (agent call) A recorded approval of a merge question is what allows a merge. The global hook blocks
+21. (legacy; superseded by [single approval](pull-approval.md)) Before cutover the global hook blocks
     `gh pr merge` unless `docket question ls --json` reports an accepted `confirm` question with that
     exact pull request URL in evidence. The final `accept` history entry's optional `head` must equal
     the full current GitHub `headRefOid`. No earlier entry counts after reopening. Headless records
@@ -276,14 +281,20 @@ Rules, in the owner's terms:
     repeat an attempted send. Missing Herdr never undoes an answer. The interim tickets view inside
     Herdr is retired at cutover.
 22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
-    checkout. GitHub stays the source of truth. For `repos`, Approve records an accepted confirm question
-    about the pull request in one click, reusing an open, unambiguous confirmation for its URL.
+    checkout. GitHub stays the source of truth. Approve writes one [receipt](pull-approval.md)
+    for this URL and head. It does not answer or create a question.
     On both `repos` and `watch`, save the displayed head. Any change, even a clean base update,
     makes the pull wait again, including its badge and notices. Show “Approved at an earlier version”
     and the number of new commits (GitHub compare `ahead_by` from the last approved head). If the
     comparison fails say “changed since you approved”; if no head was recorded say the previous
     commit is unknown. Offer Approve again under the usual check and conflict rules.
     An inferred ticket is a hint, never required or created. Approve never reviews or merges on GitHub.
+    On a resting project pull card, show “View N screenshots” in the header without changing card
+    height (docket-1ob, owner choice A, docket-q-54eb0bb16417919b). Count the reader’s distinct
+    eligible images, including tables, without fetching them. Omit the button at zero. Clicking loads
+    only that pull’s gallery, shows progress, then opens the slideshow at the first available image.
+    Report unavailable images on the card and offer Retry if none load. Escape returns to the same
+    list position. Viewing screenshots neither opens the reader nor records a decision.
     Herdr notices require a match by canonical Git common directory. Linked worktrees count.
     Answers (including direct replies in 22b), Go and triage require `repos`. Only pull notices
     (approval, merged, closed) also accept `watch`. For all other notices a watch-only match
@@ -317,16 +328,10 @@ Rules, in the owner's terms:
     Show only a resolved coordinator's name in the status line, never Start or Choose controls.
     Preserve the normal split preference.
 
-    Watched Approve publishes once per head (`pulls/<owner>/<repo>/<number>/<head>.json`), leaving
-    the old `<number>.json` readable, before sending the coordinator a pointer. Unlike decision 21,
-    this is never a question. Read `docket pull show <url> --json` before merging a watched
-    pull. Require `approved: true`, `by: "owner"`, `source: "window"`, a timestamp `at`,
-    `kind: "confirm"`, `status: "answered"`, `answer: "accept"`, exact `pull` and that URL
-    alone in `evidence`, and `head` equal to GitHub's current head. `show` reports the latest local
-    receipt, not a live lookup. It is not evidence for the question-based guard. Missing means
-    `approved: false`; invalid records fail. Neither a
-    message nor a successful exit alone authorizes merging. This trusts local files, not
-    authenticated authorship. It does not change external merge hooks.
+    Watched Approve writes only to the local data directory, never the checkout.
+    Both stores use the same [live verdict](pull-approval.md#contract-for-the-guards).
+    Legacy history, a message or a successful exit alone never authorizes merging.
+    Refuse agent merges for watch-only targets until both guards pass identical tests.
 
 22d. While the window runs, new open questions and unapproved pull requests raise normal desktop
     notifications with the repo and title (plus the pull number). Startup sends at most one count
@@ -628,8 +633,8 @@ Screen states and their words:
     | Use epic approval | Inherit approval from an approved epic or stay in Backlog and explain why. |
 
     Closing in a linked worktree keeps the shared mark. `check` warns that it is stale there.
-    Closing in the main checkout clears it. When the coordinator brings the closed file to
-    main, run `docket check --clean-closed ID` there. Under the write and store locks, verify
+    Closing in the main checkout clears it. Only coordinators run
+    `docket check --clean-closed ID`, in the main checkout once the ticket is closed there. Under the write and store locks, verify
     the named ticket is closed, then remove only its stale mark. No owner flag is needed.
     Repeating succeeds. Refuse a linked checkout, missing ticket or any non-closed status.
     Go marks are shared, but ticket files belong to one checkout. Run `go` (grant, clear or
@@ -650,6 +655,8 @@ Screen states and their words:
     `docket go ID --clear --owner` before editing. Never dispatch a parked ticket. Undo cannot
     park over a later mark or restore a revoked mark. Use owner triage, not `update --status
     deferred`, to park directly marked work.
+
+    See [Work approval](work-approval.md) for the proposed filing rules and cards that replace the reason preview.
 
     (docket-s2p) New is a subset of Backlog, not a third status. Filing without approval
     requests a decision. Lead Work approvals with **New, needs your decision**, including epics. Show

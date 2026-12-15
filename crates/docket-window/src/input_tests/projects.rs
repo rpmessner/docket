@@ -19,13 +19,7 @@ pub(super) fn capture(s: &mut Session, name: &str) {
     let Some(dir) = std::env::var_os("DOCKET_PICKER_SHOTS") else {
         return;
     };
-    let png = s
-        .shell
-        .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
-    fs::File::create_new(std::path::Path::new(&dir).join(format!("{name}.png")))
-        .expect("new capture")
-        .write_all(&png)
-        .expect("png");
+    s.save_offscreen_fixture(dir, name);
 }
 
 #[test]
@@ -646,11 +640,7 @@ fn all_projects_keeps_ticket_project_and_routes_decisions() {
     s.hit("Approve");
     s.draw();
     let other = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
-    assert!(other.list().expect("cards").iter().any(|q| q.approves(
-        "https://github.com/demo/beta/pull/7",
-        HEAD,
-        false
-    )));
+    assert_approved(&other, "https://github.com/demo/beta/pull/7", HEAD);
     assert_eq!(store.list().expect("alpha").len(), 1);
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
 }

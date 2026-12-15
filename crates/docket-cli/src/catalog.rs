@@ -71,7 +71,17 @@ const ASK: &[Flag] = &[
     (
         "--kind",
         "KIND",
-        "Required. confirm, choice, multi or text.",
+        "Required. confirm, choice, design, multi or text.",
+    ),
+    (
+        "--design-options",
+        "JSON",
+        "Design only. Map each option to change names and their image URL arrays.",
+    ),
+    (
+        "--supersedes",
+        "ID",
+        "Design only. Replace the current answered or withdrawn proposal.",
     ),
     ("--title", "TEXT", "Required. Short decision title."),
     ("--ask", "TEXT", "Required. Full question for the owner."),
@@ -127,9 +137,9 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "pull",
-        "Read local approvals and requests for fixes.",
+        "Check pull approvals and read requests for fixes.",
         "show <url> | sent-back [url]",
-        "Read the owner's decision outside the checkout.",
+        "Show checks the live pull for configured repositories. Sent-back reads local history.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "Approval for the exact URL."
@@ -137,12 +147,12 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "pull show",
-        "Read a watched pull request's approval.",
+        "Check the live pull and show watched approval history.",
         "<url>",
-        "Only for watch entries. For repos with tickets verify the answered question instead.",
+        "Only an owner receipt for the exact open URL and current head counts.\nQuestions and legacy watch receipts are history only.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
-        "approved, pull and, if accepted, at, by, source and confirmation evidence."
+        "version, pull, head, approved and reason. Require version 1, exact URL and head, approved true and reason owner_approved."
     ),
     command!(
         Read,
@@ -294,7 +304,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "check",
         "Validate tickets and document paths.",
-        "[--all]",
+        "[--all] [--clean-closed ID]",
         "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
         &[
             (
@@ -305,7 +315,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--clean-closed",
                 "ID",
-                "Remove one stale Go mark after the ticket is closed in the main checkout. Run there only."
+                "Coordinators only: once the ticket is\n                          closed in the main checkout, run there to remove\n                          only its stale Go mark."
             ),
             (
                 "--clean-go",
@@ -770,7 +780,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "question new",
         "Record a question for the owner.",
         "[options]",
-        "For merges, open the pull request with try-it steps in the body, then stop.\nThe owner clicks Approve on the Pull requests tab. If the repo isn't listed,\nname the pull request in chat or ask for the repo to be added.\nDo not file a question. --pull is refused, as is a GitHub pull request URL\nin the title, ask or evidence with merge, approve, land or ship in the title\nor ask.\nSee docket --skill for verification.\n\nUse confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.",
+        "For merges, open the pull request with try-it steps in the body, then stop.\nThe owner clicks Approve on the Pull requests tab. If the repo isn't listed,\nname the pull request in chat or ask for the repo to be added.\nDo not file a question. --pull is refused, as is a GitHub pull request URL\nin the title, ask or evidence with merge, approve, land or ship in the title\nor ask.\nSee docket --skill for verification.\n\nUse confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.\nFor design, name each change in the ask and list each pinned GitHub PNG\nas --evidence in option and change order. See docket --skill.",
         ASK,
         [
             "question new --ticket app-1 --kind choice --title 'Format' \\\n    --ask 'Which format?' --option CSV --option JSON --recommend CSV --evidence app-1",

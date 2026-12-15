@@ -36,9 +36,14 @@ mod tests {
         }
         for verb in ["go", "check", "ready"] {
             let page = help(&[verb, "--help"]);
-            for hidden in ["--migrate", "--clean-", "--unmarked", "park-unmarked"] {
+            for hidden in ["--migrate", "--clean-go", "--unmarked", "park-unmarked"] {
                 assert!(!page.contains(hidden), "{page}");
             }
+        }
+        for page in [help(&["check", "--help"]), help(&["--skill"])] {
+            assert!(page.contains("--clean-closed ID"), "{page}");
+            assert!(page.contains("Coordinators only"), "{page}");
+            assert!(page.contains("closed in the main checkout"), "{page}");
         }
         assert!(help(&["go", "--help"]).contains("--clear"));
         assert!(help(&["triage", "--help"]).contains("triage app-1 park"));

@@ -7,12 +7,24 @@ pub mod control;
 mod desktop;
 #[cfg(feature = "client")]
 pub mod launcher;
+#[cfg(all(feature = "window", target_os = "macos"))]
+mod protected_reads;
+#[cfg(all(feature = "window", test, target_os = "linux"))]
+pub mod protected_reads;
+#[cfg(all(feature = "window", target_os = "macos"))]
+pub use protected_reads::{metadata_beneath, open_beneath};
 #[cfg(feature = "window")]
 mod notification;
 #[cfg(feature = "window")]
 pub use notification::Notification;
 #[cfg(all(feature = "window", target_os = "linux"))]
 pub use notification::notify;
+#[cfg(all(feature = "window", test, not(target_os = "macos")))]
+pub mod mac_watch;
+#[cfg(all(feature = "window", target_os = "macos"))]
+mod mac_watch;
+#[cfg(all(feature = "window", target_os = "macos"))]
+pub use mac_watch::Watch;
 #[cfg(all(feature = "window", not(target_os = "linux")))]
 mod unavailable;
 #[cfg(all(test, feature = "window", target_os = "linux"))]
@@ -21,12 +33,21 @@ pub mod unavailable;
 mod watch;
 #[cfg(feature = "window")]
 pub use desktop::*;
+#[cfg(all(feature = "window", not(any(target_os = "linux", target_os = "macos"))))]
+pub use unavailable::{Watch, open_beneath};
 #[cfg(all(feature = "window", not(target_os = "linux")))]
-pub use unavailable::{Watch, notify, open_beneath, primary_text, select_text};
+pub use unavailable::{notify, primary_text, select_text};
 #[cfg(all(feature = "window", target_os = "linux"))]
 pub use watch::Watch;
 
 use std::{env, io, path::PathBuf};
+
+/// # Errors
+/// Rejects escapes, links and inaccessible evidence.
+#[cfg(all(feature = "window", not(target_os = "macos")))]
+pub fn metadata_beneath(root: &Path, path: &Path) -> io::Result<fs::Metadata> {
+    open_beneath(root, path)?.metadata()
+}
 
 /// # Errors
 /// Fails when no config directory is available.
@@ -90,4 +111,18 @@ pub fn save_capture(path: &Path, png: &[u8]) -> io::Result<()> {
         .mode(0o600)
         .open(path)?
         .write_all(png)
+}
+
+#[cfg(feature = "client")]
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn offscreen_fixture_files_are_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("offscreen-fixture.png");
+        super::save_capture(&path, b"fixture").unwrap();
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
 }

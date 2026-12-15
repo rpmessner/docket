@@ -1,9 +1,12 @@
 //! No polling, unchecked file opens or clipboard substitution on hosts without these services.
 use crate::Notification;
-use std::{fs::File, io, path::Path};
+#[cfg(not(target_os = "macos"))]
+use std::fs::File;
+use std::{io, path::Path};
 
 /// # Errors
 /// Refuse the read until descriptor-relative traversal is available.
+#[cfg(not(target_os = "macos"))]
 pub fn open_beneath(_: &Path, _: &Path) -> io::Result<File> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -20,9 +23,11 @@ pub fn notify(_: &Notification) -> io::Result<()> {
     ))
 }
 
+#[cfg(not(target_os = "macos"))]
 #[derive(Debug)]
 pub enum Watch {}
 
+#[cfg(not(target_os = "macos"))]
 impl Watch {
     /// # Errors
     /// Report the missing watcher while the caller can still load a snapshot.
@@ -71,6 +76,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn protected_reads_refuse_even_readable_files() {
         let root = tempfile::tempdir().expect("fixture");
         File::create(root.path().join("proof")).expect("readable fixture");
@@ -79,6 +85,7 @@ mod tests {
         assert!(error.to_string().contains("protected file reads"));
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn missing_watcher_fails_before_arming() {
         let error = Watch::new().expect_err("no watcher");

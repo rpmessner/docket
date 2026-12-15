@@ -1,17 +1,13 @@
 use super::*;
+
+mod screenshots;
 use crate::pulls::tests::{SAMPLE, stub};
 
 fn capture(s: &mut Session, width: u32, view: &str) {
     let Some(dir) = std::env::var_os("DOCKET_PANE_SHOTS") else {
         return;
     };
-    let png = s
-        .shell
-        .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
-    fs::File::create_new(std::path::Path::new(&dir).join(format!("{width}-{view}.png")))
-        .expect("new capture")
-        .write_all(&png)
-        .expect("png");
+    s.save_offscreen_fixture(dir, &format!("{width}-{view}"));
 }
 
 #[test]
@@ -96,11 +92,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
         s.hit("Close");
         s.hit("Approve");
         s.draw();
-        assert!(store.list().expect("questions").iter().any(|q| q.approves(
-            "https://github.com/demo/alpha/pull/7",
-            HEAD,
-            false
-        )));
+        assert_approved(&store, ALPHA_PULL, HEAD);
         assert!(!s.visible("Approve"));
         capture(&mut s, width.into(), "receipt");
     }
@@ -113,16 +105,9 @@ fn assert_covered_approvals(recorded: &str) {
     assert_eq!(recorded.lines().count(), 3, "{recorded}");
     assert_eq!(
         recorded
-            .matches("] answered. This repo has no coordinator.")
+            .matches("[docket pull] Approved. Verify: docket pull show https://github.com/demo/alpha/pull/7 --json This repo has no coordinator.")
             .count(),
-        1,
-        "{recorded}"
-    );
-    assert_eq!(
-        recorded
-            .matches("] answered accept. This repo has no coordinator.")
-            .count(),
-        2,
+        3,
         "{recorded}"
     );
 }

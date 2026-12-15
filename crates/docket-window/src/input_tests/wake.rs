@@ -162,13 +162,7 @@ fn tree(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
 
 fn watch_shot(s: &mut Session, name: &str) {
     if let Some(dir) = env::var_os("DOCKET_WATCH_SHOTS") {
-        let png = s
-            .shell
-            .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
-        fs::File::create_new(Path::new(&dir).join(format!("watch-{name}.png")))
-            .expect("file")
-            .write_all(&png)
-            .expect("png");
+        s.save_offscreen_fixture(dir, &format!("watch-{name}"));
     }
 }
 
@@ -510,13 +504,10 @@ fn watched_approval() {
 
 fn watched_head_change(s: &mut Session, root: &Path) {
     let url = "https://github.com/demo/gamma/pull/7";
-    assert!(
-        docket_core::pull::Approval::read(url)
-            .expect("verify")
-            .is_some()
-    );
+    assert!(docket_core::pull::Approval::read(url).unwrap().is_none());
     let head = crate::pulls::tests::HEAD;
-    assert!(docket_core::pull::Approval::publish(root, url, head).is_err());
+    let receipts = docket_core::pull::receipt::Store::local(url, root, true).unwrap();
+    assert!(receipts.publish(head).is_err());
     let moved = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     stub(s.dir.path(), &watch_listing(false).replace(head, moved));
     s.hit("Refresh");
@@ -527,10 +518,10 @@ fn watched_head_change(s: &mut Session, root: &Path) {
     s.draw();
     assert_eq!(s.state().pulls_by_repo[root], 0);
     for oid in [head, moved] {
-        let approval = docket_core::pull::Approval::for_display(url, oid)
-            .expect("read")
-            .expect("receipt");
-        assert_eq!(approval.head.as_deref(), Some(oid));
+        assert_eq!(
+            receipts.check(oid),
+            docket_core::pull::receipt::Verdict::OwnerApproved
+        );
     }
 }
 fn messages() -> String {
@@ -892,7 +883,7 @@ esac"#;
         s.draw();
     }
     let sent = messages();
-    assert_eq!(sent.matches("[docket question").count(), 1, "{sent}");
+    assert_eq!(sent.matches("[docket pull] Approved.").count(), 1, "{sent}");
     assert_eq!(
         sent.matches("[docket] alpha #7 is merged.").count(),
         1,
@@ -1084,11 +1075,7 @@ fn graph_first() {
         reload_override(&mut s);
         s.graph();
         if let Some(dir) = env::var_os("DOCKET_GRAPH_SHOTS") {
-            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-            fs::File::create_new(Path::new(&dir).join(format!("graph-{width}.png")))
-                .unwrap()
-                .write_all(&png)
-                .unwrap();
+            s.save_offscreen_fixture(dir, &format!("graph-{width}"));
         }
         assert_eq!(s.state().epic.as_deref(), Some("test-1"));
         assert!(s.visible("test-1.1") && s.visible("test-1.2"));
@@ -3346,11 +3333,7 @@ fn two_tickets_one_build() {
 
 fn pickup_shot(s: &mut Session, width: f32, view: &str) {
     if let Some(dir) = env::var_os("DOCKET_PICKUP_SHOTS") {
-        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-        fs::File::create_new(Path::new(&dir).join(format!("{view}-{width}.png")))
-            .unwrap()
-            .write_all(&png)
-            .unwrap();
+        s.save_offscreen_fixture(dir, &format!("{view}-{width}"));
     }
 }
 

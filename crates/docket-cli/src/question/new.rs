@@ -23,6 +23,7 @@ fn once<T>(slot: &mut Option<T>, value: T) -> io::Result<()> {
 pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<(), CliError> {
     let (mut ticket, mut title, mut kind, mut ask, mut recommendation) =
         (None, None, None, None, None);
+    let (mut design_options, mut supersedes) = (None, None);
     let mut options = Vec::new();
     let mut evidence = Vec::new();
     while let [key, value, rest @ ..] = args {
@@ -38,12 +39,20 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
                 match value.as_str() {
                     "confirm" => Kind::Confirm,
                     "choice" => Kind::Choice,
+                    "design" => Kind::Design,
                     "multi" => Kind::Multi,
                     "text" => Kind::Text,
-                    _ => return Err(usage("expected confirm, choice, multi or text").into()),
+                    _ => {
+                        return Err(usage("expected confirm, choice, design, multi or text").into());
+                    }
                 },
             )?,
             "--option" => options.push(value.clone()),
+            "--design-options" => once(
+                &mut design_options,
+                serde_json::from_str(value).map_err(io::Error::other)?,
+            )?,
+            "--supersedes" => once(&mut supersedes, value.clone())?,
             "--recommendation" | "--recommend" => once(&mut recommendation, value.clone())?,
             "--evidence" => evidence.push(value.clone()),
             _ => return Err(usage("unknown question new option").into()),
@@ -79,6 +88,11 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
             "warning: missing recommendation (--recommendation)"
         )?;
     }
-    display(&store.create(draft)?, json)?;
-    Ok(())
+    let question = match (draft.kind, design_options, supersedes) {
+        (Kind::Design, Some(mapping), previous) => store.create_design(draft, mapping, previous)?,
+        (Kind::Design, None, _) => return Err(usage("missing --design-options").into()),
+        (_, None, None) => store.create(draft)?,
+        _ => return Err(usage("--design-options and --supersedes require --kind design").into()),
+    };
+    display(&question, json)
 }

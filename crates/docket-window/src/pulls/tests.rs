@@ -49,7 +49,7 @@ fn changing_remote_drops_rows_but_keeps_one_reader() {
     assert!(!cache.request(Trigger::Approved, now));
     cache.approvals.insert(
         "https://github.com/demo/alpha/pull/7".into(),
-        Some(HEAD.into()),
+        super::approval::Saved::Receipt(HEAD.into()),
     );
     cache.retarget(&alpha, false);
     assert!(cache.approvals.is_empty());
