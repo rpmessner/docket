@@ -16,14 +16,29 @@ fn wide() {
 }
 
 fn reload_on_change(s: &mut Session, path: &std::path::Path) {
+    struct Notify(std::sync::mpsc::Sender<()>);
+    impl std::task::Wake for Notify {
+        fn wake(self: std::sync::Arc<Self>) {
+            let _sent = self.0.send(()); // A late wake can outlive the receiver.
+        }
+    }
     let watch = s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_ref().unwrap().watch.clone().unwrap()
     });
-    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-    assert!(matches!(
-        std::pin::pin!(watch.changed()).poll(&mut cx),
-        std::task::Poll::Ready(Ok(()))
-    ));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let waker = std::task::Waker::from(std::sync::Arc::new(Notify(tx)));
+    let mut cx = std::task::Context::from_waker(&waker);
+    let mut changed = std::pin::pin!(watch.changed());
+    let mut result = changed.as_mut().poll(&mut cx);
+    let grace = super::super::WATCH_GRACE;
+    if result.is_pending() && !grace.is_zero() {
+        rx.recv_timeout(grace).expect("onboarding watch wake");
+        result = changed.as_mut().poll(&mut cx);
+    }
+    assert!(
+        matches!(result, std::task::Poll::Ready(Ok(()))),
+        "{result:?}"
+    );
     install(s, Model::read(path));
 }
 
