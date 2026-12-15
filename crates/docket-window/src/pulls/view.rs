@@ -54,19 +54,20 @@ fn pull_block(t: Theme, color: u32, source: String, screenshots: Option<Div>) ->
 }
 fn pull_title_line(t: Theme, expanded: bool, title: impl IntoElement) -> Div {
     div()
-        .min_w_0()
         .text_color(rgb(t.foreground))
         .text_size(gpui::px(13.))
-        .items_center()
+        .items_start()
         .font_weight(gpui::FontWeight::MEDIUM)
         .flex()
         .gap_1()
-        .child(Icon::Github.draw(14., t.muted))
+        .child(Icon::Github.draw(14., t.muted).mt(gpui::px(3.)))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
+                .whitespace_normal()
                 .when(!expanded, |d| d.line_clamp(2).text_ellipsis())
+                .map(crate::hit!("pull title slot"))
                 .child(title),
         )
 }
@@ -86,7 +87,7 @@ fn pull_summary(title: Div, meta: Div) -> Div {
         .flex_col()
         .gap_1()
         .child(title)
-        .child(meta)
+        .child(meta.map(crate::hit!("pull metadata")))
 }
 fn earlier_receipt(t: Theme, label: String) -> Div {
     div()

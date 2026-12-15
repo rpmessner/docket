@@ -206,9 +206,13 @@ pub(crate) fn status(
     let d = control(t, label, label.into(), Kind::Status, hue, state)
         .aria_toggled(if on { Toggled::True } else { Toggled::False })
         .child(Theme::spot(hue).when(!on, |s| {
-            s.bg(gpui::transparent_black())
-                .border_1()
-                .border_color(rgb(t.muted))
+            s.bg(if state == State::Disabled {
+                rgb(t.surface).into()
+            } else {
+                gpui::transparent_black()
+            })
+            .border_1()
+            .border_color(rgb(t.muted))
         }))
         .child(label);
     arrows(d, first, last)

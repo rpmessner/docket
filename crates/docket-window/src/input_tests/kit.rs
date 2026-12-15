@@ -20,6 +20,7 @@ fn enable_sheet() {
 }
 const LONG: &str = "Restore the previously selected ticket when reopening a project from a search result on a second display after the original project window has been closed again";
 const ID: &str = "docket-dnc.37.17";
+const MAX_INSTRUCTION: &str = "Check that the shared album opens on your work laptop while the studio network is offline. Compare the two photo counts.";
 fn tickets(root: &Path) {
     let dir = root.join("tickets");
     fs::create_dir_all(&dir).unwrap();
@@ -136,7 +137,11 @@ fn sample(width: u16, height: f32, subject: &str) -> Session {
         store
             .create_with_details(
                 Some(ID),
-                instruction,
+                if subject == LONG && details.is_some() {
+                    MAX_INSTRUCTION
+                } else {
+                    instruction
+                },
                 then,
                 None,
                 "t99",
@@ -360,6 +365,8 @@ fn rail_measure_cards() {
                 .shell
                 .update(&mut s.app, |shell, _| shell.selection.pane_layouts(pane));
             if screen == "step" {
+                assert_eq!(MAX_INSTRUCTION.chars().count(), 120);
+                assert!(layouts.iter().any(|l| l.text() == MAX_INSTRUCTION));
                 assert_eq!(
                     layouts
                         .iter()
@@ -369,7 +376,11 @@ fn rail_measure_cards() {
                 );
             } else {
                 let title = layouts.iter().find(|l| l.text().contains(LONG)).unwrap();
-                assert!(title.bounds().bottom() <= s.bounds("Approve").top());
+                let slot = s.bounds("pull title slot");
+                let meta = s.bounds("pull metadata");
+                assert!(title.bounds().right() <= slot.right() + px(1.));
+                assert!(title.bounds().bottom() <= meta.top());
+                assert!(meta.bottom() <= s.bounds("Approve").top());
                 assert!(s.bounds("Open on GitHub ↗").right() < s.bounds("Close").left());
                 assert!(s.bounds("Close").size.width >= px(64.));
             }
@@ -381,9 +392,7 @@ fn rail_measure_cards() {
                     cell.text()
                 );
                 for (i, _) in cell.text().char_indices() {
-                    let Some(p) = cell.position_for_index(i) else {
-                        continue;
-                    };
+                    let p = cell.position_for_index(i).expect("visible character");
                     assert!(
                         p.x <= b.right() + px(1.) && p.y < b.bottom(),
                         "{} {p:?} {b:?}",

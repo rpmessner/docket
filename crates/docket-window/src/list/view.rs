@@ -385,6 +385,7 @@ impl Shell {
             .gap_3()
             .track_focus(&search.focus)
             .on_key_down(cx.listener(Self::list_key))
+            .on_key_down(crate::kit::tab_key)
             .child(
                 heading
                     .child(div().flex_1())

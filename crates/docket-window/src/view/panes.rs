@@ -282,7 +282,12 @@ impl Shell {
         {
             return body;
         }
-        let body = stack().flex_1().min_h_0();
+        let body = stack()
+            .flex_1()
+            .min_h_0()
+            .when(self.rail_decision(), |pane| {
+                pane.on_key_down(crate::kit::tab_key)
+            });
         let Some(repo) = self.decision_checkout().filter(|r| r.lists_pulls()) else {
             return body
                 .children(self.outage_heading(t, cx))

@@ -594,8 +594,10 @@ impl Shell {
             .when(
                 !self.split_visible()
                     && self.decisions_visible()
-                    && (matches!(self.desk.decision, State::Go | State::Steps)
-                        || self.chooser_tab().is_some()),
+                    && (matches!(
+                        self.desk.decision,
+                        State::Go | State::Steps | State::PullReading
+                    ) || self.chooser_tab().is_some()),
                 |root| {
                     root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
                         if s.desk_focus.as_ref().is_some_and(|h| h.is_focused(w)) {
@@ -604,9 +606,6 @@ impl Shell {
                     }))
                 },
             )
-            .when(self.search.is_some() || self.rail_decision(), |root| {
-                root.on_key_down(crate::kit::tab_key)
-            })
             .on_key_down(cx.listener(Self::history_key))
             .capture_any_mouse_up(cx.listener(|s, e: &gpui::MouseUpEvent, _, cx| {
                 if matches!(e.button, gpui::MouseButton::Navigate(_)) || s.divider.dragging() {

@@ -210,6 +210,27 @@ fn checkbox_fixture(width: f32) -> (Session, Steps, [docket_core::steps::OwnerSt
 }
 
 #[test]
+fn step_disclosure_keyboard() {
+    if !isolated("steps::rich::step_disclosure_keyboard") {
+        return;
+    }
+    let (mut s, store, [_, _, rich, _, _]) = checkbox_fixture(658.);
+    let saved = store.list().unwrap();
+    assert!(s.visible(&format!("Show actions {}", rich.id)));
+    // Each of the two preceding cards has a checkbox and three actions.
+    for _ in 0..10 {
+        s.list_key("tab");
+    }
+    s.list_key("space");
+    s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+    }));
+    s.draw();
+    assert!(s.visible(&format!("Hide actions {}", rich.id)));
+    assert_eq!(store.list().unwrap(), saved);
+}
+
+#[test]
 fn step_checkbox_collapsed() {
     if !isolated("steps::rich::step_checkbox_collapsed") {
         return;
