@@ -431,6 +431,80 @@ mod tests {
     mod coordinators;
 
     #[test]
+    fn far_pull_reads_only_the_selected_v1_store() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let checkout = root.join("demo");
+        assert!(
+            Command::new("git")
+                .arg("init")
+                .arg(&checkout)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .current_dir(&checkout)
+                .args([
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://github.com/demo/alpha.git"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::create_dir(root.join("docket")).unwrap();
+        let gh = root.join("gh");
+        let url = "https://github.com/demo/alpha/pull/7";
+        let head = "a".repeat(40);
+        let row = serde_json::json!({"number":7,"url":url,"headRefOid":head,"headRefName":"topic","baseRefName":"main","title":"Example","body":"Details","isDraft":false,"approved":true});
+        fs::write(
+            &gh,
+            format!("#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\necho '[{row}]'\n"),
+        )
+        .unwrap();
+        fs::set_permissions(gh, fs::Permissions::from_mode(0o755)).unwrap();
+        let approved = || {
+            read(root, &[])
+                .projects
+                .first()
+                .unwrap()
+                .sections
+                .pulls
+                .rows
+                .as_ref()
+                .unwrap()
+                .first()
+                .unwrap()
+                .approved
+        };
+        for (kind, base) in [("repos", checkout.join(".git")), ("watch", root.to_owned())] {
+            fs::write(
+                root.join("docket/config.toml"),
+                format!("{kind} = [{checkout:?}]\n"),
+            )
+            .unwrap();
+            assert_eq!(approved(), Some(false));
+            let dir = base.join("docket/approvals/demo/alpha/7");
+            fs::create_dir_all(&dir).unwrap();
+            let fixture = |oid: &str, source: &str| {
+                let data = serde_json::json!({"version":1,"pull":url,"head":oid,"by":"owner","source":source,"at":"2026-12-14T15:00:03Z"});
+                fs::write(dir.join(format!("{oid}.json")), data.to_string()).unwrap();
+            };
+            fixture(&"b".repeat(40), "window");
+            assert_eq!(approved(), Some(false));
+            fixture(&head, "other");
+            assert_eq!(approved(), None);
+            fixture(&head, "window");
+            assert_eq!(approved(), Some(true));
+        }
+    }
+
+    #[test]
     fn overview_and_owner_actions() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();

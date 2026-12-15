@@ -1,7 +1,7 @@
 use docket_core::{
     Repository, coordinator, forge, herdr,
-    pull::Approval,
-    question::{Question, Questions},
+    pull::receipt::{Store, Verdict},
+    question::Questions,
     remote::{self, Config, Kind, Overview, Project, Pull, Section, Sections},
     steps::Steps,
 };
@@ -174,7 +174,7 @@ fn project(
             ),
         )
     };
-    let pulls = Section::new(pulls(root, kind, questions.rows.as_deref()));
+    let pulls = Section::new(pulls(root, kind));
     let questions = Section::new(
         questions
             .rows
@@ -218,11 +218,7 @@ fn project(
     }
 }
 
-fn pulls(
-    root: &Path,
-    kind: Kind,
-    questions: Option<&[Question]>,
-) -> Result<Vec<Pull>, &'static str> {
+fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
     let url = checkout::remote_url(root).ok_or("No GitHub remote")?;
     let remote = forge::Remote::parse(&url);
     let repo = remote.repo().ok_or("Not a GitHub checkout")?;
@@ -242,13 +238,12 @@ fn pulls(
         if !repo.pull(p.number).eq_ignore_ascii_case(&p.url) {
             return Err("Unexpected GitHub pull URL");
         }
-        p.approved = match kind {
-            Kind::Repos => {
-                questions.map(|cards| cards.iter().any(|q| q.approves(&p.url, &p.oid, false)))
-            }
-            Kind::Watch => Approval::for_display(&p.url, &p.oid).map_or(None, |a| {
-                Some(a.is_some_and(|r| r.head.as_ref() == Some(&p.oid)))
-            }),
+        let verdict = Store::local(&p.url, root, kind == Kind::Watch)
+            .map_or_else(|reason| reason, |store| store.check(&p.oid));
+        p.approved = match verdict {
+            Verdict::OwnerApproved => Some(true),
+            Verdict::Missing | Verdict::Stale => Some(false),
+            _ => None,
         };
     }
     Ok(rows)
