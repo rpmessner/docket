@@ -426,23 +426,33 @@ impl Shell {
                     }),
             );
         } else if let Some(ticket) = &h.ticket {
-            items = items.child(item(if h.kind == Kind::Design {
-                format!("Design for {ticket}")
+            items = items.child(if h.kind == Kind::Design {
+                t.pill(t.accent)
+                    .max_w_full()
+                    .child(item(format!("Design for {ticket}")))
             } else {
-                ticket.clone()
-            }));
+                item(ticket.clone())
+            });
         }
         let status = if exit.is_some() {
             "recorded"
         } else {
             h.status.as_str()
         };
-        meta.child(
+        let meta = meta.child(
             items
                 .child(item(asker.to_owned()))
                 .child(item(status.to_owned()))
                 .child(item(id.clone())),
-        )
+        );
+        div()
+            .flex()
+            .gap_2()
+            .items_center()
+            .child(div().flex_1().min_w_0().text_size(px(11.5)).child(meta))
+            .when(exit.is_none(), |d| {
+                d.child(t.pill(t.needs_you).child("Needs you"))
+            })
     }
     pub(crate) fn engage_question(&mut self, id: String, cx: &mut Context<Self>) {
         self.begin_visit();
@@ -513,7 +523,7 @@ impl Shell {
         let exit = self.inbox.exits.get(id);
         let key = id.clone();
         let mut card = question_frame(t)
-            .when(h.kind == Kind::Design, |frame| frame.gap_1().py_3())
+            .when(h.kind == Kind::Design, |frame| frame.gap_1().p_3())
             .id(SharedString::from(id.clone()))
             .on_mouse_down(
                 MouseButton::Left,
@@ -533,22 +543,7 @@ impl Shell {
             }))
             .text_size(px(13.))
             .text_color(rgb(t.muted))
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(11.5))
-                            .child(self.question_meta(q, t, cx)),
-                    )
-                    .when(exit.is_none(), |d| {
-                        d.child(t.pill(t.needs_you).child("Needs you"))
-                    }),
-            )
+            .child(self.question_meta(q, t, cx))
             .child(title_line(t, h.kind, Questions.plain(cx, h.title.clone())))
             .child(if exit.is_some() {
                 Questions.plain(cx, q.ask.clone())
