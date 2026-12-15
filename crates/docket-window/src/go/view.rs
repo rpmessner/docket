@@ -12,30 +12,8 @@ use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 use std::collections::BTreeSet;
 
 use crate::selection::Pane::Go as GoText;
-fn why(body: &str) -> String {
-    let mut lines = body
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .peekable();
-    if lines.peek().is_some_and(|line| line.starts_with('#')) {
-        lines.next();
-    }
-    let mut sentence = String::new();
-    for word in lines
-        .take_while(|line| !line.starts_with('#'))
-        .flat_map(str::split_whitespace)
-    {
-        if !sentence.is_empty() {
-            sentence.push(' ');
-        }
-        sentence.push_str(word);
-        if word.ends_with(['.', '!', '?']) {
-            break;
-        }
-    }
-    sentence
-}
+use docket_core::work_approval::{Verdict, check};
+pub(super) mod card;
 pub(crate) fn epic<'a>(repo: &'a Repository, ticket: &'a Ticket) -> Option<&'a str> {
     let mut parent = ticket.parent.as_deref();
     while let Some(t) = parent.and_then(|id| repo.get(id)) {
@@ -206,20 +184,26 @@ impl Shell {
             .child(name)
     }
     pub(crate) fn go_panel(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
-        let mut rows = repo.waiting_go(self.live.as_ref());
+        let mut rows: Vec<_> = repo
+            .waiting_go(self.live.as_ref())
+            .into_iter()
+            .map(|ticket| (ticket, check(ticket)))
+            .collect();
         let ready =
             |ticket: &Ticket| graph::state(repo, ticket, self.live.as_ref()) == State::Ready;
+        let waiting = rows.partition_point(|(ticket, _)| ready(ticket));
         let ready_ids: BTreeSet<_> = rows
             .iter()
-            .take_while(|r| ready(r))
-            .map(|r| r.id.clone())
+            .take(waiting)
+            .filter(|(_, proposal)| proposal.gaps.is_empty())
+            .map(|(ticket, _)| ticket.id.clone())
             .collect();
         if let Some((index, id)) = &self.go.inline
             && let Some(ticket) = repo.get(id)
             && ticket.own_go().is_some()
             && repo.finished_epic(id).is_none()
         {
-            rows.insert((*index).min(rows.len()), ticket);
+            rows.insert((*index).min(rows.len()), (ticket, check(ticket)));
         }
         let mut panel = column()
             .on_key_down(cx.listener(Self::approval_tab))
@@ -253,31 +237,25 @@ impl Shell {
             panel = panel.child(Self::empty_go(repo, t));
         }
         let date = today();
-        let split = rows.partition_point(|r| ready(r));
+        let split = rows.partition_point(|(ticket, _)| ready(ticket));
+        let blocked_waiting = split < rows.len();
         let heading = Self::go_heading;
-        let mut decisions = rows.iter().enumerate().map(|(index, ticket)| {
-            let age = match days_ago(&date, &ticket.created) {
-                Some(0) => "today".into(),
-                Some(days) => format!("{days}d"),
-                None => ticket.created.clone(),
-            };
-            self.go_row(repo, ticket, index, &age, t, cx)
-        });
+        let mut decisions = rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, (ticket, proposal))| {
+                let age = match days_ago(&date, &ticket.created) {
+                    Some(0) => "today".into(),
+                    Some(days) => format!("{days}d"),
+                    None => ticket.created.clone(),
+                };
+                self.go_row(repo, (ticket, proposal), index, &age, t, cx)
+            });
         if split > 0 {
-            sections.push(
-                heading("Awaiting approval")
-                    .gap_2()
-                    .rounded_md()
-                    .bg(rgb(t.surface))
-                    .child(
-                        div()
-                            .text_color(rgb(t.needs_you))
-                            .child(ready_ids.len().to_string()),
-                    ),
-            );
+            sections.push(heading("Awaiting approval"));
         }
-        if !ready_ids.is_empty() {
-            sections.push(self.go_bar(t, ready_ids, cx));
+        if waiting > 0 {
+            sections.push(self.go_bar(t, ready_ids, waiting, cx));
         }
         sections.extend(decisions.by_ref().take(split));
         if !stalled.is_empty() {
@@ -287,7 +265,7 @@ impl Shell {
                 self.stalled_row(repo, row, design, t, cx)
             }));
         }
-        if split < rows.len() {
+        if blocked_waiting {
             sections.push(heading("Blocked, awaiting approval"));
             sections.extend(decisions);
         }
@@ -558,8 +536,8 @@ impl Shell {
             .child(self.withdrawal_controls(repo, row.ticket, t, cx))
     }
 
-    fn go_bar(&self, t: Theme, ids: BTreeSet<String>, cx: &Context<Self>) -> Div {
-        let mut actions = line();
+    fn go_bar(&self, t: Theme, ids: BTreeSet<String>, waiting: usize, cx: &Context<Self>) -> Div {
+        let mut actions = line().gap_2();
         if let Preview::Confirm(preview) = &self.go.preview
             && preview == &ids
         {
@@ -595,6 +573,20 @@ impl Shell {
                         s.go.preview = Preview::Confirm(selection.clone());
                         cx.notify();
                     })),
+            );
+        }
+        if !matches!(&self.go.preview, Preview::Confirm(preview) if preview == &ids) {
+            let counts = format!(
+                "{} ready · {} not ready",
+                ids.len(),
+                waiting.saturating_sub(ids.len())
+            );
+            actions = actions.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .map(crate::hit!(counts.clone()))
+                    .child(counts),
             );
         }
         let mut bar = column().flex_none().px_3().pt_2().child(actions);
@@ -683,7 +675,7 @@ impl Shell {
     fn go_row(
         &self,
         repo: &Repository,
-        ticket: &Ticket,
+        (ticket, proposal): (&Ticket, Verdict),
         index: usize,
         age: &str,
         t: Theme,
@@ -693,7 +685,7 @@ impl Shell {
         let go = super::wording(ticket);
 
         let state = graph::state(repo, ticket, self.live.as_ref());
-        let needs_you = go.label.is_none();
+        let eligible = go.label.is_none() && proposal.gaps.is_empty();
         let mut actions = div().flex().flex_wrap().items_center().gap_2();
         if let Some(label) = go.label {
             actions = actions
@@ -703,15 +695,17 @@ impl Shell {
         } else {
             let mark = Action::Mark(index, id.clone());
             actions = actions
-                .child(
-                    t.button(
-                        SharedString::from(format!("mark-{id}")),
-                        go.action.into(),
-                        true,
+                .when(eligible, |d| {
+                    d.child(
+                        t.button(
+                            SharedString::from(format!("mark-{id}")),
+                            go.action.into(),
+                            true,
+                        )
+                        .map(crate::hit!(format!("mark go {id}")))
+                        .on_click(cx.listener(move |s, _, _, cx| s.go_action(&mark, cx))),
                     )
-                    .map(crate::hit!(format!("mark go {id}")))
-                    .on_click(cx.listener(move |s, _, _, cx| s.go_action(&mark, cx))),
-                )
+                })
                 .child(Self::park_button(id, (&repo.root, Go), t, cx));
         }
         let title = Self::go_title(ticket, t, cx);
@@ -720,7 +714,10 @@ impl Shell {
             .text_color(rgb(t.accent))
             .font_family(crate::theme::mono(cx))
             .text_size(px(11.5))
-            .child(GoText.plain(cx, format!("{id} · {age}")))
+            .child(GoText.plain(
+                cx,
+                format!("{id} · {} · {age}", ticket.ticket_type.as_str()),
+            ))
             .when(stale_claim(ticket, self.live.as_ref()), |m| {
                 m.child(
                     div()
@@ -729,7 +726,12 @@ impl Shell {
                 )
             });
         let detail = column()
-            .child(meta)
+            .gap(px(6.))
+            .child(if ticket.own_go().is_some() {
+                meta
+            } else {
+                card::header(meta, &proposal, t)
+            })
             .child(title)
             .when_some(wait_line(repo, ticket, state), |c, wait| {
                 c.child(
@@ -753,47 +755,25 @@ impl Shell {
                         .child(GoText.plain(cx, parent.to_owned())),
                 )
             })
-            .child(
-                div()
-                    .truncate()
-                    .text_color(rgb(t.muted))
-                    .text_size(px(12.))
-                    .child(GoText.plain(cx, why(&ticket.body))),
-            );
+            .child(card::answers(proposal, t, cx));
         let row = column()
             .px(px(8.))
             .py(px(6.))
             .rounded(px(7.))
             .when(
-                needs_you && state == State::Ready && !matches!(self.go.preview, Preview::Off),
+                eligible && state == State::Ready && !matches!(self.go.preview, Preview::Off),
                 |r| r.bg(rgb(t.wash(t.accent, 9))),
             )
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(div().flex_1().child(detail))
-                    .when(needs_you, |d| {
-                        d.child(t.pill(t.needs_you).child("Needs you"))
-                    }),
-            )
+            .gap_2()
+            .child(detail)
             .child(actions);
         column()
             .px_2()
-            .py_1()
+            .pt_1()
+            .pb_2()
             .child(row)
             .when_some(self.park_field(id, (&repo.root, Go), t, cx), |d, f| {
                 d.child(f.px_3().pb_2())
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn why_stops_at_the_first_sentence_or_section() {
-        assert_eq!(super::why("## Why\n\nFirst\nline. Second."), "First line.");
-        assert_eq!(super::why("## Why\nOne\n## Acceptance\nNext"), "One");
     }
 }

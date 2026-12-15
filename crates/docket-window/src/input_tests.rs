@@ -541,6 +541,7 @@ struct Session {
 mod approved_work;
 mod machines;
 mod new_decisions;
+mod scope_card;
 
 const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
 
@@ -719,6 +720,9 @@ impl Session {
         self.shell.update(&mut self.app, |s, _| s.state())
     }
     fn wheel(&mut self, x: f32) {
+        self.scroll_at(x, 12.);
+    }
+    fn scroll_at(&mut self, x: f32, delta: f32) {
         let position = point(px(x), px(350.));
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position,
@@ -726,7 +730,7 @@ impl Session {
         }));
         self.dispatch(PlatformInput::Scroll(ScrollEvent {
             position,
-            delta: ScrollDelta::Pixels(point(px(0.), px(12.))),
+            delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
             ..Default::default()
         }));
     }

@@ -3,7 +3,7 @@ use docket_core::{Repository, Role::Owner, pickup::Hold};
 use std::{fs, io::Write};
 
 fn fixture(width: f32) -> Session {
-    let mut s = Session::sized(width, 1960.);
+    let mut s = Session::sized(width, 3400.);
     let mut model = Model::default();
     model.limits.global = Some(8);
     for name in ["alpha", "beta"] {

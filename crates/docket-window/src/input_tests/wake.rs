@@ -3029,7 +3029,7 @@ fn pending_go_clicks() {
         .write_all(b"test-1.3\n")
         .unwrap();
     for width in [658., 1198.] {
-        let mut s = Session::sized(width, 980.);
+        let mut s = Session::sized(width, 1600.);
         stub(s.dir.path(), "echo '[]'");
         let root = s.dir.path().join("alpha");
         let first = root.join("tickets/test-1.1.md");
@@ -3088,7 +3088,7 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
     if !isolated("go_tab_batch_only_marks_the_reviewed_waiting_set") {
         return;
     }
-    let mut s = Session::sized(1198., 840.);
+    let mut s = Session::sized(1198., 1400.);
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     let first = root.join("tickets/test-1.1.md");
@@ -3133,8 +3133,9 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
         .unwrap();
     reload(&mut s, None);
     s.hit("Approve all ready");
-    s.hit("Confirm");
-    s.bounds("Not saved. test-1.1: Missing: ## Touches. Try again.");
+    s.bounds("Missing: Touches.");
+    assert!(!s.visible("mark go test-1.1"));
+    s.hit("Cancel");
     assert_eq!(marked(), Vec::<String>::new());
     fs::File::create(&first)
         .unwrap()
