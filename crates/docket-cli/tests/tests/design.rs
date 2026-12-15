@@ -160,7 +160,9 @@ fn broken_chain_fails_closed_on_replay() {
         record.replace(&id, &next),
         record.replace("test-1", "test-2"),
     ] {
-        std::fs::write(&path, bad).expect("bad successor");
+        let staged = path.with_extension("tmp");
+        super::seed(&staged, &bad);
+        std::fs::rename(staged, &path).expect("bad successor");
         repo.refused(&["show", &id]);
         repo.refused(&["ls"]);
         repo.refused(&["reopen", &id, "--owner"]);
