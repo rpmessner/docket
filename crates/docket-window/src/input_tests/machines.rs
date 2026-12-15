@@ -66,7 +66,11 @@ fn inline_machine() {
             assert!(s.bounds("Add machine").right() <= gpui::px(f32::from(width)));
             if stage == "three" {
                 let projects = s.bounds("Project scroller");
-                assert!(s.bounds("repo frame beta").right() <= projects.right());
+                let beta = s.bounds("repo frame beta");
+                assert!(
+                    beta.right() <= projects.right(),
+                    "{width}: beta {beta:?}, scroller {projects:?}"
+                );
                 assert!(s.bounds("needs you beta").right() <= projects.right());
             }
             if stage == "overflow" && width == 658 {
