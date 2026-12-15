@@ -584,7 +584,7 @@ esac
             r#"#!/bin/sh
 case "$1" in
   get) printf '{"address":"t99","name":"builder","status":{"app":"claude-code","state":"%s"},"foreground":{"name":"claude"},"state":"live"}' "${TEST_STATE:-working}" ;;
-  send) cp .git/docket/questions/*.md delivered; echo "$*" > message; exit 1 ;;
+  send) /bin/cp .git/docket/questions/*.md delivered; echo "$*" > message; exit 1 ;;
 esac
 "#,
         );
@@ -741,7 +741,7 @@ esac
         use std::os::unix::fs::PermissionsExt;
         let repo = Repo::new();
         let hc = repo.cwd.join("hc");
-        seed(&hc, "#!/bin/sh\nexec sleep 3\n");
+        seed(&hc, "#!/bin/sh\nexec /bin/sleep 3\n");
         fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).expect("mode");
         let path =
             std::env::join_paths([repo.cwd.as_path(), Path::new("/usr/bin")]).expect("paths");
