@@ -10,6 +10,12 @@ mod triage;
 pub use batch::GoReceipt;
 pub use triage::{Triage, TriageReceipt};
 
+enum Proposal {
+    Required,
+    IfWaiting,
+    Exempt,
+}
+
 const CODES: u32 = 46_656;
 
 fn code(bytes: [u8; 4]) -> String {
@@ -97,24 +103,50 @@ impl Repository {
         edit: impl FnOnce(&Self) -> std::io::Result<Ticket>,
     ) -> Result<Ticket, RepositoryError> {
         Self::with_store(root, |dir| {
-            Self::write_locked(root, dir, true, |repo| {
+            Self::write_locked(root, dir, |repo| {
                 let mut ticket = edit(repo)?;
-                if ticket.is_backlogged() && repo.get(&ticket.id).and_then(Ticket::own_go).is_some()
-                {
+                let previous = repo.get(&ticket.id);
+                if ticket.is_backlogged() && previous.and_then(Ticket::own_go).is_some() {
                     return Err(std::io::Error::other(format!(
                         "Only the owner can park marked work. Run docket triage {} park --owner",
                         ticket.id
                     )));
                 }
-                if ticket.is_backlogged()
-                    && !repo.get(&ticket.id).is_some_and(Ticket::is_backlogged)
-                {
+                let proposal = repo.proposal_policy(previous, &ticket);
+                if ticket.is_backlogged() && !previous.is_some_and(Ticket::is_backlogged) {
                     ticket.park("Deferred by request");
                 }
-                Ok(ticket)
+                Ok((ticket, proposal))
             })
             .map(|(ticket, _)| ticket)
         })
+    }
+
+    // Check both sides: replacing Notes can hide a waiting row, and reconciliation
+    // can move a previously approved ticket back to New.
+    fn proposal_policy(&self, previous: Option<&Ticket>, ticket: &Ticket) -> Proposal {
+        let Some(old) = previous else {
+            return Proposal::Required;
+        };
+        if ticket.status() == crate::Status::Closed {
+            return Proposal::Exempt;
+        }
+        if old.status() == crate::Status::Closed {
+            return Proposal::Required;
+        }
+        if ticket.is_backlogged()
+            && !old.is_backlogged()
+            && ticket.body == old.body
+            && ticket.labels == old.labels
+            && ticket.ticket_type == old.ticket_type
+        {
+            return Proposal::Exempt;
+        }
+        if self.waiting_for_approval(old) {
+            Proposal::Required
+        } else {
+            Proposal::IfWaiting
+        }
     }
 
     /// Append a note even if a legacy proposal needs repair.
@@ -122,13 +154,13 @@ impl Repository {
     /// Refuses a missing ticket or failed write.
     pub fn note(root: &Path, id: &str, actor: &str, text: &str) -> Result<Ticket, RepositoryError> {
         Self::with_store(root, |dir| {
-            Self::write_locked(root, dir, false, |repo| {
+            Self::write_locked(root, dir, |repo| {
                 let mut ticket = repo
                     .get(id)
                     .cloned()
                     .ok_or_else(|| std::io::Error::other("ticket not found"))?;
                 ticket.add_note(actor, text);
-                Ok(ticket)
+                Ok((ticket, Proposal::Exempt))
             })
             .map(|(ticket, _)| ticket)
         })
@@ -187,16 +219,15 @@ impl Repository {
     fn write_locked(
         root: &Path,
         store: &Path,
-        filing: bool,
-        edit: impl FnOnce(&Self) -> std::io::Result<Ticket>,
+        edit: impl FnOnce(&Self) -> std::io::Result<(Ticket, Proposal)>,
     ) -> Result<(Ticket, Option<TriageReceipt>), RepositoryError> {
         let mut sources = BTreeMap::new();
         let mut repo = Self::load_snapshot(root, Some(&mut sources), Some(store))?;
-        let ticket = edit(&repo).map_err(|error| io(root, error))?;
-        if !ticket.unmarked()
-            && repo.get(&ticket.id) == Some(&ticket)
-            && (!filing || !repo.waiting_for_approval(&ticket))
-        {
+        let (ticket, proposal) = edit(&repo).map_err(|error| io(root, error))?;
+        if !ticket.unmarked() && repo.get(&ticket.id) == Some(&ticket) {
+            if matches!(proposal, Proposal::Required) {
+                crate::work_approval::require(&ticket).map_err(|e| io(root, e))?;
+            }
             return Ok((ticket, None));
         }
         let mark = store.join("go").join(&ticket.id);
@@ -209,7 +240,7 @@ impl Repository {
         let id = ticket.id.clone();
         let affected = repo.affected(Some(&id));
         let reason = repo.edit_reason(&ticket);
-        let previous = repo.tickets.insert(id.clone(), ticket);
+        repo.tickets.insert(id.clone(), ticket);
         repo.validate()?;
         let mut parked = repo.reconcile(affected, &reason);
         parked.retain(|other| other != &id);
@@ -218,11 +249,8 @@ impl Repository {
             .get(&id)
             .cloned()
             .ok_or_else(|| invalid(root, "missing edited ticket"))?;
-        if filing
-            && (previous.is_none()
-                || repo.waiting_for_approval(&ticket)
-                || (previous.is_some_and(|t| t.status() == crate::Status::Closed)
-                    && ticket.status() != crate::Status::Closed))
+        if matches!(proposal, Proposal::Required)
+            || (matches!(proposal, Proposal::IfWaiting) && repo.waiting_for_approval(&ticket))
         {
             crate::work_approval::require(&ticket).map_err(|error| io(root, error))?;
         }

@@ -70,7 +70,7 @@ esac
         setup(root);
         let run = |args: &[&str]| invoke(root, "t42", args, true);
         run(&["init", "--prefix", "app"]);
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
             .unwrap()
             .id;
         run(&["go", &id, "--owner"]);
@@ -139,7 +139,7 @@ esac
         setup(root);
         let run = |args: &[&str]| invoke(root, "t42", args, true);
         run(&["init", "--prefix", "app"]);
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
             .unwrap()
             .id;
         run(&["go", &id, "--owner"]);

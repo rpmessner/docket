@@ -747,6 +747,7 @@ mod tests {
                 "{route}: {error}"
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+            assert!(!root.join(".git/docket/go").exists(), "{route}");
             for row in &ids {
                 assert!(load().go_source(row).is_none(), "{route} {row}");
             }
@@ -771,6 +772,17 @@ mod tests {
             );
         }
         let mut repo = Repository::load(root).unwrap();
+        for id in ["test-3", "test-7"] {
+            let before = repo.get(id).unwrap().clone();
+            let ids = [id.to_owned()].into();
+            assert!(repo.mark_ready(&ids, None, Some(Owner)).is_err());
+            assert!(repo.mark_waiting(&ids, None, Some(Owner)).is_err());
+            assert!(repo.approve_new(id, Some(Owner)).is_err());
+            for action in [docket_core::Triage::MarkGo, docket_core::Triage::BringBack] {
+                assert!(Repository::triage(root, id, action, Owner).is_err());
+            }
+            assert_eq!(Repository::load(root).unwrap().get(id), Some(&before));
+        }
         let original = repo.get("test-3").unwrap().own_go().cloned();
         repo.edit_go("test-3", true, Some(Owner)).unwrap();
         assert_eq!(repo.get("test-3").unwrap().own_go(), original.as_ref());

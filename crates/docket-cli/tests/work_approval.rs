@@ -106,6 +106,66 @@ mod tests {
     }
 
     #[test]
+    fn title_only_and_multiple_gaps_refuse_before_any_write() {
+        let dir = scratch();
+        let root = dir.path();
+        refuse(
+            root,
+            &["new", "Title only"],
+            "Missing: ## For you, ## Why now, ## Touches, ## Leaves alone, ## How to check, ## Risk or cost, ## Visual change.",
+        );
+        let body = COMPLETE.split_once("Hello.").expect("body").1;
+        let missing = body
+            .replace("## Leaves alone", "## Extra")
+            .replace("## Risk or cost", "## More");
+        refuse(
+            root,
+            &["new", "Two gaps", "--body", &missing],
+            "Missing: ## Leaves alone, ## Risk or cost.",
+        );
+        refuse(
+            root,
+            &[
+                "new",
+                "Three gaps",
+                "--body",
+                &missing.replace("\nNo\n", "\nYes\n"),
+            ],
+            "Missing: ## Leaves alone, ## Risk or cost. Add design to --labels. Keep the other labels.",
+        );
+        let help = ok(root, &["new", "--help"]);
+        let proposal = help
+            .split_once("--body '")
+            .expect("quoted example")
+            .1
+            .split_once('\'')
+            .expect("end")
+            .0;
+        ok(
+            root,
+            &["new", "Fix search", "--type", "bug", "--body", proposal],
+        );
+    }
+
+    #[test]
+    fn parking_does_not_require_repair_but_replacing_the_proposal_does() {
+        let dir = scratch();
+        let root = dir.path();
+        seed(root, &incomplete());
+        ok(root, &["update", "test-1", "--status", "deferred"]);
+        refuse(
+            root,
+            &[
+                "update",
+                "test-1",
+                "--body",
+                "## Notes\n- 2026-12-14 owner: Backlog\n",
+            ],
+            "Missing: ## For you, ## Why now, ## Touches, ## Leaves alone, ## How to check, ## Risk or cost, ## Visual change.",
+        );
+    }
+
+    #[test]
     fn hand_written_waiting_rows_warn_and_refuse_until_repaired_with_notes() {
         let dir = scratch();
         let root = dir.path();

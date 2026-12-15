@@ -15,11 +15,7 @@ pub(super) use view::epic;
 
 // Repository errors also feed the CLI and journal. Translate only for the window.
 pub(super) fn approval_error(error: &docket_core::RepositoryError) -> String {
-    if let docket_core::RepositoryError::Io { source, .. } = error
-        && let Some(problem) = source
-            .get_ref()
-            .and_then(|e| e.downcast_ref::<docket_core::work_approval::Incomplete>())
-    {
+    if let Some(problem) = error.incomplete() {
         return problem.to_string().trim_end_matches('.').to_owned();
     }
     let docket_core::RepositoryError::Invalid { path, reason } = error else {

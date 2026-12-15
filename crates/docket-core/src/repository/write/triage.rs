@@ -212,7 +212,7 @@ impl Repository {
             return Err(invalid(root, "Only parking accepts a one-line reason."));
         }
         Self::with_store(root, |store| {
-            let (ticket, receipt) = Self::write_locked(root, store, false, |repo| {
+            let (ticket, receipt) = Self::write_locked(root, store, |repo| {
                 if !matches_review(repo) {
                     return Err(io::Error::other(
                         "Ticket changed. Review it before trying again.",
@@ -220,11 +220,12 @@ impl Repository {
                 }
                 let mut ticket = repo.triage_edit(id, action, reason.trim())?;
                 if action == Triage::BringBack {
-                    crate::work_approval::require(&ticket)?;
-                } else if action == Triage::MarkGo {
+                    return Ok((ticket, super::Proposal::Required));
+                }
+                if action == Triage::MarkGo {
                     ticket.set_go(true, Some(owner))?;
                 }
-                Ok(ticket)
+                Ok((ticket, super::Proposal::Exempt))
             })?;
             let mut receipt = receipt.ok_or_else(|| invalid(root, "ticket was not changed"))?;
             receipt.finished = action == Triage::CloseFinished;

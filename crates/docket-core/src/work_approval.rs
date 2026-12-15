@@ -121,6 +121,17 @@ impl fmt::Display for Incomplete {
     }
 }
 
+impl crate::RepositoryError {
+    /// Inspect a proposal refusal without parsing its display text.
+    #[must_use]
+    pub fn incomplete(&self) -> Option<&Incomplete> {
+        let Self::Io { source, .. } = self else {
+            return None;
+        };
+        source.get_ref()?.downcast_ref()
+    }
+}
+
 impl Incomplete {
     #[must_use]
     pub fn diagnostics(&self) -> String {
