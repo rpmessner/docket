@@ -458,6 +458,7 @@ impl Render for Shell {
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
             .child(header)
+            .children(self.machine_form(t, window, cx))
             .children(self.request_detail(t, cx))
             .child(notices)
             .child(body)
@@ -529,6 +530,9 @@ impl Shell {
         .absolute()
     }
     fn root_keys(&self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.adding_machine() {
+            return root;
+        }
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
         }

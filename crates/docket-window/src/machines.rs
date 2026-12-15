@@ -1,6 +1,7 @@
 //! Local owns its existing Shell. A visited identity owns an independent,
 //! memory-only read model. No far checkout ever enters a local action handler.
 mod action;
+mod add;
 mod decisions;
 mod focus;
 mod link;
@@ -306,6 +307,9 @@ fn retain<T: Clone>(new: &mut Section<T>, prev: Option<&Section<T>>) -> bool {
 #[derive(Clone, Default)]
 pub(super) struct Machines {
     answers: decisions::Answers,
+    add: add::Form,
+    available: bool,
+    directory_epoch: u64,
     pub(super) selected: Option<String>,
     routes: Vec<Machine>,
     sessions: BTreeMap<Identity, Session>,
@@ -324,6 +328,7 @@ impl Machines {
         let mut copy = self.clone();
         // The capture renderer owns a different GPUI entity map.
         copy.answers.editors.clear();
+        copy.add.controls = None;
         copy
     }
     fn current(&self) -> Option<&Identity> {
@@ -356,6 +361,7 @@ impl Machines {
         }
     }
     fn observe(&mut self, list: Option<Vec<Machine>>) -> Vec<(Machine, u64)> {
+        self.available = list.is_some();
         let previous = self.current().cloned();
         let mut jobs = vec![];
         if let Some(routes) = list {
@@ -498,64 +504,75 @@ impl Shell {
             return;
         }
         self.machines.checking = true;
+        let epoch = self.machines.directory_epoch;
         cx.spawn(async move |this, cx| {
             let routes = cx.background_spawn(async { transport::directory() }).await;
             drop(this.update(cx, |s, cx| {
                 s.machines.checking = false;
-                for (route, generation) in s.machines.observe(routes) {
-                    let lookup = s.machines.answers.lookup(&route.key);
-                    let tickets = s.machines.sessions.get(&route.key).is_some_and(|session| {
-                        session.prefs.page.tickets.active().is_some()
-                            && session
-                                .data
-                                .as_ref()
-                                .is_some_and(|d| d.ticket_version == Some(1))
-                    });
-                    cx.spawn(async move |this, cx| {
-                        let key = route.key.clone();
-                        let machine = route.clone();
-                        let result = cx
-                            .background_spawn(async move {
-                                if tickets {
-                                    transport::tickets(&route, &lookup)
-                                } else {
-                                    transport::fetch(&route, &lookup)
-                                }
-                            })
-                            .await;
-                        drop(this.update(cx, |s, cx| {
-                            if let Some(session) = s.machines.sessions.get_mut(&key) {
-                                session.finish(generation, result);
-                                if generation == session.generation {
-                                    if session.state == State::Connected
-                                        && let Some(data) = &session.data
-                                        && s.model
-                                            .as_ref()
-                                            .is_none_or(|m| m.notifications != Some(false))
-                                    {
-                                        s.alerts.far_ended(
-                                            &machine.name,
-                                            &format!("{}:{:?}", key.id, key.session),
-                                            data,
-                                            cx,
-                                        );
-                                    }
-                                    if s.machines.current() == Some(&key) {
-                                        s.load_document(cx);
-                                    }
-                                    for req in s.machines.reconcile(&key) {
-                                        Self::dispatch_far(machine.clone(), req, true, cx);
-                                    }
-                                }
-                            }
-                            cx.notify();
-                        }));
-                    })
-                    .detach();
+                if epoch == s.machines.directory_epoch {
+                    s.install_directory(routes, cx);
                 }
-                cx.notify();
             }));
         })
         .detach();
+    }
+
+    fn install_directory(&mut self, routes: Option<Vec<Machine>>, cx: &mut Context<Self>) {
+        for (route, generation) in self.machines.observe(routes) {
+            let lookup = self.machines.answers.lookup(&route.key);
+            let tickets = self
+                .machines
+                .sessions
+                .get(&route.key)
+                .is_some_and(|session| {
+                    session.prefs.page.tickets.active().is_some()
+                        && session
+                            .data
+                            .as_ref()
+                            .is_some_and(|d| d.ticket_version == Some(1))
+                });
+            cx.spawn(async move |this, cx| {
+                let key = route.key.clone();
+                let machine = route.clone();
+                let result = cx
+                    .background_spawn(async move {
+                        if tickets {
+                            transport::tickets(&route, &lookup)
+                        } else {
+                            transport::fetch(&route, &lookup)
+                        }
+                    })
+                    .await;
+                drop(this.update(cx, |s, cx| {
+                    if let Some(session) = s.machines.sessions.get_mut(&key) {
+                        session.finish(generation, result);
+                        if generation == session.generation {
+                            if session.state == State::Connected
+                                && let Some(data) = &session.data
+                                && s.model
+                                    .as_ref()
+                                    .is_none_or(|m| m.notifications != Some(false))
+                            {
+                                s.alerts.far_ended(
+                                    &machine.name,
+                                    &format!("{}:{:?}", key.id, key.session),
+                                    data,
+                                    cx,
+                                );
+                            }
+                            if s.machines.current() == Some(&key) {
+                                s.load_document(cx);
+                            }
+                            for req in s.machines.reconcile(&key) {
+                                Self::dispatch_far(machine.clone(), req, true, cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                }));
+            })
+            .detach();
+        }
+        cx.notify();
     }
 }

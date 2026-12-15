@@ -218,7 +218,7 @@ impl Shell {
             );
         }
         bar = bar.child(buttons);
-        bar
+        self.add_button(bar, t, cx)
     }
     fn machine_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.machines.menu = false;
@@ -454,12 +454,14 @@ impl Shell {
             Some(&k.machine) == self.machines.current() && e.read(cx).focus.is_focused(window)
         });
         let focus = self.desk_focus.get_or_insert_with(|| cx.focus_handle());
-        if !editing && !focus.is_focused(window) {
+        if !editing && !self.machines.add.open() && !focus.is_focused(window) {
             focus.focus(window, cx);
         }
         stack()
             .track_focus(focus)
-            .capture_key_down(cx.listener(Self::machine_key))
+            .when(!self.adding_machine(), |root| {
+                root.capture_key_down(cx.listener(Self::machine_key))
+            })
             .size_full()
             .bg(rgb(t.background))
             .text_color(rgb(t.foreground))
@@ -494,7 +496,10 @@ impl Shell {
                 cx.notify();
             })));
         }
-        root = root.child(header).child(self.machine_strip(name, t, cx));
+        root = root
+            .child(header)
+            .children(self.machine_form(t, window, cx))
+            .child(self.machine_strip(name, t, cx));
         self.machine_body(root, name, t, window, cx)
     }
 

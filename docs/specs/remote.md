@@ -38,6 +38,13 @@ unavailable, never as Local. Save the departing session's two panes, card, draft
 scroll, split, history and pins. Restore the destination's own state. Back and
 Forward stay there. A switch never submits a form or redirects a pending click.
 
+With Herdr available, put **+** outside the machine scroller. Open an inline
+row for name and SSH address. Ask Herdr to add the route without installing
+or prompting, then read the directory again even on timeout or refusal.
+Confirm only a newly connected matching name. Keep both fields on failure,
+show any retained route and explain how to log in when needed. Adding never
+changes the selection. Herdr owns the list (docket-khr).
+
 Key sessions by Herdr core ID and session, not alias. Give Local a separate key.
 Within a session use checkout identity plus record ID or pull URL. A rename keeps
 the view. A replacement under the same name can't inherit data, drafts or sends.
