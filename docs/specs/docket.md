@@ -322,8 +322,9 @@ Rules, in the owner's terms:
     this is never a question. Read `docket pull show <url> --json` before merging a watched
     pull. Require `approved: true`, `by: "owner"`, `source: "window"`, a timestamp `at`,
     `kind: "confirm"`, `status: "answered"`, `answer: "accept"`, exact `pull` and that URL
-    alone in `evidence`, and `head` equal to GitHub's current head. `show` reports the latest local
-    receipt, not a live lookup. It is not evidence for the question-based guard. Missing means
+    alone in `evidence`, and `head` equal to GitHub's current head. The top-level fields still
+    report the latest local receipt. The separate [`verdict`](pull-approval.md) checks a v1
+    receipt against the live pull. Neither is evidence for the question-based guard. Missing means
     `approved: false`; invalid records fail. Neither a
     message nor a successful exit alone authorizes merging. This trusts local files, not
     authenticated authorship. It does not change external merge hooks.

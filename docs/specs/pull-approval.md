@@ -2,7 +2,30 @@
 
 The owner chose B in docket-q-88a102cd1dc3aebb: "One record for every pull request approval".
 Use one receipt format, keep the two storage locations and give both guards one
-live `docket pull show <url>`. These are proposed changes, not installed behavior.
+live `docket pull show <url>`. Only the reader is implemented so far.
+
+## Slice 1: read only (docket-uj3)
+
+`pull show <url> --json` keeps the legacy watched fields, including `approved`.
+The new `verdict` object has the five fields below. Its `approved` is true only
+for `owner_approved`. It can disagree with the outer `approved` in either direction.
+Neither guard consumes it yet. Approve still writes the two old formats.
+
+Resolve the configured GitHub origin across `repos` and `watch` by canonical
+checkout path, preferring `repos` for the same path. Two distinct matches are
+ambiguous. No match gives `unconfigured` without contacting GitHub. For one
+match, request `url,state,headRefOid` live. Never use a cached head.
+
+Only `HEAD.json` for the live head is a candidate. Correctly keyed older heads
+are history (`stale` if there is no current record). Check every sibling: a
+second claim for a head or a content/filename mismatch is ambiguous. Bad files,
+symlinks within the store and unknown versions fail closed. No receipt means
+`missing`, even with a valid question. Lookup or validation errors return nonzero;
+known negative answers (missing, stale, closed or unconfigured) return zero.
+`head` is null when lookup fails. Invalid legacy data still fails the old read.
+
+Slice 2 must coordinate protected directories, publication, both guards and
+the final output contract before switching. The rest describes the design.
 
 ## What the button does now
 

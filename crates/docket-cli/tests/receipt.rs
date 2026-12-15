@@ -1,0 +1,264 @@
+mod support;
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+    use std::{
+        fs,
+        io::Write,
+        os::unix::fs::{PermissionsExt, symlink},
+        path::Path,
+        process::Command,
+    };
+
+    #[derive(Deserialize)]
+    struct Response {
+        pull: String,
+        approved: bool,
+        verdict: Decision,
+    }
+
+    #[derive(Deserialize, Debug, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Decision {
+        version: u8,
+        pull: String,
+        head: Option<String>,
+        approved: bool,
+        reason: String,
+    }
+
+    const URL: &str = "https://github.com/demo/app/pull/42";
+    const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn put(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        fs::File::create(path)
+            .expect("fixture")
+            .write_all(text.as_bytes())
+            .expect("write");
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let result = Command::new("git")
+            .current_dir(root)
+            .env_clear()
+            .env("HOME", root)
+            .env("PATH", "/usr/bin:/bin")
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(result.status.success(), "{result:?}");
+    }
+
+    fn checkout(root: &Path) {
+        git(root, &["init", "-q"]);
+        git(
+            root,
+            &["remote", "add", "origin", "git@github.com:demo/app.git"],
+        );
+    }
+
+    fn setup(mode: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path();
+        checkout(root);
+        put(
+            &root.join("docket/config.toml"),
+            &format!("{mode} = [{root:?}]"),
+        );
+        put(
+            &root.join("gh"),
+            &format!(
+                "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\"}}'\n"
+            ),
+        );
+        fs::set_permissions(root.join("gh"), fs::Permissions::from_mode(0o755)).expect("gh");
+        dir
+    }
+
+    fn show(root: &Path, success: bool) -> Response {
+        let output = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env("HOME", root)
+            .env("XDG_DATA_HOME", root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .args(["pull", "show", URL, "--json"])
+            .output()
+            .expect("show");
+        assert_eq!(output.status.success(), success, "{output:?}");
+        serde_json::from_slice(&output.stdout).expect("json")
+    }
+
+    fn receipt(root: &Path, key: &str, head: &str) {
+        put(
+            &root.join(format!("docket/approvals/demo/app/42/{key}.json")),
+            &format!(
+                r#"{{"version":1,"pull":"{URL}","head":"{head}","by":"owner","source":"window","at":"2026-12-14T00:00:00Z"}}"#
+            ),
+        );
+    }
+
+    #[test]
+    fn exact_head_in_each_store_leaves_legacy_approval_alone() {
+        for mode in ["repos", "watch"] {
+            let dir = setup(mode);
+            let root = dir.path();
+            let store = if mode == "repos" {
+                root.join(".git")
+            } else {
+                root.to_owned()
+            };
+            receipt(&store, OLD, OLD);
+            receipt(&store, HEAD, HEAD);
+            let response = show(root, true);
+            assert!(!response.approved);
+            assert_eq!(response.pull, URL);
+            assert_eq!(
+                response.verdict,
+                Decision {
+                    version: 1,
+                    pull: URL.into(),
+                    head: Some(HEAD.into()),
+                    approved: true,
+                    reason: "owner_approved".into()
+                }
+            );
+        }
+    }
+
+    fn refused(root: &Path, success: bool, reason: &str) {
+        let verdict = show(root, success).verdict;
+        assert!(!verdict.approved);
+        assert_eq!(verdict.reason, reason);
+    }
+
+    #[test]
+    fn tracked_overlap_does_not_fall_back_to_watch_or_stale_history() {
+        let dir = setup("repos");
+        let root = dir.path();
+        put(
+            &root.join("docket/config.toml"),
+            &format!("repos = [{root:?}]\nwatch = [{root:?}]"),
+        );
+        receipt(root, HEAD, HEAD);
+        refused(root, true, "missing");
+        receipt(&root.join(".git"), OLD, OLD);
+        refused(root, true, "stale");
+    }
+
+    #[test]
+    fn conflicting_claim_for_live_head() {
+        let dir = setup("watch");
+        let root = dir.path();
+        receipt(root, HEAD, HEAD);
+        receipt(root, OLD, HEAD);
+        refused(root, false, "ambiguous");
+    }
+
+    #[test]
+    fn linked_checkout_uses_common_directory() {
+        let dir = setup("repos");
+        let root = dir.path();
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "empty",
+            ],
+        );
+        git(root, &["worktree", "add", "--detach", "linked"]);
+        put(
+            &root.join("docket/config.toml"),
+            &format!("repos = [{:?}]", root.join("linked")),
+        );
+        receipt(&root.join(".git"), HEAD, HEAD);
+        assert!(show(root, true).verdict.approved);
+    }
+
+    #[test]
+    fn redirected_directory_is_not_a_receipt_store() {
+        let dir = setup("repos");
+        let root = dir.path();
+        receipt(root, HEAD, HEAD);
+        fs::create_dir_all(root.join(".git/docket")).expect("dir");
+        symlink(
+            root.join("docket/approvals"),
+            root.join(".git/docket/approvals"),
+        )
+        .expect("redirect");
+        refused(root, false, "malformed");
+    }
+
+    #[test]
+    fn ambiguous_origins() {
+        let dir = setup("watch");
+        let root = dir.path();
+        let other = tempfile::tempdir().expect("second");
+        checkout(other.path());
+        put(
+            &root.join("docket/config.toml"),
+            &format!("repos = [{:?}]\nwatch = [{root:?}]", other.path()),
+        );
+        receipt(root, HEAD, HEAD);
+        refused(root, false, "ambiguous");
+    }
+
+    #[test]
+    fn unavailable_closed_or_wrong_live_pull() {
+        let dir = setup("watch");
+        let root = dir.path();
+        receipt(root, HEAD, HEAD);
+        let gh = root.join("gh");
+        let script = fs::read_to_string(&gh).expect("script");
+        put(&gh, &script.replace("OPEN", "MERGED"));
+        refused(root, true, "closed");
+        put(&gh, &script.replace("42\",", "420\","));
+        refused(root, false, "wrong_pull");
+        put(&gh, &script.replace(HEAD, "abc"));
+        refused(root, false, "unavailable");
+        put(&gh, "#!/bin/sh\nexit 1\n");
+        refused(root, false, "unavailable");
+    }
+
+    #[test]
+    fn question_only_is_history_not_permission() {
+        let dir = setup("repos");
+        let root = dir.path();
+        docket_core::Repository::init(root, "demo").expect("init");
+        let store = docket_core::question::Questions::open(root).expect("questions");
+        let q = store
+            .approve_pull(URL.into(), HEAD)
+            .expect("scratch approval");
+        refused(root, true, "missing");
+        assert!(
+            store
+                .show(&q.header.id)
+                .expect("history")
+                .approves(URL, HEAD, false)
+        );
+    }
+
+    #[test]
+    fn legacy_watched_approval_is_preserved_but_never_passes() {
+        let dir = setup("watch");
+        let root = dir.path();
+        put(
+            &root.join(format!("docket/pulls/demo/app/42/{HEAD}.json")),
+            &format!(
+                r#"{{"pull":"{URL}","head":"{HEAD}","evidence":["{URL}"],"kind":"confirm","status":"answered","answer":"accept","by":"owner","source":"window","at":"2026-12-14T00:00:00Z","approved":true}}"#
+            ),
+        );
+        let response = show(root, true);
+        assert!(response.approved);
+        assert!(!response.verdict.approved);
+        assert_eq!(response.verdict.reason, "missing");
+    }
+}
