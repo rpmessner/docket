@@ -1,4 +1,5 @@
 prefix = "docket"
+work_branch = "feat/docket-dnc.37.3-split-desk"
 
 [docs]
 allow = [".agents/skills/**/*.md"]
