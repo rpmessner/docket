@@ -5,8 +5,13 @@ use std::{fs, io::Write};
 fn fixture(width: f32) -> Session {
     let mut s = Session::sized(width, 1960.);
     let mut model = Model::default();
+    model.limits.global = Some(8);
     for name in ["alpha", "beta"] {
         let root = s.dir.path().join(name);
+        fs::File::create_new(root.join("docket.toml"))
+            .unwrap()
+            .write_all(b"prefix='test'\n")
+            .unwrap();
         for (id, title) in [
             (
                 2,
@@ -34,7 +39,9 @@ fn fixture(width: f32) -> Session {
             let text = COMPLETE
                 .replace("test-1", &format!("test-{id}"))
                 .replace("Read me", title);
-            let text = if id == 8 && name == "alpha" {
+            let text = if id == 10 && name == "beta" {
+                text.replace("blocked_by: []", "blocked_by: [test-3]")
+            } else if id == 8 && name == "alpha" {
                 text.replace("labels: []", "labels: [design]")
                     .replace("## Visual change\nNo", "## Visual change\nYes")
             } else {
@@ -51,22 +58,28 @@ fn fixture(width: f32) -> Session {
                 .unwrap();
         }
         model.add_repo(repo);
-        for (id, waits_on, reason) in [
-            (7, "feed", "Waiting for the new feed."),
-            (9, "owner", "View step"),
-        ] {
-            model.holds.entry(root.clone()).or_default().insert(
-                format!("test-{id}"),
-                Hold {
-                    reason: reason.into(),
-                    waits_on: waits_on.into(),
-                    by: "coordinator".into(),
-                    at: String::new(),
-                    approved_at: String::new(),
-                    ask_text: None,
-                },
-            );
-        }
+        model.holds.entry(root.clone()).or_default().insert(
+            "test-7".into(),
+            Hold {
+                reason: "Waiting for the new feed.".into(),
+                waits_on: "feed".into(),
+                by: "coordinator".into(),
+                at: String::new(),
+                approved_at: String::new(),
+                ask_text: None,
+            },
+        );
+        let step = docket_core::steps::Steps::open(&root)
+            .unwrap()
+            .create(
+                Some("test-9"),
+                "Check the station display.",
+                "I will verify the alerts.",
+                None,
+                "t99",
+            )
+            .unwrap();
+        model.steps.insert(root, vec![step]);
     }
     s.shell.update(&mut s.app, |shell, _| {
         shell.model = Some(model);
@@ -74,8 +87,23 @@ fn fixture(width: f32) -> Session {
         if width > 2000. {
             shell.divider.share = 5000;
         }
-        shell.live = Some(["test-6".into(), "test-11".into()].into());
+        // Exercise the real installation path, including an observation with
+        // live labels but no per-terminal details.
+        let mut snapshot = docket_core::herdr::Snapshot::default();
+        snapshot.builds = vec!["test-6".into(), "test-11".into()];
+        shell.set_builds(Ok(snapshot));
     });
+    pending_design(&mut s);
+    s.draw();
+    if width < 800. {
+        s.hit("Decisions");
+    }
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
+    s
+}
+
+fn pending_design(s: &mut Session) {
     s.ask(None);
     s.shell.update(&mut s.app, |shell, _| {
         let q = shell
@@ -91,13 +119,6 @@ fn fixture(width: f32) -> Session {
         q.header.kind = docket_core::question::Kind::Design;
         q.header.ticket = Some("test-8".into());
     });
-    s.draw();
-    if width < 800. {
-        s.hit("Decisions");
-    }
-    s.reveal("Work approvals", "›");
-    s.hit("Work approvals");
-    s
 }
 
 fn capture(s: &mut Session, name: &str, width: f32) {
@@ -118,6 +139,7 @@ fn approved_work() {
             "Building test-6",
             "Held test-7",
             "Waiting on you test-9",
+            "View step test-9",
             "Open question test-8",
             "locked test-6",
         ] {
@@ -157,11 +179,35 @@ fn approved_work() {
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
         assert!(s.visible("Remove Go test-5"));
+        assert!(s.visible("Blocked test-10"));
         capture(&mut s, "studio", width);
         s.hit("alpha");
         assert!(s.visible("Approved 7"));
         assert!(!s.visible("Remove Go test-5"));
     }
+}
+
+#[test]
+fn approved_work_uses_one_build_reading() {
+    let mut s = fixture(658.);
+    let root = s.dir.path().join("alpha");
+    let state = s.state();
+    for id in ["test-6", "test-11"] {
+        assert!(s.visible(&format!("Building {id}")));
+        assert!(
+            !state.stalled[&root].iter().any(|row| row.id == id),
+            "{id} both building and stalled"
+        );
+    }
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.set_builds(Err(std::io::Error::other("Herdr unavailable")));
+    });
+    s.draw();
+    assert!(s.visible("Build state unknown test-5"));
+    assert!(s.visible("Build state unknown"));
+    assert!(!s.visible("Ready test-5"));
+    assert!(!s.visible("Remove Go test-5"));
+    assert!(!s.visible("Move to Backlog test-5"));
 }
 
 #[test]

@@ -83,10 +83,10 @@ impl Shell {
     }
 
     pub(super) fn withdrawal_state(&self, ticket: &Ticket) -> super::State {
-        if graph::building(ticket, self.live.as_ref()) {
-            super::State::Locked
-        } else {
+        if self.build_reading(&ticket.id) == Some(false) {
             self.go.state()
+        } else {
+            super::State::Locked
         }
     }
 
@@ -121,9 +121,13 @@ impl Shell {
                     .tab_stop(true)
                     .focus_visible(|s| s.border_1().border_color(rgb(t.accent)))
                     .map(crate::hit!(format!("Approved {count}")))
-                    .child(if open { "⌄" } else { "›" })
+                    .child(if open { Icon::Down } else { Icon::Right }.draw(14., t.foreground))
                     .child("Approved")
-                    .child(div().text_color(rgb(t.closed)).child(count.to_string()))
+                    .child(
+                        div()
+                            .text_color(rgb(t.color(graph::State::Ready)))
+                            .child(count.to_string()),
+                    )
                     .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
                         if activate(e) {
                             s.toggle_approved(cx);
@@ -159,17 +163,24 @@ impl Shell {
 
     pub(super) fn approval_badge(&self, repo: &Repository, row: &Approved<'_>, t: Theme) -> Div {
         let blocked = graph::state(repo, row.ticket, self.live.as_ref()) == graph::State::Blocked;
-        let (label, color) = match row.state {
-            Pickup::Building => ("Building", t.accent),
-            Pickup::Held => ("Held", t.colors[0]),
-            Pickup::WaitingOnYou | Pickup::NeedsDesign => ("Waiting on you", t.needs_you),
-            _ if blocked => ("Blocked", t.colors[2]),
-            Pickup::Unclaimed => ("Ready", t.closed),
-            Pickup::InReview
-            | Pickup::TurnEnded
-            | Pickup::BuildBlocked
-            | Pickup::BuildError
-            | Pickup::WaitingForSlot => (row.state.label(), t.muted),
+        let (label, color) = match (self.build_reading(&row.ticket.id), row.state) {
+            (None, _) => ("Build state unknown", t.needs_you),
+            (Some(true), _) => ("Building", t.color(graph::State::Building)),
+            // Pickup also uses Building for a held in-progress claim without a live turn.
+            (Some(false), Pickup::Held | Pickup::Building) => ("Held", t.needs_you),
+            (Some(false), Pickup::WaitingOnYou | Pickup::NeedsDesign) => {
+                ("Waiting on you", t.needs_you)
+            }
+            _ if blocked => ("Blocked", t.color(graph::State::Blocked)),
+            (Some(false), Pickup::Unclaimed) => ("Ready", t.color(graph::State::Ready)),
+            (
+                Some(false),
+                Pickup::InReview
+                | Pickup::TurnEnded
+                | Pickup::BuildBlocked
+                | Pickup::BuildError
+                | Pickup::WaitingForSlot,
+            ) => (row.state.label(), t.muted),
         };
         div()
             .rounded_sm()
@@ -224,12 +235,17 @@ impl Shell {
             });
         }
         if locked {
+            let reason = if self.build_reading(&ticket.id).is_none() {
+                "Build state unknown"
+            } else {
+                "Both actions are locked during a build."
+            };
             controls.child(
                 div()
                     .text_color(rgb(t.colors[0]))
                     .map(crate::hit!(format!("locked {}", ticket.id)))
-                    .map(crate::hit!("Both actions are locked during a build."))
-                    .child("Both actions are locked during a build."),
+                    .map(crate::hit!(reason))
+                    .child(reason),
             )
         } else if let Some(source) = inherited {
             controls.child(format!("Approved through epic {}", source.id))

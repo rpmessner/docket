@@ -137,6 +137,12 @@ impl Shell {
         waits
     }
 
+    // The live ID set and per-terminal turns come from the same observation. A
+    // missing turn must not turn an observed running ID into a stalled ticket.
+    pub(super) fn build_reading(&self, id: &str) -> Option<bool> {
+        self.live.as_ref().map(|ids| ids.contains(id))
+    }
+
     pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
         use docket_core::stalled::{Evidence, account};
         let Some(model) = &self.model else {
@@ -161,6 +167,9 @@ impl Shell {
             .into_iter()
             .filter_map(|(id, value)| {
                 let (root, why) = value.problem(&id)?;
+                if self.build_reading(&id) == Some(true) || self.build_reading(root) == Some(true) {
+                    return None;
+                }
                 let root = root.to_owned();
                 let title = repo.get(&id)?.title.clone();
                 Some(docket_wire::StalledTicket {
