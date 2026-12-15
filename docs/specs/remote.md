@@ -243,7 +243,9 @@ also exits zero. An invalid action reply means unknown outcome, not refusal.
 Check the connection separately. Only diagnose missing or old docket from a
 definite missing executable, unsupported command or version response.
 
-**Ticket reads (v1).** `read:"tickets"` is an opt-in overview with the same
+**Ticket reads (v1).** An overview advertises `ticket_version:1`. Without
+that marker keep Decisions available and ask for an update on Tickets.
+`read:"tickets"` is an opt-in overview with the same
 `lookup` and reply limit. Ordinary polling does not request ticket bodies or
 walk document trees. Each `repos` project adds `sections.tickets`; `watch`
 projects omit it. A missing section on a tracked project is not an empty list.

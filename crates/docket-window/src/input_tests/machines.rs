@@ -63,6 +63,7 @@ fn far_ticket_views() {
                     s.visible("Couldn't read tickets on work_mac: Read timed out. Retry."),
                     failed
                 );
+                assert_eq!(s.visible("Retry"), failed);
                 capture(&mut s, width, &format!("{state}-after"));
             }
             s.hit("Local machine");
@@ -100,9 +101,10 @@ fn assert_ticket_finders(s: &mut Session, failed: bool) {
     s.hit("Graph");
     assert!(s.visible("Blocked by test-2"));
     s.hit("Timeline");
-    assert!(s.visible("test-1") && !s.visible("test-4"));
+    assert!(s.visible("test-1") && s.visible("test-1 track") && !s.visible("test-4"));
     s.hit("Backlog");
     assert!(!s.visible("test-1"));
+    assert!(s.visible("Nothing in Backlog on work_mac."));
     s.list_key("alt-left");
     assert_eq!(s.state().screen, "Timeline");
     s.list_key("alt-right");

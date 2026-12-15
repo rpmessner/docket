@@ -268,10 +268,7 @@ impl<'a> View<'a> {
                     items.sort_by_key(|r| (std::cmp::Reverse(r.effective_idle_days), r.priority));
                     list = list.child(self.cards(p, &items));
                 }
-                Finder::Graph => {
-                    items.sort_by_key(|r| (r.parent.as_ref().unwrap_or(&r.id), r.parent.is_some()));
-                    list = list.child(self.cards(p, &items));
-                }
+                Finder::Graph => list = list.child(self.graph(p, &items)),
                 Finder::List | Finder::Backlog => list = list.child(self.cards(p, &items)),
             }
         }
@@ -313,7 +310,48 @@ impl<'a> View<'a> {
         lanes
     }
 
+    fn graph(&self, p: &Project, items: &[&TicketRow]) -> Div {
+        let mut groups = std::collections::BTreeMap::new();
+        for &item in items {
+            let epic = item
+                .parent
+                .as_deref()
+                .or_else(|| (item.ticket_type == "epic").then_some(item.id.as_str()));
+            let (layer, row) = item.graph_position.unwrap_or_default();
+            let columns = groups
+                .entry(epic)
+                .or_insert_with(std::collections::BTreeMap::new);
+            columns
+                .entry(layer)
+                .or_insert_with(Vec::new)
+                .push((row, item));
+        }
+        let mut graph = stack().flex_none();
+        for (epic, columns) in groups {
+            if let Some(id) = epic {
+                graph = graph.child(line(id.to_owned()).text_color(rgb(self.t.identity)));
+            }
+            let mut lanes = div().flex().gap_2().flex_none();
+            for (index, mut nodes) in columns.into_values().enumerate() {
+                if index != 0 {
+                    lanes = lanes.child(line("→".into()).text_color(rgb(self.t.accent)));
+                }
+                nodes.sort_by_key(|(row, _)| *row);
+                let column: Vec<_> = nodes.into_iter().map(|(_, item)| item).collect();
+                lanes = lanes.child(self.cards(p, &column).w(px(264.)));
+            }
+            graph = graph.child(lanes);
+        }
+        graph
+    }
+
     fn cards(&self, p: &Project, items: &[&TicketRow]) -> Div {
+        let span = items
+            .iter()
+            .map(|r| r.age_days)
+            .max()
+            .unwrap_or_default()
+            .max(1);
         let mut cards = stack().flex_none();
         for item in items {
             let mut next = self.s.prefs.page.clone();
@@ -325,6 +363,9 @@ impl<'a> View<'a> {
             let label = format!("Open {} {}", p.key, item.id);
             cards = cards.child(
                 self.card(item)
+                    .when(self.finder == Finder::Timeline, |d| {
+                        d.child(crate::timeline::Timeline::far_track(item, span, self.t))
+                    })
                     .map(crate::hit!(label.clone()))
                     .id(gpui::SharedString::from(label))
                     .cursor_pointer()

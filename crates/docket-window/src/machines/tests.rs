@@ -424,6 +424,11 @@ fn ticket_history_stays_with_the_core_and_session() {
     let restored = &mut machines.session_mut().unwrap().prefs;
     assert!(restored.pins.contains("alpha"));
     assert_eq!(restored.page.tickets.search, "garden");
+    let stored = serde_json::to_string(restored).unwrap();
+    assert!(!stored.contains("garden"));
+    let mut reopened: super::Preferences = serde_json::from_str(&stored).unwrap();
+    assert!(reopened.pins.contains("alpha") && reopened.go(false));
+    assert_eq!(reopened.page.tickets.selection.unwrap().project, "alpha");
     assert!(restored.go(false) && restored.page == drawer);
     assert!(restored.go(true));
     assert!(restored.visit(super::Page::default()));

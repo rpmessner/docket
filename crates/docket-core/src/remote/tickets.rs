@@ -15,6 +15,7 @@ pub struct TicketRow {
     pub stage: Option<String>,
     pub labels: Vec<String>,
     pub parent: Option<String>,
+    pub graph_position: Option<(usize, usize)>,
     pub blocked_by: Vec<String>,
     pub related: Vec<String>,
     pub supersedes: Vec<String>,
@@ -144,6 +145,12 @@ pub fn tickets(repo: &Repository, live: Option<&BTreeSet<String>>) -> Section<Ti
     let Ok(ages) = ages else {
         return Section::new(Err("Check ticket dates"));
     };
+    let mut positions = std::collections::BTreeMap::new();
+    if let Ok(graph) = graph::build(repo, None, live) {
+        for node in graph.epics.into_iter().flat_map(|epic| epic.nodes) {
+            positions.insert(&node.ticket.id, (node.layer, node.row));
+        }
+    }
     let rows = ages
         .into_iter()
         .map(|age| {
@@ -170,6 +177,7 @@ pub fn tickets(repo: &Repository, live: Option<&BTreeSet<String>>) -> Section<Ti
                 stage: t.stage.clone(),
                 labels: t.labels.clone(),
                 parent: t.parent.clone(),
+                graph_position: positions.get(&t.id).copied(),
                 blocked_by: t.blocked_by.clone(),
                 related: t.related.clone(),
                 supersedes: t.supersedes.clone(),

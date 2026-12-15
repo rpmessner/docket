@@ -52,6 +52,8 @@ struct TicketPlace {
     view: Option<Finder>,
     #[serde(default)]
     decisions: bool,
+    // Like Local, keep typed queries in memory and out of the journal.
+    #[serde(skip)]
     search: String,
     selection: Option<Selection>,
 }
@@ -182,6 +184,7 @@ impl Session {
         for effect in change.effects {
             match effect {
                 Effect::Invalidate => {
+                    self.invalidate_document();
                     self.generation = self.generation.wrapping_add(1);
                     self.lost.get_or_insert_with(SystemTime::now);
                     self.next = Instant::now();
@@ -369,6 +372,12 @@ impl Machines {
             self.unknown_since.get_or_insert_with(SystemTime::now);
         } else {
             self.unknown_since = None;
+        }
+        if self.current() != previous.as_ref() {
+            self.menu = false;
+            self.filter.clear();
+            self.first.clear();
+            self.cursor = 0;
         }
         if self.current() != previous.as_ref() || self.session().is_none() {
             self.visit();

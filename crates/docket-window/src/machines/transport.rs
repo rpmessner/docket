@@ -139,16 +139,26 @@ pub(super) fn document(
     }
     let reply = herdr::far::<Reply>(&machine.name, deadline, herdr::Far::Document(req))
         .map_err(|_error| "No complete reply from docket")?;
-    if !connected() || reply.code != 0 || reply.truncated || reply.timed_out {
+    if !connected() {
+        return Err("Not connected".into());
+    }
+    unpack_document(&reply, &req.store)
+}
+
+#[cfg(test)]
+pub(super) fn fixture_document(store: &str) -> Result<String, String> {
+    let reply:Reply = serde_json::from_str(r#"{"code":0,"signal":null,"timed_out":false,"truncated":false,"stdout":"eyJ2IjoxLCJzdG9yZSI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYXNfb2YiOiIyMDI2LTEyLTE1VDAwOjAwOjAwWiIsImRldGFpbCI6eyJraW5kIjoiZG9jdW1lbnQiLCJ0ZXh0IjoiVGlja2V0IGRvY3VtZW50IGZyb20gd29ya19tYWMiLCJlcnJvciI6bnVsbCwiYnl0ZXMiOm51bGx9LCJuZXh0IjpudWxsfQ==","stderr":""}"#).unwrap();
+    unpack_document(&reply, store)
+}
+
+fn unpack_document(reply: &Reply, store: &str) -> Result<String, String> {
+    if reply.code != 0 || reply.truncated || reply.timed_out {
         return Err("Document read failed. Retry.".into());
     }
     let data: docket_core::remote::DocumentReply =
         serde_json::from_slice(&decode(&reply.stdout).ok_or("Invalid document encoding")?)
             .map_err(|_error| "Invalid document reply")?;
-    if data.v != 1
-        || data.store != req.store
-        || data.as_of.is_empty()
-        || data.detail.kind != "document"
+    if data.v != 1 || data.store != store || data.as_of.is_empty() || data.detail.kind != "document"
     {
         return Err("Incompatible document reply".into());
     }
@@ -341,6 +351,7 @@ mod tests {
     use super::{Problem, Reply, unpack};
     #[test]
     fn only_complete_compatible_replies_install() {
+        assert!(super::fixture_document("other").is_err());
         let mut r:Reply=serde_json::from_str(r#"{"code":0,"signal":null,"timed_out":false,"truncated":false,"stdout":"eyJ2IjoxLCJzdG9yZSI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwicmVjZWlwdHMiOltdLCJhc19vZiI6IjIwMjYtMTItMTRUMDA6MDA6MDBaIiwiY29uZmlnIjoib2siLCJyZWFzb24iOm51bGwsInByb2plY3RzIjpbXSwibmV4dCI6bnVsbH0=","stderr":""}"#).unwrap();
         assert!(unpack(&r).unwrap().projects.is_empty());
         r.truncated = true;

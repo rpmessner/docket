@@ -500,6 +500,11 @@ mod tests {
                 format!("{kind} = [{checkout:?}]\n"),
             )
             .unwrap();
+            let data: Overview =
+                serde_json::from_slice(&run(root, "snapshot", br#"{"v":1,"read":"tickets"}"#))
+                    .unwrap();
+            let project = data.projects.first().unwrap();
+            assert_eq!(project.sections.tickets.is_some(), kind == "repos");
             assert_eq!(approved(), Some(false));
             let dir = base.join("docket/approvals/demo/alpha/7");
             fs::create_dir_all(&dir).unwrap();
@@ -752,6 +757,7 @@ mod tests {
         output.write_all(b"First run").unwrap();
         let snapshot = run(root, "snapshot", br#"{"v":1,"read":"tickets"}"#);
         let data: Overview = serde_json::from_slice(&snapshot).unwrap();
+        assert_eq!(data.ticket_version, Some(1));
         let project = data.projects.first().unwrap();
         let section = project.sections.tickets.as_ref().unwrap();
         let ticket = section.rows.as_ref().unwrap().first().unwrap();

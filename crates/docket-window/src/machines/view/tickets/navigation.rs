@@ -17,6 +17,45 @@ impl Document {
 }
 
 impl Session {
+    pub(in crate::machines) fn invalidate_document(&mut self) {
+        if self
+            .document
+            .as_ref()
+            .is_some_and(|doc| doc.result.is_none())
+        {
+            self.document = None;
+        }
+    }
+
+    pub(in crate::machines::view) fn ticket_failure(&self) -> bool {
+        self.prefs.page.tickets.active().is_some()
+            && (super::scoped(self).iter().any(|p| {
+                p.sections
+                    .tickets
+                    .as_ref()
+                    .is_some_and(|section| section.error.is_some())
+            }) || self.document.as_ref().is_some_and(|doc| {
+                doc.result.as_ref().is_some_and(Result::is_err)
+                    && self
+                        .prefs
+                        .page
+                        .tickets
+                        .selection
+                        .as_ref()
+                        .is_some_and(|sel| doc.matches(self, sel))
+            }))
+    }
+
+    pub(in crate::machines::view) fn retry_document(&mut self) {
+        if self
+            .document
+            .as_ref()
+            .is_some_and(|d| d.result.as_ref().is_some_and(Result::is_err))
+        {
+            self.document = None;
+        }
+    }
+
     fn request(&self) -> Option<DocumentRequest> {
         let page = &self.prefs.page;
         page.tickets.active()?;
@@ -62,6 +101,7 @@ impl Shell {
         s.scroll = ScrollHandle::default();
         s.reader_scroll = ScrollHandle::default();
         let missing = s.needs_tickets();
+        s.retry_document();
         self.save_machine();
         if missing {
             self.machines.visit();
@@ -138,6 +178,7 @@ impl Shell {
         {
             return;
         }
+        let generation = s.generation;
         s.document = Some(Document {
             store: req.store.clone(),
             selection: selection.clone(),
@@ -145,7 +186,7 @@ impl Shell {
         });
         #[cfg(test)]
         if let Some(doc) = &mut s.document {
-            doc.result = Some(Ok("Ticket document from work_mac".into()));
+            doc.result = Some(transport::fixture_document(&req.store));
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -159,6 +200,7 @@ impl Shell {
                     .machines
                     .sessions
                     .get_mut(&key)
+                    .filter(|session| session.generation == generation)
                     .and_then(|session| session.document.as_mut())
                     .filter(|d| d.selection == selection && d.store == store)
                 {

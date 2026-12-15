@@ -494,8 +494,14 @@ impl Shell {
                 cx.notify();
             })));
         }
+        root = root.child(header).child(self.machine_strip(name, t, cx));
+        self.machine_body(root, name, t, window, cx)
+    }
+
+    fn machine_strip(&self, name: &str, t: Theme, cx: &Context<Self>) -> Div {
+        let session = self.machines.session();
         let state = session.map_or(State::Offline, |s| s.state);
-        let retry = if state == State::Connected {
+        let retry = if state == State::Connected && !session.is_some_and(Session::ticket_failure) {
             "Refresh"
         } else {
             "Retry"
@@ -514,18 +520,32 @@ impl Shell {
             }
             _ => status,
         };
-        root = root.child(header).child(row().px_3().child(status).when(
-            state != State::Refreshing,
-            |d| {
+        row()
+            .px_3()
+            .child(status)
+            .when(state != State::Refreshing, |d| {
                 d.child(t.button("retry", retry.into(), false).on_click(cx.listener(
                     |shell, _, _, cx| {
+                        if let Some(s) = shell.machines.session_mut() {
+                            s.retry_document();
+                        }
                         shell.machines.visit();
                         shell.discover(cx);
                         cx.notify();
                     },
                 )))
-            },
-        ));
+            })
+    }
+
+    fn machine_body(
+        &self,
+        mut root: Div,
+        name: &str,
+        t: Theme,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let session = self.machines.session();
         if self.machines.answers.warning {
             root = root.child(
                 line(
