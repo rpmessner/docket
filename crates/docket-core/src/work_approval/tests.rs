@@ -119,7 +119,7 @@ fn spec_proposals_keep_lists_and_paragraphs() {
         .filter_map(|block| block.split_once("```").map(|(body, _)| body))
         .collect();
     assert_eq!(examples.len(), 4);
-    for (body, design) in examples.into_iter().zip([true, false, true, true]) {
+    for (body, design) in examples.into_iter().zip([true, false, false, true]) {
         let verdict = check(&chore(body, if design { &["design"] } else { &[] }));
         assert!(verdict.gaps.is_empty(), "{verdict:?}");
         assert_eq!(verdict.answers.len(), 7);
