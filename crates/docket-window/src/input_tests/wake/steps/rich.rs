@@ -131,7 +131,7 @@ fn show_steps(mut s: Session, steps: Steps) -> (Session, Steps) {
 
 fn assert_pixel(s: &mut Session, target: &str, up: u16, color: u32) {
     let center = s.bounds(target).center();
-    let frame = s.app.capture_screenshot(s.handle.into()).unwrap();
+    let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
     let [_, r, g, b] = color.to_be_bytes();
     let scale = s
         .app
