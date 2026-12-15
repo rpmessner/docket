@@ -506,7 +506,9 @@ impl Shell {
         number.font.family = crate::theme::mono(cx).into();
         number.color = rgb(t.muted).into();
         let mut subject = gpui::TextStyle::default().to_run(p.title.len());
-        subject.font.family = "Geist".into();
+        if let Some(family) = docket_platform::bundled_ui_font() {
+            subject.font.family = family.into();
+        }
         subject.font.weight = gpui::FontWeight::MEDIUM;
         subject.color = rgb(t.foreground).into();
         let title = pull_title_line(
