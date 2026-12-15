@@ -59,7 +59,7 @@ fn three_projects(width: f32) -> Session {
                     .success()
             );
         }
-        let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+        let template = COMPLETE;
         for (file, text) in [
             (
                 "test-1",
@@ -197,7 +197,7 @@ fn grouped_finders() {
 fn grouped_board_mixes_lanes_and_epic_tiles() {
     let mut s = three_projects(1198.);
     docket_core::Repository::write(&s.dir.path().join("beta"), |repo| {
-        let mut done = repo.new_task("Published".into(), Some("beta-1".into()))?;
+        let mut done = proposed_task(repo, "Published".into(), Some("beta-1".into()))?;
         done.blocked_by.push("beta-1.1".into());
         done.transition(docket_core::status::Event::Close, "2026-12-14");
         done.close_reason = Some("Done".into());
@@ -564,7 +564,7 @@ fn all_projects_restores_the_project_card_and_draft() {
         r#""body":"""#,
         &format!(r#""body":"{}""#, "Read me.\\n\\n".repeat(50)),
     );
-    stub(s.dir.path(), &format!("echo '{listing}'"));
+    stub(s.dir.path(), &format!("printf '%s' '{listing}'"));
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");

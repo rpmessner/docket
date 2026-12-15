@@ -1,0 +1,32 @@
+---
+id: test-1
+title: "Read me"
+type: task
+status: open
+priority: 2
+parent: null
+blocked_by: []
+related: []
+supersedes: []
+discovered_from: null
+labels: []
+created: 2026-12-12
+closed: null
+close_reason: null
+---
+
+Hello.
+## For you
+Find archived notes.
+## Why now
+Search skips them.
+## Touches
+Search index.
+## Leaves alone
+Sorting.
+## How to check
+Search for an archived note and see it.
+## Risk or cost
+Larger index.
+## Visual change
+No

@@ -269,7 +269,9 @@ impl Repository {
                 .tickets
                 .get_mut(id)
                 .ok_or_else(|| invalid(&root, "ticket not found"))?;
-            if self.get(id) != Some(ticket) {
+            if self.get(id) != Some(ticket)
+                || (enabled && self.hashes.get(id) != repo.hashes.get(id))
+            {
                 return Err(invalid(
                     &root,
                     "Ticket changed. Review it before changing go.",
@@ -278,6 +280,11 @@ impl Repository {
             ticket.set_go(enabled, role).map_err(|e| io(&root, e))?;
             let path = dir.join("go").join(id);
             if let Some(mark) = ticket.own_go() {
+                let mut current = std::collections::BTreeMap::new();
+                Self::load_snapshot(&root, Some(&mut current), Some(dir))?;
+                if current != sources {
+                    return Err(invalid(&root, "tickets changed since read"));
+                }
                 save(&path, &encode(&path, mark)?)?;
             }
             let parked = if enabled {

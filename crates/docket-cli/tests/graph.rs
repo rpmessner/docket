@@ -1,4 +1,5 @@
 #![cfg(unix)]
+mod fixtures;
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
@@ -66,7 +67,7 @@ mod tests {
                 ("x-b.1", "task", "x-b", "open", "x-a.1"),
             ] {
                 let mut file = fs::File::create(repo.0.join(format!("tickets/{id}.md"))).unwrap();
-                write!(file,"---\nid: {id}\ntitle: Test\ntype: {kind}\nstatus: {status}\npriority: 2\nparent: {parent}\nblocked_by: [{dependencies}]\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-12\nclosed: null\nclose_reason: null\n---\n\nText.\n").unwrap();
+                write!(file,"---\nid: {id}\ntitle: Test\ntype: {kind}\nstatus: {status}\npriority: 2\nparent: {parent}\nblocked_by: [{dependencies}]\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-12\nclosed: null\nclose_reason: null\n---\n\nText.\n{}", super::fixtures::proposal()).unwrap();
             }
             let docs = repo.0.join("builds/x-a.1");
             fs::create_dir_all(docs.join("evidence")).unwrap();

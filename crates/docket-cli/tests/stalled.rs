@@ -127,7 +127,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             ("docket-dnc.42", "Publish"),
             ("docket-dnc.43", "Verify release"),
         ] {
-            let text = include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+            let text = include_str!("../../docket-core/tests/fixtures/complete.ticket")
                 .replace("test-1", id)
                 .replace("Read me", title)
                 .replace("blocked_by: []", &format!("blocked_by: [{blocker}]"));
@@ -415,6 +415,12 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
         let root = dir.path();
         fixture(root);
         assert_eq!(report(root, "stalled").skipped.len(), 2);
+        // BSD script takes the command as argv after the transcript file;
+        // util-linux requires a shell command and -e to return its status.
+        #[cfg(target_os = "macos")]
+        let args = ["-q", "/dev/null", env!("CARGO_BIN_EXE_docket"), "stalled"];
+        #[cfg(not(target_os = "macos"))]
+        let args = ["-qec", "\"$DOCKET\" stalled", "/dev/null"];
         let out = Command::new("script")
             .current_dir(root)
             .env("SHELL", "/bin/sh")
@@ -423,7 +429,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             .env("XDG_RUNTIME_DIR", root)
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .env("DOCKET", env!("CARGO_BIN_EXE_docket"))
-            .args(["-qec", "\"$DOCKET\" stalled", "/dev/null"])
+            .args(args)
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");

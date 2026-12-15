@@ -9,6 +9,7 @@ import tomllib
 import unittest
 
 BINARY = sys.argv.pop(1)
+BODY = (Path(__file__).resolve().parents[2] / 'docket-core/tests/fixtures/complete.ticket').read_text().split('\n---\n\n', 1)[1]
 
 
 def ticket(ident, **changes):
@@ -17,7 +18,7 @@ def ticket(ident, **changes):
                  discovered_from=None, labels=[], created="2026-12-12", closed=None,
                  close_reason=None)
     facts.update(changes)
-    return "---\n" + "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in facts.items()) + "\n---\n\nHello.\n"
+    return "---\n" + "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in facts.items()) + "\n---\n\nHello.\n" + BODY
 
 
 class Commands(unittest.TestCase):
@@ -670,7 +671,7 @@ esac
         self.assertEqual(result["related"], ["other-1", "other-9"])
         self.assertEqual(result["supersedes"], [])
         self.assertIsNone(result["parent"])
-        self.assertEqual(result["body"], 'Hello.\n\n---\nBody delimiter stays.\n')
+        self.assertEqual(result["body"], 'Hello.\n' + BODY + '\n---\nBody delimiter stays.\n')
 
     def test_yaml_aliases_resolve_to_typed_lists(self):
         text = ticket("test-1").replace('related: []', 'related: &ids [test-1]').replace('supersedes: []', 'supersedes: *ids')
@@ -684,7 +685,7 @@ esac
         (self.root / "tickets/test-1.md").write_bytes(text.encode())
         result = self.read("show", "test-1")
         self.assertIsNone(result["kind"])
-        self.assertEqual(result["body"], '\r\nHello.\r\n')
+        self.assertEqual(result["body"], '\r\nHello.\r\n' + BODY.replace('\n', '\r\n'))
 
     def test_one_bad_file_stops_every_read_and_reports_the_file(self):
         self.put("test-good")
@@ -745,16 +746,25 @@ esac
     @unittest.skipUnless(os.name == "posix", "PTY requires POSIX")
     def test_terminal_text_and_forced_json(self):
         import pty
+        import select
         self.put("test-1")
         for force_json in (False, True):
             master, slave = pty.openpty()
             try:
                 args = [BINARY, "show", "test-1"] + (["--json"] if force_json else [])
                 process = subprocess.Popen(args, cwd=self.root, stdout=slave, stderr=subprocess.PIPE)
-                os.close(slave)
                 process.communicate(timeout=10)
                 self.assertEqual(process.returncode, 0)
-                output = os.read(master, 65536).decode()
+                # Darwin can discard unread output when the last slave closes.
+                # The writer has exited, so drain queued bytes without waiting for EOF.
+                output_bytes = bytearray()
+                self.assertTrue(select.select([master], [], [], 10)[0], "no terminal output")
+                while select.select([master], [], [], 0)[0]:
+                    chunk = os.read(master, 65536)
+                    if not chunk:
+                        break
+                    output_bytes.extend(chunk)
+                output = output_bytes.decode()
                 if force_json:
                     self.assertEqual(json.loads(output)["id"], "test-1")
                 else:
@@ -762,6 +772,7 @@ esac
                     self.assertIn("Hello.", output)
                     self.assertFalse(output.startswith("{"))
             finally:
+                os.close(slave)
                 os.close(master)
 
 
