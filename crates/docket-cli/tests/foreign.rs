@@ -27,7 +27,7 @@ mod tests {
             put(&dir.join("docket.toml"), &format!("prefix='{prefix}'"));
             put(
                 &dir.join(format!("tickets/{prefix}-1.md")),
-                &include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+                &include_str!("../../docket-core/tests/fixtures/complete.ticket")
                     .replace("test-1", &format!("{prefix}-1")),
             );
         }

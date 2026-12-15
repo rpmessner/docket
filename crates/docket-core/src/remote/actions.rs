@@ -81,6 +81,7 @@ pub struct Request {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Args {
+    Pull { url: String, head: String },
     Address { address: String },
     Accept { accept: bool },
     Write { write: String },
@@ -427,6 +428,9 @@ impl Book {
         let Ok(config) = coordinator::Config::read() else {
             return Ok(refused("Cannot read the project list"));
         };
+        if matches!(r.op.as_str(), "send_back" | "retry_send_back") {
+            return Ok(super::pulls::execute(&config, r));
+        }
         if r.target == "coordinator" {
             return Ok(super::coordinators::execute(&config, r));
         }

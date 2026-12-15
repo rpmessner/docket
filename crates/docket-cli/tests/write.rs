@@ -1,3 +1,4 @@
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
@@ -8,7 +9,8 @@ mod tests {
     };
     use tempfile::TempDir;
 
-    const ORIGINAL: &str = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+    const ORIGINAL: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+    use super::fixtures::proposal;
     struct Repo(TempDir);
     impl Repo {
         fn new() -> Self {
@@ -106,7 +108,7 @@ mod tests {
         assert_eq!(repo.ok(&["park-unmarked"]).trim(), "[]");
         assert_eq!(repo.ok(&["ready", "--unmarked"]).trim(), "[]");
         assert!(!check().contains("park-unmarked"));
-        let new = repo.ok(&["new", "Child", "--parent", "test-1"]);
+        let new = repo.ok(&["new", "Child", "--body", proposal(), "--parent", "test-1"]);
         assert!(new.contains(r#""status":"deferred""#));
         for status in ["open", "in_progress"] {
             assert!(
@@ -132,7 +134,7 @@ mod tests {
         let check = || repo.ok(&["check", "--json"]);
         assert!(!check().contains("epic test-1:"));
         for title in ["Build", "Verify"] {
-            repo.ok(&["new", title, "--parent", "test-1"]);
+            repo.ok(&["new", title, "--body", proposal(), "--parent", "test-1"]);
         }
         let close = |id| {
             let output = repo.run(
@@ -329,7 +331,7 @@ mod tests {
         repo.ok(&["update", "test-1", "--type", "epic"]);
         repo.ok(&["go", "test-1", "--owner"]);
         assert!(
-            repo.ok(&["new", "Child", "--parent", "test-1"])
+            repo.ok(&["new", "Child", "--body", proposal(), "--parent", "test-1"])
                 .contains(r#""go_from":"test-1""#)
         );
         let child = || repo.ok(&["show", "test-1.1", "--json"]);
@@ -363,7 +365,11 @@ mod tests {
             );
             let mark = repo.ok(&["go", "test-1", "--owner"]);
             assert!(mark.contains(r#""by":"owner""#));
-            assert_eq!(repo.ok(&["show", "test-1"]), mark);
+            assert!(!mark.contains("proposal_complete"));
+            assert_eq!(
+                repo.ok(&["show", "test-1"]),
+                mark.replace("}\n", ",\"proposal_complete\":true}\n")
+            );
             assert_eq!(
                 repo.ok(&["ready", "--go", "--json"]),
                 repo.ok(&["ls", "--json"])
@@ -445,7 +451,7 @@ mod tests {
         let id = "test-1";
         pair.docket.ok(&["go", id, "--owner"]);
         let first = pair.compare(&["note", id, "first"], id);
-        assert!(first.contains("Hello.\n\n## Notes\n- "));
+        assert!(first.contains("No\n\n## Notes\n- "));
         assert!(first.ends_with(" user: first\n"));
         pair.compare(
             &["update", id, "--body", "## Notes \t\nold\n\n## Next\ntext"],
@@ -461,7 +467,10 @@ mod tests {
         let id = "test-1";
         let child = "test-1.1";
         pair.docket.ok(&["go", id, "--owner"]);
-        pair.compare(&["new", "child", "--parent", id], child);
+        pair.compare(
+            &["new", "child", "--body", proposal(), "--parent", id],
+            child,
+        );
         let added = pair.compare(&["dep", "add", id, child], id);
         assert!(added.contains(r#"blocked_by: ["test-1.1"]"#));
         let before = pair.docket.file(child);
@@ -497,6 +506,8 @@ mod tests {
             &[
                 "new",
                 "Write",
+                "--body",
+                proposal(),
                 "--parent",
                 "test-1",
                 "--status",
@@ -508,7 +519,15 @@ mod tests {
         );
         assert!(child.contains("parent: test-1\n"));
         pair.compare(
-            &["new", "--title", "Nested", "--parent", "test-1.2"],
+            &[
+                "new",
+                "--title",
+                "Nested",
+                "--body",
+                proposal(),
+                "--parent",
+                "test-1.2",
+            ],
             "test-1.2.1",
         );
     }
@@ -520,7 +539,7 @@ mod tests {
             id: String,
         }
         let pair = Pair::new();
-        let args = ["new", "Root", "--json"];
+        let args = ["new", "Root", "--body", proposal(), "--json"];
         let create = |repo: &Repo, bin: &str| {
             let output = repo.run(bin, &args);
             assert!(output.status.success(), "{output:?}");
@@ -565,7 +584,7 @@ mod tests {
                 "--discovered-from",
                 "test-x",
                 "--body",
-                "Replacement",
+                &format!("Replacement\n{}", proposal()),
             ],
             "test-1",
         );
@@ -613,6 +632,7 @@ mod tests {
             repo.ok(&["stage", "test-1", "--", value]);
             assert!(repo.file("test-1").contains(&format!("stage: \"{value}\"")));
         }
+        repo.ok(&["go", "test-1", "--owner"]);
         repo.ok(&["update", "test-1", "--body", "---\nTitle\n---"]);
         assert!(repo.file("test-1").ends_with("\n\n---\nTitle\n---\n"));
     }

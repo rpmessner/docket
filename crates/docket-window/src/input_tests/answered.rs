@@ -213,11 +213,7 @@ fn answered_views_at_both_widths() {
         s.app
             .simulate_window_scale_factor_change(s.handle.into(), 1.);
         let shot = |s: &mut Session, state: &str| {
-            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-            fs::File::create_new(root.join(format!("ans-final-{state}-{width}.png")))
-                .unwrap()
-                .write_all(&png)
-                .unwrap();
+            s.save_offscreen_fixture(root, &format!("ans-final-{state}-{width}"));
         };
         let load = |s: &mut Session, rows: &[docket_core::question::Question]| {
             let path = root.join("atlas");

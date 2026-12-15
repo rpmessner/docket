@@ -1,8 +1,10 @@
 //! Durable owner requests and a read-through view of active owner holds.
+mod details;
 use super::records::Records;
 use super::{Repository, RepositoryError, Role, Status, directory, invalid, io, read};
 use crate::pickup::retention::Event as HoldEvent;
 use crate::question::delivery::DeliveryError;
+pub use details::{Context, Details, Instruction};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -57,6 +59,14 @@ pub struct OwnerStep {
     pub resolved: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+}
+
+#[derive(Debug, Default)]
+pub struct Extras {
+    pub evidence: Vec<String>,
+    pub details: Option<Details>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -80,6 +90,11 @@ fn line(text: &str) -> bool {
 }
 impl OwnerStep {
     fn validate(&self, root: &Path, prefix: &str) -> Result<(), RepositoryError> {
+        if let Some(details) = &self.details {
+            details
+                .validate(self.copy.as_deref())
+                .map_err(|e| invalid(root, e))?;
+        }
         if !self
             .evidence
             .iter()
@@ -249,6 +264,34 @@ impl Steps {
         asker: &str,
         evidence: Vec<String>,
     ) -> Result<OwnerStep, RepositoryError> {
+        self.create_with_details(
+            ticket,
+            instruction,
+            then,
+            copy,
+            asker,
+            Extras {
+                evidence,
+                details: None,
+            },
+        )
+    }
+    /// # Errors
+    /// Rejects malformed instructions, invalid image origins and publication failures.
+    pub fn create_with_details(
+        &self,
+        ticket: Option<&str>,
+        instruction: &str,
+        then: &str,
+        copy: Option<&str>,
+        asker: &str,
+        extras: Extras,
+    ) -> Result<OwnerStep, RepositoryError> {
+        details::label(instruction, "INSTRUCTION").map_err(|e| invalid(&self.root, e))?;
+        if let Some(details) = &extras.details {
+            details.validate(copy).map_err(|e| invalid(&self.root, e))?;
+            details.check_origin(&self.root)?;
+        }
         Repository::with_store(&self.root, |store| {
             let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
             if let Some(id) = ticket
@@ -264,7 +307,8 @@ impl Steps {
                 instruction: instruction.into(),
                 then: then.into(),
                 copy: copy.map(str::to_owned),
-                evidence,
+                evidence: extras.evidence,
+                details: extras.details,
                 result: None,
                 asked_by: asker.into(),
                 created: jiff::Timestamp::now().to_string(),
@@ -311,6 +355,7 @@ impl Steps {
                 then: format!("Resume {ticket}"),
                 copy: None,
                 evidence: vec![],
+                details: None,
                 result: None,
                 asked_by: hold.by.clone(),
                 created: hold.at.clone(),
@@ -470,6 +515,12 @@ impl Steps {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_step_bytes_round_trip() {
+        let old = r#"{"id":"app-s-123","repo":"app","ticket":null,"instruction":"1. List files 2. Count files","then":"Publish","copy":"ls","evidence":[],"result":null,"asked_by":"t8","created":"2026-01-01T00:00:00Z","state":"open","reason":null,"resolved":null}"#;
+        let step = parse(Path::new("app-s-123.json"), "app", old).unwrap();
+        assert_eq!(serde_json::to_vec(&step).unwrap(), old.as_bytes());
+    }
     #[test]
     fn refuses_symlinks_and_stale_or_unauthorized_changes() {
         use std::io::Write;

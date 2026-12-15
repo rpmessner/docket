@@ -140,7 +140,7 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   holds, unclaimed work and tickets waiting on you for a step, question or pull request.
   **View step** opens the request in Your steps. For an owner hold, you can also choose
   **Done** or **Cannot do** directly in Approved or on the ticket.
-- **Answered**: past answers, newest first. The count includes merge approvals. Choose **Merge**
+- **Answered**: past answers, newest first. The count includes legacy merge answers. Choose **Merge**
   to see just those approvals or **All** to include them with other answers. Press **/** to search
   by title, question text, answer, ticket ID or pull request number. **Escape** clears the search.
   Open a row to read the full question and evidence. **Change answer** reopens it in Questions.
@@ -205,15 +205,16 @@ GitHub pull request as evidence for another decision. If its URL appears in the
 title, ask or evidence, the command refuses questions with the whole word
 `merge`, `approve`, `land` or `ship` in the title or ask, regardless of case.
 
-For entries in `repos`, the window records a `confirm` question with the
-pull request URL in `pull` and `evidence`. The owner's `accept` answer satisfies
-the merge-approval hook.
+**Approve** saves a receipt for the exact pull request URL and displayed commit.
+The receipt appears on the pull card, not in **Answered**. The coordinator gets
+the URL. A changed head or an old question or watch receipt requires a fresh click.
 
-The repo's coordinator receives `[docket question <id>] answered accept. Run: docket question show <id>`.
-For terminals in `done` or `error`, the notice says `answered.` without the answer.
-Run `docket question show <id> --json` before merging. Merge only if `kind` is
-`confirm`, `status` is `answered`, `answer` is `accept` and `pull` exactly matches
-the pull request URL.
+Run `docket pull show <url> --json`. Require exit zero and exactly `version: 1`,
+the exact `pull` URL, `head` matching the current 40-character commit ID,
+`approved: true` and `reason: "owner_approved"`. Stop on any other result.
+Pin an immediate merge to that same head with `--match-head-commit`.
+The [guard contract](docs/specs/pull-approval.md#contract-for-the-guards)
+requires both guards to switch before merges resume.
 
 ### Send a pull request back for a fix
 
@@ -252,7 +253,7 @@ coordinator, but you can't start or choose one here. Returning to a ticket repo 
 its split. If both lists name the same Git repository, `repos` wins.
 
 **Approve** writes no question or checkout files. The window saves one record at
-`$XDG_DATA_HOME/docket/pulls/OWNER/REPO/NUMBER.json` (default `~/.local/share/docket/pulls/…`)
+`$XDG_DATA_HOME/docket/approvals/OWNER/REPO/NUMBER/HEAD.json` (default `~/.local/share/docket/approvals/…`)
 and notifies the coordinator if reachable. The notice alone is not approval.
 From the same user account, verify the exact URL before merging:
 
@@ -260,9 +261,8 @@ From the same user account, verify the exact URL before merging:
 docket pull show https://github.com/OWNER/REPO/pull/NUMBER --json
 ```
 
-Require `approved: true`, the exact `pull`, `by: "owner"`, `source: "window"` and
-an `at` timestamp. A missing record returns `approved: false`. On error, stop.
-This command never replaces question verification for ticket repos.
+Use the same exact-head check as for ticket repos. Agents must not merge watch-only
+pull requests until both guards pass the same exact-version tests and enable watch.
 
 ## Block work on another repo
 
@@ -292,6 +292,19 @@ docket ready --go --unclaimed    # excludes known slot waits; check capacity and
 docket build-limit 3 --owner     # how many builds may run at once (--repo for one repo)
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
+
+Every ticket needs a proposal, even chores and children of approved epics. Use the
+[work approval headings](docs/specs/work-approval.md#what-the-agent-writes) in order.
+`docket new --help` shows a complete example. If you saved the answers in `proposal.md`, run:
+
+```sh
+docket new 'Fix search' --type bug --body "$(cat proposal.md)"
+```
+
+For a visual change (including copy), answer Yes and include `design` in `--labels`.
+Otherwise answer No without `design`. `docket check` warns about incomplete waiting tickets.
+Before retrying approval, read `docket show ID` and repair with `docket update ID --body TEXT`.
+Keep Notes after the answers and preserve labels: `--body` and `--labels` replace their contents.
 
 New tickets inherit approval from an approved epic or start in Backlog. Filing with `docket new`
 asks for a decision in Work approvals when there is no approval. No separate question or step is needed.
@@ -381,6 +394,27 @@ coordinator notice, so leave out secrets. An unguarded notice carries only a poi
 record. Decline reasons never go in notices. The window retries only a confirmed refusal.
 If delivery fails or is uncertain, the outcome stays saved. Check `step show ID` before acting.
 
+### Ask the owner to pick a design
+
+Use a `design` question when the decision is how something should look. Each option
+carries the pictures the owner will judge, grouped by the change they show. His pick of
+a pictured option is the approval; "Neither", a written answer, a reopened question or
+a replacement proposal is not.
+
+```sh
+docket question new --ticket app-1 --kind design --title 'How should the forecast read?' \
+  --ask 'Compare Trend and Alert on the station panel.' --option Peaks --option Bars \
+  --design-options '{"Peaks":{"Trend":["<image url>"]},"Bars":{"Trend":["<image url>"]}}'
+docket question show ID --json   # design_approved, proposal, approved_option
+```
+
+Image links must be pinned to a commit, at most 16 per proposal, and the repo needs one
+GitHub origin. Designs live only in the shared store. To change a proposal, file a new
+one with `--supersedes ID`. Every reader of the store must be a docket that knows this
+kind: install before creating the first one. The window card for reviewing and picking,
+the launch gate and the pull request check are described in
+[docs/specs/design-approval.md](docs/specs/design-approval.md) and arrive in later slices.
+
 ### Hold approved work
 
 From a Herdr session, record what needs to happen before a build can start:
@@ -389,6 +423,7 @@ From a Herdr session, record what needs to happen before a build can start:
 docket hold app-1 --waits-on owner --reason 'Open Filters and choose Saved. You should see your last search.'
 docket hold app-2 --reason 'Wait for the new API' --waits-on lib-7
 docket hold app-3 --reason 'Split the import and export tasks'  # re-scope
+docket hold app-4 --reason 'Wait for review' --waits-on https://github.com/demo/app/pull/12
 docket hold --list --json
 docket release app-2
 ```
@@ -398,6 +433,12 @@ without clearing Go. Existing `--waits-on owner` holds appear in Your steps. In 
 checkout, Done or Cannot do saves the outcome and immediately releases that exact hold.
 The owner sees `--reason` as an instruction. Say what to do and what to expect.
 For a command to copy, use `docket step create --copy` instead, with no hold.
+
+The open pull request itself asks for approval. Use its URL instead of `owner` or
+`step create`. This adds nothing to Your steps. `ready --go --json` shows `held`
+and the URL in `hold.waits_on` without checking GitHub. After merge or close, run
+`docket pull show <url>` to clear matching holds in that repository’s main checkout.
+Until then, the usual release, ticket closure and Go revocation rules apply.
 
 An open question or step already accounts for its ticket. To record why work waits,
 use `--waits-on` with the open question or step ID from a configured repo instead of
@@ -418,6 +459,14 @@ After ten minutes unclaimed, look for **!** on the repo and check Work approvals
 when. Set `unclaimed_minutes` at the top of `config.toml` to change the delay. Receipts last
 only until the window closes. `docket ui state` includes `pickup_by_repo`. The CLI stays
 offline: `docket ready --go --json` includes `pickup`, any `hold`, and `pulls_checked: false`.
+
+### Add a machine
+
+With Herdr available, select **+** after the machine names. Enter a new name
+and an SSH address you already use, then select **Add**. Docket checks the
+connection without switching machines. It won’t install anything or ask for
+credentials. If Herdr keeps a disconnected machine, it stays in the list.
+For a login prompt, run `hc machine login NAME` in a terminal.
 
 ### Coordinators on another machine
 
@@ -601,8 +650,8 @@ repeat it. Ask the coordinator to run `docket capacity --json` to see the queue.
 
 ### Where approvals and steps live
 
-Questions, including pull approvals, and owner steps live under `docket/questions/` and
-`docket/steps/` in the Git common directory. All worktrees see the same files. Answering
+For ticket repos the Git common directory holds `docket/approvals/` for pull
+receipts, `docket/questions/` for questions and `docket/steps/` for owner steps. All worktrees see the same files. Answering
 or completing a step leaves the checkout clean. Ticket edits such as parking or reopening
 work still need a commit. Docket does not back up these records. Deleting the clone loses
 local decisions, and another machine does not receive them.
@@ -654,6 +703,16 @@ docket repo request
 For a new repo use `docket init --prefix app` instead. Skip init if `docket.toml`
 already exists. Adoption writes only `docket.toml`. It needs at least one ticket
 and one common ID prefix. Fix any check failures before requesting access.
+
+To land work on an integration branch, add `work_branch = "team/next"` at the
+top of `docket.toml` in a pull request to the default branch. After merging,
+fetch from `origin`, then run `docket branch --json` in any worktree.
+Docket reads `work_branch` from the cached `origin/<default>` copy, so local
+edits have no effect. Only this setting comes from the remote branch.
+If the file or key is absent, `work_branch` and `default_branch` both name
+the default branch. Docket never fetches: the answer is only as fresh as the
+last fetch. It requires `origin`, a resolvable cached `origin/HEAD` and a
+cached remote branch for any configured target.
 
 Run `docket repo status` in the checkout to see `none`, `Requested`, `Added`,
 `Declined` or `Withdrawn`. Only repos listed in config count as `Added`.
@@ -734,6 +793,10 @@ resize noise and duplicate hits. Omit it for raw JSON lines.
 No typed text or ticket contents are logged. Delete both files to clear history.
 
 ## Build options
+
+The window embeds Geist, Lucide icons and the GitHub mark. It needs no Herdr
+installation for its appearance. See [asset sources and licences](crates/docket-window/src/assets/NOTICES)
+when distributing a window build. Code uses an installed monospace font.
 
 Cargo installs a release build with `docket ui`. Add `--no-default-features` to the
 install command for a CLI-only binary.

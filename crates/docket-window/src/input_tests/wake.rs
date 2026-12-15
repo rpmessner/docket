@@ -3,6 +3,9 @@ use crate::pulls::tests::{SAMPLE, stub};
 use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
+mod backlog;
+mod chrome;
+mod marked_pull;
 mod onboarding;
 mod send_back;
 
@@ -162,13 +165,7 @@ fn tree(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
 
 fn watch_shot(s: &mut Session, name: &str) {
     if let Some(dir) = env::var_os("DOCKET_WATCH_SHOTS") {
-        let png = s
-            .shell
-            .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
-        fs::File::create_new(Path::new(&dir).join(format!("watch-{name}.png")))
-            .expect("file")
-            .write_all(&png)
-            .expect("png");
+        s.save_offscreen_fixture(dir, &format!("watch-{name}"));
     }
 }
 
@@ -350,7 +347,7 @@ fn watch_listing(with_new_pull: bool) -> String {
         original
     };
     format!(
-        "case $4 in */gamma) echo '{gamma}' ;; */delta) echo '{}' ;; *) echo '[]' ;; esac",
+        "case $4 in */gamma) printf '%s' '{gamma}' ;; */delta) printf '%s' '{}' ;; *) echo '[]' ;; esac",
         SAMPLE.replace("alpha", "delta")
     )
 }
@@ -510,13 +507,10 @@ fn watched_approval() {
 
 fn watched_head_change(s: &mut Session, root: &Path) {
     let url = "https://github.com/demo/gamma/pull/7";
-    assert!(
-        docket_core::pull::Approval::read(url)
-            .expect("verify")
-            .is_some()
-    );
+    assert!(docket_core::pull::Approval::read(url).unwrap().is_none());
     let head = crate::pulls::tests::HEAD;
-    assert!(docket_core::pull::Approval::publish(root, url, head).is_err());
+    let receipts = docket_core::pull::receipt::Store::local(url, root, true).unwrap();
+    assert!(receipts.publish(head).is_err());
     let moved = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     stub(s.dir.path(), &watch_listing(false).replace(head, moved));
     s.hit("Refresh");
@@ -527,10 +521,10 @@ fn watched_head_change(s: &mut Session, root: &Path) {
     s.draw();
     assert_eq!(s.state().pulls_by_repo[root], 0);
     for oid in [head, moved] {
-        let approval = docket_core::pull::Approval::for_display(url, oid)
-            .expect("read")
-            .expect("receipt");
-        assert_eq!(approval.head.as_deref(), Some(oid));
+        assert_eq!(
+            receipts.check(oid),
+            docket_core::pull::receipt::Verdict::OwnerApproved
+        );
     }
 }
 fn messages() -> String {
@@ -564,7 +558,7 @@ fn reload_override(s: &mut Session) {
     .expect("write config");
     install(s, Model::read(config.path()));
 }
-fn install(s: &mut Session, mut model: Model) {
+pub(super) fn install(s: &mut Session, mut model: Model) {
     // Dispatch fixtures need room unless testing the unset control itself.
     model.limits.global.get_or_insert(8);
     install_with_limits(s, model);
@@ -618,7 +612,10 @@ fn new_decision_batch() {
     reload_override(&mut s);
     let root = s.dir.path().join("alpha");
     for title in ["Remember folder", "Remember tab"] {
-        docket_core::Repository::write(&root, |repo| repo.new_task(title.into(), None)).unwrap();
+        docket_core::Repository::write(&root, |repo| {
+            super::proposed_task(repo, title.into(), None)
+        })
+        .unwrap();
     }
     reload_override(&mut s);
     reload_override(&mut s);
@@ -815,6 +812,40 @@ fn narrow_triage() {
 }
 
 #[test]
+fn advisory_wake() {
+    if !isolated("advisory_wake") {
+        return;
+    }
+    let mut s = Session::open();
+    writeln!(
+        fs::File::create_new(s.dir.path().join("alpha/docket.toml")).unwrap(),
+        "prefix = 'test'\nadvisory_checks = ['mac','docs']"
+    )
+    .unwrap();
+    let first = SAMPLE.replace("Tests", "mac").replace("SUCCESS", "FAILURE");
+    stub(s.dir.path(), &format!("echo '{first}'"));
+    reload_override(&mut s);
+    for json in [
+        &first,
+        &first.replace("mac", "docs"),
+        &first.replace("abcdef12", "12345678"),
+    ] {
+        stub(s.dir.path(), &format!("echo '{json}'"));
+        s.wait(120_000);
+        s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+        s.draw();
+    }
+    let log = messages();
+    assert_eq!(log.matches("advisory check mac failed").count(), 2, "{log}");
+    assert_eq!(log.matches("advisory check docs failed").count(), 1);
+    assert!(
+        log.contains(super::ALPHA_PULL)
+            && log.contains(super::HEAD)
+            && log.contains("File a ticket")
+    );
+}
+
+#[test]
 fn pulls() {
     if !isolated("pulls") {
         return;
@@ -892,7 +923,7 @@ esac"#;
         s.draw();
     }
     let sent = messages();
-    assert_eq!(sent.matches("[docket question").count(), 1, "{sent}");
+    assert_eq!(sent.matches("[docket pull] Approved.").count(), 1, "{sent}");
     assert_eq!(
         sent.matches("[docket] alpha #7 is merged.").count(),
         1,
@@ -1084,11 +1115,7 @@ fn graph_first() {
         reload_override(&mut s);
         s.graph();
         if let Some(dir) = env::var_os("DOCKET_GRAPH_SHOTS") {
-            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-            fs::File::create_new(Path::new(&dir).join(format!("graph-{width}.png")))
-                .unwrap()
-                .write_all(&png)
-                .unwrap();
+            s.save_offscreen_fixture(dir, &format!("graph-{width}"));
         }
         assert_eq!(s.state().epic.as_deref(), Some("test-1"));
         assert!(s.visible("test-1.1") && s.visible("test-1.2"));
@@ -1118,6 +1145,72 @@ fn graph_first() {
         assert_eq!(s.state().epic, before.epic);
         assert_eq!(s.state().zoom, before.zoom);
     }
+}
+
+#[test]
+fn graph_arrows_stop_at_category_ends() {
+    if !isolated("graph_arrows_stop_at_category_ends") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let mut s = map_fixture(width, 5);
+        s.hit("Active");
+        s.hit("tile-test-1");
+        for (id, arrow, key) in [("test-1", "←", "left"), ("test-5", "→", "right")] {
+            let before = s.state();
+            assert_eq!(before.epic.as_deref(), Some(id));
+            s.hit(arrow);
+            s.list_key(key);
+            assert_eq!(s.state().epic, before.epic);
+            assert_eq!(s.state().history_length, before.history_length);
+            if let Some(dir) = env::var_os("DOCKET_ARROW_SHOTS") {
+                s.save_offscreen_fixture(dir, &format!("{width}-{id}"));
+            }
+            if id == "test-1" {
+                s.list_key("right");
+            }
+        }
+        s.hit("←");
+        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+        s.hit("Epic map");
+        s.hit("All");
+        s.hit("tile-test-2");
+        for arrow in ["←", "→"] {
+            s.hit(arrow);
+            assert_eq!(s.state().epic.as_deref(), Some("test-2"));
+        }
+    }
+}
+
+#[test]
+fn graph_arrows_follow_the_open_epic_after_it_finishes() {
+    if !isolated("graph_arrows_follow_the_open_epic_after_it_finishes") {
+        return;
+    }
+    let mut s = board_fixture(1198., 5);
+    add_map_blockers(&mut s);
+    s.hit("Project picker");
+    s.hit("All projects");
+    s.graph();
+    assert!(s.state().all_projects);
+    s.hit("tile-test-5");
+    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+    s.hit("→");
+    assert_eq!(s.state().epic.as_deref(), Some("test-5"));
+    s.hit("←");
+    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+    let tickets = s.dir.path().join("alpha/tickets");
+    let done = fs::read_to_string(tickets.join("test-4.1.md")).expect("finished child");
+    fs::File::create(tickets.join("test-1.1.md"))
+        .expect("child")
+        .write_all(done.replace("test-4", "test-1").as_bytes())
+        .expect("finish");
+    reload_override(&mut s);
+    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+    s.hit("→");
+    assert_eq!(s.state().epic.as_deref(), Some("test-4"));
+    s.list_key("left");
+    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
 }
 
 #[test]
@@ -1260,7 +1353,8 @@ fn board_finished_and_unassigned() {
         .expect("unassigned");
     reload_override(&mut s);
     s.graph();
-    s.hit("→");
+    s.hit("Epic map");
+    s.hit("tile-test-2");
     let last = s.state().epic;
     assert_ne!(last.as_deref(), Some("test-1"));
     s.hit("Board");
@@ -1368,12 +1462,11 @@ fn epic_links() {
         for (filter, tile) in [("Idle", "tile-test-3"), ("Finished", "tile-test-4")] {
             s.hit(filter);
             s.hit(tile);
-            for _ in 0..5 {
-                if s.visible("needs-test-2-test-1.1") {
-                    break;
-                }
-                s.hit("←");
-            }
+            // Focus a source outside the filter without changing the return map.
+            s.shell.update(&mut s.app, |shell, _| {
+                shell.epic_map(None, Some("test-2")).expect("focus source");
+            });
+            s.draw();
             s.hit("needs-test-2-test-1.1");
             assert_eq!(s.state().epic.as_deref(), Some("test-1"));
             s.list_key("escape");
@@ -2158,7 +2251,7 @@ if test -f "$TMPDIR/old"; then
 fi
 echo 'Terminal t42 is gone.' >&2
 echo 'extra detail' >&2
-mv "$TMPDIR/root" "$TMPDIR/gone"
+/bin/mv "$TMPDIR/root" "$TMPDIR/gone"
 exit 1"#,
     );
     fs::rename(bin.join("gh"), launcher).expect("launcher");
@@ -2323,6 +2416,111 @@ fn choose_live_session() {
     assert_eq!(link.route.address(), Some("t43"));
     assert_eq!(link.state(false), State::Own);
     assert_eq!(link.state(true), State::Trouble);
+}
+
+fn design_ticket(root: &Path) {
+    use docket_core::{Repository, Role};
+    fs::File::create_new(root.join("docket.toml"))
+        .unwrap()
+        .write_all(b"prefix='test'\n")
+        .unwrap();
+    Repository::write(root, |repo| {
+        let mut t = repo.get("test-1.1").unwrap().clone();
+        t.labels.push("design".into());
+        // A design ticket must answer Visual change with Yes, or docket refuses the write.
+        assert!(t.body.contains("## Visual change\nNo"), "{}", t.body);
+        t.body = t.body.replace("## Visual change\nNo", "## Visual change\nYes");
+        t.title = "Show the weekly forecast and high wind alerts alongside each weather station on the regional overview".into();
+        Ok(t)
+    }).unwrap();
+    Repository::load(root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(Role::Owner))
+        .unwrap();
+}
+
+#[test]
+fn design_wake() {
+    use docket_core::question::{Action, Questions};
+    if !isolated("design_wake") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    design_ticket(&root);
+    reload_override(&mut s);
+    coordinator_at(&root);
+    reload_override(&mut s);
+    reload_override(&mut s);
+    assert_eq!(messages(), "");
+    let store = Questions::open(&root).unwrap();
+    let id = super::design::propose(&store, None);
+    reload_override(&mut s);
+    reload_override(&mut s);
+    assert_eq!(messages(), "");
+    store
+        .change(
+            &id,
+            Action::Pick(vec!["Peaks".into()]),
+            Some(docket_core::Role::Owner),
+        )
+        .unwrap();
+    reload_override(&mut s);
+    assert_eq!(messages(), "");
+    reload_override(&mut s);
+    assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
+}
+
+#[test]
+fn design_pickup_rows() {
+    if !isolated("design_pickup_rows") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("alpha");
+        design_ticket(&root);
+        let store = docket_core::question::Questions::open(&root).unwrap();
+        let question = super::design::propose(&store, None);
+        docket_core::Repository::write(&root, |repo| {
+            let mut t = repo.get("test-1.1").unwrap().clone();
+            t.id = "test-2".into();
+            t.title = "Group local reports by region so the team can compare rainfall across the same set of stations".into();
+            t.set_go(false, Some(docket_core::Role::Owner))?;
+            Ok(t)
+        }).unwrap();
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .edit_go("test-2", true, Some(docket_core::Role::Owner))
+            .unwrap();
+        let config = s.dir.path().join("config.toml");
+        writeln!(fs::File::create_new(&config).unwrap(), "repos = [{root:?}]").unwrap();
+        let mut model = Model::read(&config);
+        model.questions.insert(root.clone(), store.list().unwrap());
+        install(&mut s, model);
+        s.hit("Backlog tab");
+        if width < 880. {
+            s.hit("Decisions");
+        }
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
+        s.text_at("Needs design approval", 0);
+        s.text_at("Waiting for your choice.", 0);
+        s.text_at("No options yet. The coordinator needs to send mockups.", 0);
+        pickup_shot(&mut s, width, "callout");
+        let state = s.state();
+        assert_eq!(state.stalled_by_repo[&root], 1);
+        for (id, why) in [("test-1.1", "pending"), ("test-2", "missing")] {
+            let row = &state.pickup_by_repo[&root][id];
+            assert_eq!(row.pickup, "needs_design");
+            assert_eq!(row.reason.as_deref(), Some(why));
+        }
+        s.hit("Open question");
+        assert_eq!(s.state().question, Some(question.clone()));
+        assert!(store.show(&question).unwrap().header.answer.is_none());
+    }
 }
 
 #[test]
@@ -2590,7 +2788,7 @@ fn closed_dependant_labels_its_open_blocker_in_review() {
         .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
         .unwrap();
     docket_core::Repository::write(&root, |repo| {
-        let mut task = repo.new_task("Completed work".into(), Some("test-1".into()))?;
+        let mut task = super::proposed_task(repo, "Completed work".into(), Some("test-1".into()))?;
         task.blocked_by.push("test-1.1".into());
         task.transition(docket_core::status::Event::Close, "2026-12-14");
         task.close_reason = Some("Done".into());
@@ -2660,6 +2858,43 @@ fn go_wording_on_graph_and_reader() {
             }
         }
     }
+}
+
+#[test]
+fn design_does_not_relabel_stopped_board_card() {
+    if !isolated("design_does_not_relabel_stopped_board_card") {
+        return;
+    }
+    fs::File::create_new(env::temp_dir().join("build")).unwrap();
+    fs::File::create_new(env::temp_dir().join("turn-ended")).unwrap();
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    reload(&mut s, Some("t99"));
+    s.hit("Board");
+    if s.visible("tile-test-1") {
+        s.hit("tile-test-1");
+    }
+    let text = "turn ended · awaiting coordinator";
+    s.text_at(text, 0);
+    s.app
+        .update(|cx| cx.set_global(super::TextTargets::default()));
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").unwrap().clone();
+        ticket.labels.push("design".into());
+        Ok(ticket)
+    })
+    .unwrap();
+    reload(&mut s, Some("t99"));
+    assert_eq!(
+        s.state().pickup_by_repo[&root]["test-1.1"].pickup,
+        "needs_design"
+    );
+    s.text_at(text, 0);
 }
 
 #[test]
@@ -2760,14 +2995,18 @@ fn stalled_go_group_and_status_follow_the_same_observation() {
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
         let state = s.state();
-        assert_eq!(state.stalled_by_repo[&root], 3);
+        assert_eq!(state.stalled_by_repo[&root], 2);
         assert_eq!(
-            state.stalled[&root][1].why,
-            "blocked by test-1.2, which is stalled"
+            state.stalled[&root]
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            ["test-1.2", "test-1.4"]
         );
         assert_eq!(state.go_by_repo[&root], 2);
         assert!(s.bounds("Stalled").bottom() < s.bounds("Blocked, awaiting approval").top());
-        s.bounds("3 stalled");
+        s.bounds("2 stalled");
+        s.text_at("Waiting on test-1.2 Land the integration branch", 0);
         watch_shot(&mut s, &format!("stalled-{width}"));
         s.text_at("Nothing is working on this", 0);
         for id in ["test-1.2", "test-1.4"] {
@@ -2790,7 +3029,7 @@ fn pending_go_clicks() {
         .write_all(b"test-1.3\n")
         .unwrap();
     for width in [658., 1198.] {
-        let mut s = Session::sized(width, 980.);
+        let mut s = Session::sized(width, 1600.);
         stub(s.dir.path(), "echo '[]'");
         let root = s.dir.path().join("alpha");
         let first = root.join("tickets/test-1.1.md");
@@ -2849,7 +3088,7 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
     if !isolated("go_tab_batch_only_marks_the_reviewed_waiting_set") {
         return;
     }
-    let mut s = Session::sized(1198., 840.);
+    let mut s = Session::sized(1198., 1400.);
     stub(s.dir.path(), "echo '[]'");
     let root = s.dir.path().join("alpha");
     let first = root.join("tickets/test-1.1.md");
@@ -2883,11 +3122,25 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
         .append(true)
         .open(&first)
         .unwrap()
-        .write_all(b"New information.\n")
+        .write_all(b"## Details\nNew information.\n")
         .unwrap();
     s.hit("Confirm");
     s.bounds("Not saved. alpha: Ready work changed. Review Work approvals. Try again.");
     assert_eq!(marked(), Vec::<String>::new());
+    fs::File::create(&first)
+        .unwrap()
+        .write_all(template.replace("## Touches", "## Other").as_bytes())
+        .unwrap();
+    reload(&mut s, None);
+    s.hit("Approve all ready");
+    s.bounds("Missing: Touches.");
+    assert!(!s.visible("mark go test-1.1"));
+    s.hit("Cancel");
+    assert_eq!(marked(), Vec::<String>::new());
+    fs::File::create(&first)
+        .unwrap()
+        .write_all(template.as_bytes())
+        .unwrap();
     reload(&mut s, None);
     s.hit("Approve all ready");
     s.hit("Confirm");
@@ -3115,19 +3368,9 @@ fn backlog_round_trip() {
         s.hit("backlog Undo test-1.1");
         refresh(&mut s);
         assert!(read().get("test-1.1").unwrap().own_go().is_none());
-        s.hit("Use epic approval");
-        refresh(&mut s);
+        assert!(!s.visible("Use epic approval"));
         assert_eq!(s.state().go_by_repo[&root], 0);
         assert_eq!(s.state().backlog[&root], ["test-1.1"]);
-        assert!(
-            read()
-                .get("test-1.1")
-                .unwrap()
-                .body
-                .contains("Still in Backlog")
-        );
-        s.hit("backlog Undo test-1.1");
-        refresh(&mut s);
         s.hit("Close as stale");
         s.hit("Confirm close");
         refresh(&mut s);
@@ -3182,7 +3425,7 @@ fn step_questions(s: &mut Session) {
     let _question = s.ask(None);
 }
 fn step_tickets(alpha: &Path) {
-    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+    let template = super::COMPLETE;
     for (id, title, status) in [
         ("test-2", "Verify the first backup", "open"),
         ("test-3", "Retire the old drive", "deferred"),
@@ -3346,11 +3589,7 @@ fn two_tickets_one_build() {
 
 fn pickup_shot(s: &mut Session, width: f32, view: &str) {
     if let Some(dir) = env::var_os("DOCKET_PICKUP_SHOTS") {
-        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-        fs::File::create_new(Path::new(&dir).join(format!("{view}-{width}.png")))
-            .unwrap()
-            .write_all(&png)
-            .unwrap();
+        s.save_offscreen_fixture(dir, &format!("{view}-{width}"));
     }
 }
 
