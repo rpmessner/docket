@@ -726,7 +726,8 @@ Screen states and their words:
     directly above the ready rows it affects, after New and Finished epics. Keep receipts and errors
     visible outside the scroll area. Approval never overrides dependencies, live builds or pickup rules.
 
-    **Approved** follows the queue. Count every unfinished approved ticket once, including
+    **Approved** follows the queue. When nonempty, keep its count and **Show** above the scrolling
+    queue. Show opens the disclosure and scrolls to it. Count every unfinished approved ticket once, including
     blocked and stalled work. Remember the disclosure per project until the window closes;
     start open. Show the pickup state, blockers and any pending design choice. Lock both
     controls during a build. **Remove Go** clears direct approval. Keep the ticket approved

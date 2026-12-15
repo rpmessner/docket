@@ -285,6 +285,14 @@ impl Shell {
             sections.push(heading("Blocked, awaiting approval"));
             sections.extend(decisions);
         }
+        if !approved.is_empty() {
+            panel = panel.child(Self::approved_summary(
+                approved.len(),
+                sections.len(),
+                t,
+                cx,
+            ));
+        }
         sections.extend(self.approved_section(repo, &approved, t, cx));
         Self::blocked_rows(&mut sections, blocked, t, cx);
         panel.child(

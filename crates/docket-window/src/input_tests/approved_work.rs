@@ -204,6 +204,27 @@ fn epic_number_does_not_navigate_when_copied() {
     }
 }
 
+#[test]
+fn pinned_approved_count_reopens_and_jumps() {
+    for width in [658., 1198.] {
+        let mut s = sized_fixture(width, 730.);
+        let pinned = s.bounds("Show approved 7");
+        let initial = s.bounds("Approved 7").top();
+        assert!(initial > gpui::px(730.));
+        s.hit("Show approved 7");
+        s.draw();
+        assert_eq!(pinned, s.bounds("Show approved 7"));
+        assert!(s.bounds("Approved 7").top() < gpui::px(300.));
+        s.hit("Approved 7");
+        s.draw();
+        assert!(!s.visible("Remove Go test-5"));
+        s.hit("Show approved 7");
+        s.draw();
+        assert!(s.visible("Remove Go test-5"));
+        assert!(s.bounds("Approved 7").top() < gpui::px(300.));
+    }
+}
+
 fn pending_design(s: &mut Session) {
     s.ask(None);
     s.shell.update(&mut s.app, |shell, _| {

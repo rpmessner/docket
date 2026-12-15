@@ -90,6 +90,56 @@ impl Shell {
         }
     }
 
+    fn show_approved(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.go.disclosure.0 == State::Closed {
+            self.toggle_approved(cx);
+        }
+        self.go.scroll.scroll_to_top_of_item(index);
+        cx.notify();
+    }
+
+    pub(super) fn approved_summary(
+        count: usize,
+        index: usize,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        line()
+            .flex_none()
+            .mx_3()
+            .my_1()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(t.surface))
+            .text_xs()
+            .child("Approved")
+            .child(
+                div()
+                    .text_color(rgb(t.color(graph::State::Ready)))
+                    .child(count.to_string()),
+            )
+            .child(div().flex_1())
+            .child(
+                t.compact_button("show-approved", "Show".into(), false)
+                    .text_color(rgb(t.accent))
+                    .gap_2()
+                    .child(Icon::Down.draw(13., t.accent))
+                    .map(crate::hit!(format!("Show approved {count}")))
+                    .focusable()
+                    .tab_stop(true)
+                    .tab_index(1)
+                    .focus_visible(|s| s.border_1().border_color(rgb(t.accent)))
+                    .on_click(cx.listener(move |s, _, _, cx| s.show_approved(index, cx)))
+                    .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
+                        if activate(e) {
+                            s.show_approved(index, cx);
+                            cx.stop_propagation();
+                        }
+                    })),
+            )
+    }
+
     pub(super) fn approved_section(
         &self,
         repo: &Repository,
