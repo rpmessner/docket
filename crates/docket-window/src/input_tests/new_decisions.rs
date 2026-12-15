@@ -8,8 +8,11 @@ fn new_backlog_decisions() {
         let root = s.dir.path().join("beta");
         let load = || Repository::load(&root).unwrap();
         let ticket = Repository::write(&root, |repo| {
-            let mut t = repo.new_task("Remember the last folder".into(), None)?;
-            t.body = "## Why\nOpening the same folder every morning takes six clicks.\n".into();
+            let mut t = super::proposed_task(repo, "Remember the last folder".into(), None)?;
+            t.body = t.body.replace(
+                "Hello.",
+                "## Why\nOpening the same folder every morning takes six clicks.",
+            );
             Ok(t)
         })
         .unwrap();
