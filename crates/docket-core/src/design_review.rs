@@ -2,6 +2,7 @@
 mod body;
 #[cfg(test)]
 mod tests;
+mod verify;
 use crate::{
     Repository, RepositoryError, forge,
     question::{Kind, Questions},
@@ -39,7 +40,7 @@ pub struct Capture {
     pub side: &'static str,
     pub url: String,
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Gap {
     pub subject: String,
     pub item: &'static str,
@@ -140,12 +141,21 @@ impl Designs {
     /// Only the Summary ticket declarations and exact branch IDs identify work.
     #[must_use]
     pub fn check(&self, source: &str, branch: &str, slug: &str, base: &str, head: &str) -> Review {
-        let mut result = Review::default();
         if self.is_empty() {
-            return result;
+            return Review::default();
         }
-        let body = Body::parse(source);
-        let mut ids = branch_ids(branch);
+        self.review(&Body::parse(source), branch_ids(branch), slug, base, head)
+    }
+
+    fn review(
+        &self,
+        body: &Body,
+        mut ids: BTreeSet<String>,
+        slug: &str,
+        base: &str,
+        head: &str,
+    ) -> Review {
+        let mut result = Review::default();
         let listed: BTreeSet<_> = body.tickets.iter().flatten().cloned().collect();
         ids.extend(listed.iter().cloned());
         let marked: Vec<_> = ids
@@ -204,7 +214,7 @@ impl Designs {
                 result.gap(id, "Design", "missing");
             }
             for name in &pick.changes {
-                result.change(&body, id, name, slug, pick, &mut seen);
+                result.change(body, id, name, slug, pick, &mut seen);
             }
         }
         if body
