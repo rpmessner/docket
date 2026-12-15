@@ -1,4 +1,5 @@
-use super::{Choice, Shell, Theme, model};
+use super::{Choice, Shell, Theme, model, row};
+use crate::kit;
 use gpui::{AvailableSpace, Div, Stateful, Window, prelude::*, px, size};
 use std::{cmp::Reverse, path::PathBuf};
 
@@ -11,6 +12,24 @@ pub(crate) fn width(button: Div, window: &mut Window, cx: &mut Context<Shell>) -
     u32::from(element.layout_as_root(space, window, cx).width.ceil())
 }
 
+pub(crate) fn adjacent<T: PartialEq>(
+    items: &[T],
+    current: &T,
+    event: &gpui::KeyDownEvent,
+) -> Option<usize> {
+    let key = &event.keystroke;
+    if items.len() < 2 || key.modifiers.modified() {
+        return None;
+    }
+    let i = items.iter().position(|v| v == current)?;
+    let last = items.len().saturating_sub(1);
+    match key.key.as_str() {
+        "left" => Some(i.checked_sub(1).unwrap_or(last)),
+        "right" => Some(if i == last { 0 } else { i.saturating_add(1) }),
+        _ => None,
+    }
+}
+
 struct Shortcut {
     index: usize,
     root: PathBuf,
@@ -18,105 +37,299 @@ struct Shortcut {
     pinned: bool,
 }
 
-fn more(t: Theme, count: usize) -> Stateful<Div> {
-    t.button("more-projects", format!("+{count} more need you"), false)
-        .px_2()
-        .flex_none()
+pub(crate) fn more(t: Theme, count: usize) -> Stateful<Div> {
+    kit::secondary(
+        t,
+        "more-projects",
+        format!("+{count} more need you"),
+        kit::State::Rest,
+    )
+    .px_2()
+}
+
+pub(crate) fn projects_button(t: Theme, open: bool) -> Stateful<Div> {
+    kit::control(
+        t,
+        "project-picker",
+        "Projects".into(),
+        kit::Kind::Menu,
+        t.accent,
+        kit::State::Rest,
+    )
+    .aria_expanded(open)
+    .map(crate::hit!("Project picker"))
+}
+
+/// Reserve the current tab first, then find the longest ranked prefix that
+/// also fits its overflow action. Hiding the last badge can cost more than
+/// showing it, so don't stop until the tabs alone exceed the budget.
+pub(crate) fn fit_tabs(
+    room: u32,
+    current: Option<usize>,
+    waiting: &[bool],
+    tab: impl Fn(Option<usize>, &Context<Shell>) -> Option<Stateful<Div>>,
+    t: Theme,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> usize {
+    let measure = |index, window: &mut Window, cx: &mut Context<Shell>| {
+        width(row().children(tab(index, cx)), window, cx).saturating_add(2)
+    };
+    let mut used = measure(current, window, cx);
+    let mut remaining = waiting
+        .iter()
+        .enumerate()
+        .filter(|(i, w)| Some(*i) != current && **w)
+        .count();
+    let mut shown = 0;
+    for (i, needed) in waiting.iter().enumerate() {
+        if Some(i) == current {
+            continue;
+        }
+        used = used.saturating_add(measure(Some(i), window, cx));
+        if used > room {
+            break;
+        }
+        remaining = remaining.saturating_sub(usize::from(*needed));
+        if remaining == 0
+            || used
+                .saturating_add(width(row().child(more(t, remaining)), window, cx))
+                .saturating_add(8)
+                <= room
+        {
+            shown = i.saturating_add(1);
+        }
+    }
+    shown
 }
 
 impl Shell {
+    fn machine_row(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let machines = self.machine_bar(t, cx);
+        let Some(model) = self
+            .model
+            .as_ref()
+            .filter(|m| self.machines.selected.is_none() && !m.requests.is_empty())
+        else {
+            return machines;
+        };
+        let requests = row()
+            .id("repos")
+            .min_w_0()
+            .max_w(px(210.))
+            .track_scroll(&self.scroll.repos)
+            .overflow_x_scroll()
+            .children(
+                model
+                    .requests
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| Self::request_button(t, i, r, cx)),
+            );
+        row().min_w_0().max_w_full().child(machines).child(requests)
+    }
+    pub(crate) fn project_room(
+        &self,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u32 {
+        let mut room = self.single_width().saturating_sub(2 * Theme::HEADER_GUTTER);
+        if !self.picker.wrapped {
+            room = room
+                .saturating_sub(width(self.machine_row(t, cx), window, cx))
+                .saturating_sub(8);
+        }
+        // Picker, gap, group padding, less one trailing 2px inter-tab gap.
+        room.saturating_sub(width(row().child(projects_button(t, false)), window, cx))
+            .saturating_sub(10)
+    }
+    pub(crate) fn compact_bar(&self) -> bool {
+        self.size.width < px(900.)
+    }
+    pub(in crate::view) fn wrap_bar(
+        &self,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.compact_bar() {
+            // Keep the onboarding queue reachable without squeezing out the current tab.
+            return self.size.width < px(1120.)
+                && self.machines.selected.is_none()
+                && self.model.as_ref().is_some_and(|m| !m.requests.is_empty());
+        }
+        // With just Local there is no machine group. Preserve ticket space
+        // when every direct project can share its row with the status.
+        if self.machine_grouped() {
+            return true;
+        }
+        let Some(model) = &self.model else {
+            return false;
+        };
+        if model.repos.len() > 5 || !model.requests.is_empty() {
+            return true;
+        }
+        let mut line = row().child(self.machine_bar(t, cx));
+        let mut tabs = kit::group(t);
+        if self.all_projects() {
+            tabs = tabs.children(self.project_tab(model, None, t, cx));
+        }
+        for (index, repo) in model.active_projects() {
+            tabs = tabs.child(self.repo_button(t, index, repo, cx));
+        }
+        line = line.child(tabs).child(projects_button(t, false));
+        width(line, window, cx) > self.single_width().saturating_sub(2 * Theme::HEADER_GUTTER)
+    }
+    pub(crate) fn top_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
+        // The desk's first Tab still enters the active pane. Shift-Tab
+        // reaches this group without walking through the ticket list.
+        row()
+            .tab_group()
+            .tab_index(2)
+            .tab_stop(false)
+            .flex_none()
+            .justify_between()
+            .bg(gpui::rgb(t.chrome))
+            .px(gpui::Pixels::from(Theme::HEADER_GUTTER))
+            .when(self.picker.wrapped, |d| {
+                d.flex_col().items_start().gap(px(2.)).h(px(90.)).py(px(7.))
+            })
+            .when(!self.picker.wrapped, |d| d.h(px(46.)))
+            .child(self.machine_row(t, cx))
+            .on_key_down(kit::tab_key)
+    }
     fn ranked(&self, model: &model::Model) -> Vec<Shortcut> {
         let limit = if self.size.width < px(860.) { 2 } else { 4 };
-        let mut projects = Vec::new();
-        for (index, repo) in model.active_projects() {
-            if index == self.repo && !self.all_projects() {
-                continue;
+        let direct = model.repos.len() <= 5;
+        let current = (!self.all_projects()).then_some(self.repo);
+        let mut projects: Vec<_> = model
+            .active_projects()
+            .map(|(index, repo)| Shortcut {
+                index,
+                root: repo.root.clone(),
+                count: self.needs_you(index),
+                pinned: self.picker.pins.contains(&repo.root),
+            })
+            .collect();
+        if !direct {
+            projects.sort_by_cached_key(|p| model::name(&p.root).to_lowercase());
+            for p in projects
+                .iter_mut()
+                .filter(|p| p.pinned && Some(p.index) != current)
+                .skip(limit)
+            {
+                p.pinned = false;
             }
-            let pinned = self.picker.pins.contains(&repo.root);
-            let count = self.needs_you(index);
-            if pinned || count > 0 {
-                projects.push(Shortcut {
-                    index,
-                    root: repo.root.clone(),
-                    count,
-                    pinned,
-                });
-            }
+            projects.retain(|p| p.pinned || p.count > 0 || Some(p.index) == current);
+            projects.sort_by_key(|p| (!p.pinned, Reverse(if p.pinned { 0 } else { p.count })));
         }
-        projects.sort_by_cached_key(|p| model::name(&p.root).to_lowercase());
-        for p in projects.iter_mut().filter(|p| p.pinned).skip(limit) {
-            p.pinned = false;
-        }
-        projects.retain(|p| p.pinned || p.count > 0);
-        projects.sort_by_key(|p| (!p.pinned, Reverse(if p.pinned { 0 } else { p.count })));
         projects
     }
-
-    fn shortcut(&self, p: &Shortcut, t: Theme, cx: &Context<Self>) -> Stateful<Div> {
-        let choice = Choice::Project(p.root.clone());
-        t.button_frame(("shortcut", p.index), false)
-            .flex()
-            .items_center()
-            .flex_none()
-            .px_2()
-            .max_w(px(if p.count == 0 { 124. } else { 180. }))
-            .map(crate::hit!(choice.label()))
-            .child(self.project_label(&choice, t, Some(cx)))
-            .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&choice, cx)))
-    }
-
-    pub(super) fn shortcuts(
+    fn project_tab(
         &self,
-        mut header: Div,
         model: &model::Model,
-        available: u32,
+        index: Option<usize>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        if let Some(i) = index {
+            return Some(self.repo_button(t, i, model.repos.get(i)?, cx));
+        }
+        Some(
+            kit::rail_tab(
+                t,
+                "all-projects-tab",
+                Choice::All.label(),
+                true,
+                true,
+                self.compact_bar(),
+            )
+            .when_some(
+                self.picker.project_focus.as_ref(),
+                InteractiveElement::track_focus,
+            )
+            .map(crate::hit!("All projects tab"))
+            .child(self.project_label(&Choice::All, t, None)),
+        )
+    }
+    pub(in crate::view) fn project_header(
+        &self,
+        header: Div,
+        model: &model::Model,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let projects = self.ranked(model);
         let t = model.theme.for_window(window);
-        let mut remaining = projects.iter().filter(|p| p.count > 0).count();
-        let mut used = 0u32;
-        let mut shown = 0;
-        // Measure whole buttons, including the gap before the next control. The
-        // last waiting project can fit even when the overflow control cannot.
-        for (i, p) in projects.iter().enumerate() {
-            let button = gpui::div().flex().child(self.shortcut(p, t, cx));
-            used = used
-                .saturating_add(width(button, window, cx))
-                .saturating_add(8);
-            if used > available {
-                break;
-            }
-            remaining = remaining.saturating_sub(usize::from(p.count > 0));
-            if remaining == 0
-                || used
-                    .saturating_add(width(
-                        gpui::div().flex().child(more(t, remaining)),
-                        window,
-                        cx,
-                    ))
-                    .saturating_add(8)
-                    <= available
-            {
-                shown = i.saturating_add(1);
-            }
-        }
-        for project in projects.iter().take(shown) {
-            header = header.child(self.shortcut(project, t, cx));
-        }
-        let first: Vec<_> = projects
-            .into_iter()
-            .skip(shown)
-            .filter(|p| p.count > 0)
-            .map(|p| p.root)
-            .collect();
-        if first.is_empty() {
+        if model.repos.is_empty() {
             return header;
         }
+        let room = self.project_room(t, window, cx);
+        let mut line = row().min_w_0();
+        let current = (!self.all_projects()).then_some(self.repo);
+        let projects = self.ranked(model);
+        let active = projects.iter().position(|p| Some(p.index) == current);
+        let waiting = projects.iter().map(|p| p.count > 0).collect::<Vec<_>>();
+        let shown = fit_tabs(
+            room,
+            active,
+            &waiting,
+            |i, cx| {
+                self.project_tab(
+                    model,
+                    i.and_then(|n| projects.get(n)).map(|p| p.index),
+                    t,
+                    cx,
+                )
+            },
+            t,
+            window,
+            cx,
+        );
+        let mut visible = Vec::new();
+        let mut hidden = Vec::new();
+        if current.is_none() {
+            visible.push(None);
+        }
+        for (i, p) in projects.into_iter().enumerate() {
+            if i < shown || Some(p.index) == current {
+                visible.push(Some(p.index));
+            } else if p.count > 0 {
+                hidden.push(p.root);
+            }
+        }
+        let mut tabs = kit::group(t).map(crate::hit!("Project scroller"));
+        for index in &visible {
+            tabs = tabs.children(self.project_tab(model, *index, t, cx));
+        }
+        line = line.child(
+            tabs.id("project-tabs")
+                .role(gpui::Role::TabList)
+                .aria_label("Projects")
+                .on_key_down(cx.listener(move |s, e, _, cx| {
+                    if let Some(i) = adjacent(&visible, &current, e)
+                        .and_then(|n| visible.get(n))
+                        .copied()
+                        .flatten()
+                    {
+                        s.flush_wheel();
+                        s.change_repo(i);
+                        s.navigate(crate::Event::Switch, cx);
+                        cx.stop_propagation();
+                    }
+                })),
+        );
+        if !hidden.is_empty() {
+            line = line
+                .child(more(t, hidden.len()).on_click(
+                    cx.listener(move |s, _, w, cx| s.open_picker(hidden.clone(), w, cx)),
+                ));
+        }
         header.child(
-            more(t, first.len())
-                .on_click(cx.listener(move |s, _, w, cx| s.open_picker(first.clone(), w, cx))),
+            line.child(
+                projects_button(t, self.picker.open())
+                    .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx))),
+            ),
         )
     }
 }

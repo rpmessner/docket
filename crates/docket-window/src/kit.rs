@@ -413,6 +413,42 @@ fn menu(button: Button, t: Theme, state: State) -> Button {
             },
         ))
 }
+/// A composite tab can contain marks, counts and status text. Only the
+/// selected tab participates in Tab traversal; its list handles arrows.
+pub(crate) fn rail_tab(
+    t: Theme,
+    id: impl Into<ElementId>,
+    label: String,
+    selected: bool,
+    enabled: bool,
+    compact: bool,
+) -> Button {
+    let state = State::from(selected);
+    let button = face(t, Kind::Tab, t.accent, state)
+        .px(px(if compact { 4. } else { 10. }))
+        .when(selected, |d| d.border_0().border_b_2())
+        .id(id)
+        .role(Role::Tab)
+        .aria_label(label)
+        .aria_selected(selected);
+    if !enabled {
+        return button.cursor_default();
+    }
+    button
+        .focusable()
+        .tab_stop(selected)
+        .cursor_pointer()
+        .hover(|d| {
+            if selected {
+                d.bg(rgb(t.wash(t.accent, 22)))
+            } else {
+                hover(d, t, Kind::Tab, t.accent)
+            }
+        })
+        .active(|d| pressed(d, t, Kind::Tab, t.accent))
+        .focus_visible(|d| ring(d, t))
+}
+
 fn tab(button: Button, state: State) -> Button {
     button.aria_selected(state == State::On)
 }

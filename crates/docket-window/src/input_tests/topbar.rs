@@ -1,0 +1,289 @@
+use super::*;
+
+fn tickets(dir: &std::path::Path) {
+    let write = |id: &str, text: String| {
+        fs::File::create_new(dir.join(format!("{id}.md")))
+            .unwrap()
+            .write_all(text.replace("test-1", id).as_bytes())
+            .unwrap();
+    };
+    for (epic, title) in [
+        (37, "Project navigation and machine selection"),
+        (38, "Decision history"),
+        (39, "Build reports"),
+        (40, "Project permissions"),
+        (41, "Release notes"),
+        (
+            42,
+            "Review changes across multiple worktrees before updating the local checkout on every machine",
+        ),
+    ] {
+        let parent = format!("docket-dnc.{epic}");
+        write(
+            &parent,
+            COMPLETE
+                .replace("type: task", "type: epic")
+                .replace("Read me", title),
+        );
+        let titles = match epic {
+            38 => [
+                "Group answered questions by project",
+                "Link each decision to its original ticket",
+                "Search archived decisions by author",
+                "Keep filters when navigating back",
+                "Restore the selected question and scroll position after opening the linked ticket in a different project and returning to the decision history",
+            ],
+            39 => {
+                let mut tasks = ["Include verification results in reports"; 5];
+                tasks[0] = "Show the build summary in the ticket reader";
+                tasks
+            }
+            _ => [
+                "Keep the selected project visible when switching machines",
+                "Show outstanding requests in the header",
+                "Remember the last open project",
+                "Check keyboard shortcuts on Linux and macOS",
+                "Verify that the project picker restores the last selected item when returning from another machine with a slow connection and several pending requests for review",
+            ],
+        };
+        for (n, task) in (17..).zip(titles) {
+            write(
+                &format!("{parent}.{n}"),
+                COMPLETE
+                    .replace("parent: null", &format!("parent: {parent}"))
+                    .replace("Read me", task),
+            );
+        }
+    }
+}
+
+fn sample(width: f32) -> Session {
+    let mut s = Session::sized(width, if width < 900. { 826. } else { 835. });
+    s.ask_named(
+        None,
+        "The release notes include the new project shortcuts.",
+        "Publish the updated shortcut guide?",
+        "test-1.1",
+        "Yes",
+    );
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.machines.fixture("offline", vec![]);
+        let model = shell.model.as_mut().unwrap();
+        let sample = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
+        model.repos.clear();
+        for (name, count) in [
+            ("skills", 3),
+            ("herdr", 6),
+            ("docket", 1),
+            ("form-engine-next", 4),
+            ("jazz", 2),
+        ] {
+            let root = s.dir.path().join(name);
+            let dir = root.join("tickets");
+            fs::create_dir_all(&dir).unwrap();
+            assert!(
+                std::process::Command::new("git")
+                    .args(["init", "-q"])
+                    .current_dir(&root)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            if name == "docket" {
+                tickets(&dir);
+            }
+            model.add_repo(docket_core::Repository::load(&root).unwrap());
+            model
+                .questions
+                .insert(root, sample.iter().cycle().take(count).cloned().collect());
+        }
+        shell.repo = 2;
+        shell.selected = Some("docket-dnc.37.17".into());
+        cx.notify();
+    });
+    s.draw();
+    s
+}
+
+#[test]
+#[ignore = "offscreen PR evidence"]
+fn topbar_capture() {
+    let output = std::path::PathBuf::from(std::env::var_os("TOPBAR_OUTPUT").unwrap());
+    for width in [658_u16, 1198] {
+        let mut s = sample(f32::from(width));
+        let png = s.shell.update(&mut s.app, |shell, _| {
+            shell.scale = 1.;
+            shell.shot().unwrap()
+        });
+        let dir = output.join(format!("topbar-{width}"));
+        fs::create_dir_all(&dir).unwrap();
+        docket_platform::save_capture(&dir.join("window.png"), &png).unwrap();
+    }
+}
+
+#[test]
+fn arrows_change_project_and_tab_reaches_picker() {
+    let mut s = sample(658.);
+    s.hit("docket");
+    s.draw();
+    // In reverse, only Add machine separates the two selected tabs.
+    for key in ["shift-tab", "shift-tab"] {
+        s.list_key(key);
+        s.draw();
+    }
+    let handle = s
+        .app
+        .update(|cx| s.shell.read(cx).picker.machine_focus.clone().unwrap());
+    assert!(
+        s.app
+            .update_window(s.handle.into(), |_, w, _| handle.is_focused(w))
+            .unwrap()
+    );
+    for key in ["tab", "tab"] {
+        s.list_key(key);
+        s.draw();
+    }
+    s.list_key("right");
+    s.draw();
+    assert_eq!(s.state().repo.as_deref(), Some("form-engine-next"));
+    s.list_key("left");
+    s.draw();
+    assert_eq!(s.state().repo.as_deref(), Some("docket"));
+    s.list_key("tab");
+    s.draw();
+    s.list_key("enter");
+    s.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    }));
+    s.draw();
+    assert!(s.visible("Choose jazz"));
+    s.hit("All projects");
+    s.draw();
+    assert!(s.visible("All projects tab"));
+}
+
+#[test]
+fn local_only_is_a_status_not_a_tab_stop() {
+    let mut s = Session::sized(520., 720.);
+    s.shell
+        .update(&mut s.app, |shell, _| shell.machines.strip_fixture(&[]));
+    s.draw();
+    assert!(s.visible("Local machine") && s.visible("Add machine"));
+    assert!(!s.visible("Machine tabs"));
+}
+
+#[test]
+fn arrows_switch_machines() {
+    let mut s = Session::sized(658., 720.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("list", vec![]);
+    });
+    s.draw();
+    assert!(s.visible("Machine tabs"));
+    s.hit("Local machine");
+    s.draw();
+    s.list_key("right");
+    s.draw();
+    assert_eq!(s.state().machine, "work_mac");
+    s.list_key("left");
+    s.draw();
+    assert_eq!(s.state().machine, "Local");
+}
+
+#[test]
+fn arrows_can_reach_machines_beyond_the_scroll_edge() {
+    let mut s = Session::sized(658., 720.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell
+            .machines
+            .strip_fixture(&["laptop", "workbench", "studio-desktop"]);
+    });
+    s.draw();
+    s.hit("Local machine");
+    for name in ["laptop", "workbench", "studio-desktop", "Local"] {
+        s.list_key("right");
+        s.draw();
+        assert_eq!(s.state().machine, name);
+    }
+}
+
+#[test]
+fn six_waiting_projects_keep_the_last_selection() {
+    for width in [480., 520., 658., 1198.] {
+        let mut s = Session::sized(width, 826.);
+        s.ask(None);
+        let names: Vec<_> = (0..6).map(|i| format!("{i:0>40}")).collect();
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell
+                .machines
+                .strip_fixture(&["laptop", "workbench", "long-machine-name"]);
+            let model = shell.model.as_mut().unwrap();
+            let q = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
+            model.repos.clear();
+            for name in &names {
+                let root = s.dir.path().join(name);
+                fs::create_dir_all(root.join("tickets")).unwrap();
+                model.add_repo(docket_core::Repository::load(&root).unwrap());
+                model.questions.insert(root, q.clone());
+            }
+            shell.repo = 5;
+            cx.notify();
+        });
+        s.draw();
+        let picker = s.bounds("Project picker");
+        assert!(picker.right() <= px(width));
+        assert!(s.bounds("Add machine").right() <= px(width));
+        let current = names.last().unwrap();
+        let button = s.bounds(current);
+        assert!(button.right() < picker.left());
+        let shown = s
+            .app
+            .update(|cx| cx.global::<TextTargets>().0["selected project"].text());
+        assert!(
+            shown.ends_with('…') && current.starts_with(shown.trim_end_matches('…')),
+            "{shown}"
+        );
+        let others = usize::from(width >= 600.);
+        for (i, name) in names.iter().take(5).enumerate() {
+            assert_eq!(s.visible(name), i < others, "{width} {i}");
+        }
+        let more = s.bounds(if others == 0 {
+            "+5 more need you"
+        } else {
+            "+4 more need you"
+        });
+        assert!(more.left() >= button.right() && more.right() <= picker.left());
+    }
+}
+
+#[test]
+fn selected_in_place() {
+    for width in [658_u16, 1198] {
+        let mut s = sample(f32::from(width));
+        let local = s.bounds("Local machine");
+        // Hit targets measure inside the two-pixel underline.
+        assert_eq!(local.size.height, px(30.));
+        let mut edge = px(0.);
+        let picker = s.bounds("Project picker");
+        assert_eq!(picker.top() > local.bottom(), width == 658);
+        let board = s.bounds(if width == 658 { "Tickets" } else { "Board" });
+        assert_eq!(board.top(), if width == 658 { px(107.) } else { px(63.) });
+        for name in ["skills", "herdr", "docket", "form-engine-next", "jazz"] {
+            let tab = s.bounds(&format!("repo frame {name}"));
+            assert!(tab.left() >= edge && tab.right() <= picker.left());
+            assert_eq!(
+                tab.top(),
+                if name == "docket" {
+                    picker.top() - px(1.)
+                } else {
+                    picker.top()
+                }
+            );
+            edge = tab.right();
+        }
+        assert!(picker.right() <= px(f32::from(width)));
+        s.bounds("Unreachable");
+        s.hit("work_mac");
+        assert_eq!(s.state().machine, "Local");
+    }
+}

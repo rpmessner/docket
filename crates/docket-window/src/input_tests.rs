@@ -22,6 +22,7 @@ mod menu;
 mod pane_pulls;
 mod projects;
 mod selection;
+mod topbar;
 
 pub(super) fn isolate_herdr() {
     use std::env;

@@ -65,15 +65,16 @@ impl Shell {
             return bar;
         }
         bar.child(
-            t.button_frame("machine-plus", false)
-                .flex_none()
-                .w(px(30.))
-                .h(px(28.))
+            crate::kit::secondary(t, "machine-plus", "+".into(), open.into())
+                .w(px(32.))
                 .px_0()
                 .text_size(px(20.))
-                .text_color(rgb(t.accent))
-                .border_color(rgb(if open { t.accent } else { t.muted }))
-                .child("+")
+                .aria_label("Add machine")
+                .aria_expanded(open)
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::connection::Tip("Add machine".into(), t))
+                        .into()
+                })
                 .map(crate::hit!("Add machine"))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.add_event(if open { Event::Close } else { Event::Open }, cx);
@@ -160,31 +161,37 @@ impl Shell {
         w: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let cancel = t
-            .button("machine-cancel", "Cancel".into(), false)
-            .track_focus(&c.cancel)
-            .border_color(rgb(if c.cancel.is_focused(w) {
-                t.accent
+        let cancel = crate::kit::secondary(
+            t,
+            "machine-cancel",
+            "Cancel".into(),
+            crate::kit::State::Rest,
+        )
+        .track_focus(&c.cancel)
+        .border_color(rgb(if c.cancel.is_focused(w) {
+            t.accent
+        } else {
+            t.muted
+        }))
+        .on_click(cx.listener(|s, _, _, cx| s.add_event(Event::Close, cx)));
+        let submit = crate::kit::primary(
+            t,
+            "machine-submit",
+            "Add".into(),
+            if enabled {
+                crate::kit::State::Rest
             } else {
-                t.muted
-            }))
-            .on_click(cx.listener(|s, _, _, cx| s.add_event(Event::Close, cx)));
-        let submit = t
-            .button_frame("machine-submit", enabled)
-            .track_focus(&c.submit)
-            .child("Add")
-            .when(!enabled, |b| {
-                b.cursor_default()
-                    .bg(rgb(t.border))
-                    .text_color(rgb(t.muted))
-            })
-            .when(c.submit.is_focused(w), |b| {
-                b.border_color(rgb(t.foreground))
-            })
-            .when(enabled, |b| {
-                b.map(crate::hit!("Add"))
-                    .on_click(cx.listener(|s, _, _, cx| s.add_event(Event::Submit, cx)))
-            });
+                crate::kit::State::Disabled
+            },
+        )
+        .track_focus(&c.submit)
+        .when(c.submit.is_focused(w), |b| {
+            b.border_color(rgb(t.foreground))
+        })
+        .when(enabled, |b| {
+            b.map(crate::hit!("Add"))
+                .on_click(cx.listener(|s, _, _, cx| s.add_event(Event::Submit, cx)))
+        });
         div()
             .flex()
             .items_end()
