@@ -298,7 +298,7 @@ Rules, in the owner's terms:
     not tickets. Never initialize it, read its ticket or question stores, or write into it.
     Its muted button counts only waiting pulls. Selecting it shows Pull requests full width
     with “Watched for pull requests only.” above the list. No divider, Tickets, Decisions,
-    Go, Backlog, Questions, Answered or ticket health warning. The watch sentence is selectable.
+    Work approvals, Backlog, Questions, Answered or ticket health warning. The watch sentence is selectable.
     Show only a resolved coordinator's name in the status line, never Start or Choose controls.
     Preserve the normal split preference.
 
@@ -368,10 +368,11 @@ Screen states and their words:
     sorted by priority then natural ID. A marked epic approves all descendants, including future
     children, except while parked (decision 36). Clearing a direct mark leaves inherited approval in force.
     `ls --json` and `show` report `go` for a direct mark or `go_from` for the granting epic.
-    The reader, Board, Graph, List, Timeline and Go rows show approval, not readiness:
-    **Go** for a direct mark, `Go via <epic>` for inherited approval and no badge otherwise.
-    The reader offers **Remove go** for a direct mark and **Mark go** for parked or legacy unmarked work.
-    Beside inherited approval, **Keep Go if the epic loses it** adds a direct mark.
+    The reader, Board, Graph, List, Timeline and Work approvals rows show approval, not readiness:
+    **Approved** for a direct mark, `Approved via <epic>` for inherited approval and no badge otherwise.
+    The reader offers **Withdraw approval** for a direct mark and **Approve** for parked or legacy unmarked work.
+    Beside inherited approval, **Approve separately** adds a direct mark. These window labels
+    do not rename `docket go`, wire fields, navigation events or agent notices.
 
     The optional JSON field is `"go":{"by":"owner","at":"2026-12-13T01:02:03Z"}`. Both keys
     are required. Closing in the main checkout clears the direct mark (decision 36).
@@ -402,10 +403,10 @@ Screen states and their words:
     Read each active `--waits-on owner` hold as a step keyed by ticket and hold timestamp.
     A hold targeting a question or step ID never adds a step. On resolution of an owner hold,
     save its history before retiring that exact hold under the shared writer lock. Until
-    then it follows the hold rules in 33a. Steps never add to the Go badge.
+    then it follows the hold rules in 33a. Steps never add to the Work approvals badge.
 
     (Owner choice docket-q-351032bf3c85f255.) For normal repos, Decisions shows Questions,
-    Your steps, Pull requests, Go and Answered, in that order. Show the open step count on its
+    Your steps, Pull requests, Work approvals and Answered, in that order. Show the open step count on its
     tab when positive and include it in the project total (44). Watch-only repos show Pull requests at full
     width, with no Your steps tab or step count. Copy takes the optional command or path as text and briefly
     says Copied. Done and Cannot do (one-line reason, cancelable) use the owner path.
@@ -450,7 +451,7 @@ Screen states and their words:
     Without a global limit `capacity --json` reports `status: "global limit unset"`,
     `limit: null`, `remaining: null` and `next: []` even if Herdr is unavailable.
     Readiness is unchanged. Main-checkout `check` warns, the window prompts the owner
-    to set the limit, and Go and the Board point waiting work to the Builds control.
+    to set the limit, and Work approvals and the Board point waiting work to the Builds control.
     `check` rejects malformed files and warns on stale closed-ticket marks in every checkout.
     Readers skip marks for tickets absent from the checkout. Only the main checkout warns
     about them on `check`: a linked worktree may predate the ticket. `check --clean-go --owner`
@@ -459,7 +460,7 @@ Screen states and their words:
     `go --migrate --owner` copies them and lists files for PR cleanup. `migrated/<ticket-id>`
     remembers the consumed timestamp so a clear survives reading an old branch.
 
-33a. (docket-b08) Pickup is a view, not another status. Go and `ui state` (`pickup_by_repo`)
+33a. (docket-b08) Pickup is a view, not another status. Work approvals and `ui state` (`pickup_by_repo`)
     show ready approvals and live builds for approved work. See decision 39 for the order
     shared with `stalled` and the evidence available to each reader.
 
@@ -555,7 +556,7 @@ Screen states and their words:
     stable across machines: bare IDs do not identify a renamed or replaced repo.
 
 34. (owner, question docket-q-a5a6dd151d31c9d0) On the Timeline, the owner may make three
-    ticket edits: Still wanted adds a dated owner note, Backlog parks the ticket and adds a
+    ticket edits: Still wanted adds a dated owner note, Move to Backlog parks the ticket and adds a
     dated owner note, and Close as stale closes with reason `stale` after confirmation. Open
     children or a live build prevent closure. These decisions belong in the ticket history,
     not live steering. Like answers, they stay uncommitted until the coordinator includes
@@ -563,11 +564,11 @@ Screen states and their words:
     bytes only if the saved content still matches. Undo does not grant Go.
 
     (owner, question docket-q-b56ad8ff2b918ec6) Backlog uses the existing `deferred` value
-    in ticket files and JSON. From Go or Timeline, collect an optional single-line reason
+    in ticket files and JSON. From Work approvals or Timeline, collect an optional single-line reason
     inline. Enter or Park saves the dated owner note; Escape cancels. Parked tickets stay
-    out of Ready, Go and Board columns. The fifth ticket tab alone counts them. It lists
+    out of Ready, Work approvals and Board columns. The fifth ticket tab alone counts them. It lists
     the selected repo’s parked tickets oldest first, with undated legacy entries last.
-    Open a title to read it and Close to return. Bring back requires an approved epic; Mark go grants
+    Open a title to read it and Close to return. Use epic approval requires an approved epic; Approve grants
     approval under the same store lock. One Undo checks the ticket bytes and any new mark’s
     timestamp before reversing both. Close as stale uses the same confirmation and guards
     as Timeline. CLI: `triage ID park --owner [--reason TEXT]`, `triage ID bring-back --owner`,
@@ -576,7 +577,7 @@ Screen states and their words:
 
 35. (owner, docket-dnc.37.20, amended by 43) For repos in `repos`, the status line focuses
     only the repo's own coordinator. After verifying no local session, offer
-    Start there too. Keep Go’s Start when no coordinator exists. Choose, Trouble, Offline
+    Start there too. Keep the Start button in Work approvals when no coordinator exists. Choose, Trouble, Offline
     and watch-only contacts retain their existing behavior. Use one request per main
     checkout. Recheck the route before invoking the configured launcher or `coordinator-start`
     on PATH. Start passes `--focus REPO`. Focus passes `--focus --expect ADDRESS REPO`
@@ -604,8 +605,8 @@ Screen states and their words:
     | Clear Go, undo approval, close or change an epic | Recompute inheritance for affected open work. Park any tickets that lose their last approval. |
     | Still wanted | Record the note. No grant or reopening. |
     | Park | Backlog. Clear the direct mark. Inherited Go does not apply while parked. |
-    | Mark go | Grant direct Go, even when blocked or building. On Backlog, reopen and grant under one lock, including `go ID --owner`. |
-    | Bring back | Inherit Go from an approved epic or stay in Backlog and explain why. |
+    | Approve | Grant direct approval, even when blocked or building. On Backlog, reopen and grant under one lock, including `go ID --owner`. |
+    | Use epic approval | Inherit approval from an approved epic or stay in Backlog and explain why. |
 
     Closing in a linked worktree keeps the shared mark. `check` warns that it is stale there.
     Closing in the main checkout clears it. When the coordinator brings the closed file to
@@ -632,9 +633,9 @@ Screen states and their words:
     deferred`, to park directly marked work.
 
     (docket-s2p) New is a subset of Backlog, not a third status. Filing without approval
-    requests a decision. Lead Go with **New, needs your decision**, including epics. Show
+    requests a decision. Lead Work approvals with **New, needs your decision**, including epics. Show
     title, ID, type, first line of the reason and an epic’s open descendant count. The title
-    opens the reader. **Approve** uses Mark go. **Keep in Backlog** writes an owner and UTC
+    opens the reader. **Approve** grants direct approval. **Keep in Backlog** writes an owner and UTC
     timestamp to `<git common dir>/docket/kept/<id>` without changing the ticket or granting
     approval. Offer Undo for either action. Only decided rows appear on the Backlog tab.
 
@@ -642,17 +643,18 @@ Screen states and their words:
     Notes show owner parking (`Backlog`, `Backlog: …`, `deferred`) or docket parking for Go
     removal, approval undo, parking an epic or `park-unmarked`. Creation, `Deferred by request`
     and ordinary edit notes do not count. Never migrate on read. Count New and legacy rows
-    together on Go and project badges (44). Notify the owner and coordinator once per project
+    together on Work approvals and project badges (44). Notify the owner and coordinator once per project
     batch of arrivals, not on each refresh. New stays out of `ready --unmarked` and the queue.
 
     **Finished epics** awaiting closure (decision 41) follow New. They are not new decisions
     and do not count toward badges. Deferred tickets never qualify as finished epics.
     Legacy unmarked work except epics with children follows these sections. `ready --unmarked`
-    should be empty after migration. List Ready then Not ready yet, newest first in each group
-    with natural ID ties. Show blocker titles or Building. Each legacy row offers Mark go and
-    Backlog. Put the actions below the text on both new and legacy rows. Do not count
-    receipts or approved work. Put Mark all go directly above the ready rows it affects,
-    after New and Finished epics. Keep receipts and errors visible outside the scroll area. Approval never overrides dependencies, live builds or pickup rules.
+    should be empty after migration. List **Awaiting approval** then **Blocked, awaiting approval**,
+    newest first in each group with natural ID ties. Show blocker titles or Building.
+    Each legacy row offers **Approve** and **Move to Backlog**. Put actions below the text
+    on both new and legacy rows. Do not count receipts or approved work. Put **Approve all ready**
+    directly above the ready rows it affects, after New and Finished epics. Keep receipts and errors
+    visible outside the scroll area. Approval never overrides dependencies, live builds or pickup rules.
 
 38. (owner, docket-dnc.37.23) A failed check or merge conflict takes precedence over
     earlier approval in the row, without changing the approval. Conflicts win the label.
@@ -710,7 +712,7 @@ Screen states and their words:
     Report unavailable terminal and pull reads in `skipped`; omit their evidence. JSON lists
     all Go work in `tickets`; human output lists only stalled work and a count. Success exits
     0 regardless of count. The window uses the same rule with its current observations.
-    Show **Stalled** before **Not ready yet**, without changing Go's badge, batch or controls.
+    Show **Stalled** before **Blocked, awaiting approval**, without changing the Work approvals badge, batch or controls.
     Show the nonzero count in the status line. Expose rows and counts by repo in `ui state`.
 
 40. (docket-dnc.37.4) Switching ticket tabs preserves the Graph epic and camera and
@@ -733,7 +735,7 @@ Screen states and their words:
     Count direct children, as in Graph. An epic with children belongs to **Finished**
     only when every descendant is closed. Backlog and open sub-epics still count as work,
     even if the sub-epic itself is finished. A childless epic is not finished.
-    For an open epic in this group, Board, Graph and Go show **Finished**, the closed count
+    For an open epic in this group, Board, Graph and Work approvals show **Finished**, the closed count
     and **Close epic**. Confirm in place and check the descendants again before writing.
     Undo reopens without restoring revoked Go; without inherited Go the epic returns to Backlog.
     This owner action has no agent command. Keep the existing ticket statuses and file format.
@@ -742,7 +744,8 @@ Screen states and their words:
     Count Go once per open child, direct or inherited (decision 36). Of the rest, an open
     child waiting on an unresolved ticket in another epic means **Cross-blocked**;
     otherwise **Idle**. Only Active dots pulse, respecting reduced motion. The map's
-    preview, Mark go and Undo cover all Graph pages regardless of the filter.
+    preview, **Approve N** and Undo cover all Graph pages regardless of the filter.
+    Confirm the save with **Approved N**.
     `ui state` reports `graph_mode`, `graph_filter`, `map_scroll` and the focused `epic`
     (null on the map). `ui send graph map [FILTER]` and `ui send graph focus ID` change them.
 
@@ -774,7 +777,7 @@ Screen states and their words:
 
     For one release only, try `coordinator` or `[coordinators]` for the corresponding
     missing label. Warn in the window and `check`. Refuse conflicting roles by address.
-    An unlabelled agent is not automatically adopted. Only **Use this one** in Go
+    An unlabelled agent is not automatically adopted. Only **Use this one** in Work approvals
     changes a label. A covered notice says the repo has no coordinator. Without a
     destination keep the usual undelivered receipt.
 
@@ -784,7 +787,7 @@ Screen states and their words:
     | Covered | No coordinator for REPO · covered by global ADDRESS. Start coordinator for REPO. |
     | Uncovered | No coordinator running. Start coordinator for REPO. |
     | Ended | Resume coordinator or Start a new one, even if covered |
-    | Choose / Trouble / Offline | Resolve ambiguity in Go / show failure / wait for observation |
+    | Choose / Trouble / Offline | Resolve ambiguity in Work approvals / show failure / wait for observation |
 
     The independent global control in the header offers Focus in Present, Start in
     Missing, and Resume or Start a new one in Ended. Several names conflicts and the
@@ -801,12 +804,12 @@ Screen states and their words:
 
     (docket-av0) Project buttons, shortcuts and picker rows show one **needs you**
     number: waiting Questions + open Your steps + Pull requests awaiting action +
-    Go (New and legacy unmarked rows). Sum before capping. Hide zero; show 9+ above
+    Work approvals (New and legacy unmarked rows). Sum before capping. Hide zero; show 9+ above
     nine. No count for parked projects. Watch-only counts pulls only. All projects
     in the picker counts questions and pulls from active projects only.
 
     Click a local project's number to reveal Decisions, even from Tickets alone.
-    Open waiting pulls first, otherwise questions, steps, then Go. Clicking the name
+    Open waiting pulls first, otherwise questions, steps, then Work approvals. Clicking the name
     still switches projects normally. Decisions and Show decisions use one total;
     labelled tabs show the breakdown in plain numbers. Answered never adds to it.
 
@@ -844,7 +847,7 @@ Screen states and their words:
     Each row names its project. Bind a question to its checkout and ID, a pull to
     its checkout and URL. Use the same receipts and delivery as a project view.
     Reading a decision never switches tickets. Choose a project for Your steps,
-    Go and Answered. Switching closes the previous reading without an overlay;
+    Work approvals and Answered. Switching closes the previous reading without an overlay;
     returning restores the project's tab, card, scroll and unsent answer.
 
 45. (docket-dnc.37.9) An epic lists each unresolved outside ticket once, in first-seen
@@ -873,7 +876,7 @@ Screen states and their words:
     Omit empty lane grids and omit the Done count when it differs from closed children.
     Fill the Board bar by the fraction done, not by lane. Keep finished open epics visible
     for closure (decision 41). Under **Outside epics**, group tickets without an active
-    epic in one tile (`@none` in the control interface). Apply the same filters but never
+    epic in one **No epic** tile (`@none` in the control interface). Apply the same filters but never
     count that tile as a finished epic. It has no Graph page;
     switching to Graph there uses decision 41 for three or more pages and the map
     for fewer. Focus shows just the chosen project's

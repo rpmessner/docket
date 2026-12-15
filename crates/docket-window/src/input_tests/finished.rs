@@ -80,8 +80,8 @@ fn finished_epic_views() {
             if done != 2 {
                 continue;
             }
-            for tab in ["Board", "Graph", "Go"] {
-                if tab == "Go" && width < 800. {
+            for tab in ["Board", "Graph", "Work approvals"] {
+                if tab == "Work approvals" && width < 800. {
                     s.hit("Decisions");
                 }
                 s.hit(tab);
@@ -167,7 +167,7 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
         assert!(s.bounds("New, needs your decision").top() < s.bounds("Approve test-2").top());
         assert!(s.bounds("Approve test-2").top() < s.bounds("Finished epics").top());
         assert!(s.bounds("Finished epics").top() < s.bounds("test-3 Close epic").top());
-        assert!(s.bounds("test-3 Close epic").top() < s.bounds("Ready").top());
+        assert!(s.bounds("test-3 Close epic").top() < s.bounds("Awaiting approval").top());
     }
 }
 

@@ -405,7 +405,8 @@ fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
     for finder in ["Graph", "Timeline", "List", "Board"] {
         s.hit(finder);
         let before = s.state().tickets;
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         s.hit("read go test-1.1");
         assert_eq!(s.state().ticket_selection.as_deref(), Some("test-1.1"));
         s.hit("Close");
@@ -427,7 +428,7 @@ fn go_tab_reads_and_marks_in_the_selected_checkout() {
         s.hit("Close");
         assert_eq!(s.state().screen, "Go");
         let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
-        s.hit("Mark go");
+        s.hit("Approve");
         assert!(mark.exists());
         assert!(!s.dir.path().join("alpha/.git/docket/go/test-1.1").exists());
         s.hit("Undo");
@@ -440,7 +441,7 @@ fn go_tab_reads_and_marks_in_the_selected_checkout() {
         let mut s = Session::sized(width, 689.);
         s.hit("needs you beta");
         let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
-        s.hit("Mark all go");
+        s.hit("Approve all ready");
         assert!(!mark.exists());
         s.hit("Confirm");
         assert!(mark.exists());
@@ -492,7 +493,8 @@ fn foreign_blocker_opens_from_go_and_ticket_reader() {
         if width < 800. {
             s.hit("Decisions");
         }
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         s.hit("read go aa-1");
         assert_eq!(s.state().ticket_selection.as_deref(), Some("aa-1"));
         s.hit("Waiting on bb-1");
@@ -1829,7 +1831,7 @@ fn go_failure_explains_a_busy_checkout_and_can_retry() {
     s.hit("test-1.1");
     s.draw();
     assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
-    s.hit("Mark go");
+    s.hit("Approve");
     s.shell.update(&mut s.app, |shell, _| {
         assert_eq!(
             shell.evidence.error.as_deref(),
@@ -1838,7 +1840,7 @@ fn go_failure_explains_a_busy_checkout_and_can_retry() {
     });
     fs::remove_dir(lock).expect("unlock");
     s.draw();
-    s.hit("Mark go");
+    s.hit("Approve");
     s.shell.update(&mut s.app, |shell, _| {
         assert!(shell.evidence.error.is_none());
         assert_eq!(shell.repo().expect("alpha").ready_go(None, None).len(), 1);
@@ -1865,10 +1867,10 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
             .ready_go(None, None)
             .len()
     };
-    session.hit("Mark go");
+    session.hit("Approve");
     assert_eq!(ready(), 1);
     session.draw();
-    session.hit("Remove go");
+    session.hit("Withdraw approval");
     assert_eq!(ready(), 0);
     for name in ["Go", "Ungo"] {
         assert!(session.records().iter().any(|r| {
@@ -1883,7 +1885,7 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
         Ok(ticket)
     })
     .expect("concurrent update");
-    session.hit("Mark go");
+    session.hit("Approve");
     assert_eq!(ready(), 0);
     assert!(session.records().iter().any(|r| {
         matches!(&r.detail, Detail::Navigation(t) if t.event == "Go" && t.refused.is_some())

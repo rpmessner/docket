@@ -248,9 +248,15 @@ impl Shell {
                                 key: format!("new:{}", root.display()),
                                 title: format!("docket · {}", name(root)),
                                 body: if ids.len() == 1 {
-                                    format!("{} needs your decision in Go", ids.join(" "))
+                                    format!(
+                                        "{} needs your decision in Work approvals",
+                                        ids.join(" ")
+                                    )
                                 } else {
-                                    format!("{} new tickets need your decision in Go", ids.len())
+                                    format!(
+                                        "{} new tickets need your decision in Work approvals",
+                                        ids.len()
+                                    )
                                 },
                             },
                             cx,

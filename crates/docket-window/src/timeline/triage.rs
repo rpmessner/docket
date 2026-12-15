@@ -219,7 +219,7 @@ impl Shell {
                                 Triage::StillWanted => "Still wanted · Note saved",
                                 Triage::Park => "Parked in Backlog",
                                 Triage::BringBack => "Brought back",
-                                Triage::MarkGo => "Marked go",
+                                Triage::MarkGo => "Approved",
                                 Triage::CloseStale => "Closed as stale",
                                 Triage::CloseFinished => "Epic closed",
                             }

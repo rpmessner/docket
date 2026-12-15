@@ -56,8 +56,8 @@ fn linked_trial() {
             .iter()
             .filter(|r| r.ticket.as_deref() == Some("test-6"))
             .collect::<Vec<_>>();
-        s.reveal("Go", "›");
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         s.bounds("waiting on you test-6");
         capture(&mut s, width, "linked-go");
         let root = s.dir.path().join("alpha");
@@ -97,8 +97,8 @@ fn owner_trial() {
             .iter()
             .find(|r| r.ticket.as_deref() == Some("test-6"))
             .unwrap();
-        s.reveal("Go", "›");
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         s.bounds("waiting on you test-6");
         capture(&mut s, width, "trial-go");
         s.text_at(&trial.instruction, 0);
@@ -262,7 +262,7 @@ fn clicks() {
             );
         });
         let top = s.bounds("Questions").origin.y;
-        for label in ["Your steps", "Pull requests", "Go", "Answered"] {
+        for label in ["Your steps", "Pull requests", "Work approvals", "Answered"] {
             s.reveal(label, "›");
             let bounds = s.bounds(label);
             assert_eq!(bounds.origin.y, top, "{width}: {label}");
@@ -305,8 +305,8 @@ fn clicks() {
         s.draw();
         s.bounds("Delivered");
         assert_eq!(store.list().unwrap()[0].state, State::Done);
-        s.reveal("Go", "›");
-        s.hit("Go");
+        s.reveal("Work approvals", "›");
+        s.hit("Work approvals");
         s.bounds("waiting on you test-6");
         s.hit("View step test-6");
         let hold = &rows[5].id;

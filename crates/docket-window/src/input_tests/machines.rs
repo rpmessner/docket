@@ -409,16 +409,16 @@ fn machine_switch() {
         assert!(s.visible("Read only for now"));
         assert!(!s.visible("Approve"));
         capture(&mut s, width, "pulls");
-        s.hit("Go");
+        s.hit("Work approvals");
         s.hit("Project picker");
         capture(&mut s, width, "picker");
         s.hit("Choose alpha");
         s.draw();
-        assert!(s.visible("Go decisions") && s.visible("Approved"));
-        assert!(s.visible(
-            "No tickets need a Go decision on work_mac. Questions are on the Questions tab."
-        ));
-        assert!(s.visible("No approved work on work_mac. Go marks stay on each machine."));
+        assert!(s.visible("Awaiting approval") && s.visible("Approved"));
+        assert!(
+            s.visible("No tickets need approval on work_mac. Questions are on the Questions tab.")
+        );
+        assert!(s.visible("No approved work on work_mac. Approvals stay on each machine."));
         capture(&mut s, width, "go");
         s.hit("Local machine");
         assert_eq!(s.state().machine, "Local");

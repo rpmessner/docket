@@ -150,7 +150,7 @@ impl Shell {
                 self.queue_count(true),
             ),
             (
-                "Go",
+                "Work approvals",
                 Event::ShowGo,
                 self.desk.decision == State::Go,
                 self.go_count(self.repo),

@@ -162,7 +162,7 @@ impl Shell {
             self.go_row(repo, ticket, index, &age, t, cx)
         });
         if split > 0 && (!sections.is_empty() || split < rows.len() || !stalled.is_empty()) {
-            sections.push(heading("Ready"));
+            sections.push(heading("Awaiting approval"));
         }
         if !ready_ids.is_empty() {
             sections.push(self.go_bar(t, ready_ids, cx));
@@ -177,7 +177,7 @@ impl Shell {
             );
         }
         if split < rows.len() {
-            sections.push(heading("Not ready yet"));
+            sections.push(heading("Blocked, awaiting approval"));
             sections.extend(decisions);
         }
         if !approved.is_empty() {
@@ -206,12 +206,12 @@ impl Shell {
             .count();
         column()
             .p_3()
-            .child("Nothing is waiting for your Go.")
+            .child("Nothing is waiting for your approval.")
             .when(marked > 0, |c| {
                 c.child(
                     div()
                         .text_color(rgb(t.muted))
-                        .child(format!("{marked} already marked")),
+                        .child(format!("{marked} already approved")),
                 )
             })
     }
@@ -430,9 +430,9 @@ impl Shell {
             let all = Action::All(ids.clone());
             actions = actions
                 .child(if ids.len() == 1 {
-                    "Mark 1 ready ticket go?".into()
+                    "Approve 1 ready ticket?".into()
                 } else {
-                    format!("Mark {} ready tickets go?", ids.len())
+                    format!("Approve {} ready tickets?", ids.len())
                 })
                 .child(
                     t.button("confirm-go", "Confirm".into(), true)
@@ -447,21 +447,19 @@ impl Shell {
                 );
         } else if !ids.is_empty() {
             let selection = ids.clone();
-            actions = actions
-                .child(
-                    t.button("all-go", "Mark all go".into(), false)
-                        .on_hover(cx.listener(|s, over: &bool, _, cx| {
-                            if !matches!(s.go.preview, Preview::Confirm(_)) {
-                                s.go.preview = if *over { Preview::Hover } else { Preview::Off };
-                                cx.notify();
-                            }
-                        }))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.go.preview = Preview::Confirm(selection.clone());
+            actions = actions.child(
+                t.button("all-go", "Approve all ready".into(), false)
+                    .on_hover(cx.listener(|s, over: &bool, _, cx| {
+                        if !matches!(s.go.preview, Preview::Confirm(_)) {
+                            s.go.preview = if *over { Preview::Hover } else { Preview::Off };
                             cx.notify();
-                        })),
-                )
-                .child(div().text_xs().text_color(rgb(t.muted)).child("Ready only"));
+                        }
+                    }))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.go.preview = Preview::Confirm(selection.clone());
+                        cx.notify();
+                    })),
+            );
         }
         let mut bar = column().flex_none().px_3().pt_2().child(actions);
         if !matches!(self.go.preview, Preview::Off) && !ids.is_empty() {
@@ -495,7 +493,12 @@ impl Shell {
                     bar.child(line().child(saved.message()).child(Self::go_undo(t, cx)))
                 })
                 .when_some(self.go.error.clone(), |bar, message| {
-                    bar.child(div().text_color(rgb(t.foreground)).child(message))
+                    bar.child(
+                        div()
+                            .text_color(rgb(t.foreground))
+                            .map(crate::hit!(message.clone()))
+                            .child(message),
+                    )
                 }),
         )
     }

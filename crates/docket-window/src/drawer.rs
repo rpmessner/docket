@@ -241,12 +241,13 @@ impl Shell {
                         .child(crate::selection::Pane::Title.plain(cx, ticket.title.clone()))
                 }))
             })
-            .children(
-                self.evidence
-                    .error
-                    .as_ref()
-                    .map(|e| div().text_color(rgb(t.foreground)).child(e.clone())),
-            )
+            .children(self.evidence.error.as_ref().map(|e| {
+                div().text_color(rgb(t.foreground)).child(e.replacen(
+                    "Go not saved.",
+                    "Approval not saved.",
+                    1,
+                ))
+            }))
             .child(content)
     }
     fn question_link(

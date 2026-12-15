@@ -28,9 +28,9 @@ fn label(capacity: &Capacity) -> String {
         text = format!("{text} · repo {}/{limit}", count(capacity.repo_running));
     }
     if capacity.remaining == Some(0) {
-        text.push_str(" · Go waits: limit reached");
+        text.push_str(" · Approved work waits: limit reached");
     } else if capacity.running.is_none() {
-        text.push_str(" · Go waits for Herdr");
+        text.push_str(" · Approved work waits for Herdr");
     }
     text
 }
@@ -212,7 +212,7 @@ mod tests {
         );
         assert_eq!(
             label(&full),
-            "Builds 2/3 · repo 1/1 · Go waits: limit reached"
+            "Builds 2/3 · repo 1/1 · Approved work waits: limit reached"
         );
     }
 }

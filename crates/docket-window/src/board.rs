@@ -25,7 +25,11 @@ impl Item for Project {
             .flex()
             .items_center()
             .gap_2()
-            .child(div().flex_1().min_w_0().child(self.title.clone()));
+            .child(div().flex_1().min_w_0().child(if self.id.is_none() {
+                "No epic".to_owned()
+            } else {
+                self.title.clone()
+            }));
         let number = div().flex_none().text_color(rgb(t.muted));
         if self.group() == EpicGroup::Finished {
             let count = if self.id.is_none() {
@@ -500,6 +504,19 @@ impl Theme {
         if mode.visible(State::Ready)
             && let Some(text) = &board.finished
         {
+            // Core appends the unassigned group last. Leave epic titles intact.
+            let summary = text
+                .rsplit_once("No project (")
+                .filter(|(prefix, count)| {
+                    (prefix.ends_with(" · ") || *prefix == "Finished projects: ")
+                        && count
+                            .strip_suffix(')')
+                            .is_some_and(|n| n.parse::<usize>().is_ok())
+                })
+                .map_or_else(
+                    || text.clone(),
+                    |(prefix, count)| format!("{prefix}No epic ({count}"),
+                );
             rows = rows.child(
                 div()
                     .id("finished")
@@ -509,7 +526,7 @@ impl Theme {
                     .text_xs()
                     .text_color(rgb(self.muted))
                     .py_2()
-                    .child(text.clone()),
+                    .child(summary),
             );
         }
         div()
@@ -553,10 +570,17 @@ impl Theme {
                     .bg(rgb(color)),
             );
         }
-        let title = div()
-            .min_w_0()
-            .truncate()
-            .child(Board.plain(cx, row.title.to_owned()));
+        let title = div().min_w_0().truncate().child(
+            Board.plain(
+                cx,
+                if row.epic_id.is_none() {
+                    "No epic"
+                } else {
+                    row.title
+                }
+                .to_owned(),
+            ),
+        );
         let mut heading = columns().py_2().items_center();
         if let Some(id) = row.epic_id {
             let id = id.to_owned();
