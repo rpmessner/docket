@@ -75,18 +75,27 @@ fn wait_line(repo: &Repository, ticket: &Ticket, state: State) -> Option<String>
     }
 }
 
-fn approved_foreign_waits(repo: &Repository) -> Vec<(&Ticket, String)> {
+fn approved_waits(repo: &Repository) -> Vec<(&Ticket, String)> {
     repo.list(None, None)
         .into_iter()
         .filter(|ticket| {
-            repo.go_source(&ticket.id).is_some() && repo.finished_epic(&ticket.id).is_none()
+            ticket.status() != docket_core::Status::Closed
+                && repo.go_source(&ticket.id).is_some()
+                && repo.finished_epic(&ticket.id).is_none()
         })
         .filter_map(|ticket| {
             let labels = ticket
-                .foreign_blockers
-                .values()
-                .filter(|edge| edge.status != Some(docket_core::Status::Closed))
-                .map(|edge| edge.label.as_str())
+                .blocked_by
+                .iter()
+                .filter(|id| !repo.blocker_closed(ticket, id))
+                .map(|id| {
+                    let label = ticket.blocker_label(id);
+                    let title = repo
+                        .get(id)
+                        .map(|t| t.title.as_str())
+                        .or_else(|| ticket.foreign_blockers.get(id)?.title.as_deref());
+                    title.map_or_else(|| label.to_owned(), |title| format!("{label} {title}"))
+                })
                 .collect::<Vec<_>>();
             (!labels.is_empty()).then(|| (ticket, labels.join(", ")))
         })
@@ -231,7 +240,7 @@ impl Shell {
             .collect();
         panel = panel.children(self.limit_notice(repo, &approved, t));
         self.include_blocked(repo, &mut approved);
-        let mut blocked = approved_foreign_waits(repo);
+        let mut blocked = approved_waits(repo);
         blocked.retain(|(ticket, _)| !ids.contains(&ticket.id));
         let mut sections = self.new_and_finished_rows(repo, t, cx);
         if sections.is_empty()
