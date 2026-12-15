@@ -60,7 +60,7 @@ fn segment(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
-fn image(url: &str, ticket: &str, change: &str) -> bool {
+pub(crate) fn image(url: &str, ticket: &str, change: &str) -> bool {
     crate::forge::design_asset(url)
         .and_then(|(_, stem)| stem.strip_prefix(&format!("{ticket}/{change}/")))
         .is_some_and(segment)
@@ -278,7 +278,7 @@ pub struct DesignVerdict {
 
 impl Question {
     // Called only after replay and chain validation under the store lock.
-    pub(super) fn verdict(&self, current: bool) -> io::Result<DesignVerdict> {
+    pub(crate) fn verdict(&self, current: bool) -> io::Result<DesignVerdict> {
         let h = &self.header;
         let proposal = self.fingerprint(self.evidence.len())?;
         let pick = match &h.answer {

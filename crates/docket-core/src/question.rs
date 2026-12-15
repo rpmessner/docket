@@ -1,7 +1,7 @@
 //! Question lifecycle. Only a successful publication can yield a notification.
 use serde::{Deserialize, Serialize};
 pub mod delivery;
-mod design;
+pub(crate) mod design;
 pub use design::{DesignOptions, DesignVerdict, design_wait};
 mod record;
 pub(crate) use record::local_evidence;

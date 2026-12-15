@@ -39,6 +39,7 @@ impl Shell {
             inbox: self.inbox.snapshot(),
             steps: self.steps.snapshot(),
             viewer: self.viewer.clone(),
+            screenshot_mode: self.screenshot_mode,
             evidence: self.evidence.clone(),
             screen: self.screen,
             desk: self.desk.clone(),

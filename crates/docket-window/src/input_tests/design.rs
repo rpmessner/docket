@@ -59,6 +59,10 @@ fn pictures(dir: &std::path::Path) {
             dir.display()
         ),
     );
+    charts(dir);
+}
+
+pub(super) fn charts(dir: &std::path::Path) {
     for name in ["base", "peak", "bars", "plain", "notice", "warning"] {
         image::RgbImage::from_fn(360, 120, |x, y| {
             let height = (x.abs_diff(180) / 3).saturating_add(27);
@@ -181,6 +185,106 @@ impl Card {
         self.s.hit(label);
         self.s.draw();
         self.s.draw();
+    }
+}
+
+fn assert_after(card: &mut Card, option: &str) {
+    let png = card
+        .s
+        .shell
+        .update(&mut card.s.app, |s, _| s.shot())
+        .unwrap();
+    let frame = image::load_from_memory(&png).unwrap().into_rgb8();
+    let visible = |color| frame.pixels().filter(|p| p.0 == color).count() > 500;
+    assert_eq!(visible([22, 245, 78]), option == "peaks", "Peaks After");
+    assert_eq!(visible([235, 44, 207]), option == "bars", "Bars After");
+    let path = card.s.state().viewer.unwrap();
+    assert!(path.contains(&format!("Trend/{option}-after")), "{path}");
+}
+
+#[test]
+fn switching_options_keeps_after_despite_identical_before_images() {
+    for paired in [false, true] {
+        let mut card = Card::new(658);
+        // Both Before URLs serve base.png. Give each After an unmistakable color.
+        for (name, color) in [("peak", [22u8, 245, 78]), ("bars", [235, 44, 207])] {
+            image::RgbImage::from_pixel(360, 120, image::Rgb(color))
+                .save(card.s.dir.path().join(format!("{name}.png")))
+                .unwrap();
+        }
+        if paired {
+            card.click("View 8 images");
+            card.click("→");
+            card.click("Paired");
+        } else {
+            card.click("Review options");
+            card.click("Trend/peaks-after.png");
+        }
+        assert_after(&mut card, "peaks");
+        for _ in 0..5 {
+            for (button, option) in [("Bars", "bars"), ("Peaks", "peaks")] {
+                if paired {
+                    let mut snapshot = crate::model::QuestionSnapshot::default();
+                    snapshot
+                        .records
+                        .insert(card.s.dir.path().join("alpha"), card.store.list().unwrap());
+                    card.s.shell.update(&mut card.s.app, |s, cx| {
+                        s.model.as_mut().unwrap().set_questions(snapshot);
+                        cx.notify();
+                    });
+                    card.s.draw();
+                }
+                card.click(button);
+                let showing_pairs = card
+                    .s
+                    .shell
+                    .update(&mut card.s.app, |s, _| s.showing_pairs());
+                assert_eq!(showing_pairs, paired);
+                assert_after(&mut card, option);
+            }
+        }
+        card.check(None);
+    }
+}
+
+#[test]
+fn switching_options_keeps_the_change_or_falls_back_if_the_side_is_unavailable() {
+    let mut card = Card::new(1198);
+    fs::File::create_new(card.s.dir.path().join("fail")).unwrap();
+    card.click("View 8 images");
+    card.click("→");
+    card.click("→");
+    assert!(
+        card.s
+            .state()
+            .viewer
+            .unwrap()
+            .contains("Alert/peaks-before")
+    );
+    card.click("Bars");
+    assert!(card.s.state().viewer.unwrap().contains("Alert/bars-before"));
+    card.click("Peaks");
+    card.click("→");
+    assert!(card.s.state().viewer.unwrap().contains("Alert/peaks-after"));
+    // Alert/bars-after failed to load, so use the first available Bars image.
+    card.click("Bars");
+    assert!(card.s.state().viewer.unwrap().contains("Trend/bars-before"));
+}
+
+#[test]
+fn paired_design_changes_follow_the_selected_option() {
+    for width in [658, 1198] {
+        let mut card = Card::new(width);
+        card.click("View 8 images");
+        card.capture("design-single");
+        card.click("Paired");
+        card.capture("design-paired");
+        card.click("Bars");
+        assert!(card.s.state().viewer.unwrap().contains("Trend/bars-before"));
+        card.s.list_key("right");
+        assert!(card.s.state().viewer.unwrap().contains("Alert/bars-before"));
+        card.click("Close");
+        card.check(None);
     }
 }
 

@@ -171,22 +171,8 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                 output::json(&records).map_err(CliError::Stdout)?;
             } else {
                 let mut out = io::stdout().lock();
-                for r in records {
-                    writeln!(out, "{} {} at {} · {:?}", r.at, r.pull, r.head, r.delivery)
-                        .map_err(CliError::Stdout)?;
-                    if let Some(base) = r.conflicts_with {
-                        writeln!(out, "  conflicts with {base:?}").map_err(CliError::Stdout)?;
-                    }
-                    for check in r.checks {
-                        writeln!(
-                            out,
-                            "  {:?}: {:?} {:?}",
-                            check.name,
-                            check.conclusion,
-                            check.link.unwrap_or_default()
-                        )
-                        .map_err(CliError::Stdout)?;
-                    }
+                for record in records {
+                    output::sent_back(&mut out, record).map_err(CliError::Stdout)?;
                 }
             }
         }

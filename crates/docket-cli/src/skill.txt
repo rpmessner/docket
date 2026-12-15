@@ -112,6 +112,17 @@ Where the repo permits questions, ask before acting on an unresolved decision:
       --ask 'Ship the fix today?' --recommend yes --evidence app-1
     docket question wait app-q-0123456789abcdef --timeout 300
 
+For owner actions, run from the asking terminal:
+`docket step create 'Verify export' --machine work_mac --note 'In the demo folder' --action 'Count files' --run 'ls | wc -l' --expect '12' --report 'Send the count' --then 'I will publish'`.
+Keep the title and each --action to one line of at most 120 characters. Repeat
+--action TEXT [--run COMMAND] --expect RESULT in order, one command per group.
+Do not mix --copy with actions. Put repeated --note, --warning and --image
+before the first action for the whole step or after the action they belong to.
+Use up to 16 same-repo pr-assets URLs of the form
+https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true
+(40 lowercase hex digits). Use --ticket ID and repeat --evidence PATH_OR_ID for
+repo links. --machine labels the target only. Only the owner resolves steps.
+
 Use id from question new, not the ticket ID. Questions and steps live in the
 clone's shared store. Never commit them. Read the record with docket, not a
 terminal notification. Wait continues through open and set_aside. On exit 0
