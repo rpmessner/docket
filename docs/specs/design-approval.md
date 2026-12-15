@@ -181,7 +181,8 @@ opens the checklist for that pull; the choice survives list refresh. When blocke
 show the gap and picture reasons first, then the affected changes with their full
 descriptions. Count affected changes once each. Keep passed changes behind a counted
 disclosure. Align Visual, Before and After under one set of headings. A green check
-means passed, an amber square missing and a red cross a picture problem.
+means passed and an amber square means missing. Picture problems use the same
+signs as their reasons above the grid.
 
 Recheck the open pull, base, head, body, ticket marks and answers before writing
 any receipt, including via non-pointer actions. On change reset confirmation and

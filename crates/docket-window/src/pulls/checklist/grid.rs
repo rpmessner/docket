@@ -37,28 +37,41 @@ fn entry(t: Theme, p: &Pull, c: &Change, problem: bool) -> Div {
     } else {
         &c.key
     };
-    let [missing, good, bad] = t.colors;
     let mut marks = div().flex().flex_none().items_center().h(px(18.));
     for item in ["Visual change", "Before", "After"] {
-        let (icon, color) = if p
+        let (icon, color, status) = if p
             .review
             .gaps
             .iter()
             .any(|g| g.subject == c.key && g.item == item)
         {
-            (Icon::Square, missing)
-        } else if p
+            (Icon::Square, t.colors[0], "Missing")
+        } else if let Some(pic) = p
             .evidence
             .pictures()
             .iter()
-            .any(|pic| pic.capture.key == c.key && pic.capture.side == item)
+            .find(|pic| pic.capture.key == c.key && pic.capture.side == item)
         {
-            (Icon::Error, bad)
+            super::picture_sign(pic.state, t)
+        } else if item != "Visual change"
+            && matches!(p.evidence, Evidence::Checking | Evidence::Failed(_))
+        {
+            let state = if p.evidence == Evidence::Checking {
+                super::PictureState::Checking
+            } else {
+                super::PictureState::Setup
+            };
+            super::picture_sign(state, t)
         } else {
-            (Icon::Check, good)
+            super::picture_sign(super::PictureState::Passed, t)
         };
+        let label = format!("{name} {item}: {status}");
         marks = marks.child(
             cell()
+                .id(SharedString::from(format!("{}-{}-{item}", p.url, c.key)))
+                .role(gpui::Role::Image)
+                .map(crate::hit!(label.clone()))
+                .aria_label(label)
                 .map(crate::hit!(format!("{name} {item} cell")))
                 .child(icon.draw(15., color)),
         );
@@ -175,7 +188,8 @@ pub(super) fn render(shell: &Shell, p: &Pull, t: Theme, cx: &Context<Shell>, pan
         }
     }
     if !ready && !passed.is_empty() {
-        panel = panel.child(disclosure(p, t, open, Some(passed.len()), cx));
+        let verified = matches!(p.evidence, Evidence::Checked | Evidence::Pictures(_));
+        panel = panel.child(disclosure(p, t, open, verified.then_some(passed.len()), cx));
     }
     panel
 }

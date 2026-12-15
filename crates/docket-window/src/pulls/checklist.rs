@@ -86,15 +86,19 @@ fn disclosure(
         }))
 }
 
+fn picture_sign(state: PictureState, t: Theme) -> (Icon, u32, &'static str) {
+    match state {
+        PictureState::Retry => (Icon::Refresh, t.colors[0], "Download failed"),
+        PictureState::Trying | PictureState::Checking => (Icon::Working, t.accent, "Checking"),
+        PictureState::Replace => (Icon::Error, t.colors[2], "Replace"),
+        PictureState::Setup => (Icon::Error, t.muted, "Cannot check"),
+        PictureState::Passed => (Icon::Check, t.colors[1], "Passed"),
+    }
+}
+
 impl Shell {
     fn picture_row(&self, p: &Pull, picture: &Picture, t: Theme, cx: &Context<Self>) -> Div {
-        let (icon, color) = match picture.state {
-            PictureState::Retry => (Icon::Refresh, t.colors[0]),
-            PictureState::Trying | PictureState::Checking => (Icon::Working, t.accent),
-            PictureState::Replace => (Icon::Error, t.colors[2]),
-            PictureState::Setup => (Icon::Error, t.muted),
-            PictureState::Passed => (Icon::Check, t.colors[1]),
-        };
+        let (icon, color, _) = picture_sign(picture.state, t);
         let capture = &picture.capture;
         let key = if p.review.tickets.len() == 1 {
             capture

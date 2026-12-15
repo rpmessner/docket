@@ -125,7 +125,7 @@ fn retry() {
         refresh(&mut s, &text);
         assert!(s.visible("Not ready · 1 of 6 changes needs fixes"));
         assert!(s.bounds("Download failed.").bottom() <= s.bounds("Visual").top());
-        assert!(s.visible("badge After cell"));
+        assert!(s.visible("badge After: Download failed"));
         assert!(s.visible("Show 5 passed changes"));
         fs::remove_file(fail).unwrap();
         s.hit("Retry design");
@@ -192,7 +192,9 @@ fn cards() {
             } else {
                 "Show changes"
             };
-            assert_eq!(s.visible("reader-658 Visual change cell"), problem);
+            assert_eq!(s.visible("reader-658 Visual change: Passed"), problem);
+            assert_eq!(s.visible("reader-658 After: Missing"), problem);
+            assert_eq!(s.visible("menu-1198 Before: Replace"), problem);
             assert!(!s.visible("badge After cell"));
             if problem {
                 assert!(
