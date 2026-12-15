@@ -2,7 +2,7 @@
 use std::fmt;
 
 const VISUAL: &str = "## Visual change";
-const PARTS: [(&str, &str); 7] = [
+pub const PARTS: [(&str, &str); 7] = [
     ("## For you", "What will you see or be able to do?"),
     ("## Why now", "What makes it worth doing now?"),
     ("## Touches", "Where will behaviour change?"),
@@ -104,6 +104,58 @@ pub fn check(ticket: &crate::Ticket) -> Verdict {
     }
     gaps.extend(visual);
     Verdict { answers, gaps }
+}
+
+/// A failed proposal check, kept typed so the CLI can supply command-specific repair steps.
+#[derive(Debug)]
+pub struct Incomplete {
+    pub id: String,
+    pub gaps: Vec<Gap>,
+}
+
+impl std::error::Error for Incomplete {}
+
+impl fmt::Display for Incomplete {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.id, self.diagnostics())
+    }
+}
+
+impl crate::RepositoryError {
+    /// Inspect a proposal refusal without parsing its display text.
+    #[must_use]
+    pub fn incomplete(&self) -> Option<&Incomplete> {
+        let Self::Io { source, .. } = self else {
+            return None;
+        };
+        source.get_ref()?.downcast_ref()
+    }
+}
+
+impl Incomplete {
+    #[must_use]
+    pub fn diagnostics(&self) -> String {
+        self.gaps
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+pub(crate) fn incomplete(ticket: &crate::Ticket) -> Option<Incomplete> {
+    let gaps = check(ticket).gaps;
+    (!gaps.is_empty()).then(|| Incomplete {
+        id: ticket.id.clone(),
+        gaps,
+    })
+}
+
+pub(crate) fn require(ticket: &crate::Ticket) -> std::io::Result<()> {
+    match incomplete(ticket) {
+        Some(error) => Err(std::io::Error::other(error)),
+        None => Ok(()),
+    }
 }
 
 struct Part {
