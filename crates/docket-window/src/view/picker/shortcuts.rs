@@ -24,15 +24,12 @@ impl Shell {
     fn ranked(&self, model: &model::Model) -> Vec<Shortcut> {
         let limit = if self.size.width < px(860.) { 2 } else { 4 };
         let mut projects = Vec::new();
-        for (index, repo) in model.repos.iter().enumerate() {
+        for (index, repo) in model.active_projects() {
             if index == self.repo && !self.all_projects() {
                 continue;
             }
             let pinned = self.picker.pins.contains(&repo.root);
-            let count = self
-                .project_counts(index)
-                .into_iter()
-                .fold(0usize, usize::saturating_add);
+            let count = self.needs_you(index);
             if pinned || count > 0 {
                 projects.push(Shortcut {
                     index,
@@ -60,7 +57,7 @@ impl Shell {
             .px_2()
             .max_w(px(if p.count == 0 { 124. } else { 180. }))
             .map(crate::hit!(choice.label()))
-            .child(self.project_label(&choice, t))
+            .child(self.project_label(&choice, t, Some(cx)))
             .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&choice, cx)))
     }
 

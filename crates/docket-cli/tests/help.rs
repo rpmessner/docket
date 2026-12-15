@@ -36,9 +36,14 @@ mod tests {
         }
         for verb in ["go", "check", "ready"] {
             let page = help(&[verb, "--help"]);
-            for hidden in ["--migrate", "--clean-", "--unmarked", "park-unmarked"] {
+            for hidden in ["--migrate", "--clean-go", "--unmarked", "park-unmarked"] {
                 assert!(!page.contains(hidden), "{page}");
             }
+        }
+        for page in [help(&["check", "--help"]), help(&["--skill"])] {
+            assert!(page.contains("--clean-closed ID"), "{page}");
+            assert!(page.contains("Coordinators only"), "{page}");
+            assert!(page.contains("closed in the main checkout"), "{page}");
         }
         assert!(help(&["go", "--help"]).contains("--clear"));
         assert!(help(&["triage", "--help"]).contains("triage app-1 park"));
@@ -47,7 +52,13 @@ mod tests {
     #[test]
     fn every_command_has_both_help_routes() {
         let root = help(&["help"]);
-        assert_eq!(root, help(&[]));
+        let missing = run(&[]);
+        assert_eq!(missing.status.code(), Some(2));
+        assert!(
+            String::from_utf8(missing.stderr)
+                .unwrap()
+                .contains("docket repo add --owner")
+        );
         assert_eq!(root, help(&["--help"]));
         assert!(root.lines().all(|line| line.len() <= 80));
         for path in [
@@ -72,6 +83,7 @@ mod tests {
             "step cannot-do",
             "ui install-launcher",
             "init",
+            "repo add",
             "show",
             "ls",
             "ages",
@@ -79,6 +91,8 @@ mod tests {
             "capacity",
             "stalled",
             "build-limit",
+            "park",
+            "unpark",
             "tree",
             "graph",
             "check",

@@ -1,6 +1,8 @@
 //! Keys are opaque to the receiving window, never local paths.
 mod actions;
+mod coordinators;
 pub use actions::*;
+pub use coordinators::*;
 #[cfg(test)]
 mod tests;
 use crate::{Repository, graph, question::Question, steps::OwnerStep};
@@ -16,6 +18,7 @@ pub struct Overview {
     pub config: Config,
     pub reason: Option<String>,
     pub projects: Vec<Project>,
+    pub global: Option<Coordinator>,
     pub next: (),
 }
 
@@ -40,6 +43,7 @@ pub struct Project {
     pub name: String,
     pub kind: Kind,
     pub sections: Sections,
+    pub coordinator: Option<Coordinator>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

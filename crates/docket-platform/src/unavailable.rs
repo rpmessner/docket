@@ -23,9 +23,11 @@ pub fn notify(_: &Notification) -> io::Result<()> {
     ))
 }
 
+#[cfg(not(target_os = "macos"))]
 #[derive(Debug)]
 pub enum Watch {}
 
+#[cfg(not(target_os = "macos"))]
 impl Watch {
     /// # Errors
     /// Report the missing watcher while the caller can still load a snapshot.
@@ -83,6 +85,7 @@ mod tests {
         assert!(error.to_string().contains("protected file reads"));
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn missing_watcher_fails_before_arming() {
         let error = Watch::new().expect_err("no watcher");

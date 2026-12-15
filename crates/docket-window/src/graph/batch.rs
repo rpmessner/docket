@@ -154,18 +154,18 @@ impl Viewport {
             let ids = self.targets(action, diagram);
             let label = match action {
                 Action::Epic if !self.on_map() && !ids.is_empty() => {
-                    format!("This epic · Mark {} go", ids.len())
+                    format!("This epic · Approve {}", ids.len())
                 }
-                Action::All if self.on_map() && !ids.is_empty() => format!("Mark {} go", ids.len()),
+                Action::All if self.on_map() && !ids.is_empty() => format!("Approve {}", ids.len()),
                 Action::All if !ids.is_empty() && self.diagrams().len() > 1 => {
-                    format!("All epics · Mark {} go", ids.len())
+                    format!("All epics · Approve {}", ids.len())
                 }
                 Action::Undo if let Some((receipt, _)) = &self.batch.receipt => {
                     let count = receipt.ids().len();
                     row = row.child(
                         div()
-                            .text_color(rgb(t.accent))
-                            .child(format!("Marked {count} go")),
+                            .text_color(rgb(t.foreground))
+                            .child(format!("Approved {count}")),
                     );
                     "Undo".to_owned()
                 }
@@ -212,7 +212,7 @@ impl Viewport {
             .text_color(rgb(t.muted))
             .child(row);
         if let Some(error) = &self.batch.error {
-            bar = bar.child(div().text_color(rgb(t.colors[2])).child(error.clone()));
+            bar = bar.child(div().text_color(rgb(t.foreground)).child(error.clone()));
         } else if let Some(action) = self.batch.preview() {
             let ids = self.targets(action, diagram);
             bar = bar.child(
@@ -263,7 +263,7 @@ impl From<RepositoryError> for BatchError {
             },
         };
         Self {
-            message: cause(&error),
+            message: crate::go::approval_error(&error),
             reason,
         }
     }
@@ -291,7 +291,7 @@ impl Shell {
             Err(error) => {
                 self.record(action.detail(Vec::new(), Some(error.reason)));
                 self.graph.batch.error =
-                    Some(format!("Go not saved. {}. Try again.", error.message));
+                    Some(format!("Approval not saved. {}. Try again.", error.message));
             }
         }
         cx.notify();

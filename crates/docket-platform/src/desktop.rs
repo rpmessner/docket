@@ -97,7 +97,7 @@ pub fn application() -> gpui::Application {
         use std::io::Write;
         drop(writeln!(
             io::stderr(),
-            "docket: file watching, desktop notifications and primary selection are unavailable on macOS"
+            "docket: desktop notifications and primary selection are unavailable on macOS"
         ));
     }
     gpui_platform::application()

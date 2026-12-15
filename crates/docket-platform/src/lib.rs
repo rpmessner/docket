@@ -19,6 +19,12 @@ mod notification;
 pub use notification::Notification;
 #[cfg(all(feature = "window", target_os = "linux"))]
 pub use notification::notify;
+#[cfg(all(feature = "window", test, not(target_os = "macos")))]
+pub mod mac_watch;
+#[cfg(all(feature = "window", target_os = "macos"))]
+mod mac_watch;
+#[cfg(all(feature = "window", target_os = "macos"))]
+pub use mac_watch::Watch;
 #[cfg(all(feature = "window", not(target_os = "linux")))]
 mod unavailable;
 #[cfg(all(test, feature = "window", target_os = "linux"))]
@@ -28,9 +34,9 @@ mod watch;
 #[cfg(feature = "window")]
 pub use desktop::*;
 #[cfg(all(feature = "window", not(any(target_os = "linux", target_os = "macos"))))]
-pub use unavailable::open_beneath;
+pub use unavailable::{Watch, open_beneath};
 #[cfg(all(feature = "window", not(target_os = "linux")))]
-pub use unavailable::{Watch, notify, primary_text, select_text};
+pub use unavailable::{notify, primary_text, select_text};
 #[cfg(all(feature = "window", target_os = "linux"))]
 pub use watch::Watch;
 
