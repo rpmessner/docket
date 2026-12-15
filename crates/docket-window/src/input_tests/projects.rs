@@ -716,7 +716,7 @@ fn all_projects_restores_the_project_card_and_draft() {
     stub(s.dir.path(), &format!("printf '%s' '{listing}'"));
     s.hit("Pull requests");
     s.draw();
-    s.hit("pull row");
+    s.hit("pull title slot");
     s.shell.update(&mut s.app, |shell, _| {
         shell.scroll.pull_card.set_offset(point(px(0.), px(-60.)));
     });

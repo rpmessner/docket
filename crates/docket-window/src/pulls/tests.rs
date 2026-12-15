@@ -6,6 +6,8 @@ use std::{fs, os::unix::fs::PermissionsExt};
 
 // gh 2.106 pr list, sanitized and reduced to the fields we consume.
 pub(crate) const HEAD: &str = "abcdef1234567890abcdef1234567890abcdef12";
+pub(crate) mod buttons;
+
 pub(crate) const SAMPLE: &str = r#"[{"number":7,"body":"","files":[],"title":"Rebuild index","headRefName":"feat/test-1.1-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Tests","detailsUrl":"https://example.org/tests","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
 
 #[test]

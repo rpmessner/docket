@@ -6,7 +6,7 @@ use super::{
 use crate::model::Checkout;
 use crate::theme::Icon;
 use crate::theme::Theme;
-use docket_core::pull::sent_back::Delivery;
+mod actions;
 use gpui::{Div, div, prelude::*, rgb};
 
 fn pull_color(t: Theme, state: State) -> u32 {
@@ -95,31 +95,6 @@ fn earlier_receipt(t: Theme, label: String) -> Div {
         .text_color(rgb(t.needs_you))
         .map(crate::hit!(label.clone()))
         .child(label)
-}
-
-fn approval_receipt(t: Theme, receipt: Option<&Receipt>, parked: bool) -> Div {
-    let (message, color) = match receipt {
-        Some(Receipt::Telling(target)) => (format!("· telling {target}…"), t.colors[0]),
-        Some(Receipt::Sent(target)) => (format!("· sent to {target}"), t.closed),
-        Some(Receipt::Failed(target)) => {
-            (format!("· notice not delivered to {target}"), t.needs_you)
-        }
-        Some(Receipt::Local) if parked => ("· project parked".into(), t.muted),
-        Some(Receipt::Local) => ("· no coordinator to tell".into(), t.needs_you),
-        Some(Receipt::Unsaved(_) | Receipt::Saving) | None => (String::new(), t.closed),
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .text_size(gpui::px(11.))
-        .text_color(rgb(t.closed))
-        .child(Icon::Approved.draw(13., t.closed))
-        .child("Approved on Local")
-        .when(!message.is_empty(), |d| {
-            d.flex_wrap()
-                .child(div().text_color(rgb(color)).child(message))
-        })
 }
 
 impl Shell {
@@ -576,93 +551,6 @@ impl Shell {
             );
         pull_summary(title, meta)
     }
-    fn fix_controls(
-        &self,
-        repo: &Checkout,
-        p: &Pull,
-        state: State,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        let key = p.key();
-        let mut controls = div().min_w_0().flex().flex_col().items_end().gap_2();
-        if let Some(active) = self.pulls.sending.get(&key) {
-            let text = if let Receipt::Telling(target) = active {
-                format!("Sent back · telling {target}…")
-            } else {
-                "Saving request…".into()
-            };
-            return controls.child(t.recorded(text, true));
-        }
-        if let Some(record) = &p.sent_back {
-            let when = record.at.parse::<jiff::Timestamp>().map_or_else(
-                |_| record.at.clone(),
-                |at| {
-                    at.to_zoned(jiff::tz::TimeZone::system())
-                        .strftime("%b %d, %H:%M")
-                        .to_string()
-                },
-            );
-            let suffix = match &record.delivery {
-                Delivery::Local if self.parked(&repo.root) => "project parked".into(),
-                Delivery::Local => "no coordinator to tell".into(),
-                Delivery::Failed(target) => format!("notice not delivered to {target}"),
-                Delivery::Sent(target) => format!("sent to {target}"),
-                Delivery::Unknown => "delivery unconfirmed".into(),
-            };
-
-            controls = controls.child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .items_center()
-                    .child(
-                        t.pill(t.colors[2])
-                            .map(crate::hit!("sent back"))
-                            .gap_1()
-                            .child(Icon::Left.draw(13., t.colors[2]))
-                            .child("Sent back"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(if matches!(record.delivery, Delivery::Sent(_)) {
-                                t.muted
-                            } else {
-                                t.needs_you
-                            }))
-                            .child(format!("{when} · {suffix}")),
-                    ),
-            );
-        }
-        if let Some(error) = self.pulls.fix_errors.get(&key) {
-            controls = controls.child(div().text_color(rgb(t.colors[2])).child(error.clone()));
-        }
-        if let Some(event) = decision::action(state, p.sent_back.as_ref()) {
-            let label = if event == Event::Retry {
-                "Send again"
-            } else {
-                "Send back for a fix"
-            };
-            let root = repo.root.clone();
-            let pull = p.clone();
-            controls = controls.child(
-                crate::kit::primary(
-                    t,
-                    ("send-back", p.number),
-                    label.into(),
-                    crate::kit::State::Rest,
-                )
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    cx.stop_propagation();
-                    shell.pull_click(&format!("{label} #{}", pull.number));
-                    shell.send_back(&root, &pull, event, cx);
-                })),
-            );
-        }
-        controls
-    }
-
     fn review_question(&mut self, root: &std::path::Path, id: &str, cx: &mut Context<Self>) {
         if self.decision_root() != Some(root) {
             return;
@@ -837,6 +725,7 @@ impl Shell {
                         .text_sm()
                         .text_color(rgb(t.accent))
                         .text_size(gpui::px(11.5))
+                        .map(crate::hit!("pull ticket"))
                         .child(pane.plain(cx, format!("→ {id}"))),
                 )
                 .child(div().flex_1());
@@ -851,104 +740,6 @@ impl Shell {
                     .child("Send back asks the coordinator for the missing evidence."),
             );
         }
-        block = block.child(self.pull_actions(repo, p, state, row, t, cx));
-        if !approved
-            && decision::step(state, Event::Approve).is_ok()
-            && let Some(message) = self.pulls.failure(&p.url)
-        {
-            block = block.child(div().text_color(rgb(t.colors[2])).child(message));
-        }
-        block
-    }
-    fn pull_actions(
-        &self,
-        repo: &Checkout,
-        p: &Pull,
-        state: State,
-        mut row: Div,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        let receipt = self.pulls.receipts.get(&p.url);
-        let card = self
-            .checkout_questions(&repo.root)
-            .iter()
-            .find(|q| q.open_confirmation(&p.url));
-        if matches!(
-            state,
-            State::Failing
-                | State::Conflicts
-                | State::SentBack
-                | State::MissingEvidence
-                | State::Checking
-        ) {
-            if state != State::Checking {
-                row = row.child(self.fix_controls(repo, p, state, t, cx));
-            }
-            if p.review.gaps.is_empty() && p.evidence.available() {
-                return row;
-            }
-            return row.child(
-                crate::kit::primary(
-                    t,
-                    ("disabled-approve", p.number),
-                    "Approve on Local".into(),
-                    crate::kit::State::Disabled,
-                )
-                .on_click(|_, _, cx| cx.stop_propagation()),
-            );
-        }
-        if state == State::Approved {
-            row = row.child(approval_receipt(t, receipt, self.parked(&repo.root)));
-        } else if matches!(receipt, Some(Receipt::Saving)) {
-            row = row.child(t.recorded("Saving approval…".into(), true));
-        } else if let Some(q) = card
-            && !q.can_accept_pull(&p.url)
-        {
-            let label = "Review in Questions";
-            let id = q.header.id.clone();
-            let root = repo.root.clone();
-            row = row.child(
-                crate::kit::secondary(
-                    t,
-                    ("review", p.number),
-                    label.into(),
-                    crate::kit::State::Rest,
-                )
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    cx.stop_propagation();
-                    shell.review_question(&root, &id, cx);
-                })),
-            );
-        } else {
-            let root = repo.root.clone();
-            let watched = repo.watched();
-            let pull = p.clone();
-            let primary = p.status().1.is_none();
-            row = row.child(
-                (if primary {
-                    crate::kit::primary
-                } else {
-                    crate::kit::secondary
-                })(
-                    t,
-                    ("approve", p.number),
-                    "Approve on Local".into(),
-                    crate::kit::State::Rest,
-                )
-                .map(crate::hit!("Approve"))
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    cx.stop_propagation();
-                    shell.pull_click(&format!("Approve #{}", pull.number));
-                    if shell
-                        .decision_checkout()
-                        .is_some_and(|r| watched == r.watched())
-                    {
-                        shell.approve(&root, &pull, cx);
-                    }
-                })),
-            );
-        }
-        row
+        block.child(self.pull_actions(repo, p, state, row, t, cx))
     }
 }
