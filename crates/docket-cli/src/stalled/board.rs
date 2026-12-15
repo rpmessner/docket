@@ -1,0 +1,238 @@
+use super::{Accounted, CliError, Evidence, Repository, output};
+use docket_core::{
+    Approval, Decision, Status, TicketType,
+    pickup::Pickup,
+    stalled::{StaleHold, board_account},
+};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Availability {
+    #[default]
+    Empty,
+    Work,
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct Board<'a> {
+    #[serde(rename = "board")]
+    availability: Availability,
+    stale_holds: Vec<StaleHold>,
+    finished_epics: Vec<Finished<'a>>,
+    go_outside_queue: Vec<Outside<'a>>,
+    needs_design: Vec<Design<'a>>,
+    needs_attention: Vec<Stop>,
+    skipped_builds: Vec<Stop>,
+    unreported: Option<Vec<Unreported<'a>>>,
+    unreported_reason: Option<&'static str>,
+}
+
+impl Board<'_> {
+    pub(super) fn parked() -> Self {
+        Self {
+            unreported_reason: Some("Repository is parked."),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Finished<'a> {
+    id: &'a str,
+    title: &'a str,
+    children: usize,
+}
+
+#[derive(Serialize)]
+struct Outside<'a> {
+    id: &'a str,
+    title: &'a str,
+    status: Status,
+    go: bool,
+    blocked_by: &'a [String],
+    root: String,
+    why: String,
+}
+
+#[derive(Serialize)]
+struct Design<'a> {
+    id: &'a str,
+    why: &'static str,
+}
+
+#[derive(Serialize)]
+struct Stop {
+    id: String,
+    #[serde(flatten)]
+    state: Accounted,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct Unreported<'a> {
+    id: &'a str,
+    report: std::path::PathBuf,
+}
+
+fn unreported<'a>(
+    repo: &'a Repository,
+    main: &std::path::Path,
+    evidence: &Evidence<'_>,
+    branches: Option<&BTreeSet<String>>,
+    skipped: &[Stop],
+) -> Result<Vec<Unreported<'a>>, &'static str> {
+    if evidence.terminals.is_none() {
+        return Err("Terminals were not read.");
+    }
+    let mut reports = Vec::new();
+    let mut stopped = None;
+    for ticket in repo.list(None, None) {
+        let id = ticket.id.as_str();
+        if ticket.status() != Status::InProgress
+            || ticket.ticket_type == TicketType::Epic
+            || skipped.iter().any(|row| row.id == id)
+            || docket_core::pickup::open_question(evidence.questions, id).is_some()
+            || evidence.steps.iter().any(|step| {
+                step.ticket.as_deref() == Some(id) && step.state == docket_core::steps::State::Open
+            })
+            || evidence
+                .holds
+                .and_then(|holds| holds.get(id))
+                .is_some_and(|hold| hold.waits_on != "rescope")
+        {
+            continue;
+        }
+        let Some(current) = docket_core::doc::current_report(main, id)
+            .map_err(|_unreadable| "Build loop read failed.")?
+        else {
+            continue;
+        };
+        let addresses = stopped
+            .get_or_insert_with(docket_core::herdr::stopped_addresses)
+            .as_ref()
+            .map_err(|_unavailable| "Terminal history was not read.")?;
+        if addresses.contains(&current.terminal)
+            && !branches
+                .ok_or("Open pull request list unavailable or incomplete.")?
+                .contains(&current.branch)
+        {
+            reports.push(Unreported {
+                id,
+                report: current.path,
+            });
+        }
+    }
+    Ok(reports)
+}
+
+pub(super) fn observe<'a>(
+    repo: &'a Repository,
+    main: &std::path::Path,
+    evidence: &Evidence<'_>,
+    live: Option<&BTreeSet<String>>,
+    branches: Option<&BTreeSet<String>>,
+    skip: Option<&'static str>,
+) -> Result<(BTreeMap<String, Accounted>, Board<'a>), CliError> {
+    let (states, stale_holds) = board_account(repo, evidence);
+    let mut board = Board {
+        stale_holds,
+        ..Board::default()
+    };
+    for (id, state) in &states {
+        if matches!(
+            state,
+            Accounted::TurnEnded { .. }
+                | Accounted::BuildBlocked { .. }
+                | Accounted::BuildError { .. }
+        ) {
+            let stop = Stop {
+                id: id.clone(),
+                state: state.clone(),
+                reason: skip,
+            };
+            if skip.is_some() {
+                board.skipped_builds.push(stop);
+            } else {
+                board.needs_attention.push(stop);
+            }
+            board.availability = Availability::Work;
+        }
+    }
+    match unreported(repo, main, evidence, branches, &board.skipped_builds) {
+        Ok(rows) => board.unreported = Some(rows),
+        Err(reason) => board.unreported_reason = Some(reason),
+    }
+    let facts = output::Facts::observed(repo, evidence)?;
+    let mut queued = BTreeSet::new();
+    for ticket in repo.ready_go_with_live(None, None, Some(live.unwrap_or(&BTreeSet::new()))) {
+        if live.is_none() && !facts.available_offline(repo, ticket) {
+            continue;
+        }
+        let id = ticket.id.as_str();
+        queued.insert(id);
+        match facts.pickup(ticket) {
+            Pickup::Unclaimed => board.availability = Availability::Work,
+            Pickup::NeedsDesign => {
+                if let Some(why) = facts.design(ticket).filter(|why| *why != "pending") {
+                    board.needs_design.push(Design { id, why });
+                    board.availability = Availability::Work;
+                }
+            }
+            Pickup::Building
+            | Pickup::TurnEnded
+            | Pickup::BuildBlocked
+            | Pickup::BuildError
+            | Pickup::Held
+            | Pickup::InReview
+            | Pickup::WaitingOnYou
+            | Pickup::WaitingForSlot => {}
+        }
+    }
+    if repo.ready_with_live(None, None, live).iter().any(|ticket| {
+        ticket.status() == Status::Open
+            && facts.design(ticket).is_none()
+            && !queued.contains(ticket.id.as_str())
+    }) {
+        board.availability = Availability::Work;
+    }
+    for ticket in repo.list(None, None) {
+        let id = ticket.id.as_str();
+        let title = ticket.title.as_str();
+        if ticket.ticket_type == TicketType::Epic {
+            if let Some(children) = repo.finished_epic(id) {
+                board.finished_epics.push(Finished {
+                    id,
+                    title,
+                    children,
+                });
+                board.availability = Availability::Work;
+            }
+            continue;
+        }
+        if !matches!(ticket.status(), Status::Open | Status::Deferred)
+            || !matches!(ticket.decision(), Decision::Go(Approval::Own { .. }))
+            || queued.contains(id)
+            || live.is_some_and(|ids| ids.contains(id))
+        {
+            continue;
+        }
+        let (root, why) = match states.get(id) {
+            Some(Accounted::BlockedBy { .. }) if ticket.status() == Status::Open => continue,
+            Some(Accounted::Stalled { root, why }) => (root.clone(), why.clone()),
+            _ => (id.to_owned(), "Not eligible for ready --go".into()),
+        };
+        board.go_outside_queue.push(Outside {
+            id,
+            title,
+            status: ticket.status(),
+            go: true,
+            blocked_by: &ticket.blocked_by,
+            root,
+            why,
+        });
+    }
+    Ok((states, board))
+}

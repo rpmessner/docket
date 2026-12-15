@@ -155,17 +155,27 @@ impl Repository {
         &self,
         holds: &BTreeMap<String, Hold>,
     ) -> Result<BTreeMap<String, String>, RepositoryError> {
+        if holds.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let ids = Asks::open(&self.root)?.open_ids(self)?;
+        Ok(Self::duplicate_asks(
+            holds,
+            ids.iter().map(|(ticket, ask)| (ticket, ask)),
+        ))
+    }
+
+    pub(crate) fn duplicate_asks<'a>(
+        holds: &BTreeMap<String, Hold>,
+        ids: impl Iterator<Item = (&'a String, &'a String)>,
+    ) -> BTreeMap<String, String> {
         let mut others = BTreeMap::new();
-        if !holds.is_empty() {
-            for (ticket, ask) in Asks::open(&self.root)?.open_ids(self)? {
-                if holds.get(&ticket).is_some_and(|h| h.waits_on != ask)
-                    && !ask.contains("-s-hold-")
-                {
-                    others.entry(ticket).or_insert(ask);
-                }
+        for (ticket, ask) in ids {
+            if holds.get(ticket).is_some_and(|h| &h.waits_on != ask) && !ask.contains("-s-hold-") {
+                others.entry(ticket.clone()).or_insert_with(|| ask.clone());
             }
         }
-        Ok(others)
+        others
     }
 
     /// # Errors

@@ -5,7 +5,7 @@ use crate::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Accounted {
     Building { terminal: String },
@@ -50,8 +50,73 @@ pub struct Evidence<'a> {
     pub pulls: BTreeMap<String, u64>,
 }
 
-// Match dispatch's stale_holds grace period for coordinator re-scoping.
+// Only a rescope has no wait target.
 const RESCOPE_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
+
+fn expired(hold: &Hold, age: jiff::SignedDuration) -> bool {
+    hold.waits_on == "rescope" && age > RESCOPE_GRACE
+}
+
+#[derive(Debug, Serialize)]
+pub struct StaleHold {
+    id: String,
+    reason: String,
+    age_minutes: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    other_open_ask: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pull_request_is_the_ask: Option<bool>,
+}
+
+/// Account and date hold diagnostics at the same instant. A duplicate ask
+/// needs attention even when the hold itself is still a valid wait.
+#[must_use]
+pub fn board_account(
+    repo: &Repository,
+    evidence: &Evidence<'_>,
+) -> (BTreeMap<String, Accounted>, Vec<StaleHold>) {
+    let now = jiff::Timestamp::now();
+    let states = account_at(repo, evidence, now);
+    let mut stale = Vec::new();
+    let Some(holds) = evidence.holds else {
+        return (states, stale);
+    };
+    let questions = evidence
+        .questions
+        .iter()
+        .filter(|q| q.header.status == crate::question::State::Open)
+        .filter_map(|q| Some((q.header.ticket.as_ref()?, &q.header.id)));
+    let steps = evidence
+        .steps
+        .iter()
+        .filter(|step| step.state == steps::State::Open)
+        .filter_map(|step| Some((step.ticket.as_ref()?, &step.id)));
+    let mut duplicates = Repository::duplicate_asks(holds, questions.chain(steps));
+    for (id, hold) in holds {
+        let Ok(at) = hold.at.parse::<jiff::Timestamp>() else {
+            continue;
+        };
+        let age = now.duration_since(at);
+        let other_open_ask = duplicates.remove(id);
+        // The owner step outranks a pull in `direct`, so inspect its evidence instead.
+        let beside_pull = hold.waits_on == "owner"
+            && evidence.pulls.contains_key(id)
+            && evidence
+                .terminals
+                .as_ref()
+                .is_some_and(|map| !map.contains_key(id));
+        if expired(hold, age) || other_open_ask.is_some() || beside_pull {
+            stale.push(StaleHold {
+                id: id.clone(),
+                reason: hold.reason.clone(),
+                age_minutes: age.as_secs().div_euclid(60),
+                other_open_ask,
+                pull_request_is_the_ask: beside_pull.then_some(true),
+            });
+        }
+    }
+    (states, stale)
+}
 
 impl Evidence<'_> {
     fn direct(&self, id: &str, now: jiff::Timestamp) -> Option<Accounted> {
@@ -92,9 +157,8 @@ impl Evidence<'_> {
                     id: hold.waits_on.clone(),
                 });
             }
-            if hold.waits_on == "rescope"
-                && let Ok(at) = hold.at.parse::<jiff::Timestamp>()
-                && now.duration_since(at) > RESCOPE_GRACE
+            if let Ok(at) = hold.at.parse::<jiff::Timestamp>()
+                && expired(hold, now.duration_since(at))
             {
                 return Some(Accounted::Stalled {
                     root: id.into(),
