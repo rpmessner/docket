@@ -98,8 +98,13 @@ pub fn board_account(
         };
         let age = now.duration_since(at);
         let other_open_ask = duplicates.remove(id);
-        let beside_pull =
-            hold.waits_on == "owner" && matches!(states.get(id), Some(Accounted::InReview { .. }));
+        // The owner step outranks a pull in `direct`, so inspect its evidence instead.
+        let beside_pull = hold.waits_on == "owner"
+            && evidence.pulls.contains_key(id)
+            && evidence
+                .terminals
+                .as_ref()
+                .is_some_and(|map| !map.contains_key(id));
         if expired(hold, age) || other_open_ask.is_some() || beside_pull {
             stale.push(StaleHold {
                 id: id.clone(),

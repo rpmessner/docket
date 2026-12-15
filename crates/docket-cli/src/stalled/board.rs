@@ -168,6 +168,9 @@ pub(super) fn observe<'a>(
     let facts = output::Facts::observed(repo, evidence)?;
     let mut queued = BTreeSet::new();
     for ticket in repo.ready_go_with_live(None, None, Some(live.unwrap_or(&BTreeSet::new()))) {
+        if live.is_none() && !facts.available_offline(repo, ticket) {
+            continue;
+        }
         let id = ticket.id.as_str();
         queued.insert(id);
         match facts.pickup(ticket) {

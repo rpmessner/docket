@@ -323,6 +323,18 @@ esac"#).unwrap();
     }
 
     #[test]
+    fn absent_herdr_does_not_reoffer_claims_as_board_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        for id in [ROOT, LONE] {
+            run(root, &["update", id, "--status", "in_progress"]);
+        }
+        assert_eq!(run(root, &["ready", "--go", "--json"]).trim(), "[]");
+        assert!(run(root, &["stalled", "--json"]).contains(r#""board":"empty""#));
+    }
+
+    #[test]
     fn parking_preserves_live_build_and_restores_queue() {
         #[derive(Deserialize)]
         struct Slots {
@@ -624,6 +636,36 @@ esac"#).unwrap();
         assert_turn(root, "done", "stalled", Some("held"), 0);
         assert!(run(root, &["stalled", "--json"]).contains("without a wait target: Check layout"));
         assert_turn(root, "working", "building", None, 1);
+    }
+
+    #[test]
+    fn owner_hold_beside_pull_requires_known_terminal_absence() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        run(
+            root,
+            &[
+                "hold",
+                ROOT,
+                "--waits-on",
+                "owner",
+                "--reason",
+                "Open Filters. You should see Saved.",
+            ],
+        );
+        fs::File::create_new(root.join("pull")).unwrap();
+        let flagged =
+            || run(root, &["stalled", "--json"]).contains(r#""pull_request_is_the_ask":true"#);
+        assert!(!flagged());
+        fs::File::create_new(root.join("live")).unwrap();
+        assert!(!flagged());
+        fs::File::create(root.join("hc"))
+            .unwrap()
+            .write_all(b"#!/bin/sh\necho '{\"terminals\":[]}'\n")
+            .unwrap();
+        report(root, "asked");
+        assert!(flagged());
     }
 
     #[test]

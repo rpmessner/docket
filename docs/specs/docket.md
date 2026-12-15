@@ -811,7 +811,7 @@ Screen states and their words:
     `stalled --json` also returns the coordinator board (docket-hp7.1). Lists are present even when empty:
 
     - `stale_holds`: `id`, `reason`, whole `age_minutes`. Only rescope ages out (>60 min).
-      A different open ask (`other_open_ask`) or owner hold beside an accounted review
+      A different open ask (`other_open_ask`) or owner hold beside an open pull with no build terminal (confirmed by Herdr)
       (`pull_request_is_the_ask: true`) needs attention immediately.
     - `finished_epics`: `id`, `title`, direct `children` count; requires children and no open descendants.
     - `go_outside_queue`: `id`, `title`, `go: true`, `status`, `blocked_by`, `root`, `why`.
