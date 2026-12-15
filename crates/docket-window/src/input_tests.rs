@@ -281,7 +281,8 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     );
     s.hit("Pull requests");
     s.draw();
-    s.hit("pull row");
+    // The row centre can now land on a disabled action.
+    s.hit("pull title slot");
     assert_eq!(s.state().screen, "PullReading");
     fs::File::create_new(s.dir.path().join("beta/docket.toml"))
         .expect("config")
@@ -548,6 +549,7 @@ mod ledger;
 mod list_sign;
 mod machines;
 mod new_decisions;
+mod pull_buttons;
 mod reader_park;
 mod scope_card;
 
@@ -2088,7 +2090,7 @@ fn right_reader_focus_narrow_and_repo_change() {
     let mut s = Session::open();
     s.hit("Hide decisions");
     s.hit("test-1.1");
-    s.bounds("Questions");
+    assert!(!s.visible("Questions"));
     s.hit("Close");
     assert_eq!(s.state().layout, "Focused");
     s.hit("test-1.1");
@@ -2644,6 +2646,7 @@ fn clicks_name_the_board_ticket_repo_and_controls() {
     test.hit("beta");
     test.graph();
     test.hit("test-1.1");
+    test.hit("Close");
     test.hit("Questions");
     test.hit("Board");
     let records = test.records();
@@ -2655,6 +2658,7 @@ fn clicks_name_the_board_ticket_repo_and_controls() {
         ("Switch", "Dashboard", "beta"),
         ("ShowGraph", "Graph", "Graph"),
         ("Toggle", "GraphReading", "test-1.1"),
+        ("Close", "Graph", "Close"),
         ("ShowQuestions", "Questions", "Questions"),
         ("Home", "Dashboard", "Board"),
     ] {

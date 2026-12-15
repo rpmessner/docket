@@ -75,12 +75,19 @@ const DATA: [(&str, &str, &str, [&str; 5]); 6] = [
         ],
     ),
 ];
+mod breadcrumb;
+
 fn fixture(width: f32, rows: bool) -> Session {
+    sample(width, rows, &DATA, if width > 800. { 987. } else { 894. })
+}
+
+type Epic<'a> = (&'a str, &'a str, &'a str, [&'a str; 5]);
+fn sample(width: f32, rows: bool, data: &[Epic<'_>], height: f32) -> Session {
     let sandbox = tempfile::tempdir().unwrap();
     let root = sandbox.path().join("docket");
     let tickets = root.join("tickets");
     fs::create_dir_all(&tickets).unwrap();
-    for (i, (key, title, states, names)) in DATA.iter().enumerate() {
+    for (i, (key, title, states, names)) in data.iter().enumerate() {
         let epic = format!("docket-{key}");
         for (j, name) in std::iter::once(title).chain(names).enumerate() {
             let n = j.saturating_add(16);
@@ -93,7 +100,7 @@ fn fixture(width: f32, rows: bool) -> Session {
             let mut text = include_str!("../../../docket-core/tests/fixtures/complete.ticket")
                 .replace("test-1", &id)
                 .replace("Read me", name)
-                .replace("2026-12-12", &format!("2026-12-0{}", i.saturating_add(1)));
+                .replace("2026-12-12", &format!("2026-12-{:02}", i.saturating_add(1)));
             if j == 0 {
                 text = text.replace("type: task", "type: epic");
             } else {
@@ -136,12 +143,7 @@ fn fixture(width: f32, rows: bool) -> Session {
         // Compare all six epics without changing the normal map entry rule.
         shell.graph.map.load(2);
     }
-    Session::with_shell(
-        shell,
-        sandbox,
-        width,
-        if width > 800. { 987. } else { 894. },
-    )
+    Session::with_shell(shell, sandbox, width, height)
 }
 
 #[test]

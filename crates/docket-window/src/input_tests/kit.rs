@@ -229,7 +229,7 @@ fn rail_captures() {
         docket_platform::save_capture(&output.join(format!("{name}.png")), &png).unwrap();
     }
 }
-fn key(s: &mut Session, k: &'static str) {
+pub(super) fn key(s: &mut Session, k: &'static str) {
     s.list_key(k);
     s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse(k).unwrap(),

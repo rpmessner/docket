@@ -300,6 +300,13 @@ pub(super) fn screenshot_count(source: &str) -> usize {
 }
 
 impl Description {
+    #[cfg(test)]
+    pub(super) fn loading_fixture(&mut self, p: &super::Pull) {
+        self.card = Some(p.key());
+        self.source = Arc::clone(&p.body);
+        self.pending.insert(0, Visibility::default());
+    }
+
     fn matches_card(&self, p: &super::Pull) -> bool {
         self.card.as_ref().is_some_and(|(url, head)| {
             url == &p.url && head == &p.head_ref_oid && self.source == p.body

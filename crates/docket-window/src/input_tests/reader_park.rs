@@ -42,12 +42,42 @@ fn timetable(width: f32, height: f32, title: &str) -> Session {
             (21, "Notify station staff"),
         ] {
             let id = format!("{parent}.{n}");
+            let name = match id.as_str() {
+                "docket-brt.18" => "Check bus connections",
+                "docket-hrw.20" => "Confirm lift access",
+                "docket-rtx.18" => "Verify departure times",
+                "docket-snd.20" => "Test station displays",
+                "docket-tds.18" => "Review shift coverage",
+                _ => name,
+            };
             let mut text = task
                 .replace("test-1", &id)
                 .replace("Read me", name)
                 .replace("parent: null", &format!("parent: {parent}"));
             if matches!(n, 19 | 21) {
                 text = text.replace("blocked_by: []", &format!("blocked_by: [{parent}.17]"));
+            }
+            if id == ID {
+                text = text.replace("blocked_by: []", "blocked_by: [docket-brt.18, docket-brt.20, docket-hrw.20, docket-rtx.18, docket-snd.20, docket-tds.18]");
+                let builds = root.join("builds").join(ID);
+                fs::create_dir_all(&builds).unwrap();
+                for name in [
+                    "brief",
+                    "depot-map",
+                    "dispatch-notes",
+                    "evening-run",
+                    "handover",
+                    "morning-run",
+                    "platform-changes",
+                    "report",
+                    "roster",
+                    "station-audit",
+                    "test-plan",
+                    "weekend-trial",
+                ] {
+                    write(&builds.join(format!("{name}.md")), "Check the timetable.");
+                }
+                text.push_str("\n\n## Notes\n\n- 2026-12-13 Dispatch: Check the morning and evening schedules at each depot.\n- 2026-12-14 Dispatch: Compare the printed platform list with the departure board.\n- 2026-12-15 Dispatch: Verify the last service after midnight.\n");
             }
             write(&tickets.join(format!("{id}.md")), &text);
         }
@@ -163,12 +193,200 @@ fn from_work_approvals() {
     check_route("Work approvals");
 }
 
+fn open_from(s: &mut Session, route: &str) -> &'static str {
+    match route {
+        "Backlog" => {
+            let root = s.dir.path().join("alpha");
+            let path = root.join("tickets/test-1.1.md");
+            let deferred = fs::read_to_string(&path)
+                .unwrap()
+                .replace("status: open", "status: deferred");
+            fs::File::create(path)
+                .unwrap()
+                .write_all(deferred.as_bytes())
+                .unwrap();
+            let mut repo = Repository::load(&root).unwrap();
+            repo.keep_backlog(CHILD, Some(Owner)).unwrap();
+            let mut model = Model::default();
+            model.add_repo(repo);
+            s.shell
+                .update(&mut s.app, |shell, _| shell.model = Some(model));
+            s.draw();
+            s.hit("Backlog tab");
+            "read backlog test-1.1"
+        }
+        "Questions" => {
+            s.ask(None);
+            s.hit("beta");
+            s.hit("Project picker");
+            s.hit("All projects");
+            s.hit("Question alpha");
+            if s.visible("question ticket test-1.1") {
+                "question ticket test-1.1"
+            } else {
+                "evidence"
+            }
+        }
+        "Work approvals" => {
+            if s.visible("Decisions") {
+                s.hit("Decisions");
+            }
+            s.reveal(route, "›");
+            s.hit(route);
+            "read go test-1.1"
+        }
+        _ => {
+            s.hit(route);
+            if route == "Board" {
+                s.hit("tile-test-1");
+            }
+            CHILD
+        }
+    }
+}
+
+#[test]
+fn reader_returns_to_origin() {
+    for route in [
+        "Board",
+        "List",
+        "Graph",
+        "Timeline",
+        "Backlog",
+        "Work approvals",
+        "Questions",
+    ] {
+        for width in [658., 1198.] {
+            let mut s = Session::sized(width, 720.);
+            let target = open_from(&mut s, route);
+            for escape in [true, false] {
+                let before = s.state();
+                let selected = s
+                    .shell
+                    .update(&mut s.app, |shell, _| shell.combined_row().clone());
+                let other_offsets = |s: &mut Session| {
+                    s.shell.update(&mut s.app, |shell, _| {
+                        (shell.scroll.backlog.offset(), shell.go.scroll.offset())
+                    })
+                };
+                let offsets = other_offsets(&mut s);
+                let row = s.bounds(target);
+                s.hit(target);
+                let panel = s.bounds("reader panel");
+                if route == "Backlog" {
+                    s.hit("Approval");
+                    let menu = s.bounds("approval overlay");
+                    assert!(panel.left() <= menu.left() && menu.right() <= panel.right());
+                    s.list_key("escape");
+                }
+                if escape {
+                    s.list_key("escape");
+                } else {
+                    s.hit("Close");
+                }
+                let after = s.state();
+                assert_eq!(after.tickets, before.tickets, "{route} {width}");
+                assert_eq!(after.decisions, before.decisions, "{route} {width}");
+                assert!(
+                    s.shell
+                        .update(&mut s.app, |shell, _| shell.combined_row() == &selected)
+                );
+                assert_eq!(other_offsets(&mut s), offsets);
+                // In All projects the selected card belongs to the combined list,
+                // not the question field of the previously active checkout.
+                if !before.all_projects {
+                    assert_eq!(after.question, before.question);
+                }
+                assert_eq!(
+                    after.ticket_selection, before.ticket_selection,
+                    "{route} {width}"
+                );
+                assert_eq!(after.scroll.list, before.scroll.list);
+                assert_eq!(after.scroll.board, before.scroll.board);
+                assert_eq!(after.scroll.timeline, before.scroll.timeline);
+                assert_eq!(after.scroll.questions, before.scroll.questions);
+                assert_eq!((after.pan, after.zoom), (before.pan, before.zoom));
+                assert_eq!(s.bounds(target), row);
+            }
+        }
+    }
+}
+
+#[test]
+fn reader_list_search_keeps_keyboard_navigation() {
+    let mut s = Session::sized(1198., 720.);
+    s.hit("List");
+    s.type_search("test-1.|");
+    s.list_key("left");
+    s.list_key("delete");
+    s.type_search("1");
+    s.list_key("enter");
+    assert_eq!(s.state().ticket_selection.as_deref(), Some(CHILD));
+    s.list_key("escape");
+    s.list_key("enter");
+    s.bounds("reader panel");
+    s.hit("Close");
+    s.list_key("enter");
+    s.bounds("reader panel");
+}
+
+#[test]
+fn reader_keyboard_at_scroll_extremes() {
+    use super::kit::key;
+    for route in ["Board", "List"] {
+        for width in [658., 1198.] {
+            for at_end in [false, true] {
+                let mut s = timetable(width, 550., TITLE);
+                if route == "List" {
+                    s.hit("List");
+                    s.type_search(ID);
+                }
+                s.hit(ID);
+                s.bounds("reader panel");
+                if at_end {
+                    s.shell.update(&mut s.app, |shell, _| {
+                        let scroll = &shell.scroll.drawer;
+                        scroll.set_offset(-scroll.max_offset());
+                    });
+                    s.draw();
+                    assert!(s.state().scroll.drawer[1] < 0.);
+                }
+                for _ in 0..32 {
+                    key(&mut s, "tab");
+                    if s.visible("Tooltip Close") {
+                        break;
+                    }
+                }
+                assert!(s.visible("Tooltip Close"), "{route} {width}");
+                for k in ["tab", "tab", "enter"] {
+                    key(&mut s, k);
+                }
+                assert!(s.visible("approval overlay"), "{route} {width}");
+                key(&mut s, "escape");
+                assert!(!s.visible("approval overlay"));
+                for k in ["shift-tab", "shift-tab", "space"] {
+                    key(&mut s, k);
+                }
+                assert!(!s.visible("reader panel"), "{route} {width}");
+                if route == "List" {
+                    s.list_key("enter");
+                    s.bounds("reader panel");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn keyboard_parks_without_opening_approval() {
     let mut s = timetable(658., 900., TITLE);
     s.hit(ID);
-    s.list_key("tab");
-    s.list_key("enter");
+    s.scroll_at(300., -300.);
+    s.draw();
+    assert!(s.state().scroll.drawer[1] < 0.);
+    for k in ["tab", "tab", "enter"] {
+        super::kit::key(&mut s, k);
+    }
     s.bounds("reader Backlog");
     s.hit("Undo");
     s.bounds("reader Approved");
@@ -228,12 +446,100 @@ fn approval_remains_reachable_in_a_short_split() {
     );
 }
 
+// Inspect actual painted rows: the body must never bleed into the gutters or rules.
+fn check_edges(s: &mut Session, name: &str, scrolled: bool) {
+    let panel = s.bounds("reader panel");
+    let top = u32::from(s.bounds("reader header").bottom());
+    let bottom = u32::from(s.bounds("reader footer").top().round()).saturating_sub(1);
+    let theme = s.window_theme();
+    let png = s.shell.update(&mut s.app, |shell, _| {
+        shell.scale = 1.;
+        shell.shot().unwrap()
+    });
+    let frame = image::load_from_memory(&png).unwrap().into_rgb8();
+    let row = |y, color: u32| {
+        let [_, r, g, b] = color.to_be_bytes();
+        for x in u32::from(panel.left())..u32::from(panel.right()) {
+            assert_eq!(frame.get_pixel(x, y).0, [r, g, b], "{name} ({x}, {y})");
+        }
+    };
+    row(top, if scrolled { theme.accent } else { theme.muted });
+    row(bottom, theme.border);
+    for i in 1..=7 {
+        row(top.saturating_add(1).saturating_add(i), theme.chrome);
+        row(bottom.saturating_sub(i), theme.chrome);
+    }
+    if let Some(dir) = std::env::var_os("DOCKET_BOOKENDS") {
+        let suffix = if scrolled { "-scrolled" } else { "" };
+        docket_platform::save_capture(&Path::new(&dir).join(format!("{name}{suffix}.png")), &png)
+            .unwrap();
+    }
+}
+
+#[test]
+fn reader_bookends() {
+    use gpui::{point, px};
+
+    for (name, width, height) in [
+        ("narrow", 1198., 852.),
+        ("658", 658., 1044.),
+        ("1198", 1198., 930.),
+    ] {
+        let mut s = timetable(width, height, &format!("{TITLE} at midday"));
+        if name == "narrow" {
+            s.shell
+                .update(&mut s.app, |shell, _| shell.divider.share = 9900);
+            s.draw();
+        }
+        s.hit(ID);
+        s.draw();
+        let close = s.bounds("Close");
+        let body = s.bounds("reader viewport");
+        let panel = s.bounds("reader panel");
+        let top = px(if name == "658" { 102. } else { 59. });
+        let inner = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.decision_width());
+        let right = px(width) - px(7.);
+        assert_eq!(
+            panel.origin,
+            point(right - gpui::Pixels::from(f64::from(inner)), top)
+        );
+        assert_eq!(panel.right(), right);
+        assert_eq!(panel.bottom(), px(height) - px(45.));
+        let header = s.bounds("reader header");
+        let footer = s.bounds("reader footer");
+        assert_eq!(panel.top(), header.top());
+        assert_eq!(panel.bottom(), footer.bottom());
+        assert!(header.bottom() < body.top() && body.bottom() < footer.top());
+        check_edges(&mut s, name, false);
+        let anchor = if name == "658" {
+            "brief.md"
+        } else {
+            "dispatch-notes.md"
+        };
+        // Stop between lines at both ends of the viewport.
+        let delta = body.top() - s.bounds(anchor).top() + px(2.);
+        s.scroll_at(body.center().x.into(), delta.into());
+        s.draw();
+        check_edges(&mut s, name, true);
+        assert_eq!(s.bounds("reader viewport"), body);
+        assert_eq!(s.bounds("reader header"), header);
+        assert_eq!(s.bounds("reader footer"), footer);
+        assert_eq!(s.bounds("Close"), close);
+        assert!(s.state().scroll.drawer[1] < 0.);
+    }
+}
+
 #[test]
 fn reader_header_wraps() {
     use gpui::px;
-    for length in [120, 160] {
-        let long = format!("{TITLE} before the morning rush begins on the eastern run");
-        let title = long.get(..length).unwrap();
+    let long = format!("{TITLE} before the morning rush begins on the eastern run");
+    for title in [
+        long.get(..120).unwrap(),
+        long.get(..160).unwrap(),
+        &"W".repeat(160),
+    ] {
         for (width, minimum) in [(658., false), (1198., false), (1198., true)] {
             let mut s = timetable(width, 900., title);
             if minimum {
@@ -260,25 +566,32 @@ fn reader_header_wraps() {
             let heading = heading.bounds();
             assert!(number.bounds().right() <= close.left());
             assert!(close.bottom() <= heading.top());
-            for cell in [number.bounds(), close, heading, status, park, menu] {
+            let header = s.bounds("reader header");
+            let footer = s.bounds("reader footer");
+            for (row, cell) in [
+                (header, number.bounds()),
+                (header, close),
+                (body, heading),
+                (footer, status),
+                (footer, park),
+                (footer, menu),
+            ] {
                 assert!(
-                    body.left() <= cell.left()
-                        && cell.right() <= body.right()
-                        && cell.bottom() <= body.top(),
-                    "{cell:?} vs {body:?}"
+                    row.left() <= cell.left()
+                        && cell.right() <= row.right()
+                        && row.top() <= cell.top()
+                        && cell.bottom() <= row.bottom(),
+                    "{cell:?} vs {row:?}"
                 );
             }
-            assert!(
-                heading.bottom() <= status.top(),
-                "{heading:?} vs {status:?}"
-            );
-            assert!(park.size.width >= px(108.) && menu.size.width >= px(182.));
+            assert!(park.size.width >= px(108.) && menu.size.width >= px(130.));
+            assert!(park.right() <= menu.left());
+            assert_eq!(park.center().y, menu.center().y);
             if minimum {
                 assert!(body.size.width <= px(268.));
-                assert!(status.bottom() <= park.top() && park.bottom() <= menu.top());
+                assert!(status.bottom() <= park.top());
             } else {
-                assert!(status.right() <= park.left() && park.right() <= menu.left());
-                assert_eq!(park.center().y, menu.center().y);
+                assert!(status.right() <= park.left());
             }
         }
     }

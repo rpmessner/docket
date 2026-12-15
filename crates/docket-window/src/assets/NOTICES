@@ -16,6 +16,7 @@ chevron-left.svg
 chevron-right.svg
 circle-check.svg
 clock.svg
+external-link.svg
 file-text.svg
 files.svg
 git-branch.svg
@@ -26,6 +27,8 @@ messages-square.svg
 monitor.svg
 panel-right-close.svg
 panel-right-open.svg
+pin.svg
+pin-off.svg
 refresh-cw.svg
 server.svg
 square.svg

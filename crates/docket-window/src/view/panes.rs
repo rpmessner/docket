@@ -453,6 +453,7 @@ impl Shell {
             None
         };
         let wide_pair = self.split_visible() && self.showing_pairs();
+        let bookends = layout.reading() && !self.screen.document() && self.repo().is_some();
         if self.tickets_visible() {
             let mut left = pane(!right_active)
                 .map(|p| {
@@ -464,7 +465,9 @@ impl Shell {
                         p.flex_1()
                     }
                 })
-                .child(self.ticket_tabs(t, cx));
+                .when(!(bookends && layout.narrow()), |pane| {
+                    pane.child(self.ticket_tabs(t, cx))
+                });
             if let Some(repo) = self.repo().or_else(|| {
                 self.ticket_repos()
                     .first()
@@ -495,7 +498,7 @@ impl Shell {
             let right = pane(right_active)
                 .flex_1()
                 .when(split, |p| p.mr(Theme::inset()))
-                .child(self.decision_tabs(t, w, cx))
+                .when(!bookends, |pane| pane.child(self.decision_tabs(t, w, cx)))
                 .map(|right| {
                     if layout.reading()
                         && let Some(repo) = self.repo()

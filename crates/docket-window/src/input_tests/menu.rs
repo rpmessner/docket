@@ -20,7 +20,7 @@ impl Session {
         self.right(target);
         let row = self.bounds(&format!("menu {action}"));
         assert!(row.right() <= px(f32::from(width)));
-        assert_eq!(row.size.height, px(31.));
+        assert_eq!(row.size.height, px(32.));
         self.menu_evidence(width, change, "after");
         self.list_key("escape");
         assert!(!self.visible(&format!("menu {action}")));
@@ -140,6 +140,87 @@ fn tabs_list_and_project_use_the_right_clicked_target() {
 }
 
 #[test]
+fn menu_highlight_follows_pointer_and_arrows_without_taking_focus() {
+    let mut s = Session::sized(658., 540.);
+    let focus = |s: &mut Session| {
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| w.focused(cx))
+            .unwrap()
+    };
+    let original = focus(&mut s).expect("initial focus");
+    let position = s.bounds("repo frame beta").center();
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.list_key("shift-f10");
+    let switch = s.bounds("menu Switch to beta");
+    let pin = s.bounds("menu Pin project");
+    assert!(switch.contains(&s.bounds("menu hint Enter").center()));
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: pin.center(),
+        ..Default::default()
+    }));
+    assert!(pin.contains(&s.bounds("menu hint Enter").center()));
+    s.list_key("up");
+    assert!(switch.contains(&s.bounds("menu hint Enter").center()));
+    s.list_key("down");
+    assert!(pin.contains(&s.bounds("menu hint Enter").center()));
+    s.list_key("escape");
+    assert!(!s.visible("menu Pin project"));
+    assert_eq!(focus(&mut s), Some(original));
+}
+
+#[test]
+fn menu_cells_keep_the_ellipsis_before_the_shortcut() {
+    for width in [300., 548., 658., 1198.] {
+        for length in [60_usize, 160] {
+            let mut s = Session::sized(width, 700.);
+            s.app
+                .simulate_window_scale_factor_change(s.handle.into(), 1.);
+            let prefix = "docket-dnc.37.17-";
+            let name = format!(
+                "{prefix}{}.md",
+                "W".repeat(length.saturating_sub(prefix.len() + 3))
+            );
+            let _question = s.ask_with_evidence(None, &name);
+            if s.visible("Decisions") {
+                s.hit("Decisions");
+            }
+            s.draw();
+            s.right("ask text");
+            let row = s.bounds(&format!("menu Open {name}"));
+            let cell = s.bounds(&format!("menu label Open {name}"));
+            let hint = s.bounds("menu hint Enter");
+            assert!(row.left() >= px(8.) && row.right() <= px(width) - px(8.));
+            assert!(cell.left() >= row.left() + px(33.) && cell.right() + px(9.) <= hint.left());
+            assert!(hint.right() <= row.right() - px(8.));
+            for b in [cell, hint] {
+                assert!(b.top() >= row.top() && b.bottom() <= row.bottom());
+            }
+            let png = s.shell.update(&mut s.app, |shell, _| shell.shot()).unwrap();
+            let frame = image::load_from_memory(&png).unwrap().into_rgb8();
+            // At 1x, three short runs of blue-channel ink follow the tall W strokes.
+            let mut dots = 0_u8;
+            let mut inside = false;
+            for x in (u32::from(cell.left())..u32::from(cell.right())).rev() {
+                let ink = (u32::from(cell.top())..u32::from(cell.bottom()))
+                    .filter(|&y| frame.get_pixel(x, y).0[2] > 190)
+                    .count();
+                if ink > 4 {
+                    break;
+                }
+                if ink > 0 && !inside {
+                    dots = dots.saturating_add(1);
+                }
+                inside = ink > 0;
+            }
+            assert!(dots >= 3, "{width}: {cell:?} {dots}");
+        }
+    }
+}
+
+#[test]
 fn keyboard_opens_over_hovered_tab_and_blur_dismisses() {
     let mut s = Session::sized(658., 500.);
     let position = s.bounds("List").center();
@@ -171,7 +252,7 @@ fn narrow_menu_fits_and_keyboard_inspects_without_answering() {
     let row = s.bounds(&format!("menu Open {name}"));
     assert!(row.right() <= px(650.));
     assert!(row.left() >= px(8.));
-    assert_eq!(row.size.height, px(31.));
+    assert_eq!(row.size.height, px(32.));
     s.list_key("enter");
     assert_eq!(s.state().recorded_open.as_deref(), root.join(name).to_str());
     assert!(store.show(&id).expect("question").header.answer.is_none());
@@ -199,6 +280,7 @@ fn selection_overrides_its_board_card() {
     let inside = s.text_at("Read me", 2);
     s.right_at(inside);
     assert!(!s.visible("menu Open ticket"));
+    assert!(s.visible("menu hint Ctrl+C"));
     s.hit("menu Copy");
     assert_eq!(
         s.app
