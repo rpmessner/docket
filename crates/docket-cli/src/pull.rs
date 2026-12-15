@@ -111,6 +111,48 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
     )
 }
 
+pub(super) fn verify(words: &[&str], json: bool) -> Result<ExitCode, CliError> {
+    use docket_core::design_review::{Designs, Gap};
+
+    #[derive(Serialize)]
+    struct Verification {
+        version: u8,
+        complete: bool,
+        gaps: Vec<Gap>,
+    }
+
+    let designs = Designs::load(&std::env::current_dir()?)?;
+    let review = match words {
+        [line] => designs.verify_design(line),
+        [path, base, head, tickets @ ..] => {
+            designs.check_body(&std::fs::read_to_string(path)?, base, head, tickets)
+        }
+        _ => return Err(crate::usage("wrong number of arguments").into()),
+    };
+    let complete = review.gaps.is_empty();
+    if json {
+        output::json(&Verification {
+            version: 1,
+            complete,
+            gaps: review.gaps,
+        })
+        .map_err(CliError::Stdout)?;
+    } else {
+        let mut out = io::stdout().lock();
+        if complete {
+            writeln!(out, "Design evidence complete.").map_err(CliError::Stdout)?;
+        }
+        for gap in review.gaps {
+            writeln!(out, "{gap}").map_err(CliError::Stdout)?;
+        }
+    }
+    Ok(if complete {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
 fn message(reason: Verdict) -> &'static str {
     match reason {
         Verdict::OwnerApproved => "approved by owner",
