@@ -107,8 +107,8 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
 
 - **Go**: **New, needs your decision** comes first. Click a title to read the ticket.
   **Approve** reopens it and marks it Go. **Keep in Backlog** leaves it parked and moves
-  it to the Backlog tab. Either choice offers **Undo**. The Go and project badges count
-  new tickets plus legacy unmarked rows. The window sends one notice per batch of arrivals.
+  it to the Backlog tab. Either choice offers **Undo**. The Go count includes
+  new tickets and legacy unmarked rows. The window sends one notice per batch of arrivals.
   **Finished epics** follow New. These await closure and don't count toward the badges.
   **Ready** lists unmarked work you can start. **Stalled** shows approved tickets with no
   visible progress and why. **Not ready yet** names the blockers or says **Building**.
@@ -141,8 +141,10 @@ list. With up to five projects you also get the original buttons. With more, the
 two pinned projects (four at 860 pixels or wider) have shortcut buttons. Other pins
 stay at the top of the picker. Pins are saved with window state, not in the repos.
 
-Project counts omit zeros and show Questions, Your steps, Pull requests and Go in that
-order. Click a count on an original button to open that tab, even when Decisions is hidden.
+One number beside a project tells you how many items need you. Click the number on a
+project button, shortcut or picker row to see the breakdown on the **Decisions** tabs:
+**Questions**, **Your steps**, **Pull requests** and **Go**. Waiting pull requests open
+first. Zero stays hidden; **9+** means ten or more.
 New questions and pull requests also raise desktop notifications while the window is open.
 
 Choose **Park** beside a project to pause new work and notices. Its shortcuts and

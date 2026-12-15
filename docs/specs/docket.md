@@ -406,7 +406,7 @@ Screen states and their words:
 
     (Owner choice docket-q-351032bf3c85f255.) For normal repos, Decisions shows Questions,
     Your steps, Pull requests, Go and Answered, in that order. Show the open step count on its
-    tab and the repo button only when positive. Watch-only repos show Pull requests at full
+    tab when positive and include it in the project total (44). Watch-only repos show Pull requests at full
     width, with no Your steps tab or step count. Copy takes the optional command or path as text and briefly
     says Copied. Done and Cannot do (one-line reason, cancelable) use the owner path.
     Keep the ticket ID at the top right as instructions wrap. It opens the ticket, including
@@ -798,13 +798,33 @@ Screen states and their words:
 
 44. (docket-dnc.37.5) The picker starts with All projects, then pinned projects,
     then the rest. Each group sorts by name. Filter by name, move with ↑ and ↓,
-    choose with Enter and cancel with Escape. Project rows show nonzero Questions,
-    Your steps, Pull requests and Go counts in that order. Pins use checkout paths
+    choose with Enter and cancel with Escape. Pins use checkout paths
     in window state, not repo files or config. Keep direct buttons through five
     projects. Above five, show shortcuts for the first two pins below 860 logical
     pixels and the first four otherwise. All pins remain in the scrollable picker.
 
-    (docket-dnc.37.25) Above five projects, show the same counts on shortcuts.
+    (docket-av0) Project buttons, shortcuts and picker rows show one **needs you**
+    number: waiting Questions + open Your steps + Pull requests awaiting action +
+    Go (New and legacy unmarked rows). Sum before capping. Hide zero; show 9+ above
+    nine. No count for parked projects. Watch-only counts pulls only. All projects
+    in the picker counts questions and pulls from active projects only.
+
+    Click a local project's number to reveal Decisions, even from Tickets alone.
+    Open waiting pulls first, otherwise questions, steps, then Go. Clicking the name
+    still switches projects normally. Decisions and Show decisions use one total;
+    labelled tabs show the breakdown in plain numbers. Answered never adds to it.
+
+    Reserve ticket status colours for these meanings. Other messages, controls and
+    counts use text, neutral tones or the interface accent, not status colours.
+
+    | Theme role | Meaning | Uses |
+    | --- | --- | --- |
+    | Red (pink) | Blocked | Blocked tickets and open blocking edges |
+    | Green | Ready | Ready tickets |
+    | Yellow | Building | Work in progress |
+    | Closed (blue) | Done | Closed tickets and the completed share of progress |
+
+    (docket-dnc.37.25) Above five projects, show the same total on shortcuts.
     After pins, show other projects with work waiting, highest total first, then
     by name. The picker button already shows the current project. Fit whole
     shortcuts on one line. If any waiting projects do not fit, reserve one

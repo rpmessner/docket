@@ -22,7 +22,7 @@ fn new_backlog_decisions() {
             cx.notify();
         });
         s.draw();
-        s.hit("waiting go beta");
+        s.hit("needs you beta");
         if let Some(dir) = std::env::var_os("DOCKET_DECISION_SHOTS") {
             let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
             std::fs::File::create_new(
@@ -33,7 +33,7 @@ fn new_backlog_decisions() {
             .unwrap();
         }
         assert!(s.visible("New, needs your decision"));
-        assert!(s.visible("repo 1 go 2"));
+        assert!(s.visible("repo 1 needs you 2"));
         assert_eq!(s.state().backlog_by_repo[&root], 0);
         assert_eq!(s.state().go_by_repo[&root], 2);
         let id = ticket.id;

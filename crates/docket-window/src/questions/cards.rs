@@ -37,11 +37,7 @@ impl Theme {
             .truncate()
             .text_size(px(16.))
             .font_weight(FontWeight::BOLD)
-            .text_color(rgb(if warning {
-                self.colors[0]
-            } else {
-                self.colors[1]
-            }))
+            .text_color(rgb(if warning { self.foreground } else { self.muted }))
             .child(message)
     }
 }
@@ -70,7 +66,7 @@ fn title_line(title: impl IntoElement) -> Div {
         .child(title)
 }
 fn recommendation(t: Theme, text: impl IntoElement) -> Div {
-    div().text_color(rgb(t.colors[1])).child(text)
+    div().text_color(rgb(t.foreground)).child(text)
 }
 fn evidence_group(t: Theme) -> Div {
     stack().gap_1().child(label("Evidence", t))
@@ -202,7 +198,7 @@ impl Shell {
                     d.text_size(px(18.))
                 })
                 .when(self.inbox.highlight.is_some(), |d| {
-                    d.text_color(rgb(t.colors[1]))
+                    d.text_color(rgb(t.foreground))
                 })
                 .child(title),
         );
@@ -499,7 +495,7 @@ impl Shell {
             )
             .when(exit.is_some(), Styled::h_full)
             .border_color(rgb(if exit.is_some() {
-                t.colors[1]
+                t.muted
             } else if self.desk.question.as_ref() == Some(id) {
                 t.accent
             } else {
@@ -547,7 +543,7 @@ impl Shell {
         if let Some(error) = self.inbox.card_error(id) {
             card = card.child(
                 div()
-                    .text_color(rgb(t.colors[2]))
+                    .text_color(rgb(t.foreground))
                     .child(Questions.plain(cx, error.to_owned())),
             );
         }
@@ -584,9 +580,9 @@ impl Shell {
         Some(
             div()
                 .text_color(rgb(if matches!(notice.result, Some(Err(_))) {
-                    t.colors[0]
+                    t.foreground
                 } else {
-                    t.colors[1]
+                    t.muted
                 }))
                 .child(message),
         )
@@ -732,7 +728,7 @@ impl Shell {
                     .p_2()
                     .cursor_pointer()
                     .bg(rgb(t.background))
-                    .text_color(rgb(if marked { t.colors[1] } else { t.accent }))
+                    .text_color(rgb(if marked { t.foreground } else { t.accent }))
                     .hover(|d| d.bg(rgb(t.border)))
                     .child(format!("{mark}  {opt}"))
                     .on_click(cx.listener(move |s, _, _, cx| {

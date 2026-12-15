@@ -219,7 +219,15 @@ impl Shell {
         }
         cx.notify();
     }
-    fn project_counts(&self, i: usize) -> [usize; 4] {
+    pub(super) fn project_counts(&self, i: usize) -> [usize; 4] {
+        if self
+            .model
+            .as_ref()
+            .and_then(|m| m.repos.get(i))
+            .is_some_and(model::Checkout::watched)
+        {
+            return [0, 0, self.pull_count(i).unwrap_or_default(), 0];
+        }
         [
             self.waiting_count(i),
             self.step_badge(i),
@@ -227,7 +235,35 @@ impl Shell {
             self.go_count(i),
         ]
     }
-    fn project_label(&self, choice: &Choice, t: Theme) -> Div {
+    pub(super) fn needs_you(&self, index: usize) -> usize {
+        self.project_counts(index)
+            .into_iter()
+            .fold(0, usize::saturating_add)
+    }
+    pub(super) fn needs_you_button(
+        dot: Div,
+        index: usize,
+        n: usize,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        dot.id(("needs-you", index))
+            .hover(|dot| dot.border_color(rgb(t.muted)))
+            .tooltip(move |_, cx| {
+                let text = if n == 1 {
+                    "1 item needs you".to_owned()
+                } else {
+                    format!("{n} items need you")
+                };
+                cx.new(|_| crate::connection::Tip(text, t)).into()
+            })
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.picker.menu = None;
+                s.open_repo_badge(index, cx);
+            }))
+    }
+    fn project_label(&self, choice: &Choice, t: Theme, cx: Option<&Context<Self>>) -> Div {
+        let mut target = None;
         let mut warning = false;
         let counts = match choice {
             Choice::All => {
@@ -252,32 +288,38 @@ impl Shell {
                 {
                     warning = true;
                 }
+                target = cx.map(|cx| (i, cx));
                 self.project_counts(i)
             }
         };
-        Self::project_badges(&choice.label(), counts, warning, t)
+        Self::project_count(&choice.label(), counts, warning, t, target)
     }
     pub(crate) fn project_badges(name: &str, counts: [usize; 4], warning: bool, t: Theme) -> Div {
-        let mut label = row()
+        Self::project_count(name, counts, warning, t, None)
+    }
+    fn project_count(
+        name: &str,
+        counts: [usize; 4],
+        warning: bool,
+        t: Theme,
+        target: Option<(usize, &Context<Self>)>,
+    ) -> Div {
+        let n = counts.into_iter().fold(0, usize::saturating_add);
+        row()
             .min_w_0()
             .gap_1()
             .child(div().min_w_0().truncate().child(name.to_owned()))
             .when(warning, |d| {
-                d.child(div().text_color(rgb(t.colors[0])).child("!"))
-            });
-        for (n, color) in counts
-            .into_iter()
-            .zip([t.accent, t.colors[2], t.colors[0], t.colors[1]])
-        {
-            if let Some(text) = super::count_label(n) {
-                label = label.child(
-                    t.dot(text, color)
-                        .map(crate::hit!(format!("{name} badge {n}")))
-                        .flex_none(),
-                );
-            }
-        }
-        label
+                d.child(div().text_color(rgb(t.foreground)).child("!"))
+            })
+            .when_some(super::count_label(n), |d, text| {
+                let dot = t.dot(text).map(crate::hit!(format!("{name} badge {n}")));
+                if let Some((i, cx)) = target {
+                    d.child(Self::needs_you_button(dot, i, n, t, cx))
+                } else {
+                    d.child(dot)
+                }
+            })
     }
     fn open_picker(&mut self, first: Vec<PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
         self.picker.menu = Some(Menu {
@@ -317,8 +359,10 @@ impl Shell {
                 .child(
                     if !self.all_projects() && model.parked.contains(&repo.root) {
                         div().child("Projects")
+                    } else if !self.all_projects() && model.repos.len() <= 5 {
+                        div().min_w_0().truncate().child(current.label())
                     } else {
-                        self.project_label(&current, t)
+                        self.project_label(&current, t, None)
                     },
                 )
                 .child("▾")
@@ -388,7 +432,7 @@ impl Shell {
                     .h_full()
                     .cursor_pointer()
                     .hover(|d| d.text_color(rgb(t.accent)))
-                    .child(self.project_label(&choice, t))
+                    .child(self.project_label(&choice, t, Some(cx)))
                     .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
             );
             if let Choice::Project(root) = choice {
@@ -472,7 +516,7 @@ impl Shell {
             .children(
                 menu.error
                     .as_ref()
-                    .map(|e| div().p_2().text_color(rgb(t.colors[0])).child(e.clone())),
+                    .map(|e| div().p_2().text_color(rgb(t.foreground)).child(e.clone())),
             )
             .child(list)
             .child(

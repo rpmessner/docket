@@ -29,10 +29,7 @@ impl Shell {
                 continue;
             }
             let pinned = self.picker.pins.contains(&repo.root);
-            let count = self
-                .project_counts(index)
-                .into_iter()
-                .fold(0usize, usize::saturating_add);
+            let count = self.needs_you(index);
             if pinned || count > 0 {
                 projects.push(Shortcut {
                     index,
@@ -60,7 +57,7 @@ impl Shell {
             .px_2()
             .max_w(px(if p.count == 0 { 124. } else { 180. }))
             .map(crate::hit!(choice.label()))
-            .child(self.project_label(&choice, t))
+            .child(self.project_label(&choice, t, Some(cx)))
             .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&choice, cx)))
     }
 

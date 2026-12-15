@@ -315,7 +315,7 @@ fn repo_pull_count_reaches_approval_in_two_clicks_even_from_hidden_decisions() {
             s.hit("Focus tickets");
             assert_eq!(s.bounds("Show decisions").size.height, height);
         }
-        s.hit("waiting pulls alpha");
+        s.hit("needs you alpha");
         s.hit("Approve");
         assert!(store.list().expect("cards").iter().any(|q| q.approves(
             "https://github.com/demo/alpha/pull/7",
@@ -411,7 +411,7 @@ fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
         s.hit("Close");
         assert_eq!(s.state().tickets, before);
         assert_eq!(s.state().screen, "Go");
-        s.hit("waiting questions alpha");
+        s.hit("needs you alpha");
         assert_eq!(s.state().screen, "Questions");
     }
 }
@@ -420,7 +420,7 @@ fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
 fn go_tab_reads_and_marks_in_the_selected_checkout() {
     for width in [658., 860., 1198., 1600.] {
         let mut s = Session::sized(width, 689.);
-        s.hit("waiting go beta");
+        s.hit("needs you beta");
         assert_eq!(s.state().decisions, "Go");
         s.hit("read go test-1.1");
         assert_eq!(s.state().close_to.as_deref(), Some("Go"));
@@ -438,7 +438,7 @@ fn go_tab_reads_and_marks_in_the_selected_checkout() {
         assert_eq!(s.state().decisions, "Go");
         assert_eq!(s.state().backlog_by_repo[&s.dir.path().join("beta")], 1);
         let mut s = Session::sized(width, 689.);
-        s.hit("waiting go beta");
+        s.hit("needs you beta");
         let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
         s.hit("Mark all go");
         assert!(!mark.exists());
@@ -1111,7 +1111,7 @@ fn desktop_alerts_follow_badges_once_even_when_delivery_fails() {
     assert_eq!(pull.body, "#7 Rebuild index");
     assert_ne!(question.key, pull.key);
     assert!(rx.try_recv().is_err());
-    s.hit("waiting pulls alpha");
+    s.hit("needs you alpha");
     s.hit("Approve");
     s.draw();
     s.hit("beta");

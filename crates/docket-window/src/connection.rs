@@ -200,7 +200,7 @@ impl Shell {
             group = group.child(
                 div()
                     .map(crate::hit!(reason.clone()))
-                    .text_color(rgb(t.colors[2]))
+                    .text_color(rgb(t.foreground))
                     .child(status.plain(cx, reason.clone())),
             );
         }
@@ -218,7 +218,7 @@ impl Shell {
                 div()
                     .when(warning, |d| {
                         d.map(crate::hit!("coordinator warning"))
-                            .text_color(rgb(t.colors[2]))
+                            .text_color(rgb(t.foreground))
                     })
                     .child(status.plain(cx, text)),
             );
@@ -338,7 +338,7 @@ impl Shell {
         if let Some(reason) = error {
             panel = panel.child(
                 div()
-                    .text_color(rgb(t.colors[2]))
+                    .text_color(rgb(t.foreground))
                     .map(crate::hit!(reason.clone()))
                     .child(GoText.plain(cx, reason.clone())),
             );

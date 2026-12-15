@@ -397,7 +397,7 @@ fn machine_switch() {
         assert!(s.bounds("Project picker").right() >= gpui::px(f32::from(width) - 16.));
         assert!(
             s.bounds("alpha")
-                .contains(&s.bounds("alpha badge 1").center())
+                .contains(&s.bounds("alpha badge 2").center())
         );
         assert!(s.visible(&q.header.title));
         assert!(s.visible("work_mac · alpha"));

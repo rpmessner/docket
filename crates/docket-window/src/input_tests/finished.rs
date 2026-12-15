@@ -143,11 +143,11 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
                 })
         );
         reload(&mut s);
-        s.hit("waiting go alpha");
+        s.hit("needs you alpha");
         s.draw();
         capture(&mut s, width, "mixed-Go");
         assert_eq!(s.state().go_by_repo[&root], 2);
-        assert!(s.visible("repo 0 go 2"));
+        assert!(s.visible("repo 0 needs you 2"));
         assert!(!s.visible("test-2 Close epic"));
         assert!(!s.visible("Approve test-3"));
         assert!(s.bounds("New, needs your decision").top() < s.bounds("Approve test-2").top());
