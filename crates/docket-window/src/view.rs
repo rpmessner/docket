@@ -580,7 +580,8 @@ impl Shell {
             .when(
                 !self.split_visible()
                     && self.decisions_visible()
-                    && matches!(self.desk.decision, State::Go | State::Steps),
+                    && (matches!(self.desk.decision, State::Go | State::Steps)
+                        || self.chooser_tab().is_some()),
                 |root| {
                     root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
                         if s.desk_focus.as_ref().is_some_and(|h| h.is_focused(w)) {
