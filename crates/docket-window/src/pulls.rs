@@ -9,6 +9,7 @@ use forge::Pull;
 pub(crate) use forge::checkout;
 pub(super) mod images;
 pub(crate) use images::load as load_image;
+mod order;
 mod refresh;
 use refresh::{Cache, Trigger};
 #[cfg(test)]
@@ -64,6 +65,7 @@ enum Receipt {
 #[derive(Default, Clone)]
 pub(super) struct Feed {
     listings: BTreeMap<PathBuf, Cache>,
+    order: order::Order,
     comparisons: BTreeMap<approval::Comparison, Option<u64>>,
     description: images::Description,
     disclosures: BTreeMap<String, checklist::State>,
@@ -90,6 +92,7 @@ impl Feed {
     pub(super) fn snapshot(&self) -> Self {
         Self {
             requested: None,
+            order: order::Order::default(),
             ..self.clone()
         }
     }

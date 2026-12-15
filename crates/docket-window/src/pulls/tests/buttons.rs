@@ -71,14 +71,68 @@ pub(crate) fn seed(
     long: bool,
     now: crate::pulls::Instant,
 ) {
-    let cache = feed.listings.get_mut(root).unwrap();
-    cache.approvals.clear();
     feed.receipts.clear();
     feed.sending.clear();
     feed.fix_errors.clear();
+    seed_rows(feed, root, states.iter().map(|s| (None, *s)), long, now);
+}
+
+pub(crate) fn numbered(
+    feed: &mut Feed,
+    root: &std::path::Path,
+    rows: &[(u64, &str)],
+    now: crate::pulls::Instant,
+) {
+    seed_rows(
+        feed,
+        root,
+        rows.iter().map(|&(n, s)| (Some(n), s)),
+        false,
+        now,
+    );
+}
+
+pub(crate) fn focused(feed: &Feed, w: &gpui::Window, cx: &gpui::App) -> bool {
+    feed.order
+        .focus
+        .as_ref()
+        .is_some_and(|f| f.contains_focused(w, cx))
+}
+
+pub(crate) fn received(feed: &Feed, number: u64) -> bool {
+    feed.receipts
+        .contains_key(&format!("https://github.com/demo/alpha/pull/{number}"))
+}
+
+fn seed_rows<'a>(
+    feed: &mut Feed,
+    root: &std::path::Path,
+    states: impl Iterator<Item = (Option<u64>, &'a str)>,
+    long: bool,
+    now: crate::pulls::Instant,
+) {
+    let cache = feed.listings.get_mut(root).unwrap();
+    cache.approvals.clear();
     let mut rows = Vec::new();
-    for (index, &state) in states.iter().enumerate() {
+    for (index, (number, state)) in states.enumerate() {
         let mut p = pull(state, index);
+        if let Some(n) = number {
+            p.number = n;
+            p.url = format!(
+                "https://github.com/demo/{}/pull/{n}",
+                crate::model::name(root)
+            );
+            p.created_at = format!("2026-12-13T11:{n:02}:00Z");
+            p.title = match n {
+                1 => "Keep the toolbar visible",
+                2 => "Show the source library",
+                3 => "Remember the last folder",
+                4 => "Print contact sheets",
+                5 => "Back up original photos",
+                _ => "Import from a camera",
+            }
+            .into();
+        }
         if long {
             p.title = title();
         }
@@ -146,8 +200,8 @@ pub(crate) fn seed(
         }
         rows.push(p);
     }
-    cache.rows = (!states.is_empty()).then_some(rows);
-    if states.is_empty() {
+    cache.rows = (!rows.is_empty()).then_some(rows);
+    if cache.rows.is_none() {
         cache.request(Trigger::Manual, now);
     }
 }

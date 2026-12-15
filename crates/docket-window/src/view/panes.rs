@@ -239,6 +239,7 @@ impl Shell {
                 body.child(
                     div()
                         .id("combined-pulls")
+                        .on_key_down(crate::kit::tab_key)
                         .track_scroll(&self.scroll.pulls)
                         .min_h_0()
                         .flex_1()
@@ -417,6 +418,7 @@ impl Shell {
         if self.desk.decision == State::Steps && self.decisions_visible() {
             self.prepare_step_images(cx);
         }
+        self.prepare_pull_order(w, cx);
         let desk = self.desk_frame(t, cx);
         let layout = self.desk.layout;
         let split = self.split_visible();
