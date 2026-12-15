@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 mod cards;
 pub(crate) use cards::Inputs;
+// Enable in normal builds when the approved card layout is wired up.
+#[cfg(test)]
+mod design;
 mod feedback;
 
 #[derive(Clone)]
