@@ -286,6 +286,8 @@ impl super::Row {
         };
         let bar = div()
             .id(SharedString::from(format!("triage-{}", self.id)))
+            .w_full()
+            .justify_end()
             .rounded_md()
             .p(px(4.))
             .flex()
@@ -299,10 +301,7 @@ impl super::Row {
                 InteractiveElement::track_focus,
             );
         if let Some(field) = shell.timeline_park(repo, &self.id, t, cx) {
-            return bar
-                .w_full()
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .child(field);
+            return bar.on_click(|_, _, cx| cx.stop_propagation()).child(field);
         }
         match state {
             State::Idle => bar

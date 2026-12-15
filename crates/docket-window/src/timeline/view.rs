@@ -1,11 +1,18 @@
+mod chart;
 use super::{Axis, Row, Timeline};
 use crate::{Event, Shell, theme::Theme};
+use chart::Chart;
 use gpui::{
     Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
     SharedString, div, prelude::*, px, rgb,
 };
 
 impl Timeline {
+    #[cfg(test)]
+    pub(crate) fn fixture(today: &str, ages: Vec<docket_core::ages::Age<'_>>) -> Self {
+        Self::layout(today, ages)
+    }
+
     pub(crate) fn far_track(item: &docket_core::remote::TicketRow, span: i32, t: Theme) -> Div {
         let age = |day: &str| docket_core::ages::days_ago(&item.today, day);
         let row = Row {
@@ -35,8 +42,7 @@ fn strip() -> Div {
     div().flex().items_center().flex_none()
 }
 
-// Leave room for centered date labels. Absolute row offsets start inside
-// the list gutter and status border, before the text padding.
+// The remote summary retains its compact continuous track.
 const GUTTER: i32 = 16;
 const BORDER: i32 = 3;
 const INSET: i32 = 40;
@@ -62,31 +68,12 @@ impl Shell {
             return div().p_4().child("No open tickets.");
         }
         let width = i32::try_from(self.ticket_width()).unwrap_or(i32::MAX);
-        let axis = chart.axis(width.saturating_sub(2 * INSET).max(1), self.time_view);
-        let rows = || groups.iter().flat_map(|(_, _, rows)| rows.iter().copied());
-        let mut hints = strip()
-            .px_4()
-            .text_color(rgb(t.muted))
-            .text_xs()
-            .child("Longest idle first")
-            .child(div().flex_1());
-        if axis.total > 1 {
-            hints = hints.child("Wheel on dates to zoom · Drag to pan");
-        }
-        let header = div()
-            .flex_none()
-            .text_xs()
-            .text_color(rgb(t.muted))
-            .children(axis.legend(rows(), t))
-            .when(rows().any(|row| row.single), |s| {
-                s.child(
-                    div()
-                        .px_4()
-                        .child("¹ One commit: idle since last note or creation"),
-                )
-            })
-            .child(hints)
-            .child(div().pl(pixels(INSET)).child(axis.header(cx)));
+        let calendar = Chart::new(chart, width, self.time_view);
+        let count = groups.iter().map(|(_, chart, _)| chart.rows.len()).sum();
+        let single = groups
+            .iter()
+            .any(|(_, _, rows)| rows.iter().any(|r| r.single));
+        let header = calendar.header(count, single, t, cx);
         let mut list = div()
             .id(("timeline", self.repo))
             .track_scroll(&self.scroll.timeline)
@@ -106,7 +93,7 @@ impl Shell {
                     })
                     .children(
                         rows.into_iter()
-                            .map(|row| row.view(axis, t, self, repo, cx)),
+                            .map(|row| row.view(&calendar, t, self, repo, cx)),
                     ),
             );
         }
@@ -123,52 +110,10 @@ impl Shell {
     }
 }
 impl Axis {
-    fn legend<'a>(self, rows: impl Iterator<Item = &'a Row>, t: Theme) -> Option<Div> {
-        let [_, ready, _] = t.colors;
-        let visible = |days| self.visible(days);
-        let mut created = false;
-        let mut note = false;
-        let mut commit = false;
-        let mut since = false;
-        let mut idle = false;
-        for row in rows {
-            created |= visible(row.age);
-            note |= row.note.is_some_and(visible);
-            commit |= row.commit.is_some_and(visible);
-            since |= row.since.is_some_and(visible);
-            // A clipped idle bar can span the view even when its start is offscreen.
-            idle |= row.idle.is_some_and(|days| self.x(days) < self.width);
-        }
-        let keys = [
-            ("○ Created", t.foreground, created),
-            ("◆ Last note", t.foreground, note),
-            ("● Last commit", t.accent, commit),
-            ("▪ Status since", ready, since),
-            ("━ Idle", t.needs_you, idle),
-        ];
-        let mut legend = strip()
-            .h(px(26.))
-            .px_4()
-            .gap_2()
-            .text_xs()
-            .overflow_hidden()
-            .whitespace_nowrap();
-        for (name, color, shown) in keys {
-            if shown {
-                legend = legend.child(
-                    div()
-                        .map(crate::hit!(name))
-                        .text_color(rgb(color))
-                        .child(name),
-                );
-            }
-        }
-        keys.iter().any(|key| key.2).then_some(legend)
-    }
-    fn header(self, cx: &Context<Shell>) -> Div {
+    fn gestures(self, cx: &Context<Shell>) -> Div {
         use crate::graph::Event as Pointer;
         let x = |v: Pixels| i32::try_from(u32::from(v)).unwrap_or(i32::MAX);
-        let mut track = div()
+        div()
             .map(crate::hit!("timeline scale"))
             .cursor(gpui::CursorStyle::OpenHand)
             .on_scroll(cx.listener(move |shell, e: &ScrollEvent, _, cx| {
@@ -214,53 +159,14 @@ impl Axis {
             .w(pixels(self.width))
             .h(px(28.))
             .line_height(px(28.))
-            .flex_none();
-        // Space ticks by whole days so rounding cannot crowd adjacent labels.
-        let slots = self.width.div_euclid(84).max(1);
-        let step = self
-            .days
-            .saturating_add(slots.saturating_sub(1))
-            .div_euclid(slots);
-        let count = self.days.div_euclid(step.max(1)).max(1);
-        for i in 0..=count {
-            let days = self
-                .days
-                .saturating_mul(i)
-                .checked_div(count)
-                .unwrap_or_default()
-                .saturating_add(self.near);
-            let label = if days == 0 {
-                "Today".to_owned()
-            } else {
-                format!("{days}d ago")
-            };
-            track = track.child(
-                div()
-                    .absolute()
-                    .left(pixels(self.x(days).saturating_sub(36)))
-                    .w(px(72.))
-                    .text_center()
-                    .child(label),
-            );
-        }
-        track
+            .flex_none()
     }
 }
 fn elapsed(idle: Option<i32>, age: i32) -> String {
-    let days = |n| {
-        if n == 1 {
-            "1 day".to_owned()
-        } else {
-            format!("{n} days")
-        }
-    };
-    let age = match age {
-        0 => "created today".to_owned(),
-        _ => format!("{} old", days(age)),
-    };
     match idle {
-        Some(n) => format!("idle {}, {age}", days(n)),
-        None => age,
+        Some(n) => format!("{n}d idle"),
+        None if age == 0 => "created today".into(),
+        None => format!("{age}d old"),
     }
 }
 
@@ -293,7 +199,7 @@ impl Row {
     }
     fn view(
         &self,
-        axis: Axis,
+        chart: &Chart,
         t: Theme,
         shell: &Shell,
         repo: &docket_core::Repository,
@@ -306,9 +212,11 @@ impl Row {
         let id = self.id.clone();
         let marker = if self.single { "¹" } else { "" };
         let meta = format!("{}{marker}", self.id);
+        let idle = elapsed(self.idle, self.age);
         let title = strip()
             .w_full()
-            .h(px(24.))
+            .gap_3()
+            .h(px(26.))
             .when(
                 repo.owner_hold(&self.id, shell.live.as_ref()).is_none(),
                 |d| d.children(Shell::go_marker(repo, &self.id, t)),
@@ -319,21 +227,53 @@ impl Row {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .text_base()
                     .child(self.title.clone()),
+            )
+            .child(
+                div()
+                    .map(crate::hit!(format!("{} {idle}", self.id)))
+                    .flex_none()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(if self.idle.is_some() {
+                        t.needs_you
+                    } else {
+                        t.muted
+                    }))
+                    .child(idle),
             );
-        let facts = div()
-            .flex_1()
-            .min_w_0()
-            .text_xs()
-            .text_color(rgb(t.muted))
-            .child(div().truncate().child(format!("{meta} · {label}")))
-            .child(div().truncate().child(elapsed(self.idle, self.age)));
-        let actions = strip().w_full().h(px(38.)).child(facts).child(
-            strip()
-                .w(px(300.))
-                .justify_end()
-                .child(self.controls(shell, repo, t, picked, cx)),
-        );
+        let facts = strip()
+            .w_full()
+            .gap_3()
+            .h(px(30.))
+            .text_sm()
+            .child(
+                div()
+                    .map(crate::hit!(format!("{} number", self.id)))
+                    .w(px(152.))
+                    .flex_none()
+                    .truncate()
+                    .text_color(rgb(t.accent))
+                    .child(meta),
+            )
+            .child(
+                div()
+                    .map(crate::hit!(format!("{} state", self.id)))
+                    .w(px(72.))
+                    .flex_none()
+                    .truncate()
+                    .text_color(rgb(color))
+                    .child(label),
+            )
+            .child(chart.track(self, t));
+        // Cover entire cells when the actions are revealed, never half a state or number.
+        let actions = strip()
+            .absolute()
+            .bottom_0()
+            .right_3()
+            .w(chart.action_width())
+            .justify_end()
+            .child(self.controls(shell, repo, t, picked, cx));
         strip()
             .id(SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
@@ -344,13 +284,10 @@ impl Row {
                 s.text_color(rgb(t.muted))
             })
             .rounded_md()
-            .h(pixels(LINE + 56))
-            .justify_between()
-            .pb(px(3.))
-            .pl(px(7.))
-            .pr(px(36.))
-            .border_l(pixels(BORDER))
-            .border_color(rgb(color))
+            .relative()
+            .mb_1()
+            .px_3()
+            .py_2()
             .bg(rgb(if picked { t.border } else { t.surface }))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(t.border)))
@@ -360,8 +297,8 @@ impl Row {
                 }
             }))
             .child(title)
+            .child(facts)
             .child(actions)
-            .child(self.track(axis, t))
     }
     fn track(&self, axis: Axis, t: Theme) -> Div {
         let mut track = div()
@@ -487,8 +424,8 @@ mod tests {
     #[test]
     fn elapsed_omits_unknown_idle() {
         assert_eq!(elapsed(None, 0), "created today");
-        assert_eq!(elapsed(None, 1), "1 day old");
-        assert_eq!(elapsed(Some(1), 12), "idle 1 day, 12 days old");
-        assert_eq!(elapsed(Some(3), 40), "idle 3 days, 40 days old");
+        assert_eq!(elapsed(None, 1), "1d old");
+        assert_eq!(elapsed(Some(1), 12), "1d idle");
+        assert_eq!(elapsed(Some(3), 40), "3d idle");
     }
 }

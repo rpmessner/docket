@@ -631,6 +631,15 @@ Screen states and their words:
     bytes only if the saved content still matches. Ordinary triage Undo does not grant Go.
     The Approved section has a narrow exception for the same window’s withdrawal receipt (37).
 
+    (owner, question docket-q-7e5469e8c004fb86) Timeline shows one card per open ticket,
+    longest idle first within each project, with parked work last. Show title, number, state
+    and effective idle time (e.g. `11d idle`); show age instead if idle time is unknown.
+    Align the strips to one local calendar. The legend identifies creation, status since,
+    last note, last commit and idle days. When several days share a column, its number is
+    the newest day in it. Wheel over the numbers to zoom and drag to pan. Click a card to
+    read the ticket. Hover or focus to reveal the existing triage actions. This is a view
+    of current ticket facts, not a record of every change.
+
     (owner, question docket-q-b56ad8ff2b918ec6) Backlog uses the existing `deferred` value
     in ticket files and JSON. From Work approvals or Timeline, collect an optional single-line reason
     inline. Enter or Park saves the dated owner note; Escape cancels. Parked tickets stay
