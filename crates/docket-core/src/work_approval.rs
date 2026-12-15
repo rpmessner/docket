@@ -107,7 +107,7 @@ pub fn check(ticket: &crate::Ticket) -> Verdict {
 }
 
 /// A failed proposal check, kept typed so the CLI can supply command-specific repair steps.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Incomplete {
     pub id: String,
     pub gaps: Vec<Gap>,
@@ -134,6 +134,28 @@ impl crate::RepositoryError {
 
 impl Incomplete {
     #[must_use]
+    pub fn owner_reason(&self) -> &'static str {
+        match self.gaps.first() {
+            Some(Gap::Missing(_)) => {
+                "This ticket was written before proposals were required. Its coordinator must complete the proposal before you can approve it."
+            }
+            Some(Gap::Duplicate(_)) => {
+                "The proposal repeats a section. Its coordinator must keep one answer before you can approve it."
+            }
+            Some(Gap::OutOfOrder(_)) => {
+                "The proposal sections are out of order. Its coordinator must put them in order before you can approve it."
+            }
+            Some(Gap::InvalidVisual) => {
+                "The coordinator must say Yes or No to whether this changes what you see before you can approve it."
+            }
+            Some(Gap::AddDesign | Gap::DesignConflict) => {
+                "The proposal and the design label disagree about whether this changes what you see. The coordinator must resolve that before you can approve it."
+            }
+            None => "The coordinator must complete the proposal before you can approve it.",
+        }
+    }
+
+    #[must_use]
     pub fn diagnostics(&self) -> String {
         self.gaps
             .iter()
@@ -143,7 +165,8 @@ impl Incomplete {
     }
 }
 
-pub(crate) fn incomplete(ticket: &crate::Ticket) -> Option<Incomplete> {
+#[must_use]
+pub fn incomplete(ticket: &crate::Ticket) -> Option<Incomplete> {
     let gaps = check(ticket).gaps;
     (!gaps.is_empty()).then(|| Incomplete {
         id: ticket.id.clone(),

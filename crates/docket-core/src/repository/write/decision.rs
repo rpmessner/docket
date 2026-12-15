@@ -183,17 +183,27 @@ impl Repository {
         Ok(saved)
     }
 
-    /// Park all legacy open tickets without direct or inherited approval.
+    /// Park unmarked work except epics with active children at sweep start.
     /// # Errors
     /// Returns an error if the snapshot cannot be read or published.
     pub fn park_unmarked(root: &std::path::Path) -> Result<Vec<String>, RepositoryError> {
         Self::with_store(root, |store| {
             let mut sources = BTreeMap::new();
             let mut repo = Self::load_snapshot(root, Some(&mut sources), Some(store))?;
+            let active_parents: std::collections::BTreeSet<_> = repo
+                .tickets
+                .values()
+                .filter(|child| matches!(child.status(), Status::Open | Status::InProgress))
+                .filter_map(|child| child.parent.as_deref())
+                .collect();
             let rows = repo
                 .tickets
                 .values()
                 .filter(|t| t.unmarked())
+                .filter(|t| {
+                    t.ticket_type != crate::TicketType::Epic
+                        || !active_parents.contains(t.id.as_str())
+                })
                 .map(|t| (t.id.clone(), State::Unmarked))
                 .collect();
             let parked = repo.reconcile(rows, "No Go mark or approved epic (park-unmarked)");

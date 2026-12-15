@@ -329,7 +329,11 @@ mod tests {
             );
             let mark = repo.ok(&["go", "test-1", "--owner"]);
             assert!(mark.contains(r#""by":"owner""#));
-            assert_eq!(repo.ok(&["show", "test-1"]), mark);
+            assert!(!mark.contains("proposal_complete"));
+            assert_eq!(
+                repo.ok(&["show", "test-1"]),
+                mark.replace("}\n", ",\"proposal_complete\":true}\n")
+            );
             assert_eq!(
                 repo.ok(&["ready", "--go", "--json"]),
                 repo.ok(&["ls", "--json"])

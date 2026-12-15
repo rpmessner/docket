@@ -58,6 +58,24 @@ pub(crate) fn decided(ticket: &Ticket) -> bool {
 
 impl Repository {
     #[must_use]
+    pub fn can_use_epic_approval(&self, ticket: &Ticket) -> bool {
+        ticket.is_backlogged()
+            && ticket.ticket_type != crate::TicketType::Epic
+            && self.approved_ancestor(ticket).is_some()
+    }
+
+    pub(crate) fn approved_ancestor(&self, ticket: &Ticket) -> Option<&Ticket> {
+        let mut ancestor = ticket.parent.as_deref();
+        while let Some(parent) = ancestor.and_then(|id| self.get(id)) {
+            if parent.ticket_type == crate::TicketType::Epic && parent.own_go().is_some() {
+                return Some(parent);
+            }
+            ancestor = parent.parent.as_deref();
+        }
+        None
+    }
+
+    #[must_use]
     pub fn decided_backlog(&self) -> Vec<Parked<'_>> {
         self.backlog()
             .into_iter()
