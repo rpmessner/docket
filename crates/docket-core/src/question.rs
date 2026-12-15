@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 pub mod delivery;
 mod design;
-pub use design::{DesignOptions, DesignVerdict};
+pub use design::{DesignOptions, DesignVerdict, design_wait};
 mod record;
 pub(crate) use record::local_evidence;
 mod store;
