@@ -197,7 +197,13 @@ pub fn account_at(
     now: jiff::Timestamp,
 ) -> BTreeMap<String, Accounted> {
     let waits = evidence.capacity.as_ref().map(|capacity| {
-        capacity.slot_waits(repo, |ticket| evidence.direct(&ticket.id, now).is_none())
+        capacity.slot_waits(repo, |ticket| {
+            evidence.direct(&ticket.id, now).is_none()
+                && matches!(
+                    crate::question::design_wait(ticket, evidence.questions),
+                    Ok(None)
+                )
+        })
     });
     let mut known = BTreeMap::new();
     let mut visiting = BTreeSet::new();
