@@ -1,11 +1,15 @@
 use super::*;
+mod published;
 
 const ID: &str = "docket-av0";
 const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const PICK: &str = "q1 fingerprint Keep colour";
+fn fixture_image(repo: &str, ticket: &str, change: &str, file: &str) -> String {
+    format!("https://github.com/{repo}/blob/{BASE}/{ticket}/{change}/{file}.png?raw=true")
+}
 fn image(file: &str) -> String {
-    format!("https://github.com/demo/alpha/blob/{BASE}/{ID}/badge/{file}.png?raw=true")
+    fixture_image("demo/alpha", ID, "badge", file)
 }
 fn body() -> String {
     format!(
@@ -32,6 +36,39 @@ fn fixture() -> Designs {
 fn review(text: &str) -> Review {
     fixture().check(text, "feat/docket-av0-index", "demo/alpha", BASE, HEAD)
 }
+#[test]
+fn publication_requires_exact_build_membership_and_selected_changes() {
+    let mut designs = fixture();
+    let other = "docket-abc";
+    designs.known.insert(other.into());
+    let mixed = body().replace(&format!("Tickets: {ID}"), &format!("Tickets: {ID} {other}"));
+    let both = &[ID, other][..];
+    assert_eq!(designs.check_body(&mixed, BASE, HEAD, both).gaps, []);
+    for (source, tickets, item) in [
+        (body(), both, "Tickets"),
+        (mixed.clone(), &[ID], "Tickets"),
+        (body(), &[ID, ID], "Tickets"),
+        (body(), &[other], "design ticket"),
+        (body(), &[ID, "docket-xyz"], "Tickets"),
+        (
+            mixed.replace(
+                "## Evidence",
+                &format!("Design: {other} {PICK}\n\n## Evidence"),
+            ),
+            both,
+            "Design",
+        ),
+        (
+            format!("{}\n{ID}/extra | before | after", body()),
+            &[ID],
+            "Evidence",
+        ),
+    ] {
+        let review = designs.check_body(&source, BASE, HEAD, tickets);
+        assert!(review.gaps.iter().any(|gap| gap.item == item), "{review:?}");
+    }
+}
+
 #[test]
 fn complete_and_repeated_widths() {
     let text = body();

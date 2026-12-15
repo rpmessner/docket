@@ -340,6 +340,47 @@ impl Facts {
         }
         self.base_pickup(ticket)
     }
+    fn owner_wait<'a>(
+        &'a self,
+        repo: &'a Repository,
+        ticket: &Ticket,
+        live: Option<&std::collections::BTreeSet<String>>,
+    ) -> Option<&'a docket_core::pickup::Hold> {
+        repo.owner_hold(&ticket.id, live).or_else(|| {
+            self.holds
+                .get(&ticket.id)
+                .filter(|h| docket_core::pickup::ask_id(&h.waits_on))
+        })
+    }
+    pub(super) fn available_offline(&self, repo: &Repository, ticket: &Ticket) -> bool {
+        !docket_core::graph::building(ticket, None) || self.owner_wait(repo, ticket, None).is_some()
+    }
+    pub(super) fn observed(
+        repo: &Repository,
+        evidence: &docket_core::stalled::Evidence<'_>,
+    ) -> io::Result<Self> {
+        let mut facts = Self {
+            reviews: Some(evidence.pulls.clone()),
+            terminals: evidence.terminals.clone().unwrap_or_default(),
+            holds: evidence.holds.cloned().unwrap_or_default(),
+            questions: evidence.questions.to_vec(),
+            designs: design_waits(&repo.list(None, None), evidence.questions)?,
+            steps: evidence
+                .steps
+                .iter()
+                .filter(|step| step.state == docket_core::steps::State::Open)
+                .filter_map(|step| step.ticket.clone())
+                .collect(),
+            waits: std::collections::BTreeMap::new(),
+        };
+        if let Some(capacity) = &evidence.capacity {
+            facts = facts.with_slots(repo, capacity);
+        }
+        Ok(facts)
+    }
+    pub(super) fn design(&self, ticket: &Ticket) -> Option<&'static str> {
+        self.designs.get(&ticket.id).copied()
+    }
     fn why(&self, ticket: &Ticket) -> Option<Why> {
         if let Some(wait) = self.waits.get(&ticket.id) {
             return Some(Why::Slot(*wait));
@@ -527,18 +568,8 @@ pub(crate) fn tickets(
     } else {
         Facts::default()
     };
-    let owner_wait = |ticket: &Ticket| {
-        repo.owner_hold(&ticket.id, live).or_else(|| {
-            facts
-                .holds
-                .get(&ticket.id)
-                .filter(|h| docket_core::pickup::ask_id(&h.waits_on))
-        })
-    };
     if matches!(list, List::Go { .. }) && live.is_none() {
-        tickets.retain(|ticket| {
-            !docket_core::graph::building(ticket, live) || owner_wait(ticket).is_some()
-        });
+        tickets.retain(|ticket| facts.available_offline(repo, ticket));
     }
     if matches!(list, List::Go { unclaimed: true }) {
         tickets.retain(|ticket| facts.pickup(ticket) == docket_core::pickup::Pickup::Unclaimed);
@@ -553,7 +584,7 @@ pub(crate) fn tickets(
                 .map(|ticket| Ready {
                     ticket,
                     stale_claim: docket_core::graph::stale_claim(ticket, live)
-                        && owner_wait(ticket).is_none(),
+                        && facts.owner_wait(repo, ticket, live).is_none(),
                     pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
                     why: facts.why(ticket),
                     hold: facts.holds.get(&ticket.id),
@@ -569,7 +600,7 @@ pub(crate) fn tickets(
     }
     for ticket in tickets {
         summary(&mut out, ticket, "")?;
-        if let Some(hold) = owner_wait(ticket) {
+        if let Some(hold) = facts.owner_wait(repo, ticket, live) {
             writeln!(out, "  waiting on you: {}", hold.instruction())?;
         } else if docket_core::graph::stale_claim(ticket, live) {
             writeln!(out, "  claimed, nothing running")?;

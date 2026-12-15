@@ -232,6 +232,38 @@ fn coordinator_history() -> io::Result<BTreeMap<String, Terminal>> {
     Ok(finished)
 }
 
+/// Addresses from build loops include terminals no longer in the live snapshot.
+/// # Errors
+/// A failed history read must not look like an empty list of stopped builds.
+pub fn stopped_addresses() -> io::Result<BTreeSet<String>> {
+    #[derive(Deserialize)]
+    struct History {
+        terminals: Vec<Entry>,
+    }
+    #[derive(Deserialize)]
+    struct Entry {
+        address: String,
+        state: State,
+        status: Option<String>,
+    }
+    let deadline = Instant::now()
+        .checked_add(Duration::from_millis(250))
+        .ok_or(io::ErrorKind::TimedOut)?;
+    let history: History = query(&["ls", "--all", "--json"], deadline)?;
+    Ok(history
+        .terminals
+        .into_iter()
+        .filter(|row| {
+            matches!(row.state, State::Finished)
+                || matches!(
+                    row.status.as_deref(),
+                    Some("done" | "idle" | "blocked" | "error")
+                )
+        })
+        .map(|row| row.address)
+        .collect())
+}
+
 /// Read build labels and coordinator candidates under one deadline.
 /// # Errors
 /// Reject incomplete listings rather than guessing which agent is unique.

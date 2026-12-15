@@ -83,7 +83,7 @@ impl TriageReceipt {
                     source,
                 }
             })?;
-            let mark = store.join("go").join(&original.id);
+            let mark = store.join(crate::store_paths::GO).join(&original.id);
             if repo.conflicts.contains(&original.id)
                 || (original.is_backlogged()
                     && repo.get(&original.id).and_then(Ticket::own_go) != self.granted.as_ref())
@@ -408,7 +408,7 @@ impl Repository {
             let mut receipt = receipt.ok_or_else(|| invalid(root, "ticket was not changed"))?;
             receipt.finished = action == Triage::CloseFinished;
             if action == Triage::MarkGo {
-                let path = store.join("go").join(id);
+                let path = store.join(crate::store_paths::GO).join(id);
                 let grant = || -> Result<(), RepositoryError> {
                     let mark = ticket
                         .own_go()

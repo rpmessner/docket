@@ -81,9 +81,13 @@ impl Questions {
         // There were no legacy design records. Never trust one from Git,
         // including during migration into the shared store.
         if q.header.kind == super::Kind::Design
-            && !path
-                .parent()
-                .is_some_and(|dir| dir.ends_with(".git/docket/questions"))
+            && !path.parent().is_some_and(|dir| {
+                dir.ends_with(
+                    Path::new(".git")
+                        .join(crate::store_paths::ROOT)
+                        .join(crate::store_paths::QUESTIONS),
+                )
+            })
         {
             return Err(invalid(
                 path,

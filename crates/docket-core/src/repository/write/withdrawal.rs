@@ -20,7 +20,7 @@ pub struct Withdrawal {
 }
 
 fn mark_revision(dir: &std::path::Path) -> Result<Option<SystemTime>, RepositoryError> {
-    let path = dir.join("go");
+    let path = dir.join(crate::store_paths::GO);
     match std::fs::metadata(&path).and_then(|m| m.modified()) {
         Ok(at) => Ok(Some(at)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -71,7 +71,7 @@ impl Repository {
             {
                 return Err(invalid(&root, "Epic approval changed. Review the ticket."));
             }
-            let path = dir.join("go").join(id);
+            let path = dir.join(crate::store_paths::GO).join(id);
             let mark = ticket
                 .own_go()
                 .map(|m| store::encode(&path, m))
@@ -114,7 +114,7 @@ impl Repository {
             }
             let saved = repo.save_parking(&changed, &sources)?;
             if let Some(old) = repo.legacy.get(id) {
-                store::save(&dir.join("migrated").join(id), &old.at)
+                store::save(&dir.join(crate::store_paths::MIGRATED).join(id), &old.at)
                     .map_err(|e| saved.rollback(e))?;
             }
             store::remove(&path).map_err(|e| saved.rollback(e))?;
@@ -193,7 +193,8 @@ impl Withdrawal {
             }
             let saved = Repository::save_edits(self.before.clone(), &sources)?;
             if let Some(mark) = &self.mark {
-                store::save(&dir.join("go").join(&self.id), mark).map_err(|e| saved.rollback(e))?;
+                store::save(&dir.join(crate::store_paths::GO).join(&self.id), mark)
+                    .map_err(|e| saved.rollback(e))?;
             }
             *repo = Repository::load_snapshot(root, None, Some(dir))?;
             Ok(())
