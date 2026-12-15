@@ -1,5 +1,5 @@
 use super::{Repository, RepositoryError, invalid, line};
-use crate::forge::Remote;
+use crate::forge::{IMAGE_FORMAT, Remote, image_repo};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
 
@@ -45,35 +45,6 @@ pub(super) fn label(value: &str, name: &str) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-fn image_repo(url: &str) -> Option<(&str, &str)> {
-    let path = url
-        .strip_prefix("https://github.com/")?
-        .strip_suffix("?raw=true")?;
-    if url.len() > 4096
-        || !path.split('/').all(|s| {
-            !matches!(s, "" | "." | "..")
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-        })
-    {
-        return None;
-    }
-    let mut segments = path.split('/');
-    let owner = segments.next()?;
-    let repo = segments.next()?;
-    if segments.next()? != "blob" {
-        return None;
-    }
-    let sha = segments.next()?;
-    (sha.len() == 40
-        && sha
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        && segments.count() >= 3
-        && Path::new(path).extension().is_some_and(|ext| ext == "png"))
-    .then_some((owner, repo))
 }
 
 impl Details {
@@ -127,7 +98,9 @@ impl Details {
         }
         for url in self.images() {
             if image_repo(url).is_none() {
-                return Err("--image needs https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true from this repo's pr-assets branch. Use 40 lowercase hex digits and a safe relative path.".into());
+                return Err(format!(
+                    "--image needs {IMAGE_FORMAT} from this repo's pr-assets branch. Use 40 lowercase hex digits and a safe relative path."
+                ));
             }
         }
         Ok(())
@@ -154,9 +127,7 @@ impl Details {
         if !output.status.success()
             || urls.lines().count() != 1
             || !self.images().all(|url| {
-                image_repo(url).is_some_and(|(owner, name)| {
-                    repo.slug().eq_ignore_ascii_case(&format!("{owner}/{name}"))
-                })
+                image_repo(url).is_some_and(|slug| repo.slug().eq_ignore_ascii_case(slug))
             })
         {
             return Err(error());

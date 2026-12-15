@@ -201,6 +201,33 @@ fn valid_slug(repo: &str) -> bool {
     segment(owner, false) && segment(name, true)
 }
 
+pub(crate) const IMAGE_FORMAT: &str =
+    "https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true";
+
+/// Return the repository slug only for an immutable asset URL.
+pub(crate) fn image_repo(url: &str) -> Option<&str> {
+    let path = url.strip_prefix(WEB)?.strip_suffix("?raw=true")?;
+    let asset = path.splitn(3, '/').nth(2)?;
+    let slug = path.strip_suffix(asset)?.strip_suffix('/')?;
+    let (sha, file) = asset.strip_prefix("blob/")?.split_once('/')?;
+    (url.len() <= 4096
+        && valid_slug(slug)
+        && sha.len() == 40
+        && sha
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        && file.split('/').count() >= 3
+        && file.split('/').all(|s| {
+            !matches!(s, "" | "." | "..")
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        })
+        && std::path::Path::new(file)
+            .extension()
+            .is_some_and(|ext| ext == "png"))
+    .then_some(slug)
+}
+
 /// Accept only the canonical spelling stored in approval evidence.
 #[must_use]
 pub fn pull_identity(url: &str) -> Option<(&str, u64)> {
