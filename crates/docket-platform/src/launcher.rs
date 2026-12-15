@@ -101,6 +101,58 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn claim_before_bind_and_recover_after_kill() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Command, Stdio};
+        const CHILD: &str = "DOCKET_CLAIM_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let barrier = std::sync::Barrier::new(2);
+            let claims = std::thread::scope(|scope| {
+                let race = || {
+                    barrier.wait();
+                    super::claim().expect("claim")
+                };
+                let other = scope.spawn(race);
+                [race(), other.join().expect("competitor")]
+            });
+            assert_eq!(claims.iter().flatten().count(), 1);
+            writeln!(std::io::stdout().lock(), "claim acquired").expect("signal parent");
+            std::io::stdin()
+                .read_line(&mut String::new())
+                .expect("wait");
+            drop(claims);
+            return;
+        }
+        let root = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("runtime");
+        let mut child = Command::new(std::env::current_exe().expect("test binary"))
+            .args(["claim_before_bind_and_recover_after_kill", "--nocapture"])
+            .env(CHILD, "1")
+            .env("XDG_RUNTIME_DIR", root.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("owner");
+        let output = BufReader::new(child.stdout.take().expect("stdout"));
+        assert!(
+            output
+                .lines()
+                .any(|s| s.expect("line").contains("claim acquired"))
+        );
+        let dir = std::fs::File::open(root.path().join("docket")).expect("directory");
+        assert!(matches!(
+            dir.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        child.kill().expect("kill");
+        child.wait().expect("reap");
+        dir.try_lock().expect("no stale claim");
+    }
+
+    #[test]
     fn menu_opens_the_installed_binary_from_home() {
         let text = super::entry(Path::new("/opt/my tools/docket"), Path::new("/home/test"))
             .expect("absolute paths");

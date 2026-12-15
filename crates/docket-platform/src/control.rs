@@ -1,20 +1,131 @@
 //! Local window discovery and endpoint lifetime.
 use std::{env, fs, io, os::unix::net::UnixStream, path::PathBuf};
 
-pub type Connection = UnixStream;
+use std::time::{Duration, Instant};
+
+/// One request and one reply. Partial transfers share a deadline, so a peer
+/// cannot extend a frame indefinitely by sending one byte at a time.
+#[derive(Debug)]
+pub struct Connection {
+    socket: UnixStream,
+    reading: std::sync::OnceLock<Instant>,
+}
+
+impl From<UnixStream> for Connection {
+    fn from(socket: UnixStream) -> Self {
+        Self {
+            socket,
+            reading: std::sync::OnceLock::new(),
+        }
+    }
+}
+
+fn remaining(start: Instant, seconds: u64) -> io::Result<Option<Duration>> {
+    let left = Duration::from_secs(seconds).saturating_sub(start.elapsed());
+    if left.is_zero() {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    Ok(Some(left))
+}
+
+impl io::Read for &Connection {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let start = self.reading.get_or_init(Instant::now);
+        self.socket.set_read_timeout(remaining(*start, 10)?)?;
+        (&self.socket).read(buf)
+    }
+}
+
+struct FrameWriter<'a> {
+    socket: &'a UnixStream,
+    start: Instant,
+    header: bool,
+    left: usize,
+}
+
+impl io::Write for FrameWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        // Wire writes a newline-terminated JSON header followed by a separate body.
+        if buf.len() > self.left {
+            return Err(io::Error::other("oversized window message"));
+        }
+        self.socket.set_write_timeout(remaining(self.start, 5)?)?;
+        let n = self.socket.write(buf)?;
+        self.left = self.left.saturating_sub(n);
+        if self.header && n == buf.len() && buf.ends_with(b"\n") {
+            self.header = false;
+            self.left = 256 * 1024 * 1024;
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.socket.flush()
+    }
+}
 
 /// # Errors
 /// Fails if a bounded read cannot be arranged.
 pub fn reader(stream: &Connection) -> io::Result<io::BufReader<&Connection>> {
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+    let start = stream.reading.get_or_init(Instant::now);
+    stream.socket.set_read_timeout(remaining(*start, 10)?)?;
     Ok(io::BufReader::new(stream))
 }
 
 /// # Errors
 /// Fails if a bounded write cannot be arranged.
 pub fn writer(stream: &Connection) -> io::Result<impl io::Write + '_> {
-    stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
-    Ok(stream)
+    stream
+        .socket
+        .set_write_timeout(Some(Duration::from_secs(5)))?;
+    Ok(FrameWriter {
+        socket: &stream.socket,
+        start: Instant::now(),
+        header: true,
+        left: 16384,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn unread_body_times_out() {
+        let (socket, peer) = UnixStream::pair().expect("pair");
+        let socket = Connection::from(socket);
+        let mut output = writer(&socket).expect("writer");
+        output.write_all(b"{}\n").expect("header");
+        let (done, wait) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let received = wait.recv_timeout(Duration::from_secs(10));
+            drop(peer);
+            received.expect("writer must finish before peer closes");
+        });
+        let error = output
+            .write_all(&vec![0; 8 * 1024 * 1024])
+            .expect_err("timeout");
+        done.send(()).expect("bounded write");
+        reader.join().expect("reader");
+        assert!(matches!(
+            error.kind(),
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+        ));
+    }
+
+    #[test]
+    fn reject_headers_larger_than_the_wire_reader_accepts() {
+        let (socket, _peer) = UnixStream::pair().expect("pair");
+        let mut frame = vec![b'x'; 16384];
+        frame.push(b'\n');
+        assert!(
+            writer(&Connection::from(socket))
+                .expect("writer")
+                .write_all(&frame)
+                .is_err()
+        );
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -64,7 +175,7 @@ pub fn discover(pid: Option<u32>) -> io::Result<Option<(u32, Connection)>> {
             && !file.file_type()?.is_symlink()
         {
             match UnixStream::connect(file.path()) {
-                Ok(socket) => found.push((id, socket)),
+                Ok(socket) => found.push((id, Connection::from(socket))),
                 Err(e)
                     if matches!(
                         e.kind(),
@@ -106,7 +217,11 @@ mod server {
             self,
             decode: impl FnOnce(&Connection) -> io::Result<T>,
         ) -> (Connection, io::Result<T>) {
-            let request = self.0.set_nonblocking(false).and_then(|()| decode(&self.0));
+            let request = self
+                .0
+                .socket
+                .set_nonblocking(false)
+                .and_then(|()| decode(&self.0));
             (self.0, request)
         }
     }
@@ -185,7 +300,7 @@ mod server {
             loop {
                 let (stream, _) = self.listener.accept().await?;
                 if let Ok(stream) = stream.into_inner() {
-                    return Ok(Incoming(stream));
+                    return Ok(Incoming(Connection::from(stream)));
                 }
             }
         }
@@ -194,6 +309,34 @@ mod server {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::os::unix::net::UnixStream;
+
+        #[test]
+        fn stale_pid_is_replaced_and_failed_decode_does_not_stop_accept() {
+            use std::io::{Read, Write};
+            let dir = tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir()
+                .expect("runtime");
+            let path = dir.path().join(format!("{}.sock", std::process::id()));
+            drop(UnixListener::bind(&path).expect("stale PID"));
+            let endpoint = Endpoint::bind_in(dir.path()).expect("replace");
+            assert_eq!(path.metadata().expect("mode").mode() & 0o777, 0o600);
+            for frame in *b"?S" {
+                let mut peer = UnixStream::connect(&path).expect("connect");
+                peer.write_all(&[frame]).expect("send");
+                let incoming = async_io::block_on(endpoint.accept()).expect("accept");
+                let (_socket, result) = incoming.receive(|socket| {
+                    let mut byte = [0];
+                    super::super::reader(socket)?.read_exact(&mut byte)?;
+                    if byte != *b"S" {
+                        return Err(io::Error::other("bad request"));
+                    }
+                    Ok(())
+                });
+                assert_eq!(result.is_ok(), frame == b'S');
+            }
+        }
 
         #[test]
         fn quit_unlinks_before_the_listener_drops_and_relaunch_survives_old_drop() {
@@ -207,7 +350,7 @@ mod server {
             assert!(!endpoint.path.exists());
             let next = Endpoint::bind_in(dir.path()).expect("relaunch");
             drop(endpoint);
-            assert!(Connection::connect(&next.path).is_ok());
+            assert!(UnixStream::connect(&next.path).is_ok());
             let path = next.path.clone();
             drop(next);
             assert!(!path.exists());
@@ -219,7 +362,7 @@ mod server {
             let old = Endpoint::bind_in(dir.path()).expect("bind");
             let next = Endpoint::bind_in(dir.path()).expect("replace");
             drop(old);
-            assert!(Connection::connect(&next.path).is_ok());
+            assert!(UnixStream::connect(&next.path).is_ok());
         }
     }
 }

@@ -188,6 +188,7 @@ mod tests {
         let listener = std::os::unix::net::UnixListener::bind(root.join("42.sock")).expect("bind");
         let server = std::thread::spawn(move || {
             let (socket, _) = listener.accept().expect("accept");
+            let socket = socket.into();
             let (request, _reader) =
                 docket_wire::read::<docket_wire::Request>(&socket).expect("request");
             assert!(matches!(
