@@ -13,6 +13,7 @@ mod board_lanes;
 mod colours;
 mod design;
 mod divider;
+mod dock;
 mod finished;
 mod graph_input;
 mod history;
@@ -22,6 +23,7 @@ mod menu;
 mod pane_pulls;
 mod projects;
 mod selection;
+mod topbar;
 
 pub(super) fn isolate_herdr() {
     use std::env;
@@ -917,7 +919,7 @@ fn evidence_opens_in_place_without_replacing_the_question() {
     send(&mut session, Action::Evidence(id.clone(), 1));
     session.draw();
     assert_eq!(session.state().viewer.as_deref(), Some("a.png"));
-    session.hit("→");
+    session.hit("Next");
     assert_eq!(session.state().viewer.as_deref(), Some("b.png"));
     send(&mut session, Action::ViewerPrevious);
     assert_eq!(session.state().viewer.as_deref(), Some("a.png"));
@@ -945,7 +947,8 @@ fn evidence_opens_in_place_without_replacing_the_question() {
     assert!(session.state().viewer.is_none());
     send(&mut session, Action::Evidence(id.clone(), 2));
     session.draw();
-    session.click(825., 220.);
+    let image = session.bounds("viewer zoom 1");
+    session.click(image.center().x.into(), (image.top() + px(10.)).into());
     assert!(session.state().viewer.is_none(), "outside the fitted image");
     send(&mut session, Action::Evidence(id, 2));
     send(&mut session, Action::ViewerClose);
@@ -2529,7 +2532,7 @@ fn drawer_document_and_back_from_both_screens() {
             test.state().screen,
             if graph { "GraphDocument" } else { "Document" }
         );
-        test.hit("Back to test-1.1");
+        test.hit("Back to ticket");
         assert_eq!(test.state().screen, reading);
         assert_eq!(test.state().selection.as_deref(), Some("test-1.1"));
     }

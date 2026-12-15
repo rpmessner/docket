@@ -380,10 +380,14 @@ impl Shell {
             return None;
         }
         let current = r.pictures.iter().find(|p| p.url == url)?;
+        let caption = format!("{} · {}", current.change, current.file());
         if r.grid {
-            return Some((self.grid_tabs(r, current, t, cx), current.change.clone()));
+            return Some((self.grid_tabs(r, current, t, cx), caption));
         }
-        let mut options = row().gap_1().flex_wrap().max_w_full();
+        let mut options = crate::kit::group(t)
+            .justify_center()
+            .flex_wrap()
+            .max_w_full();
         for (n, key) in r.card.header.options.iter().enumerate() {
             let mut loaded = r
                 .pictures
@@ -398,13 +402,13 @@ impl Shell {
             };
             let start = target.url.clone();
             options = options.child(
-                t.compact_button(("design-tab", n), key.clone(), key == &current.option)
+                crate::viewer::segment(t, ("design-tab", n), key.clone(), key == &current.option)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.show_design(Some(&start));
                         cx.notify();
                     })),
             );
         }
-        Some((options, format!("{} · {}", current.change, current.file())))
+        Some((options, caption))
     }
 }

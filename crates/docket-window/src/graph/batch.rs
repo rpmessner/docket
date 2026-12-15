@@ -116,7 +116,7 @@ impl Viewport {
             root.focus(window, cx);
         }
         if self.batch.handles.is_empty() {
-            self.batch.handles = [Action::Epic, Action::All, Action::Undo]
+            self.batch.handles = [Action::Epic, Action::All]
                 .into_iter()
                 .map(|action| (action, cx.focus_handle().tab_stop(true)))
                 .collect();
@@ -160,15 +160,6 @@ impl Viewport {
                 Action::All if !ids.is_empty() && self.diagrams().len() > 1 => {
                     format!("All epics · Approve {}", ids.len())
                 }
-                Action::Undo if let Some((receipt, _)) = &self.batch.receipt => {
-                    let count = receipt.ids().len();
-                    row = row.child(
-                        div()
-                            .text_color(rgb(t.closed))
-                            .child(format!("Approved {count}")),
-                    );
-                    "Undo".to_owned()
-                }
                 Action::Epic | Action::All | Action::Undo => continue,
             };
             #[cfg(test)]
@@ -201,6 +192,19 @@ impl Viewport {
             #[cfg(test)]
             let button = super::measured_target(test_label, button, cx);
             row = row.child(button);
+        }
+        if let Some((receipt, _)) = &self.batch.receipt {
+            row = row.child(crate::go::receipts::row(
+                Action::Undo.id().into(),
+                format!("Approved {}", receipt.ids().len()),
+                t,
+                cx,
+                |shell, cx| {
+                    shell.handled_release = true;
+                    shell.click(Some(Action::Undo.id()));
+                    shell.run_batch(Action::Undo, &BTreeSet::new(), cx);
+                },
+            ));
         }
         let mut bar = div()
             .flex()

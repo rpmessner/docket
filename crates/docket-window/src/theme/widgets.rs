@@ -60,27 +60,10 @@ icons! {
     Monitor => "monitor", Refresh => "refresh-cw", Server => "server", Square => "square",
     PanelRightClose => "panel-right-close", PanelRightOpen => "panel-right-open",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
+    Plus => "plus", Minus => "minus",
 }
 
 impl Theme {
-    pub(crate) fn compact_button(
-        self,
-        id: impl Into<gpui::ElementId>,
-        label: String,
-        active: bool,
-    ) -> gpui::Stateful<Div> {
-        self.button(id, label, active)
-            .min_h(px(28.))
-            .h_auto()
-            .max_w_full()
-            .px_2()
-            .py_1()
-            .rounded(px(7.))
-            .text_size(px(12.))
-            .line_height(px(17.))
-            .whitespace_normal()
-    }
-
     pub(crate) fn pill(self, color: u32) -> Div {
         div()
             .flex()

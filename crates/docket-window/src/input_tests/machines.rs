@@ -49,8 +49,8 @@ fn closing_a_pending_check_does_not_redirect_a_late_reply() {
 }
 
 #[test]
-fn picker_shortens_before_scrolling_projects() {
-    let measure = |width, scrolls| {
+fn picker_follows_the_project_tabs_without_repeating_the_current_project() {
+    for width in [520., 657., 658., 660., 720., 1198.] {
         let mut s = Session::sized(width, 720.);
         s.shell.update(&mut s.app, |shell, _| {
             shell.machines.strip_fixture(&["laptop", "workbench"]);
@@ -58,22 +58,14 @@ fn picker_shortens_before_scrolling_projects() {
         s.draw();
         let projects = s.bounds("Project scroller");
         let beta = s.bounds("repo frame beta");
-        if scrolls {
-            assert!(beta.left() >= projects.right());
-        } else {
-            assert!(beta.right() <= projects.right());
-        }
+        assert!(beta.right() <= projects.right());
         let picker = s.bounds("Project picker");
         assert!(picker.left() >= projects.right() && picker.right() <= gpui::px(width));
-        assert!(picker.contains(&s.bounds("project mark alpha a").center()));
-        s.bounds("picker text").size.width
-    };
-    let full = measure(720., false);
-    let shortened = measure(660., false);
-    let minimum = measure(658., false);
-    assert!(full > shortened && shortened > minimum);
-    assert!(minimum >= gpui::px(27.));
-    assert_eq!(measure(657., true), minimum);
+        let mark = s.bounds("project mark alpha a").center();
+        assert!(projects.contains(&mark) && !picker.contains(&mark));
+        let local = s.bounds("Local machine");
+        assert_eq!(projects.top() > local.bottom(), width < 900.);
+    }
 }
 
 #[test]
@@ -104,7 +96,7 @@ fn inline_machine() {
             if stage == "overflow" && width == 658 {
                 let projects = s.bounds("Project scroller");
                 assert!(s.bounds("repo frame alpha").right() <= projects.right());
-                assert!(s.bounds("repo frame beta").left() >= projects.right());
+                assert!(s.bounds("repo frame beta").right() <= projects.right());
             }
             capture(&mut s, width, stage);
         }
@@ -860,7 +852,15 @@ fn machine_switch() {
             s.bounds("Pull requests")
                 .contains(&s.bounds("Pull requests badge 1").center())
         );
-        assert!(s.bounds("Project picker").right() >= gpui::px(f32::from(width) - 16.));
+        let picker = s.bounds("Project picker");
+        assert!(
+            picker.left() >= s.bounds("alpha").right()
+                && picker.right() <= gpui::px(f32::from(width))
+        );
+        assert_eq!(
+            picker.top() > s.bounds("Local machine").bottom(),
+            width == 658
+        );
         assert!(
             s.bounds("alpha")
                 .contains(&s.bounds("alpha badge 2").center())

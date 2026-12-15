@@ -172,23 +172,40 @@ impl Shell {
         let bar = div().flex().items_center().flex_none().gap_2();
         if self.screen.document() {
             return bar
-                .when_some(self.ticket_id(), |bar, id| {
-                    bar.child(
-                        t.button("back", format!("Back to {id}"), false)
-                            .bg(rgb(t.background))
-                            .text_color(rgb(t.accent))
+                .map(crate::hit!("document dock"))
+                .p_2()
+                .rounded(px(8.))
+                .bg(rgb(t.chrome))
+                .when_some(self.ticket_id(), |d, id| {
+                    d.child(kit::icon_button(
+                        t,
+                        "back",
+                        "Back to ticket",
+                        Icon::Left,
+                        32.,
+                        kit::State::Rest,
+                        cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx)),
+                    ))
+                    .child(
+                        div()
+                            .map(crate::hit!("document ticket"))
                             .min_w_0()
                             .truncate()
-                            .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
+                            .text_sm()
+                            .text_color(rgb(t.accent))
+                            .child(id.to_owned()),
                     )
                 })
                 .child(div().flex_1())
-                .child(
-                    t.button("close", "Close".into(), false)
-                        .flex_none()
-                        .bg(rgb(t.background))
-                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx))),
-                );
+                .child(kit::icon_button(
+                    t,
+                    "close",
+                    "Close",
+                    Icon::Error,
+                    32.,
+                    kit::State::Rest,
+                    cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx)),
+                ));
         }
         let scrolled = self.scroll.drawer.offset().y < px(0.);
         let id = self.ticket_id().unwrap_or_default().to_owned();
@@ -266,7 +283,7 @@ impl Shell {
                     .px(self.reader_gutter())
                     .gap_2()
             })
-            .child(self.reader_bar(t, ticket, cx))
+            .when(!document, |d| d.child(self.reader_bar(t, ticket, cx)))
             .children(self.evidence.error.as_ref().map(|e| {
                 div()
                     .map(crate::hit!("reader error"))
@@ -293,6 +310,7 @@ impl Shell {
                     .filter(|ticket| !document && ticket.status() != Status::Closed)
                     .map(|ticket| self.reader_approval(repo, ticket, t, cx)),
             )
+            .when(document, |d| d.child(self.reader_bar(t, ticket, cx)))
     }
     fn question_link(
         &self,

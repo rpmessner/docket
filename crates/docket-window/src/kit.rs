@@ -452,6 +452,42 @@ fn menu(button: Button, t: Theme, state: State) -> Button {
             },
         ))
 }
+/// A composite tab can contain marks, counts and status text. Only the
+/// selected tab participates in Tab traversal; its list handles arrows.
+pub(crate) fn rail_tab(
+    t: Theme,
+    id: impl Into<ElementId>,
+    label: String,
+    selected: bool,
+    enabled: bool,
+    compact: bool,
+) -> Button {
+    let state = State::from(selected);
+    let button = face(t, Kind::Tab, t.accent, state)
+        .px(px(if compact { 4. } else { 10. }))
+        .when(selected, |d| d.border_0().border_b_2())
+        .id(id)
+        .role(Role::Tab)
+        .aria_label(label)
+        .aria_selected(selected);
+    if !enabled {
+        return button.cursor_default();
+    }
+    button
+        .focusable()
+        .tab_stop(selected)
+        .cursor_pointer()
+        .hover(|d| {
+            if selected {
+                d.bg(rgb(t.wash(t.accent, 22)))
+            } else {
+                hover(d, t, Kind::Tab, t.accent)
+            }
+        })
+        .active(|d| pressed(d, t, Kind::Tab, t.accent))
+        .focus_visible(|d| ring(d, t))
+}
+
 fn tab(button: Button, state: State) -> Button {
     button.aria_selected(state == State::On)
 }
@@ -470,8 +506,14 @@ pub(crate) struct Tool {
     state: State,
     icon: Icon,
     icon_size: f32,
+    tip_offset: Option<(f32, f32)>,
 }
 impl Tool {
+    /// Pin both pointer and keyboard tips relative to the button, clear of adjacent content.
+    pub(crate) fn tip_at(mut self, left: f32, top: f32) -> Self {
+        self.tip_offset = Some((left, top));
+        self
+    }
     pub(crate) fn trailing(mut self, icon_size: f32, badge: Option<Div>) -> Self {
         self.icon_size = icon_size;
         self.button = self
@@ -494,7 +536,9 @@ impl RenderOnce for Tool {
             assert_eq!(node.label(), Some(name));
         }
         let focus = w
-            .use_keyed_state(self.id, cx, |_, cx| cx.focus_handle().tab_stop(true))
+            .use_keyed_state(self.id.clone(), cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
             .read(cx)
             .clone();
         let focused =
@@ -513,21 +557,40 @@ impl RenderOnce for Tool {
         if focused {
             square = ring(square, t);
         }
+        let hovered = self
+            .tip_offset
+            .map(|_| w.use_keyed_state(self.id, cx, |_, _| false));
+        let show_tip = focused || hovered.as_ref().is_some_and(|h| *h.read(cx));
         self.button
             .when(self.state != State::Disabled, |d| {
                 d.track_focus(&focus)
                     .tab_stop(true)
                     .cursor_pointer()
                     .group("rail-tool")
-                    .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(name.into(), t)).into())
+                    .map(|d| {
+                        if let Some(hover) = hovered {
+                            d.on_hover(move |over, _, cx| {
+                                hover.update(cx, |shown, cx| {
+                                    *shown = *over;
+                                    cx.notify();
+                                });
+                            })
+                        } else {
+                            d.tooltip(move |_, cx| {
+                                cx.new(|_| crate::connection::Tip(name.into(), t)).into()
+                            })
+                        }
+                    })
             })
             .child(square.group_hover("rail-tool", |s| hover(s, t, Kind::Tool, t.accent)))
-            .when(focused, |d| {
+            .when(show_tip, |d| {
                 d.child(gpui::deferred(
                     div()
                         .absolute()
-                        .right_0()
-                        .top(px(34.))
+                        .map(|tip| match self.tip_offset {
+                            Some((left, top)) => tip.left(px(left)).top(px(top)).w(px(144.)),
+                            None => tip.right_0().top(px(34.)),
+                        })
                         .child(cx.new(|_| crate::connection::Tip(name.into(), t))),
                 ))
             })
@@ -555,6 +618,7 @@ pub(crate) fn icon_button(
         .justify_center()
         .when(state != State::Disabled, |d| d.on_click(click));
     Tool {
+        tip_offset: None,
         id,
         button,
         name,

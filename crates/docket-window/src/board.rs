@@ -77,7 +77,8 @@ impl Item for Project {
                         .text_color(rgb(t.accent))
                         .child(id.clone()),
                 )
-                .child(crate::number::board_copy(id, t))
+                .map(crate::hit!(format!("Reveal number {id}")))
+                .child(crate::number::beside_number(id, t))
         });
         if self.group() == EpicGroup::Finished {
             return row
@@ -704,11 +705,9 @@ impl Theme {
             };
             let label = format!("{title} ({count})");
             labels.push(label.clone());
-            row = row.child(
-                div()
-                    .child(label)
-                    .when_some(project.id, |d, id| crate::number::line(d, &id, self)),
-            );
+            row = row.child(div().child(label).when_some(project.id, |d, id| {
+                crate::number::rail_line(d, &id, &id, self)
+            }));
         }
         if format!("Finished projects: {}", labels.join(" · ")) == summary {
             row
@@ -768,7 +767,7 @@ impl Theme {
             heading = heading.child(
                 title
                     .id(SharedString::from(id.clone()))
-                    .map(|row| crate::number::reveal(row, &id, false, self))
+                    .map(|row| crate::number::rail_reveal(row, &id, self))
                     .cursor_pointer()
                     .hover(|s| s.text_color(rgb(self.accent)))
                     .on_click(cx.listener(move |shell, _, _, cx| {
@@ -812,7 +811,7 @@ impl Theme {
                 card.compact
                     .as_ref()
                     .is_some_and(|label| !label.starts_with(&card.ticket.id)),
-                |d| d.child(crate::number::board_copy(&card.ticket.id, self)),
+                |d| d.child(crate::number::beside_number(&card.ticket.id, self)),
             )
     }
 

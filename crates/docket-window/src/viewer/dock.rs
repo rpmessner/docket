@@ -1,0 +1,218 @@
+use super::{Event, Gallery, Shell, Theme, Viewer};
+use crate::{
+    kit::{self, State},
+    theme::Icon,
+};
+use gpui::{Div, ElementId, Role, Stateful, Toggled, div, prelude::*, px, rgb};
+
+// Viewer arrows navigate the gallery even with focus on a segment. Use the
+// Rail face without choice's left/right focus traversal.
+pub(crate) fn segment(
+    t: Theme,
+    id: impl Into<ElementId>,
+    label: String,
+    on: bool,
+) -> Stateful<Div> {
+    kit::control(t, id, label, kit::Kind::Sort, t.accent, on.into())
+        .role(Role::RadioButton)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .max_w_full()
+        .min_w_0()
+        .truncate()
+}
+impl Viewer {
+    pub(super) fn pair_reason(&self) -> Option<&'static str> {
+        if !matches!(self.gallery, Gallery::Screenshots(_)) {
+            None
+        } else if self.changes.is_empty() {
+            Some("No complete Before / After rows. Showing single screenshots.")
+        } else if self.after_only() {
+            Some("After only · No Before for this change.")
+        } else {
+            None
+        }
+    }
+    pub(super) fn external_button(&self, index: usize, t: Theme, cx: &Context<Shell>) -> kit::Tool {
+        let name = match self.gallery {
+            Gallery::Files(..) => "Open in image viewer",
+            Gallery::Screenshots(_) => "Open in browser",
+        };
+        kit::icon_button(
+            t,
+            ("original", index),
+            name,
+            Icon::ExternalLink,
+            32.,
+            State::Rest,
+            cx.listener(move |s, _, _, cx| {
+                let Some(v) = &mut s.viewer else { return };
+                let Some(path) = v.paths.get(index) else {
+                    return;
+                };
+                let target = match &v.gallery {
+                    Gallery::Files(root, _) => crate::evidence::desktop_image(root, path),
+                    Gallery::Screenshots(_) => Ok(path.into()),
+                };
+                match target {
+                    Ok(path) => {
+                        s.evidence.external(path);
+                        s.evidence.launch(cx);
+                    }
+                    Err(error) => v.error = Some(error),
+                }
+                cx.notify();
+            }),
+        )
+    }
+    fn page(&self, comparisons: bool, name: Option<String>) -> Option<(usize, usize, String)> {
+        if !comparisons {
+            return Some((
+                self.index,
+                self.paths.len(),
+                name.unwrap_or(self.path()?.to_owned()),
+            ));
+        }
+        let (i, c) = self.current()?;
+        let caption = if c.after.is_none() {
+            "No matching screenshot. Showing this image alone.".into()
+        } else if let Some(name) = name {
+            name
+        } else if c.after == Some(c.first) {
+            if c.caption.is_empty() {
+                "New".into()
+            } else {
+                format!("New · {}", c.caption)
+            }
+        } else {
+            c.caption.clone()
+        };
+        Some((i, self.changes.len(), caption))
+    }
+    fn tools(&self, count: String, comparisons: bool, t: Theme, cx: &Context<Shell>) -> Div {
+        let tool = |name: &'static str, icon, event| {
+            let state = if (event == Event::Reduce && self.zoom == 1)
+                || (event == Event::Enlarge && self.zoom == 8)
+            {
+                State::Disabled
+            } else {
+                State::from(event == Event::Reset && self.zoom == 1)
+            };
+            let button = kit::icon_button(
+                t,
+                name,
+                name,
+                icon,
+                32.,
+                state,
+                cx.listener(move |s, _, _, cx| s.viewer_input(event, cx)),
+            );
+            div()
+                .flex_none()
+                .id(gpui::SharedString::from(format!("viewer-{name}")))
+                .when(state == State::Disabled, |d| {
+                    d.tooltip(move |_, cx| {
+                        cx.new(|_| crate::connection::Tip(name.into(), t)).into()
+                    })
+                })
+                .child(button)
+        };
+        let row = || div().flex().flex_none().items_center().gap_1();
+        let pages = row()
+            .child(tool("Previous", Icon::Left, Event::Previous))
+            .child(
+                div()
+                    .map(crate::hit!(count.clone()))
+                    .px_1()
+                    .text_color(rgb(t.foreground))
+                    .child(count),
+            )
+            .child(tool("Next", Icon::Right, Event::Next));
+        let zoom = row()
+            .child(tool("Zoom out", Icon::Minus, Event::Reduce))
+            .child(tool("Fit", Icon::Scan, Event::Reset))
+            .child(tool("Zoom in", Icon::Plus, Event::Enlarge));
+        let end = row()
+            .when(!comparisons, |d| {
+                d.child(self.external_button(self.index, t, cx))
+            })
+            .child(tool("Close", Icon::Error, Event::Close));
+        row()
+            .max_w_full()
+            .justify_center()
+            .gap_3()
+            .flex_wrap()
+            .child(pages)
+            .child(
+                row()
+                    .gap_3()
+                    .child(zoom)
+                    .child(div().w(px(1.)).h(px(20.)).bg(rgb(t.border)))
+                    .child(end),
+            )
+    }
+}
+impl Shell {
+    pub(super) fn viewer_dock(
+        &self,
+        v: &Viewer,
+        comparisons: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let (options, name) = self.design_toolbar(v.path()?, t, cx).unzip();
+        let (index, total, caption) = v.page(comparisons, name)?;
+        let count = format!("{} of {total}", index.saturating_add(1));
+        let controls = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_wrap()
+            .w_full()
+            .gap_3()
+            .children(self.mode_switch(v, t, cx))
+            .when(comparisons, |d| d.children(Self::side_switch(v, t, cx)))
+            .child(v.tools(count, comparisons, t, cx));
+        Some(
+            div()
+                .map(crate::hit!("viewer dock"))
+                .flex()
+                .flex_col()
+                .flex_none()
+                .items_center()
+                .rounded(px(10.))
+                .mx_3()
+                .mb_2()
+                .border_1()
+                .border_color(rgb(t.border))
+                .bg(rgb(t.chrome))
+                .text_size(px(13.))
+                .gap_2()
+                .p_2()
+                .children(options)
+                .when(!caption.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .map(crate::hit!("viewer caption"))
+                            .w_full()
+                            .truncate()
+                            .text_center()
+                            .text_color(rgb(t.muted))
+                            .child(caption),
+                    )
+                })
+                .child(controls)
+                .when_some(v.pair_reason(), |d, reason| {
+                    d.child(
+                        div()
+                            .max_w_full()
+                            .text_center()
+                            .text_xs()
+                            .text_color(rgb(t.muted))
+                            .map(crate::hit!(reason))
+                            .when(v.after_only(), |line| line.map(crate::hit!("After only")))
+                            .child(reason),
+                    )
+                }),
+        )
+    }
+}

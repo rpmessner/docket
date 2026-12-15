@@ -87,8 +87,12 @@ fn paired_pull_changes() {
         capture(&mut s, width.into(), "pull-paired");
         let reopened = Shell::empty(Some(Journal(s.dir.path().to_owned())));
         assert_eq!(reopened.screenshot_mode, crate::paired::mode::State::Paired);
-        let before = s.bounds("Before");
-        let after = s.bounds("After");
+        let before = s.bounds("Pane Before");
+        let after = s.bounds("Pane After");
+        s.hit("Select Before");
+        assert_eq!(s.state().viewer.as_deref(), Some(FIRST));
+        s.hit("Select After");
+        assert_eq!(s.state().viewer.as_deref(), Some(SECOND));
         if width == 658 {
             assert!(before.bottom() < after.top());
         } else {
@@ -102,7 +106,7 @@ fn paired_pull_changes() {
         assert_eq!(s.state().viewer.as_deref(), Some(third.as_str()));
         assert!(!s.visible("Before"));
         capture(&mut s, width.into(), "pull-new");
-        s.hit("Open in browser ↗");
+        s.hit("Open in browser");
         assert_eq!(s.state().recorded_open.as_deref(), Some(third.as_str()));
         assert!(s.state().viewer.is_some());
         s.list_key("escape");
