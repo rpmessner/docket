@@ -195,8 +195,8 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                 .ok_or_else(|| usage("missing pull URL"))?;
             let record = docket_core::pull::Approval::read(url)?;
             match (json, record) {
-                (true, Some(record)) => output::json(&record),
-                (true, None) => output::json(&Missing {
+                (true, Some(record)) => watch_json(record),
+                (true, None) => watch_json(Missing {
                     pull: url,
                     approved: false,
                 }),
@@ -216,6 +216,19 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Read => read(&args)?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn watch_json<T: serde::Serialize>(decision: T) -> io::Result<()> {
+    #[derive(serde::Serialize)]
+    struct Report<T> {
+        approval_store: &'static str,
+        #[serde(flatten)]
+        decision: T,
+    }
+    output::json(&Report {
+        approval_store: "watch",
+        decision,
+    })
 }
 
 fn coordinator(json: bool) -> Result<(), CliError> {

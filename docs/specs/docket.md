@@ -323,8 +323,10 @@ Rules, in the owner's terms:
     pull. Require `approved: true`, `by: "owner"`, `source: "window"`, a timestamp `at`,
     `kind: "confirm"`, `status: "answered"`, `answer: "accept"`, exact `pull` and that URL
     alone in `evidence`, and `head` equal to GitHub's current head. `show` reports the latest local
-    receipt, not a live lookup. It is not evidence for the question-based guard. Missing means
-    `approved: false`; invalid records fail. Neither a
+    receipt, not a live lookup. JSON always includes `approval_store: "watch"` on success.
+    A merge does not change the result: a receipt still gives `approved: true`; no receipt
+    gives `approved: false` even if a question approved the merged head. Neither value
+    reports merge state or authorizes another merge. Invalid records fail. Neither a
     message nor a successful exit alone authorizes merging. This trusts local files, not
     authenticated authorship. It does not change external merge hooks.
 
@@ -628,8 +630,8 @@ Screen states and their words:
     | Use epic approval | Inherit approval from an approved epic or stay in Backlog and explain why. |
 
     Closing in a linked worktree keeps the shared mark. `check` warns that it is stale there.
-    Closing in the main checkout clears it. When the coordinator brings the closed file to
-    main, run `docket check --clean-closed ID` there. Under the write and store locks, verify
+    Closing in the main checkout clears it. Only coordinators run
+    `docket check --clean-closed ID`, in the main checkout once the ticket is closed there. Under the write and store locks, verify
     the named ticket is closed, then remove only its stale mark. No owner flag is needed.
     Repeating succeeds. Refuse a linked checkout, missing ticket or any non-closed status.
     Go marks are shared, but ticket files belong to one checkout. Run `go` (grant, clear or
