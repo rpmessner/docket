@@ -344,6 +344,10 @@ Rules, in the owner's terms:
     ticket text rendered as Markdown; a document opens in the same drawer with a way back. A ticket with
     an open question shows a link to it, and its graph node carries a badge.
 26. (agent call) The window follows the Omarchy theme where it can read it, else a built-in dark theme.
+    Use primary text for row titles, including those that open a reader. Show the link on hover
+    for individually clickable titles. Reserve accent for actions, links and interaction feedback.
+    Closed work uses a neutral tone. Blend secondary text toward the background, keeping at
+    least 4.5:1 contrast on both the window and cards where the palette permits.
 27. (agent call) Live updates: file changes under the watched repos redraw within one second. Herdr
     terminal state is read on a slow poll only while the window is visible.
 

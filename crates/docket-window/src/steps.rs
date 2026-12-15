@@ -445,7 +445,7 @@ impl Shell {
                 div()
                     .min_w_0()
                     .text_size(px(13.))
-                    .text_color(rgb(t.accent))
+                    .text_color(rgb(t.foreground))
                     .child(StepText.plain(cx, text.to_owned())),
             )
     }

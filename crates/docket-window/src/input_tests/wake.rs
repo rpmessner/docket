@@ -1491,6 +1491,43 @@ fn board_fixture(width: f32, count: usize) -> Session {
     s
 }
 
+#[test]
+fn type_hierarchy() {
+    use crate::theme::Theme;
+    let light = Theme::parse(
+        "background='#eff1f5'\nforeground='#4c4f69'\nlighter_background='#e6e9ef'\nselection='#ccd0da'\nlight_foreground='#5c5f77'\naccent='#1e66f5'\nblue='#1e66f5'\nyellow='#df8e1d'\nred='#d20f39'\ngreen='#40a02b'",
+    );
+    for width in [658., 1198.] {
+        for (name, theme) in [("dark", Theme::default()), ("light", light)] {
+            let mut s = board_fixture(width, 5);
+            for (view, target) in [
+                ("Board", "tile-test-1"),
+                ("Go", "read go test-1.1"),
+                ("Backlog tab", "read backlog test-3.1"),
+            ] {
+                if width < 860. && view != "Board" {
+                    s.hit(if view == "Go" { "Decisions" } else { "Tickets" });
+                }
+                s.hit(view);
+                s.shell.update(&mut s.app, |shell, cx| {
+                    shell.model.as_mut().unwrap().theme = theme;
+                    cx.notify();
+                });
+                s.draw();
+                assert!(s.visible(target), "{name} {width}: {target}");
+                if let Some(dir) = env::var_os("DOCKET_TYPE_SHOTS") {
+                    let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+                    let file = format!("{name}-{width}-{}.png", view.replace(" tab", ""));
+                    fs::File::create_new(Path::new(&dir).join(file))
+                        .unwrap()
+                        .write_all(&png)
+                        .unwrap();
+                }
+            }
+        }
+    }
+}
+
 fn resume_graph(s: &mut Session) {
     let before = s.state();
     s.hit("Board");
