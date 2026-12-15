@@ -185,7 +185,7 @@ fn outside_press_and_scroll_dismiss_without_opening() {
     assert!(!s.visible("menu Open ticket"));
     assert_eq!(s.state().screen, "Dashboard");
     s.right("test-1.1");
-    s.wheel(5.);
+    s.scroll_at(5., 12.);
     s.draw();
     assert!(!s.visible("menu Open ticket"));
 }

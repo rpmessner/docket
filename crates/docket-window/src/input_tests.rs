@@ -13,6 +13,7 @@ mod colours;
 mod design;
 mod divider;
 mod finished;
+mod graph_input;
 mod history;
 mod list;
 mod menu;
@@ -722,9 +723,12 @@ impl Session {
         self.shell.update(&mut self.app, |s, _| s.state())
     }
     fn wheel(&mut self, x: f32) {
-        self.scroll_at(x, 12.);
+        self.scroll_delta_at(x, ScrollDelta::Lines(point(0., 1.)));
     }
     fn scroll_at(&mut self, x: f32, delta: f32) {
+        self.scroll_delta_at(x, ScrollDelta::Pixels(point(px(0.), px(delta))));
+    }
+    fn scroll_delta_at(&mut self, x: f32, delta: ScrollDelta) {
         let position = point(px(x), px(350.));
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position,
@@ -732,7 +736,7 @@ impl Session {
         }));
         self.dispatch(PlatformInput::Scroll(ScrollEvent {
             position,
-            delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+            delta,
             ..Default::default()
         }));
     }
@@ -857,7 +861,7 @@ fn evidence_opens_in_place_without_replacing_the_question() {
         session.state().recorded_open.as_deref(),
         root.join("b.png").to_str()
     );
-    session.wheel(825.);
+    session.scroll_at(825., 12.);
     session.draw();
     session.click(680., 350.);
     assert!(session.state().viewer.is_some(), "zoom fills the letterbox");
@@ -2707,9 +2711,9 @@ fn pan_is_one_press_and_one_end_with_the_final_pan() {
 #[test]
 fn scroll_burst_sums_deltas_and_keeps_last_position() {
     let mut test = Session::open();
-    test.wheel(210.);
+    test.scroll_at(210., 12.);
     test.wait(100);
-    test.wheel(230.);
+    test.scroll_at(230., 12.);
     test.wait(151);
     let events = test.records();
     let scrolls: Vec<_> = events
