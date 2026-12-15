@@ -610,7 +610,10 @@ fn new_decision_batch() {
     reload_override(&mut s);
     let root = s.dir.path().join("alpha");
     for title in ["Remember folder", "Remember tab"] {
-        docket_core::Repository::write(&root, |repo| repo.new_task(title.into(), None)).unwrap();
+        docket_core::Repository::write(&root, |repo| {
+            super::proposed_task(repo, title.into(), None)
+        })
+        .unwrap();
     }
     reload_override(&mut s);
     reload_override(&mut s);
@@ -2578,7 +2581,7 @@ fn closed_dependant_labels_its_open_blocker_in_review() {
         .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
         .unwrap();
     docket_core::Repository::write(&root, |repo| {
-        let mut task = repo.new_task("Completed work".into(), Some("test-1".into()))?;
+        let mut task = super::proposed_task(repo, "Completed work".into(), Some("test-1".into()))?;
         task.blocked_by.push("test-1.1".into());
         task.transition(docket_core::status::Event::Close, "2026-12-14");
         task.close_reason = Some("Done".into());
@@ -2871,11 +2874,24 @@ fn go_tab_batch_only_marks_the_reviewed_waiting_set() {
         .append(true)
         .open(&first)
         .unwrap()
-        .write_all(b"New information.\n")
+        .write_all(b"## Details\nNew information.\n")
         .unwrap();
     s.hit("Confirm");
     s.bounds("Not saved. alpha: Ready work changed. Review Work approvals. Try again.");
     assert_eq!(marked(), Vec::<String>::new());
+    fs::File::create(&first)
+        .unwrap()
+        .write_all(template.replace("## Touches", "## Other").as_bytes())
+        .unwrap();
+    reload(&mut s, None);
+    s.hit("Approve all ready");
+    s.hit("Confirm");
+    s.bounds("Not saved. test-1.1: Missing: ## Touches. Try again.");
+    assert_eq!(marked(), Vec::<String>::new());
+    fs::File::create(&first)
+        .unwrap()
+        .write_all(template.as_bytes())
+        .unwrap();
     reload(&mut s, None);
     s.hit("Approve all ready");
     s.hit("Confirm");
@@ -3170,7 +3186,7 @@ fn step_questions(s: &mut Session) {
     let _question = s.ask(None);
 }
 fn step_tickets(alpha: &Path) {
-    let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+    let template = super::COMPLETE;
     for (id, title, status) in [
         ("test-2", "Verify the first backup", "open"),
         ("test-3", "Retire the old drive", "deferred"),
