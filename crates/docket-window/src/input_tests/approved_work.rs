@@ -500,6 +500,12 @@ fn approved_work_keyboard() {
     assert_eq!(focused(&mut s), previous);
     s.hit("Work approvals");
     s.list_key("tab");
+    let first = focused(&mut s);
+    assert_ne!(first, previous);
+    s.list_key("tab");
+    assert_ne!(focused(&mut s), first);
+    s.list_key("shift-tab");
+    assert_eq!(focused(&mut s), first);
     s.list_key("enter");
     assert!(!s.visible("Remove Go test-5"));
     s.list_key("enter");

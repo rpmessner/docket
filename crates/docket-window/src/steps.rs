@@ -180,6 +180,24 @@ pub(super) fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> 
         Some(Ok(ts)) => ts.to_zoned(jiff::tz::TimeZone::system()).date().to_string(),
         Some(Err(_)) | None => "Date unavailable".to_owned(),
     };
+    let label = outcome(record.state);
+    let prefix = format!("{date} · ");
+    let suffix = format!(" · {}", record.instruction);
+    let runs = (record.state == State::CannotDo).then(|| {
+        let run = |text: &str, color| {
+            let mut run = gpui::TextStyle::default().to_run(text.len());
+            if let Some(family) = docket_platform::bundled_ui_font() {
+                run.font.family = family.into();
+            }
+            run.color = rgb(color).into();
+            run
+        };
+        vec![
+            run(&prefix, t.foreground),
+            run(label, t.colors[2]),
+            run(&suffix, t.foreground),
+        ]
+    });
     div()
         .relative()
         .map(crate::hit!(format!("history {}", record.id)))
@@ -191,13 +209,11 @@ pub(super) fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> 
         .when(record.state == State::Done, |d| {
             d.child(crate::theme::Icon::Check.draw(13., t.closed))
         })
-        .child(div().min_w_0().truncate().child(StepText.plain(
+        .child(div().min_w_0().truncate().child(StepText.styled(
             cx,
-            format!(
-                "{date} · {} · {}",
-                outcome(record.state),
-                record.instruction
-            ),
+            format!("{prefix}{label}{suffix}").into(),
+            runs,
+            std::convert::identity,
         )))
         .when_some(record.result.as_ref(), |row, result| {
             row.child(
@@ -231,7 +247,12 @@ impl Shell {
             .count()
     }
     pub(super) fn step_list(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let mut list = div().flex().flex_col().flex_none().px_4();
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .px_4()
+            .on_key_down(cx.listener(Self::approval_tab));
         let Some(repo) = self.repo() else {
             return list;
         };
@@ -402,20 +423,15 @@ impl Shell {
             });
             return self.rich_step(r, details, heading, links, t, cx);
         }
-        let row = div()
+        let text = div()
             .flex()
             .flex_col()
-            .flex_none()
             .gap_1()
-            .py_2()
-            .border_b_1()
-            .border_color(rgb(t.border))
             .child(
                 div()
                     .flex()
                     .gap_2()
                     .items_start()
-                    .child(crate::theme::Icon::Square.draw(13., t.needs_you))
                     .child(
                         div()
                             .min_w_0()
@@ -425,13 +441,17 @@ impl Shell {
                             .when(self.steps.focus.as_ref() == Some(&r.id), |d| {
                                 d.text_color(rgb(t.accent))
                             })
+                            .map(crate::hit!(format!("Instruction {}", r.id)))
                             .child(StepText.plain(cx, r.instruction.clone())),
                     )
                     .when_some(r.ticket.clone(), |d, id| {
                         d.child(div().flex_none().text_size(px(12.)).child(link(id)))
                     }),
             )
-            .child(Self::next_action(r, StepText, t, cx))
+            .child(
+                Self::next_action(r, StepText, t, cx)
+                    .map(crate::hit!(format!("Follow-up {}", r.id))),
+            )
             .when(!links.is_empty(), |d| {
                 d.child(
                     div()
@@ -445,12 +465,21 @@ impl Shell {
             .when_some(self.steps.errors.get(&r.id), |d, error| {
                 d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
             });
-        let row = row.when_some(self.checkout_root(), |d, root| {
-            d.child(crate::menu::mark(
-                cx,
-                crate::menu::Subject::Step(root.to_owned(), r.id.clone()),
-            ))
-        });
+        let row = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_1()
+            .py_2()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .child(self.step_heading(r, text, t, cx))
+            .when_some(self.checkout_root(), |d, root| {
+                d.child(crate::menu::mark(
+                    cx,
+                    crate::menu::Subject::Step(root.to_owned(), r.id.clone()),
+                ))
+            });
         self.step_actions(r, row, t, cx)
     }
     pub(super) fn copy_command(&mut self, key: String, command: &str, cx: &mut Context<Self>) {
@@ -591,6 +620,9 @@ impl Shell {
                             .rounded(px(8.))
                             .text_size(px(12.5))
                     })
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|s| s.border_color(rgb(t.accent)))
                     .map(crate::hit!(format!("{label} {id}")))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.edit_step(key.clone(), kind, t, w, cx);
@@ -603,18 +635,75 @@ impl Shell {
         }
         row.child(actions)
     }
+    fn step_heading(&self, step: &OwnerStep, text: Div, t: Theme, cx: &Context<Self>) -> Div {
+        div()
+            .flex()
+            .items_start()
+            .gap_2()
+            .child(self.step_checkbox(step, t, cx))
+            .child(text.min_w_0().flex_1())
+    }
+    fn step_checkbox(&self, step: &OwnerStep, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let id = &step.id;
+        let name = format!("Mark done: {}", step.instruction);
+        let enabled = !self.steps.pending.contains(id)
+            && self.steps.editing.as_ref().is_none_or(|(key, _)| key != id);
+        div()
+            .id(SharedString::from(format!("check-{id}")))
+            .role(gpui::Role::CheckBox)
+            .aria_toggled(gpui::Toggled::False)
+            // Keep a 24 × 20 layout slot; the focus ring extends into the gutters.
+            .size(px(26.))
+            .flex_none()
+            .mx(px(-1.))
+            .my(px(-3.))
+            .p(px(2.))
+            .rounded(px(9.))
+            .border_2()
+            .border_color(gpui::transparent_black())
+            .when(enabled, |d| {
+                d.focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .group("step-checkbox")
+                    .focus_visible(|s| s.border_color(rgb(t.accent)))
+                    .map(crate::hit!(name.clone()))
+                    .on_click(Self::complete_step(id.clone(), cx))
+            })
+            .aria_label(name)
+            .child(
+                div()
+                    .size(px(18.))
+                    .rounded(px(5.))
+                    .border_2()
+                    .border_color(rgb(t.needs_you))
+                    .bg(rgb(t.well))
+                    .when(enabled, |d| {
+                        d.group_hover("step-checkbox", |s| s.bg(rgb(t.wash(t.needs_you, 20))))
+                    }),
+            )
+    }
     fn done_button(id: String, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
         t.button(
             SharedString::from(format!("done-{id}")),
             "Done".into(),
             true,
         )
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(|s| s.border_color(rgb(t.foreground)))
         .map(crate::hit!(format!("Done {id}")))
-        .on_click(cx.listener(move |s, event, _, cx| {
+        .on_click(Self::complete_step(id, cx))
+    }
+    fn complete_step(
+        id: String,
+        cx: &Context<Self>,
+    ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+        cx.listener(move |s, event, _, cx| {
             if s.selection.is_click(event) {
                 s.respond_step(&id, None, cx);
             }
-        }))
+        })
     }
     fn edit_step(
         &mut self,

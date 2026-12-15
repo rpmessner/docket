@@ -184,6 +184,18 @@ pub fn capture<V: Render + 'static>(
 pub use gpui_platform::current_headless_renderer;
 pub type RendererFactory = fn() -> gpui::Result<Option<Box<dyn gpui::PlatformHeadlessRenderer>>>;
 
+/// Read the current headless frame without losing pointer or keyboard focus.
+///
+/// # Errors
+/// Returns the renderer's readback error if no frame is available.
+pub fn headless_frame(
+    app: &mut HeadlessAppContext,
+    handle: gpui::AnyWindowHandle,
+) -> Result<image::RgbaImage, String> {
+    app.capture_screenshot(handle)
+        .map_err(|e| format!("offscreen readback failed: {e:#}"))
+}
+
 /// # Errors
 /// Returns the renderer or PNG encoding error after restoring the snapshot.
 pub fn capture_with_renderer<V: Render + 'static>(
@@ -210,8 +222,7 @@ pub fn capture_with_renderer<V: Render + 'static>(
         app.run_until_parked();
         app.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
             .map_err(|e| e.to_string())?;
-        app.capture_screenshot(handle)
-            .map_err(|e| format!("offscreen readback failed: {e:#}"))
+        headless_frame(&mut app, handle)
     })();
     root.update(&mut app, |snapshot, _| restore(snapshot));
     let image = result?;

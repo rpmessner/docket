@@ -451,7 +451,8 @@ Screen states and their words:
     for that ticket. Keep explicit follow-up instructions. Show explicit evidence and existing repo-relative files recognized by
     the question path rule as links. Use the document view beside the step, or in place of
     the list below 860px with Back to steps. Never launch an external opener for step links.
-    Done stays one click. Add result opens a cancelable field for a line or short paste;
+    Done stays one click. Each open local step has one checkbox before its heading, including steps with several actions. Click it or press Space or Enter while focused to do the same as Done. Tab visits the checkbox and action buttons in display order. Finished steps keep a noninteractive tick for Done and red text for Cannot do.
+    Add result opens a cancelable field for a line or short paste;
     Done & send saves the result and completes the step. Show done (n) discloses one row
     per resolved step with outcome, optional result and local date.
     Cannot do shows the muted reason after the instruction, wrapping if needed. Instructions,
