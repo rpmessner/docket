@@ -29,7 +29,7 @@ pub fn open_pulls(repo: &Repo) -> Command {
         "--limit",
         &MAX_ROWS.to_string(),
         "--json",
-        "number,title,url,headRefName,headRefOid,baseRefName,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
+        "number,title,url,headRefName,headRefOid,baseRefName,baseRefOid,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
     ])
 }
 
