@@ -18,6 +18,55 @@ pub fn command(args: &[&str]) -> Command {
 }
 
 #[must_use]
+pub fn pull_image(pull: &str, body: &str, image: &str) -> Option<Command> {
+    let endpoint = image_endpoint(pull, body, image)?;
+    Some(command(&[
+        "api",
+        "-H",
+        "Accept: application/vnd.github.raw",
+        &endpoint,
+        "--hostname",
+        "github.com",
+    ]))
+}
+
+// Only attachments or files in the pull's repository. Never arbitrary API routes.
+#[must_use]
+pub fn image_endpoint(pull: &str, body: &str, image: &str) -> Option<String> {
+    if image.len() > 4096
+        || !body.split("![").skip(1).any(|span| {
+            span.split_once("](")
+                .and_then(|(_, dest)| dest.split_once(')'))
+                .is_some_and(|(url, _)| url == image)
+        })
+    {
+        return None;
+    }
+    let safe = |s: &str| {
+        !matches!(s, "" | "." | "..")
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    if let Some(id) = image.strip_prefix("https://github.com/user-attachments/assets/") {
+        return safe(id).then(|| image.into());
+    }
+    let (slug, _) = pull_identity(pull)?;
+    let path = if let Some(raw) = image.strip_prefix("https://raw.githubusercontent.com/") {
+        raw.strip_prefix(slug)?.strip_prefix('/')?
+    } else {
+        let rest = image.strip_prefix(WEB)?.strip_prefix(slug)?;
+        rest.strip_prefix("/blob/")
+            .or_else(|| rest.strip_prefix("/raw/"))?
+    };
+    let (branch, file) = path
+        .strip_suffix("?raw=true")
+        .unwrap_or(path)
+        .split_once('/')?;
+    (safe(branch) && file.split('/').all(safe))
+        .then(|| format!("repos/{slug}/contents/{file}?ref={branch}"))
+}
+
+#[must_use]
 pub fn open_pulls(repo: &Repo) -> Command {
     command(&[
         "pr",

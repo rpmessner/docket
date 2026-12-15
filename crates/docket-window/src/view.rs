@@ -31,12 +31,13 @@ pub(crate) fn elapsed_label(seconds: u64) -> String {
     }
 }
 impl Theme {
-    pub(crate) fn read_only_note(self) -> Div {
+    pub(crate) fn read_only_note(self, name: &str) -> Div {
+        let text = format!("Read only on {name}");
         div()
             .text_sm()
             .text_color(rgb(self.muted))
-            .map(crate::hit!("Read only for now"))
-            .child("Read only for now")
+            .map(crate::hit!(text.clone()))
+            .child(text)
     }
     fn dot(self, label: String) -> Div {
         div()
