@@ -51,13 +51,15 @@ macro_rules! icons {
     };
 }
 icons! {
+    ZoomIn => "zoom-in", ZoomOut => "zoom-out", Scan => "scan",
     Check => "check", Down => "chevron-down", Left => "chevron-left", Right => "chevron-right",
     Approved => "circle-check", Files => "files", Document => "file-text",
     Branch => "git-branch", Conflict => "git-compare",
     Github => "github", Layers => "layers", Working => "loader-circle", Question => "messages-square",
+    ExternalLink => "external-link", Pin => "pin", PinOff => "pin-off",
     Monitor => "monitor", Refresh => "refresh-cw", Server => "server", Square => "square",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
-    Plus => "plus", Minus => "minus", Fit => "scan", External => "external-link",
+    Plus => "plus", Minus => "minus",
 }
 
 impl Theme {

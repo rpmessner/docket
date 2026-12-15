@@ -10,7 +10,7 @@ pub(in crate::pulls) struct Pull {
     pub(in crate::pulls) url: String,
     pub(in crate::pulls) head_ref_name: String,
     pub(in crate::pulls) head_ref_oid: String,
-    base_ref_name: String,
+    pub(in crate::pulls) base_ref_name: String,
     #[serde(default)]
     pub(in crate::pulls) base_ref_oid: String,
     #[serde(skip)]

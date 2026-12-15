@@ -41,7 +41,7 @@ impl Viewer {
             t,
             ("original", index),
             name,
-            Icon::External,
+            Icon::ExternalLink,
             32.,
             State::Rest,
             cx.listener(move |s, _, _, cx| {
@@ -129,7 +129,7 @@ impl Viewer {
             .child(tool("Next", Icon::Right, Event::Next));
         let zoom = row()
             .child(tool("Zoom out", Icon::Minus, Event::Reduce))
-            .child(tool("Fit", Icon::Fit, Event::Reset))
+            .child(tool("Fit", Icon::Scan, Event::Reset))
             .child(tool("Zoom in", Icon::Plus, Event::Enlarge));
         let end = row()
             .when(!comparisons, |d| {

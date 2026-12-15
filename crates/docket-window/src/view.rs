@@ -279,16 +279,23 @@ impl Shell {
     }
 
     fn reader_keys(&self, root: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        if !self.desk.layout.reading() || (self.viewer.is_some() && !self.decision_image()) {
-            return root;
-        }
-        // Keep List keyboard navigation alive while the reader covers Decisions.
-        let root = if let Some(search) = &self.search {
-            if !search.focus.contains_focused(w, cx)
+        let reading = self.desk.layout.reading();
+        // Restore List navigation on return, not on every redraw while tabbing in the reader.
+        if let Some(search) = &self.search {
+            let was_reading = w
+                .use_keyed_state("list-reader", cx, |_, _| false)
+                .update(cx, |previous, _| std::mem::replace(previous, reading));
+            if was_reading != reading
+                && !search.focus.contains_focused(w, cx)
                 && !self.divider_focus.as_ref().is_some_and(|h| h.is_focused(w))
             {
                 search.focus.focus(w, cx);
             }
+        }
+        if !reading || (self.viewer.is_some() && !self.decision_image()) {
+            return root;
+        }
+        let root = if self.search.is_some() {
             root
         } else {
             // Reclaim focus when the document dock (and its focused button) disappears.

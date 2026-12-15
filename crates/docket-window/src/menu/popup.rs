@@ -42,20 +42,77 @@ enum Content {
 }
 
 impl Action {
+    fn row(self, t: Theme, label: String, selected: bool) -> gpui::Div {
+        let shortcut = if self == Self::CopySelection {
+            Some("Ctrl+C")
+        } else {
+            selected.then_some("Enter")
+        };
+        crate::kit::menu_row(t, self.icon(), label, selected, shortcut)
+    }
+
     fn icon(self) -> Icon {
         match self {
             Self::OpenTicket | Self::PreviewTicket | Self::Inspect(_) => Icon::Document,
             Self::OpenQuestion => Icon::Question,
             Self::OpenPull => Icon::Branch,
-            Self::OpenGithub => Icon::Github,
+            Self::OpenGithub => Icon::ExternalLink,
             Self::ViewScreenshots => Icon::Monitor,
             Self::SendBack => Icon::Left,
             Self::SendAgain => Icon::Refresh,
             Self::CopyCommand | Self::CopySelection => Icon::Files,
             Self::SelectTab => Icon::Right,
             Self::SelectProject => Icon::Layers,
-            Self::Pin => Icon::Square,
-            Self::Unpin => Icon::Check,
+            Self::Pin => Icon::Pin,
+            Self::Unpin => Icon::PinOff,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::menu::Fix;
+
+    #[test]
+    fn every_menu_builds_kit_rows_and_activates_the_original_action() {
+        let targets = [
+            Target::Project {
+                current: false,
+                pinned: false,
+            },
+            Target::Project {
+                current: true,
+                pinned: true,
+            },
+            Target::Tab,
+            Target::Ticket { question: true },
+            Target::Question { evidence: 2 },
+            Target::Step {
+                command: true,
+                ticket: true,
+            },
+            Target::Pull {
+                screenshots: true,
+                fix: Some(Fix::Request),
+            },
+            Target::Pull {
+                screenshots: false,
+                fix: Some(Fix::Retry),
+            },
+            Target::Selection,
+        ];
+        let mut menu = Menu::default();
+        for (key, target) in targets.into_iter().enumerate() {
+            for (index, action) in items(target).into_iter().enumerate() {
+                assert_eq!(menu.handle(Input::Open(key, target)), None);
+                assert_eq!(menu.handle(Input::Hover(index)), None);
+                assert_eq!(menu.highlight(), Some(action));
+                let mut row = action.row(Theme::default(), format!("{action:?}"), true);
+                assert_eq!(row.style().size.height, Some(px(32.).into()));
+                assert_eq!(menu.handle(Input::Activate), Some((key, action)));
+                assert_eq!(menu.handle(Input::Activate), None);
+            }
         }
     }
 }
@@ -455,26 +512,19 @@ impl Shell {
 
     fn menu_panel(&self, key: &Binding, t: Theme, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         let shell = cx.entity();
-        div()
+        let width = if matches!(key.content, Content::Evidence(_)) {
+            292.
+        } else {
+            216.
+        };
+        crate::kit::menu_panel(t)
             .id("context-menu")
-            .occlude()
-            .w(px(if matches!(key.content, Content::Evidence(_)) {
-                292.
-            } else {
-                204.
-            }))
+            .w(px(width).min(Pixels::from(f64::from(
+                u32::from(self.size.width).saturating_sub(16),
+            ))))
             .max_h(Pixels::from(f64::from(
                 u32::from(self.size.height).saturating_sub(16),
             )))
-            .flex()
-            .flex_col()
-            .p(px(5.))
-            .rounded(px(11.))
-            .border_1()
-            .border_color(rgb(t.border))
-            .bg(rgb(t.surface))
-            .shadow_lg()
-            .text_size(px(12.8))
             .child(
                 canvas(
                     |_, _, _| (),
@@ -506,38 +556,13 @@ impl Shell {
                 list = list.child(div().mx(px(7.)).my(px(4.)).h(px(1.)).bg(rgb(t.border)));
             }
             let selected = self.popup.menu.highlight() == Some(*action);
-            let row = div()
+            let row = action
+                .row(t, label.clone(), selected)
                 .id(("menu-action", i))
-                .map(crate::hit!(format!("menu {label}")))
-                .flex()
-                .items_center()
-                .h(px(31.))
-                .px(px(8.))
-                .gap(px(9.))
-                .rounded(px(7.))
-                .cursor_pointer()
-                .when(selected, |d| d.bg(rgb(t.border)))
-                .child(action.icon().draw(14., t.muted))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_ellipsis_middle()
-                        .child(label.clone()),
-                )
                 .when(label.len() > 22, |d| {
                     d.tooltip(move |_, cx| {
                         cx.new(|_| crate::connection::Tip(label.clone(), t)).into()
                     })
-                })
-                .when(*action == Action::CopySelection, |d| {
-                    d.child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(t.muted))
-                            .child("Ctrl+C"),
-                    )
                 })
                 .on_mouse_move(cx.listener(move |s, _, _, cx| {
                     if !matches!(s.popup.menu, Menu::Open { at, .. } if at == i) {

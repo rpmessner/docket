@@ -157,7 +157,7 @@ fn approval_overlay_preserves_body_and_fits_window() {
         assert_eq!(s.bounds("reader body"), body);
         let menu = s.bounds("approval overlay");
         assert!(menu.left() >= gpui::px(0.) && menu.right() <= gpui::px(width));
-        assert!(menu.top() >= trigger.bottom() && menu.bottom() <= gpui::px(689.));
+        assert!(menu.bottom() <= trigger.top() && menu.top() >= body.top());
         assert_eq!(menu.right(), trigger.right());
         assert!(menu.bottom() > body.top());
         s.assert_ink("reader Approved", |t| t.colors[1]);
@@ -200,8 +200,9 @@ fn approval_menu_keyboard_and_build_lock() {
             .unwrap();
     });
     s.draw();
-    s.list_key("tab");
-    s.list_key("enter");
+    super::kit::key(&mut s, "tab");
+    super::kit::key(&mut s, "tab");
+    super::kit::key(&mut s, "enter");
     assert!(s.visible("Remove Go"));
     assert!(s.visible("Both actions are locked during a build."));
     s.hit("Move to Backlog");

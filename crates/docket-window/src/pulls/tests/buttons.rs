@@ -1,0 +1,153 @@
+use crate::pulls::{
+    Feed, Receipt, Trigger, approval::Saved, design::Evidence, forge, tests::SAMPLE,
+};
+
+use docket_core::{
+    design_review::{Capture, Change, Gap},
+    pull::sent_back::Delivery,
+};
+
+use std::sync::Arc;
+
+fn pull(state: &str, index: usize) -> crate::pulls::Pull {
+    let mut data = SAMPLE
+        .replace(
+            "Rebuild index",
+            "Restore the selected album when switching displays",
+        )
+        .replace("test-1.1-index", "docket-dnc.37.17-album");
+    if matches!(
+        state,
+        "failed" | "conflict" | "sending" | "telling" | "sent" | "retry" | "error"
+    ) {
+        data = if state == "failed" {
+            data.replace("SUCCESS", "FAILURE")
+        } else {
+            data.replace("MERGEABLE", "CONFLICTING")
+        };
+    }
+    if state == "pending" {
+        data = data.replace("MERGEABLE", "UNKNOWN");
+    }
+    let mut p = forge::parse(data.as_bytes()).unwrap().pop().unwrap();
+    // Give repeated snapshots separate receipt keys while keeping the same display number.
+    p.url.push_str(&index.to_string());
+    if state != "loading" {
+        let r = Arc::make_mut(&mut p.review);
+        r.tickets.push("docket-dnc.37.17".into());
+        r.changes.push(Change {
+            key: "album".into(),
+            description: Some("Remember selection".into()),
+        });
+        for side in ["Before", "After"] {
+            r.images.push(Capture {
+                key: "album".into(),
+                side,
+                url: format!("https://example.org/{side}.png"),
+            });
+        }
+        p.evidence = Evidence::Checked;
+    }
+    p
+}
+
+pub(crate) fn title() -> String {
+    "A long pull title ".repeat(10).chars().take(160).collect()
+}
+
+pub(crate) fn approvals(feed: &Feed, root: &std::path::Path) -> (usize, usize, bool) {
+    let cache = &feed.listings[root];
+    (
+        cache.approvals.len(),
+        feed.receipts.len(),
+        feed.receipts.values().any(|r| matches!(r, Receipt::Saving)),
+    )
+}
+
+pub(crate) fn seed(
+    feed: &mut Feed,
+    root: &std::path::Path,
+    states: &[&str],
+    long: bool,
+    now: crate::pulls::Instant,
+) {
+    let cache = feed.listings.get_mut(root).unwrap();
+    cache.approvals.clear();
+    feed.receipts.clear();
+    feed.sending.clear();
+    feed.fix_errors.clear();
+    let mut rows = Vec::new();
+    for (index, &state) in states.iter().enumerate() {
+        let mut p = pull(state, index);
+        if long {
+            p.title = title();
+        }
+        match state {
+            "checking" => p.evidence = Evidence::Checking,
+            "loading" => {
+                p.screenshots = 2;
+                feed.description.loading_fixture(&p);
+            }
+            "missing" => {
+                let r = Arc::make_mut(&mut p.review);
+                r.images.pop();
+                r.gaps.push(Gap {
+                    subject: "album".into(),
+                    item: "After",
+                    reason: "Missing".into(),
+                });
+            }
+            "download" | "trying" => {
+                p.evidence =
+                    Evidence::download_fixture(p.review.images.last().unwrap(), state == "trying");
+            }
+            "unavailable" => p.evidence = Evidence::Failed("GitHub is unavailable".into()),
+            "saving" => {
+                feed.receipts.insert(p.url.clone(), Receipt::Saving);
+            }
+            "approved" | "quiet" => {
+                cache
+                    .approvals
+                    .insert(p.url.clone(), Saved::Receipt(p.head_ref_oid.clone()));
+                if state == "approved" {
+                    feed.receipts
+                        .insert(p.url.clone(), Receipt::Sent("t42".into()));
+                }
+            }
+            "unsaved" => {
+                feed.receipts
+                    .insert(p.url.clone(), Receipt::Unsaved("Disk full".into()));
+            }
+            "sending" | "telling" => {
+                feed.sending.insert(
+                    p.key(),
+                    if state == "sending" {
+                        Receipt::Saving
+                    } else {
+                        Receipt::Telling("t42".into())
+                    },
+                );
+            }
+            "sent" | "retry" => {
+                let mut record = p.request_fix();
+                record.delivery = if state == "sent" {
+                    Delivery::Sent("t42".into())
+                } else {
+                    Delivery::Failed("t42".into())
+                };
+                p.sent_back = Some(record);
+            }
+            "error" => {
+                feed.fix_errors
+                    .insert(p.key(), "Could not save request. Try again.".into());
+            }
+            "draft" => p.is_draft = true,
+            _ => {}
+        }
+        rows.push(p);
+    }
+    cache.rows = (!states.is_empty()).then_some(rows);
+    if states.is_empty() {
+        cache.request(Trigger::Manual, now);
+    }
+}

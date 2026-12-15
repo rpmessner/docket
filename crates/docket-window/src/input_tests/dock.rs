@@ -277,6 +277,27 @@ fn dock_contains_caption_and_tools() {
     }
 }
 #[test]
+fn document_dock_returns_keyboard_to_list_reader() {
+    for width in [658, 1198] {
+        let mut s = atlas(width);
+        s.hit(ID);
+        s.hit("brief.md");
+        for name in ["Back to ticket", "Close"] {
+            let tip = format!("Tooltip {name}");
+            for _ in 0..32 {
+                kit::key(&mut s, "tab");
+                if s.visible(&tip) {
+                    break;
+                }
+            }
+            assert!(s.visible(&tip), "{width}: {tip}");
+            kit::key(&mut s, "enter");
+        }
+        assert_eq!(s.state().screen, "List");
+    }
+}
+
+#[test]
 fn dock_keyboard_names() {
     let mut s = atlas(658);
     s.hit(ID);

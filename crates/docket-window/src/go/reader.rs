@@ -1,6 +1,6 @@
 use super::{Action, Shell, approved::activate};
 use crate::{
-    Event,
+    Event, kit,
     theme::{Icon, Theme},
 };
 use docket_core::{Approval, Decision, Repository, Ticket};
@@ -147,27 +147,19 @@ impl Shell {
             Some(true) => Some("Both actions are locked during a build."),
             Some(false) => None,
         };
-        let button = t
-            .button("reader-approval", "Approval".into(), false)
-            .focusable()
-            .tab_stop(true)
-            .focus_visible(|b| b.border_1().border_color(rgb(t.accent)))
-            .text_color(rgb(t.accent))
-            .w(px(184.))
-            .justify_between()
-            .border_color(rgb(t.accent))
-            .child(Icon::Down.draw(13., t.accent).when(open, |icon| {
-                icon.with_transformation(gpui::Transformation::rotate(gpui::radians(
-                    std::f32::consts::PI,
-                )))
-            }))
-            .on_click(cx.listener(|s, _, _, cx| s.toggle_approval(cx)))
-            .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
-                if activate(e) {
-                    s.toggle_approval(cx);
-                    cx.stop_propagation();
-                }
-            }));
+        let button = kit::control(
+            t,
+            "reader-approval",
+            "Approval".into(),
+            kit::Kind::Menu,
+            t.accent,
+            open.into(),
+        )
+        .text_color(rgb(t.accent))
+        .w(px(132.))
+        .justify_between()
+        .border_color(rgb(t.accent))
+        .on_click(cx.listener(|s, _, _, cx| s.toggle_approval(cx)));
         let trigger = div()
             .relative()
             .flex_none()
@@ -177,9 +169,9 @@ impl Shell {
                     div()
                         .absolute()
                         .right_0()
-                        .top_0()
-                        .w_full()
-                        .pt(px(36.))
+                        .bottom_0()
+                        .w(px(184.))
+                        .pb(px(36.))
                         .on_mouse_down_out(cx.listener(|s, _, _, cx| {
                             s.go.menu = None;
                             cx.notify();
@@ -187,49 +179,66 @@ impl Shell {
                         .child(Self::approval_items(ticket, lock.is_some(), t, cx)),
                 ))
             });
-        let panel = div().flex_none().flex().flex_col().gap_1().text_xs().child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .text_color(rgb(color))
-                                .map(crate::hit!(format!("reader {label}")))
-                                .when_some(sign, |row, icon| row.child(icon.draw(14., color)))
-                                .child(label),
-                        )
-                        .when_some(lock, |d, reason| {
-                            d.child(
+        let panel = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_xs()
+            .bg(rgb(t.surface))
+            .px(self.reader_gutter())
+            .py_3()
+            .border_t_1()
+            .border_color(rgb(t.border))
+            .map(crate::hit!("reader footer"))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(
                                 div()
-                                    .text_color(rgb(t.colors[0]))
-                                    .map(crate::hit!(reason))
-                                    .child(reason),
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_color(rgb(color))
+                                    .map(crate::hit!(format!("reader {label}")))
+                                    .when_some(sign, |row, icon| row.child(icon.draw(14., color)))
+                                    .child(label),
                             )
-                        }),
-                )
-                .child(if choices(ticket).contains(&Choice::Move) {
-                    Self::reader_actions(id, trigger, lock.is_some(), t, cx)
-                } else {
-                    trigger
-                }),
-        );
+                            .when_some(lock, |d, reason| {
+                                d.child(
+                                    div()
+                                        .text_color(rgb(t.colors[0]))
+                                        .map(crate::hit!(reason))
+                                        .child(reason),
+                                )
+                            }),
+                    )
+                    .child(if choices(ticket).contains(&Choice::Move) {
+                        Self::reader_actions(id, trigger, lock.is_some(), t, cx)
+                    } else {
+                        trigger
+                    }),
+            );
         self.reader_feedback(panel, repo, id, t, cx)
     }
 
     fn reader_actions(id: &str, trigger: Div, locked: bool, t: Theme, cx: &Context<Self>) -> Div {
-        let button = t
-            .compact_button("reader-park", Choice::Move.label().into(), false)
-            .flex_none();
-        // Wrap the pair below the status first, then stack the buttons at the split minimum.
+        let state = if locked {
+            kit::State::Disabled
+        } else {
+            kit::State::Rest
+        };
+        let button = kit::secondary(t, "reader-park", Choice::Move.label().into(), state)
+            .px_2()
+            .text_size(px(12.));
+        let id = id.to_owned();
         div()
             .flex()
             .flex_wrap()
@@ -237,9 +246,11 @@ impl Shell {
             .items_center()
             .gap_2()
             .child(if locked {
-                button.opacity(0.5).cursor_default()
+                button.map(crate::hit!(Choice::Move.label()))
             } else {
-                Self::bind_choice(button, id, Choice::Move, t, cx)
+                button.on_click(cx.listener(move |s, _, w, cx| {
+                    s.choose_approval(id.clone(), Choice::Move, t, w, cx);
+                }))
             })
             .child(trigger)
     }
