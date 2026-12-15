@@ -162,7 +162,7 @@ fn focus_and_narrow_toggle_keep_each_selection_and_scroll() {
         if width < 860. {
             s.hit("Tickets");
         } else {
-            s.hit("Focus tickets");
+            s.hit("Hide decisions");
         }
         assert_eq!(s.state().screen, "List");
         s.hit("test-1.1");
@@ -348,8 +348,8 @@ fn repo_pull_count_reaches_approval_in_two_clicks_even_from_hidden_decisions() {
         s.draw();
         s.draw();
         if width >= 860. {
-            let height = s.bounds("Focus tickets").size.height;
-            s.hit("Focus tickets");
+            let height = s.bounds("Hide decisions").size.height;
+            s.hit("Hide decisions");
             assert_eq!(s.bounds("Show decisions").size.height, height);
         }
         s.hit("needs you alpha");
@@ -2088,7 +2088,7 @@ fn right_reader_replaces_then_returns_to_open_pull() {
 #[test]
 fn right_reader_focus_narrow_and_repo_change() {
     let mut s = Session::open();
-    s.hit("Focus tickets");
+    s.hit("Hide decisions");
     s.hit("test-1.1");
     assert!(!s.visible("Questions"));
     s.hit("Close");

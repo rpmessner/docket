@@ -140,7 +140,7 @@ fn projects(width: f32) -> Session {
     if width < 800. {
         s.hit("Tickets");
     } else {
-        s.hit("Focus tickets");
+        s.hit("Hide decisions");
     }
     s.hit("Backlog tab");
     s

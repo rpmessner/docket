@@ -171,8 +171,8 @@ fn sample(width: u16, height: f32, subject: &str) -> Session {
 }
 fn open(s: &mut Session, screen: &str) {
     if screen == "list" {
-        if s.visible("Focus tickets") {
-            s.hit("Focus tickets");
+        if s.visible("Hide decisions") {
+            s.hit("Hide decisions");
         } else if s.visible("Tickets") {
             s.hit("Tickets");
         }
@@ -259,6 +259,7 @@ fn rail_close() {
         let mut s = sample(width, 570., LONG);
         for activation in ["enter", "space"] {
             open(&mut s, "pull");
+            assert_eq!(s.bounds("Close").size, gpui::size(px(66.), px(32.)));
             for _ in 0..24 {
                 key(&mut s, "tab");
                 if s.visible("Tooltip Close") {
@@ -274,6 +275,46 @@ fn rail_close() {
         }
     }
 }
+#[test]
+fn rail_decisions_toggle() {
+    use docket_wire::{Action, Reply, Request};
+    let mut s = Session::sized(1198., 720.);
+    let transitions = [
+        ("Hide decisions", "Focused"),
+        ("Show decisions", "SplitTickets"),
+    ];
+    for (name, layout) in transitions {
+        assert_eq!(s.bounds(name).size, gpui::size(px(152.), px(32.)));
+        s.hit(name);
+        assert_eq!(s.state().layout, layout);
+    }
+    for activation in ["enter", "space"] {
+        for (name, layout) in transitions {
+            let tip = format!("Tooltip {name}");
+            for _ in 0..24 {
+                if s.visible(&tip) {
+                    break;
+                }
+                key(&mut s, "tab");
+            }
+            assert!(s.visible(&tip), "{tip}");
+            key(&mut s, activation);
+            assert_eq!(s.state().layout, layout);
+        }
+    }
+    for layout in ["Focused", "SplitTickets"] {
+        let reply = s.shell.update(&mut s.app, |shell, _| {
+            shell.request(Request::Send(Action::Focus)).0
+        });
+        assert!(matches!(reply, Reply::State(state) if state.layout == layout));
+    }
+    let mut narrow = Session::sized(658., 720.);
+    for tab in ["Decisions", "Tickets"] {
+        narrow.hit(tab);
+        assert!(!narrow.visible("Hide decisions") && !narrow.visible("Show decisions"));
+    }
+}
+
 #[test]
 fn rail_measure_list() {
     assert_eq!(LONG.chars().count(), 160);
@@ -296,6 +337,17 @@ fn rail_measure_list() {
             open(&mut s, "list");
             px(f32::from(width)) - px(7.)
         } - px(16.);
+        if width == 1198 {
+            let name = if split.is_some() {
+                "Hide decisions"
+            } else {
+                "Show decisions"
+            };
+            let tool = s.bounds(name);
+            let backlog = s.bounds("Backlog");
+            assert!(tool.left() >= backlog.right() && tool.right() <= end + px(16.));
+            assert!(tool.top() >= backlog.top() && tool.bottom() <= backlog.bottom());
+        }
         for label in [
             "Blocked",
             "Ready",
