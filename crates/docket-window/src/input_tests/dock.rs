@@ -179,20 +179,29 @@ fn comparison(width: u16) -> Session {
     s
 }
 #[test]
-#[ignore = "export whole-window viewer fixtures"]
 fn dock_windows() {
-    let out = std::path::PathBuf::from(std::env::var_os("DOCKET_DOCK_SHOTS").unwrap());
     for w in [658, 1198] {
+        let capture = |s: &mut Session, mode: &str| {
+            if let Some(dir) = std::env::var_os("DOCKET_DOCK_SHOTS") {
+                s.save_offscreen_fixture(dir, &format!("{w}-{mode}"));
+            }
+        };
         let mut s = atlas(w);
         s.hit(ID);
         s.hit("brief.md");
-        s.save_offscreen_fixture(&out, &format!("{w}-document"));
-        pictures(
-            &mut s,
-            format!("builds/{ID}/evening-service-platform-load.png"),
-        );
-        s.save_offscreen_fixture(&out, &format!("{w}-picture"));
-        comparison(w).save_offscreen_fixture(&out, &format!("{w}-compare"));
+        assert_eq!(s.state().screen, "ListDocument");
+        capture(&mut s, "document");
+        let path = format!("builds/{ID}/evening-service-platform-load.png");
+        pictures(&mut s, path.clone());
+        assert_eq!(s.state().viewer.as_deref(), Some(path.as_str()));
+        capture(&mut s, "picture");
+        let mut pair = comparison(w);
+        assert_eq!(pair.state().viewer.as_deref(), Some("peak-2.png"));
+        capture(&mut pair, "compare");
+        pair.list_key("right");
+        assert_eq!(pair.state().viewer.as_deref(), Some("station-3.png"));
+        pair.list_key("left");
+        assert_eq!(pair.state().viewer.as_deref(), Some("station-2.png"));
     }
 }
 #[test]
