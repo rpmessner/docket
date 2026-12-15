@@ -13,6 +13,127 @@ fn capture(session: &mut Session, width: u16, name: &str) {
     }
 }
 
+#[test]
+fn far_coordinators() {
+    use docket_core::remote::Presence;
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 720.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.fixture("list", vec![]);
+        });
+        s.draw();
+        s.hit("work_mac");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.fixture("connected", vec![]);
+            shell.machines.coordinator_fixture(Presence::Missing, None);
+        });
+        s.draw();
+        s.hit("Work approvals");
+        s.hit("Project picker");
+        s.hit("Choose alpha");
+        assert!(s.visible("Start"));
+        s.hit("Start");
+        assert!(!s.visible("Start"));
+        capture(&mut s, width, "starting");
+        coordinator_reply(&mut s, "start", false);
+        assert!(s.visible("Refused · Launcher unavailable"));
+        capture(&mut s, width, "start-failure");
+        s.hit("Start");
+        coordinator_reply(&mut s, "start", true);
+        assert!(s.visible("Coordinator: work_mac/t7"));
+        capture(&mut s, width, "started");
+        for (outcome, label) in [
+            ("Focused in Herdr", "focused"),
+            ("Could not focus coordinator. Check Herdr.", "focus-failure"),
+        ] {
+            s.hit("Focus");
+            assert!(s.visible(outcome) && !s.visible("Start"));
+            s.shell.update(&mut s.app, |shell, _| {
+                assert_eq!(
+                    shell.machines.recorded_focus(),
+                    ["do", "agent.focus", "--terminal", "work_mac/t7"]
+                );
+            });
+            capture(&mut s, width, label);
+        }
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.coordinator_fixture(
+                Presence::Live {
+                    address: "t7".into(),
+                },
+                None,
+            );
+            shell.machines.change_before_focus();
+        });
+        s.draw();
+        s.hit("Focus");
+        assert!(s.visible("Could not focus coordinator. Check Herdr."));
+        s.shell.update(&mut s.app, |shell, _| {
+            assert_eq!(shell.machines.recorded_focus(), Vec::<String>::new());
+            shell.machines.coordinator_fixture(Presence::Choose, None);
+        });
+        s.draw();
+        capture(&mut s, width, "choose");
+        s.hit("Use this one");
+        coordinator_reply(&mut s, "choose_coordinator", true);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.coordinator_fixture(
+                Presence::Ended {
+                    ended: docket_core::coordinator::link::Ended {
+                        address: "t7".into(),
+                        exit: 129,
+                        when: u64::try_from(jiff::Timestamp::now().as_millisecond())
+                            .unwrap()
+                            .saturating_sub(240_000),
+                    },
+                },
+                None,
+            );
+        });
+        s.draw();
+        assert!(s.visible("Start a new one"));
+        capture(&mut s, width, "resume");
+        s.hit("Resume coordinator");
+        coordinator_reply(&mut s, "resume", true);
+        assert!(s.visible("Focus"));
+        capture(&mut s, width, "resumed");
+    }
+}
+
+fn coordinator_reply(s: &mut Session, op: &str, success: bool) {
+    use docket_core::remote::{Notice, Outcome, Presence, Request};
+    s.shell.update(&mut s.app, |shell, _| {
+        let req: Request = serde_json::from_str(&shell.machines.intent()).unwrap();
+        assert_eq!(req.op, op);
+        assert_eq!(req.project, "project-a");
+        shell.machines.restart_answers(s.dir.path());
+        let live = Presence::Live {
+            address: "t7".into(),
+        };
+        let (presence, outcome) = if success {
+            (
+                live.clone(),
+                Outcome::Confirmed {
+                    version: format!("{live:?}"),
+                    at: "2026-12-14T15:00:03Z".into(),
+                    address: Some("t7".into()),
+                    notice: Notice::None,
+                },
+            )
+        } else {
+            (
+                Presence::Missing,
+                Outcome::Refused {
+                    reason: "Launcher unavailable".into(),
+                },
+            )
+        };
+        shell.machines.coordinator_fixture(presence, Some(outcome));
+    });
+    s.draw();
+}
+
 fn example_step() -> docket_core::steps::OwnerStep {
     use docket_core::steps::{OwnerStep, State};
     OwnerStep {
@@ -152,6 +273,7 @@ fn finish_step(mut s: Session, width: u16, mut step: docket_core::steps::OwnerSt
             Some(Outcome::Confirmed {
                 at: at.into(),
                 version: remote::step_version(&step).unwrap(),
+                address: None,
                 notice: Notice::Delivered,
             }),
         );
@@ -285,6 +407,7 @@ fn finish_answer(
                     Outcome::Confirmed {
                         at: "2026-12-14T15:00:03Z".into(),
                         version,
+                        address: None,
                         notice: Notice::Failed
                     }
                 )
@@ -421,7 +544,7 @@ fn machine_switch() {
         assert!(s.bounds("Project picker").right() >= gpui::px(f32::from(width) - 16.));
         assert!(
             s.bounds("alpha")
-                .contains(&s.bounds("alpha badge 1").center())
+                .contains(&s.bounds("alpha badge 2").center())
         );
         assert!(s.visible(&q.header.title));
         assert!(s.visible("work_mac · alpha"));
@@ -433,16 +556,16 @@ fn machine_switch() {
         assert!(s.visible("Read only for now"));
         assert!(!s.visible("Approve"));
         capture(&mut s, width, "pulls");
-        s.hit("Go");
+        s.hit("Work approvals");
         s.hit("Project picker");
         capture(&mut s, width, "picker");
         s.hit("Choose alpha");
         s.draw();
-        assert!(s.visible("Go decisions") && s.visible("Approved"));
-        assert!(s.visible(
-            "No tickets need a Go decision on work_mac. Questions are on the Questions tab."
-        ));
-        assert!(s.visible("No approved work on work_mac. Go marks stay on each machine."));
+        assert!(s.visible("Awaiting approval") && s.visible("Approved"));
+        assert!(
+            s.visible("No tickets need approval on work_mac. Questions are on the Questions tab.")
+        );
+        assert!(s.visible("No approved work on work_mac. Approvals stay on each machine."));
         capture(&mut s, width, "go");
         s.hit("Local machine");
         assert_eq!(s.state().machine, "Local");

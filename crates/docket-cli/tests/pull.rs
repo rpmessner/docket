@@ -46,10 +46,51 @@ mod tests {
     #[derive(serde::Deserialize)]
     struct Decision {
         approved: bool,
+        approval_store: Option<String>,
         pull: String,
         by: Option<String>,
         at: Option<String>,
         source: Option<String>,
+    }
+
+    #[test]
+    fn merged_pull_with_question_approval_but_no_watch_receipt() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let data = tempfile::tempdir().expect("checkout");
+        let root = data.path();
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args(["init", "-q"])
+                .status()
+                .expect("git")
+                .success()
+        );
+        docket_core::Repository::init(root, "test").expect("init");
+        let url = "https://github.com/demo/app/pull/42";
+        let head = "a".repeat(40);
+        docket_core::question::Questions::open(root)
+            .expect("questions")
+            .approve_pull(url.into(), &head)
+            .expect("approve merged head");
+        let gh = root.join("gh");
+        writeln!(fs::File::create(&gh).expect("gh"),
+            "#!/bin/sh\ntouch queried\necho '{{\"url\":\"{url}\",\"state\":\"MERGED\",\"headRefOid\":\"{head}\"}}'").expect("script");
+        fs::set_permissions(gh, fs::Permissions::from_mode(0o755)).expect("executable");
+        let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env("XDG_DATA_HOME", root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .args(["pull", "show", url, "--json"])
+            .output()
+            .expect("show");
+        assert!(out.status.success(), "{out:?}");
+        assert!(!root.join("queried").exists());
+        let result = serde_json::from_slice::<Decision>(&out.stdout).expect("json");
+        assert_eq!(result.pull, url);
+        assert!(!result.approved);
+        assert_eq!(result.approval_store.as_deref(), Some("watch"));
     }
 
     #[test]
@@ -89,6 +130,7 @@ mod tests {
         assert!(found.status.success(), "{found:?}");
         let result = serde_json::from_slice::<Decision>(&found.stdout).expect("json");
         assert!(result.approved);
+        assert_eq!(result.approval_store.as_deref(), Some("watch"));
         assert_eq!(result.pull, url);
         assert_eq!(result.by.as_deref(), Some("owner"));
         assert_eq!(result.source.as_deref(), Some("window"));

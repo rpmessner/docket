@@ -194,13 +194,13 @@ impl Shell {
                                 Role::Owner,
                             )
                             .map(|(ticket, saved)| (Some(saved), ticket.is_backlogged()))
-                            .map_err(|e| crate::model::cause(&e))
+                            .map_err(|e| crate::go::approval_error(&e))
                         }
                         None => receipt
                             .ok_or("No saved edit.")?
                             .undo(&target, Role::Owner)
                             .map(|()| (None, false))
-                            .map_err(|e| crate::model::cause(&e)),
+                            .map_err(|e| crate::go::approval_error(&e)),
                     }
                 })
                 .await;
@@ -223,10 +223,10 @@ impl Shell {
                         row.message = match edit {
                             Some(Triage::Park) => "Parked in Backlog",
                             Some(Triage::BringBack) if parked => {
-                                "Still in Backlog: no approved epic. Mark go to bring it back."
+                                "Still in Backlog: no approved epic. Choose Approve to bring it back."
                             }
-                            Some(Triage::BringBack) => "Brought back",
-                            Some(Triage::MarkGo) => "Marked go",
+                            Some(Triage::BringBack) => "Using epic approval",
+                            Some(Triage::MarkGo) => "Approved",
                             Some(Triage::CloseStale) => "Closed as stale",
                             Some(Triage::CloseFinished) => "Epic closed",
                             Some(Triage::StillWanted) => "Still wanted",
@@ -261,7 +261,7 @@ impl Shell {
         let root = root.to_owned();
         t.button(
             SharedString::from(format!("park-{id}")),
-            "Backlog".into(),
+            "Move to Backlog".into(),
             false,
         )
         .when(place == Timeline, |b| {
@@ -358,7 +358,7 @@ impl Shell {
         t.button(
             SharedString::from(format!("{id}-{label}")),
             label.into(),
-            matches!(label, "Park" | "Bring back")
+            matches!(label, "Park" | "Use epic approval")
                 || (place.1 == Place::Epic && event != Event::Cancel),
         )
         .map(crate::hit!(format!("{id} {label}")))
@@ -394,14 +394,14 @@ impl Shell {
         match state {
             Some(State::Writing | State::Done) => None,
             Some(State::Confirming) => Some(
-                line.child("Close epic? Undo reopens without restoring Go.")
+                line.child("Close epic? Undo reopens without restoring approval.")
                     .child(button("Confirm", Event::Confirm))
                     .child(button("Cancel", Event::Cancel)),
             ),
             _ => Some(
                 line.child(
                     div()
-                        .text_color(rgb(t.accent))
+                        .text_color(rgb(t.closed))
                         .map(crate::hit!(label.clone()))
                         .child(label),
                 )
@@ -489,7 +489,7 @@ impl Shell {
         let mut panel = div().flex().flex_col().flex_1().min_w_0().text_sm();
         if empty {
             panel = panel.child(div().px_4().py_3().child(
-                "Nothing is parked here; choose Backlog in Go or Timeline to park a ticket.",
+                "Nothing is parked here. Choose Move to Backlog in Work approvals or Timeline to park a ticket.",
             ));
         }
         panel.child(list)
@@ -515,8 +515,8 @@ impl Shell {
                     .child(button("Confirm close", Event::Confirm))
             } else {
                 actions
-                    .child(button("Bring back", Event::BringBack))
-                    .child(button("Mark go", Event::MarkGo))
+                    .child(button("Use epic approval", Event::BringBack))
+                    .child(button("Approve", Event::MarkGo))
                     .child(button("Close as stale", Event::Close))
             };
             div()
@@ -532,8 +532,8 @@ impl Shell {
                         .id(SharedString::from(format!("read-backlog-{id}")))
                         .map(crate::hit!(format!("read backlog {id}")))
                         .cursor_pointer()
-                        .text_color(rgb(t.accent))
-                        .hover(Styled::underline)
+                        .text_color(rgb(t.foreground))
+                        .hover(|d| d.underline().text_color(rgb(t.accent)))
                         .child(text(row.ticket.title.clone()))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if s.target_project(&root) {

@@ -113,7 +113,7 @@ fn board_id_and_go_selection_yield_to_the_divider() {
     let id = s.text_at("test-1.1", 3);
     s.multi(id, 2, false);
     assert_eq!(s.copied().as_deref(), Some("test-1.1"));
-    s.hit("waiting go alpha");
+    s.hit("needs you alpha");
     let title = s.bounds("read go test-1.1");
     let mut start = title.center();
     start.x = Pixels::from(f64::from(u32::from(title.left()).saturating_add(1)));
