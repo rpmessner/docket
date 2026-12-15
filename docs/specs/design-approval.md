@@ -171,7 +171,8 @@ write a sent-back record, notify a build or manufacture an approval on a failed 
 | Observation | Card | Approve |
 | --- | --- | --- |
 | No marked ticket | Unchanged | Existing rules |
-| Checking or required data unreadable | `Checking design evidence` or `Cannot check design: reason. Retry` | Unavailable |
+| Checking or required data unreadable | `Checking design evidence` or `Cannot check design: reason.` | Unavailable |
+| Picture failures | List each picture and side with the reason and any applicable limit. Red cross: the coordinator must replace it. Amber arrows: download failed, Retry that picture. Blue spinner: retrying, Retry disabled. Setup problems have no picture retry. | Unavailable |
 | Any missing or stale item | `Not ready: ...` listing ticket and gaps, e.g. `warning-colours: missing After` | Unavailable |
 | All marked tickets pass | `Design evidence ready` with access to captures | Existing two clicks |
 
