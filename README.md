@@ -735,6 +735,10 @@ No typed text or ticket contents are logged. Delete both files to clear history.
 
 ## Build options
 
+The window embeds Geist, Lucide icons and the GitHub mark. It needs no Herdr
+installation for its appearance. See [asset sources and licences](crates/docket-window/src/assets/NOTICES)
+when distributing a window build. Code uses an installed monospace font.
+
 Cargo installs a release build with `docket ui`. Add `--no-default-features` to the
 install command for a CLI-only binary.
 
