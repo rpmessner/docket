@@ -29,7 +29,7 @@ pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful
         .items_center()
         .gap(gpui::px(7.))
         .whitespace_nowrap()
-        .px(gpui::px(13.))
+        .px(gpui::Pixels::from(f64::from(Theme::TAB_PAD)))
         .h(gpui::px(35.))
         .rounded_t(gpui::px(9.))
         .text_size(gpui::px(12.5))
@@ -394,19 +394,16 @@ impl Shell {
                 .child(div().text_color(rgb(t.colors[2])).child(repo.message()?)),
         )
     }
-    pub(super) fn panes(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        if self.desk.decision == State::Steps && self.decisions_visible() {
-            self.prepare_step_images(cx);
-        }
+    fn desk_frame(&self, t: Theme, cx: &Context<Self>) -> Div {
         let layout = self.desk.layout;
-        let mut desk = stack()
-            .gap_0()
-            .flex_1()
-            .min_h_0()
-            // The divider and pointer coordinates share the viewport origin.
-            .rounded(gpui::px(11.))
-            .overflow_hidden()
-            .bg(rgb(t.background));
+        let mut desk = stack().gap_0().flex_1().min_h_0().my(Theme::inset()).when(
+            !self.split_visible(),
+            |d| {
+                t.frame(d.mx(Theme::inset()), true)
+                    .overflow_hidden()
+                    .bg(rgb(t.background))
+            },
+        );
         if layout.narrow() && !self.watched() {
             desk = desk.child(
                 group(t)
@@ -414,8 +411,26 @@ impl Shell {
                     .child(self.pane_tab(t, Pane::Decisions, "Decisions", cx)),
             );
         }
-        let mut panes = div().relative().flex().flex_1().min_h_0();
-        let pane = || stack().gap_0().relative().min_w_0().overflow_hidden();
+        desk
+    }
+    pub(super) fn panes(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.desk.decision == State::Steps && self.decisions_visible() {
+            self.prepare_step_images(cx);
+        }
+        let desk = self.desk_frame(t, cx);
+        let layout = self.desk.layout;
+        let split = self.split_visible();
+        let right_active = layout.decisions() || layout.reading();
+        // Keep the absolute divider's origin at the viewport edge.
+        let mut panes = div().relative().flex().flex_1().min_h_0().gap(Theme::gap());
+        let pane = |active| {
+            stack()
+                .gap_0()
+                .relative()
+                .min_w_0()
+                .overflow_hidden()
+                .when(split, |d| t.frame(d, active).bg(rgb(t.background)))
+        };
         let image_visible = if self.decision_image() {
             self.decisions_visible()
         } else {
@@ -428,10 +443,12 @@ impl Shell {
         };
         let wide_pair = self.split_visible() && self.showing_pairs();
         if self.tickets_visible() {
-            let mut left = pane()
+            let mut left = pane(!right_active)
                 .map(|p| {
-                    if layout.split() {
-                        p.w(self.split_position()).flex_none()
+                    if split {
+                        p.ml(Theme::inset())
+                            .w(gpui::Pixels::from(f64::from(self.ticket_frame_width())))
+                            .flex_none()
                     } else {
                         p.flex_1()
                     }
@@ -464,9 +481,9 @@ impl Shell {
             panes = panes.child(left);
         }
         if layout.split() || layout.decisions() {
-            let right = pane()
+            let right = pane(right_active)
                 .flex_1()
-                .when(self.split_visible(), Styled::pl_px)
+                .when(split, |p| p.mr(Theme::inset()))
                 .child(self.decision_tabs(t, w, cx))
                 .map(|right| {
                     if layout.reading()

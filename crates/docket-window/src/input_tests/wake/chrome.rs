@@ -27,7 +27,7 @@ fn coordinator_label_fits() {
             let mut s = connected(width, name);
             let button = s.bounds(&format!("Coordinator: {name}"));
             assert!(
-                button.top() > px(688.) && button.bottom() < px(720.),
+                button.top() > px(682.) && button.bottom() < px(714.),
                 "{width} {name}: {button:?}"
             );
             // Hit targets span the inside of the 1 px border.

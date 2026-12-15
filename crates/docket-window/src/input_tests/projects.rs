@@ -162,7 +162,7 @@ fn grouped_finders() {
             capture(&mut s, &format!("{label}-{tab}"));
             assert!(s.visible("Section alpha"), "{label} {tab}");
             let first = s.bounds("Section alpha");
-            assert_eq!(first.left(), px(16.), "{label} {tab}");
+            assert_eq!(first.left(), px(23.), "{label} {tab}");
             assert!(
                 first.top() < s.bounds("Section beta").top(),
                 "{label} {tab}"
