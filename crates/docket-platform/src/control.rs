@@ -28,10 +28,26 @@ fn remaining(start: Instant, seconds: u64) -> io::Result<Option<Duration>> {
     Ok(Some(left))
 }
 
+impl Connection {
+    fn bound_read(&self) -> io::Result<()> {
+        let start = self.reading.get_or_init(Instant::now);
+        let result = self.socket.set_read_timeout(remaining(*start, 10)?);
+        // XNU sosetoptlock refuses options after shutdown, even if the reply
+        // is still queued. Drain it and EOF without risking a blocking read.
+        #[cfg(target_os = "macos")]
+        if result
+            .as_ref()
+            .is_err_and(|e| e.kind() == io::ErrorKind::InvalidInput)
+        {
+            return self.socket.set_nonblocking(true);
+        }
+        result
+    }
+}
+
 impl io::Read for &Connection {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let start = self.reading.get_or_init(Instant::now);
-        self.socket.set_read_timeout(remaining(*start, 10)?)?;
+        self.bound_read()?;
         (&self.socket).read(buf)
     }
 }
@@ -67,8 +83,7 @@ impl io::Write for FrameWriter<'_> {
 /// # Errors
 /// Fails if a bounded read cannot be arranged.
 pub fn reader(stream: &Connection) -> io::Result<io::BufReader<&Connection>> {
-    let start = stream.reading.get_or_init(Instant::now);
-    stream.socket.set_read_timeout(remaining(*start, 10)?)?;
+    stream.bound_read()?;
     Ok(io::BufReader::new(stream))
 }
 
@@ -90,6 +105,21 @@ pub fn writer(stream: &Connection) -> io::Result<impl io::Write + '_> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn drain_reply_and_eof_after_peer_has_closed() {
+        use std::io::Read;
+        let (socket, mut peer) = UnixStream::pair().expect("pair");
+        peer.write_all(b"header\nbody").expect("reply");
+        drop(peer);
+        let socket = Connection::from(socket);
+        let mut bytes = Vec::new();
+        reader(&socket)
+            .expect("reader")
+            .read_to_end(&mut bytes)
+            .expect("drain");
+        assert_eq!(bytes, b"header\nbody");
+    }
 
     #[test]
     fn unread_body_times_out() {

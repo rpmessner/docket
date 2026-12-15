@@ -24,7 +24,7 @@ On macOS, use a short absolute runtime path without `..` or symlinks (system `/v
 
 `docket ui` takes an exclusive lock on the runtime directory before looking for a window. The process keeps it while running. A crash releases the lock without leaving a claim file. Discovery ignores symlinks and refused connections. If several sockets answer, select one with `DOCKET_WINDOW_PID` for `ui state`, `ui send` or `ui events`. Use separate `XDG_STATE_HOME` directories as well as separate runtimes to isolate event histories.
 
-Each connection carries one request and reply. Partial transfers share a 10-second read deadline and a 5-second write deadline. JSON headers including the newline fit in 16 KiB. The CLI accepts at most two 4 MiB journal segments per events reply and 256 MiB per PNG.
+Each connection carries one request and reply. Partial transfers share a 10-second read deadline and a 5-second write deadline. On Darwin, [`sosetoptlock`](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_socket.c) returns `EINVAL` after shutdown. When that happens setting the read timeout, drain the queued reply and EOF in nonblocking mode. JSON headers including the newline fit in 16 KiB. The CLI accepts at most two 4 MiB journal segments per events reply and 256 MiB per PNG.
 
 ## Local file changes
 
