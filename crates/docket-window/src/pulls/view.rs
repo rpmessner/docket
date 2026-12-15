@@ -323,14 +323,9 @@ impl Shell {
                             ))
                             .cursor_pointer()
                             .hover(|d| d.border_color(rgb(t.accent)))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.pull_click(&url);
-                                if s.decision_transition(crate::Event::Pick, Some(url.clone()))
-                                    .is_ok()
-                                {
-                                    cx.notify();
-                                }
-                            })),
+                            .on_click(
+                                cx.listener(move |s, _, _, cx| s.open_pull_card(url.clone(), cx)),
+                            ),
                     );
                 }
                 let help = if rows
@@ -345,12 +340,21 @@ impl Shell {
             }
         }
     }
+    fn open_pull_card(&mut self, url: String, cx: &mut Context<Self>) {
+        self.pull_click(&url);
+        if self
+            .decision_transition(crate::Event::Pick, Some(url))
+            .is_ok()
+        {
+            cx.notify();
+        }
+    }
     pub(crate) fn pull_menu_target(
         &self,
         root: &std::path::Path,
         url: &str,
         head: &str,
-    ) -> Option<crate::menu::Target> {
+    ) -> Option<(crate::menu::Target, Option<String>)> {
         if !self.pull_target(root, url)
             || self.desk.decision != crate::State::Pulls
             || !self.decisions_visible()
@@ -370,10 +374,10 @@ impl Shell {
                 Some(Event::Approve) | None => None,
             }
         };
-        Some(crate::menu::Target::Pull {
-            screenshots: pull.screenshots > 0 && !self.pulls.description.card_label(pull).2,
-            fix,
-        })
+        let (label, failed, loading) = self.pulls.description.card_label(pull);
+        let screenshots = pull.screenshots > 0 && !loading;
+        let retry = (screenshots && failed == pull.screenshots).then_some(label);
+        Some((crate::menu::Target::Pull { screenshots, fix }, retry))
     }
     pub(crate) fn run_pull_menu(
         &mut self,
@@ -384,10 +388,7 @@ impl Shell {
     ) {
         use crate::menu::Action;
         match action {
-            Action::OpenPull => {
-                self.pull_click(&url);
-                drop(self.decision_transition(crate::Event::Pick, Some(url)));
-            }
+            Action::OpenPull => self.open_pull_card(url, cx),
             Action::OpenGithub => self.launch_pull(url, cx),
             Action::ViewScreenshots => self.card_screenshots(&url, cx),
             Action::SendBack | Action::SendAgain => {

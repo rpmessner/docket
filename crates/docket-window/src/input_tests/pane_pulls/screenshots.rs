@@ -106,6 +106,25 @@ fn resting_screenshots_skip_unavailable_image() {
 }
 
 #[test]
+fn menu_screenshot_retry_uses_the_same_slideshow() {
+    let mut s = list(1198, &format!("![one]({FIRST})"));
+    let fixture = s.dir.path().join("fixture.png");
+    fs::File::create(&fixture).expect("truncate fixture");
+    s.right("View 1 screenshot");
+    s.hit("menu View screenshots");
+    s.draw();
+    assert!(s.state().viewer.is_none());
+    s.right("Retry screenshot");
+    image::RgbImage::new(100, 50)
+        .save(fixture)
+        .expect("restore");
+    s.hit("menu Retry screenshot");
+    s.draw();
+    assert_eq!(s.state().viewer.as_deref(), Some(FIRST));
+    assert_eq!(s.state().decisions, "Pulls");
+}
+
+#[test]
 fn resting_screenshots_retry_without_opening_reader() {
     let mut s = list(1198, &format!("![one]({FIRST})"));
     let fixture = s.dir.path().join("fixture.png");

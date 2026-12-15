@@ -1,5 +1,10 @@
 use super::{COLUMNS, Filters, Row, Sort, State, mode};
-use crate::{Event, Shell, editor::Editor, theme::Theme};
+use crate::{
+    Event, Shell,
+    editor::Editor,
+    menu::{Subject, mark},
+    theme::Theme,
+};
 use gpui::{
     Div, Entity, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb, uniform_list,
 };
@@ -10,6 +15,7 @@ pub(crate) struct Search {
     pub(crate) editor: Entity<Editor>,
     pub(crate) focus: FocusHandle,
 }
+
 fn label(state: State) -> &'static str {
     match state {
         State::Blocked => "Blocked",
@@ -349,10 +355,7 @@ impl Shell {
         div()
             .id(gpui::SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
-            .child(crate::menu::mark(
-                cx,
-                crate::menu::Subject::List(root.clone(), id.clone()),
-            ))
+            .child(mark(cx, Subject::List(root.clone(), id.clone())))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 crate::selection::Pane::List.padding(cx),

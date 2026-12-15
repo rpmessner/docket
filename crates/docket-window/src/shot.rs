@@ -16,6 +16,8 @@ impl Shell {
             .base_handle
             .set_offset(self.list_scroll.0.borrow().base_handle.offset());
         let snapshot = Self {
+            // This is the same viewport, not a resize that should dismiss a menu.
+            size: self.size,
             machines: self.machines.snapshot(),
             list_scroll,
             model: self.model.take(),

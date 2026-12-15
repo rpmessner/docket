@@ -1,6 +1,31 @@
 use super::*;
 
 impl Session {
+    fn menu_evidence(&mut self, width: u16, change: &str, phase: &str) {
+        let Some(dir) = std::env::var_os("DOCKET_MENU_SHOTS") else {
+            return;
+        };
+        let folder = std::path::PathBuf::from(dir).join(change);
+        fs::create_dir_all(&folder).expect("evidence directory");
+        let path = folder.join(format!("{width}-{phase}.png"));
+        let png = self
+            .shell
+            .update(&mut self.app, |s, _| s.shot())
+            .expect("menu capture");
+        docket_platform::save_capture(&path, &png).expect("write menu evidence");
+    }
+
+    fn pair(&mut self, width: u16, change: &str, target: &str, action: &str) {
+        self.menu_evidence(width, change, "before");
+        self.right(target);
+        let row = self.bounds(&format!("menu {action}"));
+        assert!(row.right() <= px(f32::from(width)));
+        assert_eq!(row.size.height, px(31.));
+        self.menu_evidence(width, change, "after");
+        self.list_key("escape");
+        assert!(!self.visible(&format!("menu {action}")));
+    }
+
     pub(super) fn right(&mut self, label: &str) {
         let position = self.bounds(label).center();
         self.right_at(position);
@@ -24,6 +49,74 @@ impl Session {
             ..Default::default()
         }));
         self.draw();
+    }
+}
+
+#[test]
+fn menu_pairs_at_both_widths() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 540.);
+        s.app
+            .simulate_window_scale_factor_change(s.handle.into(), 1.);
+        let name = "station-time-zone-comparison-before-and-after-daylight-saving.html";
+        let _question = s.ask_with_evidence(None, name);
+        let root = s.dir.path().join("alpha");
+        s.shell.update(&mut s.app, |shell, cx| {
+            let question = shell
+                .model
+                .as_mut()
+                .expect("model")
+                .questions
+                .get_mut(&root)
+                .expect("questions")
+                .first_mut()
+                .expect("question");
+            question.evidence = vec![
+                "forecast.md".into(),
+                "station.csv".into(),
+                "midnight.png".into(),
+                name.into(),
+            ];
+            cx.notify();
+        });
+        s.draw();
+        s.pair(width, "board", "test-1.1", "Open question");
+        s.hit("List");
+        s.pair(width, "list", "test-1.1", "Open ticket");
+        s.hit("Board");
+        s.menu_evidence(width, "chip", "before");
+        let chip = s.bounds("repo frame beta");
+        s.right_at(point(chip.center().x, chip.bottom() - px(2.)));
+        assert!(s.visible("menu Pin project"));
+        s.menu_evidence(width, "chip", "after");
+        s.list_key("escape");
+        if width == 658 {
+            s.hit("Decisions");
+        }
+        s.draw();
+        let p = point(
+            s.bounds("ask text").right(),
+            s.bounds("evidence").center().y,
+        );
+        s.menu_evidence(width, "edges", "before");
+        s.right_at(p);
+        let row = s.bounds(&format!("menu Open {name}"));
+        assert!(
+            row.right() <= p.x && row.bottom() <= p.y,
+            "{row:?} at {p:?}"
+        );
+        s.menu_evidence(width, "edges", "after");
+        s.list_key("escape");
+        let failing = SAMPLE.replace("SUCCESS", "FAILURE");
+        stub(s.dir.path(), &format!("echo '{failing}'"));
+        s.reveal("Pull requests", "›");
+        s.hit("Pull requests");
+        s.draw();
+        s.pair(width, "disabled", "pull row", "Send back for a fix");
+        s.right("pull row");
+        assert!(!s.visible("menu View screenshots"));
+        assert!(!s.visible("menu Approve"));
     }
 }
 

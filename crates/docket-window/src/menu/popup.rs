@@ -1,5 +1,8 @@
 use super::{Action, Input, Menu, Target, items};
-use crate::{Shell, theme::Theme};
+use crate::{
+    Shell,
+    theme::{Icon, Theme},
+};
 use gpui::{
     Bounds, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent, ScrollHandle,
     Window, anchored, canvas, div, prelude::*, px, rgb,
@@ -29,12 +32,32 @@ struct Binding {
 enum Content {
     Plain,
     Badge(String),
+    Retry(String),
     Evidence(Vec<String>),
     Step {
         command: Option<String>,
         ticket: Option<String>,
     },
     Selected(String),
+}
+
+impl Action {
+    fn icon(self) -> Icon {
+        match self {
+            Self::OpenTicket | Self::PreviewTicket | Self::Inspect(_) => Icon::Document,
+            Self::OpenQuestion => Icon::Question,
+            Self::OpenPull => Icon::Branch,
+            Self::OpenGithub => Icon::Github,
+            Self::ViewScreenshots => Icon::Monitor,
+            Self::SendBack => Icon::Left,
+            Self::SendAgain => Icon::Refresh,
+            Self::CopyCommand | Self::CopySelection => Icon::Files,
+            Self::SelectTab => Icon::Right,
+            Self::SelectProject => Icon::Layers,
+            Self::Pin => Icon::Square,
+            Self::Unpin => Icon::Check,
+        }
+    }
 }
 
 impl Binding {
@@ -44,7 +67,12 @@ impl Binding {
             Action::OpenQuestion => "Open question".into(),
             Action::OpenPull => "Open pull request".into(),
             Action::OpenGithub => "Open on GitHub".into(),
-            Action::ViewScreenshots => "View screenshots".into(),
+            Action::ViewScreenshots => {
+                if let Content::Retry(label) = &self.content {
+                    return label.clone();
+                }
+                "View screenshots".into()
+            }
             Action::SendBack => "Send back for a fix".into(),
             Action::SendAgain => "Send again".into(),
             Action::Inspect(i) => {
@@ -168,7 +196,13 @@ impl Shell {
             }
             Subject::Pane(..) | Subject::Tab(..) => Target::Tab,
             Subject::Project(root) => self.project_menu_target(root)?,
-            Subject::Pull(root, url, head) => self.pull_menu_target(root, url, head)?,
+            Subject::Pull(root, url, head) => {
+                let (target, retry) = self.pull_menu_target(root, url, head)?;
+                if let Some(label) = retry {
+                    key.content = Content::Retry(label);
+                }
+                target
+            }
             Subject::Question(root, id) => {
                 if self.inbox_root()? != root || self.inbox.exiting(id) {
                     return None;
@@ -483,7 +517,7 @@ impl Shell {
                 .rounded(px(7.))
                 .cursor_pointer()
                 .when(selected, |d| d.bg(rgb(t.border)))
-                .child(div().size(px(14.)).flex_none())
+                .child(action.icon().draw(14., t.muted))
                 .child(
                     div()
                         .flex_1()
@@ -523,7 +557,7 @@ impl Shell {
             anchored()
                 .attach(
                     Bounds::new(self.popup.anchor, gpui::Size::default()),
-                    gpui::Anchor::BottomLeft,
+                    gpui::Anchor::BottomRight,
                 )
                 .snap_to_window_with_margin(px(8.))
                 .child(panel),
