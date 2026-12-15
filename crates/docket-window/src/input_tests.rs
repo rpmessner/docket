@@ -540,6 +540,7 @@ struct Session {
     dir: tempfile::TempDir,
 }
 mod approved_work;
+mod choose_project;
 mod machines;
 mod new_decisions;
 mod scope_card;

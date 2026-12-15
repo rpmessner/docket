@@ -48,7 +48,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn include_blocked<'a>(
+    pub(crate) fn include_blocked<'a>(
         &self,
         repo: &'a Repository,
         approved: &mut Vec<Approved<'a>>,
