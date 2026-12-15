@@ -1147,6 +1147,44 @@ fn graph_first() {
     }
 }
 
+fn finish_graph_child(s: &mut Session, epic: &str) {
+    let tickets = s.dir.path().join("alpha/tickets");
+    let done = fs::read_to_string(tickets.join("test-4.1.md")).expect("finished child");
+    fs::File::create(tickets.join(format!("{epic}.1.md")))
+        .expect("child")
+        .write_all(done.replace("test-4", epic).as_bytes())
+        .expect("finish");
+    reload_override(s);
+}
+
+#[test]
+fn graph_arrows_count_only_reachable_epics() {
+    if !isolated("graph_arrows_count_only_reachable_epics") {
+        return;
+    }
+    let mut s = board_fixture(1198., 6);
+    finish_graph_child(&mut s, "test-6");
+    s.graph();
+    let first = s.visible("Epic 1/2");
+    let mut reached = vec![s.state().epic];
+    for _ in 0..6 {
+        s.hit("→");
+        let epic = s.state().epic;
+        if reached.last() == Some(&epic) {
+            break;
+        }
+        reached.push(epic);
+    }
+    assert_eq!(reached, [Some("test-1".into()), Some("test-5".into())]);
+    assert!(s.visible(&format!("Epic 2/{}", reached.len())));
+    assert!(first);
+    s.hit("Epic map");
+    s.hit("Active");
+    for i in 1..=6 {
+        assert_eq!(s.visible(&format!("tile-test-{i}")), matches!(i, 1 | 5));
+    }
+}
+
 #[test]
 fn graph_arrows_stop_at_category_ends() {
     if !isolated("graph_arrows_stop_at_category_ends") {
@@ -1175,6 +1213,7 @@ fn graph_arrows_stop_at_category_ends() {
         s.hit("Epic map");
         s.hit("All");
         s.hit("tile-test-2");
+        assert!(s.visible("Epic 1/1"));
         for arrow in ["←", "→"] {
             s.hit(arrow);
             assert_eq!(s.state().epic.as_deref(), Some("test-2"));
@@ -1199,13 +1238,7 @@ fn graph_arrows_follow_the_open_epic_after_it_finishes() {
     assert_eq!(s.state().epic.as_deref(), Some("test-5"));
     s.hit("←");
     assert_eq!(s.state().epic.as_deref(), Some("test-1"));
-    let tickets = s.dir.path().join("alpha/tickets");
-    let done = fs::read_to_string(tickets.join("test-4.1.md")).expect("finished child");
-    fs::File::create(tickets.join("test-1.1.md"))
-        .expect("child")
-        .write_all(done.replace("test-4", "test-1").as_bytes())
-        .expect("finish");
-    reload_override(&mut s);
+    finish_graph_child(&mut s, "test-1");
     assert_eq!(s.state().epic.as_deref(), Some("test-1"));
     s.hit("→");
     assert_eq!(s.state().epic.as_deref(), Some("test-4"));
