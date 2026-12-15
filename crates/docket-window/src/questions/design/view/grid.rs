@@ -16,34 +16,50 @@ impl Shell {
         } else {
             format!("Options {}–{end} of {total}", first.saturating_add(1))
         };
-        let arrow = |label: &'static str, target: usize| {
-            t.compact_button(label, label.into(), false)
-                .when(target == first, |b| b.opacity(0.45).cursor_default())
-                .on_click(cx.listener(move |s, _, _, cx| {
+        let arrow = |name: &'static str, icon, target: usize| {
+            let state = if target == first {
+                crate::kit::State::Disabled
+            } else {
+                crate::kit::State::Rest
+            };
+            crate::kit::icon_button(
+                t,
+                name,
+                name,
+                icon,
+                32.,
+                state,
+                cx.listener(move |s, _, _, cx| {
                     if let Some(r) = &mut s.inbox.design {
                         r.first_column = target;
                         cx.notify();
                     }
-                }))
+                }),
+            )
         };
-        row()
-            .justify_end()
+        crate::kit::group(t)
+            .justify_center()
+            .gap_2()
             .text_xs()
-            .child(arrow("←", first.saturating_sub(1)))
+            .child(arrow(
+                "Previous option",
+                crate::theme::Icon::Left,
+                first.saturating_sub(1),
+            ))
             .child(label)
             .child(arrow(
-                "→",
+                "Next option",
+                crate::theme::Icon::Right,
                 first.saturating_add(1).min(total.saturating_sub(capacity)),
             ))
     }
 
     fn grid_size(&self) -> (bool, usize) {
         let width = self.decision_width();
-        // Tight: reserve 60px of card chrome; each picture needs 80px + 8px gap.
-        // Larger panes also reserve 84px for change names and use 110px pictures.
+        // Include the gap in each column budget; reserve the first column for Before.
         let tight = width < 616;
         let cells = if tight {
-            width.saturating_sub(52) / 88
+            width.saturating_sub(52) / 104
         } else {
             width.saturating_sub(144) / 118
         };
@@ -74,6 +90,10 @@ impl Shell {
         let label = || div().w(px(84.)).flex_none().text_xs();
         let cell = || div().flex_1().min_w_0().text_xs();
         let mut headings = row()
+            .rounded_md()
+            .bg(rgb(t.chrome))
+            .py_1()
+            .text_center()
             .when(!tight, |r| r.child(label()))
             .child(cell().text_color(rgb(t.identity)).child("Shared Before"));
         let mut picks = row().when(!tight, |r| r.child(label())).child(cell());
@@ -119,11 +139,26 @@ impl Shell {
             }
             table = table.child(line);
         }
-        let mut body = stack()
+        let body = stack()
             .when(total > capacity, |b| {
                 b.child(Self::column_controls(first, capacity, total, t, cx))
             })
             .child(table.child(picks));
+        let mut body = Self::grid_retries(body, review, t, cx);
+        for (i, option) in plain {
+            body = body.child(
+                row()
+                    .border_t_1()
+                    .border_color(rgb(t.border))
+                    .pt_1()
+                    .child(self.design_option(review, option, i, t, cx)),
+            );
+        }
+        body
+    }
+
+    fn grid_retries(mut body: Div, review: &Review, t: Theme, cx: &Context<Self>) -> Div {
+        let q = &review.card;
         for (n, p) in review.pictures.iter().enumerate() {
             if let Some(Err(reason)) = p.result {
                 let id = q.header.id.clone();
@@ -134,23 +169,21 @@ impl Shell {
                         .text_color(rgb(t.colors[2]))
                         .child(format!("Cannot load {}. {reason}.", p.file()))
                         .child(
-                            t.compact_button(("retry-image", n), "Retry".into(), false)
-                                .on_click(cx.listener(move |s, _, _, cx| {
+                            crate::kit::secondary(
+                                t,
+                                ("retry-image", n),
+                                "Retry".into(),
+                                crate::kit::State::Rest,
+                            )
+                            .on_click(cx.listener(
+                                move |s, _, _, cx| {
                                     s.load_design(&id, false, Some(&url), cx);
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         ),
                 );
             }
-        }
-        for (i, option) in plain {
-            body = body.child(
-                row()
-                    .border_t_1()
-                    .border_color(rgb(t.border))
-                    .pt_1()
-                    .child(self.design_option(review, option, i, t, cx)),
-            );
         }
         body
     }

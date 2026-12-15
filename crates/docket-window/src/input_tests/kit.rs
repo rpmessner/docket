@@ -100,7 +100,7 @@ fn tickets(root: &Path) {
         }
     }
 }
-fn sample(width: u16, height: f32, subject: &str) -> Session {
+pub(super) fn sample(width: u16, height: f32, subject: &str) -> Session {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("alpha");
     tickets(&root);

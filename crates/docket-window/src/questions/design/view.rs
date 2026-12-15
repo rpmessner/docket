@@ -109,6 +109,16 @@ impl Shell {
                 }
             },
         };
+        (
+            self.review_body(review, expanded, t, cx),
+            review.pictures.len(),
+            expanded,
+        )
+    }
+
+    fn review_body(&self, review: &Review, expanded: bool, t: Theme, cx: &Context<Self>) -> Div {
+        let q = &review.card;
+        let id = &q.header.id;
         let count = review.pictures.len();
         let mut body = stack().gap_1();
         if let Some(next) = self.superseded_by(id) {
@@ -142,13 +152,22 @@ impl Shell {
                 format!("View {count} images")
             };
             header = header.child(
-                t.compact_button("design-images", label, false)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        cx.stop_propagation();
-                        s.load_design(&key, true, None, cx);
-                        cx.notify();
-                    })),
+                crate::kit::control(
+                    t,
+                    "design-images",
+                    label,
+                    crate::kit::Kind::Link,
+                    t.accent,
+                    crate::kit::State::Rest,
+                )
+                .px_2()
+                .h(px(28.))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    cx.stop_propagation();
+                    s.load_design(&key, true, None, cx);
+                    cx.notify();
+                })),
             );
         }
         if expanded {
@@ -161,8 +180,13 @@ impl Shell {
         } else {
             let key = id.clone();
             header = header.child(
-                t.compact_button("review-options", "Review options".into(), true)
-                    .on_click(cx.listener(move |s, _, _, cx| s.engage_question(key.clone(), cx))),
+                crate::kit::primary(
+                    t,
+                    "review-options",
+                    "Review options".into(),
+                    crate::kit::State::Rest,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| s.engage_question(key.clone(), cx))),
             );
             let names = q
                 .header
@@ -184,7 +208,7 @@ impl Shell {
         if expanded {
             body = body.child(self.design_choices(review, t, cx));
         }
-        (body, count, expanded)
+        body
     }
 
     fn design_choices(&self, review: &Review, t: Theme, cx: &Context<Self>) -> Div {
@@ -212,13 +236,14 @@ impl Shell {
     ) -> Div {
         let q = &review.card;
         let id = &q.header.id;
-        let mut body = stack().pt_1().border_t_1().border_color(rgb(t.border));
+        let body = stack().pt_1().border_t_1().border_color(rgb(t.border));
         let pictures: Vec<_> = review
             .pictures
             .iter()
             .enumerate()
             .filter(|(_, p)| p.option == option)
             .collect();
+        let compact = review.pictures.iter().any(|p| p.state == State::Failed);
         let mut title = row().flex_wrap().justify_between();
         if !pictures.is_empty() && !review.grid {
             title = title.child(
@@ -240,12 +265,30 @@ impl Shell {
             };
             let primary = q.header.recommendation.as_deref() == Some(option);
             title = title.child(
-                t.compact_button(("pick-design", index), label, primary)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if s.question(&painted.header.id) == Some(&painted) {
-                            send(s, Response::Pick(vec![key.clone()]), cx);
-                        }
-                    })),
+                crate::kit::control(
+                    t,
+                    ("pick-design", index),
+                    label,
+                    if primary {
+                        crate::kit::Kind::Primary
+                    } else {
+                        crate::kit::Kind::Secondary
+                    },
+                    t.accent,
+                    crate::kit::State::Rest,
+                )
+                .px_1()
+                .min_h(px(32.))
+                .h_auto()
+                .max_w_full()
+                .whitespace_normal()
+                .text_center()
+                .when(review.grid && !pictures.is_empty(), Styled::w_full)
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if s.question(&painted.header.id) == Some(&painted) {
+                        send(s, Response::Pick(vec![key.clone()]), cx);
+                    }
+                })),
             );
         }
         if pictures.is_empty() && !super::waiting(q) {
@@ -254,7 +297,17 @@ impl Shell {
         if review.grid {
             return title.justify_center();
         }
-        body = body.child(title);
+        Self::legacy_tiles(body.child(title), id, &pictures, compact, t, cx)
+    }
+
+    fn legacy_tiles(
+        mut body: Div,
+        id: &str,
+        pictures: &[(usize, &Picture)],
+        compact: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         // The format allows arbitrary screenshots, not just comparisons.
         let paired = pictures.chunks(2).all(|pair| match pair {
             [(_, a), (_, b)] => a.change == b.change && a.labelled("before") && b.labelled("after"),
@@ -276,12 +329,12 @@ impl Shell {
             for pair in change.chunks(2) {
                 let mut tiles = row().child(div().w(px(60.)).text_xs().child(first.change.clone()));
                 for &(n, p) in pair {
-                    tiles = tiles.child(p.tile(n, false, t, cx));
+                    tiles = tiles.child(p.tile(n, compact, t, cx));
                 }
                 body = body.child(tiles);
                 for &(n, p) in pair {
                     if let Some(Err(reason)) = p.result {
-                        let key = id.clone();
+                        let key = id.to_owned();
                         let url = p.url.clone();
                         body = body.child(
                             row()
@@ -294,12 +347,19 @@ impl Shell {
                                         .child(format!("Cannot load {}. {reason}.", p.file())),
                                 )
                                 .child(
-                                    t.compact_button(("retry-image", n), "Retry".into(), false)
-                                        .flex_none()
-                                        .on_click(cx.listener(move |s, _, _, cx| {
+                                    crate::kit::secondary(
+                                        t,
+                                        ("retry-image", n),
+                                        "Retry".into(),
+                                        crate::kit::State::Rest,
+                                    )
+                                    .flex_none()
+                                    .on_click(cx.listener(
+                                        move |s, _, _, cx| {
                                             s.load_design(&key, false, Some(&url), cx);
                                             cx.notify();
-                                        })),
+                                        },
+                                    )),
                                 ),
                         );
                     }

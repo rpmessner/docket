@@ -1,5 +1,6 @@
 use super::feedback::{COLLAPSE, State};
 use super::{Action, Command, Kind, Question, Response, Shell, Status, Theme, waiting};
+use crate::kit::{self, State as Rail};
 use crate::selection::Pane::Questions;
 use crate::theme::Icon;
 use gpui::{
@@ -88,9 +89,19 @@ fn title_line(t: Theme, kind: Kind, title: impl IntoElement, first_line: bool) -
         .font_weight(FontWeight::SEMIBOLD)
         .child(title)
 }
+fn inline_recommendation(q: &Question) -> bool {
+    waiting(q)
+        && matches!(q.header.kind, Kind::Choice | Kind::Multi)
+        && q.header
+            .recommendation
+            .as_ref()
+            .is_some_and(|rec| q.header.options.contains(rec))
+}
 fn recommendation(t: Theme, text: impl IntoElement) -> Div {
-    div()
-        .flex()
+    kit::group(t)
+        .p_1()
+        .px_2()
+        .text_color(rgb(t.foreground))
         .items_center()
         .gap_2()
         .child(
@@ -479,7 +490,7 @@ impl Shell {
                     .max_w_full()
                     .child(item(format!("Design for {ticket}")))
             } else {
-                item(ticket.clone())
+                item(ticket.clone()).map(crate::hit!("question number"))
             };
             items = items.child(self.question_ticket(q, ticket, subject, t, cx));
         }
@@ -518,7 +529,7 @@ impl Shell {
         cx.notify();
     }
     // Plain references only: the interactive ask renderer resolves links in the active checkout.
-    pub(crate) fn far_question(q: &Question, source: &str, t: Theme) -> Div {
+    pub(crate) fn far_question(q: &Question, source: &str, t: Theme, interactive: bool) -> Div {
         let h = &q.header;
         let meta = meta_items()
             .text_xs()
@@ -542,10 +553,14 @@ impl Shell {
             .child(meta)
             .child(title_line(t, h.kind, h.title.clone(), false).map(crate::hit!(h.title.clone())))
             .child(q.ask.clone());
-        for option in &h.options {
-            card = card.child(format!("• {option}"));
+        if !(interactive && waiting(q) && matches!(h.kind, Kind::Choice | Kind::Multi)) {
+            for option in &h.options {
+                card = card.child(format!("• {option}"));
+            }
         }
-        if let Some(rec) = &h.recommendation {
+        if let Some(rec) = &h.recommendation
+            && !(interactive && inline_recommendation(q))
+        {
             #[cfg(test)]
             let text = format!("Recommendation: {rec}");
             card = card.child(recommendation(
@@ -585,8 +600,11 @@ impl Shell {
         title_line(t, h.kind, title, h.kind != Kind::Design)
     }
     fn question_recommendation(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        if inline_recommendation(q) && !self.inbox.exiting(&q.header.id) {
+            return None;
+        }
         let rec = q.header.recommendation.as_ref()?;
-        let text = card_text(Questions.plain(cx, rec.clone()), self.compact_question(q))
+        let text = card_text(Questions.plain(cx, rec.clone()), false)
             .map(crate::hit!("recommendation slot"));
         Some(recommendation(t, text))
     }
@@ -601,6 +619,7 @@ impl Shell {
         let exit = self.inbox.exits.get(id);
         let key = id.clone();
         let mut card = question_frame(t)
+            .on_key_down(kit::tab_key)
             .when(h.kind == Kind::Design, |frame| frame.gap_1().p_3())
             .id(SharedString::from(id.clone()))
             .when(exit.is_none() && !q.evidence.is_empty(), |d| {
@@ -655,28 +674,61 @@ impl Shell {
             skip = count;
         }
         if q.evidence.len() > skip {
-            let mut evidence = evidence_group(t);
-            for (n, name) in q.evidence.iter().enumerate().skip(skip) {
-                let key = id.clone();
-                evidence = evidence.child(
-                    crate::evidence::link(
-                        ("evidence", n),
-                        Questions.plain(cx, format!("{}. {name}", n.saturating_add(1))),
-                        t,
-                        cx,
-                        exit.is_none(),
-                        move |s, cx| {
-                            s.click_question(&key, Command::Inspect(n), cx);
-                        },
-                    )
-                    .map(crate::hit!("evidence")),
-                );
-            }
-            card = card.child(evidence);
+            card = card.child(self.question_evidence(q, skip, t, cx));
         }
         if let Some(exit) = exit {
             return card.child(t.recorded(format!("✓  {}", exit.label), false));
         }
+        self.question_reply(card, q, t, cx)
+    }
+    fn question_evidence(&self, q: &Question, skip: usize, t: Theme, cx: &Context<Self>) -> Div {
+        let id = &q.header.id;
+        let exit = self.inbox.exits.get(id);
+        let mut evidence = evidence_group(t);
+        for (n, name) in q.evidence.iter().enumerate().skip(skip) {
+            let key = id.clone();
+            evidence = evidence.child(
+                crate::evidence::link(
+                    ("evidence", n),
+                    Questions.plain(cx, format!("{}. {name}", n.saturating_add(1))),
+                    t,
+                    cx,
+                    exit.is_none(),
+                    move |s, cx| {
+                        s.click_question(&key, Command::Inspect(n), cx);
+                    },
+                )
+                .map(crate::hit!("evidence"))
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded_md()
+                .px_2()
+                // Keep a list of files compact enough for the card's evidence menu.
+                .when(q.evidence.len().saturating_sub(skip) == 1, Styled::py_2)
+                .bg(rgb(t.chrome))
+                .underline()
+                .when(exit.is_none(), |link| {
+                    link.role(gpui::Role::Link)
+                        .aria_label(name.clone())
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(|d| kit::ring(d, t))
+                })
+                .child(Icon::Document.draw(14., t.accent)),
+            );
+        }
+        evidence
+    }
+    fn question_reply(
+        &self,
+        mut card: gpui::Stateful<Div>,
+        q: &Question,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let h = &q.header;
+        let id = &h.id;
         if let Some(error) = self.inbox.card_error(id) {
             card = card.child(
                 div()
@@ -685,9 +737,19 @@ impl Shell {
             );
         }
         if let Some(a) = &h.answer {
-            card = card
-                .child(label("Your answer", t))
-                .child(Questions.plain(cx, answer(a)));
+            card = card.child(
+                stack()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .bg(rgb(t.well))
+                    .child(
+                        row()
+                            .child(Icon::Approved.draw(14., t.muted))
+                            .child(label("Your answer", t)),
+                    )
+                    .child(Questions.plain(cx, answer(a))),
+            );
         }
         if h.kind == Kind::Design && self.superseded_by(id).is_some() {
             return card;
@@ -764,14 +826,22 @@ impl Shell {
         let h = &q.header;
         let button = |name: &'static str, text: &'static str, primary: bool, response: Response| {
             let send = reply.clone();
-            t.button(name, text.into(), primary)
-                .when(!primary, |b| b.px_2().bg(rgb(t.background)))
+            let kind = if primary {
+                kit::Kind::Primary
+            } else {
+                kit::Kind::Secondary
+            };
+            kit::control(t, name, text.into(), kind, t.accent, Rail::Rest)
+                .px_2()
                 .on_click(cx.listener(move |s, _, _, cx| {
                     send(s, response.clone(), cx);
                 }))
         };
-        let mut body = stack();
-        let mut actions = row();
+        // Expanding a compact title on press moves the button before release.
+        let mut body = stack()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_key_down(kit::tab_key);
+        let mut actions = row().justify_between();
         if waiting(q) {
             if inputs.online && h.kind == Kind::Confirm {
                 body = body.child(row().child(button("accept", "Accept", true, Response::Accept)));
@@ -796,28 +866,44 @@ impl Shell {
                     return body;
                 }
                 actions = actions.child(
-                    t.button("write", "Send answer".into(), h.kind == Kind::Text)
-                        .px_2()
-                        .border_1()
-                        .border_color(rgb(t.accent))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            let text = input.read(cx).text.clone();
-                            send(s, Response::Write(text), cx);
-                        })),
+                    kit::control(
+                        t,
+                        "write",
+                        "Send answer".into(),
+                        if h.kind == Kind::Text {
+                            kit::Kind::Primary
+                        } else {
+                            kit::Kind::Secondary
+                        },
+                        t.accent,
+                        Rail::Rest,
+                    )
+                    .px_2()
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        let text = input.read(cx).text.clone();
+                        send(s, Response::Write(text), cx);
+                    })),
                 );
             }
             if !inputs.online {
                 return body;
             }
-            actions = actions.child(button(
-                "ask",
-                "Ask for more evidence",
-                false,
-                Response::RequestEvidence,
-            ));
-            if h.status == Status::Open {
-                actions = actions.child(button("later", "Not now", false, Response::SetAside));
-            }
+            actions = actions.child(
+                kit::group(t)
+                    .ml_auto()
+                    .child(
+                        button(
+                            "ask",
+                            "Ask for more evidence",
+                            false,
+                            Response::RequestEvidence,
+                        )
+                        .border_0(),
+                    )
+                    .when(h.status == Status::Open, |g| {
+                        g.child(button("later", "Not now", false, Response::SetAside).border_0())
+                    }),
+            );
         } else if inputs.online && h.status == Status::Answered {
             actions = actions.child(button("reopen", "Change answer", false, Response::Reopen));
         }
@@ -854,27 +940,59 @@ impl Shell {
             } else {
                 Response::Pick(vec![opt.clone()])
             };
-            let mark = if !multi {
-                "→"
-            } else if marked {
-                "☑"
+            let recommended = q.header.recommendation.as_ref() == Some(opt);
+            let kind = if multi {
+                kit::Kind::Check
             } else {
-                "☐"
+                kit::Kind::Status
             };
+            let text = stack()
+                .flex_1()
+                .gap_1()
+                .when(recommended, |d| {
+                    d.child(
+                        div()
+                            .map(crate::hit!("Recommended"))
+                            .text_xs()
+                            .text_color(rgb(t.accent))
+                            .child("Recommended"),
+                    )
+                })
+                .child(Questions.plain(cx, opt.clone()));
             options = options.child(
-                div()
-                    .id(("option", n))
-                    .rounded_md()
-                    .p_2()
-                    .cursor_pointer()
-                    .bg(rgb(if marked {
+                kit::control(t, ("option", n), opt.clone(), kind, t.accent, Rail::Rest)
+                    .when(recommended, |d| d.aria_label(format!("Recommended: {opt}")))
+                    .h_auto()
+                    .min_h(px(32.))
+                    .px_2()
+                    .py_1()
+                    .whitespace_normal()
+                    .text_size(px(13.))
+                    .bg(rgb(if recommended || marked {
                         t.wash(t.accent, 15)
                     } else {
                         t.background
                     }))
-                    .text_color(rgb(t.accent))
-                    .hover(|d| d.bg(rgb(t.border)))
-                    .child(format!("{mark}  {opt}"))
+                    .border_color(rgb(if recommended { t.accent } else { t.background }))
+                    .when(multi, |d| {
+                        d.aria_toggled(if marked {
+                            gpui::Toggled::True
+                        } else {
+                            gpui::Toggled::False
+                        })
+                        .child(
+                            div()
+                                .size(px(18.))
+                                .flex_none()
+                                .rounded(px(5.))
+                                .border_2()
+                                .border_color(rgb(t.needs_you))
+                                .bg(rgb(t.well))
+                                .when(marked, |b| b.child(Icon::Check.draw(14., t.accent))),
+                        )
+                    })
+                    .child(text)
+                    .when(!multi, |d| d.child(Icon::Right.draw(14., t.accent)))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         send(s, response.clone(), cx);
                     })),
@@ -882,14 +1000,13 @@ impl Shell {
         }
         if !selected.is_empty() {
             let send = reply;
-            options = options.child(
-                row().child(
-                    t.button("submit-picks", "Send choices".into(), true)
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            send(s, Response::Pick(selected.clone()), cx);
-                        })),
+            options = options.child(row().child(
+                kit::primary(t, "submit-picks", "Send choices".into(), Rail::Rest).on_click(
+                    cx.listener(move |s, _, _, cx| {
+                        send(s, Response::Pick(selected.clone()), cx);
+                    }),
                 ),
-            );
+            ));
         }
         options
     }
