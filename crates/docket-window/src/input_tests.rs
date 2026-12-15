@@ -562,8 +562,16 @@ impl Session {
         shell.model = Some(model);
         Self::with_shell(shell, dir, width, height)
     }
+    fn save_offscreen_fixture(&mut self, dir: impl AsRef<std::path::Path>, name: &str) {
+        let path = dir.as_ref().join(format!("offscreen-fixture-{name}.png"));
+        let png = self
+            .shell
+            .update(&mut self.app, |shell, _| shell.shot())
+            .expect("render offscreen fixture");
+        docket_platform::save_capture(&path, &png).expect("write new offscreen fixture");
+    }
     fn with_shell(shell: Shell, dir: tempfile::TempDir, width: f32, height: f32) -> Self {
-        let mut app = HeadlessAppContext::new(gpui_platform::current_platform(true).text_system());
+        let mut app = HeadlessAppContext::new(docket_platform::headless_text_system());
         let shell = app.new(|_| shell);
         let handle = app
             .open_window(size(px(width), px(height)), |_, _| shell.clone())
