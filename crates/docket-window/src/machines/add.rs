@@ -62,7 +62,7 @@ pub(super) struct Form {
 }
 
 impl Form {
-    pub(super) fn open(&self) -> bool {
+    fn open(&self) -> bool {
         matches!(self.state, State::Editing | State::Failed | State::Checking)
     }
     fn ready(&self) -> bool {
@@ -85,7 +85,13 @@ fn outcome(
         } else if e.kind() == io::ErrorKind::NotFound {
             "Herdr is unavailable. Check that hc is installed.".into()
         } else {
-            e.to_string()
+            let text = e.to_string();
+            let mut chars = text.chars().map(|c| if c.is_control() { ' ' } else { c });
+            let mut message: String = chars.by_ref().take(240).collect();
+            if chars.next().is_some() {
+                message.push('…');
+            }
+            message
         }
     });
     let route = list.and_then(|routes| routes.iter().find(|m| m.name == name));
@@ -153,8 +159,15 @@ impl Shell {
 }
 
 impl Shell {
-    pub(crate) fn adding_machine(&self) -> bool {
-        self.machines.add.open()
+    pub(crate) fn machine_form_focused(&self, w: &Window, cx: &Context<Self>) -> bool {
+        let form = &self.machines.add;
+        form.open()
+            && form.controls.as_ref().is_none_or(|c| {
+                c.name.read(cx).focus.is_focused(w)
+                    || c.address.read(cx).focus.is_focused(w)
+                    || c.cancel.is_focused(w)
+                    || c.submit.is_focused(w)
+            })
     }
 
     fn machine_input(text: String, t: Theme, cx: &mut Context<Self>) -> Entity<Editor> {

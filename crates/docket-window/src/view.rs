@@ -530,7 +530,7 @@ impl Shell {
         .absolute()
     }
     fn root_keys(&self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        if self.adding_machine() {
+        if self.machine_form_focused(window, cx) {
             return root;
         }
         if self.picker.open() {

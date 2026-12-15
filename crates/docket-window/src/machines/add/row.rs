@@ -48,7 +48,7 @@ fn field(
 
 impl Shell {
     pub(in crate::machines) fn add_button(&self, bar: Div, t: Theme, cx: &Context<Self>) -> Div {
-        let open = self.adding_machine();
+        let open = self.machines.add.open();
         if !self.machines.available && !open {
             return bar;
         }

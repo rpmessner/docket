@@ -453,13 +453,14 @@ impl Shell {
         let editing = self.machines.answers.editors.iter().any(|(k, (_, e))| {
             Some(&k.machine) == self.machines.current() && e.read(cx).focus.is_focused(window)
         });
+        let adding = self.machine_form_focused(window, cx);
         let focus = self.desk_focus.get_or_insert_with(|| cx.focus_handle());
-        if !editing && !self.machines.add.open() && !focus.is_focused(window) {
+        if !editing && !adding && !focus.is_focused(window) {
             focus.focus(window, cx);
         }
         stack()
             .track_focus(focus)
-            .when(!self.adding_machine(), |root| {
+            .when(!adding, |root| {
                 root.capture_key_down(cx.listener(Self::machine_key))
             })
             .size_full()

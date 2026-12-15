@@ -20,7 +20,7 @@ fn type_machine(s: &mut Session, address: bool, text: &str) {
 fn closing_a_pending_check_does_not_redirect_a_late_reply() {
     let mut s = Session::sized(658., 720.);
     s.shell.update(&mut s.app, |shell, _| {
-        shell.machines.strip_fixture(&["laptop"])
+        shell.machines.strip_fixture(&["laptop"]);
     });
     s.draw();
     s.hit("laptop");
