@@ -721,7 +721,7 @@ impl Session {
         self.shell.update(&mut self.app, |s, _| s.state())
     }
     fn wheel(&mut self, x: f32) {
-        self.scroll_at(x, 12.);
+        self.scroll_delta_at(x, ScrollDelta::Lines(point(0., 1.)));
     }
     fn scroll_at(&mut self, x: f32, delta: f32) {
         self.scroll_delta_at(x, ScrollDelta::Pixels(point(px(0.), px(delta))));
@@ -859,7 +859,7 @@ fn evidence_opens_in_place_without_replacing_the_question() {
         session.state().recorded_open.as_deref(),
         root.join("b.png").to_str()
     );
-    session.wheel(825.);
+    session.scroll_at(825., 12.);
     session.draw();
     session.click(680., 350.);
     assert!(session.state().viewer.is_some(), "zoom fills the letterbox");
@@ -2709,9 +2709,9 @@ fn pan_is_one_press_and_one_end_with_the_final_pan() {
 #[test]
 fn scroll_burst_sums_deltas_and_keeps_last_position() {
     let mut test = Session::open();
-    test.wheel(210.);
+    test.scroll_at(210., 12.);
     test.wait(100);
-    test.wheel(230.);
+    test.scroll_at(230., 12.);
     test.wait(151);
     let events = test.records();
     let scrolls: Vec<_> = events
@@ -2731,12 +2731,12 @@ fn graph_wheel_logs_one_zoom_per_burst_and_no_tick_navigation() {
     let mut test = Session::open();
     test.graph();
     for x in [200., 210., 220.] {
-        test.scroll_delta_at(x, ScrollDelta::Lines(point(0., 1.)));
+        test.wheel(x);
         test.wait(75);
     }
     test.wait(151);
     let first = test.state();
-    test.scroll_delta_at(240., ScrollDelta::Lines(point(0., 1.)));
+    test.wheel(240.);
     test.wait(151);
     let last = test.state();
     assert_eq!((first.zoom, last.zoom), (Some(130), Some(140)));
