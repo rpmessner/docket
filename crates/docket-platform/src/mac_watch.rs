@@ -277,8 +277,25 @@ mod signal_tests {
         let mut cx = Context::from_waker(&waker);
         let mut changed = std::pin::pin!(watch.changed());
         assert!(changed.as_mut().poll(&mut cx).is_pending());
+        // Drive the filter directly: native streams can deliver late setup
+        // events even when the fixture is idle.
+        let root = PathBuf::from("repo/tickets");
+        watch
+            .signal
+            .0
+            .lock()
+            .expect("signal")
+            .directories
+            .insert(root.clone());
         for _ in 0..100 {
-            watch.signal.receive(Ok(()));
+            watch
+                .signal
+                .paths(&[PathBuf::from("repo/other"), root.join("nested/log")]);
+        }
+        assert_eq!(count.0.load(Ordering::Relaxed), 0);
+        assert!(changed.as_mut().poll(&mut cx).is_pending());
+        for _ in 0..100 {
+            watch.signal.paths(&[root.join("test.md")]);
         }
         assert_eq!(count.0.load(Ordering::Relaxed), 1);
         assert!(matches!(changed.poll(&mut cx), Poll::Ready(Ok(()))));

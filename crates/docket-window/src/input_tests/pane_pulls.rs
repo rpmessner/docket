@@ -42,7 +42,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
                 "Check the index after a restart.\\n\\n".repeat(24)
             ),
         );
-        stub(s.dir.path(), &format!("echo '{sample}'"));
+        stub(s.dir.path(), &format!("printf '%s' '{sample}'"));
         s.hit("question badge");
         s.shell.update(&mut s.app, |shell, _| {
             shell.scroll.questions.set_offset(point(px(0.), px(-30.)));

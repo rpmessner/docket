@@ -113,10 +113,7 @@ impl Fixture {
                 .expect("png");
             crate::pulls::tests::stub(
                 dir,
-                &format!(
-                    "exec /usr/bin/dd if='{}/fixture.png' status=none",
-                    dir.display()
-                ),
+                &format!("exec /bin/cat '{}/fixture.png'", dir.display()),
             );
             for job in review.request() {
                 assert!(review.finish(job.run(&dir.join("pull-images"), Some(dir.as_os_str()))));
@@ -229,7 +226,7 @@ fn pictured_options_must_load_before_pick() {
     crate::pulls::tests::stub(
         dir,
         &format!(
-            "case \"$4\" in *404*) exit 1;; esac\nexec /usr/bin/dd if='{}/fixture.png' status=none",
+            "case \"$4\" in *404*) exit 1;; esac\nexec /bin/cat '{}/fixture.png'",
             dir.display()
         ),
     );
@@ -257,10 +254,7 @@ fn pictured_options_must_load_before_pick() {
     assert_eq!(retry.len(), 1);
     crate::pulls::tests::stub(
         dir,
-        &format!(
-            "exec /usr/bin/dd if='{}/fixture.png' status=none",
-            dir.display()
-        ),
+        &format!("exec /bin/cat '{}/fixture.png'", dir.display()),
     );
     assert!(
         review.finish(

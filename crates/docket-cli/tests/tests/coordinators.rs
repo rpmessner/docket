@@ -142,7 +142,8 @@ fn only_offered_candidates_can_be_labelled() {
 }
 #[test]
 fn global_coverage_does_not_grant_project_focus() {
-    let tmp = tempfile::tempdir().unwrap();
+    // The parked key and configured checkout must use the same physical path.
+    let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let root = tmp.path();
     fixture(root);
     verified(act(root, &request(root, "start", true)).outcome);
