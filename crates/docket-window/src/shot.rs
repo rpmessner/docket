@@ -1,7 +1,14 @@
 use crate::Shell;
 
+#[cfg(test)]
+mod tests;
+
 impl Shell {
     pub(super) fn shot(&mut self) -> Result<Vec<u8>, String> {
+        self.shot_with(docket_platform::current_headless_renderer)
+    }
+
+    fn shot_with(&mut self, renderer: docket_platform::RendererFactory) -> Result<Vec<u8>, String> {
         let list_scroll = gpui::UniformListScrollHandle::default();
         list_scroll
             .0
@@ -9,6 +16,8 @@ impl Shell {
             .base_handle
             .set_offset(self.list_scroll.0.borrow().base_handle.offset());
         let snapshot = Self {
+            // This is the same viewport, not a resize that should dismiss a menu.
+            size: self.size,
             machines: self.machines.snapshot(),
             list_scroll,
             model: self.model.take(),
@@ -16,6 +25,7 @@ impl Shell {
             repo: self.repo,
             scope: std::mem::replace(&mut self.scope, crate::scope::Scope::Project),
             picker: self.picker.clone(),
+            popup: self.popup.snapshot(),
             review: self.review.clone(),
             review_error: self.review_error.clone(),
             views: std::mem::take(&mut self.views),
@@ -32,6 +42,7 @@ impl Shell {
             inbox: self.inbox.snapshot(),
             steps: self.steps.snapshot(),
             viewer: self.viewer.clone(),
+            screenshot_mode: self.screenshot_mode,
             evidence: self.evidence.clone(),
             screen: self.screen,
             desk: self.desk.clone(),
@@ -48,15 +59,21 @@ impl Shell {
             scroll: self.scroll.copy(),
             ..Self::empty(None)
         };
-        docket_platform::capture(snapshot, self.size, self.scale, |snapshot| {
-            self.inbox.restore_exits(&mut snapshot.inbox);
-            self.model = snapshot.model.take();
-            self.scope = std::mem::replace(&mut snapshot.scope, crate::scope::Scope::Project);
-            self.views = std::mem::take(&mut snapshot.views);
-            self.drawer = std::mem::take(&mut snapshot.drawer);
-            self.graph = std::mem::take(&mut snapshot.graph);
-            self.go = std::mem::take(&mut snapshot.go);
-            self.connections = std::mem::take(&mut snapshot.connections);
-        })
+        docket_platform::capture_with_renderer(
+            renderer,
+            snapshot,
+            self.size,
+            self.scale,
+            |snapshot| {
+                self.inbox.restore_exits(&mut snapshot.inbox);
+                self.model = snapshot.model.take();
+                self.scope = std::mem::replace(&mut snapshot.scope, crate::scope::Scope::Project);
+                self.views = std::mem::take(&mut snapshot.views);
+                self.drawer = std::mem::take(&mut snapshot.drawer);
+                self.graph = std::mem::take(&mut snapshot.graph);
+                self.go = std::mem::take(&mut snapshot.go);
+                self.connections = std::mem::take(&mut snapshot.connections);
+            },
+        )
     }
 }

@@ -19,13 +19,7 @@ pub(super) fn capture(s: &mut Session, name: &str) {
     let Some(dir) = std::env::var_os("DOCKET_PICKER_SHOTS") else {
         return;
     };
-    let png = s
-        .shell
-        .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
-    fs::File::create_new(std::path::Path::new(&dir).join(format!("{name}.png")))
-        .expect("new capture")
-        .write_all(&png)
-        .expect("png");
+    s.save_offscreen_fixture(dir, name);
 }
 
 #[test]
@@ -65,7 +59,7 @@ fn three_projects(width: f32) -> Session {
                     .success()
             );
         }
-        let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+        let template = COMPLETE;
         for (file, text) in [
             (
                 "test-1",
@@ -203,7 +197,7 @@ fn grouped_finders() {
 fn grouped_board_mixes_lanes_and_epic_tiles() {
     let mut s = three_projects(1198.);
     docket_core::Repository::write(&s.dir.path().join("beta"), |repo| {
-        let mut done = repo.new_task("Published".into(), Some("beta-1".into()))?;
+        let mut done = proposed_task(repo, "Published".into(), Some("beta-1".into()))?;
         done.blocked_by.push("beta-1.1".into());
         done.transition(docket_core::status::Event::Close, "2026-12-14");
         done.close_reason = Some("Done".into());
@@ -407,7 +401,7 @@ fn one_needs_you_count_opens_the_breakdown() {
 }
 
 #[test]
-fn pull_decisions_do_not_use_ticket_status_colours() {
+fn mergeable_pull_uses_the_ready_colour() {
     let mut s = Session::sized(658., 689.);
     s.ask(None);
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
@@ -424,10 +418,16 @@ fn pull_decisions_do_not_use_ticket_status_colours() {
         )
     });
     let frame = image::load_from_memory(&png).unwrap().into_rgb8();
-    for color in colors {
-        let [_, r, g, b] = color.to_be_bytes();
-        assert!(!frame.pixels().any(|p| p.0 == [r, g, b]), "{color:x}");
-    }
+    let [_, ready, _] = colors;
+    let [_, r, g, b] = ready.to_be_bytes();
+    // Count the vertical card stripe, not a connection dot in the header.
+    assert!(
+        frame
+            .rows()
+            .filter(|row| row.clone().any(|p| p.0 == [r, g, b]))
+            .count()
+            > 80
+    );
 }
 
 #[test]
@@ -570,7 +570,7 @@ fn all_projects_restores_the_project_card_and_draft() {
         r#""body":"""#,
         &format!(r#""body":"{}""#, "Read me.\\n\\n".repeat(50)),
     );
-    stub(s.dir.path(), &format!("echo '{listing}'"));
+    stub(s.dir.path(), &format!("printf '%s' '{listing}'"));
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
@@ -646,11 +646,7 @@ fn all_projects_keeps_ticket_project_and_routes_decisions() {
     s.hit("Approve");
     s.draw();
     let other = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
-    assert!(other.list().expect("cards").iter().any(|q| q.approves(
-        "https://github.com/demo/beta/pull/7",
-        HEAD,
-        false
-    )));
+    assert_approved(&other, "https://github.com/demo/beta/pull/7", HEAD);
     assert_eq!(store.list().expect("alpha").len(), 1);
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
 }

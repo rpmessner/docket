@@ -1,6 +1,7 @@
 //! Local owns its existing Shell. A visited identity owns an independent,
 //! memory-only read model. No far checkout ever enters a local action handler.
 mod action;
+mod add;
 mod decisions;
 mod focus;
 mod link;
@@ -32,6 +33,56 @@ enum Tab {
 struct Page {
     project: Option<String>,
     tab: Tab,
+    #[serde(default, skip_serializing_if = "TicketPlace::empty")]
+    tickets: TicketPlace,
+}
+
+impl Page {
+    fn in_project(&self, project: Option<String>) -> Self {
+        let mut next = self.clone();
+        if next.project != project {
+            next.project = project;
+            next.tickets.selection = None;
+        }
+        next
+    }
+}
+
+#[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+struct TicketPlace {
+    view: Option<Finder>,
+    #[serde(default)]
+    decisions: bool,
+    // Like Local, keep typed queries in memory and out of the journal.
+    #[serde(skip)]
+    search: String,
+    selection: Option<Selection>,
+}
+
+impl TicketPlace {
+    fn active(&self) -> Option<Finder> {
+        self.view.filter(|_| !self.decisions)
+    }
+
+    fn empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+enum Finder {
+    Board,
+    List,
+    Graph,
+    Timeline,
+    Backlog,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+struct Selection {
+    project: String,
+    ticket: String,
+    document: Option<(String, String)>,
 }
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Preferences {
@@ -40,8 +91,45 @@ struct Preferences {
     back: Vec<Page>,
     forward: Vec<Page>,
 }
+impl Preferences {
+    fn toggle_pin(&mut self, key: &str) {
+        if !self.pins.remove(key) {
+            self.pins.insert(key.into());
+        }
+    }
+
+    fn visit(&mut self, page: Page) -> bool {
+        if self.page == page {
+            return false;
+        }
+        self.forward.clear();
+        self.back.push(std::mem::replace(&mut self.page, page));
+        if self.back.len() > 100 {
+            self.back.remove(0);
+        }
+        true
+    }
+
+    fn go(&mut self, back: bool) -> bool {
+        let (from, to) = if back {
+            (&mut self.back, &mut self.forward)
+        } else {
+            (&mut self.forward, &mut self.back)
+        };
+        let Some(page) = from.pop() else {
+            return false;
+        };
+        to.push(std::mem::replace(&mut self.page, page));
+        true
+    }
+}
+
 #[derive(Clone)]
 struct Session {
+    filtering: bool,
+    document: Option<view::Document>,
+    reader_scroll: ScrollHandle,
+    picture: Option<view::Picture>,
     navigation: BTreeMap<String, action::State>,
     #[cfg(test)]
     focus_calls: Vec<String>,
@@ -65,6 +153,10 @@ struct Session {
 impl Session {
     fn new(prefs: Preferences) -> Self {
         Self {
+            filtering: false,
+            document: None,
+            reader_scroll: ScrollHandle::default(),
+            picture: None,
             navigation: BTreeMap::new(),
             #[cfg(test)]
             focus_calls: vec![],
@@ -93,6 +185,7 @@ impl Session {
         for effect in change.effects {
             match effect {
                 Effect::Invalidate => {
+                    self.invalidate_document();
                     self.generation = self.generation.wrapping_add(1);
                     self.lost.get_or_insert_with(SystemTime::now);
                     self.next = Instant::now();
@@ -131,10 +224,23 @@ impl Session {
         self.problem = result.as_ref().err().copied();
         if let Ok(snapshot) = result {
             self.apply(event, Some(snapshot));
+            if self.needs_tickets() {
+                self.next = Instant::now();
+            }
         } else {
             self.apply(event, None);
         }
     }
+    fn needs_tickets(&self) -> bool {
+        self.prefs.page.tickets.active().is_some()
+            && self.data.as_ref().is_some_and(|data| {
+                data.ticket_version == Some(1)
+                    && data.projects.iter().any(|p| {
+                        p.kind == docket_core::remote::Kind::Repos && p.sections.tickets.is_none()
+                    })
+            })
+    }
+
     fn install(&mut self, mut data: Overview) {
         let now = SystemTime::now();
         self.navigation
@@ -144,9 +250,19 @@ impl Session {
             let prev = self
                 .data
                 .as_ref()
-                .and_then(|d| d.projects.iter().find(|p| p.key == *key))
+                .filter(|d| d.store == data.store)
+                .and_then(|d| {
+                    d.projects
+                        .iter()
+                        .find(|p| p.key == *key && p.kind == project.kind)
+                })
                 .map(|p| &p.sections);
             let s = &mut project.sections;
+            if let Some(tickets) = &mut s.tickets
+                && retain(tickets, prev.and_then(|p| p.tickets.as_ref()))
+            {
+                self.ages.insert((key.clone(), "Tickets"), now);
+            }
             if s.steps.error.is_some()
                 && let Some(old) = prev
             {
@@ -191,6 +307,9 @@ fn retain<T: Clone>(new: &mut Section<T>, prev: Option<&Section<T>>) -> bool {
 #[derive(Clone, Default)]
 pub(super) struct Machines {
     answers: decisions::Answers,
+    add: add::Form,
+    available: bool,
+    directory_epoch: u64,
     pub(super) selected: Option<String>,
     routes: Vec<Machine>,
     sessions: BTreeMap<Identity, Session>,
@@ -209,6 +328,7 @@ impl Machines {
         let mut copy = self.clone();
         // The capture renderer owns a different GPUI entity map.
         copy.answers.editors.clear();
+        copy.add.controls = None;
         copy
     }
     fn current(&self) -> Option<&Identity> {
@@ -241,6 +361,7 @@ impl Machines {
         }
     }
     fn observe(&mut self, list: Option<Vec<Machine>>) -> Vec<(Machine, u64)> {
+        self.available = list.is_some();
         let previous = self.current().cloned();
         let mut jobs = vec![];
         if let Some(routes) = list {
@@ -257,6 +378,12 @@ impl Machines {
             self.unknown_since.get_or_insert_with(SystemTime::now);
         } else {
             self.unknown_since = None;
+        }
+        if self.current() != previous.as_ref() {
+            self.menu = false;
+            self.filter.clear();
+            self.first.clear();
+            self.cursor = 0;
         }
         if self.current() != previous.as_ref() || self.session().is_none() {
             self.visit();
@@ -298,13 +425,14 @@ impl Machines {
         let page = s.map(|s| &s.prefs.page);
         let project = page.and_then(|p| p.project.as_ref());
         let screen = page.map_or_else(|| "Not connected".into(), |p| format!("{:?}", p.tab));
+        let finder = page.and_then(|p| p.tickets.active());
         Some(docket_wire::WindowState {
             machine,
             pid: std::process::id(),
             size,
-            screen: screen.clone(),
+            screen: finder.map_or_else(|| screen.clone(), |view| format!("{view:?}")),
             decisions: screen,
-            layout: match page.map(|p| &p.tab) {
+            layout: match page.filter(|_| finder.is_none()).map(|p| &p.tab) {
                 Some(Tab::Questions) => "Questions",
                 Some(Tab::Steps) => "Your steps",
                 _ => "Read only",
@@ -376,48 +504,75 @@ impl Shell {
             return;
         }
         self.machines.checking = true;
+        let epoch = self.machines.directory_epoch;
         cx.spawn(async move |this, cx| {
             let routes = cx.background_spawn(async { transport::directory() }).await;
             drop(this.update(cx, |s, cx| {
                 s.machines.checking = false;
-                for (route, generation) in s.machines.observe(routes) {
-                    let lookup = s.machines.answers.lookup(&route.key);
-                    cx.spawn(async move |this, cx| {
-                        let key = route.key.clone();
-                        let machine = route.clone();
-                        let result = cx
-                            .background_spawn(async move { transport::fetch(&route, &lookup) })
-                            .await;
-                        drop(this.update(cx, |s, cx| {
-                            if let Some(session) = s.machines.sessions.get_mut(&key) {
-                                session.finish(generation, result);
-                                if generation == session.generation {
-                                    if session.state == State::Connected
-                                        && let Some(data) = &session.data
-                                        && s.model
-                                            .as_ref()
-                                            .is_none_or(|m| m.notifications != Some(false))
-                                    {
-                                        s.alerts.far_ended(
-                                            &machine.name,
-                                            &format!("{}:{:?}", key.id, key.session),
-                                            data,
-                                            cx,
-                                        );
-                                    }
-                                    for req in s.machines.reconcile(&key) {
-                                        Self::dispatch_far(machine.clone(), req, true, cx);
-                                    }
-                                }
-                            }
-                            cx.notify();
-                        }));
-                    })
-                    .detach();
+                if epoch == s.machines.directory_epoch {
+                    s.install_directory(routes, cx);
                 }
-                cx.notify();
             }));
         })
         .detach();
+    }
+
+    fn install_directory(&mut self, routes: Option<Vec<Machine>>, cx: &mut Context<Self>) {
+        for (route, generation) in self.machines.observe(routes) {
+            let lookup = self.machines.answers.lookup(&route.key);
+            let tickets = self
+                .machines
+                .sessions
+                .get(&route.key)
+                .is_some_and(|session| {
+                    session.prefs.page.tickets.active().is_some()
+                        && session
+                            .data
+                            .as_ref()
+                            .is_some_and(|d| d.ticket_version == Some(1))
+                });
+            cx.spawn(async move |this, cx| {
+                let key = route.key.clone();
+                let machine = route.clone();
+                let result = cx
+                    .background_spawn(async move {
+                        if tickets {
+                            transport::tickets(&route, &lookup)
+                        } else {
+                            transport::fetch(&route, &lookup)
+                        }
+                    })
+                    .await;
+                drop(this.update(cx, |s, cx| {
+                    if let Some(session) = s.machines.sessions.get_mut(&key) {
+                        session.finish(generation, result);
+                        if generation == session.generation {
+                            if session.state == State::Connected
+                                && let Some(data) = &session.data
+                                && s.model
+                                    .as_ref()
+                                    .is_none_or(|m| m.notifications != Some(false))
+                            {
+                                s.alerts.far_ended(
+                                    &machine.name,
+                                    &format!("{}:{:?}", key.id, key.session),
+                                    data,
+                                    cx,
+                                );
+                            }
+                            if s.machines.current() == Some(&key) {
+                                s.load_document(cx);
+                            }
+                            for req in s.machines.reconcile(&key) {
+                                Self::dispatch_far(machine.clone(), req, true, cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                }));
+            })
+            .detach();
+        }
+        cx.notify();
     }
 }

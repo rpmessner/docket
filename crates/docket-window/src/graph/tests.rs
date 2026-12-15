@@ -145,6 +145,61 @@ fn check_scale(diagram: &Diagram, camera: Camera) {
 }
 
 #[test]
+fn arrows_walk_each_map_group_in_both_directions_without_wrapping() {
+    use graph::EpicGroup::{Active, CrossBlocked, Finished, Idle};
+    let diagrams = [
+        Active,
+        Idle,
+        CrossBlocked,
+        Active,
+        CrossBlocked,
+        Idle,
+        Finished,
+        Finished,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, group)| Diagram {
+        id: i.to_string(),
+        summary: graph::Summary {
+            group,
+            blockers: vec![],
+            closed: 0,
+            total: 0,
+            ready: 0,
+            go: 0,
+        },
+        title: String::new(),
+        light: 0,
+        cards: vec![],
+        lines: vec![],
+        extent: Pos::default(),
+    })
+    .collect();
+    let mut view = Viewport {
+        diagrams: Some(Ok(diagrams)),
+        ..Viewport::default()
+    };
+    view.map.load_graph(8);
+    // A blocker link can focus an epic outside the current map filter.
+    view.map.filter = Some(Finished);
+    assert!(!view.available(Nav::Next, None));
+    view.map.filter = None;
+    for (first, last) in [(0, 3), (1, 5), (2, 4), (6, 7)] {
+        view.current = first;
+        let mut epic = view.current_epic();
+        for (event, destination) in [(Nav::Next, last), (Nav::Previous, first)] {
+            assert!(view.available(event, None));
+            view.apply(event, None, &mut epic);
+            assert_eq!(epic, Some(destination.to_string()));
+            assert!(!view.available(event, None));
+            view.apply(event, None, &mut epic);
+            assert_eq!(view.current, destination);
+        }
+    }
+}
+
+#[test]
 fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     let root = tempfile::tempdir().expect("fixture root");
     let dir = root.path().join("tickets");

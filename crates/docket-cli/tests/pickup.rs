@@ -1,3 +1,4 @@
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
@@ -31,9 +32,12 @@ mod tests {
         out.stdout
     }
     fn create(root: &Path) -> String {
-        serde_json::from_slice::<Created>(&run(root, &["new", "Work"]))
-            .unwrap()
-            .id
+        serde_json::from_slice::<Created>(&run(
+            root,
+            &["new", "Work", "--body", super::fixtures::proposal()],
+        ))
+        .unwrap()
+        .id
     }
 
     #[test]

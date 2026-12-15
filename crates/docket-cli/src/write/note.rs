@@ -1,8 +1,7 @@
 use super::{Options, usage};
-use docket_core::Ticket;
 use std::{env, io};
 
-pub(super) fn edit(mut ticket: Ticket, text: &str, options: &Options<'_>) -> io::Result<Ticket> {
+pub(super) fn actor(options: &Options<'_>) -> io::Result<String> {
     if options.keys().any(|key| *key != "--actor") {
         return Err(usage("note accepts only --actor"));
     }
@@ -16,6 +15,5 @@ pub(super) fn edit(mut ticket: Ticket, text: &str, options: &Options<'_>) -> io:
             }
         },
     };
-    ticket.add_note(&actor, text);
-    Ok(ticket)
+    Ok(actor)
 }
