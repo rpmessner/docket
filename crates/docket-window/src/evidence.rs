@@ -405,7 +405,7 @@ impl Shell {
                 .flex_col()
                 .child(
                     div()
-                        .text_color(rgb(t.accent))
+                        .text_color(rgb(t.foreground))
                         .when(step, crate::hit!(format!("Step document {}", page.name)))
                         .child(prose.plain(page.name.clone())),
                 )

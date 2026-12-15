@@ -112,13 +112,28 @@ read, or whose view disagrees with its command line.
     (the values foreman's config holds today). For a repo not yet cut over, docket infers the prefix from
     the existing tickets and reads foreman's config read-only, so the two cannot drift.
 
+### Local setup (docket-ftn)
+
+Run `docket repo add --owner` inside a Git checkout on the machine being set up.
+No path argument, window or Herdr connection is required. Discover the checkout
+before writing. Create the platform config directory and file if absent. Under
+the config lock, append the root to `repos` only if not already listed. Preserve
+other settings and comments. Do not read or decide requests. Report the checkout,
+config path and whether it was added, then report the same checks as `docket check`
+even on a repeat run. JSON: `repo`, `config`, `added`, `check`. A failed check
+exits 2 and leaves the listing intact. Agents use `docket repo request` instead.
+
+Without config, bare `docket`, `docket coordinator` and local `docket ui` exit 2
+and name the missing file and setup command. Explicit help, checkout-local work,
+requests and the remote snapshot protocol still work without config.
+
 ### Repo requests (docket-ir2)
 
 `docket repo request` snapshots the main checkout path, requester, prefix and ticket
 count into `$XDG_DATA_HOME/docket/requests.json` (default `~/.local/share/docket`).
 The window watches that directory independently of config. Request data is untrusted:
 show an outlined Review button without selecting, probing or watching the checkout.
-Show the path and effect before Add. Only the window's Add click may validate the
+Show the path and effect before Add. Only the window's Add click may act on a request to validate the
 checkout and atomically append to `repos`, retaining config comments and other keys.
 Never infer membership from the request file. The config watch reloads the repo.
 
@@ -329,6 +344,10 @@ Rules, in the owner's terms:
     ticket text rendered as Markdown; a document opens in the same drawer with a way back. A ticket with
     an open question shows a link to it, and its graph node carries a badge.
 26. (agent call) The window follows the Omarchy theme where it can read it, else a built-in dark theme.
+    Use primary text for row titles, including those that open a reader. Show the link on hover
+    for individually clickable titles. Reserve accent for actions, links and interaction feedback.
+    Closed work uses a neutral tone. Blend secondary text toward the background, keeping at
+    least 4.5:1 contrast on both the window and cards where the palette permits.
 27. (agent call) Live updates: file changes under the watched repos redraw within one second. Herdr
     terminal state is read on a slow poll only while the window is visible.
 
@@ -384,7 +403,7 @@ Screen states and their words:
     actions only in scratch repos and must never grant or revoke real approval.
 
 32. (user, 2026-12-13, question docket-q-933f289756e42b40) The role is `owner`. Question
-    answers and reopens, go marks and build limits use `--owner`. The former flag still works
+    answers and reopens, go marks, local repo adds and build limits use `--owner`. The former flag still works
     with a warning. The former `by` value denotes the same role and becomes `owner` on the
     owner's migration. Reads never migrate files. Optional top-level `owner_name` in the
     window config changes only the displayed name, never the flag or stored role.
@@ -577,7 +596,7 @@ Screen states and their words:
 
 35. (owner, docket-dnc.37.20, amended by 43) For repos in `repos`, the status line focuses
     only the repo's own coordinator. After verifying no local session, offer
-    Start there too. Keep the Start button in Work approvals when no coordinator exists. Choose, Trouble, Offline
+    Start there too. Work approvals rechecks before showing that same Start with the launcher name. Choose, Trouble, Offline
     and watch-only contacts retain their existing behavior. Use one request per main
     checkout. Recheck the route before invoking the configured launcher or `coordinator-start`
     on PATH. Start passes `--focus REPO`. Focus passes `--focus --expect ADDRESS REPO`
@@ -588,8 +607,8 @@ Screen states and their words:
     `role=coordinator` at the main checkout. For exit 129 or 143 show **Coordinator ended**
     with relative time, retain any global fallback and notify once per terminal address
     per window. Never notify on an offline observation or when a live replacement exists.
-    **Resume coordinator** passes `--focus REPO`; **Start a new one** passes
-    `--focus --fresh REPO`. The launcher owns resumption. Confirm the new address from
+    **Resume coordinator** passes `--focus REPO`. To start fresh instead, run the
+    launcher with `--focus --fresh REPO` outside the window. The launcher owns resumption. Confirm the new address from
     its two-line resume reply in Herdr. Normal exits leave decision 35 unchanged.
     Prepend the running executable’s directory to the launcher’s PATH. Clear a failed
     Focus message on the next successful observation or action for that repo.
@@ -781,17 +800,30 @@ Screen states and their words:
     changes a label. A covered notice says the repo has no coordinator. Without a
     destination keep the usual undelivered receipt.
 
-    | Repo status | Action |
-    | --- | --- |
-    | Own | Focus this repo's address only |
-    | Covered | No coordinator for REPO · covered by global ADDRESS. Start coordinator for REPO. |
-    | Uncovered | No coordinator running. Start coordinator for REPO. |
-    | Ended | Resume coordinator or Start a new one, even if covered |
-    | Choose / Trouble / Offline | Resolve ambiguity in Work approvals / show failure / wait for observation |
+    (docket-v4f) If exactly one terminal labeled `role=coordinator` in the checkout
+    cannot receive notices, route them to the reachable global coordinator. The checkout
+    entry in `docket coordinator --json` has `source: covered`, `global_address` and
+    a `warning` string, never `address`. The warning names the terminal and asks to
+    remove its label. Show it in `docket coordinator`, the window's coordinator line
+    and `docket check` for that repo. Without a reachable global, keep `unreachable`.
+    Conflicts and multiple labels still block fallback. Parking takes precedence.
 
-    The independent global control in the header offers Focus in Present, Start in
-    Missing, and Resume or Start a new one in Ended. Several names conflicts and the
-    label to remove. Offline cannot launch. Both machines refuse further clicks while
+    (docket-phy) Show one coordinator line in the footer, including on Work approvals. The project
+    picker selects the scope. Never offer a global launch alongside a project action.
+
+    | Scope and status | Footer | Only action |
+    | --- | --- | --- |
+    | Project, own | Coordinator: NAME | Click the name to focus this project's address |
+    | Project, uncovered | No coordinator is running for REPO. | Start coordinator |
+    | Project, ended | Coordinator ended AGE ago, with global fallback if present | Resume coordinator |
+    | Project, covered | Global coordinator ADDRESS covers REPO | Start coordinator for this project |
+    | Covered with dead label | Same line plus the terminal and label to remove | Start coordinator for this project |
+    | Parked | REPO · Parked | None |
+    | Choose / trouble / offline | Choose in Work approvals / show failure / wait for Herdr | None in footer |
+    | All projects, present / missing / ended | Global address / no global coordinator / global coordinator ended | Focus / Start / Resume respectively |
+    | All projects, several / offline | Conflict and label to remove / Herdr offline | None |
+
+    Watch-only projects keep the read-only contact. Missing launchers show setup help. Both machines refuse further clicks while
     Starting or Focusing. Only global actions pass `--global`, never with a repo path.
     See README for the launcher and JSON contracts.
 
@@ -870,6 +902,11 @@ Screen states and their words:
     Returning to Board restores its map or focused rows for the shared epic. Clicking
     Board again resets its map to All at the top. With fewer pages Board still opens
     with all unfinished rows and a finished-project summary.
+
+    (docket-phy) The selected tab names the Board. Keep the map return and filters,
+    but no repeated heading. In the rows view, show zero counts in the legend without
+    reserving columns for lanes empty across the filtered board. At 658 × 689 the first
+    card starts in the top third in the normal single-project view.
 
     Board tiles use Graph groups and progress, but count only Board cards in Blocked,
     Ready, Building and Done order. Parked children contribute to progress, not lanes.

@@ -333,7 +333,7 @@ impl<'a> Prose<'a> {
             .gap_2()
             .py_1();
         if block.quoted {
-            row = row.border_l_2().border_color(rgb(self.theme.accent)).pl_3();
+            row = row.border_l_2().border_color(rgb(self.theme.muted)).pl_3();
         }
         if let Some(marker) = &block.marker {
             row = row.child(
@@ -373,8 +373,7 @@ impl<'a> Prose<'a> {
                         let mut run = TextStyle::default().to_run(line.len());
                         run.font.family = self.mono.into();
                         run.color = rgb(match (&block.kind, line.as_bytes().first()) {
-                            (Kind::Diff, Some(b'-')) => self.theme.muted,
-                            (Kind::Diff, Some(b'@')) => self.theme.accent,
+                            (Kind::Diff, Some(b'-' | b'@')) => self.theme.muted,
                             _ => self.theme.foreground,
                         })
                         .into();

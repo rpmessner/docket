@@ -104,6 +104,34 @@ impl Alerts {
         }
     }
 
+    pub(super) fn far_ended(
+        &mut self,
+        machine: &str,
+        identity: &str,
+        data: &docket_core::remote::Overview,
+        cx: &Context<Shell>,
+    ) {
+        let projects = data
+            .projects
+            .iter()
+            .filter_map(|p| p.coordinator.as_ref().map(|c| (p.name.as_str(), c)));
+        for (project, c) in projects.chain(data.global.iter().map(|c| ("Global", c))) {
+            if let docket_core::remote::Presence::Ended { ended } = &c.presence {
+                let key = format!("far-ended:{identity}:{}", ended.address);
+                if self.seen.insert(key.clone()) {
+                    self.dispatch(
+                        Notification {
+                            key,
+                            title: format!("docket · {machine}"),
+                            body: format!("{project}: coordinator ended"),
+                        },
+                        cx,
+                    );
+                }
+            }
+        }
+    }
+
     fn dispatch(&self, notice: Notification, cx: &Context<Shell>) {
         let send = Arc::clone(&self.send);
         cx.background_spawn(async move {

@@ -124,26 +124,18 @@ impl Shell {
             .items_center()
             .gap_2()
             .max_w_full()
-            .pl_2()
-            .child(div().map(crate::hit!(text.clone())).child(
-                if self.size.width < gpui::px(860.) && state == State::Offline {
-                    "Global: Herdr offline".into()
-                } else {
-                    text
-                },
-            ));
+            .child(div().map(crate::hit!(text.clone())).child(text));
         for (id, label, event) in [
             ("global-start", "Start", Event::Start),
             ("global-focus", "Focus", Event::Focus),
             ("global-resume", "Resume", Event::Resume),
-            ("global-fresh", "Start a new one", Event::Fresh),
         ] {
             if step(state, event).is_err() {
                 continue;
             }
             let observed = global.clone();
             row = row.child(
-                t.button(id, label.into(), event != Event::Fresh)
+                t.button(id, label.into(), false)
                     .map(crate::hit!(id))
                     .px_2()
                     .border_1()

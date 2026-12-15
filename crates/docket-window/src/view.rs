@@ -323,13 +323,15 @@ impl Shell {
                     .child(crate::selection::Pane::Status.plain(cx, text)),
             );
         }
+        let status = if self.all_projects() || self.checkout_root().is_none() {
+            self.global_control(t, cx)
+        } else {
+            self.connection_controls(self.checkout_root()?, t, cx)
+        };
+        footer = footer.child(div().flex_1().min_w_0().pr_2().children(status));
         if let Some(indicator) = self.build_indicator(t, cx) {
-            let status = self
-                .repo()
-                .and_then(|r| self.connection_controls(&r.root, t, cx));
             let count = self.repo().map_or(0, |repo| self.stalled(repo).len());
             footer = footer
-                .child(div().flex_1().min_w_0().pr_2().children(status))
                 .when(count > 0, |bar| {
                     let label = format!("{count} stalled");
                     bar.child(
@@ -375,7 +377,8 @@ impl Render for Shell {
         self.refresh_pulls(cx);
         self.check_start(cx);
         let mut header = row()
-            .p_3()
+            .px_3()
+            .py_1()
             .border_b_1()
             .border_color(rgb(t.border))
             .child(self.machine_bar(t, cx));
@@ -402,9 +405,7 @@ impl Render for Shell {
             for (index, request) in model.requests.iter().enumerate() {
                 switcher = switcher.child(Self::request_button(t, index, request, cx));
             }
-            header = self
-                .project_header(header, switcher, model, window, cx)
-                .children(self.global_control(t, cx));
+            header = self.project_header(header, switcher, model, window, cx);
             notices = notices.children(
                 model
                     .routing

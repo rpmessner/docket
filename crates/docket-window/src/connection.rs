@@ -46,7 +46,7 @@ impl Render for Tip {
     }
 }
 
-fn age(start: Option<u64>) -> String {
+pub(super) fn age(start: Option<u64>) -> String {
     let Some(start) = start else {
         return "age unknown".into();
     };
@@ -128,9 +128,9 @@ impl Shell {
         let mut text = match link.state(self.delivery_trouble(root)) {
             State::Starting | State::Focusing => return None,
             State::Covered => format!(
-                "No coordinator for {} · covered by global {}",
-                crate::model::name(root),
-                link.route.address()?
+                "Global coordinator {} covers {}",
+                link.route.address()?,
+                crate::model::name(root)
             ),
             State::Trouble if link.route.address().is_none() => link.route.to_string(),
             State::Own | State::Trouble => {
@@ -149,9 +149,7 @@ impl Shell {
                     "Coordinator ended {} ago",
                     age(Some(link.ended.as_ref()?.when))
                 );
-                if (detail || self.model.as_ref()?.routing.launcher(root).is_none())
-                    && let Some(address) = link.route.address()
-                {
+                if let Some(address) = link.route.address() {
                     summary.push_str(" · ");
                     summary.push_str(link.name.as_deref().unwrap_or(address));
                     summary.push_str(" (global)");
@@ -166,6 +164,10 @@ impl Shell {
             State::Offline => warning.unwrap_or_else(|| "Cannot verify sessions in Herdr.".into()),
             State::Uncovered => warning.unwrap_or_else(|| absent(root)),
         };
+        if let Some(message) = link.route.label_warning() {
+            text.push_str(" · ");
+            text.push_str(message);
+        }
         if !link.stale.is_empty() {
             text.push_str(" · Configured address unavailable: ");
             text.push_str(&link.stale.join(", "));
@@ -195,7 +197,13 @@ impl Shell {
     ) -> Option<Div> {
         let link = self.link(root)?;
         let status = crate::selection::Pane::Status;
-        let mut group = div().flex().flex_col().items_start().gap_1().text_sm();
+        let mut group = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .max_w_full();
         if let Some((_, reason)) = self.connections.errors.get(root) {
             group = group.child(
                 div()
@@ -210,75 +218,71 @@ impl Shell {
         }
         let state = link.state(self.delivery_trouble(root));
         let focus = state.can_focus();
-        let start = state.can_start();
-        let resume = state.can_resume();
         let warning = self.coordinator_warning(root).is_some();
-        if !focus || warning || !link.stale.is_empty() {
+        let launcher = self.model.as_ref()?.routing.launcher(root);
+        let show_status = !focus || warning || !link.stale.is_empty() || launcher.is_none();
+        if show_status {
             group = group.child(
                 div()
+                    .max_w_full()
+                    .map(crate::hit!(text.clone()))
                     .when(warning, |d| {
                         d.map(crate::hit!("coordinator warning"))
                             .text_color(rgb(t.foreground))
                     })
-                    .child(status.plain(cx, text)),
+                    .child(status.plain(cx, text.clone())),
             );
         }
-        if (focus || start || resume) && self.model.as_ref()?.routing.launcher(root).is_none() {
+        let (id, label, event) = if focus {
+            let label = if show_status { "Focus".into() } else { text };
+            ("focus-coordinator", label, Event::Focus)
+        } else if state.can_resume() {
+            (
+                "resume-coordinator",
+                "Resume coordinator".into(),
+                Event::Resume,
+            )
+        } else if state.can_start() {
+            ("status-start", "Start coordinator".into(), Event::Start)
+        } else {
+            return Some(group);
+        };
+        let Some(launcher) = launcher else {
             return Some(group.child(status.plain(cx, "Launcher needed. Set coordinator_start.")));
-        }
-        let mut buttons = div().flex().flex_wrap().gap_2().max_w_full();
-        if resume {
-            for (id, label, event) in [
-                ("resume-coordinator", "Resume coordinator", Event::Resume),
-                ("fresh-coordinator", "Start a new one", Event::Fresh),
-            ] {
-                let path = root.to_owned();
-                buttons = buttons.child(
-                    t.button(id, label.into(), event == Event::Resume)
-                        .px_2()
-                        .border_1()
-                        .border_color(rgb(t.border))
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.coordinator_action(&path, event, cx);
-                        })),
+        };
+        if event == Event::Start && self.connections.visible.as_deref() == Some(root) {
+            if self.connections.checking.is_some() {
+                return Some(group);
+            }
+            if let Some(program) = launcher.file_name().and_then(|p| p.to_str()) {
+                let runs = format!("Runs {program}");
+                group = group.child(
+                    div()
+                        .map(crate::hit!(runs.clone()))
+                        .text_xs()
+                        .child(status.plain(cx, runs)),
                 );
             }
         }
-        if focus {
-            let address = link.route.own_address()?.to_owned();
-            let name = link.name.as_deref().unwrap_or(&address);
-            let label = format!("Coordinator: {name}");
-            let path = root.to_owned();
-            buttons = buttons.child(
-                t.button("focus-coordinator", label, false)
-                    .when(resume, Styled::px_2)
+        let address = link.route.own_address().map(str::to_owned);
+        let path = root.to_owned();
+        Some(
+            group.child(
+                t.button(id, label, false)
                     .max_w_full()
                     .truncate()
                     .border_1()
                     .border_color(rgb(t.border))
                     .on_click(cx.listener(move |shell, _, _, cx| {
-                        if shell.link(&path).and_then(|l| l.route.own_address()) == Some(&address) {
-                            shell.coordinator_action(&path, Event::Focus, cx);
+                        if !focus
+                            || shell.link(&path).and_then(|l| l.route.own_address())
+                                == address.as_deref()
+                        {
+                            shell.coordinator_action(&path, event, cx);
                         }
                     })),
-            );
-        }
-        if start {
-            let path = root.to_owned();
-            let label = "Start coordinator".to_owned();
-            buttons = buttons.child(
-                t.button("status-start", label, false)
-                    .when(focus, |button| button.bg(rgb(t.background)))
-                    .max_w_full()
-                    .truncate()
-                    .border_1()
-                    .border_color(rgb(t.border))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.coordinator_action(&path, Event::Start, cx);
-                    })),
-            );
-        }
-        Some(group.when(focus || start || resume, |d| d.child(buttons)))
+            ),
+        )
     }
 
     // Opening Go must not expose a Start button from an earlier poll. Leaving
@@ -331,57 +335,8 @@ impl Shell {
     ) -> Option<Div> {
         let link = self.link(root)?;
         let mut panel = div().flex().flex_col().flex_none().px_3().py_2().gap_1();
-        if let Some(progress) = self.progress(link) {
-            return Some(panel.child(GoText.plain(cx, progress)));
-        }
-        let error = self.connections.errors.get(root).map(|(_, reason)| reason);
-        if let Some(reason) = error {
-            panel = panel.child(
-                div()
-                    .text_color(rgb(t.foreground))
-                    .map(crate::hit!(reason.clone()))
-                    .child(GoText.plain(cx, reason.clone())),
-            );
-        }
-        if link.state(false) == State::Uncovered && link.sessions.is_empty() {
-            if self.connections.checking.is_some() {
-                return None;
-            }
-            let path = root.to_owned();
-            let sentence = absent(root);
-            panel = panel.child(
-                div()
-                    .map(crate::hit!(sentence.clone()))
-                    .child(GoText.plain(cx, sentence)),
-            );
-            let launcher = self.model.as_ref()?.routing.launcher(root);
-            return Some(
-                if let Some(program) = launcher
-                    .as_ref()
-                    .and_then(|p| p.file_name())
-                    .and_then(|p| p.to_str())
-                {
-                    let runs = format!("Runs {program}");
-                    panel
-                        .items_start()
-                        .child(
-                            t.button("start-coordinator", "Start coordinator".into(), false)
-                                .map(crate::hit!("Go start coordinator"))
-                                .on_click(cx.listener(move |shell, _, _, cx| {
-                                    shell.coordinator_action(&path, Event::Start, cx);
-                                })),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(t.muted))
-                                .map(crate::hit!(runs.clone()))
-                                .child(GoText.plain(cx, runs)),
-                        )
-                } else {
-                    panel.child(GoText.plain(cx, "No coordinator start command is configured."))
-                },
-            );
+        if self.progress(link).is_some() {
+            return None;
         }
         if let Some(result) = self.connections.choosing.get(root) {
             match result {
@@ -395,7 +350,7 @@ impl Shell {
         if link.sessions.is_empty()
             || docket_core::coordinator::link::step(link.state(false), Event::Select).is_err()
         {
-            return error.is_some().then_some(panel);
+            return None;
         }
         Some(
             panel

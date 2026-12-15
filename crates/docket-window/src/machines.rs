@@ -2,6 +2,7 @@
 //! memory-only read model. No far checkout ever enters a local action handler.
 mod action;
 mod decisions;
+mod focus;
 mod link;
 #[cfg(test)]
 mod tests;
@@ -41,6 +42,13 @@ struct Preferences {
 }
 #[derive(Clone)]
 struct Session {
+    navigation: BTreeMap<String, action::State>,
+    #[cfg(test)]
+    focus_calls: Vec<String>,
+    #[cfg(test)]
+    focus_observed: Option<Overview>,
+    #[cfg(test)]
+    focus_failure: bool,
     prefs: Preferences,
     scroll: ScrollHandle,
     state: State,
@@ -57,6 +65,13 @@ struct Session {
 impl Session {
     fn new(prefs: Preferences) -> Self {
         Self {
+            navigation: BTreeMap::new(),
+            #[cfg(test)]
+            focus_calls: vec![],
+            #[cfg(test)]
+            focus_observed: None,
+            #[cfg(test)]
+            focus_failure: false,
             prefs,
             scroll: ScrollHandle::default(),
             state: State::Offline,
@@ -122,6 +137,8 @@ impl Session {
     }
     fn install(&mut self, mut data: Overview) {
         let now = SystemTime::now();
+        self.navigation
+            .retain(|_, phase| *phase == action::State::Sent);
         for project in &mut data.projects {
             let key = &project.key;
             let prev = self
@@ -375,6 +392,19 @@ impl Shell {
                             if let Some(session) = s.machines.sessions.get_mut(&key) {
                                 session.finish(generation, result);
                                 if generation == session.generation {
+                                    if session.state == State::Connected
+                                        && let Some(data) = &session.data
+                                        && s.model
+                                            .as_ref()
+                                            .is_none_or(|m| m.notifications != Some(false))
+                                    {
+                                        s.alerts.far_ended(
+                                            &machine.name,
+                                            &format!("{}:{:?}", key.id, key.session),
+                                            data,
+                                            cx,
+                                        );
+                                    }
                                     for req in s.machines.reconcile(&key) {
                                         Self::dispatch_far(machine.clone(), req, true, cx);
                                     }

@@ -401,7 +401,7 @@ impl Shell {
             _ => Some(
                 line.child(
                     div()
-                        .text_color(rgb(t.accent))
+                        .text_color(rgb(t.closed))
                         .map(crate::hit!(label.clone()))
                         .child(label),
                 )
@@ -532,8 +532,8 @@ impl Shell {
                         .id(SharedString::from(format!("read-backlog-{id}")))
                         .map(crate::hit!(format!("read backlog {id}")))
                         .cursor_pointer()
-                        .text_color(rgb(t.accent))
-                        .hover(Styled::underline)
+                        .text_color(rgb(t.foreground))
+                        .hover(|d| d.underline().text_color(rgb(t.accent)))
                         .child(text(row.ticket.title.clone()))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if s.target_project(&root) {

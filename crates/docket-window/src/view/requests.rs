@@ -61,7 +61,7 @@ impl Shell {
             .id("request-path")
             .overflow_x_scroll()
             .whitespace_nowrap()
-            .text_color(rgb(t.accent))
+            .text_color(rgb(t.foreground))
             .child(shown.root.display().to_string());
         let explanation =
             "Add saves this path in your config and loads tickets, questions and pull requests.";

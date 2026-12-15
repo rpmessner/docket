@@ -332,15 +332,9 @@ impl Theme {
             .flex()
             .items_center()
             .gap_2()
-            .pt_3()
+            .pt_1()
             .flex_wrap()
-            .map(|el| {
-                if has_projects {
-                    el.child(self.map_return(cx))
-                } else {
-                    el.child("Board")
-                }
-            })
+            .when(has_projects, |el| el.child(self.map_return(cx)))
             .child(div().flex_1())
             .when(!shown, |d| {
                 d.child(
@@ -409,15 +403,19 @@ impl Theme {
     fn lane_titles(self, board: &Dashboard<'_>, mode: mode::State, colors: [u32; 4]) -> Div {
         let mut headings = columns()
             .flex_none()
-            .py_3()
+            .flex_wrap()
+            .py_1()
             .text_xs()
             .text_color(rgb(self.muted));
         for (header, color) in board.headers.iter().zip(colors) {
             if !mode.visible(header.state) {
                 continue;
             }
+            let label = format!("{} ({})", header.title, header.count);
             headings = headings.child(
-                column()
+                div()
+                    .flex()
+                    .map(crate::hit!(label.clone()))
                     .items_center()
                     .gap_2()
                     .child(
@@ -427,11 +425,7 @@ impl Theme {
                             .rounded_full()
                             .bg(rgb(color)),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .child(format!("{} ({})", header.title, header.count)),
-                    ),
+                    .child(label),
             );
         }
         headings
@@ -479,7 +473,7 @@ impl Theme {
                 continue;
             }
             for (cell, header) in row.cells.iter().zip(&board.headers) {
-                if mode.visible(header.state) {
+                if header.count > 0 && mode.visible(header.state) {
                     cards =
                         cards.child(self.cell(cell, row.epic_id, header.state, repo, shell, cx));
                 }
@@ -570,18 +564,16 @@ impl Theme {
                     .bg(rgb(color)),
             );
         }
-        let title = div().min_w_0().truncate().child(
-            Board.plain(
-                cx,
-                if row.epic_id.is_none() {
-                    "No epic"
-                } else {
-                    row.title
-                }
-                .to_owned(),
-            ),
-        );
-        let mut heading = columns().py_2().items_center();
+        let name = if row.epic_id.is_none() {
+            "No epic"
+        } else {
+            row.title
+        };
+        let title = div()
+            .min_w_0()
+            .truncate()
+            .child(Board.plain(cx, name.to_owned()));
+        let mut heading = columns().py_1().items_center();
         if let Some(id) = row.epic_id {
             let id = id.to_owned();
             let root = root.to_owned();

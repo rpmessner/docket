@@ -291,8 +291,8 @@ impl Shell {
                     .id(SharedString::from(format!("stalled-{id}")))
                     .map(crate::hit!(format!("unclaimed {id}")))
                     .cursor_pointer()
-                    .text_color(rgb(t.accent))
-                    .hover(Styled::underline)
+                    .text_color(rgb(t.foreground))
+                    .hover(|d| d.underline().text_color(rgb(t.accent)))
                     .child(GoText.plain(cx, format!("{id} · {}", row.title)))
                     .children(go)
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -340,8 +340,8 @@ impl Shell {
                                 .id(SharedString::from(format!("blocked-{id}")))
                                 .map(crate::hit!(format!("blocked go {id}")))
                                 .cursor_pointer()
-                                .text_color(rgb(t.accent))
-                                .hover(Styled::underline)
+                                .text_color(rgb(t.foreground))
+                                .hover(|d| d.underline().text_color(rgb(t.accent)))
                                 .child(GoText.plain(cx, format!("{id} · {}", ticket.title)))
                                 .children(super::wording(ticket).label)
                                 .on_click(cx.listener(move |s, _, _, cx| {
@@ -371,8 +371,8 @@ impl Shell {
             .id(SharedString::from(format!("approved-{id}")))
             .map(crate::hit!(format!("{label} {id}")))
             .cursor_pointer()
-            .text_color(rgb(t.accent))
-            .hover(Styled::underline)
+            .text_color(rgb(t.foreground))
+            .hover(|d| d.underline().text_color(rgb(t.accent)))
             .child(GoText.plain(cx, row.ticket.title.clone()))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.decision_transition(Event::Pick, Some(id.clone())).is_ok() {
@@ -514,8 +514,8 @@ impl Shell {
             .id(SharedString::from(format!("go-read-{id}")))
             .map(crate::hit!(format!("read go {id}")))
             .cursor_pointer()
-            .text_color(rgb(t.accent))
-            .hover(Styled::underline)
+            .text_color(rgb(t.foreground))
+            .hover(|d| d.underline().text_color(rgb(t.accent)))
             .child(GoText.plain(cx, ticket.title.clone()))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.decision_transition(Event::Pick, Some(target.clone()))
