@@ -10,6 +10,8 @@ import unittest
 
 BINARY = sys.argv.pop(1)
 BODY = (Path(__file__).resolve().parents[2] / 'docket-core/tests/fixtures/complete.ticket').read_text().split('\n---\n\n', 1)[1]
+# A complete body for a design-labelled ticket: docket refuses one whose Visual change is not Yes.
+DESIGN_BODY = BODY.replace('## Visual change\nNo', '## Visual change\nYes')
 
 
 def ticket(ident, **changes):
@@ -460,7 +462,7 @@ esac
         import pty
         self.capacity_fixture()
         os.environ['HOME'] = str(self.root)
-        ticket = self.read('new', 'Card', '--labels', 'design')['id']
+        ticket = self.read('new', 'Card', '--labels', 'design', '--body', DESIGN_BODY)['id']
         self.read('go', ticket, '--owner')
         master, slave = pty.openpty()
         try:
@@ -485,10 +487,12 @@ esac
             subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                             *args], cwd=self.root, check=True)
         git('remote', 'add', 'origin', 'https://github.com/demo/alpha.git')
-        epic = self.read('new', 'Epic', '--type', 'epic', '--labels', 'design')['id']
+        epic = self.read('new', 'Epic', '--type', 'epic', '--labels', 'design',
+                         '--body', DESIGN_BODY)['id']
         self.read('go', epic, '--owner')
-        marked = self.read('new', 'Card', '--parent', epic, '--priority', '0', '--labels', 'design')['id']
-        plain = self.read('new', 'Sibling', '--parent', epic)['id']
+        marked = self.read('new', 'Card', '--parent', epic, '--priority', '0', '--labels', 'design',
+                           '--body', DESIGN_BODY)['id']
+        plain = self.read('new', 'Sibling', '--parent', epic, '--body', BODY)['id']
         self.read('build-limit', '1', '--owner')
         git('add', 'tickets', 'docket.toml')
         git('commit', '-qm', 'fixture')

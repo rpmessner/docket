@@ -2391,6 +2391,9 @@ fn design_ticket(root: &Path) {
     Repository::write(root, |repo| {
         let mut t = repo.get("test-1.1").unwrap().clone();
         t.labels.push("design".into());
+        // A design ticket must answer Visual change with Yes, or docket refuses the write.
+        assert!(t.body.contains("## Visual change\nNo"), "{}", t.body);
+        t.body = t.body.replace("## Visual change\nNo", "## Visual change\nYes");
         t.title = "Show the weekly forecast and high wind alerts alongside each weather station on the regional overview".into();
         Ok(t)
     }).unwrap();
