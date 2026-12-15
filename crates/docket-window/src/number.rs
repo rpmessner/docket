@@ -57,6 +57,10 @@ impl RenderOnce for RailNumber {
         div()
             .id(SharedString::from(format!("rail-number-{id}")))
             .track_focus(&focus)
+            // As before, let primary row actions precede Copy in the tab order.
+            .tab_group()
+            .tab_index(1)
+            .tab_stop(false)
             .map(crate::hit!(format!("Number area {id}")))
             .flex()
             .items_center()
