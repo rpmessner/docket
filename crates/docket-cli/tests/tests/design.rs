@@ -45,6 +45,55 @@ fn refused(repo: &Repo, args: &[String]) {
 }
 
 #[test]
+fn shared_before_requires_after_and_is_filed_once() {
+    let repo = setup();
+    let mut args = proposal();
+    args.truncate(args.len().saturating_sub(2));
+    let blue = IMAGE.replace("a.png", "blue.png");
+    let red = IMAGE.replace("a.png", "red.png");
+    let mapping = |first: &str, second: &str| {
+        format!(r#"{{"Blue":{{"badge":{first}}},"Neither":{{}},"Red":{{"badge":{second}}}}}"#)
+    };
+    let old = format!(r#"{{"before":"{IMAGE}"}}"#);
+    let first = format!(r#"{{"before":"{IMAGE}","after":"{blue}"}}"#);
+    let second = format!(r#"{{"after":"{red}"}}"#);
+    args.extend([
+        "--option".into(),
+        "Red".into(),
+        "--evidence".into(),
+        blue,
+        "--evidence".into(),
+        red.clone(),
+        "--design-options".into(),
+        mapping(&old, &second),
+    ]);
+    let out = repo
+        .cmd(&args.iter().map(String::as_str).collect::<Vec<_>>())
+        .output()
+        .expect("cli");
+    assert!(!out.status.success());
+    assert!(
+        std::str::from_utf8(&out.stderr)
+            .expect("utf8")
+            .contains("after"),
+        "{out:?}"
+    );
+    *args.last_mut().expect("mapping") = mapping(&first, &format!(r#"["{red}"]"#));
+    refused(&repo, &args);
+    let copy = IMAGE.replace("a.png", "copy.png");
+    let mut twice = args.clone();
+    let at = twice.len().saturating_sub(4);
+    twice.splice(at..at, ["--evidence".into(), copy.clone()]);
+    *twice.last_mut().expect("mapping") =
+        mapping(&first, &format!(r#"{{"before":"{copy}","after":"{red}"}}"#));
+    refused(&repo, &twice);
+    *args.last_mut().expect("mapping") = mapping(&first, &second);
+    let id = create(&repo, &args);
+    repo.ok(&["answer", &id, "--owner", "--pick", "Red"]);
+    assert!(show(&repo, &id).design_approved);
+}
+
+#[test]
 fn tracked_files_cannot_supply_design_approval() {
     let repo = setup();
     let id = create(&repo, &proposal());
