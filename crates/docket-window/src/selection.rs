@@ -82,6 +82,8 @@ impl Span {
     }
 }
 struct Block {
+    // A wrapped step command keeps its original separators in the text.
+    continuation: bool,
     text: gpui::SharedString,
     layout: TextLayout,
     hit: Option<gpui::HitboxId>,
@@ -229,15 +231,37 @@ impl Pane {
         runs: Option<Vec<TextRun>>,
         wrap: impl FnOnce(StyledText) -> E + 'static,
     ) -> AnyElement {
-        self.at(cx, None, text, runs, wrap)
+        self.at(cx, None, false, text, runs, wrap)
+    }
+    pub(super) fn command_part(
+        cx: &Context<Shell>,
+        text: String,
+        continuation: bool,
+    ) -> AnyElement {
+        Self::Steps.at(
+            cx,
+            None,
+            continuation,
+            text.into(),
+            None,
+            std::convert::identity,
+        )
     }
     pub(super) fn list_cell(self, cx: &Context<Shell>, index: usize, text: String) -> AnyElement {
-        self.at(cx, Some(index), text.into(), None, std::convert::identity)
+        self.at(
+            cx,
+            Some(index),
+            false,
+            text.into(),
+            None,
+            std::convert::identity,
+        )
     }
     fn at<E: Element>(
         self,
         cx: &Context<Shell>,
         order: Option<usize>,
+        continuation: bool,
         text: gpui::SharedString,
         runs: Option<Vec<TextRun>>,
         wrap: impl FnOnce(StyledText) -> E + 'static,
@@ -273,6 +297,7 @@ impl Pane {
                 items.insert(
                     index,
                     Block {
+                        continuation,
                         text,
                         layout: layout.clone(),
                         hit: None,
@@ -313,13 +338,17 @@ impl Selection {
     }
     pub(super) fn text(&self) -> Option<String> {
         let span = self.span.as_ref()?;
-        let lines = self
-            .blocks
-            .get(&span.pane)?
-            .iter()
-            .filter_map(|(&n, b)| b.text.get(span.range(span.pane, n, &b.text)?))
-            .collect::<Vec<_>>();
-        let text = lines.join("\n");
+        let parts = self.blocks.get(&span.pane)?.iter().filter_map(|(&n, b)| {
+            let part = b.text.get(span.range(span.pane, n, &b.text)?)?;
+            Some((b.continuation, part))
+        });
+        let mut text = String::new();
+        for (index, (continuation, part)) in parts.enumerate() {
+            if index != 0 && !continuation {
+                text.push('\n');
+            }
+            text.push_str(part);
+        }
         (!text.is_empty()).then_some(text)
     }
     fn press(&self, e: &MouseDownEvent, w: &Window) -> Option<Span> {

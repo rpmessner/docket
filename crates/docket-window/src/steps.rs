@@ -4,7 +4,7 @@ use crate::{
     Shell,
     editor::Editor,
     selection::Pane::Steps as StepText,
-    theme::Theme,
+    theme::{Icon, Theme},
     wake::{
         self,
         receipt::{self, Effect, Event, State as Delivery},
@@ -56,11 +56,25 @@ impl Line {
         }
         div()
             .relative()
+            .when(
+                matches!(self.state, Delivery::Failed | Delivery::Retired),
+                |d| {
+                    d.flex()
+                        .items_center()
+                        .gap_2()
+                        .mt_2()
+                        .px_2()
+                        .rounded_md()
+                        .bg(rgb(t.wash(color, 10)))
+                        .text_size(px(13.))
+                        .child(Icon::Error.draw(16., color))
+                },
+            )
             .map(crate::hit!(status))
             .map(crate::hit!(format!("receipt {text}")))
             .py_2()
             .text_color(rgb(color))
-            .child(text)
+            .child(div().min_w_0().child(text))
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -92,9 +106,9 @@ impl Field {
                 .child(div().flex_1().min_w_0().child(field.clone()));
         }
         let mut input = div()
-            .flex_1()
             .min_w_0()
-            .when(self == Self::Reason, |d| d.h(px(34.)))
+            .when(self == Self::Reason, |d| d.flex_1().h(px(34.)))
+            .when(self == Self::Result, |d| d.rounded_md().bg(rgb(t.well)))
             .border_1()
             .border_color(rgb(t.accent))
             .px_2()
@@ -108,6 +122,22 @@ impl Field {
                     .child(draft.to_owned()),
             ),
         };
+        if self == Self::Result {
+            return div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_color(rgb(t.accent))
+                        .child(Icon::Pen.draw(15., t.accent))
+                        .child(label),
+                )
+                .child(input);
+        }
         div()
             .flex()
             .items_center()
@@ -207,7 +237,7 @@ pub(super) fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> 
         .flex_wrap()
         .gap_x_2()
         .when(record.state == State::Done, |d| {
-            d.child(crate::theme::Icon::Check.draw(13., t.closed))
+            d.child(Icon::Check.draw(13., t.closed))
         })
         .child(div().min_w_0().truncate().child(StepText.styled(
             cx,
@@ -310,20 +340,33 @@ impl Shell {
             done.len()
         );
         list = list.child(
-            div()
-                .id("step-history")
-                .map(crate::hit!(label.clone()))
-                .cursor_pointer()
-                .py_3()
-                .text_color(rgb(t.accent))
-                .hover(Styled::underline)
-                .child(label)
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    if !s.steps.expanded.remove(&root) {
-                        s.steps.expanded.insert(root.clone());
-                    }
-                    cx.notify();
-                })),
+            crate::kit::disclosure(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(32.))
+                    .mt_3()
+                    .mb_1()
+                    .px_2()
+                    .rounded_md()
+                    .bg(rgb(t.chrome))
+                    .text_size(px(12.5))
+                    .text_color(rgb(t.accent))
+                    .child(if expanded { Icon::Down } else { Icon::Right }.draw(16., t.accent))
+                    .child(format!("Completed steps · {}", done.len())),
+                "step-history",
+                "Completed steps",
+                expanded,
+            )
+            .map(crate::hit!(label.clone()))
+            .aria_label(label)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if !s.steps.expanded.remove(&root) {
+                    s.steps.expanded.insert(root.clone());
+                }
+                cx.notify();
+            })),
         );
         if expanded {
             done.sort_by(|a, b| b.resolved.cmp(&a.resolved));
@@ -383,30 +426,40 @@ impl Shell {
         Some(self.step_actions(step, row, t, cx))
     }
 
-    fn step_row(&self, r: &OwnerStep, t: Theme, cx: &Context<Self>) -> Div {
-        let link = |name: String| {
-            let target = name.clone();
-            let ticket = r.ticket.as_ref() == Some(&name);
-            #[cfg(test)]
-            let hit = format!("{} link {name}", r.id);
-            crate::evidence::link(
-                SharedString::from(format!("{}-{name}", r.id)),
-                name,
+    fn step_link(r: &OwnerStep, name: String, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let target = name.clone();
+        let ticket = r.ticket.as_ref() == Some(&name);
+        #[cfg(test)]
+        let hit = format!("{} link {name}", r.id);
+        let id = SharedString::from(format!("{}-{name}", r.id));
+        let link = if ticket {
+            crate::kit::control(
                 t,
-                cx,
-                true,
-                move |s, cx| {
-                    if ticket {
-                        s.evidence.error = s.open_decision_ticket(&target).err();
-                    } else {
-                        s.open_step_link(&target);
-                    }
-                    cx.notify();
-                },
+                id,
+                name,
+                crate::kit::Kind::Link,
+                t.accent,
+                crate::kit::State::Rest,
             )
-            .underline()
-            .map(crate::hit!(hit))
+            .px_0()
+            .h(px(20.))
+        } else {
+            crate::kit::named_link(t, id, name, Icon::Document)
         };
+        link.on_click(cx.listener(move |s, event, _, cx| {
+            if s.selection.is_click(event) {
+                if ticket {
+                    s.evidence.error = s.open_decision_ticket(&target).err();
+                } else {
+                    s.open_step_link(&target);
+                }
+                cx.notify();
+            }
+        }))
+        .map(crate::hit!(hit))
+    }
+    fn step_row(&self, r: &OwnerStep, t: Theme, cx: &Context<Self>) -> Div {
+        let link = |name| Self::step_link(r, name, t, cx);
         let links = crate::prose::step_links(r, self.evidence_root(true));
         if let Some(details) = &r.details {
             let heading = self
@@ -416,6 +469,8 @@ impl Shell {
                 });
             let links = (!links.is_empty()).then(|| {
                 div()
+                    .min_w_0()
+                    .max_w_full()
                     .flex()
                     .flex_wrap()
                     .gap_x_3()
@@ -497,9 +552,13 @@ impl Shell {
         cx.notify();
     }
     pub(super) fn copy_line(&self, id: &str, text: &str, t: Theme, cx: &Context<Self>) -> Div {
-        self.copy_block(id, text, false, t, cx)
-    }
-    fn copy_block(&self, id: &str, text: &str, inline: bool, t: Theme, cx: &Context<Self>) -> Div {
+        let compact = self.decision_width() < 400;
+        // Keep single-line commands one selectable block. GPUI wraps at hyphens,
+        // so give longer commands separate argument boxes instead.
+        let available = self
+            .decision_width()
+            .saturating_sub(if compact { 160 } else { 200 });
+        let fits = usize::try_from(available / 8).is_ok_and(|columns| text.len() <= columns);
         let command = text.to_owned();
         let key = id.to_owned();
         let label = if self.steps.copies.as_deref() == Some(id) {
@@ -509,48 +568,58 @@ impl Shell {
         };
         div()
             .flex()
-            .items_center()
+            .map(crate::hit!(format!("command {id}")))
+            .items_start()
             .gap_2()
             .min_w_0()
-            .when(inline, |d| {
-                d.flex_row_reverse()
-                    .rounded_md()
-                    .bg(rgb(t.background))
-                    .px_2()
-                    .py_1()
-            })
+            .w_full()
+            .p_2()
+            .rounded_md()
+            .bg(rgb(t.well))
+            .when(compact, |d| d.px_1().gap_1())
+            .when(!compact, |d| d.child(Icon::Terminal.draw(16., t.muted)))
             .child(
-                t.button(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(12.))
+                    .line_height(px(19.))
+                    .font_family(crate::theme::mono(cx))
+                    .flex()
+                    .flex_col()
+                    .when(fits, |d| d.child(StepText.plain(cx, text.to_owned())))
+                    .when(!fits, |d| {
+                        d.children(text.split('\n').map(|line| {
+                            div().flex().flex_wrap().min_h(px(19.)).children(
+                                line.split_inclusive(' ').enumerate().map(|(i, arg)| {
+                                    div().flex_none().max_w_full().child(
+                                        crate::selection::Pane::command_part(
+                                            cx,
+                                            arg.to_owned(),
+                                            i != 0,
+                                        ),
+                                    )
+                                }),
+                            )
+                        }))
+                    }),
+            )
+            .child(
+                crate::kit::secondary(
+                    t,
                     SharedString::from(format!("copy-{id}")),
                     label.into(),
-                    false,
+                    crate::kit::State::Rest,
                 )
-                .when(inline, |b| {
-                    b.bg(rgb(t.border))
-                        .px(px(6.))
-                        .py(px(3.))
-                        .rounded(px(4.))
-                        .text_size(px(12.))
-                })
+                .aria_label("Copy command")
+                .w(px(if compact { 70. } else { 80. }))
+                .px_1()
+                .flex_row_reverse()
+                .child(Icon::Files.draw(15., t.foreground))
                 .map(crate::hit!(format!("Copy {id}")))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.copy_command(key.clone(), &command, cx);
                 })),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .text_size(px(12.))
-                    .font_family(crate::theme::mono(cx))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_1()
-                    .bg(rgb(t.surface))
-                    .rounded_sm()
-                    .child(crate::theme::Icon::Terminal.draw(13., t.muted))
-                    .when(inline, Styled::flex_1)
-                    .child(StepText.plain(cx, text.to_owned())),
             )
     }
     fn step_actions(&self, record: &OwnerStep, mut row: Div, t: Theme, cx: &Context<Self>) -> Div {

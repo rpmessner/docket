@@ -143,11 +143,18 @@ pub(super) fn render(shell: &Shell, p: &Pull, t: Theme, cx: &Context<Shell>, pan
         .text_size(px(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(if ready { good } else { bad }))
-        .child(div().map(crate::hit!(text.clone())).child(text));
+        .child(
+            div()
+                .min_w_0()
+                .map(crate::hit!(text.clone()))
+                .child(if ready {
+                    format!("Design evidence ready · {} pictures", r.images.len())
+                } else {
+                    text
+                }),
+        );
     if ready {
-        top = top
-            .when(shell.size.width >= px(900.), |d| d.text_size(px(11.5)))
-            .child(disclosure(p, t, open, None, cx));
+        top = top.flex_wrap().child(disclosure(p, t, open, None, cx));
         if !open {
             return panel.child(top);
         }
