@@ -110,7 +110,14 @@ def scratch(home, hooks):
     (bin_dir / 'docket').symlink_to(Path(metadata['target_directory']) / 'debug/docket')
     gh = bin_dir / 'gh'
     gh.write_text(f'''#!/bin/sh
+if [ -f "$PWD/live" ]; then
+  [ -s "$PWD/live" ] || exit 1
+  cat "$PWD/live"
+  exit 0
+fi
 case "$*" in
+  'pr view {A} --json url,state,headRefOid'|'pr view {B} --json url,state,headRefOid')
+    echo '{{"url":"'"$3"'","headRefOid":"{HEAD}","state":"OPEN"}}' ;;
   'repo view --json url') echo '{{"url":"https://github.com/example/project"}}' ;;
   'pr view {A} --json headRefOid,state'|'pr view {B} --json headRefOid,state')
     echo '{{"headRefOid":"{HEAD}","state":"OPEN"}}' ;;
@@ -118,7 +125,7 @@ case "$*" in
 esac
 ''')
     gh.chmod(0o755)
-    return dict(HOME=str(home), PATH=str(bin_dir), GH_HOST='github.com',
+    return dict(HOME=str(home), XDG_DATA_HOME=str(home / 'data'), PATH=str(bin_dir), GH_HOST='github.com',
                 HOUSE_GUARD_HOOKS_DIR=str(hooks), GIT_CONFIG_NOSYSTEM='1')
 
 
@@ -184,24 +191,73 @@ console.log(JSON.stringify(inputs.map(({cwd, tool_input}) => {
 
 POLICY = '''
 import runpy, sys
-runpy.run_path(sys.argv[1])['require_approval'](sys.argv[2], sys.argv[3])
+runpy.run_path(sys.argv[1])['require_approval'](*sys.argv[2:])
 '''
 
 
-def compare(home, hooks, guard, node):
-    env = scratch(home, hooks)
-    root = home / 'cases'
-    repositories(root, env)
-    results = oracle(root)
-    cases = [(repo, MERGE, verdict == 'allow') for repo, verdict in sorted(results.items())]
-    # URL and --repo selectors need exactly one configured checkout per fixture.
-    for repo in results:
+def check_history(repo, env, previous):
+    for action in (['show', ID], ['ls']):
+        args = ['question', *action, '--json']
+        current = run(['docket', *args], cwd=repo, env=env, capture_output=True).stdout
+        result = json.loads(current)
+        question = result[0] if isinstance(result, list) else result
+        last = question['history'][-1]
+        if last.get('head') != HEAD or last.get('action') != 'accept':
+            raise RuntimeError('lost legacy approval head')
+        if previous:
+            old = run([previous, *args], cwd=repo, env=env, capture_output=True).stdout
+            if current != old:
+                raise RuntimeError(f'legacy output changed: {args}')
+            print(f'question {action[0]}: identical ({len(current)} bytes), final accept at {HEAD}')
+
+
+def receipt_cases(home, env):
+    other = 'b' * 40
+    receipt = dict(version=1, pull=A, head=HEAD, by='owner', source='window', at=AT)
+    live = dict(url=A, state='OPEN', headRefOid=HEAD)
+    cases = []
+    for name, data, snapshot, reason, status in [
+        ('current', receipt, live, 'owner_approved', 0),
+        ('watch', receipt, live, 'owner_approved', 0),
+        ('missing', None, live, 'missing', 0),
+        ('wrong-url', dict(receipt, pull=B), live, 'wrong_pull', 1),
+        ('other-owner', dict(receipt, by='agent'), live, 'not_owner', 1),
+        ('other-source', dict(receipt, source='cli'), live, 'not_window', 1),
+        ('unknown', dict(receipt, version=2), live, 'unsupported_version', 1),
+        ('headless', dict(receipt, head=''), live, 'malformed', 1),
+        ('closed', receipt, dict(live, state='MERGED'), 'closed', 0),
+        ('changed', receipt, dict(live, headRefOid=other), 'stale', 0),
+        ('wrong-live', receipt, dict(live, url=B), 'wrong_pull', 1),
+        ('empty-error', receipt, None, 'unavailable', 1),
+    ]:
+        repo = shutil.copytree(home / 'template', home / name)
+        watch = name == 'watch'
         config = repo / '.config/docket/config.toml'
         config.parent.mkdir(parents=True)
-        config.write_text('repos = ' + json.dumps([str(repo)], ensure_ascii=False))
-    for name, urls in [('none', set()), ('first', {A}), ('second-only', {B}), ('both', {A, B})]:
-        for text, required in commands():
-            cases.append((root / name, text, required is not None and required <= urls))
+        config.write_text(('watch' if watch else 'repos') + ' = ' + json.dumps([str(repo)]))
+        base = Path(env['XDG_DATA_HOME']) if watch else repo / '.git'
+        if data:
+            file = base / 'docket/approvals/example/project/42' / f'{HEAD}.json'
+            file.parent.mkdir(parents=True)
+            file.write_text(json.dumps(data))
+        (repo / 'live').write_text(json.dumps(snapshot) if snapshot else '')
+        result = subprocess.run(['docket', 'pull', 'show', A, '--json'], cwd=repo, capture_output=True,
+                                env=dict(env, XDG_CONFIG_HOME=str(repo / '.config')))
+        expected = dict(version=1, pull=A, head=snapshot['headRefOid'] if snapshot and snapshot['url'] == A else None,
+                        approved=reason == 'owner_approved', reason=reason)
+        if result.returncode != status or json.loads(result.stdout) != expected:
+            raise RuntimeError(f'{name}: expected {expected} exit {status}, got {result}')
+        cases.append((repo, MERGE, name == 'current'))
+    print(f'docket: {len(cases)} receipt cases, 0 mismatches')
+    current = home / 'current'
+    for command in (MERGE.replace(HEAD, other), MERGE + f' --match-head-commit={HEAD}',
+                    MERGE + f' --match-head-commit {other}', MERGE + ' --auto',
+                    MERGE.split(' --')[0]):
+        cases.append((current, command, False))
+    return cases
+
+
+def exercise(home, hooks, guard, node, env, cases, direct_count):
     payloads = [dict(tool_name='Bash', cwd=str(repo), tool_input=dict(command=text))
                 for repo, text, _ in cases]
     messages = json.loads(run([node, '--input-type=module', '-e', PI, guard], env=env, cwd=home,
@@ -218,14 +274,101 @@ def compare(home, hooks, guard, node):
         if hook.returncode not in (0, 2):
             raise RuntimeError(hook.stderr)
         wrapper.append(not hook.returncode)
-        # The policy is a library. Only the wrapper parses shell commands.
-        if index < len(results):
-            policy = subprocess.run(['python3', '-I', '-c', POLICY, hooks / 'merge-approval.py', A, repo],
+        if index < direct_count:
+            policy = subprocess.run(['python3', '-I', '-c', POLICY, hooks / 'merge-approval.py', A, repo, HEAD],
                                     env=case_env, cwd=home, capture_output=True, text=True)
             if policy.returncode not in (0, 1) or 'Traceback' in policy.stderr:
                 raise RuntimeError(policy.stderr)
             python.append(not policy.returncode)
-    return report(results, cases, python, wrapper, pi)
+    return python, wrapper, pi
+
+
+def reader_matrix():
+    output = run(['cargo', 'test', '--locked', '-p', 'docket-core', '--test', 'cutover',
+                  '--', '--nocapture'], stdout=subprocess.PIPE).stdout
+    matrix = {}
+    for line in output.splitlines():
+        if line.startswith('reader '):
+            _, state, event, value = line.split()
+            matrix[state, event] = value == 'true'
+    if len(matrix) != 12:
+        raise RuntimeError('missing cutover oracle results')
+    return matrix
+
+
+def racing_push(home, hooks, guard, node, env, initial):
+    # A fake server changes the live head *after* all three checks. The only
+    # atomic operation modeled is GitHub's expectedHeadOid equality condition.
+    repo = home / 'current'
+    live = repo / 'live'
+    before = json.loads(live.read_text())
+    after = dict(before, headRefOid='b' * 40)
+    live.write_text(json.dumps(after))
+    pin = MERGE.split('--match-head-commit ')[1]
+    if not all(side[0] for side in initial) or pin != before['headRefOid'] or pin == after['headRefOid']:
+        raise RuntimeError('racing push: invalid initial check or server pin')
+    cases = [(repo, command, False) for command in (MERGE, MERGE.replace(pin, after['headRefOid']))]
+    again = exercise(home, hooks, guard, node, env, cases, 1)
+    if any(any(side) for side in again):
+        raise RuntimeError('racing push: stale approval accepted on retry')
+    live.write_text(json.dumps(before))
+    print('racing push: simulated server rejected old pin; guards refused both retries')
+
+
+def compare(home, hooks, guard, node, previous=None):
+    env = scratch(home, hooks)
+    root = home / 'cases'
+    repositories(root, env)
+    results = oracle(root)
+    check_history(root / 'same-head', env, previous)
+    # URL and --repo selectors need exactly one configured checkout per fixture.
+    for repo in results:
+        config = repo / '.config/docket/config.toml'
+        config.parent.mkdir(parents=True)
+        config.write_text('repos = ' + json.dumps([str(repo)], ensure_ascii=False))
+    matrix = reader_matrix()
+    probes = receipt_cases(home, env)
+    probes.append((root / 'same-head', MERGE, False))
+    # Direct require_approval assumes the wrapper has selected a tracked checkout.
+    direct = [p for p in probes if p[0].name != 'watch' and p[1] == MERGE]
+    probes = direct + [p for p in probes if p not in direct]
+    answers = exercise(home, hooks, guard, node, env, probes, len(direct))
+    modes = []
+    for label, side in zip(('Python', 'shell', 'Pi'), answers, strict=True):
+        events = {'same-head': 'Question', 'current': 'Receipt', 'watch': 'Watch'}
+        tests = [events.get(repo.name) if cmd == MERGE else None for repo, cmd, _ in probes[:len(side)]]
+        legacy = [matrix.get(('Legacy', event), False) for event in tests]
+        switched = [matrix.get(('Tracked', event), False) for event in tests]
+        mode = 'switched' if side == switched else 'not switched' if side == legacy else 'mismatch'
+        print(f'{label}: {mode}')
+        modes.append(mode)
+        if mode == 'mismatch':
+            for (repo, command, expected), actual in zip(probes, side):
+                if actual != expected:
+                    print(f'{label}: {repo.name} {command!r} expected={expected} got={actual}')
+    if len(set(modes)) != 1 or 'mismatch' in modes:
+        return 1
+    switched = modes[0] == 'switched'
+    if switched:
+        racing_push(home, hooks, guard, node, env, answers)
+        if previous:
+            old_bin = home / 'old-bin'
+            old_bin.mkdir()
+            (old_bin / 'docket').symlink_to(previous.resolve(strict=True))
+            old_env = dict(env, PATH=str(old_bin) + os.pathsep + env['PATH'])
+            old = exercise(home, hooks, guard, node, old_env, [probes[0]], 1)
+            if any(any(side) for side in old):
+                raise RuntimeError('new guard accepted old CLI shape')
+            print('old CLI: refused on all paths')
+    cases = [(repo, MERGE, not switched and verdict == 'allow') for repo, verdict in sorted(results.items())]
+    if switched:
+        cases.append(probes[0])
+    for name, urls in [('none', set()), ('first', {A}), ('second-only', {B}), ('both', {A, B})]:
+        for text, required in commands():
+            cases.append((root / name, text, not switched and required is not None and required <= urls))
+    answers = exercise(home, hooks, guard, node, env, cases, len(results) + int(switched))
+    code = report(results, cases, *answers)
+    return code or (0 if switched else 3)
 
 
 def report(results, cases, python, wrapper, pi):
@@ -240,10 +383,10 @@ def report(results, cases, python, wrapper, pi):
     file_count = len(results)
     failures = conservative = 0
     for index, ((repo, text, expected), shell, guard) in enumerate(zip(cases, wrapper, pi, strict=True)):
-        direct = python[index] if index < file_count else None
+        direct = python[index] if index < len(python) else None
         if shell == guard == expected and (direct is None or direct == expected):
             continue
-        if index >= file_count and expected and not shell and not guard:
+        if direct is None and expected and not shell and not guard:
             conservative += 1
             continue
         failures += 1
@@ -259,16 +402,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('hooks', type=Path, help='directory containing merge-approval.py and shell hooks')
     parser.add_argument('guard', type=Path, help='house-guard/index.ts')
+    parser.add_argument('--previous', type=Path, help='compare old question JSON with this installed binary')
     args = parser.parse_args()
     os.chdir(ROOT)
     run(['cargo', 'test', '--locked', '-p', 'docket-core', '--lib', 'question::tests'])
-    # Staged reader checks only. Neither external guard consumes v1 receipts yet.
     run(['cargo', 'test', '--locked', '-p', 'docket-core', '-p', 'docket-cli',
          '--no-default-features', '--test', 'receipt'])
     run(['cargo', 'build', '--locked', '-p', 'docket-cli', '--no-default-features'])
     node = run(['node', '-p', 'process.execPath'], capture_output=True).stdout.strip()
     with TemporaryDirectory() as tmp:
-        return compare(Path(tmp), args.hooks.resolve(strict=True), args.guard.resolve(strict=True), node)
+        return compare(Path(tmp), args.hooks.resolve(strict=True), args.guard.resolve(strict=True), node, args.previous)
 
 
 if __name__ == '__main__':

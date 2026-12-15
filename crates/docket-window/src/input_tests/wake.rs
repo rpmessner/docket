@@ -504,13 +504,10 @@ fn watched_approval() {
 
 fn watched_head_change(s: &mut Session, root: &Path) {
     let url = "https://github.com/demo/gamma/pull/7";
-    assert!(
-        docket_core::pull::Approval::read(url)
-            .expect("verify")
-            .is_some()
-    );
+    assert!(docket_core::pull::Approval::read(url).unwrap().is_none());
     let head = crate::pulls::tests::HEAD;
-    assert!(docket_core::pull::Approval::publish(root, url, head).is_err());
+    let receipts = docket_core::pull::receipt::Store::local(url, root, true).unwrap();
+    assert!(receipts.publish(head).is_err());
     let moved = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     stub(s.dir.path(), &watch_listing(false).replace(head, moved));
     s.hit("Refresh");
@@ -521,10 +518,10 @@ fn watched_head_change(s: &mut Session, root: &Path) {
     s.draw();
     assert_eq!(s.state().pulls_by_repo[root], 0);
     for oid in [head, moved] {
-        let approval = docket_core::pull::Approval::for_display(url, oid)
-            .expect("read")
-            .expect("receipt");
-        assert_eq!(approval.head.as_deref(), Some(oid));
+        assert_eq!(
+            receipts.check(oid),
+            docket_core::pull::receipt::Verdict::OwnerApproved
+        );
     }
 }
 fn messages() -> String {
@@ -886,7 +883,7 @@ esac"#;
         s.draw();
     }
     let sent = messages();
-    assert_eq!(sent.matches("[docket question").count(), 1, "{sent}");
+    assert_eq!(sent.matches("[docket pull] Approved.").count(), 1, "{sent}");
     assert_eq!(
         sent.matches("[docket] alpha #7 is merged.").count(),
         1,
