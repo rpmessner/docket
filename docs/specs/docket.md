@@ -729,9 +729,15 @@ Screen states and their words:
     disclosure. Only these two owner actions can restore their own withdrawn mark and ticket
     contents, while the receipt is current and no affected work has changed or started.
 
-38. (owner, docket-dnc.37.23) A failed check or merge conflict takes precedence over
+38. (owner, docket-dnc.37.23) A failed required check or merge conflict takes precedence over
     earlier approval in the row, without changing the approval. Conflicts win the label.
-    Report both reasons if both apply. Derive the row again on each listing:
+    Report both reasons if both apply. In tracked `docket.toml`, `advisory_checks`
+    lists exact, case-sensitive check names (or status contexts). All other checks
+    are required. Show failed checks and running advisory checks on the row and
+    card with their effect on approval and a link to the run when available.
+    Advisory checks never block approval or enter a fix request. On failure, ask
+    the coordinator to file a ticket once per pull URL, head and check per window.
+    Show confirmation only after delivery. Derive the row again on each listing:
 
     | State | Owner action and result |
     | --- | --- |

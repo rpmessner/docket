@@ -72,9 +72,14 @@ pub(super) struct Feed {
     fix_errors: BTreeMap<(String, String), String>,
     fixes: BTreeMap<(String, String), docket_core::pull::sent_back::Record>,
     merged: std::collections::BTreeSet<String>,
+    // Reserve before dispatch; only a confirmed paste earns the card's receipt.
+    advisory: BTreeMap<(String, String, String), bool>,
     pub(super) path: Option<OsString>,
 }
 impl Feed {
+    pub(super) fn advisory_sent(&mut self, key: (String, String, String)) {
+        self.advisory.insert(key, true);
+    }
     pub(super) fn failure(&self, url: &str) -> Option<String> {
         let Receipt::Unsaved(reason) = self.receipts.get(url)? else {
             return None;
@@ -335,6 +340,9 @@ impl Shell {
                     return;
                 }
                 let result = result.map(|rows| send_back::reconcile(rows, &mut shell.pulls.fixes));
+                if let Ok(rows) = &result {
+                    shell.warn_advisory(&root, rows, cx);
+                }
                 for (repo, url, n, state) in outcomes {
                     let notice = match state {
                         Ok(forge::Outcome::Open) => continue,
@@ -379,6 +387,34 @@ impl Shell {
             }));
         })
         .detach();
+    }
+
+    fn warn_advisory(&mut self, root: &Path, rows: &[Pull], cx: &Context<Self>) {
+        if self.parked(root) {
+            return;
+        }
+        let address = self.model.as_ref().and_then(|m| m.pull_coordinator(root));
+        for p in rows {
+            for check in p.issues().filter(|c| c.advisory && c.failure().is_some()) {
+                let key = (
+                    p.url.clone(),
+                    p.head_ref_oid.clone(),
+                    check.label().to_owned(),
+                );
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    self.pulls.advisory.entry(key.clone())
+                {
+                    entry.insert(false);
+                    let (pull, head, check) = key;
+                    Self::wake(
+                        root,
+                        address,
+                        delivery::Wake::Advisory { pull, head, check },
+                        cx,
+                    );
+                }
+            }
+        }
     }
 
     fn pull_target(&self, root: &Path, url: &str) -> bool {

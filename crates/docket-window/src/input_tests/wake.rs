@@ -558,7 +558,7 @@ fn reload_override(s: &mut Session) {
     .expect("write config");
     install(s, Model::read(config.path()));
 }
-fn install(s: &mut Session, mut model: Model) {
+pub(super) fn install(s: &mut Session, mut model: Model) {
     // Dispatch fixtures need room unless testing the unset control itself.
     model.limits.global.get_or_insert(8);
     install_with_limits(s, model);
@@ -808,6 +808,40 @@ fn narrow_triage() {
         fs::read_to_string(s.dir.path().join("alpha/tickets/test-1.md"))
             .expect("parent")
             .contains("owner: still wanted")
+    );
+}
+
+#[test]
+fn advisory_wake() {
+    if !isolated("advisory_wake") {
+        return;
+    }
+    let mut s = Session::open();
+    writeln!(
+        fs::File::create_new(s.dir.path().join("alpha/docket.toml")).unwrap(),
+        "prefix = 'test'\nadvisory_checks = ['mac','docs']"
+    )
+    .unwrap();
+    let first = SAMPLE.replace("Tests", "mac").replace("SUCCESS", "FAILURE");
+    stub(s.dir.path(), &format!("echo '{first}'"));
+    reload_override(&mut s);
+    for json in [
+        &first,
+        &first.replace("mac", "docs"),
+        &first.replace("abcdef12", "12345678"),
+    ] {
+        stub(s.dir.path(), &format!("echo '{json}'"));
+        s.wait(120_000);
+        s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+        s.draw();
+    }
+    let log = messages();
+    assert_eq!(log.matches("advisory check mac failed").count(), 2, "{log}");
+    assert_eq!(log.matches("advisory check docs failed").count(), 1);
+    assert!(
+        log.contains(super::ALPHA_PULL)
+            && log.contains(super::HEAD)
+            && log.contains("File a ticket")
     );
 }
 

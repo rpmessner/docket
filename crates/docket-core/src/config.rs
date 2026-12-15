@@ -22,6 +22,8 @@ pub(crate) struct Config {
     pub prefix: Option<String>,
     work_branch: Option<String>,
     #[serde(default)]
+    pub advisory_checks: std::collections::BTreeSet<String>,
+    #[serde(default)]
     pub docs: Docs,
 }
 #[derive(Deserialize)]
@@ -268,6 +270,7 @@ impl Config {
         Ok(registered.map_or_else(Self::default, |r| Self {
             prefix: r.prefix,
             work_branch: None,
+            advisory_checks: std::collections::BTreeSet::new(),
             docs: r.docs.unwrap_or_default(),
         }))
     }
