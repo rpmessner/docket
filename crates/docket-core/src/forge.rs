@@ -4,6 +4,15 @@ use std::{
     process::{Command, Output},
 };
 
+/// Unknown or unreadable policy never exempts a check.
+#[must_use]
+pub fn advisory_checks(root: &std::path::Path) -> std::collections::BTreeSet<String> {
+    match crate::config::Config::load(root) {
+        Ok(config) => config.advisory_checks,
+        Err(_error) => std::collections::BTreeSet::new(),
+    }
+}
+
 pub const MAX_ROWS: usize = 1000;
 pub const LIST_LIMIT: u64 = 16 * 1024 * 1024;
 

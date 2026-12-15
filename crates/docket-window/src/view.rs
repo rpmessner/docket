@@ -429,6 +429,7 @@ impl Render for Shell {
             ));
             let mut switcher = row()
                 .id("repos")
+                .map(crate::hit!("Project scroller"))
                 .min_w_0()
                 .track_scroll(&self.scroll.repos)
                 .overflow_x_scroll();
@@ -458,6 +459,7 @@ impl Render for Shell {
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
             .child(header)
+            .children(self.machine_form(t, window, cx))
             .children(self.request_detail(t, cx))
             .child(notices)
             .child(body)
@@ -529,6 +531,9 @@ impl Shell {
         .absolute()
     }
     fn root_keys(&self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.machine_form_focused(window, cx) {
+            return root;
+        }
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
         }

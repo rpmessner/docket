@@ -460,6 +460,14 @@ when. Set `unclaimed_minutes` at the top of `config.toml` to change the delay. R
 only until the window closes. `docket ui state` includes `pickup_by_repo`. The CLI stays
 offline: `docket ready --go --json` includes `pickup`, any `hold`, and `pulls_checked: false`.
 
+### Add a machine
+
+With Herdr available, select **+** after the machine names. Enter a new name
+and an SSH address you already use, then select **Add**. Docket checks the
+connection without switching machines. It won’t install anything or ask for
+credentials. If Herdr keeps a disconnected machine, it stays in the list.
+For a login prompt, run `hc machine login NAME` in a terminal.
+
 ### Coordinators on another machine
 
 Select the machine, then a project. **Start** runs its coordinator there, without

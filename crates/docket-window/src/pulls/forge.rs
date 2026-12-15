@@ -108,6 +108,13 @@ pub(super) fn fetch(repo: &Repo, root: &Path, path: Option<&OsStr>, timeout: Dur
         forge::open_pulls(repo),
     ))
     .and_then(|bytes| parse(&bytes))
+    .map(|mut rows| {
+        let names = forge::advisory_checks(root);
+        for pull in &mut rows {
+            pull.classify(&names);
+        }
+        rows
+    })
 }
 
 fn run(

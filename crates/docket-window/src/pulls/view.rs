@@ -221,6 +221,7 @@ impl Shell {
                         "Local · {name} · GitHub · #{} · {status}",
                         p.number
                     )))
+                    .children(self.check_lines(p, t, false, cx))
                     .child(p.title.clone())
                     .when_some(cache.stale(p, questions), |row, earlier| {
                         row.child(self.pulls.earlier_label(&earlier))
@@ -700,6 +701,72 @@ impl Shell {
             })
     }
 
+    fn check_lines(&self, p: &Pull, t: Theme, expanded: bool, cx: &Context<Self>) -> Vec<Div> {
+        let mut lines = Vec::new();
+        for advisory in [false, true] {
+            for (index, check) in p
+                .issues()
+                .enumerate()
+                .filter(|(_, check)| check.advisory == advisory)
+            {
+                let name = check.label();
+                let (color, text) = match (advisory, check.failure()) {
+                    (false, None) => continue,
+                    (false, Some(_)) => (t.colors[2], "failed · Blocks approval"),
+                    (true, None) => (t.colors[0], "running · Does not block approval"),
+                    (true, Some(_)) => (t.needs_you, "failed · Does not block approval"),
+                };
+                let mut line = div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .items_center()
+                    .text_sm()
+                    .text_color(rgb(color))
+                    .child(div().min_w_0().truncate().child(format!("{name} {text}")));
+                if let Some(link) = check.link().filter(|link| {
+                    link.starts_with("https://")
+                        && !link.contains(char::is_whitespace)
+                        && !link.contains(char::is_control)
+                }) {
+                    let url = link.to_owned();
+                    line = line.child(
+                        div()
+                            .id(gpui::SharedString::from(format!("check-{}-{index}", p.url)))
+                            .map(crate::hit!(format!("{name} run")))
+                            .cursor_pointer()
+                            .underline()
+                            .text_color(rgb(t.accent))
+                            .child("View run ↗")
+                            .on_click(cx.listener(move |shell, _, _, cx| {
+                                cx.stop_propagation();
+                                shell.launch_pull(url.clone(), cx);
+                            })),
+                    );
+                }
+                lines.push(line);
+                if expanded
+                    && advisory
+                    && check.failure().is_some()
+                    && self.pulls.advisory.get(&(
+                        p.url.clone(),
+                        p.head_ref_oid.clone(),
+                        name.to_owned(),
+                    )) == Some(&true)
+                {
+                    lines.push(
+                        div()
+                            .map(crate::hit!("advisory notified"))
+                            .text_sm()
+                            .text_color(rgb(t.muted))
+                            .child("Coordinator notified to file a ticket."),
+                    );
+                }
+            }
+        }
+        lines
+    }
+
     fn pull_row(
         &self,
         repo: &Checkout,
@@ -732,7 +799,8 @@ impl Shell {
             format!("Local · {}", crate::model::name(&repo.root)),
             (!expanded && p.screenshots > 0).then(|| self.screenshot_button(p, t, cx)),
         )
-        .child(Self::pull_content(cx, pane, p, color, status, t, expanded));
+        .child(Self::pull_content(cx, pane, p, color, status, t, expanded))
+        .children(self.check_lines(p, t, expanded, cx));
         if let Some(earlier) = cache.and_then(|c| c.stale(p, questions)) {
             block = block.child(earlier_receipt(t, self.pulls.earlier_label(&earlier)));
         }

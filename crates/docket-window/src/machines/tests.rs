@@ -230,6 +230,23 @@ impl Machines {
         s.finish(s.generation, Ok(data));
         assert!(self.reconcile(&key).is_empty());
     }
+    pub(crate) fn strip_fixture(&mut self, names: &[&str]) {
+        self.observe(Some(
+            names
+                .iter()
+                .map(|name| Machine {
+                    name: (*name).into(),
+                    key: Identity {
+                        id: (*name).into(),
+                        session: None,
+                    },
+                    state: "connected".into(),
+                    since_ms: None,
+                })
+                .collect(),
+        ));
+    }
+
     pub(crate) fn fixture(&mut self, mode: &str, questions: Vec<Question>) {
         let mut machine = route("core");
         if mode == "offline" {

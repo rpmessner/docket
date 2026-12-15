@@ -21,6 +21,8 @@ pub(crate) struct Docs {
 pub(crate) struct Config {
     pub prefix: Option<String>,
     #[serde(default)]
+    pub advisory_checks: std::collections::BTreeSet<String>,
+    #[serde(default)]
     pub docs: Docs,
 }
 #[derive(Deserialize)]
@@ -304,6 +306,7 @@ impl Config {
             .find(|r| r.path.as_ref() == Some(&main));
         Ok(registered.map_or_else(Self::default, |r| Self {
             prefix: r.prefix,
+            advisory_checks: std::collections::BTreeSet::new(),
             docs: r.docs.unwrap_or_default(),
         }))
     }
