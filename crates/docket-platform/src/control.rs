@@ -17,8 +17,19 @@ pub fn writer(stream: &Connection) -> io::Result<impl io::Write + '_> {
     Ok(stream)
 }
 
+#[cfg(any(target_os = "macos", test))]
+mod darwin;
+
+/// # Errors
+/// Fails if the Darwin runtime directory cannot be found or verified as private.
+#[cfg(target_os = "macos")]
+pub fn runtime() -> io::Result<PathBuf> {
+    darwin::runtime(env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from))
+}
+
 /// # Errors
 /// Requires an absolute runtime directory.
+#[cfg(not(target_os = "macos"))]
 pub fn runtime() -> io::Result<PathBuf> {
     env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
