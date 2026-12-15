@@ -1,7 +1,7 @@
 //! One return position, filter and keyboard grid for both ticket maps.
 use crate::{Shell, theme::Theme};
 use docket_core::graph::EpicGroup;
-use gpui::{Div, FocusHandle, ScrollHandle, div, prelude::*, rgb};
+use gpui::{Div, FocusHandle, ScrollHandle, div, prelude::*, px, rgb};
 use std::collections::BTreeMap;
 
 docket_fsm::machine! {
@@ -57,6 +57,7 @@ pub(crate) struct Overview {
 }
 
 pub(crate) trait Item {
+    const BOARD: bool = false;
     fn id(&self) -> &str;
     fn group(&self) -> EpicGroup;
     fn content(&self, t: Theme) -> Div;
@@ -84,7 +85,10 @@ fn group_title(name: &str, items: &[&impl Item]) -> String {
     }
 }
 
-fn columns(width: u32) -> usize {
+fn columns(width: u32, board: bool) -> usize {
+    if board {
+        return 1;
+    }
     match width {
         0..=499 => 1,
         500..=749 => 2,
@@ -247,7 +251,7 @@ impl Overview {
         let mut row = 0_usize;
         for (_, items) in self.groups(items) {
             row = row.saturating_add(1);
-            for chunk in items.chunks(columns(width)) {
+            for chunk in items.chunks(columns(width, I::BOARD)) {
                 if chunk.iter().any(|d| matches(d)) {
                     self.scroll.scroll_to_item(row);
                     return;
@@ -307,7 +311,7 @@ impl Overview {
         cx: &Context<Shell>,
         links: impl Fn(&I) -> Option<Div>,
     ) -> Div {
-        let columns = columns(width);
+        let columns = columns(width, I::BOARD);
         let mut list = div()
             .id("epic-map")
             .flex()
@@ -324,13 +328,16 @@ impl Overview {
             list = list.child("No matching epics. Choose All to see every epic.");
         }
         for (name, items) in groups {
+            let title = group_title(name, &items);
+            let heading = if I::BOARD {
+                crate::board::map_heading(name, title, t)
+            } else {
+                div().text_sm().text_color(rgb(t.muted)).child(title)
+            };
             list = list.child(
-                div()
+                heading
                     .flex_none()
-                    .text_sm()
-                    .text_color(rgb(t.muted))
-                    .map(crate::hit!(format!("map group {name}")))
-                    .child(group_title(name, &items)),
+                    .map(crate::hit!(format!("map group {name}"))),
             );
             for chunk in items.chunks(columns) {
                 let mut line = div()
@@ -340,7 +347,7 @@ impl Overview {
                     .flex_none();
                 for d in chunk {
                     line = line.child(
-                        self.tile(*d, None, d.content(t), t, cx)
+                        self.tile(*d, None, d.content(t), I::BOARD, t, cx)
                             .when_some(links(d), |tile, needs| tile.gap_1().child(needs)),
                     );
                 }
@@ -358,15 +365,28 @@ impl Overview {
         t: Theme,
         cx: &Context<Shell>,
     ) -> Div {
+        self.group_rows(items, content, root, Some(width), t, cx)
+    }
+    // All projects uses Project summaries for both Graph's grid and Board's rows.
+    pub(crate) fn group_rows(
+        &self,
+        items: &[crate::board::Project],
+        content: impl Fn(&crate::board::Project) -> Div,
+        root: &std::path::Path,
+        graph_width: Option<u32>,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> Div {
         let mut grid = div().flex().flex_col().gap_2().py_2();
-        let columns = columns(width);
+        let board = graph_width.is_none();
+        let columns = columns(graph_width.unwrap_or_default(), board);
         for (label, group) in self.groups(items) {
-            grid = grid.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .child(group_title(label, &group)),
-            );
+            let heading = group_title(label, &group);
+            grid = grid.child(if board {
+                crate::board::map_heading(label, heading, t)
+            } else {
+                div().text_xs().text_color(rgb(t.muted)).child(heading)
+            });
             for chunk in group.chunks(columns) {
                 grid = grid.child(
                     div()
@@ -374,7 +394,7 @@ impl Overview {
                         .grid_cols(u16::try_from(columns).unwrap_or(1))
                         .gap_2()
                         .children(chunk.iter().map(|d| {
-                            let mut tile = self.tile(*d, Some(root), content(d), t, cx);
+                            let mut tile = self.tile(*d, Some(root), content(d), board, t, cx);
                             for blocker in &d.summary.blockers {
                                 let prefix = blocker
                                     .repo
@@ -394,11 +414,12 @@ impl Overview {
         }
         grid
     }
-    fn tile(
+    fn tile<I: Item>(
         &self,
-        d: &impl Item,
+        d: &I,
         root: Option<&std::path::Path>,
         content: Div,
+        board: bool,
         t: Theme,
         cx: &Context<Shell>,
     ) -> gpui::Stateful<Div> {
@@ -430,6 +451,19 @@ impl Overview {
             .bg(rgb(t.surface))
             .cursor_pointer()
             .text_sm()
+            .when(board, |tile| {
+                let finished = d.group() == EpicGroup::Finished;
+                let bg = if finished { t.chrome } else { t.surface };
+                tile.group("board-number")
+                    .p(px(7.))
+                    .rounded(px(5.))
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .bg(rgb(bg))
+                    .when(self.highlight.as_ref() != Some(&id), |tile| {
+                        tile.border_color(rgb(bg))
+                    })
+            })
             .map(crate::hit!(format!("tile-{id}")))
             .hover(|s| s.border_color(rgb(t.accent)))
             .when(root.is_some(), |d| d.focusable().tab_stop(true))
@@ -459,7 +493,7 @@ impl Overview {
                 }
                 cx.notify();
             }))
-            .map(|row| {
+            .when(!board, |row| {
                 crate::number::reveal(
                     row,
                     d.id(),
