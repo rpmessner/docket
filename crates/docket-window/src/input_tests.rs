@@ -525,6 +525,7 @@ struct Session {
     shell: Entity<Shell>,
     dir: tempfile::TempDir,
 }
+mod approved_work;
 mod machines;
 mod new_decisions;
 

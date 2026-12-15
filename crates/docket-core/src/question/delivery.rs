@@ -260,6 +260,7 @@ fn send_result(asker: &Asker, id: &str, state: State, message: &str) -> Result<(
 #[derive(Debug)]
 pub enum Wake {
     Triage(String, Option<crate::Triage>),
+    RemovedGo(String),
     Ready(Vec<String>),
     NewTickets(Vec<String>),
     Merged(String, u64),
@@ -300,6 +301,11 @@ impl Wake {
 
     fn send_line(&self, address: String, suffix: &'static str) -> Result<(), DeliveryError> {
         let mut line = match self {
+            Self::RemovedGo(id) if crate::valid_id(id) => {
+                format!(
+                    "[docket] triage: {id} removed direct Go. Recheck capacity before dispatch."
+                )
+            }
             Self::Triage(id, action) if crate::valid_id(id) => {
                 format!(
                     "[docket] triage: {id} {}",
@@ -337,6 +343,7 @@ impl Wake {
                 format!("[docket] {repo} #{number} {verb}")
             }
             Self::Triage(..)
+            | Self::RemovedGo(_)
             | Self::Ready(_)
             | Self::NewTickets(_)
             | Self::Merged(..)
