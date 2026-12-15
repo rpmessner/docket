@@ -9,6 +9,7 @@ use std::{fs, io::Write, time::Duration};
 
 use crate::pulls::tests::HEAD;
 mod answered;
+mod colours;
 mod design;
 mod divider;
 mod finished;
@@ -1803,6 +1804,8 @@ fn go_failure_explains_a_busy_checkout_and_can_retry() {
             Some("Go not saved. Another write has locked this repo. Try again.")
         );
     });
+    s.draw();
+    s.assert_ink("reader error", |t| t.colors[2]);
     fs::remove_dir(lock).expect("unlock");
     s.draw();
     s.hit("Approve");

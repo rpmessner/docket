@@ -333,9 +333,9 @@ impl super::Row {
                             .truncate()
                             .px_2()
                             .text_color(rgb(if state == State::Done {
-                                t.muted
+                                t.closed
                             } else {
-                                t.foreground
+                                t.colors[2]
                             }))
                             .child(d.map_or_else(String::new, |d| d.message.clone())),
                     )

@@ -197,6 +197,7 @@ fn timeline_rows() {
     for (width, window) in [(658, 658.), (830, 830.), (1198, 1843.)] {
         let mut s = mixed_timeline(window);
         assert_eq!(s.app.update(|cx| s.shell.read(cx).ticket_width()), width);
+        s.assert_ink("━ Idle", |t| t.needs_you);
         capture(&mut s, width, "timeline");
         for key in ["○ Created", "◆ Last note", "━ Idle"] {
             s.bounds(key);
