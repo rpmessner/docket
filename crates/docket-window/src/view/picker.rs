@@ -380,7 +380,6 @@ impl Shell {
         let fixed = row()
             .child(self.machine_bar(t, cx))
             .child(button(cx))
-            .children(self.global_control(t, cx))
             .children(
                 model
                     .requests

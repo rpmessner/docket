@@ -588,7 +588,7 @@ Screen states and their words:
 
 35. (owner, docket-dnc.37.20, amended by 43) For repos in `repos`, the status line focuses
     only the repo's own coordinator. After verifying no local session, offer
-    Start there too. Keep Go’s Start when no coordinator exists. Choose, Trouble, Offline
+    Start there too. Go rechecks before showing that same Start with the launcher name. Choose, Trouble, Offline
     and watch-only contacts retain their existing behavior. Use one request per main
     checkout. Recheck the route before invoking the configured launcher or `coordinator-start`
     on PATH. Start passes `--focus REPO`. Focus passes `--focus --expect ADDRESS REPO`
@@ -599,8 +599,8 @@ Screen states and their words:
     `role=coordinator` at the main checkout. For exit 129 or 143 show **Coordinator ended**
     with relative time, retain any global fallback and notify once per terminal address
     per window. Never notify on an offline observation or when a live replacement exists.
-    **Resume coordinator** passes `--focus REPO`; **Start a new one** passes
-    `--focus --fresh REPO`. The launcher owns resumption. Confirm the new address from
+    **Resume coordinator** passes `--focus REPO`. To start fresh instead, run the
+    launcher with `--focus --fresh REPO` outside the window. The launcher owns resumption. Confirm the new address from
     its two-line resume reply in Herdr. Normal exits leave decision 35 unchanged.
     Prepend the running executable’s directory to the launcher’s PATH. Clear a failed
     Focus message on the next successful observation or action for that repo.
@@ -797,17 +797,22 @@ Screen states and their words:
     and `docket check` for that repo. Without a reachable global, keep `unreachable`.
     Conflicts and multiple labels still block fallback. Parking takes precedence.
 
-    | Repo status | Action |
-    | --- | --- |
-    | Own | Focus this repo's address only |
-    | Covered | No coordinator for REPO · covered by global ADDRESS. Start coordinator for REPO. |
-    | Uncovered | No coordinator running. Start coordinator for REPO. |
-    | Ended | Resume coordinator or Start a new one, even if covered |
-    | Choose / Trouble / Offline | Resolve ambiguity in Go / show failure / wait for observation |
+    (docket-phy) Show one coordinator line in the footer, including on Go. The project
+    picker selects the scope. Never offer a global launch alongside a project action.
 
-    The independent global control in the header offers Focus in Present, Start in
-    Missing, and Resume or Start a new one in Ended. Several names conflicts and the
-    label to remove. Offline cannot launch. Both machines refuse further clicks while
+    | Scope and status | Footer | Only action |
+    | --- | --- | --- |
+    | Project, own | Coordinator: NAME | Click the name to focus this project's address |
+    | Project, uncovered | No coordinator is running for REPO. | Start coordinator |
+    | Project, ended | Coordinator ended AGE ago, with global fallback if present | Resume coordinator |
+    | Project, covered | Global coordinator ADDRESS covers REPO | Start coordinator for this project |
+    | Covered with dead label | Same line plus the terminal and label to remove | Start coordinator for this project |
+    | Parked | REPO · Parked | None |
+    | Choose / trouble / offline | Choose in Go / show failure / wait for Herdr | None in footer |
+    | All projects, present / missing / ended | Global address / no global coordinator / global coordinator ended | Focus / Start / Resume respectively |
+    | All projects, several / offline | Conflict and label to remove / Herdr offline | None |
+
+    Watch-only projects keep the read-only contact. Missing launchers show setup help. Both machines refuse further clicks while
     Starting or Focusing. Only global actions pass `--global`, never with a repo path.
     See README for the launcher and JSON contracts.
 
@@ -886,6 +891,11 @@ Screen states and their words:
     Returning to Board restores its map or focused rows for the shared epic. Clicking
     Board again resets its map to All at the top. With fewer pages Board still opens
     with all unfinished rows and a finished-project summary.
+
+    (docket-phy) The selected tab names the Board. Keep the map return and filters,
+    but no repeated heading. In the rows view, show zero counts in the legend without
+    reserving columns for lanes empty across the filtered board. At 658 × 689 the first
+    card starts in the top third in the normal single-project view.
 
     Board tiles use Graph groups and progress, but count only Board cards in Blocked,
     Ready, Building and Done order. Parked children contribute to progress, not lanes.

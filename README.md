@@ -420,9 +420,9 @@ including paths written with `~` or a symlink. Without a matching entry, Docket 
 no Herdr notices, even to the original asker or a labeled coordinator. The CLI still
 saves answers and prints `not a configured repo: no notice sent`.
 
-Start one **global coordinator** in the header. It runs outside all repos with
-`role=global-coordinator`. Use **Focus** there to visit it. If it ends by hang-up,
-choose **Resume** or **Start a new one**. A missing global coordinator doesn't stop
+Choose **All projects** in the project picker to start the **global coordinator**
+from the footer. It runs outside all repos with `role=global-coordinator`.
+Use **Focus** there to visit it or **Resume** after a hang-up. A missing global coordinator doesn't stop
 repo coordinators from working.
 
 For a repo, use **Start coordinator** in its status line. The session runs in the
@@ -499,7 +499,8 @@ also show the warning. Without a reachable global coordinator, the repo stays
 
 If the last labeled coordinator ended by hang-up, the status line says **Coordinator ended**
 and how long ago. A global fallback still receives notices. Click **Resume coordinator** to
-bring the session back, or **Start a new one** to leave it closed. With desktop notifications
+bring the session back. To start a new session instead, run `coordinator-start --focus --fresh REPO`
+(or `coordinator-start --global --focus --fresh` for the global coordinator). With desktop notifications
 on, the window sends one notice per ended terminal, unless a replacement is already running.
 A normal exit leaves the usual Start control.
 

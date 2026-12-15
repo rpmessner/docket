@@ -470,17 +470,22 @@ fn parked_pin_does_not_take_a_shortcut_or_overflow_slot() {
 fn narrow_project_badges() {
     let mut s = waiting_projects(658.);
     capture(&mut s, "658-badges");
+    assert!(s.bounds("project-05").right() <= s.bounds("project-06").left());
+    assert!(s.bounds("project-06").right() <= s.bounds("project-03").left());
+    assert!(s.bounds("project-03").right() <= s.bounds("Project picker").left());
+    assert!(s.bounds("Project picker").right() <= px(658.));
+    assert!(!s.visible("Global coordinator: Herdr offline"));
+    let mut s = waiting_projects(520.);
     let more = "+2 more need you";
     let top = s.bounds("project-05");
     assert!(top.contains(&s.bounds("project-05 badge 3").center()));
     assert!(top.origin.x >= px(0.) && top.right() <= s.bounds(more).origin.x);
     assert!(!s.visible("project-06") && !s.visible("project-03"));
-    let global = s.bounds("Global coordinator: Herdr offline");
-    assert!(s.bounds("Project picker").right() <= global.origin.x && global.right() <= px(658.));
+    assert!(s.bounds("Project picker").right() <= px(520.));
     assert!(s.bounds(more).right() <= s.bounds("Project picker").origin.x);
     s.hit(more);
     s.draw();
-    capture(&mut s, "658-overflow");
+    capture(&mut s, "520-overflow");
     assert!(s.bounds("Choose project-06").bottom() <= s.bounds("Choose project-03").origin.y);
     assert!(s.bounds("Choose project-03").bottom() <= s.bounds("All projects").origin.y);
     s.list_key("enter");
