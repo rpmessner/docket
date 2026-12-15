@@ -361,6 +361,7 @@ impl Shell {
     fn step_row(&self, r: &OwnerStep, t: Theme, cx: &Context<Self>) -> Div {
         let link = |name: String| {
             let target = name.clone();
+            let ticket = r.ticket.as_ref() == Some(&name);
             #[cfg(test)]
             let hit = format!("{} link {name}", r.id);
             crate::evidence::link(
@@ -370,7 +371,17 @@ impl Shell {
                 cx,
                 true,
                 move |s, cx| {
-                    s.open_step_link(&target);
+                    if ticket {
+                        let event = if s.screen.graph() {
+                            crate::Event::Toggle
+                        } else {
+                            crate::Event::Pick
+                        };
+                        s.evidence.error = s.pointer_transition(event, Some(target.clone())).err();
+                        s.desk.return_to_steps = s.evidence.error.is_none();
+                    } else {
+                        s.open_step_link(&target);
+                    }
                     cx.notify();
                 },
             )

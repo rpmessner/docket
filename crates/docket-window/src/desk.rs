@@ -97,6 +97,7 @@ pub(super) struct Desk {
     pub engaged: Option<String>,
     pub preview: crate::evidence::Evidence,
     pub step_preview: crate::evidence::Evidence,
+    pub return_to_steps: bool,
     pub image_question: Option<String>,
     covered_image: Option<(crate::viewer::Viewer, Option<String>)>,
     pub pull: Option<String>,
@@ -111,6 +112,7 @@ impl Default for Desk {
             engaged: None,
             preview: crate::evidence::Evidence::default(),
             step_preview: crate::evidence::Evidence::default(),
+            return_to_steps: false,
             image_question: None,
             covered_image: None,
             pull: None,
@@ -150,7 +152,8 @@ impl Shell {
         {
             self.desk.decision = closed.to;
         }
-        let pane = if from_go && event == Nav::Close && !next.drawer() {
+        let from_steps = !next.drawer() && std::mem::take(&mut self.desk.return_to_steps);
+        let pane = if (from_go || from_steps) && event == Nav::Close && !next.drawer() {
             Event::Decisions
         } else if event == Nav::Switch {
             if !reading {
