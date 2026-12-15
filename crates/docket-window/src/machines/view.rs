@@ -44,7 +44,7 @@ fn counts(p: &Project) -> [Option<usize>; 4] {
             .map(|v| v.iter().filter(|r| r.state == steps::State::Open).count()),
         s.pulls.rows.as_ref().map(|v| {
             v.iter()
-                .filter(|r| !r.draft && r.approved == Some(false))
+                .filter(|r| !r.draft && r.approval() == Some(false))
                 .count()
         }),
         s.go.rows

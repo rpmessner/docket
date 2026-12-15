@@ -338,7 +338,7 @@ impl Shell {
         name: &str,
         p: &docket_core::remote::Pull,
     ) -> Div {
-        let (status, color) = match p.approved {
+        let (status, color) = match p.approval() {
             Some(true) => ("Approved", t.muted),
             Some(false) => ("Not approved", t.foreground),
             None => ("Approval unknown", t.foreground),

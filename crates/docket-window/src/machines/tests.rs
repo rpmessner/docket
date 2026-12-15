@@ -48,11 +48,21 @@ fn snapshot(questions: Vec<Question>) -> Overview {
                     oid: "abc".into(),
                     body: "Restore the last selection when the window opens.".into(),
                     approved: Some(false),
+                    details: remote::PullDetails {
+                        approval_version: Some(1),
+                        ..remote::PullDetails::default()
+                    },
                 }])),
             },
         }],
     }
 }
+#[test]
+fn legacy_approval_is_unknown() {
+    let p: Pull = serde_json::from_str(r#"{"number":42,"title":"Example","url":"https://github.com/demo/alpha/pull/42","isDraft":false,"headRefName":"topic","baseRefName":"main","headRefOid":"abc","body":"","approved":true}"#).unwrap();
+    assert_eq!(p.approval(), None);
+}
+
 impl Machines {
     pub(crate) fn restart_answers(&mut self, dir: &std::path::Path) {
         self.answers = super::decisions::Answers::default();

@@ -210,7 +210,12 @@ watch-only checkouts (`kind: watch`, empty ticket sections). A failed section ha
 - `go` carries `id`, `title`, `priority`, `blocked_by`, `progress`, nullable `hold`
   and `approved_by` (null for a decision, otherwise the granting ticket ID).
 - `pulls` carries `number`, `title`, `url`, `isDraft`, `headRefName`, `baseRefName`,
-  `headRefOid`, `body` and `approved` (null for unknown). No review is submitted.
+  `headRefOid`, `body`, `createdAt`, `mergeable`, `statusCheckRollup`, `files`,
+  `image_version`, `approval_version` and `approved`. Only `approval_version:1`
+  identifies the selected checkout's v1 verdict for this open URL and head.
+  Missing or stale receipts give false. Invalid or unreadable receipts give null.
+  Without the marker, show approval unknown even for a legacy true. This is a
+  display value, never merge evidence. No review is submitted.
 
 `overview` accepts an optional `lookup` array of action IDs. An unknown major
 returns `{"error":"unsupported","supported":[1]}`. The command refuses oversized
@@ -276,6 +281,11 @@ fields without probing a proposed checkout. Use `read:"detail"` with `project`,
 `target` and `version` for a document, evidence, folder or image. Return the same
 envelope with `detail:{kind,text,bytes,error}` instead of the overview lists.
 Use text for listings and prose, base64 for images and null for unused fields.
+For a pull image supply `store`, the project key, `target` (pull URL), `version`
+(the row's `image_version` over URL, head and body) and `image` (the Markdown
+image URL). The far side rechecks the open row and attachment before fetching
+up to 4,000,000 bytes from GitHub. Only GitHub user attachments and files in
+that same repository are supported. No local path or local GitHub fallback.
 Resolve only references offered by the snapshot, under the far checkout's existing
 containment rules. Never open a far path locally. Keep clipboard, web links,
 theme and rendering here. Step links stay inside the reader.
