@@ -622,7 +622,11 @@ Screen states and their words:
     inline. Enter or Park saves the dated owner note; Escape cancels. Parked tickets stay
     out of Ready, Work approvals and Board columns. The fifth ticket tab alone counts them. It lists
     the selected repo’s parked tickets oldest first, with undated legacy entries last.
-    Open a title to read it and Close to return. Use epic approval requires an approved epic; Approve grants
+    Open a title to read it and Close to return. Offer Use epic approval only on non-epics with an
+    approved ancestor epic. For an incomplete proposal, show the reason above the locked approval
+    buttons. Either button asks the coordinator once per row and proposal gap set in the window.
+    Report delivery only after confirmation. `show --json` exposes `proposal_complete` (boolean),
+    independent of whether the owner has approved the work. Approve grants
     approval under the same store lock. One Undo checks the ticket bytes and any new mark’s
     timestamp before reversing both. Close as stale uses the same confirmation and guards
     as Timeline. CLI: `triage ID park --owner [--reason TEXT]`, `triage ID bring-back --owner`,
@@ -674,7 +678,8 @@ Screen states and their words:
 
     Importing older files can leave open tickets without Go. `check` warns for every such
     ticket, including epics. The coordinator runs `docket
-    park-unmarked` per repo to park them with dated notes. No automatic migration on read.
+    park-unmarked` per repo to park them with dated notes. Leave epics with open or in-progress
+    children at the start of that sweep where they are. No automatic migration on read.
     In the main checkout, `check` warns for each finished epic awaiting closure:
     `epic X: all N tickets are closed; close it or add work`. Closing the last open
     descendant with `docket close` prints the same notice on stderr, leaving ticket JSON intact.

@@ -260,6 +260,7 @@ fn send_result(asker: &Asker, id: &str, state: State, message: &str) -> Result<(
 #[derive(Debug)]
 pub enum Wake {
     Triage(String, Option<crate::Triage>),
+    Proposal(std::sync::Arc<crate::work_approval::Incomplete>),
     Ready(Vec<String>),
     NewTickets(Vec<String>),
     Merged(String, u64),
@@ -305,6 +306,13 @@ impl Wake {
 
     fn send_line(&self, address: String, suffix: &'static str) -> Result<(), DeliveryError> {
         let mut line = match self {
+            Self::Proposal(problem) if crate::valid_id(&problem.id) => {
+                format!(
+                    "[docket] Backlog: owner tried to approve {}. Complete its proposal. {}",
+                    problem.id,
+                    problem.diagnostics()
+                )
+            }
             Self::Triage(id, action) if crate::valid_id(id) => {
                 format!(
                     "[docket] triage: {id} {}",
@@ -352,6 +360,7 @@ impl Wake {
                 format!("[docket] {repo} #{number} {verb}")
             }
             Self::Triage(..)
+            | Self::Proposal(_)
             | Self::Ready(_)
             | Self::NewTickets(_)
             | Self::Merged(..)

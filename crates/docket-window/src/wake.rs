@@ -386,7 +386,9 @@ impl Shell {
         live: &docket_core::coordinator::Route,
     ) -> Option<Result<(), DeliveryError>> {
         Some(match live.address() {
-            _ if *live == docket_core::coordinator::Route::Parked => {
+            _ if *live == docket_core::coordinator::Route::Parked
+                && !matches!(notice, Wake::Proposal(_)) =>
+            {
                 // A parked route is quiet, not a confirmed advisory delivery.
                 if matches!(notice, Wake::Advisory { .. }) {
                     return None;
@@ -407,6 +409,22 @@ impl Shell {
         })
     }
 
+    fn live_route(
+        config: &docket_core::coordinator::Config,
+        checkout: &Path,
+        notice: &Wake,
+    ) -> docket_core::coordinator::Route {
+        let snapshot = docket_core::herdr::snapshot();
+        match notice {
+            Wake::Merged(..) | Wake::Closed(..) | Wake::Advisory { .. } => {
+                config.resolve_pull(checkout, &snapshot)
+            }
+            Wake::Ready(_) | Wake::NewTickets(_) | Wake::Triage(..) | Wake::Proposal(_) => {
+                config.resolve(checkout, &snapshot)
+            }
+        }
+    }
+
     fn dispatch(
         root: &Path,
         address: Option<&str>,
@@ -419,6 +437,7 @@ impl Shell {
         let ids = match &notice {
             Wake::Advisory { pull, .. } => pull.clone(),
             Wake::Triage(id, _) => id.clone(),
+            Wake::Proposal(problem) => problem.id.clone(),
             Wake::Ready(ids) | Wake::NewTickets(ids) => ids.join(" "),
             Wake::Merged(_, n) | Wake::Closed(_, n) => format!("#{n}"),
         };
@@ -432,15 +451,7 @@ impl Shell {
             let checkout = root.clone();
             let Some((notice, address, result)) = cx
                 .background_spawn(async move {
-                    let snapshot = docket_core::herdr::snapshot();
-                    let live = match &notice {
-                        Wake::Merged(..) | Wake::Closed(..) | Wake::Advisory { .. } => {
-                            config.resolve_pull(&checkout, &snapshot)
-                        }
-                        Wake::Ready(_) | Wake::NewTickets(_) | Wake::Triage(..) => {
-                            config.resolve(&checkout, &snapshot)
-                        }
-                    };
+                    let live = Self::live_route(&config, &checkout, &notice);
                     let result = Self::attempt_wake(&notice, address.as_deref(), &live)?;
                     Some((notice, address, result))
                 })
@@ -449,6 +460,10 @@ impl Shell {
                 return;
             };
             drop(this.update(cx, |shell, cx| {
+                if let Wake::Proposal(problem) = notice {
+                    shell.proposal_result(root, &problem, &result, cx);
+                    return;
+                }
                 let event = response(&result, !delays.is_empty());
                 let reason = result.err().map(DeliveryError::reason);
                 if let Wake::Advisory { pull, head, check } = &notice
