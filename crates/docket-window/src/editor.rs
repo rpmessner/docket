@@ -326,8 +326,7 @@ mod tests {
     use super::*;
     #[test]
     fn native_input_replaces_unicode_and_wraps_lines() {
-        let mut app =
-            gpui::HeadlessAppContext::new(gpui_platform::current_platform(true).text_system());
+        let mut app = gpui::HeadlessAppContext::new(docket_platform::headless_text_system());
         let input = app.new(|cx| Editor::new(Theme::default(), cx));
         let handle = app
             .open_window(size(px(260.), px(220.)), |_, _| input.clone())

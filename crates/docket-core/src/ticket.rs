@@ -192,6 +192,7 @@ impl Ticket {
             return Err(std::io::Error::other("Bring it back first"));
         }
         if enabled && self.own_go().is_none() {
+            crate::work_approval::require(self)?;
             self.load_mark(GoMark {
                 by: Role::Owner,
                 at: jiff::Timestamp::now().to_string(),

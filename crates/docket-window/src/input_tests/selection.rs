@@ -130,12 +130,8 @@ fn releasing_over_the_divider_finishes_the_drag() {
     let start = s.text_at("Read me", 0);
     let end = point(px(650.), start.y);
     s.select_text(start, end);
-    assert_eq!(
-        s.app
-            .update(|cx| docket_platform::primary_text(cx))
-            .as_deref(),
-        docket_platform::HAS_PRIMARY.then_some("Read me")
-    );
+    s.assert_primary("Read me");
+    assert_eq!(s.copied().as_deref(), Some("Read me"));
     assert_eq!(s.state().screen, "Dashboard");
 }
 #[test]
@@ -207,12 +203,7 @@ fn copy_across_document_paragraphs() {
     let start = s.text_at("First word here", 6);
     let end = s.text_at("Second line", 6);
     s.select_text(start, end);
-    assert_eq!(
-        s.app
-            .update(|cx| docket_platform::primary_text(cx))
-            .as_deref(),
-        docket_platform::HAS_PRIMARY.then_some("word here\nSecond")
-    );
+    s.assert_primary("word here\nSecond");
     assert_eq!(s.copied().as_deref(), Some("word here\nSecond"));
     s.side(gpui::NavigationDirection::Back);
     assert_eq!(s.state().screen, "Reading");

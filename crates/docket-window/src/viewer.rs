@@ -25,7 +25,8 @@ docket_fsm::machine! {
  Fit + Reduce => Unavailable;
  }
 }
-use crate::{Shell, theme::Theme};
+mod compare;
+use crate::{Shell, paired, theme::Theme};
 use gpui::{Div, MouseButton, Pixels, Point, Window, div, img, point, prelude::*, px, rgb};
 use std::{path::PathBuf, sync::Arc};
 
@@ -38,6 +39,8 @@ enum Gallery {
 pub(super) struct Viewer {
     gallery: Gallery,
     paths: Vec<String>,
+    changes: Vec<paired::Change>,
+    pub(crate) grid_option: Option<String>,
     index: usize,
     zoom: u8,
     pan: Point<Pixels>,
@@ -58,13 +61,16 @@ impl Viewer {
     pub(super) fn screenshots(
         images: Vec<(String, Arc<gpui::RenderImage>)>,
         url: &str,
+        entries: Vec<paired::Entry>,
     ) -> Result<Self, String> {
         let index = images
             .iter()
             .position(|(name, _)| name == url)
             .ok_or("Missing screenshot.")?;
         let (paths, pictures) = images.into_iter().unzip();
-        Self::start(Gallery::Screenshots(pictures), paths, index)
+        let mut viewer = Self::start(Gallery::Screenshots(pictures), paths, index)?;
+        viewer.changes = paired::loaded(&viewer.paths, entries);
+        Ok(viewer)
     }
     fn start(gallery: Gallery, paths: Vec<String>, index: usize) -> Result<Self, String> {
         let next = step(State::Closed, Event::Open).map_err(|e| format!("{e:?}"))?;
@@ -74,6 +80,8 @@ impl Viewer {
         Ok(Self {
             gallery,
             paths,
+            changes: Vec::new(),
+            grid_option: None,
             index,
             zoom: 1,
             pan: Point::default(),
@@ -130,16 +138,7 @@ impl Shell {
         for effect in next.effects {
             match effect {
                 Effect::Forward | Effect::Backward => {
-                    let index = if *effect == Effect::Forward {
-                        v.index
-                            .saturating_add(1)
-                            .checked_rem(v.paths.len())
-                            .unwrap_or_default()
-                    } else {
-                        v.index
-                            .checked_sub(1)
-                            .unwrap_or_else(|| v.paths.len().saturating_sub(1))
-                    };
+                    let index = v.destination(self.screenshot_mode, *effect == Effect::Forward);
                     if let Err(e) = v.change(index) {
                         v.error = Some(e.clone());
                         return Err(e);
@@ -179,27 +178,46 @@ impl Shell {
     fn viewer_toolbar(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         let v = self.viewer.as_ref()?;
         let button = |id: &'static str, label: &str, event| {
-            t.button(id, label.into(), false)
+            t.compact_button(id, label.into(), false)
+                .flex_none()
                 .on_click(cx.listener(move |s, _, _, cx| s.viewer_input(event, cx)))
         };
+        let path = v.path()?;
+        let (options, name) = self.design_toolbar(path, t, cx).unzip();
+        if self.showing_pairs() || v.grid_option.is_some() && !v.changes.is_empty() {
+            return self.change_toolbar(v, options, t, cx);
+        }
         let caption = format!(
             "{} of {}   ·   {}",
             v.index.saturating_add(1),
             v.paths.len(),
-            v.path()?
+            name.as_deref().unwrap_or(path)
         );
         let narrow = self.size.width < px(860.) || self.split_visible();
+        // Narrow: the mode switch shares the caption line, so the controls keep one row.
+        let switch = self.mode_switch(v, t, cx);
+        let (above, inline) = if narrow {
+            (switch, None)
+        } else {
+            (None, switch)
+        };
         let bar = div()
             .flex()
             .items_center()
             .flex_wrap()
             .gap_2()
             .p_2()
-            .bg(rgb(t.surface))
+            .bg(rgb(t.chrome))
+            .text_size(px(11.5))
+            .text_color(rgb(t.muted))
+            .children(options)
             .when(narrow, |bar| {
+                let text = div().flex_1().min_w_0().px_2().py_1();
+                let line = div().w_full().flex().items_center().gap_1();
                 bar.gap_1()
-                    .child(div().w_full().px_2().py_1().child(caption.clone()))
+                    .child(line.child(text.child(caption.clone())).children(above))
             })
+            .children(inline)
             .child(button(
                 "prev-image",
                 if narrow { "←" } else { "Previous" },
@@ -217,7 +235,7 @@ impl Shell {
             .child(button("fit", "Fit", Event::Reset))
             .child(button("larger", "+", Event::Enlarge))
             .child(
-                t.button(
+                t.compact_button(
                     "external",
                     match v.gallery {
                         Gallery::Files(..) => "Open in image viewer",
@@ -250,7 +268,12 @@ impl Shell {
             .child(button("dismiss", "Close", Event::Close));
         Some(bar)
     }
-    fn image_area(v: &Viewer, w: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn image_area(
+        v: &Viewer,
+        index: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let bounds = gpui::ScrollHandle::default();
         let (picture, dimensions) = match &v.gallery {
             Gallery::Files(_, image) => (
@@ -260,7 +283,7 @@ impl Shell {
                     .map(|image| image.size(0)),
             ),
             Gallery::Screenshots(images) => {
-                let Some(image) = images.get(v.index) else {
+                let Some(image) = images.get(index) else {
                     return div().id("missing").child("Missing screenshot.");
                 };
                 (img(Arc::clone(image)), Some(image.size(0)))
@@ -276,7 +299,7 @@ impl Shell {
             .top(v.pan.y)
             .with_fallback(|| div().child("Cannot display this image.").into_any_element());
         div()
-            .id("viewer-image")
+            .id(("viewer-image", index))
             .track_scroll(&bounds)
             .flex_1()
             .min_h_0()
@@ -340,7 +363,12 @@ impl Shell {
             .read(cx)
             .clone();
         let bar = self.viewer_toolbar(t, cx)?;
-        let canvas = Self::image_area(v, w, cx);
+        let comparisons = self.showing_pairs() || v.grid_option.is_some() && !v.changes.is_empty();
+        let canvas = if comparisons {
+            self.change_canvas(v, t, w, cx)?.into_any_element()
+        } else {
+            Self::image_area(v, v.index, w, cx).into_any_element()
+        };
         Some(
             div()
                 .absolute()
@@ -370,19 +398,41 @@ impl Shell {
                     }),
                 )
                 .child(bar)
-                .children(v.error.clone())
+                .when_some(v.error.clone(), |d, error| {
+                    d.child(div().px_2().text_color(rgb(t.colors[2])).child(error))
+                })
+                .when(
+                    matches!(v.gallery, Gallery::Screenshots(_)) && v.changes.is_empty(),
+                    |bar| {
+                        let reason = "No complete Before / After rows. Showing single screenshots.";
+                        bar.child(div().px_3().map(crate::hit!(reason)).child(reason))
+                    },
+                )
                 .child(
                     div()
                         .flex()
                         .flex_1()
                         .min_h_0()
-                        .p_6()
+                        .when(comparisons, Styled::p_3)
+                        .when(!comparisons, Styled::p_6)
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|s, _, _, cx| s.viewer_input(Event::Close, cx)),
                         )
                         .child(canvas),
-                ),
+                )
+                .when(comparisons, |modal| {
+                    modal.child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .px_3()
+                            .pb_2()
+                            .text_sm()
+                            .child("← →   Previous / next change")
+                            .child("Esc   Close"),
+                    )
+                }),
         )
     }
 }

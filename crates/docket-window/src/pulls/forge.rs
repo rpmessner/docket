@@ -5,7 +5,7 @@ use docket_core::forge;
 pub(super) use docket_core::forge::MAX_ROWS;
 use docket_core::forge::{Remote, Repo, mentions, pull_identity};
 use docket_platform::checkout;
-pub(super) use image::{endpoint, fetch_image};
+pub(super) use image::{endpoint, fetch_image, immutable};
 pub(super) use row::Pull;
 use std::ffi::OsStr;
 
@@ -79,6 +79,7 @@ impl Response {
             mentions(&self.body),
             files,
         ];
+        pull.screenshots = super::images::screenshot_count(&self.body);
         pull.body = self.body.into();
         pull.sources = super::Sources { ordered, added }.into();
         pull
@@ -107,6 +108,13 @@ pub(super) fn fetch(repo: &Repo, root: &Path, path: Option<&OsStr>, timeout: Dur
         forge::open_pulls(repo),
     ))
     .and_then(|bytes| parse(&bytes))
+    .map(|mut rows| {
+        let names = forge::advisory_checks(root);
+        for pull in &mut rows {
+            pull.classify(&names);
+        }
+        rows
+    })
 }
 
 fn run(

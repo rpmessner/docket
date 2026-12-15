@@ -1,16 +1,249 @@
 use super::Session;
-use std::{fs::File, io::Write, path::Path};
+
+fn type_machine(s: &mut Session, address: bool, text: &str) {
+    use gpui::EntityInputHandler;
+    let editor = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.add_editor(address));
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            editor.update(cx, |input, cx| {
+                assert!(input.focus.is_focused(w));
+                input.replace_text_in_range(None, text, w, cx);
+            });
+        })
+        .unwrap();
+    s.draw();
+}
+
+#[test]
+fn closing_a_pending_check_does_not_redirect_a_late_reply() {
+    let mut s = Session::sized(658., 720.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.strip_fixture(&["laptop"]);
+    });
+    s.draw();
+    s.hit("laptop");
+    s.draw();
+    s.hit("Add machine");
+    s.draw();
+    type_machine(&mut s, false, "studio");
+    s.list_key("tab");
+    type_machine(&mut s, true, "studio.example");
+    s.list_key("enter");
+    assert!(s.visible("Checking connection…"));
+    s.list_key("escape");
+    assert!(!s.visible("SSH address"));
+    s.hit("Add machine");
+    s.draw();
+    type_machine(&mut s, false, "other");
+    s.shell
+        .update(&mut s.app, |shell, cx| shell.add_reply_fixture(true, cx));
+    s.draw();
+    assert!(s.visible("studio"));
+    assert!(!s.visible("studio connected and added"));
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert_eq!(shell.machines.selected.as_deref(), Some("laptop"));
+        assert_eq!(shell.add_editor(false).read(cx).text, "other");
+    });
+}
+
+#[test]
+fn inline_machine() {
+    for width in [1198_u16, 658] {
+        let mut s = Session::sized(f32::from(width), 720.);
+        assert!(!s.visible("Add machine"));
+        for (stage, names) in [
+            ("local", vec![]),
+            ("three", vec!["laptop", "workbench"]),
+            ("overflow", vec!["laptop", "workbench", "long-machine-name"]),
+            ("one", vec!["laptop"]),
+        ] {
+            s.shell
+                .update(&mut s.app, |shell, _| shell.machines.strip_fixture(&names));
+            s.draw();
+            assert!(s.visible("Add machine"));
+            assert!(s.bounds("Add machine").right() <= gpui::px(f32::from(width)));
+            if stage == "three" {
+                let projects = s.bounds("Project scroller");
+                assert!(s.bounds("repo frame beta").right() <= projects.right());
+                assert!(s.bounds("needs you beta").right() <= projects.right());
+            }
+            if stage == "overflow" && width == 658 {
+                let projects = s.bounds("Project scroller");
+                assert!(s.bounds("repo frame alpha").right() <= projects.right());
+                assert!(s.bounds("repo frame beta").left() >= projects.right());
+            }
+            capture(&mut s, width, stage);
+        }
+        s.hit("Add machine");
+        s.draw();
+        assert!(s.visible("Name"));
+        assert!(!s.visible("Add"));
+        s.list_key("escape");
+        assert!(!s.visible("Name"));
+        s.hit("Add machine");
+        s.draw();
+        s.hit("Cancel");
+        s.draw();
+        assert!(!s.visible("Name"));
+        s.hit("Add machine");
+        s.draw();
+        capture(&mut s, width, "open");
+        type_machine(&mut s, false, "studio");
+        assert!(!s.visible("Add"));
+        s.list_key("tab");
+        type_machine(&mut s, true, "studio.example");
+        assert!(s.visible("Add"));
+        s.list_key("tab");
+        s.list_key("tab");
+        s.list_key("enter");
+        assert!(s.visible("Checking connection…"));
+        assert!(!s.visible("Add"));
+        capture(&mut s, width, "checking");
+        s.shell
+            .update(&mut s.app, |shell, cx| shell.add_reply_fixture(false, cx));
+        s.draw();
+        assert!(s.visible("Couldn’t connect. No reply. Check the address."));
+        s.shell.update(&mut s.app, |shell, cx| {
+            assert_eq!(shell.add_editor(false).read(cx).text, "studio");
+            assert_eq!(shell.add_editor(true).read(cx).text, "studio.example");
+        });
+        capture(&mut s, width, "failed");
+        s.hit("Add");
+        s.draw();
+        s.shell
+            .update(&mut s.app, |shell, cx| shell.add_reply_fixture(true, cx));
+        s.draw();
+        assert!(s.visible("studio connected and added"));
+        assert!(s.visible("studio"));
+        assert!(
+            s.shell
+                .update(&mut s.app, |shell, _| shell.machines.selected.is_none())
+        );
+        capture(&mut s, width, "result");
+    }
+}
 
 fn capture(session: &mut Session, width: u16, name: &str) {
     if let Some(dir) = std::env::var_os("DOCKET_MACHINE_SHOTS") {
-        let png = session
-            .shell
-            .update(&mut session.app, |s, _| s.shot().expect("capture"));
-        File::create_new(Path::new(&dir).join(format!("{width}-{name}.png")))
-            .unwrap()
-            .write_all(&png)
-            .unwrap();
+        session.save_offscreen_fixture(dir, &format!("{width}-{name}"));
     }
+}
+
+#[test]
+fn far_ticket_views() {
+    for width in [658_u16, 1198] {
+        for state in ["reader", "board", "stale"] {
+            let failed = state == "stale";
+            let mut s = Session::sized(f32::from(width), 820.);
+            let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+            s.shell.update(&mut s.app, |shell, _| {
+                shell.machines.selected = Some("work_mac".into());
+                shell.machines.ticket_fixture(&repo, failed);
+            });
+            s.draw();
+            assert!(s.visible("Pull requests"));
+            s.hit("Tickets");
+            if state != "board" {
+                s.hit("List");
+                s.hit("Open project-a test-1");
+            }
+            {
+                s.draw();
+                for tab in [
+                    "Tickets",
+                    "Decisions",
+                    "Board",
+                    "List",
+                    "Graph",
+                    "Timeline",
+                    "Backlog",
+                    "Read only",
+                ] {
+                    assert!(s.visible(tab), "{tab}");
+                }
+                assert!(s.visible(if state == "board" {
+                    "work_mac · All projects"
+                } else {
+                    "work_mac · alpha"
+                }));
+                if state == "board" && width == 1198 {
+                    for label in [
+                        "test-2",
+                        "test-3",
+                        "test-4",
+                        "docs-1",
+                        "docs-2",
+                        "docs-3",
+                        "docs-4",
+                        "Blocked by test-2",
+                    ] {
+                        assert!(s.visible(label), "{label}");
+                    }
+                }
+                assert!(s.visible("test-1"));
+                assert!(!s.visible("Park") && !s.visible("Close ticket") && !s.visible("Approve"));
+                assert_eq!(
+                    s.visible("Couldn't read tickets on work_mac: Read timed out. Retry."),
+                    failed
+                );
+                assert_eq!(s.visible("Retry"), failed);
+                capture(&mut s, width, &format!("{state}-after"));
+            }
+            s.hit("Local machine");
+            assert_eq!(s.state().machine, "Local");
+            s.hit("work_mac");
+            s.draw();
+            assert!(s.visible("test-1"));
+            s.hit("Project picker");
+            s.hit("Choose beta");
+            s.draw();
+            assert!(!s.visible("work_mac · alpha"));
+            assert!(s.visible("work_mac · beta") && s.visible("docs-1"));
+            assert!(!s.visible("test-1"));
+            s.hit("Project picker");
+            s.hit("Choose All projects");
+            s.draw();
+            assert!(s.visible("work_mac · All projects") && s.visible("test-1"));
+            s.hit("Search tickets");
+            s.list_key("p");
+            s.list_key("u");
+            s.list_key("b");
+            s.draw();
+            assert!(s.visible("docs-1") && !s.visible("test-1"));
+            s.hit("Local machine");
+            s.hit("work_mac");
+            s.draw();
+            assert!(s.visible("docs-1") && !s.visible("test-1"));
+            s.hit("Clear filters");
+            assert_ticket_finders(&mut s, failed);
+        }
+    }
+}
+
+fn assert_ticket_finders(s: &mut Session, failed: bool) {
+    s.hit("Graph");
+    assert!(s.visible("Blocked by test-2"));
+    s.hit("Timeline");
+    assert!(s.visible("test-1") && s.visible("test-1 track") && !s.visible("test-4"));
+    s.hit("Backlog");
+    assert!(!s.visible("test-1"));
+    assert!(s.visible("Nothing in Backlog on work_mac."));
+    s.list_key("alt-left");
+    assert_eq!(s.state().screen, "Timeline");
+    s.list_key("alt-right");
+    assert_eq!(s.state().screen, "Backlog");
+    if !failed {
+        s.hit("List");
+        s.hit("Open project-a test-1");
+        s.hit("brief.md");
+        assert!(s.visible("Ticket document from work_mac"));
+        s.hit("Back to ticket");
+        assert!(s.visible("brief.md"));
+    }
+    s.hit("Decisions");
+    assert!(s.visible("Pull requests"));
 }
 
 #[test]
@@ -151,6 +384,7 @@ fn example_step() -> docket_core::steps::OwnerStep {
         reason: None,
         resolved: None,
         remote_id: None,
+        details: None,
     }
 }
 #[test]
@@ -378,7 +612,7 @@ fn finish_answer(
         );
     });
     s.draw();
-    assert!(s.visible("Refused · Check your answer."));
+    s.assert_ink("Refused · Check your answer.", |t| t.colors[2]);
     capture(&mut s, width, "refused");
     s.hit("Review question");
     q.ask = "Should the next window always open on Local?".into();
@@ -497,7 +731,7 @@ fn command_history_stays_on_the_remote_machine() {
         shell.machines.fixture("connected", vec![]);
     });
     s.draw();
-    s.hit("Go");
+    s.hit("Work approvals");
     s.list_key("alt-left");
     assert_eq!(s.state().screen, "Go");
     s.list_key("cmd-[");
@@ -505,6 +739,59 @@ fn command_history_stays_on_the_remote_machine() {
     s.list_key("cmd-]");
     assert_eq!(s.state().screen, "Go");
     assert_eq!(s.state().machine, "work_mac");
+}
+
+#[test]
+fn far_pull_card() {
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 720.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.fixture("list", vec![]);
+        });
+        s.draw();
+        s.hit("work_mac");
+        s.shell
+            .update(&mut s.app, |shell, _| shell.machines.pull_fixture(false));
+        s.draw();
+        s.hit("Pull requests");
+        assert!(s.visible("Read only on work_mac"));
+        assert!(s.visible("src/selection.rs   +18 −4"));
+        assert!(!s.visible("Approve") && !s.visible("Send back for a fix"));
+        capture(&mut s, width, "pull-details");
+        s.hit("Load image");
+        assert!(s.visible("Pull image"));
+        capture(&mut s, width, "pull-image");
+        s.shell
+            .update(&mut s.app, |shell, _| shell.machines.pull_fixture(true));
+        s.draw();
+        capture(&mut s, width, "pull-conflict");
+        s.hit("Send back for a fix");
+        assert!(s.visible("Sent"));
+        assert!(!s.visible("Send back for a fix"));
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.fixture("offline", vec![]);
+        });
+        s.draw();
+        assert!(s.visible("Sent, not confirmed"));
+        assert!(!s.visible("Send again"));
+        let intent = s.shell.update(&mut s.app, |shell, _| {
+            let m = &mut shell.machines;
+            m.restart_answers(s.dir.path());
+            m.pull_reply(docket_core::remote::Outcome::Absent);
+            m.intent()
+        });
+        s.draw();
+        s.hit("Send again");
+        assert_eq!(
+            intent,
+            s.shell
+                .update(&mut s.app, |shell, _| shell.machines.intent())
+        );
+        let req: docket_core::remote::Request = serde_json::from_str(&intent).unwrap();
+        assert_eq!(req.op, "send_back");
+        assert_eq!(req.project, "project-a");
+    }
 }
 
 #[test]
@@ -553,7 +840,7 @@ fn machine_switch() {
         s.hit("Pull requests");
         s.draw();
         assert!(s.visible("#42   Keep the selected project"));
-        assert!(s.visible("Read only for now"));
+        assert!(s.visible("Read only on work_mac"));
         assert!(!s.visible("Approve"));
         capture(&mut s, width, "pulls");
         s.hit("Work approvals");

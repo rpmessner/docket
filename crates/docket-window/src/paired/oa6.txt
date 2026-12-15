@@ -1,0 +1,9 @@
+| Before | After |
+| --- | --- |
+| ![before](https://github.com/demo/atlas/blob/main/before-658.png?raw=true) | ![after](https://github.com/demo/atlas/blob/main/after-rest-658.png?raw=true) |
+| Stations (658 wide) | Resting: the forecast shows "5 stations" and a warning for the ridge |
+| new | ![after](https://github.com/demo/atlas/blob/main/after-open-658.png?raw=true) |
+| | Opened: every station with its rainfall and temperature |
+| ![before](https://github.com/demo/atlas/blob/main/before-1198.png?raw=true) | ![after](https://github.com/demo/atlas/blob/main/after-rest-1198.png?raw=true) |
+| Split forecast (1198 wide) | Resting |
+| new | ![after](https://github.com/demo/atlas/blob/main/after-open-1198.png?raw=true) |

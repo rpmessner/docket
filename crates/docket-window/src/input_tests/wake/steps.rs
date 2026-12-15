@@ -1,15 +1,12 @@
+mod rich;
 use super::{Session, isolated, messages, step_fixture};
 use docket_core::steps::{State, Steps};
 use gpui::EntityInputHandler;
-use std::{env, fs, io::Write, path::Path};
+use std::{env, fs, io::Write};
 
 fn capture(s: &mut Session, width: f32, name: &str) {
     if let Some(dir) = env::var_os("DOCKET_STEP_SHOTS") {
-        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-        fs::File::create_new(Path::new(&dir).join(format!("steps-final-{name}-{width}.png")))
-            .unwrap()
-            .write_all(&png)
-            .unwrap();
+        s.save_offscreen_fixture(dir, &format!("steps-final-{name}-{width}"));
     }
 }
 fn open(width: f32) -> (Session, Steps) {
@@ -37,6 +34,25 @@ fn type_reason(s: &mut Session, text: &str) {
     s.draw();
 }
 #[test]
+fn menu_copy_without_completion() {
+    if !isolated("steps::menu_copy_without_completion") {
+        return;
+    }
+    let (mut s, store) = open(1198.);
+    let rows = store.list().unwrap();
+    let first = rows.first().unwrap();
+    s.right(&format!("Copy {}", first.id));
+    assert!(!s.visible("menu Done"));
+    s.hit("menu Copy command");
+    assert_eq!(
+        s.app
+            .update(|cx| docket_platform::paste_item(cx).and_then(|i| i.text())),
+        first.copy
+    );
+    assert_eq!(store.list().unwrap().first().unwrap().state, State::Open);
+}
+
+#[test]
 fn linked_trial() {
     if !isolated("steps::linked_trial") {
         return;
@@ -58,6 +74,7 @@ fn linked_trial() {
             .collect::<Vec<_>>();
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
+        s.scroll_at(width - 100., -2000.);
         s.bounds("waiting on you test-6");
         capture(&mut s, width, "linked-go");
         let root = s.dir.path().join("alpha");
@@ -99,6 +116,7 @@ fn owner_trial() {
             .unwrap();
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
+        s.scroll_at(width - 100., -2000.);
         s.bounds("waiting on you test-6");
         capture(&mut s, width, "trial-go");
         s.text_at(&trial.instruction, 0);
@@ -235,6 +253,22 @@ fn outcome_precedes_settled_ready_notice() {
     );
 }
 
+fn queue_badges(s: &mut Session) {
+    for name in [
+        "tab Your steps 6",
+        "repo 0 needs you 11",
+        "needs you beta",
+        "tab Questions 1",
+        "tab Pull requests 1",
+    ] {
+        s.bounds(name);
+    }
+    s.reveal("Work approvals", "›");
+    s.bounds("tab Work approvals 3");
+    s.reveal("Questions", "‹");
+    s.assert_ink("repo frame beta", |t| t.chrome);
+}
+
 #[test]
 fn clicks() {
     if !isolated("steps::clicks") {
@@ -246,11 +280,7 @@ fn clicks() {
         let first = &rows[0].id;
         let second = &rows[1].id;
         assert_eq!(rows.len(), 6);
-        s.bounds("tab Your steps 6");
-        s.bounds("repo 0 needs you 11");
-        s.bounds("needs you beta");
-        s.bounds("tab Questions 1");
-        s.bounds("tab Pull requests 1");
+        queue_badges(&mut s);
         capture(&mut s, width, "list");
         s.app.update(|cx| {
             let text = &cx.global::<crate::input_tests::TextTargets>().0;
@@ -307,6 +337,7 @@ fn clicks() {
         assert_eq!(store.list().unwrap()[0].state, State::Done);
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
+        s.scroll_at(width - 100., -2000.);
         s.bounds("waiting on you test-6");
         s.hit("View step test-6");
         let hold = &rows[5].id;
@@ -447,7 +478,7 @@ fn offline_receipt_leaves_connection_detail_to_footer() {
     let first = &store.list().unwrap()[0];
     s.hit(&format!("Done {}", first.id));
     s.draw();
-    s.bounds("receipt test-2 · Done · Failed");
+    s.assert_ink("receipt test-2 · Done · Failed", |t| t.colors[2]);
     s.shell.update(&mut s.app, |shell, _| {
         let root = shell.checkout_root().unwrap();
         assert!(shell.connection_text(root, false).is_some());

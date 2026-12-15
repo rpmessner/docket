@@ -4,7 +4,10 @@ use std::{cmp::Reverse, path::PathBuf};
 
 pub(crate) fn width(button: Div, window: &mut Window, cx: &mut Context<Shell>) -> u32 {
     let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-    let mut element = button.text_size(px(13.)).into_any_element();
+    let mut element = button
+        .font_family(crate::theme::font(cx))
+        .text_size(px(13.))
+        .into_any_element();
     u32::from(element.layout_as_root(space, window, cx).width.ceil())
 }
 
@@ -17,6 +20,7 @@ struct Shortcut {
 
 fn more(t: Theme, count: usize) -> Stateful<Div> {
     t.button("more-projects", format!("+{count} more need you"), false)
+        .px_2()
         .flex_none()
 }
 

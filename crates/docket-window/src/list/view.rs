@@ -1,5 +1,10 @@
 use super::{COLUMNS, Filters, Row, Sort, State, mode};
-use crate::{Event, Shell, editor::Editor, theme::Theme};
+use crate::{
+    Event, Shell,
+    editor::Editor,
+    menu::{Subject, mark},
+    theme::Theme,
+};
 use gpui::{
     Div, Entity, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb, uniform_list,
 };
@@ -10,6 +15,7 @@ pub(crate) struct Search {
     pub(crate) editor: Entity<Editor>,
     pub(crate) focus: FocusHandle,
 }
+
 fn label(state: State) -> &'static str {
     match state {
         State::Blocked => "Blocked",
@@ -25,7 +31,7 @@ fn row_status(
     t: Theme,
 ) -> (&'static str, u32) {
     if waiting {
-        ("Waiting on you", t.foreground)
+        ("Waiting on you", t.needs_you)
     } else if repo
         .and_then(|r| r.get(&row.id))
         .is_some_and(docket_core::Ticket::is_backlogged)
@@ -292,7 +298,7 @@ impl Shell {
                             Some(match entries.get(i)? {
                                 Entry::Section(root, count) => div()
                                     .w_full()
-                                    .h(px(64.))
+                                    .h(px(44.))
                                     .flex()
                                     .flex_col()
                                     .justify_end()
@@ -349,6 +355,7 @@ impl Shell {
         div()
             .id(gpui::SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
+            .child(mark(cx, Subject::List(root.clone(), id.clone())))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 crate::selection::Pane::List.padding(cx),
@@ -357,15 +364,20 @@ impl Shell {
             .items_center()
             .gap_3()
             .w_full()
-            .h(px(64.))
-            .border_b_1()
-            .border_color(rgb(t.border))
+            .h(px(44.))
+            .px(px(8.))
+            .rounded(px(7.))
+            .child(if color == t.color(r.state) {
+                t.state_mark(r.state)
+            } else {
+                Theme::spot(color)
+            })
             .cursor_pointer()
-            .text_sm()
+            .text_size(px(13.))
             .when(self.selected.as_ref() == Some(&id), |d| {
                 d.bg(rgb(t.surface))
             })
-            .hover(|d| d.bg(rgb(t.surface)).underline())
+            .hover(|d| d.bg(rgb(t.surface)))
             .child(
                 div()
                     .flex_1()

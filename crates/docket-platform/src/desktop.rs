@@ -67,8 +67,6 @@ pub fn paste_item(cx: &gpui::App) -> Option<gpui::ClipboardItem> {
     cx.read_from_clipboard()
 }
 
-pub const HAS_PRIMARY: bool = cfg!(target_os = "linux");
-
 #[cfg(target_os = "linux")]
 pub fn select_text(cx: &gpui::App, text: &str) {
     if KeyMap::current(cx) == KeyMap::Control {
@@ -104,13 +102,26 @@ pub fn application() -> gpui::Application {
         use std::io::Write;
         drop(writeln!(
             io::stderr(),
-            "docket: protected file reads, desktop notifications and primary selection are unavailable on macOS"
+            "docket: desktop notifications and primary selection are unavailable on macOS"
         ));
     }
     gpui_platform::application()
 }
 
-/// Wayland lacks window readback. Draw the snapshot with GPUI's offscreen atlas.
+/// Even headless, `MacPlatform` requires the main thread. Test workers need only text.
+#[must_use]
+pub fn headless_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+    #[cfg(target_os = "macos")]
+    {
+        Arc::new(gpui_platform_apple::AppleTextSystem::new())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        gpui_platform::current_platform(true).text_system()
+    }
+}
+
+/// Draw the snapshot with GPUI's offscreen atlas, not the native window.
 /// Always return borrowed data via `restore`, even if readback fails.
 /// # Errors
 /// Returns the renderer or PNG encoding error.
@@ -120,22 +131,40 @@ pub fn capture<V: Render + 'static>(
     scale: f32,
     restore: impl FnOnce(&mut V),
 ) -> Result<Vec<u8>, String> {
-    let mut app = HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
-        Arc::new(()),
-        gpui_platform::current_headless_renderer,
-    );
+    capture_with_renderer(current_headless_renderer, snapshot, size, scale, restore)
+}
+
+pub use gpui_platform::current_headless_renderer;
+pub type RendererFactory = fn() -> gpui::Result<Option<Box<dyn gpui::PlatformHeadlessRenderer>>>;
+
+/// # Errors
+/// Returns the renderer or PNG encoding error after restoring the snapshot.
+pub fn capture_with_renderer<V: Render + 'static>(
+    renderer: RendererFactory,
+    snapshot: V,
+    size: Size<Pixels>,
+    scale: f32,
+    restore: impl FnOnce(&mut V),
+) -> Result<Vec<u8>, String> {
+    let mut app =
+        HeadlessAppContext::with_platform(headless_text_system(), Arc::new(()), move || {
+            match renderer()? {
+                Some(device) => Ok(Some(device)),
+                None => Err(io::Error::other("no headless renderer for this platform").into()),
+            }
+        });
     let root = app.new(|_| snapshot);
     let result = (|| {
         let handle = app
             .open_window(size, |_, _| root.clone())
-            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("offscreen renderer unavailable: {e:#}"))?
             .into();
         app.simulate_window_scale_factor_change(handle, scale);
         app.run_until_parked();
         app.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
             .map_err(|e| e.to_string())?;
-        app.capture_screenshot(handle).map_err(|e| e.to_string())
+        app.capture_screenshot(handle)
+            .map_err(|e| format!("offscreen readback failed: {e:#}"))
     })();
     root.update(&mut app, |snapshot, _| restore(snapshot));
     let image = result?;

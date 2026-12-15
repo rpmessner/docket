@@ -54,7 +54,7 @@ pub struct Evidence<'a> {
 const RESCOPE_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
 
 impl Evidence<'_> {
-    fn direct(&self, id: &str, now: jiff::Timestamp, pull: Option<u64>) -> Option<Accounted> {
+    fn direct(&self, id: &str, now: jiff::Timestamp) -> Option<Accounted> {
         use crate::herdr::Turn;
         let build = self
             .terminals
@@ -105,7 +105,10 @@ impl Evidence<'_> {
                 reason: hold.reason.clone(),
             });
         }
-        pull.map(|pull| Accounted::InReview { pull }).or(build)
+        self.pulls
+            .get(id)
+            .map(|&pull| Accounted::InReview { pull })
+            .or(build)
     }
 }
 
@@ -126,18 +129,20 @@ fn waiting(
             why,
         };
         let reason = match known.get(id) {
-            Some(Stalled { root, .. }) => {
-                return Stalled {
-                    root: root.clone(),
-                    why: format!("blocked by {id}, which is stalled"),
-                };
-            }
             Some(
-                Accounted::TurnEnded { .. }
+                Stalled { .. }
+                | Accounted::TurnEnded { .. }
                 | Accounted::BuildBlocked { .. }
                 | Accounted::BuildError { .. },
             ) => {
-                return stalled(format!("blocked by {id}, which is stalled"));
+                // Epics are removed from the report, so their problems cannot stand alone.
+                if repo
+                    .get(id)
+                    .is_some_and(|t| t.ticket_type == TicketType::Epic)
+                {
+                    return stalled(format!("blocked by {id}, which is stalled"));
+                }
+                format!("waiting on {id}, which is stalled")
             }
             Some(Building { terminal }) => format!("building in {terminal}"),
             Some(Asked { id }) => format!("waiting for {id}"),
@@ -145,17 +150,21 @@ fn waiting(
             Some(InReview { pull }) => format!("pull request #{pull}"),
             Some(Accounted::WaitingForSlot { .. }) => "waiting for a slot".into(),
             Some(BlockedBy { ticket, .. }) => format!("blocked by {ticket}"),
-            None => match repo.get(id).map(Ticket::decision) {
-                Some(Decision::Backlog { .. }) => "in Backlog".into(),
+            None => match repo
+                .get(id)
+                .map(Ticket::decision)
+                .or_else(|| ticket.foreign_blockers.get(id)?.decision.as_ref())
+            {
+                Some(Decision::Backlog { .. }) => {
+                    return stalled(format!("blocked by {id}, which is in Backlog"));
+                }
                 Some(Decision::Undecided) => {
                     return stalled(format!("blocked by {id}, which has no Go"));
                 }
-                Some(Decision::Go(_)) => return stalled(format!("dependency cycle through {id}")),
-                None if ticket.foreign_blockers.get(id).and_then(|edge| edge.status)
-                    == Some(Status::Deferred) =>
-                {
-                    "in Backlog".into()
+                Some(Decision::Go(_)) if ticket.foreign_blockers.contains_key(id) => {
+                    format!("waiting on {}", ticket.blocker_label(id))
                 }
+                Some(Decision::Go(_)) => return stalled(format!("dependency cycle through {id}")),
                 None => {
                     return stalled(format!(
                         "blocked by {}, whose progress is unknown",
@@ -169,6 +178,18 @@ fn waiting(
             reason,
         });
     }
+    // Local cycles fail loading; cross-repository cycles are diagnostics on the snapshot.
+    if first.is_some()
+        && let Some((_, why)) = repo
+            .dependency_errors
+            .iter()
+            .find(|(id, _)| id == &ticket.id)
+    {
+        return Stalled {
+            root: ticket.id.clone(),
+            why: why.clone(),
+        };
+    }
     first.unwrap_or_else(|| Stalled {
         root: ticket.id.clone(),
         why: if terminals_unknown {
@@ -180,7 +201,7 @@ fn waiting(
 }
 
 /// Resolve each blocker once, before its dependants. Direct evidence wins over
-/// dependencies. A single unaccounted open blocker is enough to stall the row.
+/// dependencies. Report a stalled Go blocker once, not again for every dependant.
 #[must_use]
 pub fn account(repo: &Repository, evidence: &Evidence<'_>) -> BTreeMap<String, Accounted> {
     account_at(repo, evidence, jiff::Timestamp::now())
@@ -193,11 +214,13 @@ pub fn account_at(
     evidence: &Evidence<'_>,
     now: jiff::Timestamp,
 ) -> BTreeMap<String, Accounted> {
-    // Capacity does not read pulls. Keep its queue order, then let review
-    // evidence win for the ticket itself without reallocating its slot.
     let waits = evidence.capacity.as_ref().map(|capacity| {
         capacity.slot_waits(repo, |ticket| {
-            evidence.direct(&ticket.id, now, None).is_none()
+            evidence.direct(&ticket.id, now).is_none()
+                && matches!(
+                    crate::question::design_wait(ticket, evidence.questions),
+                    Ok(None)
+                )
         })
     });
     let mut known = BTreeMap::new();
@@ -216,7 +239,7 @@ pub fn account_at(
                 id.clone(),
                 waiting(repo, ticket, &known, evidence.terminals.is_none()),
             );
-        } else if let Some(value) = evidence.direct(id, now, evidence.pulls.get(id).copied()) {
+        } else if let Some(value) = evidence.direct(id, now) {
             known.insert(id.clone(), value);
         } else if let Some(&why) = waits.as_ref().and_then(|map| map.get(id)) {
             known.insert(id.clone(), Accounted::WaitingForSlot { why });
@@ -277,9 +300,7 @@ mod tests {
             ("test-3", "t3", "build_error"),
             ("test-4", "t4", "building"),
         ] {
-            let result = evidence
-                .direct(id, jiff::Timestamp::UNIX_EPOCH, None)
-                .unwrap();
+            let result = evidence.direct(id, jiff::Timestamp::UNIX_EPOCH).unwrap();
             let row: Row = serde_json::from_slice(&serde_json::to_vec(&result).unwrap()).unwrap();
             assert_eq!(row.kind, kind);
             assert_eq!(row.terminal, terminal);

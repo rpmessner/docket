@@ -124,7 +124,17 @@ impl Shell {
             .items_center()
             .gap_2()
             .max_w_full()
-            .child(div().map(crate::hit!(text.clone())).child(text));
+            .child(
+                div()
+                    .map(crate::hit!(text.clone()))
+                    .text_color(rgb(match state {
+                        State::Missing | State::Offline | State::Ended => t.needs_you,
+                        State::Several => t.colors[2],
+                        State::Starting | State::Focusing => t.colors[0],
+                        State::Present => t.foreground,
+                    }))
+                    .child(text),
+            );
         for (id, label, event) in [
             ("global-start", "Start", Event::Start),
             ("global-focus", "Focus", Event::Focus),
@@ -149,7 +159,7 @@ impl Shell {
             row = row.child(
                 div()
                     .map(crate::hit!(reason.clone()))
-                    .text_color(rgb(t.foreground))
+                    .text_color(rgb(t.colors[2]))
                     .child(reason.clone()),
             );
         }

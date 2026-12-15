@@ -49,7 +49,7 @@ fn changing_remote_drops_rows_but_keeps_one_reader() {
     assert!(!cache.request(Trigger::Approved, now));
     cache.approvals.insert(
         "https://github.com/demo/alpha/pull/7".into(),
-        Some(HEAD.into()),
+        super::approval::Saved::Receipt(HEAD.into()),
     );
     cache.retarget(&alpha, false);
     assert!(cache.approvals.is_empty());
@@ -173,6 +173,58 @@ fn refresh_backs_off_per_checkout_caps_and_resets_on_success() {
         Trigger::Tick,
         now.checked_add(Duration::from_secs(60)).expect("minute")
     ));
+}
+
+#[test]
+fn advisory_rollup() {
+    use super::decision::{Event, State, action};
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    for (name, result, other, expected) in [
+        ("mac", "FAILURE", "SUCCESS", State::Mergeable),
+        ("mac", "FAILURE", "FAILURE", State::Failing),
+        ("mac", "", "SUCCESS", State::Mergeable),
+        ("mac", "FAILURE", "PENDING", State::Pending),
+        ("Mac", "FAILURE", "SUCCESS", State::Failing),
+    ] {
+        writeln!(
+            fs::File::create(dir.path().join("docket.toml")).unwrap(),
+            "prefix = 'test'\nadvisory_checks = ['mac']"
+        )
+        .unwrap();
+        let json = SAMPLE
+            .replace("Tests", name)
+            .replace("SUCCESS", result)
+            .replace(
+                "}]}]",
+                &format!(r#"}},{{"context":"Linux","state":"{other}"}}]}}]"#),
+            );
+        stub(dir.path(), &format!("echo '{json}'"));
+        let rows = fetch(
+            super::Remote::parse("git@github.com:demo/alpha.git")
+                .repo()
+                .unwrap(),
+            dir.path(),
+            Some(dir.path().as_os_str()),
+            NO_DEADLINE,
+        )
+        .unwrap();
+        let pull = rows.first().unwrap();
+        let state = pull.decision(false);
+        assert_eq!(state, expected);
+        assert_eq!(
+            action(state, None),
+            Some(if expected == State::Failing {
+                Event::SendBack
+            } else {
+                Event::Approve
+            })
+        );
+        assert_eq!(
+            pull.request_fix().checks.len(),
+            usize::from(expected == State::Failing)
+        );
+    }
 }
 
 #[test]
