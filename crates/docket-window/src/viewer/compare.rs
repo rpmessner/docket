@@ -21,7 +21,16 @@ impl Viewer {
             .enumerate()
             .find(|(_, c)| c.first == self.index || c.after == Some(self.index))
     }
+    fn after_only(&self) -> bool {
+        self.grid_option.is_some()
+            && self
+                .current()
+                .is_some_and(|(_, c)| c.after == Some(c.first))
+    }
     fn mode(&self, preferred: State) -> State {
+        if self.after_only() {
+            return State::Single;
+        }
         // Anchor on the selected image, even if it was the After thumbnail.
         let Ok(open) = mode::step(preferred, mode::Event::OpenAt);
         if open.effects.contains(&mode::Effect::FindChange) && self.current().is_none() {
@@ -38,6 +47,21 @@ impl Viewer {
                 .and_then(|(i, _)| self.changes.get(f(i, self.changes.len())))
                 .map_or(self.index, |c| c.first)
         };
+        if self.grid_option.is_some() && !self.changes.is_empty() {
+            let at = change(if forward { next } else { previous });
+            let before = self
+                .current()
+                .is_some_and(|(_, c)| !self.after_only() && self.index == c.first);
+            if before && self.mode(preferred) == State::Single {
+                return at;
+            }
+            return self
+                .changes
+                .iter()
+                .find(|c| c.first == at)
+                .and_then(|c| c.after)
+                .unwrap_or(at);
+        }
         match action.effects {
             [Effect::NextImage] => next(self.index, self.paths.len()),
             [Effect::PreviousImage] => previous(self.index, self.paths.len()),
@@ -59,13 +83,14 @@ impl Shell {
             return None;
         }
         let active = v.mode(self.screenshot_mode);
+        let enabled = !v.changes.is_empty() && !v.after_only();
         let choice = |label: &'static str, state| {
             t.compact_button(label, label.into(), active == state)
                 .flex_none()
-                .when(v.changes.is_empty() && state == State::Paired, |b| {
+                .when(!enabled && state == State::Paired, |b| {
                     b.opacity(0.5).cursor_default()
                 })
-                .when(!v.changes.is_empty() && active != state, |b| {
+                .when(enabled && active != state, |b| {
                     b.on_click(cx.listener(|s, _, _, cx| {
                         let Ok(action) = mode::step(s.screenshot_mode, mode::Event::Toggle);
                         s.screenshot_mode = action.to;
@@ -97,7 +122,9 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Option<Div> {
         let (i, change) = v.current()?;
-        let caption = if change.after.is_none() {
+        let caption = if v.after_only() {
+            change.caption.clone()
+        } else if change.after.is_none() {
             "No matching screenshot. Showing this image alone.".into()
         } else if change.after == Some(change.first) {
             if change.caption.is_empty() {
@@ -138,7 +165,29 @@ impl Shell {
                 .children(options)
                 .child(controls)
                 .when(!caption.is_empty(), |bar| {
-                    bar.child(div().px_2().line_clamp(2).child(caption))
+                    bar.child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .px_2()
+                            .child(div().line_clamp(2).child(caption))
+                            .when(v.after_only(), |line| {
+                                line.child(div().map(crate::hit!("After only")).child("After only"))
+                            }),
+                    )
+                })
+                .when(v.after_only(), |bar| {
+                    bar.child(
+                        div()
+                            .p_2()
+                            .rounded(px(7.))
+                            .text_color(rgb(t.colors[0]))
+                            .bg(rgb(t.wash(t.colors[0], 10)))
+                            .child(format!(
+                                "No Before for {}. Only the After is available for each option.",
+                                change.caption
+                            )),
+                    )
                 }),
         )
     }
@@ -160,12 +209,41 @@ impl Shell {
                         cx.notify();
                     }
                 }));
+            let before = index == change.first && !v.after_only();
+            let text = match &v.grid_option {
+                Some(_) if before => "Shared Before".to_owned(),
+                Some(option) => format!("After · {option}"),
+                None => label.to_owned(),
+            };
             let title = div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(div().map(crate::hit!(label)).child(label))
+                .child(
+                    div()
+                        .map(crate::hit!(text.clone()))
+                        .when(v.grid_option.is_some(), |d| {
+                            d.text_color(rgb(if before { t.identity } else { t.accent }))
+                        })
+                        .child(text),
+                )
+                .when(v.grid_option.is_some(), |line| {
+                    if let Gallery::Screenshots(images) = &v.gallery
+                        && let Some(image) = images.get(index)
+                    {
+                        let size = image.size(0);
+                        line.child(
+                            div()
+                                .flex_1()
+                                .pl_2()
+                                .text_color(rgb(t.muted))
+                                .child(format!("{} × {}", size.width.0, size.height.0)),
+                        )
+                    } else {
+                        line
+                    }
+                })
                 .child(open);
             div()
                 .flex()
@@ -184,7 +262,9 @@ impl Shell {
             .min_w_0()
             .gap_3()
             .when(self.size.width < px(860.), Styled::flex_col);
-        if let Some(after) = change.after {
+        if v.grid_option.is_some() && !self.showing_pairs() {
+            area = area.child(pane("Single screenshot", v.index));
+        } else if let Some(after) = change.after {
             if after != change.first {
                 area = area.child(pane("Before", change.first));
             }

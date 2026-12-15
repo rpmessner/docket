@@ -51,7 +51,34 @@ impl<T> Named<T> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DesignOptions(Named<Named<Vec<String>>>);
+pub struct DesignOptions(Named<Named<Pictures>>);
+
+// Keep arrays exactly as filed: their serialization binds historical picks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "supply an after URL for each change and an optional shared before URL, or use legacy URL arrays"
+)]
+enum Pictures {
+    Legacy(Vec<String>),
+    Named {
+        after: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+    },
+}
+
+impl Pictures {
+    fn filed(&self) -> Vec<&str> {
+        match self {
+            Self::Legacy(urls) => urls.iter().map(String::as_str).collect(),
+            Self::Named { before, after } => {
+                before.iter().chain([after]).map(String::as_str).collect()
+            }
+        }
+    }
+}
 
 fn segment(name: &str) -> bool {
     !name.is_empty()
@@ -67,24 +94,62 @@ pub(crate) fn image(url: &str, ticket: &str, change: &str) -> bool {
 }
 
 impl DesignOptions {
-    /// Named changes in evidence order. An empty iterator is a non-design
-    /// choice (such as Neither); `None` means the option does not exist.
+    /// Each submitted URL once, without projecting shared pictures into other columns.
     #[must_use]
-    pub fn changes(&self, option: &str) -> Option<impl Iterator<Item = (&str, &[String])>> {
-        let changes = self.0.get(option)?;
+    pub fn filed(&self, option: &str) -> Option<impl Iterator<Item = (&str, Vec<&str>)>> {
         Some(
+            self.0
+                .get(option)?
+                .0
+                .iter()
+                .map(|(name, pictures)| (name.as_str(), pictures.filed())),
+        )
+    }
+
+    #[must_use]
+    pub fn named_sides(&self) -> bool {
+        self.0.0.iter().any(|(_, changes)| {
             changes
                 .0
                 .iter()
-                .map(|(name, urls)| (name.as_str(), urls.as_slice())),
-        )
+                .any(|(_, pictures)| matches!(pictures, Pictures::Named { .. }))
+        })
+    }
+
+    /// Named changes in evidence order. An empty iterator is a non-design
+    /// choice (such as Neither); `None` means the option does not exist.
+    #[must_use]
+    pub fn changes(&self, option: &str) -> Option<impl Iterator<Item = (&str, Vec<&str>)>> {
+        let changes = self.0.get(option)?;
+        Some(changes.0.iter().map(|(name, pictures)| {
+            let urls = match pictures {
+                Pictures::Legacy(_) => pictures.filed(),
+                Pictures::Named { after, .. } => self
+                    .shared_before(name)
+                    .into_iter()
+                    .chain([after.as_str()])
+                    .collect(),
+            };
+            (name.as_str(), urls)
+        }))
+    }
+
+    #[must_use]
+    pub fn shared_before(&self, change: &str) -> Option<&str> {
+        self.0
+            .0
+            .iter()
+            .find_map(|(_, changes)| match changes.get(change)? {
+                Pictures::Named { before, .. } => before.as_deref(),
+                Pictures::Legacy(_) => None,
+            })
     }
 
     pub(super) fn same_repo(&self, origin: &crate::forge::Repo) -> bool {
         let Self(mapping) = self;
         mapping.0.iter().all(|(_, changes)| {
             changes.0.iter().all(|(_, urls)| {
-                urls.iter().all(|url| {
+                urls.filed().into_iter().all(|url| {
                     crate::forge::design_asset(url)
                         .is_some_and(|(slug, _)| slug.eq_ignore_ascii_case(origin.slug()))
                 })
@@ -103,6 +168,8 @@ impl DesignOptions {
         }
         let mut evidence = q.evidence.iter();
         let mut seen = BTreeSet::new();
+        let mut named = None;
+        let mut shared = BTreeSet::new();
         for option in &h.options {
             let changes = mapping
                 .get(option)
@@ -110,7 +177,25 @@ impl DesignOptions {
             if option.trim() != option || option.contains(char::is_control) {
                 return Err(Error::other("invalid design option name"));
             }
-            for (name, urls) in &changes.0 {
+            for (name, pictures) in &changes.0 {
+                let is_named = matches!(pictures, Pictures::Named { .. });
+                if named
+                    .replace(is_named)
+                    .is_some_and(|previous| previous != is_named)
+                {
+                    return Err(Error::other("use named after pictures throughout a design"));
+                }
+                if matches!(
+                    pictures,
+                    Pictures::Named {
+                        before: Some(_),
+                        ..
+                    }
+                ) && !shared.insert(name)
+                {
+                    return Err(Error::other("file before once per change"));
+                }
+                let urls = pictures.filed();
                 if !segment(name)
                     || urls.is_empty()
                     || !q
@@ -122,7 +207,7 @@ impl DesignOptions {
                 }
                 for url in urls {
                     if !image(url, ticket, name)
-                        || evidence.next() != Some(url)
+                        || evidence.next().map(String::as_str) != Some(url)
                         || !seen.insert(url)
                     {
                         return Err(Error::other(
@@ -317,6 +402,16 @@ impl Question {
 #[cfg(test)]
 mod tests {
     use super::DesignOptions;
+
+    #[test]
+    fn shared_before_follows_the_change_not_the_option() {
+        let options: DesignOptions = serde_json::from_str(
+            r#"{"A":{"badge":{"before":"old","after":"blue"}},"B":{"badge":{"after":"red"}}}"#,
+        )
+        .expect("named pictures");
+        let (_, urls) = options.changes("B").expect("B").next().expect("badge");
+        assert_eq!(urls, ["old", "red"]);
+    }
 
     #[test]
     fn changes_preserve_evidence_order_and_distinguish_empty_from_missing() {

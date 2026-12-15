@@ -55,7 +55,7 @@ fn pictures(dir: &std::path::Path) {
     crate::pulls::tests::stub(
         dir,
         &format!(
-            "case \"$4\" in\n *Alert/bars-after*) test ! -f '{0}/fail' || exit 1; pic=warning;;\n *Alert/peaks-after*) pic=notice;;\n *Alert/*) pic=plain;;\n *Trend/bars-after*) pic=bars;;\n *Trend/peaks-after*) pic=peak;;\n *) pic=base;;\nesac\nexec /bin/cat '{0}/'\"$pic\".png",
+            "case \"$4\" in\n *Alert/bars-after*) test ! -f '{0}/fail' || exit 1; pic=warning;;\n *Alert/peaks-after*) pic=notice;;\n *Alert/*) pic=plain;;\n *Wind/*|*Waves/*|*Visibility/*) pic=${{4##*/}}; pic=${{pic%%.png*}}; change=${{4%/*}}; pic=${{change##*/}}-$pic;;\n *Trend/bars-after*) pic=bars;;\n *Trend/peaks-after*) pic=peak;;\n *) pic=base;;\nesac\nexec /bin/cat '{0}/'\"$pic\".png",
             dir.display()
         ),
     );
@@ -92,6 +92,9 @@ pub(super) fn charts(dir: &std::path::Path) {
 
 impl Card {
     fn new(width: u16) -> Self {
+        Self::with_proposal(width, |store| propose(store, None))
+    }
+    fn with_proposal(width: u16, file: impl FnOnce(&Questions) -> String) -> Self {
         let mut s = Session::sized(f32::from(width), 900.);
         let dir = s.dir.path();
         let root = dir.join("alpha");
@@ -114,7 +117,7 @@ impl Card {
         }
         let store = Questions::open(&root).expect("store");
         let reader = Questions::open(&root.join("linked")).expect("reader");
-        let id = propose(&store, None);
+        let id = file(&store);
         let proposal = reader.show_with_design(&id).unwrap().1.unwrap().proposal;
         pictures(dir);
         s.shell.update(&mut s.app, |shell, _| {
@@ -187,6 +190,8 @@ impl Card {
         self.s.draw();
     }
 }
+
+mod grid;
 
 fn assert_after(card: &mut Card, option: &str) {
     let png = card
@@ -417,7 +422,7 @@ fn failed_option_has_no_pick_until_retry() {
             .assert_ink("Image unavailable", |t| t.wash(t.colors[2], 9));
         card.capture("failed");
         assert!(!card.s.visible("Pick Bars"));
-        assert!(card.s.visible("Pick Peaks"));
+        assert!(!card.s.visible("Pick Peaks"));
         card.check(None);
         fs::remove_file(file).unwrap();
         card.click("Retry");
