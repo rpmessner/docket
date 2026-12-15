@@ -360,7 +360,7 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
                 warnings.push(format!("Backlog ticket {id} has a Go mark; owner can run docket go {id} --clear --owner"));
             }
             for id in repo.stale_go() {
-                warnings.push(format!("stale go mark on closed ticket {id}; once closed in the main checkout, run docket check --clean-closed {id} there"));
+                warnings.push(format!("stale go mark on closed ticket {id}. Coordinators only: once closed in the main checkout, run docket check --clean-closed {id} there to remove only this mark."));
             }
             Some(repo)
         }

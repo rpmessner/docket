@@ -8,7 +8,13 @@ Build from the checkout with Rust stable, full Xcode and the Metal toolchain. Ch
 
 Run `cargo run --locked -p docket-cli -- ui` with a local checkout listed in `repos` in `$XDG_CONFIG_HOME/docket/config.toml` (default `~/.config/docket/config.toml`). Git is required, Herdr is not. Select the repo and open a ticket in List. Close the window to exit. GPUI asks AppKit to terminate, so window-open failures must be printed before quitting.
 
-The Mac build selects GPUI's native backend without Wayland or notify-rust. It loads a snapshot without a watcher; reopen to see edits. Protected document, evidence and cache reads and desktop notifications return `Unsupported`. Selecting text leaves the clipboard alone; explicit copy and paste still use GPUI. Without an absolute `XDG_RUNTIME_DIR` the control socket reports an error but the window still opens. There is no app bundle or window reuse yet. The [macOS spec](specs/macos.md) tracks the remaining checks.
+The Mac build selects GPUI's native backend without Wayland or notify-rust. It reloads local changes with FSEvents. Protected document, evidence and cache reads and desktop notifications return `Unsupported`. Selecting text leaves the clipboard alone; explicit copy and paste still use GPUI. Without an absolute `XDG_RUNTIME_DIR` the control socket reports an error but the window still opens. There is no app bundle or window reuse yet. The [macOS spec](specs/macos.md) tracks the remaining checks.
+
+## Local file changes
+
+Each snapshot arms `Watch` before reading. Linux uses inotify. On macOS, `notify` restarts a stream when adding paths, so the backend keeps existing streams running and adds a stream only for a tree not already covered. It includes the parent to catch directory replacement and filters events to registered directories and their immediate children. For missing directories it registers the nearest existing ancestor.
+
+An edit, rename or dropped batch wakes the window for a full reread with fresh watches. Events arriving during a read coalesce into one pending refresh. Watch errors appear as notices without discarding readable tickets. `cargo test --locked -p docket-platform --features window` exercises the boundary. On macOS it also reports edit-to-reread times and one minute of idle CPU and resident memory in an isolated test process, not a rendered window.
 
 ## Inventory before the move
 

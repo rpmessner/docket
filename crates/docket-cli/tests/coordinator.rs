@@ -18,9 +18,67 @@ mod routing {
         source: String,
         address: Option<String>,
         global_address: Option<String>,
+        warning: Option<String>,
         #[serde(default)]
         addresses: Vec<String>,
         fix: Option<String>,
+    }
+
+    #[test]
+    fn blocked_coordinator_reports_global_coverage_and_label_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::create_dir(root.join("tickets")).unwrap();
+        fs::create_dir(root.join("docket")).unwrap();
+        writeln!(
+            fs::File::create_new(root.join("docket/config.toml")).unwrap(),
+            "repos = ['{}']",
+            root.display()
+        )
+        .unwrap();
+        let hc = root.join("hc");
+        fs::File::create_new(&hc).unwrap().write_all(br#"#!/bin/sh
+case "$1:$2" in
+ ls:*) echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t5","state":"live"}]}' ;;
+ get:t1) echo '{"address":"t1","state":"live","cwd":"/","labels":{"role":"global-coordinator"},"status":{"app":"pi","state":"idle"},"foreground":{"name":"pi","cwd":"/"}}' ;;
+ get:t5) echo '{"address":"t5","state":"live","cwd":"'"$PWD"'","labels":{"role":"coordinator"},"status":{"app":"pi","state":"blocked"},"foreground":{"name":"pi","cwd":"'"$PWD"'"}}' ;;
+ *) exit 1 ;;
+esac
+"#).unwrap();
+        fs::set_permissions(&hc, fs::Permissions::from_mode(0o700)).unwrap();
+        let run = |args: &[&str]| {
+            let output = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .current_dir(&root)
+                .envs(super::support::sandbox(&root))
+                .env(
+                    "PATH",
+                    std::env::join_paths([root.as_path(), std::path::Path::new("/usr/bin")])
+                        .unwrap(),
+                )
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let routes: BTreeMap<PathBuf, Route> =
+            serde_json::from_str(&run(&["coordinator", "--json"])).unwrap();
+        let warning = "t5 cannot receive notices. Remove its role=coordinator label.";
+        let repo = routes.get(&root).unwrap();
+        assert_eq!(repo.source, "covered");
+        assert_eq!(repo.global_address.as_deref(), Some("t1"));
+        assert_eq!(repo.address, None);
+        assert_eq!(repo.warning.as_deref(), Some(warning));
+        assert!(run(&["coordinator"]).contains(warning));
+        assert!(run(&["check", "--json"]).contains(warning));
     }
 
     #[test]
@@ -163,6 +221,7 @@ echo '{"address":"'"$2"'","state":"live","parent":'"$parent"',"cwd":"'"$PWD"'","
             assert_eq!(route.source, "covered");
             assert_eq!(route.address, None);
             assert_eq!(route.global_address.as_deref(), Some(id));
+            assert_eq!(route.warning, None);
         }
         assert_eq!(resolve("blocked").source, "repo_config");
         assert_eq!(resolve("moved").source, "own");

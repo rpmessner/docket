@@ -394,7 +394,7 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(rgb(t.accent))
+                    .text_color(rgb(t.foreground))
                     .child(cell(2, q.header.title.clone())),
             )
             .child(

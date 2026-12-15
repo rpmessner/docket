@@ -141,6 +141,55 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             }
         }
     }
+    #[test]
+    fn parking_preserves_live_build_and_restores_queue() {
+        #[derive(Deserialize)]
+        struct Slots {
+            next: Vec<String>,
+            status: String,
+            running: usize,
+            limit: usize,
+            excluded: Option<serde::de::IgnoredAny>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        fs::create_dir_all(root.join("docket")).unwrap();
+        // The shared fixture already set a limit; this test also needs the checkout listed.
+        writeln!(
+            fs::File::create(root.join("docket/config.toml")).unwrap(),
+            "repos = ['{}']\n[builds]\nglobal = 3",
+            root.display()
+        )
+        .unwrap();
+        fs::File::create_new(root.join("live")).unwrap();
+        let slots = || serde_json::from_str::<Slots>(&run(root, &["capacity", "--json"])).unwrap();
+        let stalled =
+            || serde_json::from_str::<Report>(&run(root, &["stalled", "--json"])).unwrap();
+        for action in ["park", "unpark"] {
+            assert!(!cmd(root).arg(action).output().unwrap().status.success());
+            run(root, &[action, "--owner"]);
+            if action == "park" {
+                use std::collections::BTreeMap;
+                let routes: BTreeMap<String, BTreeMap<String, String>> =
+                    serde_json::from_str(&run(root, &["coordinator", "--json"])).unwrap();
+                assert_eq!(
+                    routes.get(root.to_str().unwrap()),
+                    Some(&BTreeMap::from([("source".into(), "parked".into())]))
+                );
+                assert_eq!(stalled().tickets.len(), 0);
+                let cap = slots();
+                assert_eq!(cap.status, "parked");
+                assert_eq!(cap.next.len(), 0);
+                assert!(cap.excluded.is_none());
+                assert_eq!(cap.running, 1);
+                assert_eq!(cap.limit, 3);
+            }
+        }
+        assert_eq!(stalled().tickets.len(), 7);
+        assert_eq!(slots().next, [LONE]);
+    }
+
     fn add_wait(root: &Path, wait: &str) {
         match wait {
             "question" => {

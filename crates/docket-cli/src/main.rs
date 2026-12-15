@@ -51,6 +51,17 @@ fn usage(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+fn require_config() -> io::Result<()> {
+    let path = docket_platform::window_config()?;
+    if !path.try_exists()? {
+        return Err(usage(&format!(
+            "No docket config at {}. As the owner, run docket repo add --owner in a checkout on this machine.",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 fn run() -> Result<ExitCode, CliError> {
     let input = env::args_os()
         .skip(1)
@@ -59,6 +70,9 @@ fn run() -> Result<ExitCode, CliError> {
                 .map_err(|_arg| help::error(None, &"arguments must be valid UTF-8"))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if input.is_empty() {
+        require_config()?;
+    }
     if let [_, verb, ..] = input.as_slice()
         && (input == ["remote", "snapshot", "--json"]
             || input == ["remote", "act", "--owner", "--json"]
@@ -142,6 +156,7 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             ages::triage(&checkout()?, &args)?;
         }
         Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
+        Job::Write if args.cmd.path == "repo add" => return check::run(&checkout()?, &args),
         Job::Write => write::run(&checkout()?, args)?,
         Job::Read if args.cmd.path == "pull sent-back" => {
             let records = docket_core::pull::sent_back::list(args.words.first().copied())?;
@@ -180,8 +195,8 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                 .ok_or_else(|| usage("missing pull URL"))?;
             let record = docket_core::pull::Approval::read(url)?;
             match (json, record) {
-                (true, Some(record)) => output::json(&record),
-                (true, None) => output::json(&Missing {
+                (true, Some(record)) => watch_json(record),
+                (true, None) => watch_json(Missing {
                     pull: url,
                     approved: false,
                 }),
@@ -203,7 +218,21 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn watch_json<T: serde::Serialize>(decision: T) -> io::Result<()> {
+    #[derive(serde::Serialize)]
+    struct Report<T> {
+        approval_store: &'static str,
+        #[serde(flatten)]
+        decision: T,
+    }
+    output::json(&Report {
+        approval_store: "watch",
+        decision,
+    })
+}
+
 fn coordinator(json: bool) -> Result<(), CliError> {
+    require_config()?;
     let config = docket_core::coordinator::Config::read()?;
     let snapshot = docket_core::herdr::window_snapshot();
     let routes = config.routes(&snapshot);
