@@ -5,8 +5,21 @@ use gpui::{App, Div, IntoElement, SharedString, Stateful, Window, div, prelude::
 #[derive(IntoElement)]
 struct Number {
     id: String,
-    selected: bool,
+    presentation: Presentation,
     theme: Theme,
+}
+
+enum Presentation {
+    Inline { selected: bool },
+    ListOverlay,
+}
+
+pub(crate) fn list_overlay(line: Div, id: &str, theme: Theme) -> Div {
+    line.relative().child(Number {
+        id: id.to_owned(),
+        presentation: Presentation::ListOverlay,
+        theme,
+    })
 }
 
 pub(crate) fn reveal(row: Stateful<Div>, id: &str, selected: bool, theme: Theme) -> Stateful<Div> {
@@ -15,7 +28,7 @@ pub(crate) fn reveal(row: Stateful<Div>, id: &str, selected: bool, theme: Theme)
     }
     row.group("ticket-number").child(Number {
         id: id.to_owned(),
-        selected,
+        presentation: Presentation::Inline { selected },
         theme,
     })
 }
@@ -71,10 +84,24 @@ impl RenderOnce for Number {
             .focusable()
             .tab_stop(true)
             .tab_index(1)
-            .when(!self.selected, |d| {
-                d.opacity(0.)
-                    .group_hover("ticket-number", |d| d.opacity(1.))
-            })
+            .when(
+                matches!(self.presentation, Presentation::ListOverlay),
+                |d| {
+                    // Keep both button borders inside the clipped second line.
+                    d.absolute()
+                        .inset_0()
+                        .bg(rgb(t.surface))
+                        .line_height(gpui::px(16.))
+                        .map(crate::hit!(format!("List parent {id}")))
+                },
+            )
+            .when(
+                !matches!(self.presentation, Presentation::Inline { selected: true }),
+                |d| {
+                    d.opacity(0.)
+                        .group_hover("ticket-number", |d| d.opacity(1.))
+                },
+            )
             .focus(|d| d.opacity(1.).text_color(rgb(t.accent)))
             .child(div().min_w_0().truncate().child(id))
             .child(
