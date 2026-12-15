@@ -16,6 +16,7 @@ use std::{collections::BTreeSet, path::PathBuf};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Overview {
     pub v: u32,
+    pub ticket_version: Option<u32>,
     pub store: String,
     pub receipts: Vec<Receipt>,
     pub as_of: String,

@@ -7,6 +7,119 @@ fn capture(session: &mut Session, width: u16, name: &str) {
 }
 
 #[test]
+fn far_ticket_views() {
+    for width in [658_u16, 1198] {
+        for state in ["reader", "board", "stale"] {
+            let failed = state == "stale";
+            let mut s = Session::sized(f32::from(width), 820.);
+            let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+            s.shell.update(&mut s.app, |shell, _| {
+                shell.machines.selected = Some("work_mac".into());
+                shell.machines.ticket_fixture(&repo, failed);
+            });
+            s.draw();
+            assert!(s.visible("Pull requests"));
+            s.hit("Tickets");
+            if state != "board" {
+                s.hit("List");
+                s.hit("Open project-a test-1");
+            }
+            {
+                s.draw();
+                for tab in [
+                    "Tickets",
+                    "Decisions",
+                    "Board",
+                    "List",
+                    "Graph",
+                    "Timeline",
+                    "Backlog",
+                    "Read only",
+                ] {
+                    assert!(s.visible(tab), "{tab}");
+                }
+                assert!(s.visible(if state == "board" {
+                    "work_mac · All projects"
+                } else {
+                    "work_mac · alpha"
+                }));
+                if state == "board" && width == 1198 {
+                    for label in [
+                        "test-2",
+                        "test-3",
+                        "test-4",
+                        "docs-1",
+                        "docs-2",
+                        "docs-3",
+                        "docs-4",
+                        "Blocked by test-2",
+                    ] {
+                        assert!(s.visible(label), "{label}");
+                    }
+                }
+                assert!(s.visible("test-1"));
+                assert!(!s.visible("Park") && !s.visible("Close ticket") && !s.visible("Approve"));
+                assert_eq!(
+                    s.visible("Couldn't read tickets on work_mac: Read timed out. Retry."),
+                    failed
+                );
+                capture(&mut s, width, &format!("{state}-after"));
+            }
+            s.hit("Local machine");
+            assert_eq!(s.state().machine, "Local");
+            s.hit("work_mac");
+            s.draw();
+            assert!(s.visible("test-1"));
+            s.hit("Project picker");
+            s.hit("Choose beta");
+            s.draw();
+            assert!(!s.visible("work_mac · alpha"));
+            assert!(s.visible("work_mac · beta") && s.visible("docs-1"));
+            assert!(!s.visible("test-1"));
+            s.hit("Project picker");
+            s.hit("Choose All projects");
+            s.draw();
+            assert!(s.visible("work_mac · All projects") && s.visible("test-1"));
+            s.hit("Search tickets");
+            s.list_key("p");
+            s.list_key("u");
+            s.list_key("b");
+            s.draw();
+            assert!(s.visible("docs-1") && !s.visible("test-1"));
+            s.hit("Local machine");
+            s.hit("work_mac");
+            s.draw();
+            assert!(s.visible("docs-1") && !s.visible("test-1"));
+            s.hit("Clear filters");
+            assert_ticket_finders(&mut s, failed);
+        }
+    }
+}
+
+fn assert_ticket_finders(s: &mut Session, failed: bool) {
+    s.hit("Graph");
+    assert!(s.visible("Blocked by test-2"));
+    s.hit("Timeline");
+    assert!(s.visible("test-1") && !s.visible("test-4"));
+    s.hit("Backlog");
+    assert!(!s.visible("test-1"));
+    s.list_key("alt-left");
+    assert_eq!(s.state().screen, "Timeline");
+    s.list_key("alt-right");
+    assert_eq!(s.state().screen, "Backlog");
+    if !failed {
+        s.hit("List");
+        s.hit("Open project-a test-1");
+        s.hit("brief.md");
+        assert!(s.visible("Ticket document from work_mac"));
+        s.hit("Back to ticket");
+        assert!(s.visible("brief.md"));
+    }
+    s.hit("Decisions");
+    assert!(s.visible("Pull requests"));
+}
+
+#[test]
 fn far_coordinators() {
     use docket_core::remote::Presence;
     for width in [658_u16, 1198] {

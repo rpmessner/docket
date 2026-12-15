@@ -92,6 +92,7 @@ fn document(store: String, request: &remote::DocumentRequest) -> io::Result<Vec<
 
 fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Overview {
     let mut result = Overview {
+        ticket_version: Some(1),
         store,
         receipts,
         v: 1,

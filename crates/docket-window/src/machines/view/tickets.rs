@@ -1,0 +1,405 @@
+//! The checkout key is opaque. All ticket rendering works on remote rows only.
+mod navigation;
+mod reader;
+use super::super::{Finder, Selection, State};
+use super::{Session, Shell, Theme, age, line, row, stack};
+use crate::view::panes::{decision_tab, group};
+use docket_core::{
+    graph::State as Work,
+    remote::{Kind, Project, TicketRow},
+};
+use gpui::{Div, div, prelude::*, px, rgb};
+pub(in crate::machines) use navigation::Document;
+
+const TABS: [(Finder, &str); 5] = [
+    (Finder::Board, "Board"),
+    (Finder::List, "List"),
+    (Finder::Graph, "Graph"),
+    (Finder::Timeline, "Timeline"),
+    (Finder::Backlog, "Backlog"),
+];
+
+fn scoped(s: &Session) -> Vec<&Project> {
+    s.projects()
+        .into_iter()
+        .filter(|p| {
+            p.kind == Kind::Repos
+                && s.prefs
+                    .page
+                    .project
+                    .as_ref()
+                    .is_none_or(|key| *key == p.key)
+        })
+        .collect()
+}
+
+pub(super) fn source(s: &Session, machine: &str, t: Theme) -> Div {
+    let projects = scoped(s);
+    let selected = s.prefs.page.tickets.selection.as_ref();
+    let focus = projects.iter().find(|p| {
+        selected.is_some_and(|sel| sel.project == p.key)
+            || s.prefs.page.project.as_ref() == Some(&p.key)
+    });
+    let scope = focus.map_or("All projects", |p| p.name.as_str());
+    let mut failed = s.state != State::Connected;
+    let mut oldest = None;
+    for p in projects
+        .iter()
+        .filter(|p| focus.is_none_or(|f| f.key == p.key))
+    {
+        let section = p.sections.tickets.as_ref();
+        failed |= section.is_none_or(|section| section.error.is_some());
+        if section.is_some_and(|section| section.rows.is_some())
+            && let Some(time) = s.ages.get(&(p.key.clone(), "Tickets"))
+        {
+            oldest = Some(oldest.map_or(*time, |prev| std::cmp::min(*time, prev)));
+        }
+    }
+    let ink = if failed { t.needs_you } else { t.identity };
+    row()
+        .child(line(format!("{machine} · {scope}")).text_color(rgb(ink)))
+        .child(t.pill(t.accent).child(line("Read only".into())))
+        .when_some(oldest, |bar, time| {
+            bar.child(t.pill(ink).child(format!("Tickets {}", age(Some(time)))))
+        })
+}
+
+pub(super) fn panes(root: Div, s: &Session, t: Theme, cx: &Context<Shell>) -> Div {
+    let page = &s.prefs.page;
+    let active = page.tickets.active().is_some();
+    if !active && scoped(s).is_empty() {
+        return root;
+    }
+    let count = super::project_counts(s, page.project.as_deref())
+        .into_iter()
+        .fold(0, usize::saturating_add);
+    let mut bar = group(t);
+    for (label, tickets, badge) in [("Tickets", true, 0), ("Decisions", false, count)] {
+        let mut next = page.clone();
+        next.tickets.decisions = !tickets;
+        if tickets {
+            next.tickets.view.get_or_insert(Finder::Board);
+        }
+        bar = bar
+            .child(decision_tab(t, label, active == tickets, badge).on_click(
+                cx.listener(move |shell, _, _, cx| shell.machine_page(next.clone(), cx)),
+            ));
+    }
+    root.child(bar)
+}
+
+pub(super) struct View<'a> {
+    s: &'a Session,
+    machine: &'a str,
+    t: Theme,
+    finder: Finder,
+    cx: &'a Context<'a, Shell>,
+}
+
+impl<'a> View<'a> {
+    pub(super) fn new(
+        s: &'a Session,
+        machine: &'a str,
+        t: Theme,
+        finder: Finder,
+        cx: &'a Context<'a, Shell>,
+    ) -> Self {
+        Self {
+            s,
+            machine,
+            t,
+            finder,
+            cx,
+        }
+    }
+
+    fn tabs(&self) -> Div {
+        let mut tabs = group(self.t).pb_0();
+        for (view, label) in TABS {
+            let mut next = self.s.prefs.page.clone();
+            next.tickets.view = Some(view);
+            next.tickets.selection = None;
+            tabs = tabs.child(
+                decision_tab(self.t, label, self.finder == view, 0).on_click(
+                    self.cx
+                        .listener(move |shell, _, _, cx| shell.machine_page(next.clone(), cx)),
+                ),
+            );
+        }
+        tabs
+    }
+
+    fn warning(&self, text: String) -> Div {
+        let ink = self.t.needs_you;
+        line(text)
+            .text_color(rgb(ink))
+            .bg(rgb(self.t.wash(ink, 15)))
+            .p_3()
+            .border_l_4()
+            .border_color(rgb(ink))
+    }
+
+    pub(super) fn render(&self, root: Div, wide: bool) -> Div {
+        let mut page = root.gap_0().child(self.tabs());
+        let machine = self.machine;
+        let projects = scoped(self.s);
+        if projects.is_empty() {
+            return page.child(self.warning(format!(
+                "Unavailable on {machine}: no ticket checkout for this selection."
+            )));
+        }
+        if self
+            .s
+            .data
+            .as_ref()
+            .is_none_or(|d| d.ticket_version != Some(1))
+        {
+            return page.child(self.warning(format!("Update docket on {machine} to see tickets.")));
+        }
+        let selected = self.s.prefs.page.tickets.selection.as_ref();
+        for p in &projects {
+            let Some(section) = &p.sections.tickets else {
+                return page.child(line(format!("Reading {machine}…")).p_3());
+            };
+            if let Some(reason) = &section.error {
+                if projects.len() > 1 && selected.is_none_or(|sel| sel.project != p.key) {
+                    page = page.child(line(p.name.clone()).px_3());
+                }
+                page = page.child(self.warning(format!(
+                    "Couldn't read tickets on {machine}: {reason}. Retry."
+                )));
+            }
+        }
+        let list = || {
+            self.results(&projects)
+                .id("far-ticket-results")
+                .track_scroll(&self.s.scroll)
+                .overflow_scroll()
+        };
+        let Some(sel) = selected else {
+            return page.child(list());
+        };
+        let drawer = self
+            .reader(sel, &projects)
+            .id("far-ticket-reader")
+            .track_scroll(&self.s.reader_scroll)
+            .overflow_y_scroll();
+        if wide {
+            page.child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .p_3()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list().w(px(385.)).flex_none())
+                    .child(drawer),
+            )
+        } else {
+            page.child(drawer.m_3())
+        }
+    }
+
+    fn search(&self) -> Div {
+        let query = &self.s.prefs.page.tickets.search;
+        let label = if query.is_empty() {
+            "Search tickets".into()
+        } else {
+            query.clone()
+        };
+        row()
+            .child(
+                line(label)
+                    .p_2()
+                    .flex_1()
+                    .rounded_md()
+                    .bg(rgb(self.t.well))
+                    .text_color(rgb(if self.s.filtering {
+                        self.t.accent
+                    } else {
+                        self.t.muted
+                    }))
+                    .id("ticket-search")
+                    .cursor_text()
+                    .on_click(self.cx.listener(|shell, _, _, cx| {
+                        if let Some(s) = shell.machines.session_mut() {
+                            s.filtering = true;
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(!query.is_empty(), |bar| {
+                bar.child(
+                    self.t
+                        .button("clear-ticket-filter", "Clear filters".into(), false)
+                        .on_click(
+                            self.cx
+                                .listener(|shell, _, _, cx| shell.clear_ticket_filter(cx)),
+                        ),
+                )
+            })
+    }
+
+    fn results(&self, projects: &[&Project]) -> Div {
+        let filter = self.s.prefs.page.tickets.search.to_lowercase();
+        let mut list = stack().p_2().min_h_0().child(self.search());
+        for p in projects {
+            let Some(section) = &p.sections.tickets else {
+                continue;
+            };
+            let Some(rows) = &section.rows else { continue };
+            let mut items: Vec<_> = rows
+                .iter()
+                .filter(|item| {
+                    self.includes(item)
+                        && crate::list::matches_query(&filter, &item.id, &item.title)
+                })
+                .collect();
+            list = list.child(row().child(self.t.mark(&p.name)).child(p.name.clone()));
+            if items.is_empty() {
+                if section.error.is_none() {
+                    list = list.child(line(self.empty(!filter.is_empty())));
+                }
+                continue;
+            }
+            match self.finder {
+                Finder::Board => list = list.child(self.board(p, &items)),
+                Finder::Timeline => {
+                    items.sort_by_key(|r| (std::cmp::Reverse(r.effective_idle_days), r.priority));
+                    list = list.child(self.cards(p, &items));
+                }
+                Finder::Graph => {
+                    items.sort_by_key(|r| (r.parent.as_ref().unwrap_or(&r.id), r.parent.is_some()));
+                    list = list.child(self.cards(p, &items));
+                }
+                Finder::List | Finder::Backlog => list = list.child(self.cards(p, &items)),
+            }
+        }
+        list
+    }
+
+    fn includes(&self, item: &TicketRow) -> bool {
+        match self.finder {
+            Finder::Backlog => item.status == "deferred",
+            Finder::Timeline => matches!(item.status.as_str(), "open" | "in_progress"),
+            Finder::Board | Finder::List | Finder::Graph => item.status != "deferred",
+        }
+    }
+
+    fn empty(&self, filtered: bool) -> String {
+        if filtered {
+            return "No matches. Clear filters.".into();
+        }
+        let m = self.machine;
+        match self.finder {
+            Finder::Board => format!("No tickets on this board on {m}."),
+            Finder::List => format!("No tickets on {m}."),
+            Finder::Graph => format!("No tickets to graph on {m}."),
+            Finder::Timeline => format!("No open work on the timeline on {m}."),
+            Finder::Backlog => format!("Nothing in Backlog on {m}."),
+        }
+    }
+
+    fn board(&self, p: &Project, items: &[&TicketRow]) -> Div {
+        let mut lanes = div().flex().gap_2().flex_none();
+        for state in ["ready", "building", "blocked", "closed"] {
+            let lane: Vec<_> = items
+                .iter()
+                .copied()
+                .filter(|item| item.state == state)
+                .collect();
+            lanes = lanes.child(self.cards(p, &lane).flex_1().min_w(px(210.)));
+        }
+        lanes
+    }
+
+    fn cards(&self, p: &Project, items: &[&TicketRow]) -> Div {
+        let mut cards = stack().flex_none();
+        for item in items {
+            let mut next = self.s.prefs.page.clone();
+            next.tickets.selection = Some(Selection {
+                project: p.key.clone(),
+                ticket: item.id.clone(),
+                document: None,
+            });
+            let label = format!("Open {} {}", p.key, item.id);
+            cards = cards.child(
+                self.card(item)
+                    .map(crate::hit!(label.clone()))
+                    .id(gpui::SharedString::from(label))
+                    .cursor_pointer()
+                    .on_click(
+                        self.cx
+                            .listener(move |shell, _, _, cx| shell.machine_page(next.clone(), cx)),
+                    ),
+            );
+        }
+        cards
+    }
+
+    fn card(&self, item: &TicketRow) -> Div {
+        let t = self.t;
+        let (label, state) = status(item);
+        let ink = t.color(state);
+        let mut card = stack()
+            .p_2()
+            .rounded_md()
+            .bg(rgb(t.surface))
+            .flex_none()
+            .when(self.finder == Finder::Board, |el| {
+                el.border_t_2().border_color(rgb(ink))
+            })
+            .child(
+                row()
+                    .child(t.state_mark(state))
+                    .child(t.pill(ink).child(label))
+                    .child(line(item.id.clone()))
+                    .child(div().flex_1())
+                    .child(format!("P{}", item.priority)),
+            )
+            .child(line(item.title.clone()).text_size(px(14.)));
+        if !item.blocked_by.is_empty() {
+            card = card.child(
+                line(format!("Blocked by {}", item.blocked_by.join(", "))).text_color(rgb(ink)),
+            );
+        }
+        if self.finder == Finder::Graph {
+            if let Some(parent) = &item.parent {
+                card = card.child(line(format!("↳ {parent}"))).ml_3();
+            }
+            for edge in &item.foreign {
+                card = card.child(line(format!(
+                    "{} · {}",
+                    edge.id,
+                    edge.status.as_deref().unwrap_or("Unavailable")
+                )));
+            }
+        }
+        if self.finder == Finder::Timeline {
+            let idle = item.effective_idle_days.map_or_else(
+                || "Idle time unknown".into(),
+                |d| {
+                    format!(
+                        "Idle {d} days · {}",
+                        item.idle_basis.as_deref().unwrap_or("unknown source")
+                    )
+                },
+            );
+            card = card.child(
+                line(format!("{} → {} · {idle}", item.created, item.today))
+                    .text_color(rgb(t.muted)),
+            );
+        }
+        card
+    }
+}
+
+fn status(item: &TicketRow) -> (&'static str, Work) {
+    match item.state.as_str() {
+        _ if item.status == "deferred" => ("Backlog", Work::Blocked),
+        "building" => ("Building", Work::Building),
+        "blocked" => ("Blocked", Work::Blocked),
+        "closed" => ("Done", Work::Closed),
+        _ => ("Ready", Work::Ready),
+    }
+}

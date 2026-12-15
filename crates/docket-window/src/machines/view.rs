@@ -10,13 +10,15 @@ use docket_core::{
     remote::{Config, Kind, Project, Section},
     steps,
 };
-use gpui::{Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
+use gpui::{Div, KeyDownEvent, Window, div, prelude::*, px, rgb};
 use std::time::SystemTime;
 
 mod coordinators;
 mod pull_cards;
 mod step_cards;
+mod tickets;
 pub(super) use pull_cards::Picture;
+pub(super) use tickets::Document;
 fn row() -> Div {
     div().flex().items_center().gap_2()
 }
@@ -221,34 +223,18 @@ impl Shell {
     fn machine_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.machines.menu = false;
         if let Some(s) = self.machines.session_mut()
-            && s.prefs.page != page
+            && s.prefs.visit(page)
         {
-            s.prefs.forward.clear();
-            s.prefs
-                .back
-                .push(std::mem::replace(&mut s.prefs.page, page));
-            if s.prefs.back.len() > 100 {
-                s.prefs.back.remove(0);
-            }
-            s.scroll = ScrollHandle::default();
-            self.save_machine();
+            self.enter_machine_page(cx);
             self.click(Some("Change machine view"));
         }
         cx.notify();
     }
     fn history_move(&mut self, back: bool, cx: &mut Context<Self>) {
-        if let Some(s) = self.machines.session_mut() {
-            let p = &mut s.prefs;
-            let (from, to) = if back {
-                (&mut p.back, &mut p.forward)
-            } else {
-                (&mut p.forward, &mut p.back)
-            };
-            if let Some(page) = from.pop() {
-                to.push(std::mem::replace(&mut p.page, page));
-                s.scroll = ScrollHandle::default();
-                self.save_machine();
-            }
+        if let Some(s) = self.machines.session_mut()
+            && s.prefs.go(back)
+        {
+            self.enter_machine_page(cx);
         }
         cx.notify();
     }
@@ -281,6 +267,7 @@ impl Shell {
             return;
         }
         if !self.machines.menu {
+            self.ticket_key(e, cx);
             return;
         }
         cx.stop_propagation();
@@ -297,15 +284,10 @@ impl Shell {
             }
             "enter" => {
                 if let Some((_, project)) = choices.get(m.cursor)
-                    && let Some(tab) = m.session().map(|s| s.prefs.page.tab.clone())
+                    && let Some(s) = m.session()
                 {
-                    self.machine_page(
-                        Page {
-                            project: project.clone(),
-                            tab,
-                        },
-                        cx,
-                    );
+                    let page = s.prefs.page.in_project(project.clone());
+                    self.machine_page(page, cx);
                 }
             }
             _ => {
@@ -333,10 +315,7 @@ impl Shell {
             menu = menu.child("No matches. Clear filters.");
         }
         for (i, (label, key)) in choices.into_iter().enumerate() {
-            let page = Page {
-                project: key.clone(),
-                tab: s.prefs.page.tab.clone(),
-            };
+            let page = s.prefs.page.in_project(key.clone());
             let mut choice = row().child(
                 t.button_frame(("project", i), i == self.machines.cursor)
                     .map(crate::hit!(format!("Choose {label}")))
@@ -358,10 +337,8 @@ impl Shell {
                 };
                 choice = choice.child(t.button(("pin", i), pin.into(), false).on_click(
                     cx.listener(move |shell, _, _, cx| {
-                        if let Some(session) = shell.machines.session_mut()
-                            && !session.prefs.pins.remove(&key)
-                        {
-                            session.prefs.pins.insert(key.clone());
+                        if let Some(session) = shell.machines.session_mut() {
+                            session.prefs.toggle_pin(&key);
                         }
                         shell.save_machine();
                         cx.notify();
@@ -453,10 +430,7 @@ impl Shell {
             }
             remaining = remaining.saturating_sub(width);
             hidden.retain(|id| *id != p.key);
-            let page = Page {
-                project: Some(p.key.clone()),
-                tab: s.prefs.page.tab.clone(),
-            };
+            let page = s.prefs.page.in_project(Some(p.key.clone()));
             header = header.child(button().on_click(
                 cx.listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
             ));
@@ -474,13 +448,7 @@ impl Shell {
         }
         header
     }
-    pub(crate) fn machine_screen(
-        &mut self,
-        name: &str,
-        t: Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn machine_root(&mut self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.far_editors(t, cx);
         let editing = self.machines.answers.editors.iter().any(|(k, (_, e))| {
             Some(&k.machine) == self.machines.current() && e.read(cx).focus.is_focused(window)
@@ -489,13 +457,23 @@ impl Shell {
         if !editing && !focus.is_focused(window) {
             focus.focus(window, cx);
         }
-        let mut root = stack()
+        stack()
             .track_focus(focus)
             .capture_key_down(cx.listener(Self::machine_key))
             .size_full()
             .bg(rgb(t.background))
             .text_color(rgb(t.foreground))
-            .text_size(px(13.));
+            .text_size(px(13.))
+    }
+
+    pub(crate) fn machine_screen(
+        &mut self,
+        name: &str,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut root = self.machine_root(t, window, cx);
         let mut header = row()
             .p_3()
             .border_b_1()
@@ -522,21 +500,32 @@ impl Shell {
         } else {
             "Retry"
         };
-        let status = self.machine_status(name);
-        root = root.child(header).child(
-            row()
-                .px_3()
-                .child(line(status).flex_1().text_color(rgb(t.muted)))
-                .when(state != State::Refreshing, |d| {
-                    d.child(t.button("retry", retry.into(), false).on_click(cx.listener(
-                        |shell, _, _, cx| {
-                            shell.machines.visit();
-                            shell.discover(cx);
-                            cx.notify();
-                        },
-                    )))
-                }),
-        );
+        let status = line(self.machine_status(name))
+            .flex_1()
+            .text_color(rgb(t.muted));
+        let status = match session {
+            Some(s) if s.prefs.page.tickets.active().is_some() => {
+                let source = tickets::source(s, name, t).flex_1();
+                if state == State::Connected {
+                    source
+                } else {
+                    stack().flex_1().child(source).child(status)
+                }
+            }
+            _ => status,
+        };
+        root = root.child(header).child(row().px_3().child(status).when(
+            state != State::Refreshing,
+            |d| {
+                d.child(t.button("retry", retry.into(), false).on_click(cx.listener(
+                    |shell, _, _, cx| {
+                        shell.machines.visit();
+                        shell.discover(cx);
+                        cx.notify();
+                    },
+                )))
+            },
+        ));
         if self.machines.answers.warning {
             root = root.child(
                 line(
@@ -568,6 +557,11 @@ impl Shell {
                 .child(line(text).p_3())
                 .child(self.machines.unlisted(s, name, t, cx));
         }
+        root = tickets::panes(root, s, t, cx);
+        if let Some(finder) = s.prefs.page.tickets.active() {
+            return tickets::View::new(s, name, t, finder, cx)
+                .render(root, window.viewport_size().width >= px(900.));
+        }
         self.machine_list(root, s, name, t, cx)
     }
     fn machine_list(
@@ -593,6 +587,7 @@ impl Shell {
             let page = Page {
                 project: selected.cloned(),
                 tab,
+                tickets: s.prefs.page.tickets.clone(),
             };
             tabs = tabs.child(
                 crate::view::panes::decision_tab(t, title, active, count).on_click(
