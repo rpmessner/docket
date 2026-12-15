@@ -807,6 +807,7 @@ impl Shell {
             format!("Local · {}", crate::model::name(&repo.root)),
             (!expanded && p.screenshots > 0).then(|| self.screenshot_button(p, t, cx)),
         )
+        .map(crate::hit!("measured pull"))
         .child(Self::pull_content(cx, pane, p, color, status, t, expanded))
         .children(self.check_lines(p, t, expanded, cx));
         if let Some(earlier) = cache.and_then(|c| c.stale(p, questions)) {

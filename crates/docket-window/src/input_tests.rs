@@ -540,6 +540,7 @@ struct Session {
     dir: tempfile::TempDir,
 }
 mod approved_work;
+mod card_titles;
 mod choose_project;
 mod list_sign;
 mod machines;
@@ -805,6 +806,14 @@ impl Session {
         asker: Option<docket_core::question::Asker>,
         evidence: &str,
     ) -> (docket_core::question::Questions, String) {
+        self.ask_named(asker, evidence, "Ready?")
+    }
+    fn ask_named(
+        &mut self,
+        asker: Option<docket_core::question::Asker>,
+        evidence: &str,
+        title: &str,
+    ) -> (docket_core::question::Questions, String) {
         use docket_core::question::{Draft, Kind, Questions};
         let repo = self.dir.path().join("alpha");
         assert!(
@@ -825,7 +834,7 @@ impl Session {
                 ticket: Some("test-1.1".into()),
                 pull: None,
                 kind: Kind::Confirm,
-                title: "Ready?".into(),
+                title: title.into(),
                 ask: "Publish?".into(),
                 recommendation: Some("Yes".into()),
                 options: Vec::new(),
