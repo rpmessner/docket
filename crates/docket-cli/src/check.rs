@@ -3,6 +3,20 @@ use docket_core::{Repository, check};
 use std::{env, process::ExitCode};
 
 pub(super) fn run(root: &std::path::Path, args: &crate::Args<'_>) -> Result<ExitCode, CliError> {
+    let setup = args.cmd.path == "repo add";
+    if setup && !args.options.contains_key("--owner") {
+        return Err(crate::usage(
+            "Only the owner may add a checkout. Agents use docket repo request.",
+        )
+        .into());
+    }
+    let change = if setup {
+        let config = docket_platform::window_config()?;
+        let added = docket_core::onboarding::add_local(&config, root)?;
+        Some((config, added))
+    } else {
+        None
+    };
     if let Some(id) = args.options.get("--clean-closed") {
         if args.options.contains_key("--clean-go") {
             return Err(
@@ -41,7 +55,11 @@ pub(super) fn run(root: &std::path::Path, args: &crate::Args<'_>) -> Result<Exit
                 .push(format!("Cannot read build limits: {error}")),
         }
     }
-    output::check(&report, args.json)?;
+    if let Some((config, added)) = change {
+        output::setup(root, &config, added, &report, args.json)?;
+    } else {
+        output::check(&report, args.json)?;
+    }
     Ok(if report.valid {
         ExitCode::SUCCESS
     } else {

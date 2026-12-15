@@ -18,16 +18,21 @@ fn label(state: State) -> &'static str {
         State::Closed => "Done",
     }
 }
-fn row_status(repo: Option<&docket_core::Repository>, row: &Row, waiting: bool) -> &'static str {
+fn row_status(
+    repo: Option<&docket_core::Repository>,
+    row: &Row,
+    waiting: bool,
+    t: Theme,
+) -> (&'static str, u32) {
     if waiting {
-        "Waiting on you"
+        ("Waiting on you", t.foreground)
     } else if repo
         .and_then(|r| r.get(&row.id))
         .is_some_and(docket_core::Ticket::is_backlogged)
     {
-        "Backlog"
+        ("Backlog", t.muted)
     } else {
-        label(row.state)
+        (label(row.state), t.color(row.state))
     }
 }
 
@@ -331,6 +336,7 @@ impl Shell {
         let waiting = repo
             .and_then(|r| r.owner_hold(&id, self.live.as_ref()))
             .is_some();
+        let (status, color) = row_status(repo, r, waiting, t);
         let root = root.to_owned();
         let epic = if r.is_epic {
             "Epic"
@@ -382,8 +388,8 @@ impl Shell {
                     .text_xs()
                     .flex_none()
                     .w(px(72.))
-                    .text_color(rgb(t.color(r.state)))
-                    .child(cell(2, row_status(repo, r, waiting).to_owned())),
+                    .text_color(rgb(color))
+                    .child(cell(2, status.to_owned())),
             )
             .child(cell(3, format!("P{}", r.priority)))
             .child(

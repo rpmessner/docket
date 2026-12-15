@@ -112,13 +112,28 @@ read, or whose view disagrees with its command line.
     (the values foreman's config holds today). For a repo not yet cut over, docket infers the prefix from
     the existing tickets and reads foreman's config read-only, so the two cannot drift.
 
+### Local setup (docket-ftn)
+
+Run `docket repo add --owner` inside a Git checkout on the machine being set up.
+No path argument, window or Herdr connection is required. Discover the checkout
+before writing. Create the platform config directory and file if absent. Under
+the config lock, append the root to `repos` only if not already listed. Preserve
+other settings and comments. Do not read or decide requests. Report the checkout,
+config path and whether it was added, then report the same checks as `docket check`
+even on a repeat run. JSON: `repo`, `config`, `added`, `check`. A failed check
+exits 2 and leaves the listing intact. Agents use `docket repo request` instead.
+
+Without config, bare `docket`, `docket coordinator` and local `docket ui` exit 2
+and name the missing file and setup command. Explicit help, checkout-local work,
+requests and the remote snapshot protocol still work without config.
+
 ### Repo requests (docket-ir2)
 
 `docket repo request` snapshots the main checkout path, requester, prefix and ticket
 count into `$XDG_DATA_HOME/docket/requests.json` (default `~/.local/share/docket`).
 The window watches that directory independently of config. Request data is untrusted:
 show an outlined Review button without selecting, probing or watching the checkout.
-Show the path and effect before Add. Only the window's Add click may validate the
+Show the path and effect before Add. Only the window's Add click may act on a request to validate the
 checkout and atomically append to `repos`, retaining config comments and other keys.
 Never infer membership from the request file. The config watch reloads the repo.
 
@@ -383,7 +398,7 @@ Screen states and their words:
     actions only in scratch repos and must never grant or revoke real approval.
 
 32. (user, 2026-12-13, question docket-q-933f289756e42b40) The role is `owner`. Question
-    answers and reopens, go marks and build limits use `--owner`. The former flag still works
+    answers and reopens, go marks, local repo adds and build limits use `--owner`. The former flag still works
     with a warning. The former `by` value denotes the same role and becomes `owner` on the
     owner's migration. Reads never migrate files. Optional top-level `owner_name` in the
     window config changes only the displayed name, never the flag or stored role.
@@ -406,7 +421,7 @@ Screen states and their words:
 
     (Owner choice docket-q-351032bf3c85f255.) For normal repos, Decisions shows Questions,
     Your steps, Pull requests, Go and Answered, in that order. Show the open step count on its
-    tab and the repo button only when positive. Watch-only repos show Pull requests at full
+    tab when positive and include it in the project total (44). Watch-only repos show Pull requests at full
     width, with no Your steps tab or step count. Copy takes the optional command or path as text and briefly
     says Copied. Done and Cannot do (one-line reason, cancelable) use the owner path.
     Keep the ticket ID at the top right as instructions wrap. It opens the ticket, including
@@ -774,6 +789,14 @@ Screen states and their words:
     changes a label. A covered notice says the repo has no coordinator. Without a
     destination keep the usual undelivered receipt.
 
+    (docket-v4f) If exactly one terminal labeled `role=coordinator` in the checkout
+    cannot receive notices, route them to the reachable global coordinator. The checkout
+    entry in `docket coordinator --json` has `source: covered`, `global_address` and
+    a `warning` string, never `address`. The warning names the terminal and asks to
+    remove its label. Show it in `docket coordinator`, the window's coordinator line
+    and `docket check` for that repo. Without a reachable global, keep `unreachable`.
+    Conflicts and multiple labels still block fallback. Parking takes precedence.
+
     | Repo status | Action |
     | --- | --- |
     | Own | Focus this repo's address only |
@@ -790,13 +813,33 @@ Screen states and their words:
 
 44. (docket-dnc.37.5) The picker starts with All projects, then pinned projects,
     then the rest. Each group sorts by name. Filter by name, move with ↑ and ↓,
-    choose with Enter and cancel with Escape. Project rows show nonzero Questions,
-    Your steps, Pull requests and Go counts in that order. Pins use checkout paths
+    choose with Enter and cancel with Escape. Pins use checkout paths
     in window state, not repo files or config. Keep direct buttons through five
     projects. Above five, show shortcuts for the first two pins below 860 logical
     pixels and the first four otherwise. All pins remain in the scrollable picker.
 
-    (docket-dnc.37.25) Above five projects, show the same counts on shortcuts.
+    (docket-av0) Project buttons, shortcuts and picker rows show one **needs you**
+    number: waiting Questions + open Your steps + Pull requests awaiting action +
+    Go (New and legacy unmarked rows). Sum before capping. Hide zero; show 9+ above
+    nine. No count for parked projects. Watch-only counts pulls only. All projects
+    in the picker counts questions and pulls from active projects only.
+
+    Click a local project's number to reveal Decisions, even from Tickets alone.
+    Open waiting pulls first, otherwise questions, steps, then Go. Clicking the name
+    still switches projects normally. Decisions and Show decisions use one total;
+    labelled tabs show the breakdown in plain numbers. Answered never adds to it.
+
+    Reserve ticket status colours for these meanings. Other messages, controls and
+    counts use text, neutral tones or the interface accent, not status colours.
+
+    | Theme role | Meaning | Uses |
+    | --- | --- | --- |
+    | Red (pink) | Blocked | Blocked tickets and open blocking edges |
+    | Green | Ready | Ready tickets |
+    | Yellow | Building | Work in progress |
+    | Closed (blue) | Done | Closed tickets and the completed share of progress |
+
+    (docket-dnc.37.25) Above five projects, show the same total on shortcuts.
     After pins, show other projects with work waiting, highest total first, then
     by name. The picker button already shows the current project. Fit whole
     shortcuts on one line. If any waiting projects do not fit, reserve one
@@ -880,6 +923,16 @@ never repeat a write when travelling.
 
 See [Remote machines in one window](remote.md) for the owner decisions and open
 proposals about switching machines, reading snapshots and acting through Herdr.
+
+48. (owner, docket-mko, 2026-12-14) Only the owner can park a project or bring it
+    back, from the picker or with `park --owner` and `unpark --owner`. Store parked
+    main checkouts in user config. Keep pins, tickets, questions and Go marks intact.
+    Parked projects open from the Parked group but leave the top bar, badge totals,
+    overflow and both All projects panes. Exception: keep their labelled pull requests
+    on Pull requests. Suppress notices, coordinator warnings and stalled reports.
+    Parking takes precedence over all coordinator routes (`source: parked`, no address).
+    Offer no work in capacity. Leave running builds alone and count their slots.
+    Bringing a project back restores normal routing, visibility and eligibility.
 
 ## Acceptance checks
 

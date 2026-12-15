@@ -38,14 +38,14 @@ impl Theme {
             .map(crate::hit!("Read only for now"))
             .child("Read only for now")
     }
-    fn dot(self, label: String, color: u32) -> Div {
+    fn dot(self, label: String) -> Div {
         div()
             .flex_none()
             .size(px(20.))
             .rounded_full()
             .border_2()
             .border_color(rgb(self.background))
-            .bg(rgb(color))
+            .bg(rgb(self.foreground))
             .text_color(rgb(self.background))
             .text_size(px(10.))
             .line_height(px(12.))
@@ -55,15 +55,8 @@ impl Theme {
             .child(label)
     }
     /// A count beside a tab's label, clear of the selection underline.
-    fn counted_inline(
-        self,
-        tab: gpui::Stateful<Div>,
-        count: usize,
-        color: u32,
-    ) -> gpui::Stateful<Div> {
-        tab.when_some(count_label(count), |tab, label| {
-            tab.child(self.dot(label, color))
-        })
+    fn counted_inline(self, tab: gpui::Stateful<Div>, count: usize) -> gpui::Stateful<Div> {
+        tab.when_some(count_label(count), |tab, label| tab.child(self.dot(label)))
     }
     pub(super) fn button(
         self,
@@ -176,8 +169,19 @@ impl Shell {
         }
         body
     }
-    fn open_repo_badge(&mut self, index: usize, event: Event, cx: &mut Context<Self>) {
+    fn open_repo_badge(&mut self, index: usize, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        let [questions, steps, pulls, _] = self.project_counts(index);
+        // Keep approval two clicks away even when other queues have work.
+        let event = if pulls > 0 {
+            Event::ShowPulls
+        } else if questions > 0 {
+            Event::ShowQuestions
+        } else if steps > 0 {
+            Event::ShowSteps
+        } else {
+            Event::ShowGo
+        };
         if self.repo != index || self.all_projects() {
             self.change_repo(index);
             self.navigate(Event::Switch, cx);
@@ -202,7 +206,7 @@ impl Shell {
         let label = model::name(&repo.root);
         let active = index == self.repo && !self.all_projects();
         let button = if repo.lists_pulls() {
-            let mut button = t
+            let button = t
                 .button_frame(("repo", index), active)
                 .when(repo.watched() && !active, |b| {
                     b.bg(rgb(t.background))
@@ -238,56 +242,24 @@ impl Shell {
                                 .flex_none()
                                 .px_0p5()
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(rgb(if active { t.background } else { t.colors[0] }))
+                                .text_color(rgb(if active { t.background } else { t.foreground }))
                                 .child("!"),
                         )
                     },
                 );
-            for (name, event, color, n) in [
-                (
-                    "questions",
-                    Event::ShowQuestions,
-                    t.accent,
-                    self.waiting_count(index),
-                ),
-                (
-                    "steps",
-                    Event::ShowSteps,
-                    t.colors[2],
-                    self.step_badge(index),
-                ),
-                (
-                    "pulls",
-                    Event::ShowPulls,
-                    t.colors[0],
-                    self.pull_count(index).unwrap_or_default(),
-                ),
-                ("go", Event::ShowGo, t.colors[1], self.go_count(index)),
-            ] {
-                if repo.watched() && event != Event::ShowPulls {
-                    continue;
-                }
-                if let Some(count) = count_label(n) {
-                    button = button.child(
-                        t.dot(count, color)
-                            .id((name, index))
-                            .map(crate::hit!(format!("repo {index} {name} {n}")))
-                            .map(crate::hit!(format!(
-                                "waiting {name} {}",
-                                model::name(&repo.root)
-                            )))
-                            .hover(|dot| dot.border_color(rgb(t.foreground)))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.open_repo_badge(index, event, cx);
-                            })),
-                    );
-                }
-            }
-            button
+            let n = self.needs_you(index);
+            button.when_some(count_label(n), |b, count| {
+                let dot = t
+                    .dot(count)
+                    .map(crate::hit!(format!("repo {index} needs you {n}")))
+                    .map(crate::hit!(format!(
+                        "needs you {}",
+                        model::name(&repo.root)
+                    )));
+                b.child(Self::needs_you_button(dot, index, n, t, cx))
+            })
         } else {
             t.button(("repo", index), format!("{label}  !"), active)
-                .bg(rgb(if active { t.colors[2] } else { t.surface }))
-                .text_color(rgb(if active { t.background } else { t.colors[2] }))
         };
         button.on_click(cx.listener(move |shell, _, _, cx| {
             shell.flush_wheel();
@@ -334,6 +306,15 @@ impl Shell {
             .py_2()
             .border_t_1()
             .border_color(rgb(t.border));
+        if !self.all_projects()
+            && let Some(root) = self.checkout_root().filter(|r| self.parked(r))
+        {
+            return Some(
+                footer
+                    .text_sm()
+                    .child(format!("{} · Parked", model::name(root))),
+            );
+        }
         if self.watched() {
             let text = self.connection_text(self.checkout_root()?, false)?;
             return Some(
@@ -355,7 +336,7 @@ impl Shell {
                         div()
                             .flex_none()
                             .text_sm()
-                            .text_color(rgb(t.colors[0]))
+                            .text_color(rgb(t.foreground))
                             .map(crate::hit!(label.clone()))
                             .child(label),
                     )

@@ -16,6 +16,10 @@ mod tests {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
         cmd.env_clear()
             .envs(support::sandbox(root))
+            .env(
+                "PATH",
+                std::env::join_paths([root, Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
+            )
             .env("HOME", root)
             .env("XDG_DATA_HOME", root)
             .current_dir(root);
@@ -209,7 +213,9 @@ mod tests {
             Args::Result { result } => assert_eq!(saved.result.as_ref(), Some(result)),
             Args::Reason { reason } => assert_eq!(saved.reason.as_ref(), Some(reason)),
             Args::Empty {} => assert!(saved.result.is_none()),
-            Args::Write { .. } | Args::Accept { .. } | Args::Pick { .. } => panic!("not a step"),
+            Args::Address { .. } | Args::Write { .. } | Args::Accept { .. } | Args::Pick { .. } => {
+                panic!("not a step")
+            }
         }
         assert!(
             sections
@@ -421,6 +427,9 @@ mod tests {
         }
         assert_eq!(card(&read(root, &[])).question.history.len(), 4);
     }
+    #[cfg(unix)]
+    mod coordinators;
+
     #[test]
     fn overview_and_owner_actions() {
         let tmp = tempfile::tempdir().unwrap();

@@ -15,12 +15,11 @@ pub(super) struct Item {
     pub event: Option<Nav>,
     pub active: bool,
     pub count: usize,
-    pub color: u32,
 }
 impl Item {
     fn button(&self, t: Theme, selected: bool) -> gpui::Stateful<Div> {
         if self.event.is_some() {
-            super::panes::decision_tab(t, self.label, selected, self.count, self.color)
+            super::panes::decision_tab(t, self.label, selected, self.count)
         } else {
             tab(t, self.label, selected)
                 .flex_none()
@@ -150,7 +149,7 @@ fn edge(t: Theme, hidden: &[Item], right: bool, cx: &Context<Shell>) -> gpui::St
         .map(crate::hit!(format!("{label} active {active}")))
         .when_some(edge_label(count), |d, n| {
             d.child(
-                t.dot(n, t.accent)
+                t.dot(n)
                     .when(count > 99, |d| d.w(px(26.)))
                     .map(crate::hit!(format!("{label} pending {count}"))),
             )
@@ -176,7 +175,7 @@ impl Shell {
         } else {
             width
         };
-        let items = self.decision_items(t);
+        let items = self.decision_items();
         let active = items
             .iter()
             .position(|item| item.active)

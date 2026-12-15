@@ -280,7 +280,7 @@ fn watched_repo_with_an_open_step_shows_only_pulls() {
     assert_pull_only(&mut s);
     s.app.update(|cx| {
         let targets = &cx.global::<super::Targets>().0;
-        for label in ["Your steps", "waiting steps gamma", "Divider"] {
+        for label in ["Your steps", "Divider"] {
             assert!(!targets.contains_key(label), "unexpected {label}");
         }
     });
@@ -2326,7 +2326,7 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         let mark = s.bounds("warning alpha");
         assert!(s.bounds("repo frame alpha").contains(&mark.center()));
         assert!(s.bounds("alpha").right() <= mark.origin.x);
-        assert!(mark.right() <= s.bounds("waiting go alpha").origin.x);
+        assert!(mark.right() <= s.bounds("needs you alpha").origin.x);
         s.hit(repo);
         if repo == "alpha" {
             let warning = s.bounds("coordinator warning");
@@ -2343,6 +2343,47 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
             });
         }
     }
+}
+
+#[test]
+fn parked_project_stays_quiet_with_a_live_coordinator() {
+    if !isolated("parked_project_stays_quiet_with_a_live_coordinator") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let (store, id) = s.ask(None);
+    let root = s.dir.path().join("alpha").canonicalize().unwrap();
+    let mut config = tempfile::NamedTempFile::new().unwrap();
+    writeln!(
+        config,
+        "repos=[{root:?}]\nparked=[{root:?}]\ncoordinator='t99'"
+    )
+    .unwrap();
+    let alerts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = std::sync::Arc::clone(&alerts);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.alerts = crate::alerts::Alerts::new(move |_| {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        });
+    });
+    install(&mut s, Model::read(config.path()));
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert!(shell.connection_text(&root, false).is_none());
+        assert!(shell.coordinator_warning(&root).is_none());
+        crate::Shell::wake(
+            &root,
+            Some("t99"),
+            docket_core::question::delivery::Wake::Ready(vec!["test-1.1".into()]),
+            cx,
+        );
+    });
+    s.hit("Accept");
+    s.draw();
+    assert!(store.show(&id).unwrap().header.answer.is_some());
+    assert_eq!(messages(), "");
+    assert_eq!(alerts.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
 
 #[test]
@@ -2817,7 +2858,7 @@ fn backlog_history_never_parks_or_brings_back() {
         model.add_repo(docket_core::Repository::load(&root).expect("alpha"));
         install(s, model);
     };
-    s.hit("waiting go alpha");
+    s.hit("needs you alpha");
     s.hit("park go test-1.1");
     let editor = s.shell.update(&mut s.app, |shell, _| {
         shell.backlog.editor.clone().expect("reason")
@@ -2943,7 +2984,7 @@ fn backlog_round_trip() {
             }
             install(s, model);
         };
-        s.hit("waiting go alpha");
+        s.hit("needs you alpha");
         s.hit("park go test-1.1");
         s.list_key("escape");
         assert_eq!(s.state().go_by_repo[&root], 1);

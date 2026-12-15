@@ -323,6 +323,7 @@ impl Shell {
         }
         self.connections.observe(&model.routes);
         self.model = Some(model);
+        self.refresh_scope();
         self.start_pulls(cx);
         self.refresh_ready(startup, cx);
         self.repo = current.unwrap_or_default();

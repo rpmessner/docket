@@ -315,7 +315,7 @@ fn repo_pull_count_reaches_approval_in_two_clicks_even_from_hidden_decisions() {
             s.hit("Focus tickets");
             assert_eq!(s.bounds("Show decisions").size.height, height);
         }
-        s.hit("waiting pulls alpha");
+        s.hit("needs you alpha");
         s.hit("Approve");
         assert!(store.list().expect("cards").iter().any(|q| q.approves(
             "https://github.com/demo/alpha/pull/7",
@@ -411,7 +411,7 @@ fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
         s.hit("Close");
         assert_eq!(s.state().tickets, before);
         assert_eq!(s.state().screen, "Go");
-        s.hit("waiting questions alpha");
+        s.hit("needs you alpha");
         assert_eq!(s.state().screen, "Questions");
     }
 }
@@ -420,7 +420,7 @@ fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
 fn go_tab_reads_and_marks_in_the_selected_checkout() {
     for width in [658., 860., 1198., 1600.] {
         let mut s = Session::sized(width, 689.);
-        s.hit("waiting go beta");
+        s.hit("needs you beta");
         assert_eq!(s.state().decisions, "Go");
         s.hit("read go test-1.1");
         assert_eq!(s.state().close_to.as_deref(), Some("Go"));
@@ -438,7 +438,7 @@ fn go_tab_reads_and_marks_in_the_selected_checkout() {
         assert_eq!(s.state().decisions, "Go");
         assert_eq!(s.state().backlog_by_repo[&s.dir.path().join("beta")], 1);
         let mut s = Session::sized(width, 689.);
-        s.hit("waiting go beta");
+        s.hit("needs you beta");
         let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
         s.hit("Mark all go");
         assert!(!mark.exists());
@@ -1111,7 +1111,7 @@ fn desktop_alerts_follow_badges_once_even_when_delivery_fails() {
     assert_eq!(pull.body, "#7 Rebuild index");
     assert_ne!(question.key, pull.key);
     assert!(rx.try_recv().is_err());
-    s.hit("waiting pulls alpha");
+    s.hit("needs you alpha");
     s.hit("Approve");
     s.draw();
     s.hit("beta");
@@ -2441,6 +2441,70 @@ fn drawer_document_and_back_from_both_screens() {
     }
 }
 #[test]
+fn build_limit_click_survives_an_in_flight_reload() {
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    let snapshot = || {
+        let mut model = Model::default();
+        model.add_repo(docket_core::Repository::load(&root).expect("load"));
+        model
+    };
+    s.click(910., 698.);
+    let started = std::time::Instant::now();
+    let stale = snapshot();
+    s.click(795., 650.);
+    let label = "Set build limit · unknown running · repo unknown/1 · Go waits for Herdr";
+    assert!(s.visible(label));
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.install(stale, started, cx);
+    });
+    s.draw();
+    assert!(s.visible(label), "pre-click reload reverted the repo limit");
+    s.shell.update(&mut s.app, |shell, cx| {
+        let now = std::time::Instant::now();
+        assert!(shell.install(snapshot(), now, cx));
+    });
+    s.draw();
+    assert!(s.visible(label));
+}
+
+#[test]
+fn build_limit_clicks_before_redraw_accumulate() {
+    let mut s = Session::open();
+    s.click(910., 698.);
+    s.app
+        .update_window(s.handle.into(), |_, window, cx| {
+            let position = point(px(795.), px(650.));
+            for _ in 0..3 {
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            }
+        })
+        .expect("rapid clicks");
+    s.draw();
+    let path = s.dir.path().join("alpha/.git/docket/build-limit");
+    assert_eq!(fs::read_to_string(&path).expect("repo limit"), "3");
+    assert!(s.visible("Set build limit · unknown running · repo unknown/3 · Go waits for Herdr"));
+    s.hit("−");
+    assert_eq!(fs::read_to_string(path).expect("repo limit"), "2");
+    assert!(s.visible("Set build limit · unknown running · repo unknown/2 · Go waits for Herdr"));
+}
+
+#[test]
 fn builds_button_opens_limit_controls() {
     let mut session = Session::open();
     let path = session.dir.path().join("config.toml");
@@ -2455,6 +2519,7 @@ fn builds_button_opens_limit_controls() {
     let store = session.dir.path().join("alpha/.git/docket");
     fs::File::create_new(&store).expect("invalid store");
     session.click(795., 650.);
+    assert!(session.visible("Set build limit · unknown running · Go waits for Herdr"));
     session.shell.update(&mut session.app, |shell, _| {
         let (prefix, reason) = shell.limit_error.as_ref().expect("failed limit");
         assert_eq!(prefix.as_deref(), Some("test"));

@@ -294,6 +294,139 @@ fn waiting_projects(width: f32) -> Session {
 }
 
 #[test]
+fn parked_project_keeps_pulls_but_leaves_badges_and_questions() {
+    for (width, label) in [(658., "658"), (1198., "1198")] {
+        let mut s = Session::sized(width, 689.);
+        let (store, id) = s.ask(None);
+        let path = s.dir.path().join("config.toml");
+        writeln!(
+            fs::File::create_new(&path).unwrap(),
+            "repos=['{0}/alpha','{0}/beta']",
+            s.dir.path().display()
+        )
+        .unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.model.as_mut().unwrap().config_path = path;
+        });
+        stub(
+            s.dir.path(),
+            &format!("case \"$PWD\" in */alpha) echo '{SAMPLE}';; *) echo '[]';; esac"),
+        );
+        s.shell.update(&mut s.app, Shell::start_pulls);
+        s.draw();
+        s.draw();
+        assert!(s.visible("repo 0 needs you 3"));
+        capture(&mut s, &format!("{label}-before"));
+        s.hit("Project picker");
+        s.draw();
+        s.hit("Park alpha");
+        s.draw();
+        assert!(s.visible("Parked") && s.visible("Bring back alpha"));
+        assert!(
+            !s.visible("alpha")
+                && !s.visible("alpha badge 3")
+                && !s.visible("All projects badge 2")
+        );
+        capture(&mut s, &format!("{label}-parked"));
+        s.hit("Choose alpha");
+        s.draw();
+        assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+        assert!(!s.visible("alpha"));
+        s.hit("Project picker");
+        s.draw();
+        s.hit("All projects");
+        s.draw();
+        assert!(!s.visible("Question alpha"));
+        s.shell.update(&mut s.app, |shell, _| {
+            assert_eq!(shell.ticket_repos().len(), 1);
+            assert!(shell.repo().is_some_and(|repo| repo.root.ends_with("beta")));
+        });
+        s.hit("Pull requests");
+        s.draw();
+        assert!(s.visible("Pull alpha #7"));
+        capture(&mut s, &format!("{label}-pulls"));
+        s.hit("Project picker");
+        s.draw();
+        s.hit("Bring back alpha");
+        s.draw();
+        assert!(s.visible("needs you alpha") && !s.visible("Parked"));
+        assert!(store.show(&id).unwrap().header.answer.is_none());
+    }
+}
+
+#[test]
+fn one_needs_you_count_opens_the_breakdown() {
+    for width in [658., 1198.] {
+        for mode in ["dark", "light"] {
+            let mut s = Session::sized(width, 689.);
+            s.ask(None);
+            let root = s.dir.path().join("alpha");
+            let steps = docket_core::steps::Steps::open(&root).unwrap();
+            steps
+                .create(None, "Check the preview", "Publish it", None, "t99")
+                .unwrap();
+            stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+            s.shell.update(&mut s.app, |shell, cx| {
+                let model = shell.model.as_mut().unwrap();
+                model.steps.insert(root, steps.list().unwrap());
+                if mode == "light" {
+                    model.theme = crate::theme::Theme::parse(
+                        "background='#ffffff'\nforeground='#202030'\nlighter_background='#eeeeff'\nselection='#ddddee'\nlight_foreground='#454555'\naccent='#2154aa'\nyellow='#865000'\nred='#ad2350'\ngreen='#006644'\nblue='#334488'",
+                    );
+                }
+                shell.start_pulls(cx);
+            });
+            s.draw();
+            s.draw();
+            capture(&mut s, &format!("{width}-{mode}"));
+            assert!(
+                !s.visible("alpha badge 4"),
+                "picker repeats the direct count"
+            );
+            s.hit("repo 0 needs you 4");
+            s.draw();
+            capture(&mut s, &format!("{width}-{mode}-details"));
+            assert!(s.visible("Approve"));
+            for label in ["Questions", "Your steps", "Pull requests", "Go"] {
+                assert!(s.visible(&format!("{label} badge 1")), "{label}");
+            }
+            s.hit("beta");
+            s.hit("Project picker");
+            s.draw();
+            assert!(!s.visible("alpha badge 1"));
+            s.hit("alpha badge 4");
+            s.draw();
+            assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+            assert!(s.visible("Approve") && !s.visible("Choose alpha"));
+        }
+    }
+}
+
+#[test]
+fn pull_decisions_do_not_use_ticket_status_colours() {
+    let mut s = Session::sized(658., 689.);
+    s.ask(None);
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    s.shell.update(&mut s.app, Shell::start_pulls);
+    s.draw();
+    s.draw();
+    s.hit("needs you alpha");
+    s.draw();
+    assert!(s.visible("Approve"));
+    let (png, colors) = s.shell.update(&mut s.app, |shell, _| {
+        (
+            shell.shot().unwrap(),
+            shell.model.as_ref().unwrap().theme.colors,
+        )
+    });
+    let frame = image::load_from_memory(&png).unwrap().into_rgb8();
+    for color in colors {
+        let [_, r, g, b] = color.to_be_bytes();
+        assert!(!frame.pixels().any(|p| p.0 == [r, g, b]), "{color:x}");
+    }
+}
+
+#[test]
 fn wide_project_badges() {
     let mut s = waiting_projects(1198.);
     capture(&mut s, "1198-badges");
@@ -310,6 +443,26 @@ fn wide_project_badges() {
         s.draw();
         assert_eq!(s.state().repo.as_deref(), Some(name));
         assert!(!s.visible(name));
+    }
+}
+
+#[test]
+fn parked_pin_does_not_take_a_shortcut_or_overflow_slot() {
+    for width in [658., 1198.] {
+        let mut s = waiting_projects(width);
+        s.hit("Project picker");
+        s.draw();
+        s.hit("Pin project-05");
+        s.list_key("escape");
+        s.shell.update(&mut s.app, |shell, cx| {
+            let model = shell.model.as_mut().unwrap();
+            model.parked.insert(s.dir.path().join("project-05"));
+            cx.notify();
+        });
+        s.draw();
+        assert!(!s.visible("project-05"));
+        assert!(s.visible("project-06"));
+        assert!(!s.visible("+2 more need you"));
     }
 }
 
