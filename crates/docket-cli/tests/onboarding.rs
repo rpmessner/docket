@@ -1,3 +1,4 @@
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
@@ -100,13 +101,14 @@ mod tests {
             .unwrap()
             .write_all(b"prefix='old'")
             .unwrap();
-        assert!(run(&["new", "task"]).status.success());
+        let task = ["new", "task", "--body", super::fixtures::proposal()];
+        assert!(run(&task).status.success());
         fs::remove_file(&config).unwrap();
         fs::File::create_new(&config)
             .unwrap()
             .write_all(b"prefix='other'")
             .unwrap();
-        assert!(run(&["new", "task"]).status.success());
+        assert!(run(&task).status.success());
         fs::remove_file(&config).unwrap();
         assert!(!run(&["init", "--adopt"]).status.success());
         assert!(!config.exists());

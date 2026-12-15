@@ -3,8 +3,18 @@ mod tests {
     use docket_core::{Repository, check, parse, print};
     use std::{fs, io::Write, path::Path};
 
-    const BASE: &str = include_str!("fixtures/canonical.ticket");
+    const BASE: &str = include_str!("fixtures/complete.ticket");
     const MARK: &str = r#"{"by":"owner","at":"2026-12-13T01:02:03Z"}"#;
+
+    fn child(
+        repo: &Repository,
+        title: &str,
+        parent: String,
+    ) -> std::io::Result<docket_core::Ticket> {
+        let mut ticket = repo.new_task(title.into(), Some(parent))?;
+        ticket.body = parse(BASE).map_err(std::io::Error::other)?.body;
+        Ok(ticket)
+    }
 
     fn marked(value: &str) -> String {
         BASE.replace(
@@ -481,8 +491,7 @@ mod tests {
             };
             triage(epic, Triage::Park);
             let receipt = (route != "new").then(|| triage(epic, Triage::MarkGo).1);
-            let task =
-                Repository::write(root, |r| r.new_task("Child".into(), Some(epic.into()))).unwrap();
+            let task = Repository::write(root, |r| child(r, "Child", epic.into())).unwrap();
             assert_eq!(task.id, id);
             if route != "new" {
                 assert_eq!(load().go_source(id).unwrap().id, epic);
@@ -541,16 +550,13 @@ mod tests {
         let mark = |id, enabled| load().edit_go(id, enabled, Some(Owner));
         mark("test-9", true).unwrap();
         let nested = Repository::write(root, |repo| {
-            let mut epic = repo.new_task("Nested".into(), Some("test-9".into()))?;
+            let mut epic = child(repo, "Nested", "test-9".into())?;
             epic.ticket_type = TicketType::Epic;
             Ok(epic)
         })
         .unwrap();
         mark(&nested.id, true).unwrap();
-        let leaf = Repository::write(root, |repo| {
-            repo.new_task("Leaf".into(), Some(nested.id.clone()))
-        })
-        .unwrap();
+        let leaf = Repository::write(root, |repo| child(repo, "Leaf", nested.id.clone())).unwrap();
         assert_eq!(load().go_source(&leaf.id).unwrap().id, nested.id);
         mark(&nested.id, false).unwrap();
         assert_eq!(load().go_source(&leaf.id).unwrap().id, "test-9");
@@ -687,6 +693,103 @@ mod tests {
                 proptest::prop_assert_eq!(approved, source);
             }
         }
+    }
+
+    #[test]
+    fn all_grants_recheck_reviewed_work_and_refuse_mixed_batches_atomically() {
+        use docket_core::{Role::Owner, Triage};
+        for route in [
+            "direct",
+            "ready",
+            "waiting",
+            "new",
+            "backlog",
+            "mark-go",
+            "bring-back",
+        ] {
+            let dir = batch_fixture();
+            let root = dir.path();
+            let load = || Repository::load(root).unwrap();
+            let id = "test-2";
+            let path = root.join("tickets/test-2.md");
+            let mut text = BASE.replace("test-1", id);
+            if matches!(route, "new" | "backlog" | "mark-go" | "bring-back") {
+                text = text.replace("status: open", "status: deferred");
+            }
+            rewrite(&path, &text);
+            let mut reviewed = load();
+            let ids = ["test-1".to_owned(), id.to_owned()].into();
+            let attempt = |repo: &mut Repository| match route {
+                "direct" | "backlog" => repo.edit_go(id, true, Some(Owner)),
+                "ready" => repo.mark_ready(&ids, None, Some(Owner)).map(drop),
+                "waiting" => repo.mark_waiting(&ids, None, Some(Owner)).map(drop),
+                "new" => repo.approve_new(id, Some(Owner)).map(drop),
+                _ => Repository::record_triage(
+                    root,
+                    id,
+                    if route == "mark-go" {
+                        Triage::MarkGo
+                    } else {
+                        Triage::BringBack
+                    },
+                    "",
+                    repo.get(id),
+                    Owner,
+                )
+                .map(drop),
+            };
+            let broken = text.replace("## Leaves alone", "## Other");
+            rewrite(&path, &broken);
+            assert!(attempt(&mut reviewed).is_err(), "stale {route}");
+            let error = attempt(&mut load()).unwrap_err().to_string();
+            assert!(
+                error.contains("Missing: ## Leaves alone."),
+                "{route}: {error}"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+            assert!(!root.join(".git/docket/go").exists(), "{route}");
+            for row in &ids {
+                assert!(load().go_source(row).is_none(), "{route} {row}");
+            }
+            rewrite(&path, &text);
+            attempt(&mut load()).unwrap();
+            assert_eq!(load().go_source(id).is_some(), route != "bring-back");
+        }
+    }
+
+    #[test]
+    fn legacy_own_and_inherited_go_survive_gaps_but_no_new_mark_is_granted() {
+        use docket_core::Role::Owner;
+        let dir = batch_fixture();
+        let root = dir.path();
+        for id in ["test-3", "test-7"] {
+            let path = root.join(format!("tickets/{id}.md"));
+            rewrite(
+                &path,
+                &fs::read_to_string(&path)
+                    .unwrap()
+                    .replace("## Touches", "## Other"),
+            );
+        }
+        let mut repo = Repository::load(root).unwrap();
+        for id in ["test-3", "test-7"] {
+            let before = repo.get(id).unwrap().clone();
+            let ids = [id.to_owned()].into();
+            assert!(repo.mark_ready(&ids, None, Some(Owner)).is_err());
+            assert!(repo.mark_waiting(&ids, None, Some(Owner)).is_err());
+            assert!(repo.approve_new(id, Some(Owner)).is_err());
+            for action in [docket_core::Triage::MarkGo, docket_core::Triage::BringBack] {
+                assert!(Repository::triage(root, id, action, Owner).is_err());
+            }
+            assert_eq!(Repository::load(root).unwrap().get(id), Some(&before));
+        }
+        let original = repo.get("test-3").unwrap().own_go().cloned();
+        repo.edit_go("test-3", true, Some(Owner)).unwrap();
+        assert_eq!(repo.get("test-3").unwrap().own_go(), original.as_ref());
+        assert!(repo.edit_go("test-7", true, Some(Owner)).is_err());
+        assert_eq!(repo.go_source("test-7").unwrap().id, "test-6");
+        repo.edit_go("test-3", false, Some(Owner)).unwrap();
+        assert!(repo.go_source("test-3").is_none());
     }
 
     #[test]

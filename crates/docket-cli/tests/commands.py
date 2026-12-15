@@ -9,6 +9,7 @@ import tomllib
 import unittest
 
 BINARY = sys.argv.pop(1)
+BODY = (Path(__file__).resolve().parents[2] / 'docket-core/tests/fixtures/complete.ticket').read_text().split('\n---\n\n', 1)[1]
 
 
 def ticket(ident, **changes):
@@ -17,7 +18,7 @@ def ticket(ident, **changes):
                  discovered_from=None, labels=[], created="2026-12-12", closed=None,
                  close_reason=None)
     facts.update(changes)
-    return "---\n" + "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in facts.items()) + "\n---\n\nHello.\n"
+    return "---\n" + "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in facts.items()) + "\n---\n\nHello.\n" + BODY
 
 
 class Commands(unittest.TestCase):
@@ -670,7 +671,7 @@ esac
         self.assertEqual(result["related"], ["other-1", "other-9"])
         self.assertEqual(result["supersedes"], [])
         self.assertIsNone(result["parent"])
-        self.assertEqual(result["body"], 'Hello.\n\n---\nBody delimiter stays.\n')
+        self.assertEqual(result["body"], 'Hello.\n' + BODY + '\n---\nBody delimiter stays.\n')
 
     def test_yaml_aliases_resolve_to_typed_lists(self):
         text = ticket("test-1").replace('related: []', 'related: &ids [test-1]').replace('supersedes: []', 'supersedes: *ids')
@@ -684,7 +685,7 @@ esac
         (self.root / "tickets/test-1.md").write_bytes(text.encode())
         result = self.read("show", "test-1")
         self.assertIsNone(result["kind"])
-        self.assertEqual(result["body"], '\r\nHello.\r\n')
+        self.assertEqual(result["body"], '\r\nHello.\r\n' + BODY.replace('\n', '\r\n'))
 
     def test_one_bad_file_stops_every_read_and_reports_the_file(self):
         self.put("test-good")
