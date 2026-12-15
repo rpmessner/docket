@@ -51,7 +51,8 @@ mod tests {
             ["approvals", "pulls", "remote", "requests.json", "sent-back"]
         );
         assert_eq!(facts.config, root.join("docket/config.toml"));
-        assert_eq!(facts.owner_flags, ["--owner", "--ryan"]);
+        // commands.py checks the deprecated spelling alongside its parser behavior.
+        assert!(facts.owner_flags.iter().any(|flag| flag == "--owner"));
         assert_eq!(
             facts.owner_commands,
             [

@@ -143,7 +143,7 @@ class Commands(unittest.TestCase):
         root = Path(__file__).resolve().parents[3]
         name = 'ry' + 'an'
         allowed = {
-            'crates/docket-cli/src/args.rs': [f'arg == "--{name}"'],
+            'crates/docket-cli/src/args.rs': [f'const OWNER_ALIAS: &str = "--{name}";'],
             'crates/docket-core/src/codec.rs': [f'Some("owner" | "{name}")'],
             'crates/docket-cli/tests/commands.py': [f"old = '--{name}'", f"by='{name}'"],
         }
@@ -165,6 +165,8 @@ class Commands(unittest.TestCase):
         old = '--ryan'
         with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), PATH='/usr/bin'):
             os.environ.pop('HC_TERMINAL_ID', None)
+            facts = self.read('guard', 'paths', '--json')
+            self.assertEqual(facts['owner_flags'], ['--owner', old])
             for verb in ['done', 'cannot-do']:
                 result = self.run_cli('step', verb, 'test-s-0123456789abcdef', old)
                 self.assertNotEqual(result.returncode, 0)
