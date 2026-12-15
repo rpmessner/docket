@@ -149,10 +149,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "pull show",
         "Check the live pull and show watched approval history.",
         "<url>",
-        "Local watch receipts do not report merge state. The live verdict is a preview,\nnot merge permission. For repos with tickets verify the answered question.",
+        "Only an owner receipt for the exact open URL and current head counts.\nQuestions and legacy watch receipts are history only.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
-        "Top-level approved is watched history. verdict checks the live head for repos and watch entries."
+        "version, pull, head, approved and reason. Require version 1, exact URL and head, approved true and reason owner_approved."
     ),
     command!(
         Read,
