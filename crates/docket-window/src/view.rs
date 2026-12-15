@@ -394,6 +394,7 @@ impl Render for Shell {
         let mut body = self.panes(t, window, cx);
         let mut notices = div()
             .id("notices")
+            .text_color(rgb(t.needs_you))
             .track_scroll(&self.scroll.notices)
             .max_h(px(120.))
             .overflow_y_scroll();

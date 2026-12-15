@@ -360,7 +360,11 @@ impl Shell {
             .h(px(44.))
             .px(px(8.))
             .rounded(px(7.))
-            .child(t.state_mark(r.state))
+            .child(if color == t.color(r.state) {
+                t.state_mark(r.state)
+            } else {
+                Theme::spot(color)
+            })
             .cursor_pointer()
             .text_size(px(13.))
             .when(self.selected.as_ref() == Some(&id), |d| {

@@ -148,10 +148,14 @@ impl Shell {
             .as_ref()
             .map_or_else(|| "Local".to_owned(), |n| format!("Local  {n}"));
         let mut bar = row().flex_none().gap_1().child(
-            t.button_frame("machine-local", selected.is_none())
+            t.button_frame("machine-local", false)
                 .items_center()
                 .gap(px(9.))
-                .bg(rgb(t.border))
+                .bg(rgb(if selected.is_none() {
+                    t.border
+                } else {
+                    t.chrome
+                }))
                 .border_0()
                 .rounded(px(7.))
                 .h(px(28.))
@@ -713,7 +717,25 @@ fn status(d: &Decision) -> String {
     }
 }
 fn feedback(mut card: Div, d: &Decision, t: Theme, cx: &Context<Shell>, editable: bool) -> Div {
-    card = card.child(line(status(d)));
+    let color = match d.phase {
+        Phase::Sent | Phase::Retiring => t.colors[0],
+        Phase::Confirmed
+            if matches!(
+                d.result,
+                Some(Outcome::Confirmed {
+                    notice: Notice::Failed | Notice::Unknown,
+                    ..
+                })
+            ) =>
+        {
+            t.needs_you
+        }
+        Phase::Confirmed => t.closed,
+        Phase::Refused => t.colors[2],
+        Phase::Draft => t.muted,
+        Phase::Changed | Phase::Retryable | Phase::Unknown => t.needs_you,
+    };
+    card = card.child(line(status(d)).text_color(rgb(color)));
     if !editable && !d.text.is_empty() {
         let text = d.text.clone();
         card =

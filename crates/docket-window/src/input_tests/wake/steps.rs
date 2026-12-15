@@ -443,7 +443,7 @@ fn offline_receipt_leaves_connection_detail_to_footer() {
     let first = &store.list().unwrap()[0];
     s.hit(&format!("Done {}", first.id));
     s.draw();
-    s.bounds("receipt test-2 · Done · Failed");
+    s.assert_ink("receipt test-2 · Done · Failed", |t| t.colors[2]);
     s.shell.update(&mut s.app, |shell, _| {
         let root = shell.checkout_root().unwrap();
         assert!(shell.connection_text(root, false).is_some());

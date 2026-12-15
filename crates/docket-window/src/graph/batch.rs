@@ -164,7 +164,7 @@ impl Viewport {
                     let count = receipt.ids().len();
                     row = row.child(
                         div()
-                            .text_color(rgb(t.foreground))
+                            .text_color(rgb(t.closed))
                             .child(format!("Approved {count}")),
                     );
                     "Undo".to_owned()

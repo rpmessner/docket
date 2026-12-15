@@ -377,6 +377,7 @@ impl<'a> Prose<'a> {
                     .collect();
                 row.child(
                     area.rounded_md()
+                        .map(crate::hit!("code block"))
                         .bg(rgb(self.theme.well))
                         .p_2()
                         .font_family(self.mono)

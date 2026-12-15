@@ -20,7 +20,7 @@ fn pull_color(t: Theme, state: State) -> u32 {
 }
 
 fn pull_block(t: Theme, color: u32, source: String, screenshots: Option<Div>) -> Div {
-    let project = source.split_whitespace().last().unwrap_or_default();
+    let project = source.rsplit(" · ").next().unwrap_or_default();
     let label = div()
         .flex()
         .items_center()
@@ -85,19 +85,21 @@ fn pull_summary(title: Div, meta: Div) -> Div {
 fn earlier_receipt(t: Theme, label: String) -> Div {
     div()
         .text_sm()
-        .text_color(rgb(t.accent))
+        .text_color(rgb(t.needs_you))
         .map(crate::hit!(label.clone()))
         .child(label)
 }
 
 fn approval_receipt(t: Theme, receipt: Option<&Receipt>, parked: bool) -> Div {
-    let message = match receipt {
-        Some(Receipt::Telling(target)) => format!("Approved ✓ · telling {target}…"),
-        Some(Receipt::Sent(target)) => format!("Approved ✓ · sent to {target}"),
-        Some(Receipt::Failed(target)) => format!("Approved ✓ · notice not delivered to {target}"),
-        Some(Receipt::Local) if parked => "Approved ✓ · project parked".into(),
-        Some(Receipt::Local) => "Approved ✓ · no coordinator to tell".into(),
-        Some(Receipt::Unsaved(_) | Receipt::Saving) | None => "Approved ✓".into(),
+    let (message, color) = match receipt {
+        Some(Receipt::Telling(target)) => (format!("· telling {target}…"), t.colors[0]),
+        Some(Receipt::Sent(target)) => (format!("· sent to {target}"), t.closed),
+        Some(Receipt::Failed(target)) => {
+            (format!("· notice not delivered to {target}"), t.needs_you)
+        }
+        Some(Receipt::Local) if parked => ("· project parked".into(), t.muted),
+        Some(Receipt::Local) => ("· no coordinator to tell".into(), t.needs_you),
+        Some(Receipt::Unsaved(_) | Receipt::Saving) | None => (String::new(), t.closed),
     };
     div()
         .flex()
@@ -106,7 +108,11 @@ fn approval_receipt(t: Theme, receipt: Option<&Receipt>, parked: bool) -> Div {
         .text_size(gpui::px(11.))
         .text_color(rgb(t.closed))
         .child(Icon::Approved.draw(13., t.closed))
-        .child(message.replacen("Approved ✓", "Approved on Local", 1))
+        .child("Approved on Local")
+        .when(!message.is_empty(), |d| {
+            d.flex_wrap()
+                .child(div().text_color(rgb(color)).child(message))
+        })
 }
 
 impl Shell {
@@ -188,7 +194,8 @@ impl Shell {
             let name = crate::model::name(&root);
             let url = p.url.clone();
             let questions = self.checkout_questions(&root);
-            let status = match p.decision(cache.approved(p)) {
+            let state = p.decision(cache.approved(p));
+            let status = match state {
                 State::Approved => "Approved",
                 State::Mergeable => "Ready",
                 State::Draft => "Draft",
@@ -200,6 +207,8 @@ impl Shell {
             list = list.child(
                 div()
                     .id(("combined-pull", i))
+                    .border_l(gpui::px(3.))
+                    .border_color(rgb(pull_color(t, state)))
                     .p_3()
                     .rounded_md()
                     .bg(rgb(t.surface))
@@ -271,6 +280,7 @@ impl Shell {
                     .justify_center()
                     .size(gpui::px(26.))
                     .rounded(gpui::px(7.))
+                    .hover(|d| d.bg(rgb(t.surface)))
                     .child(Icon::Refresh.draw(15., t.muted))
                     .on_click(cx.listener(|shell, _, _, cx| {
                         shell.pull_click("Refresh");
@@ -508,6 +518,7 @@ impl Shell {
                     .items_center()
                     .child(
                         t.pill(t.colors[2])
+                            .map(crate::hit!("sent back"))
                             .gap_1()
                             .child(Icon::Left.draw(13., t.colors[2]))
                             .child("Sent back"),

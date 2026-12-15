@@ -71,7 +71,7 @@ impl Shell {
         Some(
             t.button("builds", text, self.limits == State::Open)
                 .h(gpui::px(28.))
-                .bg(rgb(t.chrome))
+                .when(self.limits == State::Closed, |b| b.bg(rgb(t.chrome)))
                 .border_0()
                 .text_size(gpui::px(11.8))
                 .when(

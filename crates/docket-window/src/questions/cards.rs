@@ -61,8 +61,18 @@ fn question_frame(t: Theme) -> Div {
         .border_1()
         .border_color(rgb(t.border))
 }
-fn title_line(title: impl IntoElement) -> Div {
+fn title_line(t: Theme, kind: Kind, title: impl IntoElement) -> Div {
+    let icon = match kind {
+        Kind::Confirm => Icon::Approved,
+        Kind::Design | Kind::Choice | Kind::Multi => Icon::Layers,
+        Kind::Text => Icon::Pen,
+    };
     div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_color(rgb(t.foreground))
+        .child(icon.draw(14., t.muted))
         .text_size(px(15.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title)
@@ -74,6 +84,7 @@ fn recommendation(t: Theme, text: impl IntoElement) -> Div {
         .gap_2()
         .child(
             t.pill(t.accent)
+                .map(crate::hit!("recommendation"))
                 .rounded(px(6.))
                 .h(px(20.))
                 .px(px(7.))
@@ -458,7 +469,7 @@ impl Shell {
             .p_3()
             .flex_none()
             .child(meta)
-            .child(title_line(h.title.clone()).map(crate::hit!(h.title.clone())))
+            .child(title_line(t, h.kind, h.title.clone()).map(crate::hit!(h.title.clone())))
             .child(q.ask.clone());
         for option in &h.options {
             card = card.child(format!("• {option}"));
@@ -508,7 +519,13 @@ impl Shell {
                 }),
             )
             .when(exit.is_some(), Styled::h_full)
-            .border_color(rgb(t.border))
+            .border_color(rgb(if exit.is_some() {
+                t.muted
+            } else if self.desk.question.as_ref() == Some(id) {
+                t.accent
+            } else {
+                t.border
+            }))
             .text_size(px(13.))
             .text_color(rgb(t.muted))
             .child(
@@ -527,22 +544,7 @@ impl Shell {
                         d.child(t.pill(t.needs_you).child("Needs you"))
                     }),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_color(rgb(t.foreground))
-                    .child(
-                        (match h.kind {
-                            Kind::Confirm => Icon::Approved,
-                            Kind::Design | Kind::Choice | Kind::Multi => Icon::Layers,
-                            Kind::Text => Icon::Pen,
-                        })
-                        .draw(14., t.muted),
-                    )
-                    .child(title_line(Questions.plain(cx, h.title.clone()))),
-            )
+            .child(title_line(t, h.kind, Questions.plain(cx, h.title.clone())))
             .child(if exit.is_some() {
                 Questions.plain(cx, q.ask.clone())
             } else {
@@ -764,7 +766,11 @@ impl Shell {
                     .rounded_md()
                     .p_2()
                     .cursor_pointer()
-                    .bg(rgb(t.background))
+                    .bg(rgb(if marked {
+                        t.wash(t.accent, 15)
+                    } else {
+                        t.background
+                    }))
                     .text_color(rgb(t.accent))
                     .hover(|d| d.bg(rgb(t.border)))
                     .child(format!("{mark}  {opt}"))

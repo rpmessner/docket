@@ -50,7 +50,7 @@ pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful
             |d| {
                 d.h(gpui::px(28.))
                     .px(gpui::px(4.))
-                    .gap(gpui::px(4.))
+                    .gap(gpui::px(3.))
                     .rounded(gpui::px(7.))
                     .when(active, |d| d.bg(rgb(t.border)))
             },

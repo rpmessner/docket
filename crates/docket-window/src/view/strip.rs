@@ -8,7 +8,6 @@ use std::ops::Range;
 
 // Each hidden side reserves the same space regardless of the count.
 const EDGE: u32 = 40;
-const GAP: u32 = 0;
 
 pub(super) struct Item {
     pub label: &'static str,
@@ -33,21 +32,16 @@ impl Item {
 fn end(widths: &[u32], start: usize, width: u32) -> usize {
     let mut used = 8_u32;
     if start > 0 {
-        used = used.saturating_add(EDGE).saturating_add(GAP);
+        used = used.saturating_add(EDGE);
     }
     let mut end = start.saturating_add(1);
     for (i, w) in widths.iter().enumerate().skip(start) {
         used = used.saturating_add(*w);
         let next = i.saturating_add(1);
-        let reserve = if next == widths.len() {
-            0
-        } else {
-            EDGE.saturating_add(GAP)
-        };
+        let reserve = if next == widths.len() { 0 } else { EDGE };
         if used.saturating_add(reserve) <= width {
             end = next;
         }
-        used = used.saturating_add(GAP);
     }
     end
 }

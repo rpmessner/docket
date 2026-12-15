@@ -375,7 +375,7 @@ impl Shell {
             .id(SharedString::from(format!("approved-{id}")))
             .map(crate::hit!(format!("{label} {id}")))
             .cursor_pointer()
-            .text_color(rgb(t.accent))
+            .text_color(rgb(t.foreground))
             .hover(Styled::underline)
             .child(GoText.plain(cx, row.ticket.title.clone()))
             .on_click(cx.listener(move |s, _, _, cx| {
@@ -395,7 +395,16 @@ impl Shell {
                         t.muted
                     }))
                     .child(GoText.plain(cx, format!("{} · {label}", row.ticket.id)))
-                    .children(go),
+                    .when_some(go, |d, label| {
+                        d.child(
+                            line()
+                                .gap_1()
+                                .items_center()
+                                .text_color(rgb(t.closed))
+                                .child(Icon::Approved.draw(13., t.closed))
+                                .child(label),
+                        )
+                    }),
             )
             .child(title)
             .when_some(
@@ -494,7 +503,12 @@ impl Shell {
                 .px_3()
                 .pt_2()
                 .when_some(receipt, |bar, saved| {
-                    bar.child(line().child(saved.message()).child(Self::go_undo(t, cx)))
+                    bar.child(
+                        line()
+                            .text_color(rgb(t.closed))
+                            .child(saved.message())
+                            .child(Self::go_undo(t, cx)),
+                    )
                 })
                 .when_some(self.go.error.clone(), |bar, message| {
                     bar.child(
@@ -619,6 +633,10 @@ impl Shell {
             .px(px(8.))
             .py(px(6.))
             .rounded(px(7.))
+            .when(
+                needs_you && state == State::Ready && !matches!(self.go.preview, Preview::Off),
+                |r| r.bg(rgb(t.wash(t.accent, 9))),
+            )
             .gap_1()
             .child(
                 div()
