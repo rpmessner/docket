@@ -303,6 +303,82 @@ fn parent_numbers_use_the_epic_not_the_child() {
     s.copy_number("test-1");
 }
 
+fn owner_wait() -> (Session, String) {
+    let mut s = Session::sized(658., 1400.);
+    let root = s.dir.path().join("alpha");
+    fs::File::create_new(root.join("docket.toml"))
+        .unwrap()
+        .write_all(b"prefix='test'\n")
+        .unwrap();
+    let id = "test-2";
+    fs::File::create_new(root.join("tickets/test-2.md"))
+        .unwrap()
+        .write_all(COMPLETE.replace("test-1", id).as_bytes())
+        .unwrap();
+    let mut repo = Repository::load(&root).unwrap();
+    repo.edit_go(id, true, Some(Owner)).unwrap();
+    repo.hold(id, "Move this ticket to Backlog.", "owner", "t99", &[])
+        .unwrap();
+    let repo = Repository::load(&root).unwrap();
+    let ticket = repo.get(id).unwrap();
+    assert_eq!(ticket.status(), docket_core::Status::Open);
+    assert!(ticket.parent.is_none() && ticket.blocked_by.is_empty() && ticket.own_go().is_some());
+    assert!(repo.owner_hold(id, None).is_some());
+    let mut model = Model::default();
+    model.add_repo(repo);
+    model.add_repo(Repository::load(&s.dir.path().join("beta")).unwrap());
+    let [step] = model.steps[&root].as_slice() else {
+        panic!("expected one owner step")
+    };
+    assert_eq!(step.state, docket_core::steps::State::Open);
+    assert_eq!(step.ticket.as_deref(), Some(id));
+    let link = format!("{} link {id}", step.id);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model = Some(model);
+        shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
+    });
+    s.draw();
+    s.hit("Decisions");
+    (s, link)
+}
+
+#[test]
+fn owner_wait_project_approved_and_step_can_park() {
+    let (mut s, _) = owner_wait();
+    s.hit("Work approvals");
+    s.bounds("Approved 1");
+    s.bounds("Waiting on you test-2");
+    s.hit("Move to Backlog test-2");
+    s.bounds("Moved test-2 to Backlog and removed Go.");
+    let (mut s, link) = owner_wait();
+    s.hit("Your steps");
+    s.hit(&link);
+    s.bounds("reader Approved");
+    s.hit("Approval");
+    s.hit("Move to Backlog");
+    s.bounds("reader Backlog");
+}
+
+#[test]
+fn owner_wait_all_projects_requires_choosing_a_project_to_park() {
+    let (mut s, _) = owner_wait();
+    s.hit("Project picker");
+    s.hit("All projects");
+    assert!(s.state().all_projects);
+    s.bounds("Questions");
+    s.bounds("Pull requests");
+    for hidden in ["Work approvals", "Your steps", "Answered"] {
+        assert!(!s.visible(hidden));
+    }
+    s.hit("alpha");
+    assert!(!s.state().all_projects);
+    s.hit("Work approvals");
+    s.bounds("Approved 1");
+    s.bounds("Waiting on you test-2");
+    s.hit("Move to Backlog test-2");
+    s.bounds("Moved test-2 to Backlog and removed Go.");
+}
+
 fn pending_design(s: &mut Session) {
     s.ask(None);
     s.shell.update(&mut s.app, |shell, _| {

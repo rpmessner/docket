@@ -97,7 +97,7 @@ pub(super) struct Desk {
     pub engaged: Option<String>,
     pub preview: crate::evidence::Evidence,
     pub step_preview: crate::evidence::Evidence,
-    pub return_to_steps: bool,
+    return_to_decisions: bool,
     pub image_question: Option<String>,
     covered_image: Option<(crate::viewer::Viewer, Option<String>)>,
     pub pull: Option<String>,
@@ -112,7 +112,7 @@ impl Default for Desk {
             engaged: None,
             preview: crate::evidence::Evidence::default(),
             step_preview: crate::evidence::Evidence::default(),
-            return_to_steps: false,
+            return_to_decisions: false,
             image_question: None,
             covered_image: None,
             pull: None,
@@ -141,6 +141,16 @@ impl Shell {
         }
         Ok(())
     }
+    pub(super) fn open_decision_ticket(&mut self, id: &str) -> Result<(), String> {
+        let event = if self.screen.graph() {
+            navigation::Event::Toggle
+        } else {
+            navigation::Event::Pick
+        };
+        self.pointer_transition(event, Some(id.to_owned()))?;
+        self.desk.return_to_decisions = true;
+        Ok(())
+    }
     pub(super) fn route_reader(&mut self, event: navigation::Event, next: navigation::State) {
         use navigation::Event as Nav;
         self.desk.step_preview.clear();
@@ -152,8 +162,8 @@ impl Shell {
         {
             self.desk.decision = closed.to;
         }
-        let from_steps = !next.drawer() && std::mem::take(&mut self.desk.return_to_steps);
-        let pane = if (from_go || from_steps) && event == Nav::Close && !next.drawer() {
+        let from_card = !next.drawer() && std::mem::take(&mut self.desk.return_to_decisions);
+        let pane = if (from_go || from_card) && event == Nav::Close && !next.drawer() {
             Event::Decisions
         } else if event == Nav::Switch {
             if !reading {

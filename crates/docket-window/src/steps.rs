@@ -376,13 +376,7 @@ impl Shell {
                 true,
                 move |s, cx| {
                     if ticket {
-                        let event = if s.screen.graph() {
-                            crate::Event::Toggle
-                        } else {
-                            crate::Event::Pick
-                        };
-                        s.evidence.error = s.pointer_transition(event, Some(target.clone())).err();
-                        s.desk.return_to_steps = s.evidence.error.is_none();
+                        s.evidence.error = s.open_decision_ticket(&target).err();
                     } else {
                         s.open_step_link(&target);
                     }
