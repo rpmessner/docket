@@ -81,35 +81,35 @@ pub(super) fn choice(name: &str, link: &Link, tab: &str) -> String {
     }
 }
 
-fn coordinator_button(t: Theme, id: &'static str, name: &str) -> gpui::Stateful<Div> {
-    let text = gpui::StyledText::new(name.to_owned());
-    // Only the name participates in truncation. GPUI measures the glyphs
-    // against both the available space and the normal button's name budget.
-    let project = div()
+pub(super) fn message(
+    id: &'static str,
+    text: String,
+    t: Theme,
+    cx: &Context<Shell>,
+) -> gpui::Stateful<Div> {
+    summary_label(id, text.clone(), cx)
+        .tooltip(move |_, cx| cx.new(|_| Tip(text.clone(), t)).into())
+}
+
+fn summary_label(id: &'static str, text: String, cx: &Context<Shell>) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
         .min_w_0()
-        .max_w(px(94.))
-        .text_ellipsis_middle()
-        .map(crate::hit!("coordinator name"));
-    #[cfg(test)]
-    let project = project.child(crate::input_tests::text_target(
-        "coordinator name",
-        text.layout().clone(),
-    ));
-    t.button_frame(id, false)
-        .map(crate::hit!(format!("Coordinator: {name}")))
-        .flex_none()
-        .h(px(24.))
-        .rounded(px(6.))
-        .px(px(10.))
-        .max_w_full()
-        .gap(px(3.))
-        .child(
-            div()
-                .flex_none()
-                .map(crate::hit!("coordinator prefix"))
-                .child("Coordinator:"),
-        )
-        .child(project.child(text))
+        .truncate()
+        .map(crate::hit!(text.clone()))
+        .child(crate::selection::Pane::Status.plain(cx, text))
+}
+
+fn coordinator_row(t: Theme, compact: bool) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .min_w(px(if compact { 80. } else { 222. }))
+        .gap(px(if compact { 3. } else { 6. }))
+        .when(!compact, |row| {
+            row.child(crate::theme::Icon::Terminal.draw(16., t.muted))
+        })
+        .map(crate::hit!("coordinator group"))
 }
 
 fn absent(root: &Path) -> String {
@@ -227,48 +227,46 @@ impl Shell {
         root: &Path,
         t: Theme,
         cx: &Context<Self>,
-    ) -> Option<(Div, bool)> {
+    ) -> Option<Div> {
         let link = self.link(root)?;
-        let status = crate::selection::Pane::Status;
-        let mut group = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .text_sm()
-            .max_w_full();
+        let compact = self.compact_footer();
+        let mut group = coordinator_row(t, compact);
         if let Some((_, reason)) = self.connections.errors.get(root) {
             group = group.child(
-                div()
-                    .map(crate::hit!(reason.clone()))
-                    .text_color(rgb(t.colors[2]))
-                    .child(status.plain(cx, reason.clone())),
+                message("connection-error", reason.clone(), t, cx).text_color(rgb(t.colors[2])),
             );
         }
         let text = self.connection_text(root, false)?;
         if self.progress(link).is_some() {
-            return Some((group.child(status.plain(cx, text)), false));
+            return Some(group.child(message("progress", text, t, cx)));
         }
         let state = link.state(self.delivery_trouble(root));
         let focus = state.can_focus();
         let warning = self.coordinator_warning(root).is_some();
         let launcher = self.model.as_ref()?.routing.launcher(root);
-        let show_status = !focus || warning || !link.stale.is_empty() || launcher.is_none();
-        if show_status {
-            group = group.child(
-                div()
-                    .max_w_full()
-                    .map(crate::hit!(text.clone()))
-                    .when(warning, |d| {
-                        d.map(crate::hit!("coordinator warning"))
-                            .text_color(rgb(t.needs_you))
-                    })
-                    .child(status.plain(cx, text.clone())),
-            );
+        if state == State::Offline && !compact {
+            group = group.gap(px(10.)).min_w_0();
         }
-        let (id, label, event) = if focus {
-            let label = if show_status { "Focus".into() } else { text };
-            ("focus-coordinator", label, Event::Focus)
+        let summary = if state == State::Offline && text == "Cannot verify sessions in Herdr." {
+            "Herdr offline"
+        } else if state == State::Uncovered && text == absent(root) {
+            "No coordinator"
+        } else if compact && focus && !warning {
+            text.strip_prefix("Coordinator: ").unwrap_or(&text)
+        } else {
+            &text
+        };
+        group = group.child(
+            summary_label("connection", summary.to_owned(), cx)
+                .map(crate::hit!("coordinator status"))
+                .when(warning, |d| d.map(crate::hit!("coordinator warning")))
+                .when(warning || state == State::Offline, |d| {
+                    d.text_color(rgb(t.colors[0]))
+                })
+                .tooltip(move |_, cx| cx.new(|_| Tip(text.clone(), t)).into()),
+        );
+        let (id, label, event): (_, String, _) = if focus {
+            ("focus-coordinator", "Focus".into(), Event::Focus)
         } else if state.can_resume() {
             (
                 "resume-coordinator",
@@ -278,37 +276,44 @@ impl Shell {
         } else if state.can_start() {
             ("status-start", "Start coordinator".into(), Event::Start)
         } else {
-            return Some((group, false));
+            return Some(group);
         };
         let Some(launcher) = launcher else {
-            return Some((
-                group.child(status.plain(cx, "Launcher needed. Set coordinator_start.")),
-                false,
-            ));
+            return Some(
+                group.child(
+                    message(
+                        "launcher-needed",
+                        "Launcher needed. Set coordinator_start.".into(),
+                        t,
+                        cx,
+                    )
+                    .text_color(rgb(t.colors[0])),
+                ),
+            );
         };
         if event == Event::Start && self.connections.visible.as_deref() == Some(root) {
             if self.connections.checking.is_some() {
-                return Some((group, false));
+                return Some(group);
             }
             if let Some(program) = launcher.file_name().and_then(|p| p.to_str()) {
                 let runs = format!("Runs {program}");
-                group = group.child(
-                    div()
-                        .map(crate::hit!(runs.clone()))
-                        .text_xs()
-                        .child(status.plain(cx, runs)),
-                );
+                group = group.child(message("launcher", runs, t, cx).text_xs());
             }
         }
-        let named = focus && !show_status;
-        let button = if named {
-            coordinator_button(t, id, link.name.as_deref().or(link.route.address())?)
+        let short = if compact {
+            label.trim_end_matches(" coordinator").to_owned()
         } else {
-            t.button(id, label, false).max_w_full().truncate()
+            label.clone()
         };
+        let button = crate::kit::secondary(t, id, short, crate::kit::State::Rest)
+            .aria_label(label.clone())
+            .when(compact, |b| {
+                b.px(px(3.))
+                    .tooltip(move |_, cx| cx.new(|_| Tip(label.clone(), t)).into())
+            });
         let address = link.route.own_address().map(str::to_owned);
         let path = root.to_owned();
-        Some((
+        Some(
             group.child(button.on_click(cx.listener(move |shell, _, _, cx| {
                 if !focus
                     || shell.link(&path).and_then(|l| l.route.own_address()) == address.as_deref()
@@ -316,8 +321,7 @@ impl Shell {
                     shell.coordinator_action(&path, event, cx);
                 }
             }))),
-            named,
-        ))
+        )
     }
 
     // Opening Go must not expose a Start button from an earlier poll. Leaving
