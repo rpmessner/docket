@@ -53,7 +53,7 @@ fn chart_list(width: u16, body: &str) -> Session {
     stub(
         dir,
         &format!(
-            "case \"$*\" in *after.png*) pic=peak;; *456*) pic=notice;; *) pic=base;; esac\nexec /usr/bin/dd if='{}/'\"$pic\".png status=none",
+            "case \"$*\" in *after.png*) pic=peak;; *456*) pic=notice;; *) pic=base;; esac\nexec /bin/cat '{}/'\"$pic\".png",
             dir.display()
         ),
     );
@@ -70,6 +70,11 @@ fn paired_pull_changes() {
         let mut s = chart_list(width, &body);
         s.hit("View 3 screenshots");
         s.draw();
+        assert_eq!(
+            s.state().viewer.as_deref(),
+            Some(FIRST),
+            "{width}: open chart"
+        );
         assert!(!s.visible("Before"));
         if width == 1198 {
             assert!(s.bounds("Single").left() > px(500.));
@@ -122,6 +127,11 @@ fn paired_preference_survives_single_fallback() {
         });
         s.hit("View 2 screenshots");
         s.draw();
+        assert_eq!(
+            s.state().viewer.as_deref(),
+            Some(FIRST),
+            "{width}: open chart"
+        );
         capture(&mut s, width.into(), "pull-fallback");
         assert!(s.visible("No complete Before / After rows. Showing single screenshots."));
         s.hit("Paired");
