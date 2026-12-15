@@ -182,8 +182,7 @@ fn reader_approval_and_undo() {
     assert!(s.visible("Remove Go"));
     s.list_key("escape");
     assert!(!s.visible("Remove Go"));
-    s.hit("Approval");
-    s.draw();
+    assert!(s.visible("Move to Backlog"));
     s.hit("Move to Backlog");
     s.draw();
     assert!(s.visible("reader Backlog"));
@@ -208,8 +207,6 @@ fn approval_menu_keyboard_and_build_lock() {
     s.hit("Move to Backlog");
     s.draw();
     assert!(s.visible("reader Approved"));
-    s.hit("Approval");
-    s.draw();
     assert!(!s.visible("Remove Go"));
 }
 
@@ -258,10 +255,14 @@ fn reader_unmarked_park_then_approve() {
     let mut s = Session::sized(658., 800.);
     s.hit("test-1.1");
     assert!(s.visible("reader Not decided"));
-    s.reader_action("Move to Backlog");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
+    });
+    s.draw();
+    s.hit("Move to Backlog");
     s.list_key("escape");
     assert!(s.visible("Approval"));
-    s.reader_action("Move to Backlog");
+    s.hit("Move to Backlog");
     s.list_key("enter");
     let root = s.dir.path().join("alpha");
     let load = || Repository::load(&root).unwrap();
@@ -354,7 +355,6 @@ fn owner_wait_project_approved_and_step_can_park() {
     s.hit("Your steps");
     s.hit(&link);
     s.bounds("reader Approved");
-    s.hit("Approval");
     s.hit("Move to Backlog");
     s.bounds("reader Backlog");
 }

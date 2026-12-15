@@ -226,7 +226,13 @@ impl Shell {
                     div()
                         .id("reader-title")
                         .flex_none()
-                        .max_h(px(90.))
+                        // Allow seven lines at the minimum split, reserving space for
+                        // stacked actions, their menu and the body in short windows.
+                        .max_h(if self.size.height < px(600.) {
+                            px(90.)
+                        } else {
+                            px(210.)
+                        })
                         .overflow_y_scroll()
                         .text_size(px(18.))
                         .font_weight(FontWeight::BOLD)
