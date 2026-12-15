@@ -140,7 +140,7 @@ fn chart_image(dir: &Path) {
     stub(
         dir,
         &format!(
-            "if [ \"$1\" = api ]; then exec /usr/bin/dd if='{}/chart.png' status=none; fi\necho '[]'",
+            "if [ \"$1\" = api ]; then exec /bin/cat '{}/chart.png'; fi\necho '[]'",
             dir.display()
         ),
     );
