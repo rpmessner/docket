@@ -6,8 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 mod cards;
 pub(crate) use cards::Inputs;
-// Enable in normal builds when the approved card layout is wired up.
-#[cfg(test)]
 mod design;
 mod feedback;
 
@@ -23,6 +21,7 @@ struct Notice {
 }
 #[derive(Default)]
 pub(super) struct Inbox {
+    design: Option<design::Review>,
     pub(super) editors: BTreeMap<String, Entity<Editor>>,
     marked: BTreeMap<String, BTreeSet<usize>>,
     notices: BTreeMap<String, Notice>,
@@ -58,6 +57,7 @@ impl Inbox {
             exits: std::mem::take(&mut self.exits),
             highlight: self.highlight,
             snapshot: true,
+            design: self.design.clone(),
             answers: answered::Panel::restore(&self.answers.position()),
             marked: self.marked.clone(),
             notices: self.notices.clone(),
@@ -156,6 +156,7 @@ impl Shell {
             self.desk.question = None;
             self.desk.engaged = None;
         }
+        self.prepare_design(cx);
         if self.desk.answers != answered::State::Waiting {
             if self.desk.answers == answered::State::List && self.answered_count() > 0 {
                 self.inbox.answers.prepare(t, cx);
@@ -261,8 +262,15 @@ impl Shell {
             })
             .count()
     }
-    fn respond(&mut self, id: &str, r: Response) -> Result<(), String> {
+    fn response_card(&self, id: &str, response: &Response) -> Result<&Question, String> {
         let q = self.question(id).ok_or("question removed")?;
+        if q.header.kind == Kind::Design {
+            self.check_design(q, response)?;
+        }
+        Ok(q)
+    }
+    fn respond(&mut self, id: &str, r: Response) -> Result<(), String> {
+        let q = self.response_card(id, &r)?;
         let revision = q.history.len();
         let action = match r {
             Response::Mark(index) => {

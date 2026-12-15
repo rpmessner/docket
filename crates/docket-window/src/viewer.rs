@@ -182,11 +182,13 @@ impl Shell {
             t.button(id, label.into(), false)
                 .on_click(cx.listener(move |s, _, _, cx| s.viewer_input(event, cx)))
         };
+        let path = v.path()?;
+        let (options, name) = self.design_toolbar(path, t, cx).unzip();
         let caption = format!(
             "{} of {}   ·   {}",
             v.index.saturating_add(1),
             v.paths.len(),
-            v.path()?
+            name.as_deref().unwrap_or(path)
         );
         let narrow = self.size.width < px(860.) || self.split_visible();
         let bar = div()
@@ -196,6 +198,7 @@ impl Shell {
             .gap_2()
             .p_2()
             .bg(rgb(t.surface))
+            .children(options)
             .when(narrow, |bar| {
                 bar.gap_1()
                     .child(div().w_full().px_2().py_1().child(caption.clone()))

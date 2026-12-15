@@ -409,7 +409,11 @@ impl Shell {
                     }),
             );
         } else if let Some(ticket) = &h.ticket {
-            items = items.child(item(ticket.clone()));
+            items = items.child(item(if h.kind == Kind::Design {
+                format!("Design for {ticket}")
+            } else {
+                ticket.clone()
+            }));
         }
         let status = if exit.is_some() {
             "recorded"
@@ -521,9 +525,23 @@ impl Shell {
                 Questions.plain(cx, format!("Recommendation: {rec}")),
             ));
         }
-        if !q.evidence.is_empty() {
+        let mut skip = 0;
+        if let Some(exit) = exit
+            && h.kind == Kind::Design
+        {
+            return card.child(t.recorded(format!("✓  {}", exit.label), false));
+        }
+        if h.kind == Kind::Design {
+            let (proposal, count, expanded) = self.design_card(q, t, cx);
+            card = card.child(proposal);
+            if !expanded {
+                return card;
+            }
+            skip = count;
+        }
+        if q.evidence.len() > skip {
             let mut evidence = evidence_group(t);
-            for (n, name) in q.evidence.iter().enumerate() {
+            for (n, name) in q.evidence.iter().enumerate().skip(skip) {
                 let key = id.clone();
                 evidence = evidence.child(
                     crate::evidence::link(
@@ -555,6 +573,9 @@ impl Shell {
             card = card
                 .child(label("Your answer", t))
                 .child(Questions.plain(cx, answer(a)));
+        }
+        if h.kind == Kind::Design && self.superseded_by(id).is_some() {
+            return card;
         }
         card.children(self.delivery_notice(q, t))
             .child(self.responses(q, t, cx))
@@ -593,7 +614,7 @@ impl Shell {
     }
     // A delayed click belongs to the painted checkout, even when the next
     // checkout has a question with the same id.
-    fn reply_to(
+    pub(super) fn reply_to(
         &self,
         id: &str,
     ) -> impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + use<> {

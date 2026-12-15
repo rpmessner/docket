@@ -1,6 +1,8 @@
 //! Review one validated store snapshot. Each fetch gets a fresh identity, even
 //! when a card is reopened with the same URLs. Only the original slot can settle.
-use super::{Kind, Question, waiting};
+use super::{Kind, Question, Response, Shell, answered, waiting};
+use gpui::prelude::*;
+mod view;
 use crate::{pulls::images, viewer::Viewer};
 use gpui::RenderImage;
 use std::{ffi::OsStr, path::Path, sync::Arc};
@@ -26,6 +28,7 @@ docket_fsm::machine! {
 type Image = Arc<RenderImage>;
 type ResultImage = Result<Image, &'static str>;
 
+#[derive(Clone)]
 struct Picture {
     option: String,
     change: String,
@@ -44,32 +47,13 @@ impl Fetch {
     }
 }
 
-struct Review {
+#[derive(Clone)]
+pub(super) struct Review {
     card: Question,
     pictures: Vec<Picture>,
 }
 
 impl Review {
-    fn respond(&self, shell: &mut super::Shell, response: super::Response) -> Result<(), String> {
-        let id = &self.card.header.id;
-        if shell.question(id) != Some(&self.card) || self.superseded_by(shell.questions()).is_some()
-        {
-            return Err("This design changed. Refresh the proposal.".into());
-        }
-        if let super::Response::Pick(options) = &response
-            && !matches!(options.as_slice(), [one] if self.can_pick(&self.card, one))
-        {
-            return Err("Review all images for this option before picking it.".into());
-        }
-        shell.respond(id, response)
-    }
-
-    fn superseded_by<'a>(&self, rows: &'a [Question]) -> Option<&'a str> {
-        rows.iter()
-            .find(|q| q.header.supersedes.as_ref() == Some(&self.card.header.id))
-            .map(|q| q.header.id.as_str())
-    }
-
     fn new(card: &Question) -> Result<Self, &'static str> {
         let h = &card.header;
         if h.kind != Kind::Design {
@@ -178,6 +162,187 @@ impl Review {
             .ok_or("No preview available")?
             .to_owned();
         Viewer::screenshots(available, &url)
+    }
+}
+
+impl Shell {
+    pub(super) fn superseded_by(&self, id: &str) -> Option<&str> {
+        self.questions()
+            .iter()
+            .find(|q| q.header.supersedes.as_deref() == Some(id))
+            .map(|q| q.header.id.as_str())
+    }
+
+    pub(super) fn check_design(&self, q: &Question, response: &Response) -> Result<(), String> {
+        if self.superseded_by(&q.header.id).is_some() {
+            return Err("A newer proposal replaced this design.".into());
+        }
+        if let Response::Pick(options) = response {
+            let [one] = options.as_slice() else {
+                return Err("Choose one option.".into());
+            };
+            let empty = q
+                .header
+                .design_options
+                .as_ref()
+                .and_then(|m| m.changes(one))
+                .is_some_and(|mut changes| changes.next().is_none());
+            if !empty
+                && !self
+                    .inbox
+                    .design
+                    .as_ref()
+                    .is_some_and(|r| r.can_pick(q, one))
+            {
+                return Err("Wait for all images in this option to load.".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn expanded(&self, id: &str) -> bool {
+        if self.desk.answers == answered::State::Detail {
+            self.desk.question.as_deref() == Some(id)
+        } else {
+            self.desk
+                .engaged
+                .as_deref()
+                .or(self.desk.question.as_deref())
+                == Some(id)
+        }
+    }
+
+    pub(super) fn prepare_design(&mut self, cx: &Context<Self>) {
+        if self.inbox.snapshot {
+            return;
+        }
+        if self
+            .inbox
+            .design
+            .as_ref()
+            .is_some_and(|r| self.question(&r.card.header.id) != Some(&r.card))
+        {
+            self.inbox.design = None;
+        }
+        // A resting-card request takes priority over a different expanded card.
+        // Do not replace its slots while the slideshow is loading or open.
+        if self.desk.answers == answered::State::List
+            || self.viewer.is_some()
+            || self
+                .inbox
+                .design
+                .as_ref()
+                .is_some_and(|r| r.pictures.iter().any(|p| p.state == State::Loading))
+        {
+            return;
+        }
+        let Some(q) = self.questions().iter().find(|q| {
+            q.header.kind == Kind::Design
+                && self.expanded(&q.header.id)
+                && !self.inbox.exiting(&q.header.id)
+        }) else {
+            return;
+        };
+        if self.inbox.design.as_ref().is_none_or(|r| &r.card != q) {
+            let id = q.header.id.clone();
+            self.load_design(&id, false, cx);
+        }
+    }
+
+    fn load_design(&mut self, id: &str, show: bool, cx: &Context<Self>) {
+        let Some(root) = self.inbox_root().map(Path::to_owned) else {
+            return;
+        };
+        let Some(q) = self.question(id) else { return };
+        if show
+            && self.inbox.design.as_ref().is_some_and(|r| {
+                &r.card == q && r.pictures.iter().any(|p| p.state == State::Loaded)
+            })
+        {
+            self.show_design(None);
+            return;
+        }
+        if self.inbox.design.as_ref().is_none_or(|r| &r.card != q) {
+            match Review::new(q) {
+                Ok(review) => self.inbox.design = Some(review),
+                Err(reason) => {
+                    self.inbox.error = Some((id.into(), reason.into()));
+                    return;
+                }
+            }
+        }
+        let Some(review) = &mut self.inbox.design else {
+            return;
+        };
+        let jobs = review.request();
+        if jobs.is_empty() {
+            if show {
+                self.show_design(None);
+            }
+            return;
+        }
+        let path = self.pulls.path.clone();
+        let dir = self.journal.as_ref().map(|j| j.0.join("pull-images"));
+        cx.spawn(async move |this, cx| {
+            for job in jobs {
+                let dir = dir.clone();
+                let path = path.clone();
+                let result = cx
+                    .background_spawn(async move {
+                        match dir {
+                            Some(cache) => job.run(&cache, path.as_deref()),
+                            None => (job, Err("No state directory")),
+                        }
+                    })
+                    .await;
+                if !this
+                    .update(cx, |s, cx| {
+                        let active = s.inbox_root() == Some(root.as_path());
+                        let Some((inbox, _)) = s.question_view_mut(&root) else {
+                            return false;
+                        };
+                        let Some(r) = &mut inbox.design else {
+                            return false;
+                        };
+                        if !r.finish(result) {
+                            return false;
+                        }
+                        if show
+                            && active
+                            && !r.pictures.iter().any(|p| p.state == State::Loading)
+                            && s.viewer.is_none()
+                            && s.questions_visible()
+                            && s.desk.answers != answered::State::List
+                        {
+                            s.show_design(None);
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn show_design(&mut self, url: Option<&str>) {
+        let Some(r) = &self.inbox.design else { return };
+        let id = &r.card.header.id;
+        if self.question(id) != Some(&r.card) {
+            return;
+        }
+        if let Some(p) = r
+            .pictures
+            .iter()
+            .find(|p| p.state == State::Loaded && url.is_none_or(|u| u == p.url))
+            && let Ok(viewer) = r.viewer(&p.option, url)
+        {
+            self.desk.image_question = Some(id.clone());
+            self.viewer = Some(viewer);
+        }
     }
 }
 

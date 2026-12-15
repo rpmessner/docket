@@ -1,7 +1,6 @@
 use super::*;
-use crate::{Model, Shell};
+use crate::Model;
 use docket_core::question::{Draft, Questions};
-use docket_wire::Response;
 use std::{fs, io::Write as _, process::Command};
 
 struct Fixture {
@@ -123,7 +122,8 @@ impl Fixture {
                 assert!(review.finish(job.run(&dir.join("pull-images"), Some(dir.as_os_str()))));
             }
         }
-        review.respond(&mut shell, response).expect("save");
+        shell.inbox.design = Some(review);
+        shell.respond(id, response).expect("save");
     }
 
     // Contract tests can keep this fixture alive and run a reader in linked/.
@@ -153,15 +153,15 @@ fn linked_worktree_tracks_owner_actions_and_replacement() {
         assert_eq!(f.verdict(&id, expected), proposal);
     }
     let mut shell = f.window();
-    let old = Review::new(shell.question(&id).expect("old")).expect("review");
+    shell.inbox.design = Some(Review::new(shell.question(&id).expect("old")).expect("review"));
     let next = f.propose(Some(id.clone()));
     let new_id = &next.header.id;
     assert_ne!(f.verdict(new_id, None), proposal);
     assert_eq!(f.verdict(&id, None), proposal);
-    assert!(old.respond(&mut shell, Response::Reopen).is_err());
+    assert!(shell.respond(&id, Response::Reopen).is_err());
     let mut fresh = f.window();
-    assert_eq!(old.superseded_by(fresh.questions()), Some(new_id.as_str()));
-    assert!(old.respond(&mut fresh, Response::Reopen).is_err());
+    assert_eq!(fresh.superseded_by(&id), Some(new_id.as_str()));
+    assert!(fresh.respond(&id, Response::Reopen).is_err());
     f.answer(new_id, Response::Pick(vec!["Blue".into()]));
     f.verdict(new_id, Some("Blue"));
     assert_eq!(f.verdict(&id, None), proposal);
@@ -205,10 +205,10 @@ fn model_rejects_an_unloaded_pick() {
     let f = Fixture::new();
     let q = f.propose(None);
     let mut shell = f.window();
-    let review = Review::new(&q).expect("review");
+    shell.inbox.design = Some(Review::new(&q).expect("review"));
     assert!(
-        review
-            .respond(&mut shell, Response::Pick(vec!["Blue".into()]))
+        shell
+            .respond(&q.header.id, Response::Pick(vec!["Blue".into()]))
             .is_err()
     );
     f.verdict(&q.header.id, None);
