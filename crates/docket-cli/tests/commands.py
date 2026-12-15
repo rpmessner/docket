@@ -473,7 +473,7 @@ esac
             self.read('build-limit', str(slots), '--repo', '--owner')
             result = self.read('capacity', '--json')
             self.assertEqual(result['next'], expected)
-            self.assertEqual(result['excluded'], dict(held=1, waiting_on_you=2, building=1,
+            self.assertEqual(result['excluded'], dict(held=1, in_review=0, waiting_on_you=2, building=1,
                                                       waiting_for_slot=2 - slots))
 
     def test_capacity_respects_foreign_blocker(self):

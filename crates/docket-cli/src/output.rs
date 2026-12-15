@@ -210,6 +210,7 @@ struct Ready<'a> {
 }
 #[derive(Default)]
 pub(super) struct Facts {
+    reviews: Option<std::collections::BTreeMap<String, u64>>,
     waits: std::collections::BTreeMap<String, docket_core::capacity::SlotWait>,
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
@@ -248,6 +249,7 @@ impl Facts {
             Vec::new()
         };
         Ok(Self {
+            reviews: crate::stalled::reviews(&repo.root),
             waits: std::collections::BTreeMap::new(),
             terminals,
             holds,
@@ -273,13 +275,18 @@ impl Facts {
     }
     fn base_pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
         let hold = self.holds.get(&ticket.id);
+        let turn = self.terminals.get(&ticket.id).map(|build| build.turn);
+        let reviewed = self
+            .reviews
+            .as_ref()
+            .is_some_and(|map| map.contains_key(&ticket.id));
         docket_core::pickup::classify_turn(
-            self.terminals.get(&ticket.id).map(|build| build.turn),
+            turn,
             docket_core::pickup::building(ticket, hold, false),
             hold.map(|h| h.waits_on.as_str()),
             self.steps.contains(&ticket.id)
                 || docket_core::pickup::open_question(&self.questions, &ticket.id).is_some(),
-            false,
+            turn.is_none() && reviewed,
         )
     }
 }
@@ -424,7 +431,8 @@ pub(crate) fn tickets(
                     pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
                     why: facts.waits.get(&ticket.id).copied(),
                     hold: facts.holds.get(&ticket.id),
-                    pulls_checked: matches!(list, List::Go { .. }).then_some(false),
+                    pulls_checked: matches!(list, List::Go { .. })
+                        .then_some(facts.reviews.is_some()),
                 })
                 .collect::<Vec<_>>(),
         );

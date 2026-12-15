@@ -11,7 +11,8 @@ mod tests {
             (false, Some("owner"), false, false, WaitingOnYou),
             (false, Some(""), false, false, Held),
             (false, None, true, false, WaitingOnYou),
-            (false, None, false, true, WaitingOnYou),
+            (false, None, true, true, WaitingOnYou),
+            (false, None, false, true, Pickup::InReview),
             (false, None, false, false, Unclaimed),
         ] {
             assert_eq!(classify(live, wait, question, pull), expected);
