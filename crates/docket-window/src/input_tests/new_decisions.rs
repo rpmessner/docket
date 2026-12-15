@@ -30,10 +30,10 @@ fn new_backlog_decisions() {
         if let Some(dir) = std::env::var_os("DOCKET_DECISION_SHOTS") {
             s.save_offscreen_fixture(dir, &format!("s2p-after-{width}"));
         }
-        assert!(s.visible("New, needs your decision"));
+        assert!(s.visible("Needs your decision 2"));
         assert!(!s.visible("Show approved 0"));
         assert!(s.visible("Work approvals"));
-        assert!(s.visible("Awaiting approval"));
+        assert!(s.visible("Approve all ready"));
         assert!(s.bounds("Keep in Backlog").bottom() < s.bounds("Approve all ready").top());
         assert!(s.bounds("read go test-1.1").bottom() < s.bounds("Move to Backlog").top());
         assert!(s.visible("repo 1 needs you 2"));

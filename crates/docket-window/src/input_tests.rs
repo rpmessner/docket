@@ -545,6 +545,7 @@ struct Session {
 mod approved_work;
 mod card_titles;
 mod choose_project;
+mod ledger;
 mod list_sign;
 mod machines;
 mod new_decisions;
