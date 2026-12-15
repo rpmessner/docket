@@ -457,7 +457,11 @@ impl Answers {
             if draft.field == Some(Field::Reason) {
                 Editor::reason_draft(t, text, cx)
             } else {
-                Editor::draft(t, text, cx)
+                let mut editor = Editor::draft(t, text, cx);
+                if matches!(draft.reviewed, Reviewed::Question(_)) {
+                    editor.focus = editor.focus.tab_stop(true);
+                }
+                editor
             }
         });
         cx.observe(&editor, move |shell, editor, cx| {

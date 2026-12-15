@@ -936,7 +936,7 @@ impl Machines {
             }
             let card = match &d.reviewed {
                 Reviewed::Coordinator { .. } | Reviewed::Pull { .. } => continue,
-                Reviewed::Question(q) => Shell::far_question(&q.question, name, t)
+                Reviewed::Question(q) => Shell::far_question(&q.question, name, t, false)
                     .child("Last reviewed · Current question unavailable"),
                 Reviewed::Step { step, .. } => card(
                     t,
@@ -958,9 +958,14 @@ impl Machines {
         t: Theme,
         cx: &Context<Shell>,
     ) -> Div {
-        let mut card = Shell::far_question(&q.question, source, t);
         let online = s.fresh(&key, &q.version);
         let d = self.answers.find(&key);
+        let interactive = online
+            && d.is_none_or(|draft| {
+                matches!(draft.phase, Phase::Draft | Phase::Confirmed)
+                    && s.data.as_ref().is_some_and(|x| x.store == draft.store)
+            });
+        let mut card = Shell::far_question(&q.question, source, t, interactive);
         let mut resend = false;
         if let Some(d) = d {
             let same_store = s.data.as_ref().is_some_and(|x| x.store == d.store);
@@ -983,6 +988,7 @@ impl Machines {
                     &previous.question,
                     "Previously reviewed",
                     t,
+                    false,
                 ));
             }
             let action = match d.phase {
@@ -1006,11 +1012,13 @@ impl Machines {
             };
             if let Some((label, action)) = action {
                 let q = Reviewed::Question(Box::new(q.clone()));
-                return card.child(row().child(t.button(label, label.into(), true).on_click(
-                    cx.listener(move |shell, _, _, cx| {
-                        shell.far_click(&key, &q, action.clone(), cx);
-                    }),
-                )));
+                return card.child(row().child(
+                    kit::primary(t, label, label.into(), kit::State::Rest).on_click(cx.listener(
+                        move |shell, _, _, cx| {
+                            shell.far_click(&key, &q, action.clone(), cx);
+                        },
+                    )),
+                ));
             }
             if !matches!(d.phase, Phase::Draft | Phase::Confirmed) {
                 return card;

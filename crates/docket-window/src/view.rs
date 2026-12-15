@@ -42,10 +42,6 @@ impl Theme {
     pub(crate) fn dot(self, label: String) -> Div {
         self.pill(self.needs_you).px(px(5.)).child(label)
     }
-    /// A count beside a tab's label, clear of the selection underline.
-    fn counted_inline(self, tab: gpui::Stateful<Div>, count: usize) -> gpui::Stateful<Div> {
-        tab.when_some(count_label(count), |tab, label| tab.child(self.dot(label)))
-    }
     pub(super) fn button(
         self,
         id: impl Into<gpui::ElementId>,
