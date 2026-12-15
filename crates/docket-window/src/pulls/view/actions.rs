@@ -1,0 +1,327 @@
+use super::{Checkout, Event, Icon, Pull, Receipt, Shell, State, Theme, decision};
+use crate::kit::{self, State as Face};
+use crate::pulls::design::{Evidence, picture};
+use docket_core::pull::sent_back::{Delivery, Record};
+use gpui::{Div, Stateful, div, prelude::*, px, rgb};
+
+type Button = Stateful<Div>;
+type Note = (String, u32);
+
+fn inactive(button: Button, t: Theme) -> Button {
+    button
+        .opacity(1.)
+        .cursor_default()
+        .bg(rgb(t.background))
+        .border_color(rgb(t.background))
+        .text_color(rgb(t.muted))
+}
+
+fn approved(t: Theme, receipt: Option<&Receipt>, parked: bool) -> Note {
+    match receipt {
+        Some(Receipt::Telling(target)) => (format!("Telling {target}…"), t.colors[0]),
+        Some(Receipt::Sent(target)) => (format!("Coordinator notified · {target}"), t.colors[1]),
+        Some(Receipt::Failed(target)) => (format!("Notice not delivered to {target}"), t.needs_you),
+        Some(Receipt::Local) if parked => ("Project parked".into(), t.muted),
+        Some(Receipt::Local) => ("No coordinator to tell".into(), t.needs_you),
+        Some(Receipt::Unsaved(_) | Receipt::Saving) | None => (String::new(), t.closed),
+    }
+}
+
+fn sent(t: Theme, record: &Record, parked: bool) -> Note {
+    let when = record.at.parse::<jiff::Timestamp>().map_or_else(
+        |_| record.at.clone(),
+        |at| {
+            at.to_zoned(jiff::tz::TimeZone::system())
+                .strftime("%b %d, %H:%M")
+                .to_string()
+        },
+    );
+    let suffix = match &record.delivery {
+        Delivery::Local if parked => "project parked".into(),
+        Delivery::Local => "no coordinator to tell".into(),
+        Delivery::Failed(target) => format!("notice not delivered to {target}"),
+        Delivery::Sent(target) => return (format!("{when} · sent to {target}"), t.muted),
+        Delivery::Unknown => "delivery unconfirmed".into(),
+    };
+    (format!("Sent back · {when} · {suffix}"), t.needs_you)
+}
+
+impl Shell {
+    fn fix_button(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        state: State,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Button, Note) {
+        let key = p.key();
+        let button =
+            |label: &str, face| kit::secondary(t, ("send-back", p.number), label.into(), face);
+        if let Some(active) = self.pulls.sending.get(&key) {
+            let text = if let Receipt::Telling(target) = active {
+                format!("Sent back · telling {target}…")
+            } else {
+                "Saving the request for a fix…".into()
+            };
+            return (
+                button("Send back", Face::Busy("Sending…")),
+                (text, t.colors[0]),
+            );
+        }
+        let note = if let Some(error) = self.pulls.fix_errors.get(&key) {
+            (error.clone(), t.colors[2])
+        } else if let Some(record) = &p.sent_back {
+            sent(t, record, self.parked(&repo.root))
+        } else {
+            let text = if state == State::Conflicts {
+                format!(
+                    "Resolve conflicts with {} before approving",
+                    p.base_ref_name
+                )
+            } else if state == State::Failing {
+                "Checks must pass before approval".into()
+            } else {
+                "Design evidence is missing".into()
+            };
+            (text, t.colors[2])
+        };
+        let Some(event) = decision::action(state, p.sent_back.as_ref()) else {
+            let bad = t.colors[2];
+            return (
+                inactive(button("Sent back", Face::Disabled), t)
+                    .bg(rgb(t.wash(bad, 15)))
+                    .text_color(rgb(bad))
+                    .map(crate::hit!("sent back")),
+                note,
+            );
+        };
+        let label = if event == Event::Retry {
+            "Send again"
+        } else {
+            "Send back"
+        };
+        let root = repo.root.clone();
+        let pull = p.clone();
+        let send = button(label, Face::Rest)
+            .when(event == Event::SendBack, |b| {
+                b.flex_row_reverse()
+                    .child(Icon::Left.draw(14., t.foreground))
+                    .map(crate::hit!("Send back for a fix"))
+            })
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.pull_click(&format!("{label} #{}", pull.number));
+                shell.send_back(&root, &pull, event, cx);
+            }));
+        (send, note)
+    }
+
+    fn approval_button(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        state: State,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Button, Note) {
+        let receipt = self.pulls.receipts.get(&p.url);
+        let button = |face| kit::primary(t, ("approve", p.number), "Approve on Local".into(), face);
+        let [wait, good, bad] = t.colors;
+        if state == State::Approved {
+            let done = inactive(
+                kit::primary(
+                    t,
+                    ("approve", p.number),
+                    "Approved on Local".into(),
+                    Face::Disabled,
+                ),
+                t,
+            )
+            .text_color(rgb(good))
+            .bg(rgb(t.wash(good, 10)))
+            .border_color(rgb(t.wash(good, 25)))
+            .flex_row_reverse()
+            .child(Icon::Approved.draw(15., good));
+            return (done, approved(t, receipt, self.parked(&repo.root)));
+        }
+        if state == State::Checking {
+            if p.evidence == Evidence::Checking {
+                return (
+                    button(Face::Busy("Checking…")),
+                    ("Approval waits for verified pictures".into(), wait),
+                );
+            }
+            if p.evidence
+                .pictures()
+                .iter()
+                .any(|pic| matches!(pic.state, picture::State::Checking | picture::State::Trying))
+            {
+                return (
+                    button(Face::Busy("Loading…")),
+                    ("Loading required pictures…".into(), wait),
+                );
+            }
+            return (
+                inactive(button(Face::Disabled), t),
+                ("Design evidence could not be verified".into(), bad),
+            );
+        }
+        if matches!(receipt, Some(Receipt::Saving)) {
+            return (
+                button(Face::Busy("Saving…")),
+                ("Approval does not merge this pull request".into(), wait),
+            );
+        }
+        self.review_or_approve(repo, p, t, cx)
+    }
+
+    fn review_or_approve(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Button, Note) {
+        let root = repo.root.clone();
+        if let Some(q) = self
+            .checkout_questions(&root)
+            .iter()
+            .find(|q| q.open_confirmation(&p.url))
+            && !q.can_accept_pull(&p.url)
+        {
+            let id = q.header.id.clone();
+            let review = kit::secondary(
+                t,
+                ("review", p.number),
+                "Review in Questions".into(),
+                Face::Rest,
+            )
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.review_question(&root, &id, cx);
+            }));
+            return (
+                review,
+                ("Review the open confirmation first".into(), t.muted),
+            );
+        }
+        let watched = repo.watched();
+        let pull = p.clone();
+        let button = if p.status().1.is_none() {
+            kit::primary
+        } else {
+            kit::secondary
+        };
+        let approve = button(
+            t,
+            ("approve", p.number),
+            "Approve on Local".into(),
+            Face::Rest,
+        );
+        let approve =
+            approve
+                .map(crate::hit!("Approve"))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    cx.stop_propagation();
+                    shell.pull_click(&format!("Approve #{}", pull.number));
+                    if shell
+                        .decision_checkout()
+                        .is_some_and(|r| watched == r.watched())
+                    {
+                        shell.approve(&root, &pull, cx);
+                    }
+                }));
+        let note = self.pulls.failure(&p.url).map_or_else(
+            || ("Send back is available only for blockers".into(), t.muted),
+            |error| (error, t.colors[2]),
+        );
+        (approve, note)
+    }
+
+    pub(super) fn pull_actions(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        state: State,
+        row: Div,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let (send, approve, (reason, color)) = match state {
+            State::Failing | State::Conflicts | State::SentBack | State::MissingEvidence => {
+                let (send, note) = self.fix_button(repo, p, state, t, cx);
+                (
+                    send,
+                    inactive(
+                        kit::primary(
+                            t,
+                            ("approve", p.number),
+                            "Approve on Local".into(),
+                            Face::Disabled,
+                        ),
+                        t,
+                    ),
+                    note,
+                )
+            }
+            State::Approved
+            | State::Checking
+            | State::Draft
+            | State::Pending
+            | State::Mergeable => {
+                let (approve, note) = self.approval_button(repo, p, state, t, cx);
+                (
+                    inactive(
+                        kit::secondary(
+                            t,
+                            ("send-back", p.number),
+                            "Send back".into(),
+                            Face::Disabled,
+                        ),
+                        t,
+                    ),
+                    approve,
+                    note,
+                )
+            }
+        };
+        let slot = |button: Button, width| {
+            button
+                .flex_shrink(1.)
+                .min_w_0()
+                .w(px(width))
+                .px_0()
+                .text_size(px(13.))
+        };
+        let buttons = div()
+            .id(("pull-actions", p.number))
+            .flex()
+            .gap_2()
+            .w(px(278.))
+            .max_w_full()
+            .min_w_0()
+            .child(slot(send, 112.).map(crate::hit!("send slot")))
+            .child(slot(approve, 158.).map(crate::hit!("approval slot")))
+            .on_click(|_, _, cx| cx.stop_propagation());
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            // Match the checklist's 26px disclosure while its 22.5px checking line is shown.
+            .when(p.evidence == Evidence::Checking, |d| d.mt(px(3.5)))
+            .child(row.child(buttons))
+            .child(
+                div()
+                    .h(px(18.))
+                    .flex_none()
+                    .line_height(px(18.))
+                    .text_right()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(rgb(color))
+                    .map(crate::hit!("pull reason"))
+                    .child(reason),
+            )
+    }
+}

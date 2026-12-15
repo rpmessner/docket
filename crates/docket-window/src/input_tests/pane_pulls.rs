@@ -56,7 +56,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
         s.hit("Pull requests");
         s.draw();
         capture(&mut s, width.into(), "list");
-        s.hit("pull row");
+        s.hit("pull title slot");
         assert_eq!(s.state().decisions, "PullReading");
         capture(&mut s, width.into(), "card");
         s.shell.update(&mut s.app, |shell, _| {
