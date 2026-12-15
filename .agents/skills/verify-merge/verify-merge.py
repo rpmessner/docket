@@ -262,6 +262,9 @@ def main():
     args = parser.parse_args()
     os.chdir(ROOT)
     run(['cargo', 'test', '--locked', '-p', 'docket-core', '--lib', 'question::tests'])
+    # Staged reader checks only. Neither external guard consumes v1 receipts yet.
+    run(['cargo', 'test', '--locked', '-p', 'docket-core', '-p', 'docket-cli',
+         '--no-default-features', '--test', 'receipt'])
     run(['cargo', 'build', '--locked', '-p', 'docket-cli', '--no-default-features'])
     node = run(['node', '-p', 'process.execPath'], capture_output=True).stdout.strip()
     with TemporaryDirectory() as tmp:

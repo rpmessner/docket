@@ -198,6 +198,24 @@ mod tests {
     }
 
     #[test]
+    fn origin_with_two_fetch_urls_is_ambiguous() {
+        let dir = setup("watch");
+        let root = dir.path();
+        git(
+            root,
+            &[
+                "remote",
+                "set-url",
+                "--add",
+                "origin",
+                "https://github.com/demo/other",
+            ],
+        );
+        receipt(root, HEAD, HEAD);
+        refused(root, false, "ambiguous");
+    }
+
+    #[test]
     fn ambiguous_origins() {
         let dir = setup("watch");
         let root = dir.path();

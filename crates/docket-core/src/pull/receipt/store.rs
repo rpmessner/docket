@@ -18,24 +18,37 @@ pub struct Store<'a> {
     number: u64,
 }
 
-fn matches_origin(path: &Path, slug: &str) -> io::Result<bool> {
+fn matches_origin(path: &Path, slug: &str) -> Result<bool, Verdict> {
     let mut git = Repository::checkout_git(path);
-    git.args(["remote", "get-url", "origin"]);
-    let output = checkout::run(path, None, Duration::from_secs(3), 65536, git)?;
-    if !output.status.success() {
-        return Ok(false);
+    git.args(["remote", "get-url", "--all", "origin"]);
+    let output = checkout::run(path, None, Duration::from_secs(3), 65536, git)
+        .map_err(|_error| Verdict::Unavailable)?;
+    if output.status.code() == Some(2) {
+        return Ok(false); // No origin configured.
     }
-    let remote = String::from_utf8(output.stdout).map_err(io::Error::other)?;
-    let remote = remote.trim().to_ascii_lowercase();
+    if !output.status.success() {
+        return Err(Verdict::Unavailable);
+    }
+    let urls = String::from_utf8(output.stdout).map_err(|_error| Verdict::Unavailable)?;
+    let matched = urls.lines().any(|url| matches_url(url, slug));
+    if matched && urls.lines().count() != 1 {
+        return Err(Verdict::Ambiguous);
+    }
+    Ok(matched)
+}
+
+fn matches_url(url: &str, slug: &str) -> bool {
+    let remote = url.trim().to_ascii_lowercase();
     let supported = [
         "https://github.com/",
         "git@github.com:",
         "ssh://git@github.com/",
     ];
-    Ok(supported.iter().any(|prefix| remote.starts_with(prefix))
+    supported.iter().any(|prefix| remote.starts_with(prefix))
+        && !remote.ends_with("//")
         && Remote::parse(&remote)
             .repo()
-            .is_some_and(|repo| repo.slug().eq_ignore_ascii_case(slug)))
+            .is_some_and(|repo| repo.slug().eq_ignore_ascii_case(slug))
 }
 
 impl<'a> Store<'a> {
@@ -65,7 +78,7 @@ impl<'a> Store<'a> {
         }
         let mut found = None;
         for (root, tracked) in roots {
-            if matches_origin(&root, slug).map_err(|_error| Verdict::Unavailable)? {
+            if matches_origin(&root, slug)? {
                 if found.is_some() {
                     return Err(Verdict::Ambiguous);
                 }

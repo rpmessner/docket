@@ -127,9 +127,9 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "pull",
-        "Read local approvals and requests for fixes.",
+        "Check pull approvals and read requests for fixes.",
         "show <url> | sent-back [url]",
-        "Read the owner's decision outside the checkout.",
+        "Show checks the live pull for configured repositories. Sent-back reads local history.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "Approval for the exact URL."
@@ -137,12 +137,12 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "pull show",
-        "Read a watched pull request's approval.",
+        "Check the live pull and show watched approval history.",
         "<url>",
-        "Only for watch entries. For repos with tickets verify the answered question instead.",
+        "The v1 verdict is a preview, not merge permission. The existing guards still require an answered question.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
-        "approved, pull and, if accepted, at, by, source and confirmation evidence."
+        "Top-level approved is watched history. verdict checks the live head for repos and watch entries."
     ),
     command!(
         Read,
