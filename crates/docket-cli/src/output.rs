@@ -340,6 +340,32 @@ impl Facts {
         }
         self.base_pickup(ticket)
     }
+    pub(super) fn observed(
+        repo: &Repository,
+        evidence: &docket_core::stalled::Evidence<'_>,
+    ) -> io::Result<Self> {
+        let mut facts = Self {
+            reviews: Some(evidence.pulls.clone()),
+            terminals: evidence.terminals.clone().unwrap_or_default(),
+            holds: evidence.holds.cloned().unwrap_or_default(),
+            questions: evidence.questions.to_vec(),
+            designs: design_waits(&repo.list(None, None), evidence.questions)?,
+            steps: evidence
+                .steps
+                .iter()
+                .filter(|step| step.state == docket_core::steps::State::Open)
+                .filter_map(|step| step.ticket.clone())
+                .collect(),
+            waits: std::collections::BTreeMap::new(),
+        };
+        if let Some(capacity) = &evidence.capacity {
+            facts = facts.with_slots(repo, capacity);
+        }
+        Ok(facts)
+    }
+    pub(super) fn design(&self, ticket: &Ticket) -> Option<&'static str> {
+        self.designs.get(&ticket.id).copied()
+    }
     fn why(&self, ticket: &Ticket) -> Option<Why> {
         if let Some(wait) = self.waits.get(&ticket.id) {
             return Some(Why::Slot(*wait));
