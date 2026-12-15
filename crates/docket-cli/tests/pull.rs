@@ -46,11 +46,8 @@ mod tests {
     #[derive(serde::Deserialize)]
     struct Decision {
         approved: bool,
-        approval_store: Option<String>,
+        reason: String,
         pull: String,
-        by: Option<String>,
-        at: Option<String>,
-        source: Option<String>,
     }
 
     #[test]
@@ -90,11 +87,11 @@ mod tests {
         let result = serde_json::from_slice::<Decision>(&out.stdout).expect("json");
         assert_eq!(result.pull, url);
         assert!(!result.approved);
-        assert_eq!(result.approval_store.as_deref(), Some("watch"));
+        assert_eq!(result.reason, "unconfigured");
     }
 
     #[test]
-    fn verify_exact_window_approval_without_a_checkout() {
+    fn legacy_history_without_a_checkout_never_authorizes() {
         let data = tempfile::tempdir().expect("data");
         let show = |url: &str| {
             Command::new(env!("CARGO_BIN_EXE_docket"))
@@ -129,19 +126,20 @@ mod tests {
         let found = show(url);
         assert!(found.status.success(), "{found:?}");
         let result = serde_json::from_slice::<Decision>(&found.stdout).expect("json");
-        assert!(result.approved);
-        assert_eq!(result.approval_store.as_deref(), Some("watch"));
+        assert!(!result.approved);
+        assert_eq!(result.reason, "unconfigured");
         assert_eq!(result.pull, url);
-        assert_eq!(result.by.as_deref(), Some("owner"));
-        assert_eq!(result.source.as_deref(), Some("window"));
-        assert_eq!(result.at.as_deref(), Some("2026-12-14T00:00:00Z"));
         for bad in [
             record.replace("42", "420"),
             record.replace("owner", "agent"),
             record.replace("accept", "no"),
         ] {
             write(&bad);
-            assert!(!show(url).status.success());
+            assert!(
+                !serde_json::from_slice::<Decision>(&show(url).stdout)
+                    .unwrap()
+                    .approved
+            );
         }
         assert!(!show("https://github.com/demo/../pull/42").status.success());
     }

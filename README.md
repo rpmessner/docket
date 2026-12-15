@@ -140,7 +140,7 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   holds, unclaimed work and tickets waiting on you for a step, question or pull request.
   **View step** opens the request in Your steps. For an owner hold, you can also choose
   **Done** or **Cannot do** directly in Approved or on the ticket.
-- **Answered**: past answers, newest first. The count includes merge approvals. Choose **Merge**
+- **Answered**: past answers, newest first. The count includes legacy merge answers. Choose **Merge**
   to see just those approvals or **All** to include them with other answers. Press **/** to search
   by title, question text, answer, ticket ID or pull request number. **Escape** clears the search.
   Open a row to read the full question and evidence. **Change answer** reopens it in Questions.
@@ -205,15 +205,16 @@ GitHub pull request as evidence for another decision. If its URL appears in the
 title, ask or evidence, the command refuses questions with the whole word
 `merge`, `approve`, `land` or `ship` in the title or ask, regardless of case.
 
-For entries in `repos`, the window records a `confirm` question with the
-pull request URL in `pull` and `evidence`. The owner's `accept` answer satisfies
-the merge-approval hook.
+**Approve** saves a receipt for the exact pull request URL and displayed commit.
+The receipt appears on the pull card, not in **Answered**. The coordinator gets
+the URL. A changed head or an old question or watch receipt requires a fresh click.
 
-The repo's coordinator receives `[docket question <id>] answered accept. Run: docket question show <id>`.
-For terminals in `done` or `error`, the notice says `answered.` without the answer.
-Run `docket question show <id> --json` before merging. Merge only if `kind` is
-`confirm`, `status` is `answered`, `answer` is `accept` and `pull` exactly matches
-the pull request URL.
+Run `docket pull show <url> --json`. Require exit zero and exactly `version: 1`,
+the exact `pull` URL, `head` matching the current 40-character commit ID,
+`approved: true` and `reason: "owner_approved"`. Stop on any other result.
+Pin an immediate merge to that same head with `--match-head-commit`.
+The [guard contract](docs/specs/pull-approval.md#contract-for-the-guards)
+requires both guards to switch before merges resume.
 
 ### Send a pull request back for a fix
 
@@ -252,7 +253,7 @@ coordinator, but you can't start or choose one here. Returning to a ticket repo 
 its split. If both lists name the same Git repository, `repos` wins.
 
 **Approve** writes no question or checkout files. The window saves one record at
-`$XDG_DATA_HOME/docket/pulls/OWNER/REPO/NUMBER.json` (default `~/.local/share/docket/pulls/…`)
+`$XDG_DATA_HOME/docket/approvals/OWNER/REPO/NUMBER/HEAD.json` (default `~/.local/share/docket/approvals/…`)
 and notifies the coordinator if reachable. The notice alone is not approval.
 From the same user account, verify the exact URL before merging:
 
@@ -260,9 +261,8 @@ From the same user account, verify the exact URL before merging:
 docket pull show https://github.com/OWNER/REPO/pull/NUMBER --json
 ```
 
-Require `approved: true`, the exact `pull`, `by: "owner"`, `source: "window"` and
-an `at` timestamp. A missing record returns `approved: false`. On error, stop.
-This command never replaces question verification for ticket repos.
+Use the same exact-head check as for ticket repos. Agents must not merge watch-only
+pull requests until both guards pass the same exact-version tests and enable watch.
 
 ## Block work on another repo
 
@@ -601,8 +601,8 @@ repeat it. Ask the coordinator to run `docket capacity --json` to see the queue.
 
 ### Where approvals and steps live
 
-Questions, including pull approvals, and owner steps live under `docket/questions/` and
-`docket/steps/` in the Git common directory. All worktrees see the same files. Answering
+For ticket repos the Git common directory holds `docket/approvals/` for pull
+receipts, `docket/questions/` for questions and `docket/steps/` for owner steps. All worktrees see the same files. Answering
 or completing a step leaves the checkout clean. Ticket edits such as parking or reopening
 work still need a commit. Docket does not back up these records. Deleting the clone loses
 local decisions, and another machine does not receive them.

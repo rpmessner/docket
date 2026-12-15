@@ -220,7 +220,7 @@ create a history entry. Typing or changing the filter does not. Keep the list po
 20. (user) Answering in the window writes the answer to the file first, then sends it to the asking
     session's terminal through Herdr. The file is the record; the message only wakes the asker. If the
     send fails, the answer is still recorded, the card says it was not delivered, and `wait` still returns.
-21. (agent call) A recorded approval of a merge question is what allows a merge. The global hook blocks
+21. (legacy; superseded by [single approval](pull-approval.md)) Before cutover the global hook blocks
     `gh pr merge` unless `docket question ls --json` reports an accepted `confirm` question with that
     exact pull request URL in evidence. The final `accept` history entry's optional `head` must equal
     the full current GitHub `headRefOid`. No earlier entry counts after reopening. Headless records
@@ -278,8 +278,8 @@ Rules, in the owner's terms:
     repeat an attempted send. Missing Herdr never undoes an answer. The interim tickets view inside
     Herdr is retired at cutover.
 22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
-    checkout. GitHub stays the source of truth. For `repos`, Approve records an accepted confirm question
-    about the pull request in one click, reusing an open, unambiguous confirmation for its URL.
+    checkout. GitHub stays the source of truth. Approve writes one [receipt](pull-approval.md)
+    for this URL and head. It does not answer or create a question.
     On both `repos` and `watch`, save the displayed head. Any change, even a clean base update,
     makes the pull wait again, including its badge and notices. Show “Approved at an earlier version”
     and the number of new commits (GitHub compare `ahead_by` from the last approved head). If the
@@ -325,19 +325,10 @@ Rules, in the owner's terms:
     Show only a resolved coordinator's name in the status line, never Start or Choose controls.
     Preserve the normal split preference.
 
-    Watched Approve publishes once per head (`pulls/<owner>/<repo>/<number>/<head>.json`), leaving
-    the old `<number>.json` readable, before sending the coordinator a pointer. Unlike decision 21,
-    this is never a question. Read `docket pull show <url> --json` before merging a watched
-    pull. Require `approved: true`, `by: "owner"`, `source: "window"`, a timestamp `at`,
-    `kind: "confirm"`, `status: "answered"`, `answer: "accept"`, exact `pull` and that URL
-    alone in `evidence`, and `head` equal to GitHub's current head. The top-level fields report
-    the latest local receipt. JSON always includes `approval_store: "watch"` on success.
-    A merge does not change that result: a receipt still gives `approved: true`; no receipt
-    gives `approved: false` even if a question approved the merged head. Neither value
-    reports merge state or authorizes another merge. The separate [`verdict`](pull-approval.md)
-    checks a v1 receipt against the live pull. Invalid records fail. Neither a
-    message nor a successful exit alone authorizes merging. This trusts local files, not
-    authenticated authorship. It does not change external merge hooks.
+    Watched Approve writes only to the local data directory, never the checkout.
+    Both stores use the same [live verdict](pull-approval.md#contract-for-the-guards).
+    Legacy history, a message or a successful exit alone never authorizes merging.
+    Refuse agent merges for watch-only targets until both guards pass identical tests.
 
 22d. While the window runs, new open questions and unapproved pull requests raise normal desktop
     notifications with the repo and title (plus the pull number). Startup sends at most one count

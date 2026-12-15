@@ -1,4 +1,4 @@
-use super::{Verdict, pull_identity, valid_head, validate};
+use super::{Verdict, decode, pull_identity, valid_head};
 use crate::{Repository, coordinator::Config, forge::Remote};
 use docket_platform::{checkout, expand_home};
 use std::{
@@ -13,6 +13,7 @@ use std::{
 pub struct Store<'a> {
     checkout: PathBuf,
     base: PathBuf,
+    watched: bool,
     url: &'a str,
     slug: &'a str,
     number: u64,
@@ -63,7 +64,7 @@ impl<'a> Store<'a> {
     /// Requires one distinct matching checkout. A tracked checkout also listed
     /// under watch is tracked, not a second chance to find permission.
     pub fn resolve(url: &'a str, config: &Config) -> Result<Self, Verdict> {
-        let (slug, number) = pull_identity(url).ok_or(Verdict::WrongPull)?;
+        let (slug, _) = pull_identity(url).ok_or(Verdict::WrongPull)?;
         let mut roots = BTreeMap::new();
         for (paths, tracked) in [(&config.watch, false), (&config.repos, true)] {
             for path in paths {
@@ -93,16 +94,26 @@ impl<'a> Store<'a> {
             }
         }
         let (checkout, tracked) = found.ok_or(Verdict::Unconfigured)?;
-        let base = if tracked {
+        Self::local(url, &checkout, !tracked)
+    }
+
+    /// Bind the window's displayed checkout. Guards must use `resolve` instead.
+    /// # Errors
+    /// Invalid URL or unavailable storage root.
+    pub fn local(url: &'a str, root: &Path, watched: bool) -> Result<Self, Verdict> {
+        let (slug, number) = pull_identity(url).ok_or(Verdict::WrongPull)?;
+        let checkout = root.canonicalize().map_err(|_error| Verdict::Unavailable)?;
+        let base = if watched {
+            docket_platform::data_dir().map_err(|_error| Verdict::Unavailable)?
+        } else {
             Repository::common_dir(&checkout)
                 .map_err(|_error| Verdict::Unavailable)?
                 .join("docket")
-        } else {
-            docket_platform::data_dir().map_err(|_error| Verdict::Unavailable)?
         };
         Ok(Self {
             checkout,
             base,
+            watched,
             url,
             slug,
             number,
@@ -114,7 +125,7 @@ impl<'a> Store<'a> {
         &self.checkout
     }
 
-    fn directory(&self) -> Result<PathBuf, Verdict> {
+    fn directory(&self, create: bool) -> Result<PathBuf, Verdict> {
         let mut dir = PathBuf::new();
         let (owner, repo) = self.slug.split_once('/').ok_or(Verdict::WrongPull)?;
         for part in [
@@ -125,6 +136,15 @@ impl<'a> Store<'a> {
             Path::new(&self.number.to_string()),
         ] {
             dir.push(part);
+            if create {
+                if dir == self.base {
+                    fs::create_dir_all(&dir).map_err(|_error| Verdict::Unavailable)?;
+                } else if let Err(e) = fs::create_dir(&dir)
+                    && e.kind() != io::ErrorKind::AlreadyExists
+                {
+                    return Err(Verdict::Unavailable);
+                }
+            }
             match dir.symlink_metadata() {
                 Ok(meta) if meta.is_dir() => (),
                 Ok(_) => return Err(Verdict::Malformed),
@@ -142,41 +162,96 @@ impl<'a> Store<'a> {
         if !valid_head(head) {
             return Verdict::Unavailable;
         }
-        let dir = match self.directory() {
-            Ok(dir) => dir,
-            Err(reason) => return reason,
-        };
-        self.scan(&dir, head).unwrap_or(Verdict::Unavailable)
+        match self.for_display(head) {
+            Ok(Some(key)) if key == head => Verdict::OwnerApproved,
+            Ok(Some(_)) => Verdict::Stale,
+            Ok(None) => Verdict::Missing,
+            Err(reason) => reason,
+        }
     }
 
-    fn scan(&self, dir: &Path, head: &str) -> io::Result<Verdict> {
-        let mut result = Verdict::Missing;
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
+    /// Prefer the displayed head, otherwise show the newest earlier approval.
+    /// # Errors
+    /// Any malformed or unreadable entry invalidates the entire listing.
+    pub fn for_display(&self, head: &str) -> Result<Option<String>, Verdict> {
+        let dir = match self.directory(false) {
+            Err(Verdict::Missing) => return Ok(None),
+            other => other?,
+        };
+        let unavailable = |_: io::Error| Verdict::Unavailable;
+        let mut best = None;
+        for entry in fs::read_dir(dir).map_err(unavailable)? {
+            let entry = entry.map_err(unavailable)?;
             let name = entry.file_name();
             let Some(key) = name
                 .to_str()
                 .and_then(|s| s.strip_suffix(".json"))
                 .filter(|s| valid_head(s))
             else {
-                return Ok(Verdict::Malformed);
+                return Err(Verdict::Malformed);
             };
-            if !entry.file_type()?.is_file() {
-                return Ok(Verdict::Malformed);
+            if !entry.file_type().map_err(unavailable)?.is_file() {
+                return Err(Verdict::Malformed);
             }
-            let verdict = validate(self.url, Some(key), &fs::read(entry.path())?);
-            if verdict == Verdict::Stale {
-                return Ok(Verdict::Ambiguous);
-            }
-            if verdict != Verdict::OwnerApproved {
-                return Ok(verdict);
-            }
-            if key == head {
-                result = Verdict::OwnerApproved;
-            } else if result == Verdict::Missing {
-                result = Verdict::Stale;
-            }
+            let bytes = fs::read(entry.path()).map_err(unavailable)?;
+            let at = match decode(self.url, key, &bytes) {
+                Err(Verdict::Stale) => return Err(Verdict::Ambiguous),
+                result => result?,
+            };
+            best = best.max(Some((key == head, at, key.to_owned())));
         }
-        Ok(result)
+        Ok(best.map(|(_, _, key)| key))
+    }
+
+    /// Publish the displayed head once, before notifying. The per-pull directory
+    /// lock is shared across linked checkouts. Stage outside the scanned directory.
+    /// # Errors
+    /// Refuses changed origins, redirected stores, bad history or duplicate clicks.
+    pub fn publish(&self, head: &str) -> Result<(), crate::RepositoryError> {
+        let write = || {
+            self.publish_locked(head)
+                .map_err(|e| crate::repository::io(&self.base, e))
+        };
+        if self.watched {
+            write()
+        } else {
+            let root = Repository::discover(&self.checkout)?;
+            Repository::with_write_lock(&Repository::main_checkout(&root)?, write)
+        }
+    }
+
+    fn publish_locked(&self, head: &str) -> io::Result<()> {
+        if !valid_head(head) || matches_origin(&self.checkout, self.slug) != Ok(true) {
+            return Err(io::Error::other("Cannot verify saved approval"));
+        }
+        if self.watched {
+            super::super::outside_checkout(&self.checkout, &self.base)?;
+        }
+        let dir = self
+            .directory(true)
+            .map_err(|_error| io::Error::other("Cannot verify saved approval"))?;
+        let lock = fs::File::open(&dir)?;
+        lock.try_lock().map_err(io::Error::other)?;
+        if !matches!(self.check(head), Verdict::Missing | Verdict::Stale) {
+            return Err(io::Error::other("Cannot verify saved approval"));
+        }
+        let mut temp = tempfile::NamedTempFile::new_in(self.base.join("approvals"))?;
+        serde_json::to_writer(
+            &mut temp,
+            &super::Receipt {
+                version: 1,
+                pull: self.url.into(),
+                head: head.into(),
+                by: "owner".into(),
+                source: "window".into(),
+                at: jiff::Timestamp::now().to_string(),
+            },
+        )?;
+        temp.as_file().sync_all()?;
+        drop(
+            temp.persist_noclobber(dir.join(format!("{head}.json")))
+                .map_err(|e| e.error)?,
+        );
+        lock.sync_all()
     }
 }
