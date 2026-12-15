@@ -31,8 +31,8 @@ impl Picture {
             .flex_1()
             .min_w_0()
             .h(px(50.))
-            .rounded_md()
-            .bg(rgb(t.background))
+            .rounded(px(7.))
+            .bg(rgb(t.well))
             .overflow_hidden();
         match &self.result {
             Some(Ok(image)) => {
@@ -45,6 +45,7 @@ impl Picture {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
+                        .hover(|d| d.bg(rgb(t.wash(t.accent, 15))))
                         .map(crate::hit!(format!("{}/{}", self.change, self.file())))
                         .child(
                             img(Arc::clone(image))
@@ -59,10 +60,17 @@ impl Picture {
                         })),
                 )
             }
-            Some(Err(_)) => tile.p_1().text_xs().child("Image unavailable"),
+            Some(Err(_)) => tile
+                .p_1()
+                .text_xs()
+                .map(crate::hit!("Image unavailable"))
+                .bg(rgb(t.wash(t.colors[2], 9)))
+                .text_color(rgb(t.colors[2]))
+                .child("Image unavailable"),
             None => tile
                 .p_1()
                 .text_xs()
+                .text_color(rgb(t.colors[0]))
                 .map(crate::hit!("Loading proposal"))
                 .child("Loading proposal"),
         }
@@ -89,7 +97,9 @@ impl Shell {
                 }
                 Err(reason) => {
                     return (
-                        stack().child(format!("Cannot review design: {reason}.")),
+                        stack()
+                            .text_color(rgb(t.colors[2]))
+                            .child(format!("Cannot review design: {reason}.")),
                         q.evidence.len(),
                         true,
                     );
@@ -97,10 +107,11 @@ impl Shell {
             },
         };
         let count = review.pictures.len();
-        let mut body = stack().gap_2();
+        let mut body = stack().gap_1();
         if let Some(next) = self.superseded_by(id) {
             body = body.child(
                 div()
+                    .text_color(rgb(t.needs_you))
                     .map(crate::hit!("Superseded"))
                     .child(format!("Superseded by {next} · Read only")),
             );
@@ -114,7 +125,9 @@ impl Shell {
             .count();
         let mut header = row().flex_wrap().justify_between();
         if loading {
-            header = header.child(format!("Loading proposal · {count} images"));
+            header = header
+                .text_color(rgb(t.colors[0]))
+                .child(format!("Loading proposal · {count} images"));
         } else {
             let label = if failed == count {
                 "Retry images".into()
@@ -126,8 +139,7 @@ impl Shell {
                 format!("View {count} images")
             };
             header = header.child(
-                t.button("design-images", label, false)
-                    .bg(rgb(t.background))
+                t.compact_button("design-images", label, false)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
@@ -146,8 +158,7 @@ impl Shell {
         } else {
             let key = id.clone();
             header = header.child(
-                t.button("review-options", "Review options".into(), false)
-                    .bg(rgb(t.background))
+                t.compact_button("review-options", "Review options".into(), true)
                     .on_click(cx.listener(move |s, _, _, cx| s.engage_question(key.clone(), cx))),
             );
             let names = q
@@ -157,9 +168,13 @@ impl Shell {
                 .filter(|opt| review.pictures.iter().any(|p| &p.option == *opt))
                 .cloned()
                 .collect::<Vec<_>>();
-            body = body.child(names.join(" / "));
+            body = body.child(div().text_color(rgb(t.foreground)).child(names.join(" / ")));
             if failed > 0 {
-                body = body.child(format!("{failed} unavailable. Open the options to retry."));
+                body = body.child(
+                    div()
+                        .text_color(rgb(t.colors[2]))
+                        .child(format!("{failed} unavailable. Open the options to retry.")),
+                );
             }
         }
         body = body.child(header);
@@ -190,7 +205,13 @@ impl Shell {
             .collect();
         let mut title = row().flex_wrap().justify_between();
         if !pictures.is_empty() {
-            title = title.child(option.to_owned());
+            title = title.child(
+                div()
+                    .max_w_full()
+                    .text_color(rgb(t.foreground))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .child(option.to_owned()),
+            );
         }
         if review.can_pick(q, option) && self.superseded_by(id).is_none() {
             let send = self.reply_to(id);
@@ -203,10 +224,7 @@ impl Shell {
             };
             let primary = q.header.recommendation.as_deref() == Some(option);
             title = title.child(
-                t.button(("pick-design", index), label, primary)
-                    .max_w_full()
-                    .truncate()
-                    .when(!primary, |b| b.bg(rgb(t.background)))
+                t.compact_button(("pick-design", index), label, primary)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.question(&painted.header.id) == Some(&painted) {
                             send(s, Response::Pick(vec![key.clone()]), cx);
@@ -247,12 +265,17 @@ impl Shell {
                         let key = id.clone();
                         body = body.child(
                             row()
-                                .flex_wrap()
                                 .text_xs()
-                                .child(format!("Cannot load {}. {reason}.", p.file()))
                                 .child(
-                                    t.button(("retry-image", n), "Retry".into(), false)
-                                        .bg(rgb(t.background))
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_color(rgb(t.colors[2]))
+                                        .child(format!("Cannot load {}. {reason}.", p.file())),
+                                )
+                                .child(
+                                    t.compact_button(("retry-image", n), "Retry".into(), false)
+                                        .flex_none()
                                         .on_click(cx.listener(move |s, _, _, cx| {
                                             s.load_design(&key, false, cx);
                                             cx.notify();
@@ -277,7 +300,7 @@ impl Shell {
             return None;
         }
         let current = r.pictures.iter().find(|p| p.url == url)?;
-        let mut options = row().flex_wrap();
+        let mut options = row().gap_1().flex_wrap().max_w_full();
         for (n, key) in r.card.header.options.iter().enumerate() {
             let Some(first) = r
                 .pictures
@@ -288,7 +311,7 @@ impl Shell {
             };
             let start = first.url.clone();
             options = options.child(
-                t.button(("design-tab", n), key.clone(), key == &current.option)
+                t.compact_button(("design-tab", n), key.clone(), key == &current.option)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.show_design(Some(&start));
                         cx.notify();

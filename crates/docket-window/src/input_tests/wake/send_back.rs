@@ -45,6 +45,7 @@ fn approval_does_not_create_an_answered_card() {
         s.hit("Approve");
         s.draw();
         assert!(!s.visible("Approve"));
+        s.assert_ink("pull row", |t| t.closed);
         watch_shot(&mut s, &format!("approved-{width}"));
         s.reveal("Answered", "›");
         s.hit("Answered");
@@ -104,10 +105,12 @@ fn failing() {
     }
     let mut s = open(658., &SAMPLE.replace("SUCCESS", "FAILURE"));
     assert!(!s.visible("Approve"));
+    s.assert_ink("pull row", |t| t.colors[2]);
     watch_shot(&mut s, "before-658");
     s.hit(BUTTON);
     s.draw();
     assert!(!s.visible(BUTTON));
+    s.assert_ink("sent back", |t| t.wash(t.colors[2], 15));
     watch_shot(&mut s, "after-658");
     assert_eq!(
         messages(),
