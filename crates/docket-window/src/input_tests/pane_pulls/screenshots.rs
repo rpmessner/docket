@@ -74,7 +74,7 @@ fn resting_screenshots() {
         assert!(button.size.height >= px(24.));
         s.hit(label);
         s.draw();
-        assert_eq!(fs::read_to_string(requests).unwrap(), "hit\nhit\n");
+        assert_eq!(fs::read_to_string(&requests).unwrap(), "hit\nhit\n");
         assert_eq!(s.state().viewer.as_deref(), Some(FIRST));
         assert_eq!(s.state().decisions, "Pulls");
         assert_eq!(offset(s), scroll);
@@ -83,6 +83,12 @@ fn resting_screenshots() {
         assert_eq!(s.state().decisions, "Pulls");
         assert_eq!(offset(s), scroll);
         assert_eq!(s.bounds(label), button);
+        s.hit(label);
+        assert_eq!(s.state().viewer.as_deref(), Some(FIRST));
+        s.list_key("right");
+        assert_eq!(s.state().viewer.as_deref(), Some(SECOND));
+        s.list_key("escape");
+        assert_eq!(fs::read_to_string(requests).unwrap(), "hit\nhit\n");
         assert!(s.visible("Approve"));
         assert_eq!(store.list().expect("no approval").len(), 1);
     }

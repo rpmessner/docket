@@ -17,6 +17,25 @@ use std::{
 const LIMIT: u64 = 8 * 1024 * 1024;
 const COUNT: usize = 16;
 
+// Derive the card state from the reader's pictures, never a second load queue.
+docket_fsm::machine! {
+    states { Idle, Loading, Ready, Failed }
+    events { Click, Loaded, Unavailable }
+    effects { Fetch, Show }
+    refusals { Busy, Stale }
+    transitions {
+        Idle | Failed + Click => Loading / [Fetch];
+        Ready + Click => Ready / [Show];
+        Loading + Loaded => Ready / [Show];
+        Loading + Unavailable => Failed / [];
+    }
+    refuse {
+        Loading + Click => Busy;
+        Idle | Ready | Failed + Loaded => Stale;
+        Idle | Ready | Failed + Unavailable => Stale;
+    }
+}
+
 fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, &'static str> {
     use image::ImageDecoder;
     let format = image::guess_format(bytes).map_err(|_error| "Unknown image")?;
@@ -137,10 +156,22 @@ impl Description {
             .map(|(url, _)| url.clone())
     }
 
+    fn card_state(&self, p: &super::Pull) -> State {
+        if !self.matches_card(p) {
+            State::Idle
+        } else if self.completed < self.pictures.len() {
+            State::Loading
+        } else if self.pictures.iter().any(|(_, image)| image.is_some()) {
+            State::Ready
+        } else {
+            State::Failed
+        }
+    }
+
     pub(super) fn card_label(&self, p: &super::Pull) -> (String, usize, bool) {
-        let current = self.matches_card(p);
-        let loading = current && self.completed < self.pictures.len();
-        let failed = if current && !loading {
+        let state = self.card_state(p);
+        let loading = state == State::Loading;
+        let failed = if matches!(state, State::Ready | State::Failed) {
             self.pictures
                 .iter()
                 .filter(|(_, image)| image.is_none())
@@ -156,7 +187,7 @@ impl Description {
         };
         let label = if loading {
             format!("Loading {count} {noun}…")
-        } else if count == 0 {
+        } else if state == State::Failed {
             if failed == 1 {
                 "Retry screenshot"
             } else {
@@ -273,22 +304,33 @@ impl Shell {
         let Some(p) = self.resting_pull(url) else {
             return;
         };
-        let d = &self.pulls.description;
-        if d.matches_card(p) {
-            if d.completed < d.pictures.len() {
-                return;
-            }
-            if let Some(name) = d.first_loaded() {
-                self.open_screenshots(&name);
-                cx.notify();
-                return;
+        let state = self.pulls.description.card_state(p);
+        self.card_event(url, state, Event::Click, cx);
+    }
+
+    fn card_event(&mut self, url: &str, state: State, event: Event, cx: &mut Context<Self>) {
+        let Ok(next) = step(state, event) else { return };
+        for effect in next.effects {
+            match effect {
+                Effect::Fetch => {
+                    if let Some(p) = self.resting_pull(url) {
+                        self.load_description(
+                            Arc::clone(&p.body),
+                            Some((p.url.clone(), p.head_ref_oid.clone())),
+                            cx,
+                        );
+                    }
+                }
+                Effect::Show => {
+                    if self.viewer.is_none()
+                        && self.current_card()
+                        && let Some(name) = self.pulls.description.first_loaded()
+                    {
+                        self.open_screenshots(&name);
+                    }
+                }
             }
         }
-        self.load_description(
-            Arc::clone(&p.body),
-            Some((p.url.clone(), p.head_ref_oid.clone())),
-            cx,
-        );
         cx.notify();
     }
 
@@ -364,14 +406,18 @@ impl Shell {
                         }
                         d.completed = i.saturating_add(1);
                         if d.completed == d.pictures.len()
-                            && d.card.is_some()
-                            && let Some(name) = d.first_loaded()
-                            && s.viewer.is_none()
-                            && s.current_card()
+                            && let Some((url, _)) = &d.card
                         {
-                            s.open_screenshots(&name);
+                            let url = url.clone();
+                            let event = if d.pictures.iter().any(|(_, image)| image.is_some()) {
+                                Event::Loaded
+                            } else {
+                                Event::Unavailable
+                            };
+                            s.card_event(&url, State::Loading, event, cx);
+                        } else {
+                            cx.notify();
                         }
-                        cx.notify();
                         true
                     })
                     .unwrap_or(false)
@@ -387,6 +433,24 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_available_pictures_open_the_slideshow() {
+        use super::{Effect, Event, State, TABLE, step};
+        for row in TABLE {
+            for &from in row.from {
+                let result = step(from, row.event);
+                assert_eq!(result, row.result);
+                assert_eq!(
+                    result.is_ok_and(|next| next.effects.contains(&Effect::Show)),
+                    matches!(
+                        (from, row.event),
+                        (State::Ready, Event::Click) | (State::Loading, Event::Loaded)
+                    )
+                );
+            }
+        }
+    }
+
     #[test]
     fn cache_uses_the_complete_url_and_does_not_store_errors() {
         let tmp = tempfile::tempdir().expect("scratch");
