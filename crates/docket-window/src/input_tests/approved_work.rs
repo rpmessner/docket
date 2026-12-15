@@ -231,23 +231,17 @@ fn epic_number_does_not_navigate_when_copied() {
 }
 
 #[test]
-fn pinned_approved_count_reopens_and_jumps() {
+fn approved_heading_does_not_jump_or_collapse() {
     for width in [658., 1198.] {
-        let mut s = sized_fixture(width, 730.);
-        let pinned = s.bounds("Show approved 7");
-        let initial = s.bounds("Approved 7").top();
-        assert!(initial > gpui::px(730.));
-        s.hit("Show approved 7");
-        s.draw();
-        assert_eq!(pinned, s.bounds("Show approved 7"));
-        assert!(s.bounds("Approved 7").top() < gpui::px(300.));
+        let mut s = fixture(width);
+        assert!(!s.visible("Show approved 7"));
+        let initial = s.bounds("Approved 7");
         s.hit("Approved 7");
-        s.draw();
-        assert!(!s.visible("Remove Go test-5"));
-        s.hit("Show approved 7");
-        s.draw();
-        assert!(s.visible("Remove Go test-5"));
-        assert!(s.bounds("Approved 7").top() < gpui::px(300.));
+        assert_eq!(initial, s.bounds("Approved 7"));
+        s.hit("expand test-7");
+        assert!(s.visible("Remove Go test-7"));
+        s.hit("expand test-7");
+        assert!(!s.visible("Remove Go test-7"));
     }
 }
 
@@ -382,20 +376,16 @@ fn owner_wait_all_projects_requires_choosing_a_project_to_park() {
 }
 
 fn pending_design(s: &mut Session) {
-    s.ask(None);
+    let root = s.dir.path().join("alpha");
+    let store = docket_core::question::Questions::open(&root).unwrap();
+    let id = super::design::propose_for(&store, None, "test-8");
     s.shell.update(&mut s.app, |shell, _| {
-        let q = shell
+        shell
             .model
             .as_mut()
             .unwrap()
             .questions
-            .values_mut()
-            .next()
-            .unwrap()
-            .first_mut()
-            .unwrap();
-        q.header.kind = docket_core::question::Kind::Design;
-        q.header.ticket = Some("test-8".into());
+            .insert(root, vec![store.show(&id).unwrap()]);
     });
 }
 
@@ -412,13 +402,14 @@ fn approved_work() {
     for width in [658., 1198., 2398.] {
         let mut s = fixture(width);
         capture(&mut s, "approved", width);
+        s.hit("expand test-6");
         for label in [
-            "Ready test-5",
+            "Remove Go test-5",
             "Building test-6",
             "Held test-7",
             "Waiting on you test-9",
             "View step test-9",
-            "Open question test-8",
+            "View options test-8",
             "locked test-6",
         ] {
             assert!(s.visible(label), "{label}");
@@ -426,10 +417,9 @@ fn approved_work() {
         assert!(s.visible("Both actions are locked during a build."));
         assert!(!s.visible("Remove Go test-6"));
         assert!(!s.visible("Move to Backlog test-6"));
-        s.hit("Approved 7");
+        s.hit("expand test-6");
         capture(&mut s, "queue", width);
-        assert!(!s.visible("Remove Go test-5"));
-        s.hit("Approved 7");
+        assert!(!s.visible("locked test-6"));
         let root = s.dir.path().join("alpha");
         let mark = root.join(".git/docket/go/test-5");
         let original = fs::read(&mark).unwrap();
@@ -452,16 +442,17 @@ fn approved_work() {
         assert!(!mark.exists());
         s.hit("Undo Go");
         assert_eq!(fs::read(&mark).unwrap(), original);
-        s.hit("Approved 7");
+        s.hit("expand test-7");
         s.hit("beta");
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
         assert!(s.visible("Remove Go test-5"));
-        assert!(s.visible("Blocked test-10"));
+        assert!(s.visible("reason test-10"));
+        assert!(!s.visible("Remove Go test-7"));
         capture(&mut s, "studio", width);
         s.hit("alpha");
         assert!(s.visible("Approved 7"));
-        assert!(!s.visible("Remove Go test-5"));
+        assert!(s.visible("Remove Go test-7"));
     }
 }
 
@@ -481,7 +472,7 @@ fn approved_work_uses_one_build_reading() {
         shell.set_builds(Err(std::io::Error::other("Herdr unavailable")));
     });
     s.draw();
-    assert!(s.visible("Build state unknown test-5"));
+    assert!(s.visible("locked test-5"));
     assert!(s.visible("Build state unknown"));
     assert!(!s.visible("Ready test-5"));
     assert!(!s.visible("Remove Go test-5"));
@@ -509,10 +500,7 @@ fn approved_work_keyboard() {
     s.list_key("shift-tab");
     assert_eq!(focused(&mut s), first);
     s.list_key("enter");
-    assert!(!s.visible("Remove Go test-5"));
-    s.list_key("enter");
-    assert!(s.visible("Remove Go test-5"));
-    s.list_key("tab");
-    s.list_key("enter");
-    assert!(s.visible("Undo Go"));
+    s.bounds("Confirm");
+    s.bounds("Cancel");
+    assert!(!s.visible("Undo Go"));
 }

@@ -83,7 +83,14 @@ fn finished_epic_views() {
                 s.hit(tab);
                 s.draw();
                 capture(&mut s, width, tab);
-                assert!(s.visible("Finished · 2 closed"), "{width} {tab}");
+                assert!(
+                    s.visible(if tab == "Work approvals" {
+                        "2 closed"
+                    } else {
+                        "Finished · 2 closed"
+                    }),
+                    "{width} {tab}"
+                );
                 s.hit("test-1 Close epic");
                 assert!(s.visible("test-1 Confirm"), "{width} {tab}");
                 s.hit("test-1 Cancel");
@@ -160,10 +167,9 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
         assert!(s.visible("repo 0 needs you 2"));
         assert!(!s.visible("test-2 Close epic"));
         assert!(!s.visible("Approve test-3"));
-        assert!(s.bounds("New, needs your decision").top() < s.bounds("Approve test-2").top());
-        assert!(s.bounds("Approve test-2").top() < s.bounds("Finished epics").top());
-        assert!(s.bounds("Finished epics").top() < s.bounds("test-3 Close epic").top());
-        assert!(s.bounds("test-3 Close epic").top() < s.bounds("Awaiting approval").top());
+        assert!(s.bounds("Needs your decision").top() < s.bounds("Approve test-2").top());
+        assert!(s.bounds("Approve test-2").top() < s.bounds("test-3 Close epic").top());
+        assert!(s.bounds("test-3 Close epic").top() < s.bounds("Approve all ready").top());
     }
 }
 
@@ -202,7 +208,7 @@ fn finished_epic_close_and_undo() {
     s.draw();
     assert_eq!(status(), Status::Closed);
     reload(&mut s);
-    s.hit("test-1 Undo");
+    s.hit("backlog Undo test-1");
     assert_eq!(status(), Status::Deferred);
     assert_eq!(Repository::load(&root).unwrap().new_tickets().len(), 0);
     assert!(!root.join(".git/docket/go/test-1").exists());

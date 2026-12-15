@@ -4,6 +4,7 @@ mod new;
 mod reader;
 use new::Receipt;
 mod pickup;
+pub(crate) mod receipts;
 mod view;
 use crate::{
     Shell,
@@ -98,24 +99,21 @@ pub(super) struct Panel {
     pub(super) scroll: gpui::ScrollHandle,
     preview: Preview,
     disclosure: approved::Disclosure,
-    receipt: Option<Receipt>,
-    receipt_root: Option<std::path::PathBuf>,
+    receipts: std::collections::VecDeque<receipts::Saved>,
+    serial: u64,
     pub(super) menu: Option<String>,
     reader_feedback: Option<String>,
-    // Keep the clicked row in place until the watch catches up, then offer Undo in the bar.
-    inline: Option<(usize, String)>,
     error: Option<String>,
     backlog_root: Option<std::path::PathBuf>,
 }
 impl Panel {
     pub(super) fn reload(&mut self) {
-        self.inline = None;
         self.preview = Preview::Off;
     }
     fn state(&self) -> State {
         if self.error.is_some() {
             State::Failed
-        } else if self.receipt.is_some() {
+        } else if !self.receipts.is_empty() {
             State::Done
         } else {
             State::Idle
@@ -128,11 +126,11 @@ enum Action {
     Approve(String),
     Epic(String, BTreeSet<String>),
     Keep(String),
-    Mark(usize, String),
+    Mark(String),
     All(BTreeSet<String>),
     Remove(String),
     Park(String),
-    Undo,
+    Undo(u64),
 }
 
 impl Shell {
@@ -148,7 +146,7 @@ impl Shell {
     }
 
     fn go_action(&mut self, action: &Action, cx: &mut Context<Self>) {
-        if matches!(action, Action::Undo)
+        if matches!(action, Action::Undo(_))
             && self.desk.layout.reading()
             && self.go.reader_feedback.is_some()
         {
@@ -174,16 +172,26 @@ impl Shell {
         else {
             return;
         };
-        if matches!(action, Action::Undo) && self.go.receipt_root.as_ref() != Some(&root) {
-            return;
-        }
+        let saved = if let Action::Undo(key) = action {
+            let Some(saved) = self
+                .go
+                .receipts
+                .iter()
+                .find(|r| r.key == *key && r.root == root)
+            else {
+                return;
+            };
+            Some(&saved.receipt)
+        } else {
+            None
+        };
         self.go.reader_feedback = None;
-        let notice = match (action, &self.go.receipt) {
+        let notice = match (action, saved) {
             (Action::Remove(id), _) => Some(Wake::RemovedGo(id.clone())),
             (Action::Park(id), _) => {
                 Some(Wake::Triage(id.clone(), Some(docket_core::Triage::Park)))
             }
-            (Action::Undo, Some(Receipt::Withdrawn(id, _, _))) => {
+            (Action::Undo(_), Some(Receipt::Withdrawn(id, _, _))) => {
                 Some(Wake::Triage(id.clone(), None))
             }
             _ => None,
@@ -199,7 +207,7 @@ impl Shell {
             | Action::Keep(_)
             | Action::Mark(..)
             | Action::All(_)
-            | Action::Undo => self.go.state(),
+            | Action::Undo(_) => self.go.state(),
         };
         let Ok(start) = step(state, Event::Start) else {
             return;
@@ -230,14 +238,8 @@ impl Shell {
                         Self::wake(&checkout.root, model.coordinator(&checkout.root), wake, cx);
                     }
                     self.last_batch = Some(Instant::now());
-                    self.go.inline = if let Action::Mark(index, id) = action {
-                        Some((*index, id.clone()))
-                    } else {
-                        None
-                    };
-                    if let Ok(receipt) = result {
-                        self.go.receipt_root = receipt.as_ref().map(|_| root);
-                        self.go.receipt = receipt;
+                    if let Ok(Some(receipt)) = result {
+                        self.go.remember(root, receipt);
                     }
                     self.graph.invalidate();
                     self.refresh_drawer();
@@ -260,12 +262,17 @@ impl Shell {
         Repository::discover(&repo.root).map_err(|e| cause(&e))?;
         let owner = Some(Role::Owner);
         let failed = |e| format!("Not saved. {}. Try again.", approval_error(&e));
-        let state = if self.go.receipt.is_some() {
+        let saved = self
+            .go
+            .receipts
+            .iter()
+            .find(|r| matches!(action,Action::Undo(key) if r.key==*key && r.root==repo.root));
+        let state = if saved.is_some() {
             batch::State::Offered
         } else {
             batch::State::Idle
         };
-        let event = if matches!(action, Action::Undo) {
+        let event = if matches!(action, Action::Undo(_)) {
             batch::Event::Undo
         } else {
             batch::Event::Mark
@@ -274,8 +281,11 @@ impl Shell {
         for effect in change.effects {
             match effect {
                 batch::Effect::Clear => {
-                    let receipt = self.go.receipt.as_ref().ok_or("Undo expired.")?;
-                    receipt.undo(repo, self.live.as_ref()).map_err(failed)?;
+                    saved
+                        .ok_or("Undo expired.")?
+                        .receipt
+                        .undo(repo, self.live.as_ref())
+                        .map_err(failed)?;
                 }
                 batch::Effect::Write => {
                     let ids = match action {
@@ -315,9 +325,9 @@ impl Shell {
                                 .map(|saved| Some(Receipt::Kept(id.clone(), saved)))
                                 .map_err(failed);
                         }
-                        Action::Mark(_, id) => &BTreeSet::from([id.clone()]),
+                        Action::Mark(id) => &BTreeSet::from([id.clone()]),
                         Action::All(ids) => ids,
-                        Action::Undo => {
+                        Action::Undo(_) => {
                             return Err("Select a ticket first.".into());
                         }
                     };
@@ -327,8 +337,10 @@ impl Shell {
                         .map_err(failed);
                 }
                 batch::Effect::Forget => {
-                    self.go.receipt = None;
-                    self.go.inline = None;
+                    if let Action::Undo(key) = action {
+                        self.go.receipts.retain(|r| r.key != *key);
+                    }
+                    return Ok(None);
                 }
             }
         }

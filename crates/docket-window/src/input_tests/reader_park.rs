@@ -122,7 +122,6 @@ fn check_route(route: &str) {
                     .unwrap();
                 format!("{} link {CHILD}", step.id)
             }
-            "Work approvals" if mark.is_some() => format!("waiting for a slot {CHILD}"),
             "Work approvals" => format!("read go {CHILD}"),
             _ => CHILD.to_owned(),
         };
@@ -140,6 +139,9 @@ fn check_route(route: &str) {
         s.hit(route);
         if route == "Board" {
             s.hit("tile-test-1");
+        }
+        if route == "Work approvals" && mark.is_some() {
+            s.hit(&format!("expand {CHILD}"));
         }
         s.hit(&target);
         s.bounds(status);
