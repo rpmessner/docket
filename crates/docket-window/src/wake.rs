@@ -380,6 +380,33 @@ impl Shell {
         Self::dispatch(root, address, notice, Arc::new(()), &[], cx);
     }
 
+    fn attempt_wake(
+        notice: &Wake,
+        address: Option<&str>,
+        live: &docket_core::coordinator::Route,
+    ) -> Option<Result<(), DeliveryError>> {
+        Some(match live.address() {
+            _ if *live == docket_core::coordinator::Route::Parked => {
+                // A parked route is quiet, not a confirmed advisory delivery.
+                if matches!(notice, Wake::Advisory { .. }) {
+                    return None;
+                }
+                Ok(())
+            }
+            // A replacement never received the approval and isn't owed an update.
+            current if matches!(notice, Wake::Merged(..)) && current != address => Ok(()),
+            // Ready receipts belong to a specific destination. A changed route
+            // gets its own catch-up batch on refresh, never this paste as well.
+            Some(a) if !matches!(notice, Wake::Ready(_)) || Some(a) == address => {
+                notice.attempt(live)
+            }
+            _ if address.is_some() => Err(DeliveryError::Refused(
+                "Coordinator changed or unavailable".into(),
+            )),
+            _ => Err(DeliveryError::Invalid("no reachable coordinator".into())),
+        })
+    }
+
     fn dispatch(
         root: &Path,
         address: Option<&str>,
@@ -390,6 +417,7 @@ impl Shell {
     ) {
         let address = address.map(str::to_owned);
         let ids = match &notice {
+            Wake::Advisory { pull, .. } => pull.clone(),
             Wake::Triage(id, _) => id.clone(),
             Wake::Ready(ids) | Wake::NewTickets(ids) => ids.join(" "),
             Wake::Merged(_, n) | Wake::Closed(_, n) => format!("#{n}"),
@@ -402,46 +430,35 @@ impl Shell {
                 return;
             };
             let checkout = root.clone();
-            let (notice, address, result) = cx
+            let Some((notice, address, result)) = cx
                 .background_spawn(async move {
                     let snapshot = docket_core::herdr::snapshot();
                     let live = match &notice {
-                        Wake::Merged(..) | Wake::Closed(..) => {
+                        Wake::Merged(..) | Wake::Closed(..) | Wake::Advisory { .. } => {
                             config.resolve_pull(&checkout, &snapshot)
                         }
                         Wake::Ready(_) | Wake::NewTickets(_) | Wake::Triage(..) => {
                             config.resolve(&checkout, &snapshot)
                         }
                     };
-                    // Ready receipts belong to a specific destination. A changed route
-                    // gets its own catch-up batch on refresh, never this paste as well.
-                    let result = match live.address() {
-                        _ if live == docket_core::coordinator::Route::Parked => Ok(()),
-                        // A replacement never received the approval. There is no
-                        // merge update due, and no delivery failure to report.
-                        current
-                            if matches!(notice, Wake::Merged(..))
-                                && current != address.as_deref() =>
-                        {
-                            Ok(())
-                        }
-                        Some(a)
-                            if !matches!(notice, Wake::Ready(_))
-                                || Some(a) == address.as_deref() =>
-                        {
-                            notice.attempt(&live)
-                        }
-                        _ if address.is_some() => Err(DeliveryError::Refused(
-                            "Coordinator changed or unavailable".into(),
-                        )),
-                        _ => Err(DeliveryError::Invalid("no reachable coordinator".into())),
-                    };
-                    (notice, address, result)
+                    let result = Self::attempt_wake(&notice, address.as_deref(), &live)?;
+                    Some((notice, address, result))
                 })
-                .await;
+                .await
+            else {
+                return;
+            };
             drop(this.update(cx, |shell, cx| {
                 let event = response(&result, !delays.is_empty());
                 let reason = result.err().map(DeliveryError::reason);
+                if let Wake::Advisory { pull, head, check } = &notice
+                    && reason.is_none()
+                {
+                    shell
+                        .pulls
+                        .advisory_sent((pull.clone(), head.clone(), check.clone()));
+                    cx.notify();
+                }
                 if let Wake::Ready(batch) = notice
                     && address.is_some()
                 {

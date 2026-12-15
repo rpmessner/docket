@@ -264,6 +264,11 @@ pub enum Wake {
     NewTickets(Vec<String>),
     Merged(String, u64),
     Closed(String, u64),
+    Advisory {
+        pull: String,
+        head: String,
+        check: String,
+    },
 }
 
 #[derive(Debug)]
@@ -322,6 +327,16 @@ impl Wake {
             Self::Ready(ids) if !ids.is_empty() && ids.iter().all(|id| crate::valid_id(id)) => {
                 format!("[docket] ready: {}", ids.join(" "))
             }
+            Self::Advisory { pull, head, check }
+                if crate::forge::pull_identity(pull).is_some()
+                    && crate::pull::valid_head(head)
+                    && !check.is_empty()
+                    && !check.contains(char::is_control) =>
+            {
+                format!(
+                    "[docket] {pull} at {head}: advisory check {check} failed. File a ticket for this failure."
+                )
+            }
             Self::Merged(repo, number) | Self::Closed(repo, number)
                 if *number > 0
                     && !matches!(repo.as_str(), "" | "." | "..")
@@ -340,6 +355,7 @@ impl Wake {
             | Self::Ready(_)
             | Self::NewTickets(_)
             | Self::Merged(..)
+            | Self::Advisory { .. }
             | Self::Closed(..) => {
                 return Err(DeliveryError::Invalid("invalid wake identifier".into()));
             }
@@ -419,6 +435,11 @@ mod tests {
         for notice in [
             Wake::Ready(vec!["test-1\nnext".into()]),
             Wake::Closed("alpha; next".into(), 1),
+            Wake::Advisory {
+                pull: "https://github.com/demo/alpha/pull/7".into(),
+                head: "a".repeat(40),
+                check: "mac\nnext".into(),
+            },
         ] {
             assert_eq!(
                 notice.send(String::new()),
