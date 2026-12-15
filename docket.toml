@@ -1,4 +1,5 @@
 prefix = "docket"
+advisory_checks = ["mac"]
 
 [docs]
 allow = [".agents/skills/**/*.md"]

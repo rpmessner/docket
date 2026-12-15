@@ -32,7 +32,9 @@ pub(in crate::pulls) struct Pull {
 }
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Check {
+pub(in crate::pulls) struct Check {
+    #[serde(skip)]
+    pub(in crate::pulls) advisory: bool,
     name: Option<String>,
     context: Option<String>,
     details_url: Option<String>,
@@ -49,7 +51,16 @@ impl Check {
             self.state.as_deref()
         }
     }
-    fn failure(&self) -> Option<&str> {
+    pub(in crate::pulls) fn label(&self) -> &str {
+        self.name
+            .as_deref()
+            .or(self.context.as_deref())
+            .unwrap_or("unnamed check")
+    }
+    pub(in crate::pulls) fn link(&self) -> Option<&str> {
+        self.details_url.as_deref().or(self.target_url.as_deref())
+    }
+    pub(in crate::pulls) fn failure(&self) -> Option<&str> {
         self.result().filter(|v| {
             matches!(
                 *v,
@@ -65,20 +76,30 @@ impl Check {
     }
 }
 impl Pull {
-    pub(in crate::pulls) fn request_fix(&self) -> Record {
-        let checks = self
-            .status_check_rollup
+    pub(super) fn classify(&mut self, names: &std::collections::BTreeSet<String>) {
+        for check in self.status_check_rollup.iter_mut().flatten() {
+            check.advisory = check
+                .name
+                .as_ref()
+                .or(check.context.as_ref())
+                .is_some_and(|name| !name.is_empty() && names.contains(name));
+        }
+    }
+    pub(in crate::pulls) fn issues(&self) -> impl Iterator<Item = &Check> {
+        self.status_check_rollup
             .iter()
             .flatten()
+            .filter(|c| !matches!(c.result(), Some("SUCCESS" | "NEUTRAL" | "SKIPPED")))
+    }
+    pub(in crate::pulls) fn request_fix(&self) -> Record {
+        let checks = self
+            .issues()
+            .filter(|c| !c.advisory)
             .filter_map(|c| {
                 Some(sent_back::Check {
                     conclusion: c.failure()?.to_owned(),
-                    name: c
-                        .name
-                        .clone()
-                        .or_else(|| c.context.clone())
-                        .unwrap_or_else(|| "unnamed check".into()),
-                    link: c.details_url.clone().or_else(|| c.target_url.clone()),
+                    name: c.label().to_owned(),
+                    link: c.link().map(str::to_owned),
                 })
             })
             .collect();
@@ -104,12 +125,11 @@ impl Pull {
             return (State::Conflicts, Some("Resolve conflicts"));
         }
         let mut pending = false;
-        for check in self.status_check_rollup.iter().flatten() {
-            match check.result() {
-                Some("SUCCESS" | "NEUTRAL" | "SKIPPED") => (),
-                _ if check.failure().is_some() => return (State::Failing, Some("Checks failed")),
-                _ => pending = true,
+        for check in self.issues().filter(|c| !c.advisory) {
+            if check.failure().is_some() {
+                return (State::Failing, Some("Checks failed"));
             }
+            pending = true;
         }
         if pending {
             (State::Pending, Some("Waiting for checks"))
