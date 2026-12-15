@@ -381,6 +381,27 @@ coordinator notice, so leave out secrets. An unguarded notice carries only a poi
 record. Decline reasons never go in notices. The window retries only a confirmed refusal.
 If delivery fails or is uncertain, the outcome stays saved. Check `step show ID` before acting.
 
+### Ask the owner to pick a design
+
+Use a `design` question when the decision is how something should look. Each option
+carries the pictures the owner will judge, grouped by the change they show. His pick of
+a pictured option is the approval; "Neither", a written answer, a reopened question or
+a replacement proposal is not.
+
+```sh
+docket question new --ticket app-1 --kind design --title 'How should the forecast read?' \
+  --ask 'Compare Trend and Alert on the station panel.' --option Peaks --option Bars \
+  --design-options '{"Peaks":{"Trend":["<image url>"]},"Bars":{"Trend":["<image url>"]}}'
+docket question show ID --json   # design_approved, proposal, approved_option
+```
+
+Image links must be pinned to a commit, at most 16 per proposal, and the repo needs one
+GitHub origin. Designs live only in the shared store. To change a proposal, file a new
+one with `--supersedes ID`. Every reader of the store must be a docket that knows this
+kind: install before creating the first one. The window card for reviewing and picking,
+the launch gate and the pull request check are described in
+[docs/specs/design-approval.md](docs/specs/design-approval.md) and arrive in later slices.
+
 ### Hold approved work
 
 From a Herdr session, record what needs to happen before a build can start:
