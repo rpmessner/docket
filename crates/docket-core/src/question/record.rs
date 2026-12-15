@@ -31,6 +31,10 @@ pub struct Entry {
     pub remote_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<crate::Role>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -55,6 +59,10 @@ pub struct Header {
     pub title: String,
     pub kind: Kind,
     pub options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design_options: Option<super::DesignOptions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersedes: Option<String>,
     pub recommendation: Option<String>,
     pub asked_by: Option<Asker>,
     #[serde(with = "Status")]
@@ -90,7 +98,8 @@ impl Action {
             Self::Accept => h.kind == Kind::Confirm,
             Self::Write(text) => !text.trim().is_empty(),
             Self::Pick(items) => {
-                (h.kind == Kind::Multi || (h.kind == Kind::Choice && items.len() == 1))
+                (h.kind == Kind::Multi
+                    || (matches!(h.kind, Kind::Choice | Kind::Design) && items.len() == 1))
                     && !items.is_empty()
                     && items.iter().all(|item| h.options.contains(item))
                     && unique(items)
@@ -159,6 +168,8 @@ impl Question {
                 title: d.title,
                 kind: d.kind,
                 options: d.options,
+                design_options: None,
+                supersedes: None,
                 recommendation: d.recommendation,
                 asked_by: d.asked_by,
                 status: initial.to,
@@ -229,8 +240,16 @@ impl Question {
         if let Action::AddEvidence(items) = &action {
             self.evidence.extend_from_slice(items);
         }
+        let design = self.header.kind == Kind::Design;
+        let proposal = if design && next.effects.contains(&Effect::RecordAnswer) {
+            Some(self.fingerprint(self.evidence.len())?)
+        } else {
+            None
+        };
         self.history.push(Entry {
             at,
+            by: if design { role } else { None },
+            proposal,
             action,
             remote_id: None,
             head: None,
@@ -284,6 +303,7 @@ impl Question {
         {
             return Err(Error::other("invalid question fields or evidence"));
         }
+        self.validate_design()?;
         let mut state = transition(State::Absent, Event::Create)?.to;
         let mut added = Vec::new();
         for entry in &self.history {
@@ -297,7 +317,12 @@ impl Question {
             if let Action::AddEvidence(items) = &entry.action {
                 added.extend_from_slice(items);
             }
-            state = transition(state, entry.action.event(Some(crate::Role::Owner)))?.to;
+            let role = if h.kind == Kind::Design {
+                entry.by
+            } else {
+                Some(crate::Role::Owner)
+            };
+            state = transition(state, entry.action.event(role))?.to;
         }
         let answer = self.history.last().filter(|_| state == State::Answered);
         // Evidence can grow after a reopen. Only the live acceptance binds today's evidence.

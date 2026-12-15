@@ -1,3 +1,4 @@
+mod design;
 use super::{Action, Draft, Effect, Question, State};
 use crate::{
     Repository, RepositoryError,
@@ -92,7 +93,7 @@ impl Questions {
     /// # Errors
     /// Returns a missing or malformed record error rather than stale data.
     pub fn show(&self, id: &str) -> Result<Question, RepositoryError> {
-        self.read(id).map(|(q, _)| q)
+        self.show_with_design(id).map(|(q, _)| q)
     }
     /// # Errors
     /// Refuses unreadable directories and malformed questions.
@@ -101,6 +102,7 @@ impl Questions {
         for id in Records::Questions.joined(&self.root)? {
             questions.push(self.read_file(&id)?.0);
         }
+        self.validate_chains(&questions)?;
         questions.sort_by_key(|q| {
             (
                 !matches!(q.header.status, State::Open | State::SetAside),
@@ -113,7 +115,7 @@ impl Questions {
     /// # Errors
     /// Refuses unknown tickets, invalid drafts, lock conflicts or publication errors.
     pub fn create(&self, draft: Draft) -> Result<Question, RepositoryError> {
-        Repository::with_write_lock(&self.root, || self.insert(draft, None))
+        Repository::with_write_lock(&self.root, || self.insert(draft, None, None))
     }
     /// Accept the displayed confirmation, including a legacy ticket question.
     /// # Errors
@@ -171,10 +173,16 @@ impl Questions {
                     evidence: Vec::new(),
                 },
                 Some(head),
+                None,
             )
         })
     }
-    fn insert(&self, draft: Draft, head: Option<&str>) -> Result<Question, RepositoryError> {
+    fn insert(
+        &self,
+        draft: Draft,
+        head: Option<&str>,
+        design: Option<(super::DesignOptions, Option<String>)>,
+    ) -> Result<Question, RepositoryError> {
         if let Some(id) = &draft.ticket
             && (!id.starts_with(&format!("{}-", self.prefix))
                 || Repository::load(&self.root)?.get(id).is_none())
@@ -185,6 +193,13 @@ impl Questions {
         let random = getrandom::u64().map_err(|e| invalid(&dir, e.to_string()))?;
         let id = format!("{}-q-{random:016x}", self.prefix);
         let mut q = Question::create(id, draft).map_err(|e| io(&dir, e))?;
+        if let Some((options, supersedes)) = design {
+            q.header.design_options = Some(options);
+            q.header.supersedes = supersedes;
+            let mut rows = self.list()?;
+            rows.push(q.clone());
+            self.validate_chains(&rows)?;
+        }
         if let Some(head) = head {
             q.apply(Action::Accept, Some(crate::Role::Owner))
                 .map_err(|e| io(&dir, e))?;
@@ -285,6 +300,9 @@ impl Questions {
         action: Action,
         role: Option<crate::Role>,
     ) -> Result<Change, RepositoryError> {
+        if question.header.kind == super::Kind::Design && !self.current(&question)? {
+            return Err(invalid(&self.root, "superseded design is read-only"));
+        }
         let id = question.header.id.clone();
         let path = self.directory()?.join(format!("{id}.md"));
         let next = question.apply(action, role).map_err(|e| io(&path, e))?;

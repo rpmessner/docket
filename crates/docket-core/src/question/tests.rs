@@ -5,6 +5,7 @@ const PR_42: &str = "https://github.com/example/project/pull/42";
 const PR_420: &str = "https://github.com/example/project/pull/420";
 
 mod approval;
+mod design;
 
 #[test]
 fn existing_files_round_trip_byte_for_byte() {
