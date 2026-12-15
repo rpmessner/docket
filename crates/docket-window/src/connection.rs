@@ -208,7 +208,7 @@ impl Shell {
             group = group.child(
                 div()
                     .map(crate::hit!(reason.clone()))
-                    .text_color(rgb(t.foreground))
+                    .text_color(rgb(t.colors[2]))
                     .child(status.plain(cx, reason.clone())),
             );
         }
@@ -228,7 +228,7 @@ impl Shell {
                     .map(crate::hit!(text.clone()))
                     .when(warning, |d| {
                         d.map(crate::hit!("coordinator warning"))
-                            .text_color(rgb(t.foreground))
+                            .text_color(rgb(t.needs_you))
                     })
                     .child(status.plain(cx, text.clone())),
             );

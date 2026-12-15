@@ -242,7 +242,7 @@ impl Shell {
                 }))
             })
             .children(self.evidence.error.as_ref().map(|e| {
-                div().text_color(rgb(t.foreground)).child(e.replacen(
+                div().text_color(rgb(t.colors[2])).child(e.replacen(
                     "Go not saved.",
                     "Approval not saved.",
                     1,

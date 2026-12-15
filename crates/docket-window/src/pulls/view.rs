@@ -4,12 +4,33 @@ use super::{
     forge,
 };
 use crate::model::Checkout;
+use crate::theme::Icon;
 use crate::theme::Theme;
 use docket_core::pull::sent_back::Delivery;
 use gpui::{Div, div, prelude::*, rgb};
 
+fn pull_color(t: Theme, state: State) -> u32 {
+    match state {
+        State::Approved => t.closed,
+        State::Mergeable => t.colors[1],
+        State::Pending => t.colors[0],
+        State::Draft => t.muted,
+        State::Failing | State::Conflicts | State::SentBack => t.colors[2],
+    }
+}
+
 fn pull_block(t: Theme, color: u32, source: String, screenshots: Option<Div>) -> Div {
-    let label = div().map(crate::hit!(source.clone())).child(source);
+    let project = source.split_whitespace().last().unwrap_or_default();
+    let label = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_size(gpui::px(11.5))
+        .text_color(rgb(t.muted))
+        .h(gpui::px(20.))
+        .child(t.mark(project))
+        .map(crate::hit!(source.clone()))
+        .child(source);
     let header = if let Some(button) = screenshots {
         div()
             .flex()
@@ -24,9 +45,9 @@ fn pull_block(t: Theme, color: u32, source: String, screenshots: Option<Div>) ->
         .flex()
         .flex_col()
         .gap_2()
-        .rounded_md()
+        .rounded(gpui::px(11.))
         .bg(rgb(t.surface))
-        .border_l_4()
+        .border_l(gpui::px(3.))
         .border_color(rgb(color))
         .p_3()
         .child(header)
@@ -35,9 +56,12 @@ fn pull_title_line(t: Theme, expanded: bool, title: impl IntoElement) -> Div {
     div()
         .when(!expanded, Styled::truncate)
         .text_color(rgb(t.foreground))
+        .text_size(gpui::px(13.))
+        .items_center()
+        .font_weight(gpui::FontWeight::MEDIUM)
         .flex()
         .gap_1()
-        .child("GitHub ·")
+        .child(Icon::Github.draw(14., t.muted))
         .child(title)
 }
 fn pull_metadata(t: Theme) -> Div {
@@ -46,7 +70,7 @@ fn pull_metadata(t: Theme) -> Div {
         .flex_wrap()
         .items_center()
         .gap_2()
-        .text_sm()
+        .text_size(gpui::px(11.5))
         .text_color(rgb(t.muted))
 }
 fn pull_summary(title: Div, meta: Div) -> Div {
@@ -75,10 +99,14 @@ fn approval_receipt(t: Theme, receipt: Option<&Receipt>, parked: bool) -> Div {
         Some(Receipt::Local) => "Approved ✓ · no coordinator to tell".into(),
         Some(Receipt::Unsaved(_) | Receipt::Saving) | None => "Approved ✓".into(),
     };
-    t.recorded(
-        message.replacen("Approved", "Approved on Local", 1),
-        matches!(receipt, Some(Receipt::Failed(_))),
-    )
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_size(gpui::px(11.))
+        .text_color(rgb(t.closed))
+        .child(Icon::Approved.draw(13., t.closed))
+        .child(message.replacen("Approved ✓", "Approved on Local", 1))
 }
 
 impl Shell {
@@ -104,12 +132,11 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let mut header = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .flex_wrap()
-            .child(div().text_lg().child("Pull requests"));
+        let mut header = div().flex().items_center().gap_2().flex_wrap().child(
+            div()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child("Pull requests"),
+        );
         if let Some((label, url)) = heading {
             let link = div().text_sm().min_w_0().truncate().child(label);
             if let Some(url) = url {
@@ -145,7 +172,7 @@ impl Shell {
                 continue;
             };
             if let Some(reason) = cache.error {
-                list = list.child(div().text_color(rgb(t.foreground)).child(format!(
+                list = list.child(div().text_color(rgb(t.needs_you)).child(format!(
                     "{} · Stale · {reason}",
                     crate::model::name(&repo.root)
                 )));
@@ -179,7 +206,7 @@ impl Shell {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(t.border)))
                     .map(crate::hit!(format!("Pull {name} #{}", p.number)))
-                    .child(div().text_color(rgb(t.muted)).child(format!(
+                    .child(div().text_color(rgb(t.accent)).child(format!(
                         "Local · {name} · GitHub · #{} · {status}",
                         p.number
                     )))
@@ -213,14 +240,15 @@ impl Shell {
                 div()
                     .text_sm()
                     .min_w_0()
-                    .text_color(rgb(t.foreground))
+                    .text_color(rgb(t.needs_you))
                     .child(format!("Stale · {reason}")),
             );
         } else if let Some(count) = self.pull_count(self.repo) {
             header = header.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(t.muted))
+                    .text_color(rgb(t.needs_you))
+                    .text_xs()
                     .child(format!("{count} waiting")),
             );
             if let Some(age) = cache.and_then(|c| c.age(cx.background_executor().now())) {
@@ -234,7 +262,16 @@ impl Shell {
             header.child("Refreshing…")
         } else {
             header.child(
-                t.button("refresh-pulls", "Refresh".into(), false)
+                div()
+                    .id("refresh-pulls")
+                    .map(crate::hit!("Refresh"))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(gpui::px(26.))
+                    .rounded(gpui::px(7.))
+                    .child(Icon::Refresh.draw(15., t.muted))
                     .on_click(cx.listener(|shell, _, _, cx| {
                         shell.pull_click("Refresh");
                         shell.fetch_pulls(super::Trigger::Manual, cx);
@@ -315,7 +352,7 @@ impl Shell {
             .when(self.all_projects(), |d| {
                 d.child(
                     div()
-                        .text_color(rgb(t.foreground))
+                        .text_color(rgb(t.accent))
                         .child(crate::model::name(&repo.root)),
                 )
             })
@@ -339,9 +376,9 @@ impl Shell {
         p: &docket_core::remote::Pull,
     ) -> Div {
         let (status, color) = match p.approved {
-            Some(true) => ("Approved", t.muted),
-            Some(false) => ("Not approved", t.foreground),
-            None => ("Approval unknown", t.foreground),
+            Some(true) => ("Approved", t.closed),
+            Some(false) => ("Not approved", t.needs_you),
+            None => ("Approval unknown", t.needs_you),
         };
         let title = format!("#{}   {}", p.number, p.title);
         let title = pull_title_line(t, true, div().map(crate::hit!(title.clone())).child(title));
@@ -369,16 +406,42 @@ impl Shell {
         t: Theme,
         expanded: bool,
     ) -> Div {
+        // Keep number and title in a single selectable block.
+        let prefix = format!("#{}   ", p.number);
+        let mut number = gpui::TextStyle::default().to_run(prefix.len());
+        number.font.family = crate::theme::mono(cx).into();
+        number.color = rgb(t.muted).into();
+        let mut subject = gpui::TextStyle::default().to_run(p.title.len());
+        subject.font.family = "Geist".into();
+        subject.font.weight = gpui::FontWeight::MEDIUM;
+        subject.color = rgb(t.foreground).into();
         let title = pull_title_line(
             t,
             expanded,
-            pane.plain(cx, format!("#{}   {}", p.number, p.title)),
+            pane.styled(
+                cx,
+                format!("{prefix}{}", p.title).into(),
+                Some(vec![number, subject]),
+                std::convert::identity,
+            ),
         );
         let meta = pull_metadata(t)
             .child(
-                div()
-                    .flex_none()
-                    .text_color(rgb(color))
+                t.pill(color)
+                    .gap_1()
+                    .when(matches!(status, State::Failing | State::Conflicts), |d| {
+                        d.child(
+                            (if status == State::Conflicts {
+                                Icon::Conflict
+                            } else {
+                                Icon::Error
+                            })
+                            .draw(13., color),
+                        )
+                    })
+                    .when(!matches!(status, State::Failing | State::Conflicts), |d| {
+                        d.child(Theme::spot(color))
+                    })
                     .child(pane.plain(cx, format!("{status:?}"))),
             )
             .when_some(reason, |meta, text| {
@@ -395,6 +458,10 @@ impl Shell {
             .child(
                 div()
                     .when(!expanded, Styled::truncate)
+                    .flex()
+                    .gap_1()
+                    .items_center()
+                    .child(Icon::Branch.draw(13., t.muted))
                     .child(pane.plain(cx, p.head_ref_name.clone())),
             );
         pull_summary(title, meta)
@@ -433,14 +500,32 @@ impl Shell {
                 Delivery::Sent(target) => format!("sent to {target}"),
                 Delivery::Unknown => "delivery unconfirmed".into(),
             };
-            let warning = !matches!(record.delivery, Delivery::Sent(_));
+
             controls = controls.child(
-                t.recorded(format!("Sent back · {when} · {suffix}"), warning)
-                    .whitespace_normal(),
+                div()
+                    .flex()
+                    .gap_1()
+                    .items_center()
+                    .child(
+                        t.pill(t.colors[2])
+                            .gap_1()
+                            .child(Icon::Left.draw(13., t.colors[2]))
+                            .child("Sent back"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(if matches!(record.delivery, Delivery::Sent(_)) {
+                                t.muted
+                            } else {
+                                t.needs_you
+                            }))
+                            .child(format!("{when} · {suffix}")),
+                    ),
             );
         }
         if let Some(error) = self.pulls.fix_errors.get(&key) {
-            controls = controls.child(div().text_color(rgb(t.foreground)).child(error.clone()));
+            controls = controls.child(div().text_color(rgb(t.colors[2])).child(error.clone()));
         }
         if let Some(event) = decision::action(state, p.sent_back.as_ref()) {
             let label = if event == Event::Retry {
@@ -490,6 +575,8 @@ impl Shell {
                     .cursor_pointer()
                     .hover(|h| h.bg(rgb(t.border)))
             })
+            .gap_1()
+            .child(Icon::Files.draw(14., t.muted))
             .child(label)
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
@@ -505,7 +592,12 @@ impl Shell {
             .text_color(rgb(t.muted))
             .child(button)
             .when(failed > 0, |d| {
-                d.child(div().truncate().child(format!("{failed} unavailable")))
+                d.child(
+                    div()
+                        .text_color(rgb(t.needs_you))
+                        .truncate()
+                        .child(format!("{failed} unavailable")),
+                )
             })
     }
 
@@ -523,10 +615,7 @@ impl Shell {
             crate::selection::Pane::Pulls
         };
         let status = p.status();
-        let color = match status.0 {
-            State::Approved | State::Pending | State::Draft => t.muted,
-            State::Mergeable | State::Failing | State::Conflicts | State::SentBack => t.foreground,
-        };
+        let color = pull_color(t, status.0);
         let mut row = div()
             .flex()
             .items_center()
@@ -538,9 +627,11 @@ impl Shell {
         let cache = self.pulls.listings.get(&repo.root);
         let approved = cache.is_some_and(|c| c.approved(p, questions));
         let card = questions.iter().find(|q| q.open_confirmation(&p.url));
+        let state = p.decision(approved);
+        let stripe = pull_color(t, state);
         let mut block = pull_block(
             t,
-            color,
+            stripe,
             format!("Local · {}", crate::model::name(&repo.root)),
             (!expanded && p.screenshots > 0).then(|| self.screenshot_button(p, t, cx)),
         )
@@ -553,12 +644,12 @@ impl Shell {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(t.muted))
+                        .text_color(rgb(t.accent))
+                        .text_size(gpui::px(11.5))
                         .child(pane.plain(cx, format!("→ {id}"))),
                 )
                 .child(div().flex_1());
         }
-        let state = p.decision(approved);
         let blocked = matches!(state, State::Failing | State::Conflicts | State::SentBack);
         if blocked {
             row = row.child(self.fix_controls(repo, p, state, t, cx));
@@ -608,7 +699,7 @@ impl Shell {
             && !approved
             && let Some(message) = self.pulls.failure(&p.url)
         {
-            block = block.child(div().text_color(rgb(t.foreground)).child(message));
+            block = block.child(div().text_color(rgb(t.colors[2])).child(message));
         }
         block
     }

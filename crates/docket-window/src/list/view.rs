@@ -25,7 +25,7 @@ fn row_status(
     t: Theme,
 ) -> (&'static str, u32) {
     if waiting {
-        ("Waiting on you", t.foreground)
+        ("Waiting on you", t.needs_you)
     } else if repo
         .and_then(|r| r.get(&row.id))
         .is_some_and(docket_core::Ticket::is_backlogged)
@@ -292,7 +292,7 @@ impl Shell {
                             Some(match entries.get(i)? {
                                 Entry::Section(root, count) => div()
                                     .w_full()
-                                    .h(px(64.))
+                                    .h(px(44.))
                                     .flex()
                                     .flex_col()
                                     .justify_end()
@@ -357,15 +357,16 @@ impl Shell {
             .items_center()
             .gap_3()
             .w_full()
-            .h(px(64.))
-            .border_b_1()
-            .border_color(rgb(t.border))
+            .h(px(44.))
+            .px(px(8.))
+            .rounded(px(7.))
+            .child(t.state_mark(r.state))
             .cursor_pointer()
-            .text_sm()
+            .text_size(px(13.))
             .when(self.selected.as_ref() == Some(&id), |d| {
                 d.bg(rgb(t.surface))
             })
-            .hover(|d| d.bg(rgb(t.surface)).underline())
+            .hover(|d| d.bg(rgb(t.surface)))
             .child(
                 div()
                     .flex_1()

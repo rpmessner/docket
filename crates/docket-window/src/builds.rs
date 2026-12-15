@@ -70,6 +70,14 @@ impl Shell {
         let text = label(&capacity);
         Some(
             t.button("builds", text, self.limits == State::Open)
+                .h(gpui::px(28.))
+                .bg(rgb(t.chrome))
+                .border_0()
+                .text_size(gpui::px(11.8))
+                .when(
+                    capacity.limit.is_none() && self.limits == State::Closed,
+                    |button| button.text_color(rgb(t.needs_you)),
+                )
                 .min_w_0()
                 .truncate()
                 .on_click(cx.listener(|shell, _, _, cx| {
@@ -196,7 +204,7 @@ impl Shell {
                     div()
                         .px_4()
                         .text_right()
-                        .text_color(rgb(t.foreground))
+                        .text_color(rgb(t.colors[2]))
                         .child(format!("{scope}: {message}")),
                 );
             }

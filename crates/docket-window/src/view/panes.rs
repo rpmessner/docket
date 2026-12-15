@@ -1,5 +1,6 @@
 use super::{Event, Shell, State, Theme, row, stack};
 use crate::desk::{Event as Pane, State as Layout};
+use crate::theme::Icon;
 use gpui::{Div, Window, div, prelude::*, rgb};
 
 pub(crate) fn decision_tab(
@@ -12,10 +13,7 @@ pub(crate) fn decision_tab(
         .flex_none()
         .when_some(super::count_label(count), |button, text| {
             button.child(
-                div()
-                    .text_color(rgb(t.foreground))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child(text)
+                t.dot(text)
                     .map(crate::hit!(format!("{label} badge {count}"))),
             )
         })
@@ -27,25 +25,57 @@ pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful
         .cursor_pointer()
         .flex()
         .items_center()
-        .gap_1()
+        .gap(gpui::px(7.))
         .whitespace_nowrap()
-        .px_1()
-        .py_1()
-        .border_b_2()
-        .border_color(rgb(if active { t.accent } else { t.background }))
-        .text_color(rgb(if active { t.accent } else { t.foreground }))
-        .hover(|s| s.bg(rgb(t.surface)))
-        .child(label)
+        .px(gpui::px(13.))
+        .h(gpui::px(35.))
+        .rounded_t(gpui::px(9.))
+        .text_size(gpui::px(12.5))
+        .text_color(rgb(if active { t.foreground } else { t.muted }))
+        .when(active, |d| {
+            d.bg(rgb(t.background))
+                .font_weight(gpui::FontWeight::MEDIUM)
+        })
+        .when(
+            matches!(
+                label,
+                "Questions"
+                    | "Your steps"
+                    | "Pull requests"
+                    | "Work approvals"
+                    | "Answered"
+                    | "›"
+                    | "‹"
+            ),
+            |d| {
+                d.h(gpui::px(28.))
+                    .px(gpui::px(4.))
+                    .gap(gpui::px(4.))
+                    .rounded(gpui::px(7.))
+                    .when(active, |d| d.bg(rgb(t.border)))
+            },
+        )
+        .hover(|d| d.bg(rgb(t.surface)))
+        .when(matches!(label, "›" | "‹"), |d| {
+            d.child(
+                (if label == "›" {
+                    Icon::Right
+                } else {
+                    Icon::Left
+                })
+                .draw(11., t.muted),
+            )
+        })
+        .when(!matches!(label, "›" | "‹"), |d| d.child(label))
 }
 pub(crate) fn group(t: Theme) -> Div {
     row()
         .flex_none()
-        .gap_1()
+        .gap_0()
         .flex_wrap()
-        .px_3()
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(t.border))
+        .px_1()
+        .py_1()
+        .bg(rgb(t.chrome))
 }
 impl Shell {
     fn pane_tab(
@@ -74,7 +104,7 @@ impl Shell {
         t.counted_inline(b, n)
     }
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let mut tabs = group(t);
+        let mut tabs = group(t).pb_0();
         for (label, event, active) in [
             (
                 "Board",
@@ -329,12 +359,19 @@ impl Shell {
         Some(
             stack()
                 .p_4()
-                .child(div().text_color(rgb(t.foreground)).child(repo.message()?)),
+                .child(div().text_color(rgb(t.colors[2])).child(repo.message()?)),
         )
     }
     pub(super) fn panes(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let layout = self.desk.layout;
-        let mut desk = stack().gap_0().flex_1().min_h_0();
+        let mut desk = stack()
+            .gap_0()
+            .flex_1()
+            .min_h_0()
+            // The divider and pointer coordinates share the viewport origin.
+            .rounded(gpui::px(11.))
+            .overflow_hidden()
+            .bg(rgb(t.background));
         if layout.narrow() && !self.watched() {
             desk = desk.child(
                 group(t)

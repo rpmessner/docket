@@ -1,4 +1,5 @@
 use super::{Shell, Theme, model, row, stack};
+use crate::theme::Icon;
 use gpui::{Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
 use std::{
     collections::BTreeSet,
@@ -310,7 +311,7 @@ impl Shell {
             .gap_1()
             .child(div().min_w_0().truncate().child(name.to_owned()))
             .when(warning, |d| {
-                d.child(div().text_color(rgb(t.foreground)).child("!"))
+                d.child(div().text_color(rgb(t.needs_you)).child("!"))
             })
             .when_some(super::count_label(n), |d, text| {
                 let dot = t.dot(text).map(crate::hit!(format!("{name} badge {n}")));
@@ -350,6 +351,11 @@ impl Shell {
         };
         let button = |cx: &Context<Self>| {
             t.button_frame("project-picker", false)
+                .h(px(28.))
+                .rounded(px(7.))
+                .bg(rgb(t.chrome))
+                .border_0()
+                .text_color(rgb(t.muted))
                 .map(crate::hit!("Project picker"))
                 .flex()
                 .items_center()
@@ -365,7 +371,7 @@ impl Shell {
                         self.project_label(&current, t, None)
                     },
                 )
-                .child("▾")
+                .child(Icon::Down.draw(13., t.muted))
                 .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx)))
         };
         if model.repos.len() <= 5 {
@@ -515,7 +521,7 @@ impl Shell {
             .children(
                 menu.error
                     .as_ref()
-                    .map(|e| div().p_2().text_color(rgb(t.foreground)).child(e.clone())),
+                    .map(|e| div().p_2().text_color(rgb(t.needs_you)).child(e.clone())),
             )
             .child(list)
             .child(

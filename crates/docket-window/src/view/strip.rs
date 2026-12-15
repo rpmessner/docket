@@ -8,7 +8,7 @@ use std::ops::Range;
 
 // Each hidden side reserves the same space regardless of the count.
 const EDGE: u32 = 40;
-const GAP: u32 = 4;
+const GAP: u32 = 0;
 
 pub(super) struct Item {
     pub label: &'static str,
@@ -29,9 +29,9 @@ impl Item {
 }
 
 // Keep checking through the last tab: fitting it frees the right chevron.
-// group() has two 12 px gutters and a 4 px gap between children.
+// group() has two 4 px gutters. The tabs carry their own padding.
 fn end(widths: &[u32], start: usize, width: u32) -> usize {
-    let mut used = 24_u32;
+    let mut used = 8_u32;
     if start > 0 {
         used = used.saturating_add(EDGE).saturating_add(GAP);
     }
@@ -184,7 +184,10 @@ impl Shell {
         let widths: Vec<_> = items
             .iter()
             .map(|item| {
-                let mut button = item.button(t, false).text_size(px(13.)).into_any_element();
+                let mut button = item
+                    .button(t, true)
+                    .font_family(crate::theme::font(cx))
+                    .into_any_element();
                 u32::from(button.layout_as_root(space, w, cx).width.ceil())
             })
             .collect();
