@@ -7,6 +7,7 @@ mod doc;
 mod graph;
 mod guard;
 mod help;
+mod message;
 mod output;
 mod pull;
 mod question;
@@ -160,6 +161,7 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Documents if args.cmd.path == "doc show" => doc::show(&args.words)?,
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
         Job::Window => ui::run(&args)?,
+        Job::Write if args.cmd.path.starts_with("message ") => message::run(&args)?,
         Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,
         Job::Write if args.cmd.path == "copy-records" => {
             let copied = Repository::copy_records(&env::current_dir()?)?;
