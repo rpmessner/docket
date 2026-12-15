@@ -173,14 +173,15 @@ fn long_menu_scrolls_to_keyboard_choice() {
 }
 
 #[test]
-#[ignore = "offscreen graph evidence"]
 fn graph_capture() {
+    let temporary = tempfile::tempdir().unwrap();
+    let output = std::env::var_os("DOCKET_GRAPH_SHOTS")
+        .map_or_else(|| temporary.path().to_path_buf(), std::path::PathBuf::from);
     for width in [658_u16, 1198] {
         let mut s = graph(f32::from(width));
         s.hit("Next epic");
         assert_eq!(s.state().epic.as_deref(), Some("docket-dnc.37"));
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("../../.pi/graph-{width}"));
+        let dir = output.join(format!("graph-{width}"));
         fs::create_dir_all(&dir).unwrap();
         for name in ["after.png", "menu.png"] {
             if name == "menu.png" {
@@ -196,6 +197,7 @@ fn graph_capture() {
                     result
                 })
                 .unwrap();
+            assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
             docket_platform::save_capture(&dir.join(name), &png).unwrap();
         }
     }
