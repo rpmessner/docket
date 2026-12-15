@@ -199,6 +199,7 @@ impl Shell {
                 State::Approved => "Approved",
                 State::Mergeable => "Ready",
                 State::MissingEvidence => "Not ready: design evidence",
+                State::Checking if !p.evidence.pictures().is_empty() => "Cannot check design",
                 State::Checking => "Checking design evidence",
                 State::Draft => "Draft",
                 State::Failing => "Checks failed",
@@ -223,6 +224,9 @@ impl Shell {
                     )))
                     .children(self.check_lines(p, t, false, cx))
                     .child(p.title.clone())
+                    .when(!p.evidence.pictures().is_empty(), |row| {
+                        row.children(self.evidence_panel(p, t, cx))
+                    })
                     .when_some(cache.stale(p, questions), |row, earlier| {
                         row.child(self.pulls.earlier_label(&earlier))
                     })
@@ -815,7 +819,7 @@ impl Shell {
                 )
                 .child(div().flex_1());
         }
-        if let Some(panel) = Self::evidence_panel(p, t, cx) {
+        if let Some(panel) = self.evidence_panel(p, t, cx) {
             block = block.child(panel);
         }
         if !p.review.gaps.is_empty() && !matches!(state, State::SentBack | State::Approved) {

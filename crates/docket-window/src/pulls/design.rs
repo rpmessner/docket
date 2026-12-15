@@ -1,9 +1,11 @@
+pub(super) mod picture;
 use super::{Pull, Shell, decision, forge, images};
 use docket_core::{
     design_review::{Designs, Review},
     forge::Repo,
 };
 use gpui::{AppContext, Context};
+use picture::{Picture, State};
 use std::{ffi::OsStr, io, path::Path, sync::Arc, time::Duration};
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -12,9 +14,28 @@ pub(super) enum Evidence {
     Unmarked,
     Checking,
     Failed(String),
+    Pictures(Vec<Picture>),
     Checked,
 }
 impl Evidence {
+    pub(super) fn pictures(&self) -> &[Picture] {
+        match self {
+            Self::Pictures(rows) => rows,
+            Self::Unmarked | Self::Checked | Self::Checking | Self::Failed(_) => &[],
+        }
+    }
+
+    pub(super) fn reasons(&self) -> impl Iterator<Item = String> {
+        self.pictures().iter().map(|p| {
+            format!(
+                "{} {}: {}",
+                p.capture.key,
+                p.capture.side,
+                p.reason.replace(',', "")
+            )
+        })
+    }
+
     pub(super) fn available(&self) -> bool {
         matches!(self, Self::Unmarked | Self::Checked)
     }
@@ -52,8 +73,6 @@ impl Pull {
             Evidence::Failed("pull does not match origin".into())
         } else if review.images.is_empty() || review.images.len() > images::COUNT {
             Evidence::Checked
-        } else if !images::includes_captures(&self.body, &review) {
-            Evidence::Failed("required pictures are outside the screenshot viewer".into())
         } else {
             Evidence::Checking
         };
@@ -86,7 +105,7 @@ impl Pull {
             return Err(changed());
         }
         if live.evidence == Evidence::Checking {
-            live.evidence = validate(&live.review, dir, path);
+            live.evidence = validate(&live.review, &live.body, dir, path);
         }
         if decision::step(live.decision(false), decision::Event::Approve).is_err() {
             return Err(changed());
@@ -109,25 +128,30 @@ pub(super) fn attach(mut rows: Vec<Pull>, root: &Path, repo: &Repo, watched: boo
     rows
 }
 
-fn validate(review: &Review, dir: Option<&Path>, path: Option<&OsStr>) -> Evidence {
-    let Some(dir) = dir else {
-        return Evidence::Failed("no screenshot cache".into());
-    };
-    for picture in &review.images {
-        if images::load(dir, &picture.url, path).is_err() {
-            let file = picture
-                .url
-                .rsplit('/')
-                .next()
-                .unwrap_or_default()
-                .trim_end_matches("?raw=true");
-            return Evidence::Failed(format!(
-                "{}: cannot load {} ({file})",
-                picture.key, picture.side
-            ));
+fn load(url: &str, dir: Option<&Path>, path: Option<&OsStr>) -> Result<(), images::Failure> {
+    let dir = dir.ok_or(images::Failure::Setup("No screenshot cache"))?;
+    images::read_picture(dir, url, path, &[]).map(drop)
+}
+
+fn validate(review: &Review, body: &str, dir: Option<&Path>, path: Option<&OsStr>) -> Evidence {
+    let urls = images::screenshot_urls(&crate::markdown::parse(body));
+    let mut failures = Vec::new();
+    for capture in &review.images {
+        let result = if urls.contains(&capture.url) {
+            load(&capture.url, dir, path)
+        } else {
+            Err(images::Failure::Replace("Outside viewer", "Outside the screenshot viewer. The coordinator must move it into the first 16 pictures.".into()))
+        };
+        let picture = Picture::check(capture, result);
+        if picture.state != State::Passed {
+            failures.push(picture);
         }
     }
-    Evidence::Checked
+    if failures.is_empty() {
+        Evidence::Checked
+    } else {
+        Evidence::Pictures(failures)
+    }
 }
 
 // The Arc identifies one fetch, including body-only edits and retries on the same head.
@@ -143,6 +167,65 @@ fn complete(rows: &mut [Pull], review: &Arc<Review>, result: Evidence) -> bool {
 }
 
 impl Shell {
+    fn picture_rows(&mut self, review: &Arc<Review>) -> Option<&mut Evidence> {
+        self.pulls
+            .listings
+            .values_mut()
+            .flat_map(|cache| cache.rows.iter_mut().flatten())
+            .find(|p| Arc::ptr_eq(&p.review, review))
+            .map(|p| &mut p.evidence)
+    }
+
+    pub(super) fn retry_picture(
+        &mut self,
+        review: Arc<Review>,
+        url: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Evidence::Pictures(rows)) = self.picture_rows(&review) else {
+            return;
+        };
+        let Some(attempt) = rows
+            .iter_mut()
+            .find(|p| p.capture.url == url)
+            .and_then(Picture::retry)
+        else {
+            return;
+        };
+        cx.notify();
+        let path = self.pulls.path.clone();
+        let dir = self.journal.as_ref().map(|j| j.0.join("pull-images"));
+        cx.spawn(async move |this, cx| {
+            let (url, result) = cx
+                .background_spawn(async move {
+                    let result = load(&url, dir.as_deref(), path.as_deref());
+                    (url, result)
+                })
+                .await;
+            drop(this.update(cx, |shell, cx| {
+                let Some(evidence) = shell.picture_rows(&review) else {
+                    return;
+                };
+                let Evidence::Pictures(rows) = evidence else {
+                    return;
+                };
+                let Some(picture) = rows.iter_mut().find(|p| p.capture.url == url) else {
+                    return;
+                };
+                if !picture.complete(&attempt, result) {
+                    return;
+                }
+                rows.retain(|p| p.state != State::Passed);
+                if rows.is_empty() {
+                    *evidence = Evidence::Checked;
+                }
+                shell.check_alerts(cx);
+                cx.notify();
+            }));
+        })
+        .detach();
+    }
+
     pub(super) fn check_captures(&self, root: &Path, cx: &Context<Self>) {
         let Some(rows) = self.pulls.listings.get(root).and_then(|c| c.rows.as_ref()) else {
             return;
@@ -150,7 +233,7 @@ impl Shell {
         let pending: Vec<_> = rows
             .iter()
             .filter(|row| row.evidence == Evidence::Checking)
-            .map(|row| Arc::clone(&row.review))
+            .map(|row| (Arc::clone(&row.review), Arc::clone(&row.body)))
             .collect();
         if pending.is_empty() {
             return;
@@ -159,12 +242,12 @@ impl Shell {
         let path = self.pulls.path.clone();
         let dir = self.journal.as_ref().map(|j| j.0.join("pull-images"));
         cx.spawn(async move |this, cx| {
-            for review in pending {
+            for (review, body) in pending {
                 let dir = dir.clone();
                 let path = path.clone();
                 let (review, result) = cx
                     .background_spawn(async move {
-                        let result = validate(&review, dir.as_deref(), path.as_deref());
+                        let result = validate(&review, &body, dir.as_deref(), path.as_deref());
                         (review, result)
                     })
                     .await;

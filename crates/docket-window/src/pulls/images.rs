@@ -37,9 +37,74 @@ docket_fsm::machine! {
     }
 }
 
+#[derive(Debug)]
+pub(super) enum Failure {
+    Replace(&'static str, String),
+    Setup(&'static str),
+    Download(&'static str),
+}
+
+impl Failure {
+    fn viewer_message(self) -> &'static str {
+        match self {
+            Self::Replace(message, _) | Self::Setup(message) | Self::Download(message) => message,
+        }
+    }
+    fn replace(message: &'static str, reason: &str) -> Self {
+        Self::Replace(
+            message,
+            format!("{reason} The coordinator must replace it."),
+        )
+    }
+    fn fetch(message: &'static str) -> Self {
+        match message {
+            "Not a GitHub image" => Self::replace(message, "Not a GitHub picture."),
+            "gh response too large" => Self::replace(
+                message,
+                "File too large. Must be under 8 MiB (8,388,608 bytes).",
+            ),
+            "GitHub timed out" | "GitHub unavailable or offline" => Self::Download(message),
+            _ => Self::Setup(message),
+        }
+    }
+}
+
+fn grouped(n: u32) -> String {
+    let digits = n.to_string();
+    let mut result = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i != 0 && digits.len().saturating_sub(i).is_multiple_of(3) {
+            result.push(',');
+        }
+        result.push(ch);
+    }
+    result
+}
+
+fn dimensions(w: u32, h: u32) -> Result<(), Failure> {
+    let pixels = w.saturating_mul(h);
+    let reason = if w > 8192 {
+        format!("Too wide: {} pixels. Limit: 8,192.", grouped(w))
+    } else if h > 8192 {
+        format!("Too tall: {} pixels. Limit: 8,192.", grouped(h))
+    } else if pixels > 9_000_000 {
+        format!("Too large: {} pixels. Limit: 9,000,000.", grouped(pixels))
+    } else if pixels == 0 {
+        "Empty picture.".into()
+    } else {
+        return Ok(());
+    };
+    Err(Failure::replace("Image too large", &reason))
+}
+
 pub(crate) fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, &'static str> {
+    decode_picture(bytes).map_err(Failure::viewer_message)
+}
+
+fn decode_picture(bytes: &[u8]) -> Result<Arc<RenderImage>, Failure> {
     use image::ImageDecoder;
-    let format = image::guess_format(bytes).map_err(|_error| "Unknown image")?;
+    let format = image::guess_format(bytes)
+        .map_err(|_error| Failure::replace("Unknown image", "Unrecognized picture."))?;
     if !matches!(
         format,
         image::ImageFormat::Png
@@ -47,21 +112,44 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, &'static str> {
             | image::ImageFormat::WebP
             | image::ImageFormat::Gif
     ) {
-        return Err("Unsupported format");
+        return Err(Failure::replace(
+            "Unsupported format",
+            "Unsupported format. Use PNG, JPEG, WebP or GIF.",
+        ));
     }
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(64 * 1024 * 1024);
-    reader.limits(limits);
-    let decoder = reader.into_decoder().map_err(|_error| "Invalid image")?;
+    reader.limits(limits.clone());
+    let invalid = |message, error| {
+        if matches!(error, image::ImageError::Limits(_)) {
+            Failure::replace(message, "Needs too much memory. Limit: 64 MiB.")
+        } else {
+            Failure::replace(message, "Cannot decode picture.")
+        }
+    };
+    let decoder = reader.into_decoder().map_err(|error| {
+        // A dimension limit can fail before we get the decoder. Read only the
+        // header again, still under the allocation cap, to name the dimension.
+        if matches!(error, image::ImageError::Limits(_)) {
+            let mut header = image::ImageReader::with_format(Cursor::new(bytes), format);
+            limits.max_image_width = None;
+            limits.max_image_height = None;
+            header.limits(limits);
+            if let Ok((w, h)) = header.into_dimensions()
+                && let Err(failure) = dimensions(w, h)
+            {
+                return failure;
+            }
+        }
+        invalid("Invalid image", error)
+    })?;
     let (w, h) = decoder.dimensions();
-    if !(1..=9_000_000).contains(&w.saturating_mul(h)) {
-        return Err("Image too large");
-    }
+    dimensions(w, h)?;
     let mut data = image::DynamicImage::from_decoder(decoder)
-        .map_err(|_error| "Could not decode image")?
+        .map_err(|e| invalid("Could not decode image", e))?
         .into_rgba8();
     // GPUI stores BGRA, not RGBA. Keep just the first frame.
     for pixel in data.as_chunks_mut::<4>().0 {
@@ -84,6 +172,15 @@ fn read_image(
     path: Option<&OsStr>,
     roots: &[(String, PathBuf)],
 ) -> Result<Arc<RenderImage>, &'static str> {
+    read_picture(dir, url, path, roots).map_err(Failure::viewer_message)
+}
+
+pub(super) fn read_picture(
+    dir: &Path,
+    url: &str,
+    path: Option<&OsStr>,
+    roots: &[(String, PathBuf)],
+) -> Result<Arc<RenderImage>, Failure> {
     let mut hash = DefaultHasher::new();
     url.hash(&mut hash);
     let key = format!("{:016x}", hash.finish());
@@ -110,9 +207,9 @@ fn read_image(
             return Ok(image);
         }
     }
-    fs::create_dir_all(dir).map_err(|_error| "Cache unavailable")?;
-    let bytes = fetch_image(dir, path, url, LIMIT, roots)?;
-    let image = decode(&bytes)?;
+    fs::create_dir_all(dir).map_err(|_error| Failure::Setup("Cache unavailable"))?;
+    let bytes = fetch_image(dir, path, url, LIMIT, roots).map_err(Failure::fetch)?;
+    let image = decode_picture(&bytes)?;
     if let Ok(mut file) = tempfile::NamedTempFile::new_in(dir)
         && file
             .write_all(prefix.as_bytes())
@@ -196,14 +293,6 @@ pub(crate) fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
         }
     }
     urls
-}
-
-pub(super) fn includes_captures(source: &str, review: &docket_core::design_review::Review) -> bool {
-    let urls = screenshot_urls(&markdown::parse(source));
-    review
-        .images
-        .iter()
-        .all(|picture| urls.contains(&picture.url))
 }
 
 pub(super) fn screenshot_count(source: &str) -> usize {
@@ -494,6 +583,35 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picture_limits_and_setup_are_not_download_failures() {
+        for (width, height, reason) in [
+            (8193, 1, "Too wide: 8,193 pixels. Limit: 8,192."),
+            (1, 10000, "Too tall: 10,000 pixels. Limit: 8,192."),
+        ] {
+            let mut png = Cursor::new(Vec::new());
+            image::GrayImage::new(width, height)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            assert!(
+                matches!(decode_picture(png.get_ref()), Err(Failure::Replace(_, text)) if text.starts_with(reason))
+            );
+        }
+        assert!(
+            matches!(decode_picture(b"\x89PNG\r\n\x1a\n"), Err(Failure::Replace(_, text)) if text == "Cannot decode picture. The coordinator must replace it.")
+        );
+        assert!(
+            matches!(Failure::fetch("gh response too large"), Failure::Replace(_, text) if text.contains("under 8 MiB (8,388,608 bytes)"))
+        );
+        for msg in [
+            "gh not installed",
+            "Could not start gh",
+            "Sign in with gh auth login",
+            "No GitHub remote",
+        ] {
+            assert!(matches!(Failure::fetch(msg), Failure::Setup(reason) if reason == msg));
+        }
+    }
     #[test]
     fn only_available_pictures_open_the_slideshow() {
         use super::{Effect, Event, State, TABLE, step};
