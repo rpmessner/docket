@@ -32,6 +32,8 @@ type ResultImage = Result<Image, &'static str>;
 struct Picture {
     option: String,
     change: String,
+    // Position in the proposal, before filtering failed loads (Before, After for a pair).
+    position: usize,
     url: String,
     state: State,
     pending: Option<Arc<str>>,
@@ -66,7 +68,7 @@ impl Review {
                 if urls.is_empty() {
                     return Err("Missing change images");
                 }
-                for url in urls {
+                for (position, url) in urls.iter().enumerate() {
                     if pictures.len() >= images::COUNT {
                         return Err("Too many proposal images");
                     }
@@ -76,6 +78,7 @@ impl Review {
                     pictures.push(Picture {
                         option: option.clone(),
                         change: change.into(),
+                        position,
                         url: url.clone(),
                         state: State::Idle,
                         pending: None,

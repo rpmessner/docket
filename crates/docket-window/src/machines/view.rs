@@ -14,7 +14,9 @@ use gpui::{Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
 use std::time::SystemTime;
 
 mod coordinators;
+mod pull_cards;
 mod step_cards;
+pub(super) use pull_cards::Picture;
 fn row() -> Div {
     div().flex().items_center().gap_2()
 }
@@ -45,7 +47,7 @@ fn counts(p: &Project) -> [Option<usize>; 4] {
             .map(|v| v.iter().filter(|r| r.state == steps::State::Open).count()),
         s.pulls.rows.as_ref().map(|v| {
             v.iter()
-                .filter(|r| !r.draft && r.approved == Some(false))
+                .filter(|r| !r.draft && r.approval() == Some(false))
                 .count()
         }),
         s.go.rows
@@ -689,6 +691,12 @@ fn status(d: &Decision) -> String {
         (Phase::Draft, _) => "Draft kept here".into(),
         (Phase::Sent, _) => "Sent".into(),
         (Phase::Unknown | Phase::Retryable, _) => "Sent, not confirmed".into(),
+        (Phase::Retiring, _) if matches!(d.reviewed, Reviewed::Pull { .. }) => {
+            "Sent, not confirmed · Checking the previous request…".into()
+        }
+        (Phase::Changed, _) if matches!(d.reviewed, Reviewed::Pull { .. }) => {
+            "Pull changed. Review it again before sending.".into()
+        }
         (Phase::Retiring, _) if d.target.step => {
             "Sent, not confirmed · The step changed. Checking the previous response…".into()
         }
@@ -788,7 +796,7 @@ impl Machines {
                 continue;
             }
             let card = match &d.reviewed {
-                Reviewed::Coordinator { .. } => continue,
+                Reviewed::Coordinator { .. } | Reviewed::Pull { .. } => continue,
                 Reviewed::Question(q) => Shell::far_question(&q.question, name, t)
                     .child("Last reviewed · Current question unavailable"),
                 Reviewed::Step { step, .. } => card(
@@ -968,7 +976,7 @@ fn section(
                 )));
             }
             for pull in data.rows.iter().flatten() {
-                list = list.child(Shell::read_only_pull(t, &source, name, pull));
+                list = list.child(m.pull_card(p, pull, name, t, cx));
             }
         }
         Tab::Go => {

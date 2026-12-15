@@ -102,6 +102,41 @@ pub(super) fn fetch(machine: &Machine, lookup: &[String]) -> Result<Overview, Pr
     unpack(&reply.map_err(|_error| Problem::Failed("No complete reply from docket"))?)
 }
 
+pub(super) fn picture(
+    machine: &Machine,
+    req: &docket_core::remote::ImageRequest,
+) -> Option<Vec<u8>> {
+    let connected = || {
+        directory().is_some_and(|list| {
+            list.iter()
+                .any(|r| r.key == machine.key && r.name == machine.name && r.state == "connected")
+        })
+    };
+    if !connected() {
+        return None;
+    }
+    let deadline = Instant::now().checked_add(Duration::from_secs(15))?;
+    let Ok(reply) = herdr::far::<Reply>(&machine.name, deadline, herdr::Far::Image(req)) else {
+        return None;
+    };
+    if reply.code != 0 || reply.truncated || reply.timed_out || !connected() {
+        return None;
+    }
+    let Ok(data) =
+        serde_json::from_slice::<docket_core::remote::ImageReply>(&decode(&reply.stdout)?)
+    else {
+        return None;
+    };
+    if data.v != 1
+        || data.store != req.store
+        || data.detail.kind != "image"
+        || data.detail.error.is_some()
+    {
+        return None;
+    }
+    decode(data.detail.bytes.as_deref()?).filter(|v| v.len() <= 4_000_000)
+}
+
 fn valid_coordinator(c: &docket_core::remote::Coordinator) -> bool {
     use docket_core::remote::{Presence, terminal_id};
     let mut seen = BTreeSet::new();

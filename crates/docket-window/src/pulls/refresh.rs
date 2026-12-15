@@ -133,6 +133,12 @@ impl Cache {
             }
             Err(error) => {
                 self.error = Some(error);
+                for row in self.rows.iter_mut().flatten() {
+                    if !row.review.tickets.is_empty() {
+                        row.evidence =
+                            super::design::Evidence::Failed("pull request data is stale".into());
+                    }
+                }
                 self.delay = self
                     .delay
                     .max(PERIOD)
