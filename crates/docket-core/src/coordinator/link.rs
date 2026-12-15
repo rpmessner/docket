@@ -41,7 +41,7 @@ docket_fsm::machine! {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Session {
     pub address: String,
     pub name: String,
@@ -50,7 +50,7 @@ pub struct Session {
     pub labelled: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Ended {
     pub address: String,
     pub exit: i32,

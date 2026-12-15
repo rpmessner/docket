@@ -20,6 +20,25 @@ docket check
 The hook setting applies to all worktrees of this clone.
 The existing hook directory keeps its name; its pre-commit hook runs `docket check`.
 
+## Set up this machine
+
+As the owner, run this in the Git checkout you want to list, on the machine
+where the checkout lives:
+
+```sh
+docket repo add --owner
+```
+
+Docket creates `$XDG_CONFIG_HOME/docket/config.toml` (by default
+`~/.config/docket/config.toml`) if missing. It prints the checkout and config
+paths, then runs `docket check`. If the check fails, the checkout stays listed.
+Fix the reported problems and run the same command again. An already listed
+checkout gets checked without rewriting the config.
+
+Repeat in each checkout. No window, Herdr connection or second machine is
+needed. For a CLI-only install, add `--no-default-features` to the install
+command above. For a new ticket repo or an agent request, see [Configure](#configure).
+
 ## Open the window
 
 Run `docket ui` or, on Linux, run `docket ui install-launcher` once after installing
@@ -29,20 +48,6 @@ folder. Run the install command again if you move the binary. It writes
 
 On Linux, launching again reuses the open window. On Hyprland, docket asks `hyprctl`
 to focus it. If focus is unavailable, the command reports that the window is already open.
-
-## Set up repos on a Mac through Herdr
-
-Once `work_mac` is connected and has the `docket` CLI, run [the setup wizard](setup/work-mac.sh)
-from this checkout on the machine you sit at (Bash, Python 3.11+, `shasum` and `hc`):
-
-```sh
-./setup/work-mac.sh
-```
-
-Enter Mac checkout paths such as `~/dev/utils/docket`, then press Enter on a blank line.
-The wizard reads the Mac config into a private temporary folder here. It asks before
-adding repos on the Mac. It never runs `docket init`. To check the existing list
-without changing it, press Enter at the first prompt. Look for three PASS lines per repo.
 
 ## What the window shows
 
@@ -391,6 +396,22 @@ when. Set `unclaimed_minutes` at the top of `config.toml` to change the delay. R
 only until the window closes. `docket ui state` includes `pickup_by_repo`. The CLI stays
 offline: `docket ready --go --json` includes `pickup`, any `hold`, and `pulls_checked: false`.
 
+### Coordinators on another machine
+
+Select the machine, then a project. **Start** runs its coordinator there, without
+opening a desktop. **Focus** shows the verified terminal in this Herdr. If Focus
+fails, check Herdr and refresh. It never starts a replacement. To label a running
+agent, use **Go → Use this one**. After a hang-up, choose **Resume coordinator**
+or **Start a new one**. Select all projects for that machine’s global coordinator.
+A covered project names the global coordinator; a parked project stays silent.
+
+Install matching docket versions and a headless launcher on the other machine.
+The default there is `~/.claude/skills/dispatch/scripts/coordinator-start`;
+`coordinator_start` and per-project overrides still apply. It must accept
+`--headless --json [--fresh | --resume-from ADDRESS] REPO` (or `--global`
+instead of `REPO`) and print only `{"address":"t8"}` on success. Docket checks
+the live label and checkout before confirming. It needs no remote desktop.
+
 ### Start a coordinator
 
 List the repo in [`repos`](#configure) first (or `watch` for pull notices only).
@@ -598,7 +619,8 @@ longer controls capacity. Verify with `docket ready --go` and `docket capacity -
 
 ## Configure
 
-To bring a ticket repo into the window, run these commands in its main Git checkout:
+Owners can [add a checkout directly](#set-up-this-machine). Agents must request
+access instead. Run these commands in the main Git checkout:
 
 ```sh
 docket init --adopt    # existing tickets/ without docket.toml

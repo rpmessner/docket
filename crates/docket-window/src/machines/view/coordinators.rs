@@ -1,0 +1,191 @@
+use super::{
+    Click, Machines, Phase, Project, Reviewed, Session, Shell, Tab, Target, Theme, line, row,
+    stack, status,
+};
+use docket_core::remote::{Args, Coordinator, Outcome, Presence};
+use gpui::{Div, SharedString, prelude::*, rgb};
+
+struct Controls {
+    target: Target,
+    reviewed: Reviewed,
+}
+impl Controls {
+    fn button(
+        &self,
+        label: &'static str,
+        click: Option<Click>,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> gpui::Stateful<Div> {
+        let key = self.target.clone();
+        let reviewed = self.reviewed.clone();
+        t.button(
+            SharedString::from(format!("coordinator-{label}")),
+            label.into(),
+            label == "Resume coordinator",
+        )
+        .border_1()
+        .border_color(rgb(t.border))
+        .map(crate::hit!(label))
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            if let Some(click) = &click {
+                shell.far_click(&key, &reviewed, click.clone(), cx);
+            } else {
+                shell.focus_far(&key, &reviewed, cx);
+            }
+        }))
+    }
+    fn actions(
+        &self,
+        mut body: Div,
+        c: &Coordinator,
+        go: bool,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let launch =
+            |label, op| self.button(label, Some(Click::Coordinator(op, Args::Empty {})), t, cx);
+        body = match c.presence {
+            Presence::Live { .. } => body.child(row().child(self.button("Focus", None, t, cx))),
+            Presence::Missing | Presence::Ended { .. } if !c.launch_enabled => body,
+            Presence::Missing => body.child(row().child(launch("Start", "start"))),
+            Presence::Ended { .. } => body.child(
+                row()
+                    .flex_wrap()
+                    .child(launch("Resume coordinator", "resume"))
+                    .child(launch("Start a new one", "fresh")),
+            ),
+            Presence::Choose | Presence::Offline | Presence::Trouble { .. } => body,
+        };
+        if go {
+            for candidate in &c.candidates {
+                let address = candidate.address.clone();
+                let click = Click::Coordinator(
+                    "choose_coordinator",
+                    Args::Address {
+                        address: address.clone(),
+                    },
+                );
+                let label = format!(
+                    "{} · {address} · {} · {}",
+                    candidate.name,
+                    candidate.program,
+                    crate::connection::age(candidate.created_ms)
+                );
+                body = body.child(
+                    row()
+                        .id(SharedString::from(address))
+                        .child(line(label).flex_1().min_w_0())
+                        .child(self.button("Use this one", Some(click), t, cx)),
+                );
+            }
+        }
+        body
+    }
+}
+fn summary(c: &Coordinator, role: &str, name: &str) -> String {
+    let mut text = match &c.presence {
+        Presence::Offline => format!("{role} unavailable · Cannot verify Herdr on {name}"),
+        Presence::Missing if c.covered.is_some() => "No project coordinator".into(),
+        Presence::Missing => format!("No {} running on {name}.", role.to_lowercase()),
+        Presence::Live { address } => format!("{role}: {name}/{address}"),
+        Presence::Ended { ended } => format!(
+            "{role} ended · {} ago",
+            crate::connection::age(Some(ended.when))
+        ),
+        Presence::Trouble { reason } => format!("{role}: {reason}"),
+        Presence::Choose => "Choose a coordinator on the Go tab".into(),
+    };
+    if let Some(global) = &c.covered {
+        text = format!("{text} · Covered by global coordinator {name}/{global}");
+    }
+    text
+}
+impl Machines {
+    pub(super) fn coordinator_line(
+        &self,
+        s: &Session,
+        selected: Option<&Project>,
+        name: &str,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> Option<Div> {
+        let data = s.data.as_ref()?;
+        let (project, role) = match selected {
+            Some(repo) => (repo.key.clone(), "Coordinator"),
+            None if s.prefs.page.project.is_none() => (String::new(), "Global coordinator"),
+            None => return None,
+        };
+        let c = data.coordinator(&project)?;
+        let target = Target {
+            machine: self.current()?.clone(),
+            project,
+            id: "coordinator".into(),
+            step: false,
+        };
+        let mut body = stack()
+            .flex_none()
+            .rounded_md()
+            .p_3()
+            .bg(rgb(t.surface))
+            .child(line(summary(c, role, name)));
+        if let Some(warning) = &c.warning {
+            body = body.child(line(warning.clone()));
+        }
+        let online = s.fresh(&target, &c.version);
+        let controls = Controls {
+            target: target.clone(),
+            reviewed: Reviewed::Coordinator {
+                coordinator_version: c.version.clone(),
+                group: c.group.clone(),
+            },
+        };
+        if let Some(phase) = s.navigation.get(&c.group) {
+            let message = match phase {
+                Phase::Sent => "Focusing coordinator…",
+                Phase::Confirmed => "Focused in Herdr",
+                Phase::Draft
+                | Phase::Unknown
+                | Phase::Retryable
+                | Phase::Retiring
+                | Phase::Changed
+                | Phase::Refused => "Could not focus coordinator. Check Herdr.",
+            };
+            body = body.child(line(message.into()));
+        } else if let Some(d) = self.answers.find(&target) {
+            if d.store != data.store {
+                return Some(body.child("The remote store changed. Check Herdr."));
+            }
+            let message = match (&d.phase, &d.result) {
+                (
+                    Phase::Confirmed,
+                    Some(Outcome::Confirmed {
+                        address: Some(address),
+                        version,
+                        ..
+                    }),
+                ) if version == &c.version => format!("{} · {name}/{address}", status(d)),
+                (Phase::Confirmed, _) => String::new(),
+                (Phase::Changed | Phase::Retiring, _) => {
+                    "Coordinator changed. Check the current sessions.".into()
+                }
+                _ => status(d),
+            };
+            if !message.is_empty() {
+                body = body.child(line(message));
+            }
+            if online && d.phase == Phase::Retryable && d.reviewed.version() == c.version {
+                return Some(body.child(row().child(controls.button(
+                    "Send again",
+                    Some(Click::Retry),
+                    t,
+                    cx,
+                ))));
+            }
+        }
+        if online && !self.busy_coordinator(&target, &c.group) {
+            body = controls.actions(body, c, s.prefs.page.tab == Tab::Go, t, cx);
+        }
+        Some(body)
+    }
+}

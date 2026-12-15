@@ -83,7 +83,13 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
         return Err(usage("ui does not support --json").into());
     }
     let mut request = match args.cmd.path {
-        "ui" => return launch(args.options.get("--machine").map(ToString::to_string)),
+        "ui" => {
+            let machine = args.options.get("--machine");
+            if machine.is_none() {
+                crate::require_config()?;
+            }
+            return launch(machine.map(ToString::to_string));
+        }
         "ui install-launcher" => {
             let message = if !docket_platform::launcher::SUPPORTED {
                 String::from("The app launcher is available only on Linux.")
