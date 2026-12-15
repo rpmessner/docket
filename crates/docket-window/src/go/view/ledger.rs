@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 impl Shell {
     pub(super) fn ledger(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Vec<Div> {
-        let Some(mut evidence) = self.work_evidence(repo) else {
+        let Some(evidence) = self.work_evidence(repo) else {
             return Vec::new();
         };
         // Only actionable pulls have a destination on the Pull requests tab.
@@ -23,9 +23,6 @@ impl Shell {
             .flatten()
             .map(|r| r.1)
             .collect();
-        evidence
-            .pulls
-            .retain(|_, number| actionable.contains(number));
         let accounts = account(repo, &evidence);
         let unreadable = self
             .model
@@ -40,8 +37,10 @@ impl Shell {
             if repo.go_source(id).is_none() || repo.finished_epic(id).is_some() {
                 continue;
             }
-            match evidence.ledger_row(ticket, accounts.get(id), self.build_reading(id), unreadable)
-            {
+            match evidence.ledger_row(ticket, accounts.get(id), self.live.as_ref(), unreadable) {
+                Row::Owner(Target::Pull(number)) if !actionable.contains(&number) => {
+                    quiet.push(self.quiet_row(repo, ticket, ("In review", None), t, cx));
+                }
                 Row::Owner(target) => owner.push(self.owner_row(repo, ticket, target, t, cx)),
                 Row::InHand(label, why) => {
                     quiet.push(self.quiet_row(repo, ticket, (label, why), t, cx));

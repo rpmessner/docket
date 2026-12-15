@@ -39,7 +39,21 @@ impl Accounted {
         };
         Some((id, why))
     }
+
+    /// A running ID can arrive without terminal detail. It covers both the
+    /// ticket and work waiting on it, even if the account lacks that turn.
+    #[must_use]
+    pub fn problem_with_live<'a>(
+        &'a self,
+        id: &'a str,
+        live: Option<&BTreeSet<String>>,
+    ) -> Option<(&'a str, String)> {
+        self.problem(id)
+            .filter(|(root, _)| !live.is_some_and(|ids| ids.contains(id) || ids.contains(*root)))
+    }
 }
+
+const IDLE: &str = "Nothing is working on this";
 
 #[derive(Debug, Default)]
 pub struct Evidence<'a> {
@@ -260,7 +274,7 @@ fn waiting(
         why: if terminals_unknown {
             "build status unknown; no other progress observed".into()
         } else {
-            "Nothing is working on this".into()
+            IDLE.into()
         },
     })
 }

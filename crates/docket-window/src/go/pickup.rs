@@ -171,10 +171,7 @@ impl Shell {
         let mut rows: Vec<_> = docket_core::stalled::account(repo, &evidence)
             .into_iter()
             .filter_map(|(id, value)| {
-                let (root, why) = value.problem(&id)?;
-                if self.build_reading(&id) == Some(true) || self.build_reading(root) == Some(true) {
-                    return None;
-                }
+                let (root, why) = value.problem_with_live(&id, self.live.as_ref())?;
                 let root = root.to_owned();
                 let title = repo.get(&id)?.title.clone();
                 Some(docket_wire::StalledTicket {

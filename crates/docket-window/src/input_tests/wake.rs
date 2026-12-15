@@ -2579,8 +2579,9 @@ fn design_pickup_rows() {
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
         s.bounds("View options test-1.1");
-        s.bounds("Mockups not started test-2");
-        assert!(!s.visible("Stuck · nobody on it"));
+        s.bounds("Stuck · nobody on it 1");
+        s.bounds("reason test-2");
+        s.text_at("No mockup round is running.", 0);
         assert!(!s.visible("View options test-2"));
         pickup_shot(&mut s, width, "callout");
         let state = s.state();
@@ -3460,6 +3461,30 @@ fn backlog_round_trip() {
             Some("stale")
         );
     }
+}
+
+#[test]
+fn approved_open_pull_is_in_hand_without_a_review_link() {
+    if !isolated("approved_open_pull_is_in_hand_without_a_review_link") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    reload_override(&mut s);
+    s.reveal("Pull requests", "›");
+    s.hit("Pull requests");
+    s.hit("Approve");
+    s.draw();
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
+    s.bounds("In review test-1.1");
+    assert!(!s.visible("View PR #7 test-1.1"));
+    assert_eq!(s.state().stalled_by_repo[&root], 0);
 }
 
 #[test]
