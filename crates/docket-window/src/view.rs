@@ -499,6 +499,7 @@ impl Shell {
                 this.read(cx).slow("frame", start);
                 this.read(cx).scroll_selection(window, this.downgrade());
                 this.update(cx, Self::validate_menu);
+                docket_platform::trace_gestures(window);
                 // A drag can finish over an occluding divider or outside the
                 // root hitbox. Observe both ends at window scope.
                 let pressing = this.clone();

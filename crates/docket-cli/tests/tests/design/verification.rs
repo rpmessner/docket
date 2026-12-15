@@ -1,0 +1,130 @@
+use super::{IMAGE, Repo, create, proposal, replace, setup, show};
+use serde::Deserialize;
+use std::{fs, process::Command};
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Verification {
+    version: u8,
+    complete: bool,
+    gaps: Vec<Gap>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Gap {
+    subject: String,
+    item: String,
+    reason: String,
+}
+
+fn verify(repo: &Repo, args: &[&str], items: &[&str]) {
+    let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+        .current_dir(repo.cwd.join("linked"))
+        .env("HOME", &repo.cwd)
+        .env_remove("HC_TERMINAL_ID")
+        .envs(crate::support::sandbox(&repo.cwd))
+        .arg("pull")
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(i32::from(!items.is_empty())),
+        "{out:?}"
+    );
+    let result: Verification = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result.version, 1);
+    assert_eq!(result.complete, items.is_empty());
+    assert_eq!(
+        result
+            .gaps
+            .iter()
+            .map(|g| g.item.as_str())
+            .collect::<Vec<_>>(),
+        items,
+        "{result:?}"
+    );
+    for gap in result.gaps {
+        assert_ne!(gap.reason, "");
+        assert!(gap.subject.is_empty() || gap.subject.starts_with("test-"));
+    }
+}
+
+#[test]
+fn a_closed_reader_cannot_turn_a_gap_into_success() {
+    let repo = setup();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = Command::new(env!("CARGO_BIN_EXE_docket"))
+        .current_dir(&repo.cwd)
+        .envs(crate::support::sandbox(&repo.cwd))
+        .args(["pull", "verify-design", "invalid", "--json"])
+        .stdout(writer)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!status.success());
+}
+
+fn stage(path: &std::path::Path, text: &str) {
+    let staged = path.with_extension("tmp");
+    super::super::seed(&staged, text);
+    fs::rename(staged, path).unwrap();
+}
+
+#[test]
+fn linked_checkout_replays_the_current_pick_and_checks_the_body_without_writing() {
+    let repo = setup();
+    let id = create(&repo, &proposal());
+    repo.ok(&["answer", &id, "--owner", "--pick", "Blue"]);
+    let hash = show(&repo, &id).proposal;
+    let line = format!("test-1 {id} {hash} Blue");
+    let record = repo.cwd.join(format!(".git/docket/questions/{id}.md"));
+    let original = fs::read(&record).unwrap();
+    verify(&repo, &["verify-design", &line], &["design label"]);
+    let ticket = repo.cwd.join("tickets/test-1.md");
+    stage(
+        &ticket,
+        &fs::read_to_string(&ticket)
+            .unwrap()
+            .replace("labels: []", "labels: [design]"),
+    );
+    verify(&repo, &["verify-design", &line], &[]);
+    for (from, to, item) in [
+        (id.as_str(), "test-q-1234567890abcdef", "question"),
+        (hash.as_str(), "0".repeat(64).as_str(), "proposal"),
+        ("Blue", "Neither", "option"),
+    ] {
+        verify(&repo, &["verify-design", &line.replace(from, to)], &[item]);
+    }
+    let base = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let source = format!(
+        "## Summary\nTickets: test-1\nDesign: {line}\nVisual change: test-1/badge: Blue\n\n## Evidence\nCaptured: {base} {head}\n\n| Change | Before | After |\n| --- | --- | --- |\n| test-1/badge | ![]({}) | ![]({}) |",
+        IMAGE.replace("a.png", "before.png"),
+        IMAGE.replace("a.png", "after.png")
+    );
+    let body = repo.cwd.join("linked/pr.md");
+    let args = ["check-body", "pr.md", base, head, "test-1"];
+    stage(&body, &source);
+    verify(&repo, &args, &[]);
+    for (from, to, items) in [
+        (source.lines().last().unwrap(), "", &["Before", "After"][..]),
+        (
+            "/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/",
+            "/blob/main/",
+            &["Before"],
+        ),
+        (head, base, &["Captured"]),
+        ("Visual change:", "Example:", &["Visual change"]),
+        ("Blue\nVisual", "Neither\nVisual", &["Design"]),
+        ("before.png", "a.png", &["Before"]),
+    ] {
+        stage(&body, &source.replacen(from, to, 1));
+        verify(&repo, &args, items);
+    }
+    assert_eq!(fs::read(&record).unwrap(), original);
+    let _next = replace(&repo, &id);
+    verify(&repo, &["verify-design", &line], &["Design"]);
+}

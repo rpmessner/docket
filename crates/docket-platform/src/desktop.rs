@@ -8,6 +8,8 @@ use std::{
     sync::Arc,
 };
 
+mod gestures;
+pub use gestures::trace_gestures;
 mod shortcuts;
 pub use shortcuts::{KeyMap, Shortcut, remote_shortcut, shortcut};
 

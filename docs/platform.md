@@ -8,9 +8,15 @@ Build from the checkout with Rust stable, full Xcode and the Metal toolchain. Ch
 
 Run `cargo run --locked -p docket-cli -- ui` with a local checkout listed in `repos` in `$XDG_CONFIG_HOME/docket/config.toml` (default `~/.config/docket/config.toml`). Git is required, Herdr is not. Select the repo and open a ticket in List. Close the window to exit. GPUI asks AppKit to terminate, so window-open failures must be printed before quitting.
 
-The Mac build selects GPUI's native backend without Wayland or notify-rust. It reloads local changes with FSEvents. Desktop notifications return `Unsupported`. Selecting text leaves the clipboard alone; explicit copy and paste still use GPUI. There is no app bundle or window reuse yet. The [macOS spec](specs/macos.md) tracks the remaining checks.
+The Mac build selects GPUI's native backend without Wayland or notify-rust. It reloads local changes with FSEvents. Desktop notifications return `Unsupported`. Selecting text leaves the clipboard alone; explicit copy and paste still use GPUI. A second launch reports an open or opening window. There is no app bundle or native focus yet. The [macOS spec](specs/macos.md) tracks the remaining checks.
 
 On macOS, `open_beneath` pins the supplied root and opens one name at a time with `openat`, no-follow and nonblocking flags. Each intermediate descriptor must be a directory. Only a regular file descriptor is returned for reading. `metadata_beneath` also recognizes directories for evidence routing. Linux keeps `openat2`. Neither backend chooses which files or URLs to launch.
+
+## Tracing page gestures on macOS
+
+Run `DOCKET_TRACE_GESTURES=1 cargo run --locked -p docket-cli -- ui` from the checkout. Window stderr lines beginning `docket gesture:` show elapsed milliseconds, navigation button downs and ups, scroll phases and deltas, pinches and pointer positions. The `enabled` line confirms tracing even if a gesture delivers nothing. Compare completed and cancelled swipes with **Swipe between pages** on and off, then compare a Graph pan and a mouse side button.
+
+This is a GPUI trace, not raw AppKit input. In `gpui_platform_macos` 0.3.0 `src/events.rs:224–248`, an ended horizontal `Swipe` becomes a single `Navigate` down. Mouse buttons 3 and 4 can produce identical downs followed by ups. Scroll alone never drives history: lines 269–296 lose cancellation and momentum distinctions. If two-finger input produces only scroll, GPUI does not expose the original event for [AppKit swipe tracking](https://developer.apple.com/documentation/appkit/nsevent/isswipetrackingfromscrolleventsenabled). See [M11](specs/macos.md) before changing routing.
 
 ## User directories
 
@@ -19,6 +25,12 @@ Both builds use `docket/` under absolute `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and 
 Control uses `$XDG_RUNTIME_DIR/docket`. Linux still requires an absolute override. On macOS only, when the variable is absent, both launch paths use `docket` under `/usr/bin/getconf DARWIN_USER_TEMP_DIR`. Apple documents [this per-user temporary directory](https://github.com/apple-oss-distributions/Libc/blob/main/gen/confstr.3) as private (0700). Unlike `TMPDIR`, the lookup does not depend on shell exports. The system may remove idle temporary files.
 
 On macOS, use a short absolute runtime path without `..` or symlinks (system `/var` and `/tmp` aliases are allowed as ancestors). Both the root and its `docket` directory must belong to the effective user and have mode 0700. Docket refuses unsafe paths and reserves room for a ten-digit PID and `.sock` within Darwin's 104-byte socket address field. It never retries an invalid override in another directory.
+
+## Window control
+
+`docket ui` takes an exclusive lock on the runtime directory before looking for a window. The process keeps it while running. A crash releases the lock without leaving a claim file. Discovery ignores symlinks and refused connections. If several sockets answer, select one with `DOCKET_WINDOW_PID` for `ui state`, `ui send` or `ui events`. Use separate `XDG_STATE_HOME` directories as well as separate runtimes to isolate event histories.
+
+Each connection carries one request and reply. Partial transfers share a 10-second read deadline and a 5-second write deadline. On Darwin, [`sosetoptlock`](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_socket.c) returns `EINVAL` after shutdown. When that happens setting the read timeout, drain the queued reply and EOF in nonblocking mode. JSON headers including the newline fit in 16 KiB. The CLI accepts at most two 4 MiB journal segments per events reply and 256 MiB per PNG.
 
 ## Local file changes
 

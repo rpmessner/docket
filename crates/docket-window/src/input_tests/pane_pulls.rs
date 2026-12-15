@@ -2,6 +2,7 @@ use super::*;
 
 mod advisory;
 mod screenshots;
+mod timeline;
 use crate::pulls::tests::{SAMPLE, stub};
 
 fn capture(s: &mut Session, width: u32, view: &str) {
@@ -185,8 +186,8 @@ fn timeline_one_day_at_midpoint() {
         s.draw();
     }
     capture(&mut s, 830, "two-days");
-    assert!(!s.visible("◆ Last note"));
-    s.bounds("━ Idle");
+    assert!(!s.visible("test-3 created"));
+    s.bounds("Idle");
     let marker = s.bounds("test-1.1 created").center();
     assert_eq!(marker.x, position.x);
     assert!(s.bounds("test-1.1 track").contains(&marker));
@@ -198,37 +199,34 @@ fn timeline_rows() {
     for (width, window) in [(658, 658.), (830, 830.), (1198, 1843.)] {
         let mut s = mixed_timeline(window);
         assert_eq!(s.app.update(|cx| s.shell.read(cx).ticket_width()), width);
-        s.assert_ink("━ Idle", |t| t.needs_you);
+        s.assert_ink("Idle", |t| t.needs_you);
         capture(&mut s, width, "timeline");
-        for key in ["○ Created", "◆ Last note", "━ Idle"] {
+        for key in [
+            "Created",
+            "Last note",
+            "Idle",
+            "Last commit",
+            "Status since",
+        ] {
             s.bounds(key);
         }
-        assert!(!s.visible("● Last commit"));
-        assert!(!s.visible("▪ Status since"));
         let row = s.bounds("test-1");
         let buttons = s.bounds("test-1 Close as stale");
         let scale = s.bounds("timeline scale");
-        assert!(buttons.right() < scale.right());
-        assert!(buttons.top() > s.bounds("test-1 track").bottom());
-        assert!(s.bounds("test-1 title").size.width >= row.size.width - px(60.));
-        let mut rails = Vec::new();
+        assert!(buttons.right() <= scale.right());
+        assert!(buttons.top() > s.bounds("test-1 title").bottom());
+        assert!(buttons.bottom() <= row.bottom());
+        assert!(s.bounds("test-1 title").size.width >= row.size.width - px(160.));
         for id in ["test-1", "test-1.1", "test-2", "test-3"] {
             let track = s.bounds(&format!("{id} track"));
-            let rail = s.bounds(&format!("{id} rail"));
             let marker = s.bounds(&format!("{id} created")).center();
-            assert_eq!(rail.center().x, scale.right());
             assert_eq!(track.left(), scale.left());
             assert_eq!(track.right(), scale.right());
             assert_eq!(marker.y, track.center().y);
             assert!((track.left()..=track.right()).contains(&marker.x));
-            rails.push(rail);
         }
-        assert_eq!(s.bounds("test-1 created").center().x, scale.right());
-        assert_eq!(s.bounds("test-3 created").center().x, scale.left());
-        rails.sort_by_key(gpui::Bounds::top);
-        for [upper, lower] in rails.array_windows() {
-            assert_eq!(upper.bottom(), lower.top());
-        }
+        assert_eq!(s.bounds("test-1 created").right(), scale.right());
+        assert_eq!(s.bounds("test-3 created").left(), scale.left());
     }
 }
 

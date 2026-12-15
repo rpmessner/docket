@@ -23,9 +23,38 @@ struct Live {
     head_ref_oid: String,
 }
 
-fn lookup(url: &str) -> Result<(String, Verdict), Verdict> {
+fn resolve(url: &str) -> Result<Store<'_>, Verdict> {
     let config = Config::read().map_err(|_error| Verdict::Unavailable)?;
-    let store = Store::resolve(url, &config)?;
+    Store::resolve(url, &config)
+}
+
+pub(super) fn checkout(url: &str) -> io::Result<()> {
+    #[derive(Serialize)]
+    struct Location<'a, T> {
+        checkout: Option<&'a std::path::Path>,
+        reason: T,
+    }
+    match resolve(url) {
+        Err(reason) => output::json(&Location {
+            checkout: None,
+            reason,
+        }),
+        Ok(store) => {
+            let checkout = store.tracked_checkout();
+            output::json(&Location {
+                checkout,
+                reason: if checkout.is_some() {
+                    "tracked"
+                } else {
+                    "watch_only"
+                },
+            })
+        }
+    }
+}
+
+fn lookup(url: &str) -> Result<(String, Verdict), Verdict> {
+    let store = resolve(url)?;
     let command = forge::command(&["pr", "view", url, "--json", "url,state,headRefOid"]);
     let started = std::time::SystemTime::now();
     let bytes = forge::response(docket_platform::checkout::run(
@@ -109,6 +138,49 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
             ExitCode::FAILURE
         },
     )
+}
+
+pub(super) fn verify(words: &[&str], json: bool) -> Result<ExitCode, CliError> {
+    use docket_core::design_review::{Designs, Gap};
+
+    #[derive(Serialize)]
+    struct Verification {
+        version: u8,
+        complete: bool,
+        gaps: Vec<Gap>,
+    }
+
+    let designs = Designs::load(&std::env::current_dir()?)?;
+    let review = match words {
+        [line] => designs.verify_design(line),
+        [path, base, head, tickets @ ..] => {
+            designs.check_body(&std::fs::read_to_string(path)?, base, head, tickets)
+        }
+        _ => return Err(crate::usage("wrong number of arguments").into()),
+    };
+    let complete = review.gaps.is_empty();
+    // Propagate I/O errors: main treats a broken CliError::Stdout as success,
+    // which would turn a failed verification into a successful exit.
+    if json {
+        output::json(&Verification {
+            version: 1,
+            complete,
+            gaps: review.gaps,
+        })?;
+    } else {
+        let mut out = io::stdout().lock();
+        if complete {
+            writeln!(out, "Design evidence complete.")?;
+        }
+        for gap in review.gaps {
+            writeln!(out, "{gap}")?;
+        }
+    }
+    Ok(if complete {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 fn message(reason: Verdict) -> &'static str {

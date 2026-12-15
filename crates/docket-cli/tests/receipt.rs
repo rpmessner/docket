@@ -81,7 +81,75 @@ mod tests {
             .output()
             .expect("show");
         assert_eq!(output.status.success(), success, "{output:?}");
+        // The merge hook checks the exact key set, including null heads.
+        let fields: std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>> =
+            serde_json::from_slice(&output.stdout).expect("object");
+        assert_eq!(
+            fields.keys().collect::<Vec<_>>(),
+            ["approved", "head", "pull", "reason", "version"]
+        );
         serde_json::from_slice(&output.stdout).expect("json")
+    }
+
+    #[derive(Deserialize, Debug)]
+    #[serde(deny_unknown_fields)]
+    struct Location {
+        #[serde(deserialize_with = "Option::deserialize")]
+        checkout: Option<std::path::PathBuf>,
+        reason: String,
+    }
+
+    fn locate(root: &Path, url: &str, expected: Option<&Path>, reason: &str) {
+        let output = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env("HOME", root)
+            .env("PATH", "/usr/bin:/bin")
+            .args(["pull", "checkout", url, "--json"])
+            .output()
+            .expect("checkout");
+        assert!(output.status.success(), "{output:?}");
+        let location: Location = serde_json::from_slice(&output.stdout).expect("location");
+        assert_eq!(location.checkout.as_deref(), expected);
+        assert_eq!(location.reason, reason);
+    }
+
+    #[test]
+    fn checkout_matches_the_pull_owner_not_the_fork_or_current_directory() {
+        let dir = setup("repos");
+        let root = dir.path();
+        let fork = tempfile::tempdir().unwrap();
+        let other = fork.path();
+        checkout(other);
+        let config = root.join("docket/config.toml");
+        put(&config, &format!("repos = [{root:?}, {other:?}]"));
+        locate(root, URL, None, "ambiguous");
+        git(
+            other,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/fork/app.git",
+            ],
+        );
+        let url = "https://github.com/fork/app/pull/42";
+        locate(root, url, Some(&other.canonicalize().unwrap()), "tracked");
+        locate(root, URL, Some(&root.canonicalize().unwrap()), "tracked");
+        put(&config, &format!("repos = [{root:?}]\nwatch = [{other:?}]"));
+        locate(root, url, None, "watch_only");
+        locate(
+            root,
+            "https://github.com/third/app/pull/42",
+            None,
+            "unconfigured",
+        );
+        locate(
+            root,
+            "https://github.com/fork/app/pull/42/files",
+            None,
+            "wrong_pull",
+        );
     }
 
     fn receipt(root: &Path, key: &str, head: &str) {

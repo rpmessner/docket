@@ -1,11 +1,12 @@
 use super::{Job, Request, parse};
 use crate::catalog::COMMANDS;
 
-#[test]
-fn catalog_routes_keep_their_jobs() {
+fn cases() -> &'static [(Job, &'static str)] {
     use Job::{Documents, Questions, Read, Window, Write};
-    let cases = [
+    &[
         (Read, "pull show URL"),
+        (Read, "pull verify-design LINE"),
+        (Read, "pull check-body pr.md BASE HEAD app-1"),
         (Read, "pull sent-back"),
         (Read, "coordinator"),
         (Read, "stalled"),
@@ -56,6 +57,7 @@ fn catalog_routes_keep_their_jobs() {
         (Write, "step done ID --owner"),
         (Write, "step cannot-do ID --reason busy --owner"),
         (Documents, "doc path brief ID"),
+        (Documents, "doc show loop ID --json"),
         (
             Questions,
             "question new --ticket ID --kind text --title test --ask why",
@@ -77,16 +79,18 @@ fn catalog_routes_keep_their_jobs() {
         (Window, "ui shot file"),
         (Window, "ui events"),
         (Window, "ui send board"),
-    ];
+    ]
+}
+
+#[test]
+fn catalog_routes_keep_their_jobs() {
     let mut covered = std::collections::BTreeSet::new();
-    for (job, line) in cases {
+    for &(job, line) in cases() {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
         let request = parse(&input).expect(line);
-        assert!(
-            matches!(&request, Request::Run(args) if args.cmd.job == job),
-            "{line}"
-        );
+        assert!(matches!(&request, Request::Run(_)), "{line}");
         if let Request::Run(args) = request {
+            assert_eq!(args.cmd.job, job, "{line}");
             covered.insert(args.cmd.path);
         }
     }

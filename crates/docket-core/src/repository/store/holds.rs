@@ -155,17 +155,27 @@ impl Repository {
         &self,
         holds: &BTreeMap<String, Hold>,
     ) -> Result<BTreeMap<String, String>, RepositoryError> {
+        if holds.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let ids = Asks::open(&self.root)?.open_ids(self)?;
+        Ok(Self::duplicate_asks(
+            holds,
+            ids.iter().map(|(ticket, ask)| (ticket, ask)),
+        ))
+    }
+
+    pub(crate) fn duplicate_asks<'a>(
+        holds: &BTreeMap<String, Hold>,
+        ids: impl Iterator<Item = (&'a String, &'a String)>,
+    ) -> BTreeMap<String, String> {
         let mut others = BTreeMap::new();
-        if !holds.is_empty() {
-            for (ticket, ask) in Asks::open(&self.root)?.open_ids(self)? {
-                if holds.get(&ticket).is_some_and(|h| h.waits_on != ask)
-                    && !ask.contains("-s-hold-")
-                {
-                    others.entry(ticket).or_insert(ask);
-                }
+        for (ticket, ask) in ids {
+            if holds.get(ticket).is_some_and(|h| &h.waits_on != ask) && !ask.contains("-s-hold-") {
+                others.entry(ticket.clone()).or_insert_with(|| ask.clone());
             }
         }
-        Ok(others)
+        others
     }
 
     /// # Errors
@@ -249,7 +259,7 @@ impl Repository {
                     "give a one-line reason, session address and valid wait target",
                 ));
             }
-            let path = dir.join("hold").join(id);
+            let path = dir.join(crate::store_paths::HOLD).join(id);
             save(
                 &path,
                 &serde_json::to_string(&hold).map_err(|e| invalid(&path, e.to_string()))?,
@@ -271,7 +281,7 @@ impl Repository {
     // The caller holds the shared store's writer lock, including when a step
     // outcome has just been published. Do not acquire it again via release().
     pub(super) fn retire_hold(dir: &Path, id: &str, event: Event) -> Result<(), RepositoryError> {
-        let holds = dir.join("hold");
+        let holds = dir.join(crate::store_paths::HOLD);
         directory(&holds)?;
         if observe(State::First, event)
             .effects
@@ -426,7 +436,7 @@ impl Repository {
                     let target = local.or(external);
                     let second = observe(first, current.evidence(id, hold, target));
                     if second.effects.contains(&Effect::Remove) {
-                        remove(&dir.join("hold").join(id))?;
+                        remove(&dir.join(crate::store_paths::HOLD).join(id))?;
                         active.remove(id);
                     }
                 }

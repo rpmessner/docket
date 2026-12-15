@@ -7,6 +7,11 @@ use std::{
     time::Duration,
 };
 
+const ANSWER: &str = "answer";
+const GO: &str = "go";
+const UNGO: &str = "ungo";
+pub(super) const OWNER_ACTIONS: &[&str] = &[ANSWER, GO, UNGO];
+
 fn action(words: &[&str]) -> io::Result<Action> {
     use docket_wire::Response;
     let index = |s: &str| {
@@ -18,7 +23,7 @@ fn action(words: &[&str]) -> io::Result<Action> {
     Ok(match words {
         ["question", id] => Action::Question((*id).into()),
         ["evidence", id, n] => Action::Evidence((*id).into(), index(n)?),
-        ["answer", id, tail @ ..] => Action::Answer(
+        [ANSWER, id, tail @ ..] => Action::Answer(
             (*id).into(),
             match tail {
                 ["accept"] => Response::Accept,
@@ -64,8 +69,8 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["all-projects"] => Action::AllProjects,
         ["repo", name] => Action::Repo((*name).into()),
         ["select", id] => Action::Select((*id).into()),
-        ["go", id] => Action::Go((*id).into()),
-        ["ungo", id] => Action::Ungo((*id).into()),
+        [GO, id] => Action::Go((*id).into()),
+        [UNGO, id] => Action::Ungo((*id).into()),
         ["document", name] => Action::Document((*name).into()),
         ["back"] => Action::Back,
         ["close"] => Action::Close,
@@ -127,7 +132,7 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
         let (id, socket) = docket_platform::control::connect(pid)?;
         pid = Some(id);
         docket_wire::write(&socket, &request, &[])?;
-        let (reply, mut body) = docket_wire::read::<Reply>(&socket)?;
+        let (reply, body) = docket_wire::read::<Reply>(&socket)?;
         match (&mut request, reply) {
             (_, Reply::Error(e)) => return Err(io::Error::other(e).into()),
             (Request::Shot, Reply::Shot(size)) => {
@@ -143,10 +148,20 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
                 docket_platform::save_capture(std::path::Path::new(path), &png)?;
             }
             (Request::Events { cursor, .. }, Reply::Events(next)) => {
+                // The journal returns at most the current and previous 4 MiB segments.
+                let mut bounded = body.take(8 * 1024 * 1024 + 1);
+                let mut events = Vec::new();
+                bounded.read_to_end(&mut events)?;
+                if bounded.limit() == 0 {
+                    return Err(io::Error::other("oversized window events").into());
+                }
                 if args.options.contains_key("--summary") {
-                    summary::print(body)?;
+                    summary::print(events.as_slice())?;
                 } else {
-                    io::copy(&mut body, &mut io::stdout().lock()).map_err(CliError::Stdout)?;
+                    io::stdout()
+                        .lock()
+                        .write_all(&events)
+                        .map_err(CliError::Stdout)?;
                 }
                 if args.options.contains_key("--follow") {
                     *cursor = Some(next);
@@ -154,12 +169,14 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
                     continue;
                 }
             }
-            (Request::State | Request::Send(_), Reply::State(state)) => writeln!(
-                io::stdout().lock(),
-                "{}",
-                serde_json::to_string(&state).map_err(io::Error::other)?
-            )
-            .map_err(CliError::Stdout)?,
+            (Request::State | Request::Send(_), Reply::State(state)) if state.pid == id => {
+                writeln!(
+                    io::stdout().lock(),
+                    "{}",
+                    serde_json::to_string(&state).map_err(io::Error::other)?
+                )
+                .map_err(CliError::Stdout)?;
+            }
             _ => return Err(io::Error::other("unexpected window reply").into()),
         }
         return Ok(());
@@ -202,16 +219,13 @@ fn launch(initial: Option<String>) -> Result<(), CliError> {
     #[cfg(feature = "window")]
     {
         use docket_platform::launcher;
-        if !launcher::SUPPORTED {
-            return Ok(docket_window::run_on(initial)?);
-        }
         let claim = launcher::claim()?;
         let message = match decide(answering_window()?, claim.is_some()) {
             Launch::Start => return Ok(docket_window::run_on(initial)?),
             Launch::Reuse(_) if initial.is_some() => {
                 "Choose the machine in the open docket window."
             }
-            Launch::Reuse(pid) if launcher::focus(pid) => return Ok(()),
+            Launch::Reuse(pid) if launcher::SUPPORTED && launcher::focus(pid) => return Ok(()),
             Launch::Reuse(_) => "A docket window is already open.",
             Launch::Opening => "A docket window is already opening.",
         };
