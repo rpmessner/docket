@@ -188,9 +188,17 @@ impl Shell {
         };
         let mut items: Vec<_> = [
             (
+                "Inbox",
+                Event::ShowQuestions,
+                self.desk.mail.active,
+                self.unread_messages(),
+            ),
+            (
                 "Questions",
                 Event::ShowQuestions,
-                !answered && matches!(self.desk.decision, State::Questions | State::Evidence),
+                !self.desk.mail.active
+                    && !answered
+                    && matches!(self.desk.decision, State::Questions | State::Evidence),
                 questions,
             ),
             (
@@ -293,6 +301,9 @@ impl Shell {
             ))
     }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
+        if self.desk.mail.active {
+            return self.message_panel(t, cx);
+        }
         if self.all_projects()
             && let Some(body) = self.combined_body(t, cx)
         {

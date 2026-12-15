@@ -360,6 +360,7 @@ impl Shell {
             Subject::Pane(_, event) => {
                 drop(self.pane(event));
             }
+            Subject::Tab("Inbox", _) => self.show_messages(cx),
             Subject::Tab(_, Some(event)) => self.navigate(event, cx),
             Subject::Tab(_, None) => self.show_answers(cx),
             Subject::Project(root) => {

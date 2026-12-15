@@ -69,12 +69,31 @@ fn row_from(dir: &Path, now: Timestamp) -> Message {
 }
 #[test]
 fn permissions_and_table() {
+    use State::{Absent, Dismissed, Read, Saved, Unread};
+    let allowed = [
+        (Absent, Event::File, Unread),
+        (Unread, Event::Open, Read),
+        (Read, Event::MarkUnread, Unread),
+        (Read, Event::Save, Saved),
+        (Saved, Event::Move, Read),
+        (Read, Event::Dismiss, Dismissed),
+        (Saved, Event::Dismiss, Dismissed),
+        (Dismissed, Event::RestoreRead, Read),
+        (Dismissed, Event::RestoreSaved, Saved),
+        (Dismissed, Event::Expire, Absent),
+    ];
     let mut pairs = 0;
     for row in TABLE {
         for &state in row.from {
             pairs += 1;
             assert_eq!(step(state, row.event), row.result);
-            assert!(step(state, Event::NotOwner).is_err());
+            let expected = allowed
+                .iter()
+                .find(|(from, event, _)| *from == state && *event == row.event);
+            match expected {
+                Some((_, _, to)) => assert_eq!(row.result.unwrap().to, *to),
+                None => assert!(row.result.is_err()),
+            }
         }
     }
     assert_eq!(pairs, 50);

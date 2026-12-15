@@ -39,6 +39,7 @@ struct Place {
     finder: Screen,
     layout: desk::State,
     decision: Screen,
+    messages: bool,
     answers: crate::answered::State,
     epic: Option<String>,
     ticket: Option<String>,
@@ -143,6 +144,7 @@ impl Shell {
             layout: desk::step(self.desk.layout, desk::Event::Wide)
                 .map_or(self.desk.layout, |s| s.to),
             decision: self.desk.decision,
+            messages: self.desk.mail.active,
             answers: self.desk.answers,
             epic: (self.screen.graph() && !self.graph.on_map())
                 .then(|| self.selected.clone())
@@ -413,6 +415,7 @@ impl Shell {
                 .to;
         }
         self.desk.decision = decision;
+        self.desk.mail.active = p.messages;
         self.desk.answers = p.answers;
         self.desk.question.clone_from(&p.question);
         self.desk.engaged.clone_from(&p.engaged);

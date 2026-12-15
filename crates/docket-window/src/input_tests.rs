@@ -20,6 +20,7 @@ mod history;
 pub(crate) mod kit;
 mod list;
 mod menu;
+mod messages;
 mod pane_pulls;
 mod projects;
 mod selection;
@@ -719,6 +720,14 @@ impl Session {
         self.draw();
     }
     fn hit(&mut self, label: &str) {
+        // The leading Inbox tab can push later tabs behind a whole-tab edge.
+        // Exercise the real edge control; bounds/visible still test the initial viewport.
+        if matches!(label, "Pull requests" | "Work approvals")
+            && !self.visible(label)
+            && self.visible("›")
+        {
+            self.reveal(label, "›");
+        }
         let p = self.bounds(label).center();
         self.click(p.x.into(), p.y.into());
     }
