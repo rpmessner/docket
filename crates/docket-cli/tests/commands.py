@@ -454,6 +454,96 @@ esac
         counts = self.read('capacity', '--json')['excluded']
         self.assertEqual((counts['turn_ended'], counts['waiting_for_slot']), (1, 1))
 
+    @unittest.skipUnless(os.name == 'posix', 'PTY requires POSIX')
+    def test_plain_design_omission_and_go_hold_precedence(self):
+        import pty
+        self.capacity_fixture()
+        os.environ['HOME'] = str(self.root)
+        ticket = self.read('new', 'Card', '--labels', 'design')['id']
+        self.read('go', ticket, '--owner')
+        master, slave = pty.openpty()
+        try:
+            result = subprocess.run([BINARY, 'ready'], cwd=self.root, stdout=slave, timeout=10)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(os.read(master, 65536).decode().strip(),
+                             f'Not ready: {ticket} needs design approval (missing)')
+        finally:
+            os.close(master)
+            os.close(slave)
+        self.assertEqual(self.read('ready'), [])
+        self.read('hold', ticket, '--reason', 'Rescope')
+        row, = self.read('ready', '--go')
+        self.assertEqual(row['pickup'], 'held')
+        self.assertNotIn('why', row)
+        self.assertEqual(self.read('capacity')['excluded']['needs_design'], 0)
+
+    def test_design_dispatch_across_worktrees(self):
+        self.capacity_fixture()
+        os.environ['HOME'] = str(self.root)
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                            *args], cwd=self.root, check=True)
+        git('remote', 'add', 'origin', 'https://github.com/demo/alpha.git')
+        epic = self.read('new', 'Epic', '--type', 'epic', '--labels', 'design')['id']
+        self.read('go', epic, '--owner')
+        marked = self.read('new', 'Card', '--parent', epic, '--priority', '0', '--labels', 'design')['id']
+        plain = self.read('new', 'Sibling', '--parent', epic)['id']
+        self.read('build-limit', '1', '--owner')
+        git('add', 'tickets', 'docket.toml')
+        git('commit', '-qm', 'fixture')
+        linked = self.root / 'linked'
+        git('worktree', 'add', '-q', '--detach', str(linked))
+        def check(reason):
+            for cwd in (self.root, linked):
+                ready = self.read('ready', '--json', cwd=cwd)
+                self.assertEqual([r['id'] for r in ready], [plain] if reason else [marked, plain])
+                rows = self.read('ready', '--go', '--json', cwd=cwd)
+                self.assertEqual([(r['id'], r['pickup'], r.get('why'), r['pulls_checked']) for r in rows],
+                                 [(marked, 'needs_design' if reason else 'unclaimed', reason, False),
+                                  (plain, 'unclaimed' if reason else 'waiting_for_slot',
+                                   None if reason else 'limit_reached', False)])
+                self.assertEqual(self.read('ready', '--go', '--unclaimed', cwd=cwd),
+                                 [rows[1 if reason else 0]])
+                cap = self.read('capacity', '--json', cwd=cwd)
+                self.assertEqual(cap['next'], [plain if reason else marked])
+                self.assertEqual(cap['excluded'], dict(building=0, held=0, waiting_on_you=0,
+                                 needs_design=int(bool(reason)), waiting_for_slot=int(not reason)))
+        check('missing')
+        def accounts():
+            return {row['id']: row['accounted']['kind'] for row in self.read('stalled', '--json')['tickets']}
+        self.assertEqual(accounts()[plain], 'stalled')
+        self.assertEqual(accounts()[marked], 'stalled')
+        url = f'https://github.com/demo/alpha/blob/{"a"*40}/{marked}/badge/a.png?raw=true'
+        proposal = ['question', 'new', '--ticket', marked, '--kind', 'design', '--title', 'Badge',
+                    '--ask', 'Which badge?', '--option', 'Blue', '--option', 'Neither', '--evidence', url,
+                    '--design-options', json.dumps({'Blue': {'badge': [url]}, 'Neither': {}})]
+        q = self.read(*proposal)['id']
+        check('pending')
+        self.assertEqual(accounts()[marked], 'asked')
+        def answer(*args):
+            self.read('question', 'answer', q, '--owner', *args, cwd=linked)
+        answer('--not-now')
+        check('pending')
+        answer('--needs-evidence')
+        check('incomplete')
+        self.read('question', 'evidence', q, marked)
+        check('pending')
+        for response, reason in [(('--pick', 'Neither'), 'not_approved'), (('yes',), 'not_approved'),
+                                 (('--pick', 'Blue'), None)]:
+            answer(*response)
+            check(reason)
+            self.read('question', 'reopen', q, '--owner')
+            check('pending')
+        answer('--pick', 'Blue')
+        successor = self.read(*proposal, '--supersedes', q)['id']
+        check('pending')
+        self.read('question', 'withdraw', successor)
+        check('missing')
+        record = self.root / '.git' / 'docket' / 'questions' / f'{q}.md'
+        record.write_text(record.read_text().replace('Which badge?', 'Changed badge?'))
+        for args in [('ready',), ('ready', '--go'), ('capacity',)]:
+            self.assertEqual(self.run_cli(*args, '--json').returncode, 2)
+
     def test_capacity_filters_pickup_before_filling_slots(self):
         self.capacity_fixture()
         for ident in ['test-1', 'test-2', 'test-3', 'test-4', 'test-5', 'test-6']:
@@ -472,7 +562,7 @@ esac
             self.read('build-limit', str(slots), '--repo', '--owner')
             result = self.read('capacity', '--json')
             self.assertEqual(result['next'], expected)
-            self.assertEqual(result['excluded'], dict(held=1, waiting_on_you=2, building=1,
+            self.assertEqual(result['excluded'], dict(held=1, waiting_on_you=2, building=1, needs_design=0,
                                                       waiting_for_slot=2 - slots))
 
     def test_capacity_respects_foreign_blocker(self):

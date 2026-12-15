@@ -58,6 +58,7 @@ pub enum Pickup {
     BuildBlocked,
     BuildError,
     Held,
+    NeedsDesign,
     WaitingOnYou,
     WaitingForSlot,
     Unclaimed,
@@ -82,6 +83,7 @@ impl Pickup {
             Self::TurnEnded => "turn_ended",
             Self::BuildBlocked => "build_blocked",
             Self::BuildError => "build_error",
+            Self::NeedsDesign => "needs_design",
             Self::WaitingOnYou => "waiting_on_you",
             Self::WaitingForSlot => "waiting_for_slot",
             Self::Building | Self::Held | Self::Unclaimed => self.label(),
@@ -95,6 +97,7 @@ impl Pickup {
             Self::BuildBlocked => "build blocked",
             Self::BuildError => "build error",
             Self::Held => "held",
+            Self::NeedsDesign => "Needs design approval",
             Self::WaitingOnYou => "waiting on you",
             Self::WaitingForSlot => "waiting for a slot",
             Self::Unclaimed => "unclaimed",
@@ -123,13 +126,27 @@ pub fn classify_turn(
     question: bool,
     pull: bool,
 ) -> Pickup {
-    use Pickup::{Building, Held, Unclaimed, WaitingOnYou};
+    dispatch(turn, fallback, hold, None, question || pull)
+}
+
+/// A design wait precedes generic asks, but never a build or explicit hold.
+#[must_use]
+pub fn dispatch(
+    turn: Option<crate::herdr::Turn>,
+    fallback: bool,
+    hold: Option<&str>,
+    design: Option<&str>,
+    ask: bool,
+) -> Pickup {
+    use Pickup::{Building, Held, NeedsDesign, Unclaimed, WaitingOnYou};
     let building = turn.map_or(fallback, |t| t == crate::herdr::Turn::Building);
     let owner = hold.is_some_and(|target| target == "owner" || ask_id(target));
     let rules = [
         (building, Building),
         (hold.is_some() && !owner, Held),
-        (owner || question || pull, WaitingOnYou),
+        (owner, WaitingOnYou),
+        (design.is_some(), NeedsDesign),
+        (ask, WaitingOnYou),
     ];
     rules
         .into_iter()
