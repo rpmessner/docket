@@ -429,6 +429,7 @@ impl Render for Shell {
             ));
             let mut switcher = row()
                 .id("repos")
+                .map(crate::hit!("Project scroller"))
                 .min_w_0()
                 .track_scroll(&self.scroll.repos)
                 .overflow_x_scroll();

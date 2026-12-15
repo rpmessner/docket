@@ -31,7 +31,7 @@ fn closing_a_pending_check_does_not_redirect_a_late_reply() {
     s.list_key("tab");
     type_machine(&mut s, true, "studio.example");
     s.list_key("enter");
-    assert!(s.visible("◌  Checking connection…"));
+    assert!(s.visible("Checking connection…"));
     s.list_key("escape");
     assert!(!s.visible("SSH address"));
     s.hit("Add machine");
@@ -64,6 +64,16 @@ fn inline_machine() {
             s.draw();
             assert!(s.visible("Add machine"));
             assert!(s.bounds("Add machine").right() <= gpui::px(f32::from(width)));
+            if stage == "three" {
+                let projects = s.bounds("Project scroller");
+                assert!(s.bounds("repo frame beta").right() <= projects.right());
+                assert!(s.bounds("needs you beta").right() <= projects.right());
+            }
+            if stage == "overflow" && width == 658 {
+                let projects = s.bounds("Project scroller");
+                assert!(s.bounds("repo frame alpha").right() <= projects.right());
+                assert!(s.bounds("repo frame beta").left() >= projects.right());
+            }
             capture(&mut s, width, stage);
         }
         s.hit("Add machine");
@@ -88,13 +98,13 @@ fn inline_machine() {
         s.list_key("tab");
         s.list_key("tab");
         s.list_key("enter");
-        assert!(s.visible("◌  Checking connection…"));
+        assert!(s.visible("Checking connection…"));
         assert!(!s.visible("Add"));
         capture(&mut s, width, "checking");
         s.shell
             .update(&mut s.app, |shell, cx| shell.add_reply_fixture(false, cx));
         s.draw();
-        assert!(s.visible("×  Couldn’t connect. No reply. Check the address."));
+        assert!(s.visible("Couldn’t connect. No reply. Check the address."));
         s.shell.update(&mut s.app, |shell, cx| {
             assert_eq!(shell.add_editor(false).read(cx).text, "studio");
             assert_eq!(shell.add_editor(true).read(cx).text, "studio.example");

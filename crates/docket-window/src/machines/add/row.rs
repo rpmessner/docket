@@ -1,5 +1,17 @@
 use super::{Controls, Editor, Event, Shell, State, Theme};
+use crate::theme::Icon;
 use gpui::{Div, Entity, Window, div, prelude::*, px, rgb};
+
+fn status(icon: Option<Icon>, color: u32, message: String) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .text_color(rgb(color))
+        .map(crate::hit!(message.clone()))
+        .children(icon.map(|i| i.draw(15., color)))
+        .child(message)
+}
 
 fn field(
     label: &'static str,
@@ -80,14 +92,11 @@ impl Shell {
             let message = format!("{} connected and added", form.name.trim());
             return Some(
                 div().flex().pl(px(150.)).py_2().child(
-                    div()
+                    status(Some(Icon::Approved), t.colors[1], message)
                         .rounded_md()
                         .px_3()
                         .py_2()
-                        .bg(rgb(t.wash(t.colors[1], 12)))
-                        .text_color(rgb(t.colors[1]))
-                        .map(crate::hit!(message.clone()))
-                        .child(format!("✓  {message}")),
+                        .bg(rgb(t.wash(t.colors[1], 12))),
                 ),
             );
         }
@@ -108,15 +117,22 @@ impl Shell {
         let c = form.controls.as_ref()?;
         let checking = form.state == State::Checking;
         let enabled = form.ready() && self.machines.available;
-        let (color, message) = match form.state {
-            State::Checking => (t.colors[0], "◌  Checking connection…".to_owned()),
-            State::Failed => (t.colors[2], format!("×  {}", form.reason)),
-            State::Editing if !self.machines.available => {
-                (t.colors[2], "Herdr is unavailable.".into())
-            }
-            State::Editing if form.pending => (t.colors[0], "◌  Checking connection…".into()),
-            State::Editing => (t.muted, "Uses your existing SSH access.".into()),
-            State::Closed | State::Added => return None,
+        let line = if form.pending {
+            status(
+                Some(Icon::Working),
+                t.colors[0],
+                "Checking connection…".into(),
+            )
+        } else if form.state == State::Failed {
+            status(Some(Icon::Error), t.colors[2], form.reason.clone())
+        } else if !self.machines.available {
+            status(
+                Some(Icon::Error),
+                t.colors[2],
+                "Herdr is unavailable.".into(),
+            )
+        } else {
+            status(None, t.muted, "Uses your existing SSH access.".into())
         };
         let fields = Self::add_fields(c, checking, enabled, t, w, cx);
         Some(
@@ -132,12 +148,7 @@ impl Shell {
                 .border_color(rgb(t.border))
                 .capture_key_down(cx.listener(Self::add_key))
                 .child(fields)
-                .child(
-                    div()
-                        .text_color(rgb(color))
-                        .map(crate::hit!(message.clone()))
-                        .child(message),
-                ),
+                .child(line),
         )
     }
 
