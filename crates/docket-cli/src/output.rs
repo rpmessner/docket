@@ -145,7 +145,7 @@ pub(crate) fn sent_back(
 }
 
 #[cfg(test)]
-mod sent_back_tests {
+mod tests {
     #[test]
     fn only_design_records_gain_gaps() {
         let original = r#"{"pull":"https://github.com/demo/app/pull/42","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"2026-12-14T00:00:00Z","conflicts_with":"main","checks":[],"delivery":"local"}"#;

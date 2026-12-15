@@ -61,7 +61,7 @@ fn listing(s: &Session, text: &str, head: &str) {
     stub(
         dir,
         &format!(
-            "if [ \"$1\" = api ]; then test ! -f '{0}/fail' || exit 1; exec /usr/bin/dd if='{0}/fixture.png' status=none; fi\nprintf '%s' '{json}'",
+            "if [ \"$1\" = api ]; then test ! -f '{0}/fail' || exit 1; exec /bin/cat '{0}/fixture.png'; fi\nprintf '%s' '{json}'",
             dir.display()
         ),
     );
