@@ -246,7 +246,7 @@ impl Shell {
                 self.search_for("", cx);
                 cx.notify();
             }
-            "enter" => {
+            "enter" if search.focus.is_focused(w) || search.editor.read(cx).focus.is_focused(w) => {
                 if let Some(Entry::Ticket(root, row)) = self
                     .results()
                     .entries
@@ -271,10 +271,19 @@ impl Shell {
         cx.notify();
     }
     fn list_controls(t: Theme, f: &Filters, cx: &Context<Self>) -> Div {
-        let mut controls = line().text_xs().child("Status");
+        use crate::kit;
+        let mut controls = kit::group(t);
         for state in COLUMNS {
-            controls = controls.child(t.filter(label(state), f.status.contains(&state)).on_click(
-                cx.listener(move |s, _, _, cx| {
+            controls = controls.child(
+                kit::status(
+                    t,
+                    label(state),
+                    t.color(state),
+                    f.status.contains(&state).into(),
+                    state == State::Blocked,
+                    state == State::Closed,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| {
                     s.change(
                         |f| {
                             if !f.status.remove(&state) {
@@ -283,21 +292,31 @@ impl Shell {
                         },
                         cx,
                     );
-                }),
-            ));
+                })),
+            );
         }
-        let mut sorting = line().child("Sort by");
+        let mut sorting = kit::group(t);
         for (name, sort) in [
             ("Priority", Sort::Priority),
             ("Age", Sort::Age),
             ("Last change", Sort::Changed),
         ] {
             sorting = sorting.child(
-                t.filter(name, f.sort == sort)
-                    .on_click(cx.listener(move |s, _, _, cx| s.change(|f| f.sort = sort, cx))),
+                kit::choice(
+                    t,
+                    name,
+                    (f.sort == sort).into(),
+                    sort == Sort::Priority,
+                    sort == Sort::Changed,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| s.change(|f| f.sort = sort, cx))),
             );
         }
-        line().text_xs().gap_x_4().child(controls).child(sorting)
+        line()
+            .text_xs()
+            .gap_x_4()
+            .child(line().child("Status").child(controls))
+            .child(line().child("Sort by").child(sorting))
     }
     fn list_heading(t: Theme, filters: &Filters, matches: usize, cx: &Context<Self>) -> Div {
         let mut heading = line().child("List").child(
@@ -366,6 +385,7 @@ impl Shell {
             .gap_3()
             .track_focus(&search.focus)
             .on_key_down(cx.listener(Self::list_key))
+            .on_key_down(crate::kit::tab_key)
             .child(
                 heading
                     .child(div().flex_1())

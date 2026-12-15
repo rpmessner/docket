@@ -210,6 +210,27 @@ fn checkbox_fixture(width: f32) -> (Session, Steps, [docket_core::steps::OwnerSt
 }
 
 #[test]
+fn step_disclosure_keyboard() {
+    if !isolated("steps::rich::step_disclosure_keyboard") {
+        return;
+    }
+    let (mut s, store, [_, _, rich, _, _]) = checkbox_fixture(658.);
+    let saved = store.list().unwrap();
+    assert!(s.visible(&format!("Show actions {}", rich.id)));
+    // Each of the two preceding cards has a checkbox and three actions.
+    for _ in 0..10 {
+        s.list_key("tab");
+    }
+    s.list_key("space");
+    s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+    }));
+    s.draw();
+    assert!(s.visible(&format!("Hide actions {}", rich.id)));
+    assert_eq!(store.list().unwrap(), saved);
+}
+
+#[test]
 fn step_checkbox_collapsed() {
     if !isolated("steps::rich::step_checkbox_collapsed") {
         return;
@@ -281,21 +302,18 @@ fn step_checkbox() {
                     assert_pixel(
                         &mut s,
                         &format!("Mark done: {}", row.instruction),
-                        13,
+                        14,
                         t.accent,
                     );
-                    for (button, color) in [
-                        ("Add result", t.accent),
-                        ("Cannot do", t.accent),
-                        ("Done", t.foreground),
-                    ] {
+                    for button in ["Done", "Add result", "Cannot do"] {
                         s.list_key("tab");
                         let label = format!("{button} {}", row.id);
-                        assert_pixel(&mut s, &label, 16, color);
+                        assert_pixel(&mut s, &label, 16, t.foreground);
+                        assert_pixel(&mut s, &label, 17, t.accent);
                     }
                     s.list_key("tab");
                 }
-                assert_pixel(&mut s, &target, 13, t.accent);
+                assert_pixel(&mut s, &target, 14, t.accent);
                 let key = if step.id == rich.id { "space" } else { "enter" };
                 s.list_key(key);
                 s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {

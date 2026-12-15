@@ -554,6 +554,7 @@ impl Shell {
             )
     }
     fn step_actions(&self, record: &OwnerStep, mut row: Div, t: Theme, cx: &Context<Self>) -> Div {
+        use crate::kit::{self, State::Rest};
         let id = record.id.clone();
         let mut actions = div().flex().flex_wrap().items_center().gap_2().pt_1();
         let editing = self
@@ -570,10 +571,6 @@ impl Shell {
                 row = row.child(line);
             }
         }
-        let rich = record.details.is_some();
-        if !rich {
-            actions = actions.child(div().flex_1());
-        }
         if self.steps.pending.contains(&id) {
             return row.child(actions.child("Saving…"));
         }
@@ -582,55 +579,40 @@ impl Shell {
             row = row.child(field.input(t, self.steps.editor.clone(), &self.steps.draft));
             actions = actions
                 .child(
-                    t.button("step-cancel", "Cancel".into(), false)
-                        .on_click(cx.listener(|s, _, _, cx| {
+                    kit::secondary(t, "step-cancel", "Cancel".into(), Rest).on_click(cx.listener(
+                        |s, _, _, cx| {
                             s.steps.cancel();
                             cx.notify();
-                        })),
+                        },
+                    )),
                 )
                 .child(
-                    t.button("step-send", send.into(), true)
-                        .on_click(cx.listener(move |s, event, _, cx| {
+                    kit::primary(t, "step-send", send.into(), Rest).on_click(cx.listener(
+                        move |s, event, _, cx| {
                             if s.selection.is_click(event)
                                 && let Some(input) = &s.steps.editor
                             {
                                 s.respond_step(&id, Some((field, input.read(cx).text.clone())), cx);
                             }
-                        })),
+                        },
+                    )),
                 );
         } else {
-            if rich {
-                actions = actions.child(
-                    Self::done_button(id.clone(), t, cx)
-                        .rounded(px(8.))
-                        .text_size(px(12.5)),
-                );
-            }
+            actions = actions.child(Self::done_button(id.clone(), t, cx));
             for (kind, label) in [(Field::Result, "Add result"), (Field::Reason, "Cannot do")] {
                 let key = id.clone();
                 actions = actions.child(
-                    t.button(
+                    kit::secondary(
+                        t,
                         SharedString::from(format!("{label}-{id}")),
                         label.into(),
-                        false,
+                        Rest,
                     )
-                    .when(rich, |b| {
-                        b.border_1()
-                            .border_color(rgb(t.border))
-                            .rounded(px(8.))
-                            .text_size(px(12.5))
-                    })
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(|s| s.border_color(rgb(t.accent)))
                     .map(crate::hit!(format!("{label} {id}")))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.edit_step(key.clone(), kind, t, w, cx);
                     })),
                 );
-            }
-            if !rich {
-                actions = actions.child(Self::done_button(id, t, cx));
             }
         }
         row.child(actions)
@@ -644,54 +626,31 @@ impl Shell {
             .child(text.min_w_0().flex_1())
     }
     fn step_checkbox(&self, step: &OwnerStep, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        use crate::kit::{self, State};
         let id = &step.id;
         let name = format!("Mark done: {}", step.instruction);
         let enabled = !self.steps.pending.contains(id)
             && self.steps.editing.as_ref().is_none_or(|(key, _)| key != id);
-        div()
-            .id(SharedString::from(format!("check-{id}")))
-            .role(gpui::Role::CheckBox)
-            .aria_toggled(gpui::Toggled::False)
-            // Keep a 24 × 20 layout slot; the focus ring extends into the gutters.
-            .size(px(26.))
-            .flex_none()
-            .mx(px(-1.))
-            .my(px(-3.))
-            .p(px(2.))
-            .rounded(px(9.))
-            .border_2()
-            .border_color(gpui::transparent_black())
-            .when(enabled, |d| {
-                d.focusable()
-                    .tab_stop(true)
-                    .cursor_pointer()
-                    .group("step-checkbox")
-                    .focus_visible(|s| s.border_color(rgb(t.accent)))
-                    .map(crate::hit!(name.clone()))
-                    .on_click(Self::complete_step(id.clone(), cx))
-            })
-            .aria_label(name)
-            .child(
-                div()
-                    .size(px(18.))
-                    .rounded(px(5.))
-                    .border_2()
-                    .border_color(rgb(t.needs_you))
-                    .bg(rgb(t.well))
-                    .when(enabled, |d| {
-                        d.group_hover("step-checkbox", |s| s.bg(rgb(t.wash(t.needs_you, 20))))
-                    }),
-            )
-    }
-    fn done_button(id: String, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        t.button(
-            SharedString::from(format!("done-{id}")),
-            "Done".into(),
+        kit::checkbox(
+            t,
+            SharedString::from(format!("check-{id}")),
+            name,
+            if enabled {
+                State::Rest
+            } else {
+                State::Disabled
+            },
             true,
         )
-        .focusable()
-        .tab_stop(true)
-        .focus_visible(|s| s.border_color(rgb(t.foreground)))
+        .when(enabled, |d| d.on_click(Self::complete_step(id.clone(), cx)))
+    }
+    fn done_button(id: String, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        crate::kit::primary(
+            t,
+            SharedString::from(format!("done-{id}")),
+            "Done".into(),
+            crate::kit::State::Rest,
+        )
         .map(crate::hit!(format!("Done {id}")))
         .on_click(Self::complete_step(id, cx))
     }

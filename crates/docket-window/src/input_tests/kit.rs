@@ -1,0 +1,541 @@
+use super::{COMPLETE, Model, Session, Targets};
+use crate::{
+    pulls::tests::{SAMPLE, stub},
+    theme::Theme,
+};
+use docket_core::{
+    Repository,
+    steps::{Details, Extras, Steps},
+};
+use gpui::{Div, div, prelude::*, px, rgb};
+use std::{fs, io::Write, path::Path, sync::OnceLock};
+
+// shot() creates another GPUI app on the test thread. Render the sheet last.
+thread_local! { static SHEET: OnceLock<()> = const { OnceLock::new() }; }
+pub(crate) fn show_sheet() -> bool {
+    SHEET.with(|s| s.get().is_some())
+}
+fn enable_sheet() {
+    SHEET.with(|s| s.set(()).unwrap());
+}
+const LONG: &str = "Restore the previously selected ticket when reopening a project from a search result on a second display after the original project window has been closed again";
+const ID: &str = "docket-dnc.37.17";
+const MAX_INSTRUCTION: &str = "Check that the shared album opens on your work laptop while the studio network is offline. Compare the two photo counts.";
+fn tickets(root: &Path) {
+    let dir = root.join("tickets");
+    fs::create_dir_all(&dir).unwrap();
+    for (i, (verb, subject, end)) in [
+        (
+            "Keep",
+            "project settings",
+            "in sync across laptops and shared workstations in different offices.",
+        ),
+        ("Back up", "camera originals", "on import"),
+        ("Generate", "offline previews", "for the studio"),
+        ("Move", "shared libraries", "to shared storage"),
+        ("Verify", "archived exports", "before cleanup"),
+        ("Regenerate", "album thumbnails", "after cropping"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let parent = if i == 0 {
+            "docket-dnc.37".to_owned()
+        } else {
+            format!("docket-lib.{i}")
+        };
+        let epic = format!("{verb} {subject} {end}");
+        for (n, (title, alternate)) in [
+            (epic.as_str(), ""),
+            (LONG, "Resume interrupted transfers"),
+            (
+                "Preview the pending changes before replacing local files",
+                "Show disk usage",
+            ),
+            (
+                "Compare checksums when reconnecting to the studio network",
+                "Add a checksum report",
+            ),
+            (
+                "Keep the export queue available while offline",
+                "Use local storage",
+            ),
+            (
+                "Show the last successful sync in the project picker",
+                "Retry failed uploads",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = if n == 0 {
+                parent.clone()
+            } else {
+                format!("{parent}.{}", n.saturating_add(16))
+            };
+            let title = if i == 0 || n == 0 {
+                title.to_owned()
+            } else {
+                format!("{alternate} for {subject}")
+            };
+            let mut text = COMPLETE
+                .replace("test-1", &id)
+                .replace("Read me", &title)
+                .replace(
+                    "priority: 2",
+                    &format!("priority: {}", n.saturating_add(i) % 5),
+                );
+            if n == 0 {
+                text = text.replace("type: task", "type: epic");
+            } else {
+                text = text.replace("parent: null", &format!("parent: {parent}"));
+            }
+            if n == 1 {
+                text = text.replace("status: open", "status: in_progress");
+            }
+            fs::File::create_new(dir.join(format!("{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+    }
+}
+fn sample(width: u16, height: f32, subject: &str) -> Session {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("alpha");
+    tickets(&root);
+    for args in [
+        vec!["init", "-q"],
+        vec!["remote", "add", "origin", "git@github.com:demo/alpha.git"],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(&root)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    fs::File::create_new(root.join("docket.toml"))
+        .unwrap()
+        .write_all(b"prefix='docket'")
+        .unwrap();
+    let store = Steps::open(&root).unwrap();
+    for (instruction, then, details) in [
+        (
+            "Check that the shared album opens on your second laptop while the studio network is offline.",
+            "I’ll verify the offline cache and compare the two photo counts.",
+            None,
+        ),
+        (
+            "Choose a cover for the spring album before exporting the previews.",
+            "I’ll check the crop at both thumbnail sizes.",
+            Some(Details::default()),
+        ),
+    ] {
+        store
+            .create_with_details(
+                Some(ID),
+                if subject == LONG && details.is_some() {
+                    MAX_INSTRUCTION
+                } else {
+                    instruction
+                },
+                then,
+                None,
+                "t99",
+                Extras {
+                    details,
+                    evidence: vec![],
+                },
+            )
+            .unwrap();
+    }
+    let body = concat!(
+        r###""body":"## Summary\n\nRemember the last album and scroll position for each library. "###,
+        r"When a display is disconnected, open the album on the remaining screen.\n\n## Checks\n\n",
+        r#"Reopened a library with 240 photos on one and two displays. The selected photo stayed visible in both cases.""#
+    );
+    let data = SAMPLE
+        .replace("feat/test-1.1-index", "feat/docket-dnc.37.17-album")
+        .replace("Rebuild index", subject)
+        .replace(r#""body":"""#, body);
+    stub(dir.path(), &format!("echo '{data}'"));
+    let mut model = Model::default();
+    model.add_repo(Repository::load(&root).unwrap());
+    let mut shell = crate::Shell::empty(None);
+    shell.pulls.path = Some(dir.path().into());
+    shell.model = Some(model);
+    Session::with_shell(shell, dir, f32::from(width), height)
+}
+fn open(s: &mut Session, screen: &str) {
+    if screen == "list" {
+        if s.visible("Focus tickets") {
+            s.hit("Focus tickets");
+        } else if s.visible("Tickets") {
+            s.hit("Tickets");
+        }
+        s.hit("List");
+    } else if screen != "kit" {
+        if s.visible("Decisions") {
+            s.hit("Decisions");
+        }
+        if screen == "step" {
+            s.hit("Your steps");
+        } else {
+            s.hit("Pull requests");
+            s.draw();
+            s.hit("pull row");
+        }
+    }
+    s.draw();
+}
+#[test]
+fn rail_captures() {
+    let temp = tempfile::tempdir().unwrap();
+    let output =
+        std::env::var_os("DOCKET_RAIL_SHOTS").map_or_else(|| temp.path().to_owned(), Into::into);
+    for (screen, width, height) in [
+        ("list", 658, 717.),
+        ("list", 1198, 674.),
+        ("pull", 658, 570.),
+        ("pull", 1198, 680.),
+        ("step", 658, 570.),
+        ("step", 1198, 680.),
+        ("kit", 1198, 860.),
+    ] {
+        if screen == "kit" {
+            enable_sheet();
+        }
+        let mut s = sample(width, height, "Restore album selection across displays");
+        open(&mut s, screen);
+        let png = s
+            .shell
+            .update(&mut s.app, |shell, _| {
+                shell.scale = 1.;
+                shell.shot()
+            })
+            .unwrap();
+        assert_eq!(
+            image::load_from_memory(&png).unwrap().width(),
+            u32::from(width)
+        );
+        let name = if screen == "kit" {
+            screen.to_owned()
+        } else {
+            format!("{screen}-{width}")
+        };
+        docket_platform::save_capture(&output.join(format!("{name}.png")), &png).unwrap();
+    }
+}
+fn key(s: &mut Session, k: &'static str) {
+    s.list_key(k);
+    s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse(k).unwrap(),
+    }));
+    s.draw();
+}
+#[test]
+fn rail_keyboard() {
+    let mut s = sample(658, 717., LONG);
+    open(&mut s, "list");
+    s.hit("Blocked");
+    key(&mut s, "right");
+    key(&mut s, "enter");
+    assert!(!s.visible("docket-dnc.37"));
+    assert!(s.visible(ID));
+    key(&mut s, "space");
+    assert!(s.visible("docket-dnc.37"));
+    let before = s.bounds(ID).top();
+    s.hit("Priority");
+    key(&mut s, "right");
+    key(&mut s, "space");
+    assert!(s.bounds(ID).top() < before);
+}
+#[test]
+fn rail_close() {
+    for width in [658, 1198] {
+        let mut s = sample(width, 570., LONG);
+        for activation in ["enter", "space"] {
+            open(&mut s, "pull");
+            for _ in 0..24 {
+                key(&mut s, "tab");
+                if s.visible("Tooltip Close") {
+                    break;
+                }
+            }
+            assert!(s.visible("Tooltip Close"));
+            key(&mut s, activation);
+            assert!(s.visible("pull row"));
+            if s.visible("Tickets") {
+                s.hit("Tickets");
+            }
+        }
+    }
+}
+#[test]
+fn rail_measure_list() {
+    assert_eq!(LONG.chars().count(), 160);
+    for width in [548, 658, 1198] {
+        let mut s = sample(width, 960., LONG);
+        open(&mut s, "list");
+        let end = px(f32::from(width)) - px(16.);
+        for label in [
+            "Blocked",
+            "Ready",
+            "Building",
+            "Done",
+            "Priority",
+            "Age",
+            "Last change",
+        ] {
+            let b = s.bounds(label);
+            assert!(
+                b.left() >= px(16.) && b.right() <= end && b.size.height >= px(24.),
+                "{width} {label} {b:?}"
+            );
+        }
+        let row = s.bounds(ID);
+        let layouts = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.selection.list_layouts());
+        let [title, meta, status, priority, age, changed] = layouts
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .find(|cells| cells[1].text().starts_with(ID))
+            .unwrap();
+        assert!(
+            title.text().ends_with('…') && LONG.starts_with(title.text().trim_end_matches('…'))
+        );
+        assert!(title.bounds().bottom() <= meta.bounds().top());
+        assert!(age.bounds().bottom() <= changed.bounds().top());
+        let limit = status.bounds().left() - px(27.);
+        for (cell, right) in [
+            (title, limit),
+            (meta, limit),
+            (status, priority.bounds().left()),
+            (priority, age.bounds().left()),
+            (age, end),
+            (changed, end),
+        ] {
+            let b = cell.bounds();
+            let lines = cell.line_layouts();
+            let [line] = lines.as_slice() else {
+                panic!("{}", cell.text())
+            };
+            assert!(
+                line.wrap_boundaries().is_empty()
+                    && b.left() + line.width() <= right
+                    && b.top() >= row.top()
+                    && b.bottom() <= row.bottom(),
+                "{} {b:?}",
+                cell.text()
+            );
+        }
+    }
+}
+#[test]
+fn rail_collapsed_subject() {
+    let mut s = sample(1198, 1000., LONG);
+    s.hit("Pull requests");
+    s.draw();
+    let layouts = s.shell.update(&mut s.app, |shell, _| {
+        shell.selection.pane_layouts(crate::selection::Pane::Pulls)
+    });
+    let title = layouts.iter().find(|l| l.text().starts_with("#7")).unwrap();
+    assert!(title.text().ends_with('…'), "{}", title.text());
+    assert_eq!(title.line_layouts()[0].wrap_boundaries().len(), 1);
+}
+#[test]
+fn rail_measure_cards() {
+    use crate::selection::Pane;
+    for (screen, pane) in [("step", Pane::Steps), ("pull", Pane::PullCard)] {
+        for (width, split) in [(658, None), (1198, None), (1198, Some(99))] {
+            let mut s = sample(width, 1000., LONG);
+            open(&mut s, screen);
+            if split.is_some() {
+                s.shell
+                    .update(&mut s.app, |shell, _| shell.set_split(split).unwrap());
+                s.draw();
+            }
+            let end = px(f32::from(width)) - px(12.);
+            let layouts = s
+                .shell
+                .update(&mut s.app, |shell, _| shell.selection.pane_layouts(pane));
+            if screen == "step" {
+                assert_eq!(MAX_INSTRUCTION.chars().count(), 120);
+                assert!(layouts.iter().any(|l| l.text() == MAX_INSTRUCTION));
+                assert_eq!(
+                    layouts
+                        .iter()
+                        .filter(|l| l.text().starts_with("Agent's next step: "))
+                        .count(),
+                    2
+                );
+            } else {
+                let title = layouts.iter().find(|l| l.text().contains(LONG)).unwrap();
+                let slot = s.bounds("pull title slot");
+                let meta = s.bounds("pull metadata");
+                assert!(title.bounds().right() <= slot.right() + px(1.));
+                assert!(title.bounds().bottom() <= meta.top());
+                assert!(meta.bottom() <= s.bounds("Approve").top());
+                assert!(s.bounds("Open on GitHub ↗").right() < s.bounds("Close").left());
+                assert!(s.bounds("Close").size.width >= px(64.));
+            }
+            for cell in layouts {
+                let b = cell.bounds();
+                assert!(
+                    b.right() <= end + px(1.),
+                    "{width} {split:?} {} {b:?}",
+                    cell.text()
+                );
+                for (i, _) in cell.text().char_indices() {
+                    let p = cell.position_for_index(i).expect("visible character");
+                    assert!(
+                        p.x <= b.right() + px(1.) && p.y < b.bottom(),
+                        "{} {p:?} {b:?}",
+                        cell.text()
+                    );
+                }
+            }
+        }
+    }
+}
+#[test]
+fn rail_step_order() {
+    let mut s = sample(658, 570., LONG);
+    open(&mut s, "step");
+    s.app.update(|cx| {
+        let targets = &cx.global::<Targets>().0;
+        let mut checked = 0;
+        for (key, b) in targets {
+            if let Some(id) = key.strip_prefix("Done ") {
+                let add = super::bounds(cx, &format!("Add result {id}"));
+                let reason = super::bounds(cx, &format!("Cannot do {id}"));
+                assert!(
+                    b.right() < add.left() && add.right() < reason.left(),
+                    "{key}"
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 2);
+    });
+}
+#[derive(Default)]
+struct Click(Option<(&'static str, crate::kit::State)>);
+impl gpui::Global for Click {}
+const ROWS: [&str; 9] = [
+    "Icon button",
+    "Primary action",
+    "Secondary action",
+    "Status toggle",
+    "Sort",
+    "Menu",
+    "Tab",
+    "Checkbox",
+    "Link",
+];
+pub(crate) fn sheet(t: Theme) -> Div {
+    use crate::kit::{self, State::*};
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .p(px(28.))
+        .gap(px(6.))
+        .text_color(rgb(t.foreground))
+        .bg(rgb(t.background));
+    let row = || {
+        div()
+            .flex()
+            .items_center()
+            .h(px(62.))
+            .rounded(px(9.))
+            .bg(rgb(t.well))
+    };
+    let slot = || div().flex().flex_1().items_center().justify_center();
+    let name = |label: &'static str| div().w(px(180.)).pl_4().text_size(px(13.)).child(label);
+    let mut head = row()
+        .bg(rgb(t.chrome))
+        .text_size(px(13.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(name("Control"));
+    for label in ["Rest", "Hover", "Active / on", "Disabled", "Keyboard focus"] {
+        head = head.child(slot().child(label));
+    }
+    body = body.child(head);
+    for label in ROWS {
+        let mut line = row().child(name(label));
+        for (i, state) in [Rest, Hover, On, Disabled, Focus].into_iter().enumerate() {
+            let click = move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+                cx.set_global(Click(Some((label, state))));
+            };
+            let cell = slot().id((label, i));
+            if label == "Icon button" {
+                line = line.child(cell.child(kit::icon_button(
+                    t,
+                    "refresh",
+                    "Refresh",
+                    crate::theme::Icon::Refresh,
+                    82.,
+                    state,
+                    click,
+                )));
+                continue;
+            }
+            let named = |name: &'static str, kind| {
+                kit::control(t, name, name.into(), kind, t.accent, state)
+            };
+            let control = match label {
+                "Primary action" => kit::primary(t, "done", "Done".into(), state),
+                "Secondary action" => kit::secondary(t, "result", "Add result".into(), state),
+                "Status toggle" => kit::status(
+                    t,
+                    "Ready",
+                    t.color(docket_core::graph::State::Ready),
+                    state,
+                    true,
+                    true,
+                ),
+                "Sort" => kit::choice(t, "Priority", state, true, true),
+                "Menu" => named("Projects", kit::Kind::Menu),
+                "Tab" => named("List", kit::Kind::Tab),
+                "Checkbox" => kit::checkbox(t, "check", "Mark done: Sample".into(), state, false),
+                _ => named("View step", kit::Kind::Link),
+            };
+            line = line.child(cell.child(control.when(state != Disabled, |d| d.on_click(click))));
+        }
+        body = body.child(line);
+    }
+    body.on_key_down(kit::tab_key)
+}
+#[test]
+fn rail_sheet_activation() {
+    use crate::kit::State::*;
+    let mut s = sample(658, 860., LONG);
+    open(&mut s, "step");
+    enable_sheet();
+    s.app.update(|cx| cx.set_global(Click::default()));
+    s.draw();
+    for _ in 0..20 {
+        key(&mut s, "tab");
+        if s.visible("Tooltip Refresh") {
+            break;
+        }
+    }
+    for label in ROWS {
+        for state in [Rest, Hover, On, Focus] {
+            for k in ["enter", "space"] {
+                key(&mut s, k);
+                assert_eq!(
+                    s.app.update(|cx| cx.global_mut::<Click>().0.take()),
+                    Some((label, state))
+                );
+            }
+            key(&mut s, "tab");
+        }
+    }
+}

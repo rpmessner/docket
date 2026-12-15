@@ -117,7 +117,11 @@ impl Default for Selection {
 impl Selection {
     #[cfg(test)]
     pub(super) fn list_layouts(&self) -> Vec<TextLayout> {
-        self.blocks[&Pane::List]
+        self.pane_layouts(Pane::List)
+    }
+    #[cfg(test)]
+    pub(super) fn pane_layouts(&self, pane: Pane) -> Vec<TextLayout> {
+        self.blocks[&pane]
             .values()
             .map(|block| block.layout.clone())
             .collect()

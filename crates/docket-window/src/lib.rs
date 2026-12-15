@@ -29,6 +29,7 @@ mod history;
 #[cfg(test)]
 mod input_tests;
 mod journal;
+mod kit;
 mod list;
 mod machines;
 mod markdown;

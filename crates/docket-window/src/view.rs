@@ -433,6 +433,10 @@ impl Render for Shell {
             .bg(rgb(t.chrome))
             .child(self.machine_bar(t, cx));
         let mut body = self.panes(t, window, cx);
+        #[cfg(test)]
+        if crate::input_tests::kit::show_sheet() {
+            body = crate::input_tests::kit::sheet(t);
+        }
         let mut notices = div()
             .id("notices")
             .text_color(rgb(t.needs_you))
@@ -471,8 +475,7 @@ impl Render for Shell {
                 .children(model::loading(self.started.elapsed()));
         }
         let monitor = Self::monitor(cx.entity(), start);
-        let root = stack().when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus);
-        self.root_keys(root, window, cx)
+        self.root_keys(window, cx)
             .size_full()
             .gap_0()
             .bg(rgb(t.chrome))
@@ -562,8 +565,19 @@ impl Shell {
         w.prevent_default();
     }
 
-    fn root_keys(&self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let root = root.capture_key_down(Self::window_key);
+    fn rail_decision(&self) -> bool {
+        self.decisions_visible() && matches!(self.desk.decision, State::Steps | State::PullReading)
+    }
+    fn root_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        // A hidden epic map can retain focus after switching narrow panes.
+        if self.rail_decision() && !self.split_visible() && self.desk_focus.is_none() {
+            self.desk_focus
+                .get_or_insert_with(|| cx.focus_handle())
+                .focus(window, cx);
+        }
+        let root = stack()
+            .when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus)
+            .capture_key_down(Self::window_key);
         if self.machine_form_focused(window, cx) {
             return root;
         }
@@ -598,8 +612,10 @@ impl Shell {
             .when(
                 !self.split_visible()
                     && self.decisions_visible()
-                    && (matches!(self.desk.decision, State::Go | State::Steps)
-                        || self.chooser_tab().is_some()),
+                    && (matches!(
+                        self.desk.decision,
+                        State::Go | State::Steps | State::PullReading
+                    ) || self.chooser_tab().is_some()),
                 |root| {
                     root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
                         if s.desk_focus.as_ref().is_some_and(|h| h.is_focused(w)) {
