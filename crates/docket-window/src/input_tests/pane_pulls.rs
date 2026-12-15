@@ -1,5 +1,6 @@
 use super::*;
 
+mod advisory;
 mod screenshots;
 use crate::pulls::tests::{SAMPLE, stub};
 
