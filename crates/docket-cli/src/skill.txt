@@ -20,8 +20,8 @@ Use `docket repo withdraw` to retract a pending request.
 ## Pick and finish work
 
 `docket ready` means unblocked, not approved. Use `docket ready --go --json`
-for work the owner approved directly or via an epic. Agents must never change
-marks on real repos. Never pass `--owner`. `docket ui send go ID` and
+for work the owner approved directly or via an epic. Agents must never grant or revoke
+Go on real repos. Never pass `--owner`. `docket ui send go ID` and
 `docket ui send ungo ID` act as the owner: scratch tests only, with that ticket open.
 
 Only an open window sends coordinator wakes. It notices new `ready --go`
@@ -57,6 +57,10 @@ Use `docket check --all` before staging documents. Plain `check` validates
 all tickets, newly staged documents and legacy folders. New documents in
 legacy folders fail both checks even before staging.
 
+Coordinators only: once a ticket is closed in the main checkout, run
+`docket check --clean-closed ID` there to remove only its stale Go mark.
+No `--owner` flag is needed.
+
 Pick an open non-epic from ready (priority 0 first). If none qualify, inspect
 `docket ls --status in_progress` and `docket tree`. Verify the work before
 closing. For new work use `docket new 'Fix search'` and keep the returned id.
@@ -73,8 +77,11 @@ merge, approve, land or ship (case-insensitive).
 
 For `watch`-only repos, Approve writes a local record, never a question. Run
 `docket pull show <url> --json` before merging. Require approved=true, by=owner,
-source=window, a timestamp at and an exact pull URL. On error or missing approval,
-stop. Never substitute this command for question verification in `repos`.
+source=window, a timestamp at, the exact pull URL and head equal to GitHub's
+current head. On error or missing approval, stop. `approval_store: "watch"`
+means local receipts only. Even after merge, `approved: false` means no watch
+receipt, not that the owner refused. Never substitute this command for question
+verification in `repos`.
 
 For `repos`, Approve records a confirm question with the pull request URL as `pull` and in
 `evidence`. The owner's `accept` answer satisfies the merge-approval hook.

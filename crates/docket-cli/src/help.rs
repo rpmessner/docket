@@ -126,7 +126,8 @@ Repair legacy tickets
 
 Remove stale Go marks
   docket check --clean-closed ID
-    Remove one mark after the ticket closes in the main checkout.
+    Coordinators only: once the ticket is closed in the main checkout,
+    run there to remove only its stale Go mark.
   docket check --clean-go --owner
     Remove all marks for closed or missing tickets."
     )
@@ -135,9 +136,7 @@ Remove stale Go marks
 fn migration_flag(path: &str, flag: &str) -> bool {
     matches!(
         (path, flag),
-        ("go", "--migrate")
-            | ("ready", "--unmarked")
-            | ("check", "--clean-closed" | "--clean-go" | "--owner")
+        ("go", "--migrate") | ("ready", "--unmarked") | ("check", "--clean-go" | "--owner")
     )
 }
 

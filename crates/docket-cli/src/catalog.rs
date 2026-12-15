@@ -139,7 +139,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "pull show",
         "Read a watched pull request's approval.",
         "<url>",
-        "Only for watch entries. For repos with tickets verify the answered question instead.",
+        "Reads local watch receipts, not GitHub merge state. For repos with tickets,\nverify the answered question instead.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "approved, pull and, if accepted, at, by, source and confirmation evidence."
@@ -294,7 +294,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "check",
         "Validate tickets and document paths.",
-        "[--all]",
+        "[--all] [--clean-closed ID]",
         "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
         &[
             (
@@ -305,7 +305,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--clean-closed",
                 "ID",
-                "Remove one stale Go mark after the ticket is closed in the main checkout. Run there only."
+                "Coordinators only: once the ticket is\n                          closed in the main checkout, run there to remove\n                          only its stale Go mark."
             ),
             (
                 "--clean-go",
