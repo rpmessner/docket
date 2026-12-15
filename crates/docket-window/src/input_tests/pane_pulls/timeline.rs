@@ -17,7 +17,7 @@ fn key(i: usize) -> String {
     }
 }
 
-fn chart(width: f32, height: f32, stress: bool) -> Session {
+pub(in crate::input_tests) fn chart(width: f32, height: f32, stress: bool) -> Session {
     chart_mode(width, height, stress, false)
 }
 
