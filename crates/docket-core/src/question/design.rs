@@ -327,6 +327,33 @@ fn supplemental(item: &str) -> bool {
         .any(|ext| lower.contains(ext))
 }
 
+/// Dispatch from a fresh, replayed and chain-validated `Questions::list` snapshot.
+/// Only a ticket's own exact label applies. List order is not proposal order.
+/// # Errors
+/// Propagates fingerprint errors instead of falling back to an older pick.
+pub fn design_wait(ticket: &crate::Ticket, rows: &[Question]) -> io::Result<Option<&'static str>> {
+    if !ticket.labels.iter().any(|label| label == "design") {
+        return Ok(None);
+    }
+    let current = rows.iter().find(|q| {
+        q.header.kind == Kind::Design
+            && q.header.ticket.as_ref() == Some(&ticket.id)
+            && !rows
+                .iter()
+                .any(|row| row.header.supersedes.as_ref() == Some(&q.header.id))
+    });
+    let Some(q) = current else {
+        return Ok(Some("missing"));
+    };
+    Ok(match q.header.status {
+        State::Absent | State::Withdrawn => Some("missing"),
+        State::NeedsEvidence => Some("incomplete"),
+        State::Open | State::SetAside => Some("pending"),
+        State::Answered if q.verdict(true)?.design_approved => None,
+        State::Answered => Some("not_approved"),
+    })
+}
+
 #[derive(Debug, Serialize)]
 pub struct DesignVerdict {
     pub design_approved: bool,

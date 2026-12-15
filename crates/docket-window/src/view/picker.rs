@@ -57,7 +57,7 @@ impl Picker {
     pub(crate) fn dismiss(&mut self) {
         self.menu = None;
     }
-    pub(super) fn open(&self) -> bool {
+    pub(crate) fn open(&self) -> bool {
         self.menu.is_some()
     }
     pub(crate) fn ordered<'a>(&self, model: &'a model::Model) -> Vec<&'a model::Checkout> {
@@ -150,7 +150,18 @@ impl Shell {
         }
         cx.notify();
     }
-    fn pin(&mut self, root: &PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn project_menu_target(&self, root: &PathBuf) -> Option<crate::menu::Target> {
+        let model = self.model.as_ref()?;
+        let i = model.repos.iter().position(|r| &r.root == root)?;
+        (!model.parked.contains(root)).then_some(crate::menu::Target::Project {
+            current: !self.all_projects() && i == self.repo,
+            pinned: self.picker.pins.contains(root),
+        })
+    }
+    pub(crate) fn choose_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        self.choose_scope(&Choice::Project(root), cx);
+    }
+    pub(crate) fn pin(&mut self, root: &PathBuf, cx: &mut Context<Self>) {
         if !self.picker.pins.remove(root) {
             self.picker.pins.insert(root.clone());
         }

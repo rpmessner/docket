@@ -212,6 +212,57 @@ fn model_rejects_an_unloaded_pick() {
 }
 
 #[test]
+fn reopening_a_question_reuses_decoded_images_without_disk_or_gh() {
+    let f = Fixture::new();
+    let q = f.propose(None);
+    let dir = f.dir.path();
+    image::RgbImage::new(20, 10)
+        .save(dir.join("fixture.png"))
+        .expect("png");
+    crate::pulls::tests::stub(
+        dir,
+        &format!("exec /bin/cat '{}/fixture.png'", dir.display()),
+    );
+    let mut app = gpui::HeadlessAppContext::new(docket_platform::headless_text_system());
+    let shell = app.new(|_| {
+        let mut shell = f.window();
+        shell.journal = Some(crate::journal::Journal(dir.to_owned()));
+        shell.pulls.path = Some(dir.into());
+        shell
+    });
+    let open = |app: &mut gpui::HeadlessAppContext| {
+        shell.update(app, |s, cx| {
+            s.inbox.design = None;
+            s.load_design(&q.header.id, false, None, cx);
+        });
+        app.run_until_parked();
+        shell.update(app, |s, _| {
+            let review = s.inbox.design.as_ref().expect("review");
+            assert!(review.can_pick(&q, "Blue") && review.can_pick(&q, "Red"));
+            review
+                .pictures
+                .iter()
+                .map(|p| {
+                    Arc::clone(
+                        p.result
+                            .as_ref()
+                            .expect("settled")
+                            .as_ref()
+                            .expect("loaded"),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let first = open(&mut app);
+    fs::rename(dir.join("pull-images"), dir.join("offline")).expect("move cache");
+    crate::pulls::tests::stub(dir, "exit 1");
+    let second = open(&mut app);
+    assert!(first.iter().zip(second).all(|(a, b)| Arc::ptr_eq(a, &b)));
+    assert!(!dir.join("pull-images").exists());
+}
+
+#[test]
 fn pictured_options_must_load_before_pick() {
     let f = Fixture::new();
     let q = f.propose(None);
@@ -242,10 +293,18 @@ fn pictured_options_must_load_before_pick() {
             .collect::<Vec<_>>(),
         ["zoom", "zoom", "badge", "badge"]
     );
-    for job in jobs {
-        assert!(review.finish(job.run(&cache, Some(dir.as_os_str()))));
-        assert!(!review.can_pick(&q, "Blue"));
-    }
+    // Settle the failure first and the first Blue picture last.
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = jobs
+            .into_iter()
+            .map(|job| scope.spawn(|| job.run(&cache, Some(dir.as_os_str()))))
+            .collect();
+        for worker in workers.into_iter().rev() {
+            assert!(review.finish(worker.join().expect("picture")));
+            assert!(!review.can_pick(&q, "Blue"));
+            assert!(!review.can_pick(&q, "Red"));
+        }
+    });
     assert!(!review.can_pick(&q, "Red"));
     assert!(review.viewer("Red", None).is_err());
     let viewer = review.viewer("Blue", None).expect("slideshow");
@@ -264,6 +323,7 @@ fn pictured_options_must_load_before_pick() {
                 .run(&cache, Some(dir.as_os_str()))
         )
     );
+    assert!(review.can_pick(&q, "Blue"));
     assert!(review.can_pick(&q, "Red"));
     assert!(review.viewer("Red", None).is_ok());
     assert!(

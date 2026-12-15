@@ -10,7 +10,7 @@ struct Card {
     proposal: String,
 }
 
-fn propose(store: &Questions, previous: Option<String>) -> String {
+pub(super) fn propose(store: &Questions, previous: Option<String>) -> String {
     let mut evidence = Vec::new();
     let rev = if previous.is_some() { "b" } else { "a" }.repeat(40);
     let mut changes = |option: &str| {

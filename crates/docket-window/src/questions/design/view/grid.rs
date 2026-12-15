@@ -131,6 +131,7 @@ impl Shell {
         for (n, p) in review.pictures.iter().enumerate() {
             if let Some(Err(reason)) = p.result {
                 let id = q.header.id.clone();
+                let url = p.url.clone();
                 body = body.child(
                     row()
                         .text_xs()
@@ -139,7 +140,7 @@ impl Shell {
                         .child(
                             t.compact_button(("retry-image", n), "Retry".into(), false)
                                 .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.load_design(&id, false, cx);
+                                    s.load_design(&id, false, Some(&url), cx);
                                     cx.notify();
                                 })),
                         ),
