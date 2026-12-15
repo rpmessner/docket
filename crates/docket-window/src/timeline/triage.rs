@@ -1,7 +1,10 @@
 use super::Timeline;
-use crate::{Shell, theme::Theme};
+use crate::{
+    Shell, kit,
+    theme::{Icon, Theme},
+};
 use docket_core::{Repository, Role, Triage, TriageReceipt, question::delivery::Wake};
-use gpui::{FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{Div, FocusHandle, KeyDownEvent, Window, div, prelude::*, rgb};
 use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
 docket_fsm::machine! {
@@ -47,8 +50,9 @@ pub(crate) struct Decisions {
     rows: BTreeMap<PathBuf, BTreeMap<String, Decision>>,
     pub(crate) last_write: Option<Instant>,
     pub(super) focus: Option<FocusHandle>,
-    groups: BTreeMap<String, FocusHandle>,
-    focused: Option<String>,
+    pub(super) groups: BTreeMap<(PathBuf, String), FocusHandle>,
+    pub(super) focused: Option<(PathBuf, String)>,
+    pub(super) hovered: Option<(PathBuf, String)>,
     capture: bool,
 }
 impl Decisions {
@@ -78,6 +82,7 @@ impl Shell {
                 root.focus(w, cx);
             }
             self.triage.focused = None;
+            self.triage.hovered = None;
             self.triage.groups.clear();
             return;
         }
@@ -89,7 +94,7 @@ impl Shell {
             for row in &chart.rows {
                 self.triage
                     .groups
-                    .entry(row.id.clone())
+                    .entry((root.clone(), row.id.clone()))
                     .or_insert_with(|| cx.focus_handle());
             }
         }
@@ -242,109 +247,114 @@ impl Shell {
 }
 
 impl super::Row {
-    pub(super) fn controls(
+    pub(super) fn actions(
+        &self,
+        repo: &Repository,
+        t: Theme,
+        shown: bool,
+        cx: &Context<Shell>,
+    ) -> Div {
+        // All tips end just before the first 32px target (4px gutters).
+        let tool = |name: &'static str, icon, event: Option<Event>, left| {
+            let id = self.id.clone();
+            let root = repo.root.clone();
+            div()
+                .flex_none()
+                .map(crate::hit!(format!("{id} {name}")))
+                .child(
+                    kit::icon_button(
+                        t,
+                        name,
+                        name,
+                        icon,
+                        32.,
+                        kit::State::Rest,
+                        cx.listener(move |s, _, w, cx| {
+                            cx.stop_propagation();
+                            if let Some(event) = event {
+                                s.decide(root.clone(), &id, event, cx);
+                            } else {
+                                s.begin_park(&root, crate::backlog::Place::Timeline, &id, t, w, cx);
+                            }
+                        }),
+                    )
+                    .tip_at(left, -4.),
+                )
+        };
+        div()
+            .flex()
+            .flex_none()
+            .gap_1()
+            // Keep tab stops in the tree without leaving invisible click targets.
+            .when(!shown, |d| d.absolute().w_0().overflow_hidden().opacity(0.))
+            .child(tool("Still wanted", Icon::Check, Some(Event::Keep), -148.))
+            .when(repo.open_ticket(&self.id).is_some(), |d| {
+                d.child(tool("Move to Backlog", Icon::Layers, None, -184.))
+            })
+            .child(tool(
+                "Close as stale",
+                Icon::Error,
+                Some(Event::Close),
+                -220.,
+            ))
+    }
+
+    pub(super) fn feedback(
         &self,
         shell: &Shell,
         repo: &Repository,
         t: Theme,
-        picked: bool,
         cx: &Context<Shell>,
-    ) -> impl IntoElement + use<> {
+    ) -> Option<Div> {
+        if let Some(field) = shell.timeline_park(repo, &self.id, t, cx) {
+            return Some(field);
+        }
         let d = shell
             .triage
             .rows
             .get(&repo.root)
-            .and_then(|rows| rows.get(&self.id));
-        let state = d.map_or(State::Idle, |d| d.state);
-        let button = |label: &'static str, event, width, color| {
+            .and_then(|rows| rows.get(&self.id))?;
+        let button = |label: &'static str, event| {
             let id = self.id.clone();
             let root = repo.root.clone();
-            div()
-                .id(label)
+            kit::secondary(t, label, label.into(), kit::State::Rest)
                 .map(crate::hit!(format!("{id} {label}")))
-                .focusable()
-                .tab_stop(true)
-                .flex()
-                .flex_none()
-                .justify_center()
-                .items_center()
-                .rounded_md()
-                .h(px(30.))
-                .w(px(width))
-                .border_1()
-                .border_color(rgb(t.border))
-                .bg(rgb(t.surface))
-                .text_color(rgb(color))
-                .hover(|s| s.bg(rgb(t.border)))
-                .focus_visible(|s| s.border_color(rgb(t.accent)))
-                .cursor_pointer()
-                .child(label)
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     cx.stop_propagation();
                     shell.decide(root.clone(), &id, event, cx);
                 }))
         };
-        let bar = div()
-            .id(SharedString::from(format!("triage-{}", self.id)))
-            .w_full()
-            .justify_end()
-            .rounded_md()
-            .p(px(4.))
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .text_xs()
-            .whitespace_nowrap()
-            .bg(rgb(t.background))
-            .when_some(
-                shell.triage.groups.get(&self.id),
-                InteractiveElement::track_focus,
-            );
-        if let Some(field) = shell.timeline_park(repo, &self.id, t, cx) {
-            return bar.on_click(|_, _, cx| cx.stop_propagation()).child(field);
-        }
-        match state {
-            State::Idle => bar
-                .when(
-                    !picked && shell.triage.focused.as_ref() != Some(&self.id),
-                    |s| s.opacity(0.).group_hover("timeline-row", |s| s.opacity(1.)),
-                )
-                .child(button("Still wanted", Event::Keep, 94., t.foreground))
-                .when(repo.open_ticket(&self.id).is_some(), |b| {
-                    b.child(Shell::park_button(
-                        &self.id,
-                        (&repo.root, crate::backlog::Place::Timeline),
-                        t,
-                        cx,
-                    ))
-                })
-                .child(button("Close as stale", Event::Close, 110., t.foreground)),
+        let bar = div().flex().items_center().justify_end().gap_1().text_xs();
+        Some(match d.state {
+            State::Idle => return None,
             State::Confirming => bar
-                .child(button("Cancel", Event::Cancel, 74., t.foreground))
-                .child(button("Confirm close", Event::Close, 110., t.foreground)),
+                .child(button("Cancel", Event::Cancel))
+                .child(button("Confirm close", Event::Close)),
             State::Writing => bar.child("Saving…"),
-            State::Done | State::Failed => {
-                let undo = d.is_some_and(|d| d.receipt.is_some());
-                bar.max_w_full()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .px_2()
-                            .text_color(rgb(if state == State::Done {
-                                t.closed
-                            } else {
-                                t.colors[2]
-                            }))
-                            .child(d.map_or_else(String::new, |d| d.message.clone())),
-                    )
-                    .child(if undo {
-                        button("Undo", Event::Undo, 64., t.accent)
-                    } else {
-                        button("Dismiss", Event::Cancel, 74., t.foreground)
-                    })
+            State::Done => {
+                let root = repo.root.clone();
+                let id = self.id.clone();
+                crate::go::receipts::row(
+                    format!("{id} Undo"),
+                    d.message.clone(),
+                    t,
+                    cx,
+                    move |s, cx| s.decide(root.clone(), &id, Event::Undo, cx),
+                )
             }
-        }
+            State::Failed => bar
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_color(rgb(t.colors[2]))
+                        .child(d.message.clone()),
+                )
+                .child(if d.receipt.is_some() {
+                    button("Undo", Event::Undo)
+                } else {
+                    button("Dismiss", Event::Cancel)
+                }),
+        })
     }
 }
 

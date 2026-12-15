@@ -182,7 +182,12 @@ impl Shell {
         }
         let prefix = self.repo()?.prefix();
         // The rows contain independent controls, not a single menu_row action.
-        let mut row = kit::menu_panel(t).on_key_down(kit::tab_key).gap_1();
+        let mut row = kit::menu_panel(t)
+            .tab_group()
+            .tab_index(4)
+            .tab_stop(false)
+            .on_key_down(kit::tab_key)
+            .gap_1();
         for key in std::iter::once(None).chain(prefix.map(Some)) {
             row = row.child(self.limit_row(key, t, cx));
         }

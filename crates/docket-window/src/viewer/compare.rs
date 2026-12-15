@@ -1,4 +1,5 @@
-use super::{Event, Gallery, Shell, Theme, Viewer};
+use super::{Gallery, Shell, Theme, Viewer, segment};
+use crate::kit;
 use crate::paired::{
     Change,
     mode::{self, State},
@@ -15,13 +16,13 @@ fn next(index: usize, len: usize) -> usize {
 }
 
 impl Viewer {
-    fn current(&self) -> Option<(usize, &Change)> {
+    pub(super) fn current(&self) -> Option<(usize, &Change)> {
         self.changes
             .iter()
             .enumerate()
             .find(|(_, c)| c.first == self.index || c.after == Some(self.index))
     }
-    fn after_only(&self) -> bool {
+    pub(super) fn after_only(&self) -> bool {
         self.grid_option.is_some()
             && self
                 .current()
@@ -83,14 +84,21 @@ impl Shell {
             return None;
         }
         let active = v.mode(self.screenshot_mode);
-        let enabled = !v.changes.is_empty() && !v.after_only();
+        let reason = v.pair_reason();
         let choice = |label: &'static str, state| {
-            t.compact_button(label, label.into(), active == state)
-                .flex_none()
-                .when(!enabled && state == State::Paired, |b| {
-                    b.opacity(0.5).cursor_default()
-                })
-                .when(enabled && active != state, |b| {
+            if state == State::Paired
+                && let Some(why) = reason
+            {
+                return kit::choice(t, label, kit::State::Disabled, false, true)
+                    .map(crate::hit!(label))
+                    .cursor_default()
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| crate::connection::Tip(why.into(), t)).into()
+                    });
+            }
+            segment(t, label, label.into(), active == state).when(
+                reason.is_none() && active != state,
+                |b| {
                     b.on_click(cx.listener(|s, _, _, cx| {
                         let Ok(action) = mode::step(s.screenshot_mode, mode::Event::Toggle);
                         s.screenshot_mode = action.to;
@@ -104,91 +112,36 @@ impl Shell {
                         }
                         cx.notify();
                     }))
-                })
+                },
+            )
         };
         Some(
-            div()
-                .flex()
-                .gap_1()
+            kit::group(t)
+                .flex_none()
                 .child(choice("Single", State::Single))
                 .child(choice("Paired", State::Paired)),
         )
     }
-    pub(super) fn change_toolbar(
-        &self,
-        v: &Viewer,
-        options: Option<Div>,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let (i, change) = v.current()?;
-        let caption = if v.after_only() {
-            change.caption.clone()
-        } else if change.after.is_none() {
-            "No matching screenshot. Showing this image alone.".into()
-        } else if change.after == Some(change.first) {
-            if change.caption.is_empty() {
-                "New".into()
-            } else {
-                format!("New · {}", change.caption)
-            }
-        } else {
-            change.caption.clone()
+    pub(super) fn side_switch(v: &Viewer, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        let (_, change) = v.current()?;
+        let after = change.after.filter(|i| *i != change.first)?;
+        let side = |label: &'static str, index| {
+            segment(t, ("viewer-side", index), label.into(), v.index == index)
+                .map(crate::hit!(format!("Select {label}")))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if let Some(v) = &mut s.viewer
+                        && v.index != index
+                    {
+                        v.error = v.change(index).err();
+                        cx.notify();
+                    }
+                }))
         };
-        let button = |id: &'static str, label: &str, event| {
-            t.compact_button(id, label.into(), false)
-                .flex_none()
-                .on_click(cx.listener(move |s, _, _, cx| s.viewer_input(event, cx)))
-        };
-        let controls = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap_1()
-            .children(self.mode_switch(v, t, cx))
-            .child(div().flex_1())
-            .child(button("prev-image", "←", Event::Previous))
-            .child(format!("{} of {}", i.saturating_add(1), v.changes.len()))
-            .child(button("next-image", "→", Event::Next))
-            .child(div().flex_1())
-            .child(button("smaller", "−", Event::Reduce))
-            .child(button("fit", "Fit", Event::Reset))
-            .child(button("larger", "+", Event::Enlarge))
-            .child(button("dismiss", "Close", Event::Close));
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p_2()
-                .bg(rgb(t.chrome))
-                .children(options)
-                .child(controls)
-                .when(!caption.is_empty(), |bar| {
-                    bar.child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .px_2()
-                            .child(div().line_clamp(2).child(caption))
-                            .when(v.after_only(), |line| {
-                                line.child(div().map(crate::hit!("After only")).child("After only"))
-                            }),
-                    )
-                })
-                .when(v.after_only(), |bar| {
-                    bar.child(
-                        div()
-                            .p_2()
-                            .rounded(px(7.))
-                            .text_color(rgb(t.colors[0]))
-                            .bg(rgb(t.wash(t.colors[0], 10)))
-                            .child(format!(
-                                "No Before for {}. Only the After is available for each option.",
-                                change.caption
-                            )),
-                    )
-                }),
+            kit::group(t)
+                .flex_none()
+                .child(side("Before", change.first))
+                .child(side("After", after)),
         )
     }
     pub(super) fn change_canvas(
@@ -200,15 +153,7 @@ impl Shell {
     ) -> Option<Div> {
         let (_, change) = v.current()?;
         let mut pane = |label: &'static str, index: usize| {
-            let open = t
-                .button(("original", index), "Open in browser ↗".into(), false)
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    if let Some(path) = s.viewer.as_ref().and_then(|v| v.paths.get(index)) {
-                        s.evidence.external(path.into());
-                        s.evidence.launch(cx);
-                        cx.notify();
-                    }
-                }));
+            let open = v.external_button(index, t, cx);
             let before = index == change.first && !v.after_only();
             let text = match &v.grid_option {
                 Some(_) if before => "Shared Before".to_owned(),
@@ -222,6 +167,9 @@ impl Shell {
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
+                        .map(crate::hit!(format!("Pane {text}")))
                         .map(crate::hit!(text.clone()))
                         .when(v.grid_option.is_some(), |d| {
                             d.text_color(rgb(if before { t.identity } else { t.accent }))
@@ -235,8 +183,9 @@ impl Shell {
                         let size = image.size(0);
                         line.child(
                             div()
-                                .flex_1()
+                                .flex_none()
                                 .pl_2()
+                                .mr_auto()
                                 .text_color(rgb(t.muted))
                                 .child(format!("{} × {}", size.width.0, size.height.0)),
                         )

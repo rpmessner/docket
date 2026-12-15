@@ -1,6 +1,6 @@
 pub(crate) mod panes;
 mod picker;
-pub(super) use picker::{Picker, width as header_width};
+pub(super) use picker::{Picker, adjacent, fit_tabs, more, projects_button};
 mod requests;
 mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
@@ -200,68 +200,76 @@ impl Shell {
     ) -> gpui::Stateful<Div> {
         let label = model::name(&repo.root);
         let active = index == self.repo && !self.all_projects();
-        let button = if repo.lists_pulls() {
-            let button = t
-                .button_frame(("repo", index), active)
-                .bg(rgb(if active { t.border } else { t.chrome }))
-                .border_0()
-                .text_color(rgb(t.foreground))
-                .h(px(28.))
-                .rounded(px(7.))
-                .child(t.mark(&label))
-                .when(repo.watched() && !active, |b| {
-                    b.bg(rgb(t.background))
-                        .border_1()
-                        .border_color(rgb(t.border))
-                        .text_color(rgb(t.muted))
-                })
-                .when_some(self.connection_text(&repo.root, true), |button, text| {
-                    button.tooltip(move |_, cx| {
-                        cx.new(|_| crate::connection::Tip(text.clone(), t)).into()
-                    })
-                })
-                .relative()
-                .map(crate::hit!(format!("repo frame {label}")))
-                .child(
+        let n = self.needs_you(index);
+        let tip = self
+            .connection_text(&repo.root, true)
+            .map_or_else(|| label.clone(), |text| format!("{label}\n{text}"));
+        let text = gpui::StyledText::new(label.clone());
+        let cell = div()
+            .min_w_0()
+            .truncate()
+            .map(crate::hit!(format!("project text {label}")));
+        #[cfg(test)]
+        let cell = cell
+            .relative()
+            .when(
+                self.model.as_ref().is_some_and(|m| m.repos.len() <= 5),
+                |d| d.map(crate::hit!(label.clone())),
+            )
+            .when(active, |d| {
+                d.child(crate::input_tests::text_target(
+                    "selected project",
+                    text.layout().clone(),
+                ))
+            });
+        let button = crate::kit::rail_tab(
+            t,
+            ("repo", index),
+            label.clone(),
+            active,
+            true,
+            self.compact_bar(),
+        )
+        .when_some(
+            self.picker.project_focus.as_ref().filter(|_| active),
+            InteractiveElement::track_focus,
+        )
+        .max_w(px(if n == 0 { 124. } else { 180. }))
+        .child(t.mark(&label).map(crate::hit!(format!(
+            "project mark {label} {}",
+            label.chars().next().unwrap_or_default()
+        ))))
+        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
+        .relative()
+        .map(crate::hit!(format!("repo frame {label}")))
+        .map(crate::hit!(label.clone()))
+        .child(cell.child(text))
+        .when(
+            !repo.lists_pulls()
+                || (!repo.watched() && self.coordinator_warning(&repo.root).is_some()),
+            |button| {
+                button.child(
                     div()
                         .relative()
-                        .map(crate::hit!(label.clone()))
-                        .child(label),
+                        .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
+                        .flex_none()
+                        .px_0p5()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(t.needs_you))
+                        .child("!"),
                 )
-                .flex()
-                .items_center()
-                .flex_none()
-                .px_2()
-                .gap(px(9.))
-                .when(
-                    !repo.watched() && self.coordinator_warning(&repo.root).is_some(),
-                    |button| {
-                        button.child(
-                            div()
-                                .relative()
-                                .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
-                                .flex_none()
-                                .px_0p5()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(rgb(t.needs_you))
-                                .child("!"),
-                        )
-                    },
-                );
-            let n = self.needs_you(index);
-            button.when_some(count_label(n), |b, count| {
-                let dot = t
-                    .dot(count)
-                    .map(crate::hit!(format!("repo {index} needs you {n}")))
-                    .map(crate::hit!(format!(
-                        "needs you {}",
-                        model::name(&repo.root)
-                    )));
-                b.child(Self::needs_you_button(dot, index, n, t, cx))
-            })
-        } else {
-            t.button(("repo", index), format!("{label}  !"), active)
-        };
+            },
+        );
+        let button = button.when_some(count_label(n), |b, count| {
+            let dot = t
+                .dot(count)
+                .map(crate::hit!(format!("repo {index} needs you {n}")))
+                .map(crate::hit!(format!(
+                    "needs you {}",
+                    model::name(&repo.root)
+                )));
+            b.child(Self::needs_you_button(dot, index, n, t, cx))
+        });
         button
             .child(crate::menu::mark(
                 cx,
@@ -294,8 +302,14 @@ impl Shell {
         let root = if self.search.is_some() {
             root
         } else {
+            // Reclaim focus when the document dock (and its focused button) disappears.
+            let key = if self.screen.document() {
+                "document-focus"
+            } else {
+                "ticket-focus"
+            };
             let focus = w
-                .use_state(cx, |window, cx| {
+                .use_keyed_state(key, cx, |window, cx| {
                     let handle = cx.focus_handle();
                     handle.focus(window, cx);
                     handle
@@ -337,7 +351,11 @@ impl Shell {
 
     fn footer(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         let compact = self.compact_footer();
+        // Follow the top bar (group 2), then the open limit menu (group 4).
         let mut footer = row()
+            .tab_group()
+            .tab_index(3)
+            .tab_stop(false)
             .flex_none()
             .bg(rgb(t.chrome))
             .px(px(if compact { 3. } else { 10. }))
@@ -414,11 +432,13 @@ impl Render for Shell {
             });
         }
         self.scale = window.scale_factor();
+        self.picker.prepare_tabs(cx);
         let t = self
             .model
             .as_ref()
             .map_or_else(Theme::default, |m| m.theme)
             .for_window(window);
+        self.picker.wrapped = self.wrap_bar(t, window, cx);
         if let Some(name) = self.machines.selected.clone() {
             self.popup.dismiss();
             window.set_window_title(&format!("docket · {name}"));
@@ -437,11 +457,7 @@ impl Render for Shell {
         self.prepare_timeline(window, cx);
         self.refresh_pulls(cx);
         self.check_start(cx);
-        let mut header = row()
-            .h(px(46.))
-            .px(Theme::header_gutter(false))
-            .bg(rgb(t.chrome))
-            .child(self.machine_bar(t, cx));
+        let mut header = self.top_bar(t, cx);
         let mut body = self.panes(t, window, cx);
         #[cfg(test)]
         if crate::input_tests::kit::show_sheet() {
@@ -462,16 +478,7 @@ impl Render for Shell {
                         .child(crate::selection::Pane::Notices.plain(cx, n.clone()))
                 },
             ));
-            let mut switcher = row()
-                .id("repos")
-                .map(crate::hit!("Project scroller"))
-                .min_w_0()
-                .track_scroll(&self.scroll.repos)
-                .overflow_x_scroll();
-            for (index, request) in model.requests.iter().enumerate() {
-                switcher = switcher.child(Self::request_button(t, index, request, cx));
-            }
-            header = self.project_header(header, switcher, model, window, cx);
+            header = self.project_header(header, model, window, cx);
             notices = notices.children(
                 model
                     .routing
@@ -576,7 +583,11 @@ impl Shell {
     }
 
     fn rail_decision(&self) -> bool {
-        self.decisions_visible() && matches!(self.desk.decision, State::Steps | State::PullReading)
+        self.decisions_visible()
+            && matches!(
+                self.desk.decision,
+                State::Steps | State::Pulls | State::PullReading
+            )
     }
     fn root_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         // A hidden epic map can retain focus after switching narrow panes.
@@ -624,7 +635,7 @@ impl Shell {
                     && self.decisions_visible()
                     && (matches!(
                         self.desk.decision,
-                        State::Go | State::Steps | State::PullReading
+                        State::Go | State::Steps | State::Pulls | State::PullReading
                     ) || self.chooser_tab().is_some()),
                 |root| {
                     root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {

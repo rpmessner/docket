@@ -398,7 +398,7 @@ impl Shell {
                     id,
                     "Park",
                     Event::Park,
-                    place.1 == Place::Go,
+                    matches!(place.1, Place::Go | Timeline),
                     t,
                     cx,
                 ))
@@ -529,9 +529,18 @@ impl Shell {
     ) -> Option<Div> {
         let row = self.parked_row(place)?;
         let mut line = div().flex().items_center().gap_2().text_xs().px_2().py_1();
-        if row.state == State::Done && row.receipt.is_some() && place.1 != Timeline {
+        if row.state == State::Done && row.receipt.is_some() {
             let id = row.id.clone();
             let key = (place.0.to_owned(), place.1);
+            if place.1 == Timeline {
+                return Some(crate::go::receipts::row(
+                    format!("{id} Undo"),
+                    row.message.clone(),
+                    t,
+                    cx,
+                    move |s, cx| s.park_event(key.clone(), &id, Event::Undo, cx),
+                ));
+            }
             let message = row.approved_title.as_ref().map_or_else(
                 || format!("{id} · {}", row.message),
                 |title| format!("Approved {id} · {title}"),
@@ -572,7 +581,7 @@ impl Shell {
                         id,
                         "Undo",
                         Event::Undo,
-                        place.1 != Timeline,
+                        true,
                         t,
                         cx,
                     ));
@@ -583,7 +592,7 @@ impl Shell {
                         id,
                         "Dismiss",
                         Event::Cancel,
-                        place.1 == Place::Go,
+                        matches!(place.1, Place::Go | Timeline),
                         t,
                         cx,
                     ));
@@ -796,7 +805,7 @@ impl Shell {
                         .text_xs()
                         .text_color(rgb(t.muted))
                         .child(text(parent.title.clone()));
-                    d.child(crate::number::named_line(line, id, &parent.id, t))
+                    d.child(crate::number::rail_line(line, id, &parent.id, t))
                 },
             )
             .when_some(reason, |d, r| d.child(text(r.to_owned())))

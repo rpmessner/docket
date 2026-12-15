@@ -46,7 +46,55 @@ fn sent(t: Theme, record: &Record, parked: bool) -> Note {
     (format!("Sent back · {when} · {suffix}"), t.needs_you)
 }
 
+#[derive(Clone, Copy)]
+enum Action<'a> {
+    Approve,
+    Review(&'a str),
+    Fix(Event),
+    Sending(&'a Receipt),
+    Saving,
+    None,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::pulls) enum Group {
+    Approve,
+    Other,
+    Waiting,
+}
+
 impl Shell {
+    fn card_action(&self, repo: &Checkout, p: &Pull, state: State) -> Action<'_> {
+        match decision::action(state, p.sent_back.as_ref()) {
+            Some(Event::Approve) => {
+                if matches!(self.pulls.receipts.get(&p.url), Some(Receipt::Saving)) {
+                    return Action::Saving;
+                }
+                if let Some(q) = self
+                    .checkout_questions(&repo.root)
+                    .iter()
+                    .find(|q| q.open_confirmation(&p.url))
+                    && !q.can_accept_pull(&p.url)
+                {
+                    return Action::Review(&q.header.id);
+                }
+                Action::Approve
+            }
+            event => match self.pulls.sending.get(&p.key()) {
+                Some(active) => Action::Sending(active),
+                None => event.map_or(Action::None, Action::Fix),
+            },
+        }
+    }
+
+    pub(in crate::pulls) fn pull_group(&self, repo: &Checkout, p: &Pull, state: State) -> Group {
+        match self.card_action(repo, p, state) {
+            Action::Approve => Group::Approve,
+            Action::Fix(_) | Action::Review(_) => Group::Other,
+            Action::Sending(_) | Action::Saving | Action::None => Group::Waiting,
+        }
+    }
+
     fn fix_button(
         &self,
         repo: &Checkout,
@@ -58,7 +106,8 @@ impl Shell {
         let key = p.key();
         let button =
             |label: &str, face| kit::secondary(t, ("send-back", p.number), label.into(), face);
-        if let Some(active) = self.pulls.sending.get(&key) {
+        let action = self.card_action(repo, p, state);
+        if let Action::Sending(active) = action {
             let text = if let Receipt::Telling(target) = active {
                 format!("Sent back · telling {target}…")
             } else {
@@ -86,7 +135,7 @@ impl Shell {
             };
             (text, t.colors[2])
         };
-        let Some(event) = decision::action(state, p.sent_back.as_ref()) else {
+        let Action::Fix(event) = action else {
             let bad = t.colors[2];
             return (
                 inactive(button("Sent back", Face::Disabled), t)
@@ -167,30 +216,27 @@ impl Shell {
                 ("Design evidence could not be verified".into(), bad),
             );
         }
-        if matches!(receipt, Some(Receipt::Saving)) {
+        let action = self.card_action(repo, p, state);
+        if matches!(action, Action::Saving) {
             return (
                 button(Face::Busy("Saving…")),
                 ("Approval does not merge this pull request".into(), wait),
             );
         }
-        self.review_or_approve(repo, p, t, cx)
+        self.review_or_approve(repo, p, action, t, cx)
     }
 
     fn review_or_approve(
         &self,
         repo: &Checkout,
         p: &Pull,
+        action: Action<'_>,
         t: Theme,
         cx: &Context<Self>,
     ) -> (Button, Note) {
         let root = repo.root.clone();
-        if let Some(q) = self
-            .checkout_questions(&root)
-            .iter()
-            .find(|q| q.open_confirmation(&p.url))
-            && !q.can_accept_pull(&p.url)
-        {
-            let id = q.header.id.clone();
+        if let Action::Review(id) = action {
+            let id = id.to_owned();
             let review = kit::secondary(
                 t,
                 ("review", p.number),

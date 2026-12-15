@@ -1,5 +1,5 @@
 use super::{Shell, Theme, model, row, stack};
-use crate::theme::Icon;
+use crate::kit;
 use gpui::{Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
 use std::{
     collections::BTreeSet,
@@ -8,11 +8,14 @@ use std::{
 };
 
 mod shortcuts;
-pub(crate) use shortcuts::width;
+pub(crate) use shortcuts::{adjacent, fit_tabs, more, projects_button};
 
 const FILE: &str = "pinned-projects.json";
 #[derive(Clone, Default)]
 pub(crate) struct Picker {
+    pub(crate) wrapped: bool,
+    pub(crate) machine_focus: Option<gpui::FocusHandle>,
+    pub(crate) project_focus: Option<gpui::FocusHandle>,
     pins: BTreeSet<PathBuf>,
     menu: Option<Menu>,
 }
@@ -52,7 +55,16 @@ impl Picker {
             },
             Err(_) => BTreeSet::new(),
         });
-        Self { pins, menu: None }
+        Self {
+            pins,
+            ..Self::default()
+        }
+    }
+    pub(super) fn prepare_tabs(&mut self, cx: &mut Context<Shell>) {
+        self.machine_focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        self.project_focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
     }
     pub(crate) fn dismiss(&mut self) {
         self.menu = None;
@@ -361,122 +373,7 @@ impl Shell {
         }
         cx.notify();
     }
-    fn header_budget(&self, fixed: u32, gaps: u32) -> u32 {
-        self.single_width()
-            .saturating_sub(Theme::HEADER_GUTTER * 2)
-            .saturating_sub(gaps.saturating_mul(8))
-            .saturating_sub(fixed)
-    }
-    pub(super) fn project_header(
-        &self,
-        header: Div,
-        mut switcher: gpui::Stateful<Div>,
-        model: &model::Model,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let t = model.theme.for_window(window);
-        let Some(repo) = model.repos.get(self.repo) else {
-            return header.child(switcher);
-        };
-        let current = if self.all_projects() {
-            Choice::All
-        } else {
-            Choice::Project(repo.root.clone())
-        };
-        let named = !self.all_projects() && !model.parked.contains(&repo.root);
-        let button = |cx: &Context<Self>, tight: bool| {
-            t.button_frame("project-picker", false)
-                .h(px(28.))
-                .rounded(px(7.))
-                .bg(rgb(t.chrome))
-                .border_0()
-                .text_color(rgb(t.muted))
-                .map(crate::hit!("Project picker"))
-                .flex()
-                .items_center()
-                .min_w_0()
-                .gap_2()
-                .max_w(px(300.))
-                .child(
-                    if !self.all_projects() && model.parked.contains(&repo.root) {
-                        div().child("Projects")
-                    } else if !self.all_projects() && model.repos.len() <= 5 {
-                        let name = current.label();
-                        let label = div()
-                            .min_w_0()
-                            .truncate()
-                            .map(crate::hit!("picker text"))
-                            .child(name.clone());
-                        Self::marked_name(&name, label, t).when(tight, Styled::gap_1)
-                    } else {
-                        self.project_label(&current, t, None)
-                    },
-                )
-                .when(tight, |b| b.px_0().gap_1())
-                .child(Icon::Down.draw(13., t.muted))
-                .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx)))
-        };
-        if model.repos.len() <= 5 {
-            // Reclaim the frame from the two 12px gutters before scrolling a project.
-            let machine = width(self.machine_bar(t, cx), window, cx);
-            let normal = self.header_budget(machine, 3);
-            let budget = normal.saturating_add(Theme::SINGLE_TRIM);
-            let natural = width(row().child(button(cx, false)), window, cx);
-            let compact = natural.saturating_sub(20);
-            // Tight picker: 18px mark, two 4px gaps, 27px text and 13px arrow.
-            let minimum = if named { compact.min(66) } else { compact };
-            let available = budget.saturating_sub(minimum);
-            let mut needed = 0_u32;
-            let mut whole = 0;
-            let mut include = |item_width: u32| {
-                if needed > 0 {
-                    needed = needed.saturating_add(8);
-                }
-                needed = needed.saturating_add(item_width);
-                if needed <= available {
-                    whole = needed;
-                }
-            };
-            for (i, request) in model.requests.iter().enumerate() {
-                let item = row().child(Self::request_button(t, i, request, cx));
-                include(width(item, window, cx));
-            }
-            for (i, r) in model.active_projects() {
-                let item = row().child(self.repo_button(t, i, r, cx));
-                include(width(item, window, cx));
-                switcher = switcher.child(self.repo_button(t, i, r, cx));
-            }
-            // Leave the next project entirely beyond the initial viewport.
-            if needed > available && (whole > 0 || model.requests.is_empty()) {
-                switcher = switcher.max_w(gpui::Pixels::from(whole));
-            }
-            let snug = normal < needed.saturating_add(natural);
-            let header = header.px(Theme::header_gutter(snug));
-            let room = budget.saturating_sub(needed);
-            let tight = named && room < compact;
-            return header.child(div().flex_1()).child(switcher).child(
-                button(cx, tight)
-                    .flex_none()
-                    .when(!tight && room < natural, Styled::px_1)
-                    .when(tight, |b| b.max_w(gpui::Pixels::from(room.max(minimum)))),
-            );
-        }
-        let fixed = row()
-            .child(self.machine_bar(t, cx))
-            .child(button(cx, false))
-            .children(
-                model
-                    .requests
-                    .first()
-                    .map(|request| Self::request_button(t, 0, request, cx)),
-            );
-        // Two 12px gutters and two 8px gaps around the flexible spacer.
-        let available = self.header_budget(width(fixed, window, cx), 2);
-        let header = header.child(switcher).child(div().flex_1());
-        self.shortcuts(header, model, available, window, cx)
-            .child(button(cx, false))
-    }
+
     pub(super) fn project_menu(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
         let menu = self.picker.menu.as_ref()?;
         let model = self.model.as_ref()?;
@@ -500,7 +397,9 @@ impl Shell {
                 .h(px(40.))
                 .px_2()
                 .rounded_md()
-                .when(i == menu.active, |d| d.bg(rgb(t.border)));
+                .when(i == menu.active, |d| {
+                    d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
+                });
             let select = choice.clone();
             line = line.child(
                 row()
@@ -522,10 +421,9 @@ impl Shell {
                 let verb = if parked { "Bring back" } else { "Park" };
                 let path = root.clone();
                 line = line.child(
-                    t.button_frame(("park", i), false)
+                    kit::secondary(t, ("park", i), verb.into(), kit::State::Rest)
+                        .px_2()
                         .map(crate::hit!(format!("{verb} {}", model::name(&root))))
-                        .text_center()
-                        .child(verb)
                         .on_click(
                             cx.listener(move |s, _, _, cx| s.park_project(&path, parked, cx)),
                         ),
@@ -551,38 +449,37 @@ impl Shell {
                 let pinned = self.picker.pins.contains(&root);
                 let verb = if pinned { "Unpin" } else { "Pin" };
                 line = line.child(
-                    t.button_frame(("pin", i), false)
+                    kit::secondary(t, ("pin", i), verb.into(), pinned.into())
+                        .px_2()
                         .map(crate::hit!(format!("{verb} {}", model::name(&root))))
                         .w(px(62.))
-                        .text_center()
-                        .text_color(rgb(if pinned { t.accent } else { t.muted }))
-                        .child(verb)
                         .on_click(cx.listener(move |s, _, _, cx| s.pin(&root, cx))),
                 );
             }
             list = list.child(line);
         }
-        Some(Self::picker_overlay(list, menu, model.repos.len(), t, cx))
+        Some(self.picker_overlay(list, menu, model.repos.len(), t, cx))
     }
     fn picker_overlay(
+        &self,
         list: gpui::Stateful<Div>,
         menu: &Menu,
         total: usize,
         t: Theme,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let panel = stack()
+        let top = px(if self.picker.wrapped { 96. } else { 52. });
+        let panel = kit::menu_panel(t)
+            .gap_2()
             .absolute()
             .right_3()
-            .top(px(52.))
+            .top(top)
             .w(px(382.))
-            .max_h(gpui::relative(0.85))
-            .p_2()
-            .bg(rgb(t.surface))
-            .border_1()
-            .border_color(rgb(t.border))
-            .rounded_lg()
-            .shadow_lg()
+            .max_h(gpui::Pixels::from(
+                u32::from(self.size.height)
+                    .saturating_sub(u32::from(top))
+                    .saturating_sub(12),
+            ))
             .child(
                 div()
                     .p_2()

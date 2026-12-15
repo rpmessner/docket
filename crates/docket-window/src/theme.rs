@@ -9,7 +9,7 @@ impl Theme {
     pub(super) const SPLIT_TRIM: u32 = Self::INSET + Self::HALF_GAP;
     pub(super) const BORDERS: u32 = Self::EDGE * 2;
     pub(super) const SINGLE_TRIM: u32 = Self::INSET * 2 + Self::BORDERS;
-    pub(super) const HEADER_GUTTER: u32 = 12;
+    pub(super) const HEADER_GUTTER: u32 = 10;
     pub(super) const TAB_PAD: u32 = 13;
     pub(super) const SNUG_TAB_PAD: u32 = 9;
 
@@ -17,11 +17,6 @@ impl Theme {
         use gpui::prelude::*;
         root.py(Self::inset()).bg(gpui::rgb(self.well))
     }
-    pub(super) fn header_gutter(snug: bool) -> gpui::Pixels {
-        let trim = if snug { Self::SINGLE_TRIM / 2 } else { 0 };
-        gpui::Pixels::from(f64::from(Self::HEADER_GUTTER.saturating_sub(trim)))
-    }
-
     pub(super) fn inset() -> gpui::Pixels {
         gpui::Pixels::from(f64::from(Self::INSET))
     }

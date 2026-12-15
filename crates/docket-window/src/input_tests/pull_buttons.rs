@@ -1,3 +1,4 @@
+mod order;
 use super::{COMPLETE, Model, Session, Write, fs};
 use crate::pulls::tests::{buttons, stub};
 

@@ -136,17 +136,6 @@ impl Chart {
         }
     }
 
-    pub(super) fn action_width(&self) -> gpui::Pixels {
-        let width = self.axis.width;
-        pixels(if width >= 354 {
-            width.min(380)
-        } else if width >= 270 {
-            width.saturating_add(84)
-        } else {
-            width.saturating_add(248)
-        })
-    }
-
     fn date(&self, offset: i32) -> Date {
         self.today.checked_sub(offset.days()).unwrap_or(Date::MIN)
     }

@@ -251,6 +251,21 @@ fn footer_tab_order() {
     s.app
         .update_window(s.handle.into(), |_, w, cx| w.focus_prev(cx))
         .unwrap();
+    // From Build limit, walk back through Focus and Projects to the selected tab.
+    for _ in 0..3 {
+        super::key(&mut s, "shift-tab");
+    }
+    let project = s
+        .app
+        .update(|cx| s.shell.read(cx).picker.project_focus.clone().unwrap());
+    assert!(
+        s.app
+            .update_window(s.handle.into(), |_, w, _| project.is_focused(w))
+            .unwrap()
+    );
+    for _ in 0..3 {
+        super::key(&mut s, "tab");
+    }
     super::key(&mut s, "enter");
     assert!(s.visible("Global-+"));
     for label in [

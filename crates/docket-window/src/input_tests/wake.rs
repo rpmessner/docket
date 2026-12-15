@@ -668,7 +668,7 @@ fn triage() {
     );
     for (label, action, expected) in [
         ("Still wanted", "still-wanted", "owner: still wanted"),
-        ("Backlog", "park", "status: deferred"),
+        ("Move to Backlog", "park", "status: deferred"),
         ("Close as stale", "close-stale", "close_reason: \"stale\""),
     ] {
         timeline_click(&mut s, "test-1.1", label);
@@ -690,6 +690,9 @@ fn triage() {
                 .count(),
             1
         );
+        let track = s.bounds("test-1.1 track");
+        let undo = s.bounds("test-1.1 Undo");
+        assert!(undo.top() > track.bottom());
         timeline_click(&mut s, "test-1.1", "Undo");
         assert_eq!(ticket(), original);
         reload_override(&mut s);
@@ -787,6 +790,32 @@ fn triage_stays_in_its_checkout_and_leaves_the_reader_alone() {
         s.hit("alpha");
         timeline_click(&mut s, "test-1.1", "Undo");
         s.bounds("test-1.1 Still wanted");
+    }
+}
+
+#[test]
+fn triage_tab_order() {
+    let mut s = Session::sized(520., 620.);
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.navigate(crate::Event::ShowTimeline, cx);
+    });
+    s.draw();
+    let row = s.bounds("test-1");
+    for label in [
+        "Still wanted",
+        "Move to Backlog",
+        "Close as stale",
+        "Copy number",
+    ] {
+        s.list_key("tab");
+        s.draw();
+        assert_eq!(row, s.bounds("test-1"));
+        let tip = s.bounds(&format!("Tooltip {label}"));
+        let track = s.bounds("test-1 track");
+        assert!(
+            tip.bottom() <= track.top() || tip.right() <= track.left(),
+            "{label} {tip:?} {track:?}"
+        );
     }
 }
 
@@ -1731,7 +1760,11 @@ fn verify_map_batch(root: &Path, s: &mut Session) {
             .len(),
         17
     );
-    s.click_graph("Undo");
+    let receipt = s.bounds("Approved 17");
+    assert!(
+        receipt.size.width > gpui::px(50.) && receipt.right() < s.bounds("Undo Approved 17").left()
+    );
+    s.hit("Undo Approved 17");
     assert_eq!(
         docket_core::Repository::load(root)
             .expect("undone")
@@ -1848,9 +1881,9 @@ fn graph_batch() {
     );
     let lock = root.join(".git/.foreman-write-lock");
     fs::create_dir(&lock).expect("lock");
-    s.click_graph("Undo");
+    s.hit("Undo Approved 2");
     fs::remove_dir(lock).expect("unlock");
-    s.click_graph("Undo");
+    s.hit("Undo Approved 2");
     reload_override(&mut s);
     assert_eq!(
         docket_core::Repository::load(&root)
@@ -1892,11 +1925,7 @@ fn graph_batch() {
 }
 
 fn check_graph_undo_expiry(mut s: Session, root: &Path) {
-    let can_undo = |s: &mut Session| {
-        s.shell.update(&mut s.app, |shell, _| {
-            shell.graph.graph_targets.contains_key("Undo")
-        })
-    };
+    let can_undo = |s: &mut Session| s.visible("Undo Approved 1");
     assert!(can_undo(&mut s));
     let lock = root.join(".git/.foreman-write-lock");
     fs::create_dir(&lock).expect("lock");

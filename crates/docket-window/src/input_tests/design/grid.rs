@@ -138,11 +138,11 @@ fn forecast_grid() {
         card.click("Paired");
         card.capture("paired");
         assert!(card.s.visible("Shared Before"));
-        card.click("→");
+        card.click("Next");
         card.click("Area");
         assert!(card.s.state().viewer.unwrap().contains("Waves/Area-after"));
         card.click("Bars");
-        card.click("→");
+        card.click("Next");
         card.capture("missing");
         assert!(card.s.visible("After only"));
         card.click("Paired");
@@ -152,7 +152,7 @@ fn forecast_grid() {
                 .shell
                 .update(&mut card.s.app, |s, _| s.showing_pairs())
         );
-        card.click("←");
+        card.click("Previous");
         assert!(
             card.s
                 .shell
@@ -177,8 +177,8 @@ fn forecast_legacy() {
         card.capture("legacy-single");
         card.click("Paired");
         card.capture("legacy-paired");
-        card.click("→");
-        card.click("→");
+        card.click("Next");
+        card.click("Next");
         card.capture("legacy-missing");
         assert!(
             card.s
