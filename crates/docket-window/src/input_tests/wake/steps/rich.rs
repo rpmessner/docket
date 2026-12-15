@@ -238,6 +238,16 @@ fn step_checkbox() {
         let (mut s, store, [plain, report, rich, done, blocked]) = checkbox_fixture(width);
         s.hit(&format!("Show actions {}", rich.id));
         s.hit("Show done (2)");
+        for step in [&plain, &report] {
+            assert_eq!(
+                s.bounds(&format!("Follow-up {}", step.id)).left(),
+                s.bounds(&format!("Instruction {}", step.id)).left()
+            );
+        }
+        assert_eq!(
+            s.bounds(&format!("Action count {}", rich.id)).left(),
+            s.bounds(&format!("Hide actions {}", rich.id)).left()
+        );
         capture(&mut s, width, "checkbox");
         s.assert_ink(&format!("history {}", blocked.id), |t| t.colors[2]);
         assert!(!s.visible(&format!("Mark done: {}", done.instruction)));

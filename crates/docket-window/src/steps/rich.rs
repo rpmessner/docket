@@ -221,7 +221,6 @@ impl Shell {
     ) -> Div {
         row()
             .items_start()
-            .child(self.step_checkbox(r, t, cx))
             .when_some(details.machine.as_ref(), |d, name| {
                 d.child(badge(format!("On {name}"), t.foreground).max_w(gpui::relative(0.4)))
             })
@@ -267,7 +266,7 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let mut body = column()
+        let card = column()
             .mt_3()
             .p_3()
             .rounded(px(11.))
@@ -275,17 +274,18 @@ impl Shell {
             .border_color(rgb(t.border))
             .bg(rgb(t.surface))
             .gap_2()
-            .text_size(px(13.))
-            .child(heading);
+            .text_size(px(13.));
+        let mut header = column().gap_2().child(heading);
         if details.actions.is_empty() {
-            body = self.annotate(body.children(links), details, &details.context, t, cx);
+            header = self.annotate(header.children(links), details, &details.context, t, cx);
         } else {
             let open = self.steps.opened.contains(&r.id);
             let status = row()
+                .map(crate::hit!(format!("Action count {}", r.id)))
                 .flex_wrap()
                 .child(badge(count(details.actions.len(), "action"), t.colors[0]));
             if !open {
-                return body.child(
+                let header = header.child(
                     status
                         .child(
                             div()
@@ -302,11 +302,12 @@ impl Shell {
                             cx,
                         )),
                 );
+                return card.child(self.step_heading(r, header, t, cx));
             }
             if let [note] = details.context.notes.as_slice()
                 && details.context.images.is_empty()
             {
-                body = body.child(
+                header = header.child(
                     status
                         .child(
                             div()
@@ -315,10 +316,10 @@ impl Shell {
                         )
                         .children(links),
                 );
-                body = Self::warnings(body, &details.context, t, cx);
+                header = Self::warnings(header, &details.context, t, cx);
             } else {
-                body = self.annotate(
-                    body.child(status.children(links)),
+                header = self.annotate(
+                    header.child(status.children(links)),
                     details,
                     &details.context,
                     t,
@@ -326,6 +327,7 @@ impl Shell {
                 );
             }
         }
+        let mut body = card.child(self.step_heading(r, header, t, cx));
         for (n, a) in (1..).zip(&details.actions) {
             let title = div()
                 .font_weight(FontWeight::SEMIBOLD)

@@ -414,20 +414,15 @@ impl Shell {
             });
             return self.rich_step(r, details, heading, links, t, cx);
         }
-        let row = div()
+        let text = div()
             .flex()
             .flex_col()
-            .flex_none()
             .gap_1()
-            .py_2()
-            .border_b_1()
-            .border_color(rgb(t.border))
             .child(
                 div()
                     .flex()
                     .gap_2()
                     .items_start()
-                    .child(self.step_checkbox(r, t, cx))
                     .child(
                         div()
                             .min_w_0()
@@ -437,13 +432,17 @@ impl Shell {
                             .when(self.steps.focus.as_ref() == Some(&r.id), |d| {
                                 d.text_color(rgb(t.accent))
                             })
+                            .map(crate::hit!(format!("Instruction {}", r.id)))
                             .child(StepText.plain(cx, r.instruction.clone())),
                     )
                     .when_some(r.ticket.clone(), |d, id| {
                         d.child(div().flex_none().text_size(px(12.)).child(link(id)))
                     }),
             )
-            .child(Self::next_action(r, StepText, t, cx))
+            .child(
+                Self::next_action(r, StepText, t, cx)
+                    .map(crate::hit!(format!("Follow-up {}", r.id))),
+            )
             .when(!links.is_empty(), |d| {
                 d.child(
                     div()
@@ -457,12 +456,21 @@ impl Shell {
             .when_some(self.steps.errors.get(&r.id), |d, error| {
                 d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
             });
-        let row = row.when_some(self.checkout_root(), |d, root| {
-            d.child(crate::menu::mark(
-                cx,
-                crate::menu::Subject::Step(root.to_owned(), r.id.clone()),
-            ))
-        });
+        let row = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_1()
+            .py_2()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .child(self.step_heading(r, text, t, cx))
+            .when_some(self.checkout_root(), |d, root| {
+                d.child(crate::menu::mark(
+                    cx,
+                    crate::menu::Subject::Step(root.to_owned(), r.id.clone()),
+                ))
+            });
         self.step_actions(r, row, t, cx)
     }
     pub(super) fn copy_command(&mut self, key: String, command: &str, cx: &mut Context<Self>) {
@@ -617,6 +625,14 @@ impl Shell {
             }
         }
         row.child(actions)
+    }
+    fn step_heading(&self, step: &OwnerStep, text: Div, t: Theme, cx: &Context<Self>) -> Div {
+        div()
+            .flex()
+            .items_start()
+            .gap_2()
+            .child(self.step_checkbox(step, t, cx))
+            .child(text.min_w_0().flex_1())
     }
     fn step_checkbox(&self, step: &OwnerStep, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let id = &step.id;
