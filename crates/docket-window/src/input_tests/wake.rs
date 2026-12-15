@@ -3,6 +3,7 @@ use crate::pulls::tests::{SAMPLE, stub};
 use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
+mod chrome;
 mod marked_pull;
 mod onboarding;
 mod send_back;
