@@ -502,7 +502,7 @@ impl Shell {
                     .bg(rgb(t.surface))
                     .rounded_sm()
                     .child(crate::theme::Icon::Terminal.draw(13., t.muted))
-                    .when(inline, |d| d.flex_1())
+                    .when(inline, Styled::flex_1)
                     .child(StepText.plain(cx, text.to_owned())),
             )
     }
