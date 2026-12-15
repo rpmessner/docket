@@ -97,7 +97,7 @@ impl Repository {
         edit: impl FnOnce(&Self) -> std::io::Result<Ticket>,
     ) -> Result<Ticket, RepositoryError> {
         Self::with_store(root, |dir| {
-            Self::write_locked(root, dir, |repo| {
+            Self::write_locked(root, dir, true, |repo| {
                 let mut ticket = edit(repo)?;
                 if ticket.is_backlogged() && repo.get(&ticket.id).and_then(Ticket::own_go).is_some()
                 {
@@ -111,6 +111,23 @@ impl Repository {
                 {
                     ticket.park("Deferred by request");
                 }
+                Ok(ticket)
+            })
+            .map(|(ticket, _)| ticket)
+        })
+    }
+
+    /// Append a note even if a legacy proposal needs repair.
+    /// # Errors
+    /// Refuses a missing ticket or failed write.
+    pub fn note(root: &Path, id: &str, actor: &str, text: &str) -> Result<Ticket, RepositoryError> {
+        Self::with_store(root, |dir| {
+            Self::write_locked(root, dir, false, |repo| {
+                let mut ticket = repo
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| std::io::Error::other("ticket not found"))?;
+                ticket.add_note(actor, text);
                 Ok(ticket)
             })
             .map(|(ticket, _)| ticket)
@@ -144,21 +161,10 @@ impl Repository {
         Ok(text)
     }
 
-    fn write_locked(
-        root: &Path,
-        store: &Path,
-        edit: impl FnOnce(&Self) -> std::io::Result<Ticket>,
-    ) -> Result<(Ticket, Option<TriageReceipt>), RepositoryError> {
-        let mut sources = BTreeMap::new();
-        let mut repo = Self::load_snapshot(root, Some(&mut sources), Some(store))?;
-        let ticket = edit(&repo).map_err(|error| io(root, error))?;
-        if !ticket.unmarked() && repo.get(&ticket.id) == Some(&ticket) {
-            return Ok((ticket, None));
-        }
-        let mark = store.join("go").join(&ticket.id);
-        if repo.conflicts.contains(&ticket.id) {
+    fn check_mark(&self, ticket: &Ticket, mark: &Path) -> Result<(), RepositoryError> {
+        if self.conflicts.contains(&ticket.id) {
             return Err(invalid(
-                root,
+                &self.root,
                 format!(
                     "Backlog has a Go mark. First run docket go {} --clear --owner",
                     ticket.id
@@ -166,15 +172,35 @@ impl Repository {
             ));
         }
         if !ticket.is_backlogged()
-            && repo.legacy.contains_key(&ticket.id)
-            && repo.get(&ticket.id).is_some_and(|t| t.own_go().is_some())
-            && !mark.try_exists().map_err(|e| io(&mark, e))?
+            && self.legacy.contains_key(&ticket.id)
+            && self.get(&ticket.id).is_some_and(|t| t.own_go().is_some())
+            && !mark.try_exists().map_err(|e| io(mark, e))?
         {
             return Err(invalid(
-                root,
+                &self.root,
                 "ask the owner to run docket go --migrate before editing this ticket",
             ));
         }
+        Ok(())
+    }
+
+    fn write_locked(
+        root: &Path,
+        store: &Path,
+        filing: bool,
+        edit: impl FnOnce(&Self) -> std::io::Result<Ticket>,
+    ) -> Result<(Ticket, Option<TriageReceipt>), RepositoryError> {
+        let mut sources = BTreeMap::new();
+        let mut repo = Self::load_snapshot(root, Some(&mut sources), Some(store))?;
+        let ticket = edit(&repo).map_err(|error| io(root, error))?;
+        if !ticket.unmarked()
+            && repo.get(&ticket.id) == Some(&ticket)
+            && (!filing || !repo.waiting_for_approval(&ticket))
+        {
+            return Ok((ticket, None));
+        }
+        let mark = store.join("go").join(&ticket.id);
+        repo.check_mark(&ticket, &mark)?;
         let closing = ticket.status() == crate::Status::Closed || repo.stale.contains(&ticket.id);
         let added = ticket.blocked_by.iter().any(|id| {
             repo.get(&ticket.id)
@@ -183,7 +209,7 @@ impl Repository {
         let id = ticket.id.clone();
         let affected = repo.affected(Some(&id));
         let reason = repo.edit_reason(&ticket);
-        repo.tickets.insert(id.clone(), ticket);
+        let previous = repo.tickets.insert(id.clone(), ticket);
         repo.validate()?;
         let mut parked = repo.reconcile(affected, &reason);
         parked.retain(|other| other != &id);
@@ -192,6 +218,14 @@ impl Repository {
             .get(&id)
             .cloned()
             .ok_or_else(|| invalid(root, "missing edited ticket"))?;
+        if filing
+            && (previous.is_none()
+                || repo.waiting_for_approval(&ticket)
+                || (previous.is_some_and(|t| t.status() == crate::Status::Closed)
+                    && ticket.status() != crate::Status::Closed))
+        {
+            crate::work_approval::require(&ticket).map_err(|error| io(root, error))?;
+        }
         let text = Self::checked_text(root, &ticket)?;
         let dir = root.join("tickets");
         let path = dir.join(format!("{}.md", ticket.id));

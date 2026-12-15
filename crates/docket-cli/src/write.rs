@@ -212,6 +212,10 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         repo.edit_go(id, !options.contains_key("--clear"), role)?;
         return output::ticket(&existing(&repo, id)?, args.json).map_err(CliError::Stdout);
     }
+    if let ("note", [id, text]) = (args.cmd.path, args.words.as_slice()) {
+        let ticket = Repository::note(root, id, &note::actor(&options)?, text)?;
+        return output::ticket(&ticket, args.json).map_err(CliError::Stdout);
+    }
     let mut removed = None;
     let mut finished = None;
     let ticket = Repository::write(root, |repo| match (args.cmd.path, args.words.as_slice()) {
@@ -227,7 +231,6 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
             removed = ticket.foreign_blockers.get(*blocker).cloned();
             dep::edit(ticket, "rm", blocker)
         }
-        ("note", [id, text]) => note::edit(existing(repo, id)?, text, &options),
         ("reopen", [id]) => Ok(reopen::edit(existing(repo, id)?)),
         ("stage", [id, name]) => stage::edit(repo, id, Some(name)),
         ("stage", [id]) if options.contains_key("--clear") => stage::edit(repo, id, None),

@@ -1,3 +1,4 @@
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
@@ -454,7 +455,11 @@ mod tests {
         );
         let ticket = checkout.join("tickets/app-1.md");
         let bytes=b"---\nid: app-1\ntitle: Review this\ntype: task\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-14\nclosed: null\nclose_reason: null\n---\n";
-        File::create_new(&ticket).unwrap().write_all(bytes).unwrap();
+        let bytes = [bytes.as_slice(), super::fixtures::proposal().as_bytes()].concat();
+        File::create_new(&ticket)
+            .unwrap()
+            .write_all(&bytes)
+            .unwrap();
         assert_eq!(
             run(root, "snapshot", br#"{"v":2}"#),
             br#"{"error":"unsupported","supported":[1]}"#

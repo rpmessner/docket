@@ -100,6 +100,14 @@ fn run() -> Result<ExitCode, CliError> {
                     && args.options.contains_key("--repo")
                     && args.options.contains_key("--owner"));
             let result = dispatch(args, &input);
+            if let Err(CliError::Repository(RepositoryError::Io { source, .. })) = &result
+                && let Some(problem) = source
+                    .get_ref()
+                    .and_then(|e| e.downcast_ref::<docket_core::work_approval::Incomplete>())
+            {
+                output::repair(cmd.path, problem, &mut io::stderr().lock())?;
+                return Ok(ExitCode::from(2));
+            }
             if result.is_ok()
                 && needs_window
                 && let Ok(root) = Repository::discover(&env::current_dir()?)

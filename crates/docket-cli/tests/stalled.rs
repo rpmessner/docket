@@ -127,7 +127,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             ("docket-dnc.42", "Publish"),
             ("docket-dnc.43", "Verify release"),
         ] {
-            let text = include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+            let text = include_str!("../../docket-core/tests/fixtures/complete.ticket")
                 .replace("test-1", id)
                 .replace("Read me", title)
                 .replace("blocked_by: []", &format!("blocked_by: [{blocker}]"));

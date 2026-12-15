@@ -1,6 +1,8 @@
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
+    use super::fixtures::proposal;
     use serde::Deserialize;
     use std::{fs, io::Write, os::unix::fs::PermissionsExt, process::Command};
     #[derive(Deserialize)]
@@ -58,7 +60,7 @@ esac
         setup(root);
         let run = |args: &[&str]| invoke(root, "t42", args, true);
         run(&["init", "--prefix", "app"]);
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
             .unwrap()
             .id;
         run(&["go", &id, "--owner"]);
@@ -118,7 +120,7 @@ esac
         setup(root);
         let run = |args: &[&str]| invoke(root, "t42", args, true);
         run(&["init", "--prefix", "app"]);
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
             .unwrap()
             .id;
         run(&["go", &id, "--owner"]);
@@ -149,7 +151,7 @@ esac
         setup(root);
         let run = |args: &[&str]| invoke(root, "t42", args, true);
         run(&["init", "--prefix", "app"]);
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
             .unwrap()
             .id;
         run(&["go", &id, "--owner"]);
@@ -195,7 +197,7 @@ esac
         let run = |args: &[&str], ok: bool| invoke(root, "t42", args, ok);
         run(&["init", "--prefix", "app"], true);
         let task = |title: &str| {
-            serde_json::from_slice::<Ticket>(&run(&["new", title], true))
+            serde_json::from_slice::<Ticket>(&run(&["new", title, "--body", proposal()], true))
                 .unwrap()
                 .id
         };
@@ -381,7 +383,7 @@ esac
         assert_eq!(item(&["step", "show", &s.id]).state, "cannot_do");
         let s = item(&["step", "create", "Check theme", "--then", "Ship"]);
         assert_eq!(item(&["step", "withdraw", &s.id]).state, "withdrawn");
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Backup"]))
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Backup", "--body", proposal()]))
             .unwrap()
             .id;
         let create = [
