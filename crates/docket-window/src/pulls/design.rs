@@ -18,6 +18,18 @@ pub(super) enum Evidence {
     Checked,
 }
 impl Evidence {
+    #[cfg(test)]
+    pub(super) fn download_fixture(
+        capture: &docket_core::design_review::Capture,
+        trying: bool,
+    ) -> Self {
+        let mut picture =
+            Picture::check(capture, Err(images::Failure::Download("GitHub timed out")));
+        if trying {
+            assert!(picture.retry().is_some());
+        }
+        Self::Pictures(vec![picture])
+    }
     pub(super) fn pictures(&self) -> &[Picture] {
         match self {
             Self::Pictures(rows) => rows,

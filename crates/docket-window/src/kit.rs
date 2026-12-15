@@ -19,6 +19,7 @@ pub(crate) enum State {
     Rest,
     On,
     Disabled,
+    Busy(&'static str),
     #[cfg(test)]
     Hover,
     #[cfg(test)]
@@ -79,6 +80,37 @@ fn pressed<S: Styled>(d: S, t: Theme, kind: Kind, hue: u32) -> S {
         }
     }
 }
+#[derive(IntoElement)]
+struct BusyEdge(u32);
+
+impl RenderOnce for BusyEdge {
+    fn render(self, _: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        use gpui::{Animation, AnimationExt, relative};
+        let line = div()
+            .absolute()
+            .bottom_0()
+            .w(relative(0.44))
+            .h(px(3.))
+            .rounded_full()
+            .bg(rgb(self.0));
+        if cx.reduce_motion() {
+            return line
+                .left(relative(0.28))
+                .map(crate::hit!("static edge"))
+                .into_any_element();
+        }
+        line.map(crate::hit!("moving edge"))
+            .with_animation(
+                "busy-edge",
+                Animation::new(std::time::Duration::from_millis(1600))
+                    .repeat()
+                    .with_easing(gpui::pulsating_between(0.04, 0.52)),
+                |line, offset| line.left(relative(offset)),
+            )
+            .into_any_element()
+    }
+}
+
 fn face(t: Theme, kind: Kind, hue: u32, state: State) -> Div {
     let compact = matches!(kind, Kind::Status | Kind::Sort);
     let primary = kind == Kind::Primary;
@@ -115,6 +147,15 @@ fn face(t: Theme, kind: Kind, hue: u32, state: State) -> Div {
         State::Rest => d,
         State::On => pressed(d, t, kind, hue),
         State::Disabled => d.opacity(0.46),
+        State::Busy(_) => {
+            let wait = t.colors[0];
+            d.relative()
+                .cursor_default()
+                .text_color(rgb(wait))
+                .bg(rgb(t.wash(wait, 10)))
+                .border_color(rgb(t.wash(wait, 35)))
+                .child(BusyEdge(wait))
+        }
         #[cfg(test)]
         State::Hover => hover(d, t, kind, hue),
         #[cfg(test)]
@@ -137,12 +178,21 @@ pub(crate) fn control(
             Role::Button
         }
     };
+    let enabled = !matches!(state, State::Disabled | State::Busy(_));
+    let label = if let State::Busy(text) = state {
+        text.to_owned()
+    } else {
+        label
+    };
     face(t, kind, hue, state)
         .id(id)
         .role(role)
-        .when(state != State::Disabled, |d| {
+        .when(matches!(state, State::Busy(_)), |d| {
+            // Shield even a listener attached by a caller, without trapping scroll.
             d.map(crate::hit!(label.clone()))
+                .child(div().absolute().inset(px(-1.)).block_mouse_except_scroll())
         })
+        .when(enabled, |d| d.map(crate::hit!(label.clone())))
         .aria_label(label.clone())
         .when(kind == Kind::Link, |d| link(d, t, state))
         .when(!matches!(kind, Kind::Check | Kind::Status), |d| {
@@ -150,7 +200,7 @@ pub(crate) fn control(
         })
         .when(kind == Kind::Menu, |d| menu(d, t, state))
         .when(kind == Kind::Tab, |d| tab(d, state))
-        .when(state != State::Disabled, |d| {
+        .when(enabled, |d| {
             d.focusable()
                 .tab_stop(true)
                 .cursor_pointer()

@@ -281,7 +281,8 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     );
     s.hit("Pull requests");
     s.draw();
-    s.hit("pull row");
+    // The row centre can now land on a disabled action.
+    s.hit("pull title slot");
     assert_eq!(s.state().screen, "PullReading");
     fs::File::create_new(s.dir.path().join("beta/docket.toml"))
         .expect("config")
@@ -548,6 +549,7 @@ mod ledger;
 mod list_sign;
 mod machines;
 mod new_decisions;
+mod pull_buttons;
 mod reader_park;
 mod scope_card;
 
