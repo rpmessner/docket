@@ -325,11 +325,30 @@ pub(crate) struct Tool {
     theme: Theme,
     state: State,
     icon: Icon,
+    icon_size: f32,
+}
+impl Tool {
+    pub(crate) fn trailing(mut self, icon_size: f32, badge: Option<Div>) -> Self {
+        self.icon_size = icon_size;
+        self.button = self
+            .button
+            .items_center()
+            .justify_end()
+            .gap_1()
+            .children(badge);
+        self
+    }
 }
 impl RenderOnce for Tool {
     fn render(self, w: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
         let t = self.theme;
         let name = self.name;
+        #[cfg(test)]
+        {
+            let mut node = gpui::accesskit::Node::new(Role::Button);
+            self.button.write_a11y_info(&mut node);
+            assert_eq!(node.label(), Some(name));
+        }
         let focus = w
             .use_keyed_state(self.id, cx, |_, cx| cx.focus_handle().tab_stop(true))
             .read(cx)
@@ -340,7 +359,7 @@ impl RenderOnce for Tool {
             .w(px(32.))
             .px_0()
             .child(self.icon.draw(
-                16.,
+                self.icon_size,
                 if self.state == State::On {
                     t.accent
                 } else {
@@ -398,5 +417,6 @@ pub(crate) fn icon_button(
         theme: t,
         state,
         icon,
+        icon_size: 16.,
     }
 }

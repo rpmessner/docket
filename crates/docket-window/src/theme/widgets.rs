@@ -56,6 +56,7 @@ icons! {
     Branch => "git-branch", Conflict => "git-compare",
     Github => "github", Layers => "layers", Working => "loader-circle", Question => "messages-square",
     Monitor => "monitor", Refresh => "refresh-cw", Server => "server", Square => "square",
+    PanelRightClose => "panel-right-close", PanelRightOpen => "panel-right-open",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
 }
 

@@ -70,7 +70,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
         s.hit(if width < 860 {
             "Tickets"
         } else {
-            "Focus tickets"
+            "Hide decisions"
         });
         s.hit("List");
         s.shell.update(&mut s.app, |shell, cx| {
