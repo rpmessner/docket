@@ -308,6 +308,8 @@ pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Resul
 #[derive(Clone, Copy, Debug)]
 pub enum Far<'a> {
     Snapshot(&'a [String]),
+    Tickets(&'a [String]),
+    Document(&'a crate::remote::DocumentRequest),
     Image(&'a crate::remote::ImageRequest),
     Act(&'a crate::remote::Request),
     Retire(&'a crate::remote::Key),
@@ -338,6 +340,15 @@ fn far_command<T: DeserializeOwned>(
                 lookup: ids,
             })?,
         ),
+        Far::Tickets(ids) => (
+            &["snapshot"],
+            serde_json::to_vec(&crate::remote::Lookup {
+                v: 1,
+                read: "tickets",
+                lookup: ids,
+            })?,
+        ),
+        Far::Document(request) => (&["snapshot"], serde_json::to_vec(request)?),
         Far::Image(request) => (&["snapshot"], serde_json::to_vec(request)?),
         Far::Act(request) => (&["act", "--owner"], serde_json::to_vec(request)?),
         Far::Retire(key) => (&["retire"], serde_json::to_vec(key)?),
@@ -455,14 +466,25 @@ printf true
             version: "v".into(),
             image: "not argv".into(),
         };
+        let document = crate::remote::DocumentRequest {
+            v: 1,
+            read: "detail".into(),
+            store: "s".into(),
+            project: "p".into(),
+            target: "app-1".into(),
+            version: "v".into(),
+            document: "not argv".into(),
+        };
         for op in [
             Far::Snapshot(&[]),
+            Far::Tickets(&[]),
+            Far::Document(&document),
             Far::Image(&image),
             Far::Act(&request),
             Far::Retire(&key),
         ] {
             let verb = match op {
-                Far::Snapshot(_) | Far::Image(_) => "snapshot",
+                Far::Snapshot(_) | Far::Image(_) | Far::Tickets(_) | Far::Document(_) => "snapshot",
                 Far::Act(_) => "act --owner",
                 Far::Retire(_) => "retire",
             };

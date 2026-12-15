@@ -500,6 +500,11 @@ mod tests {
                 format!("{kind} = [{checkout:?}]\n"),
             )
             .unwrap();
+            let data: Overview =
+                serde_json::from_slice(&run(root, "snapshot", br#"{"v":1,"read":"tickets"}"#))
+                    .unwrap();
+            let project = data.projects.first().unwrap();
+            assert_eq!(project.sections.tickets.is_some(), kind == "repos");
             assert_eq!(approved(), Some(false));
             let dir = base.join("docket/approvals/demo/alpha/7");
             fs::create_dir_all(&dir).unwrap();
@@ -711,6 +716,7 @@ mod tests {
             "Review this"
         );
         assert!(project.sections.pulls.error.is_some());
+        far_ticket_reads(root, &checkout);
         assert_eq!(fs::read(ticket).unwrap(), bytes);
         assert!(
             docket(root)
@@ -743,6 +749,58 @@ mod tests {
         seed_hold(root, &checkout);
         step_actions(root);
     }
+    fn far_ticket_reads(root: &Path, checkout: &Path) {
+        let dir = checkout.join("builds/app-1/evidence");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("result.txt");
+        let mut output = File::create_new(&file).unwrap();
+        output.write_all(b"First run").unwrap();
+        let snapshot = run(root, "snapshot", br#"{"v":1,"read":"tickets"}"#);
+        let data: Overview = serde_json::from_slice(&snapshot).unwrap();
+        assert_eq!(data.ticket_version, Some(1));
+        let project = data.projects.first().unwrap();
+        let section = project.sections.tickets.as_ref().unwrap();
+        let ticket = section.rows.as_ref().unwrap().first().unwrap();
+        assert_eq!(ticket.title, "Review this");
+        assert_eq!(ticket.status, "open");
+        assert_eq!(
+            ticket.age_days,
+            docket_core::ages::days_ago(&ticket.today, &ticket.created).unwrap()
+        );
+        let document = ticket.documents.as_ref().unwrap().first().unwrap();
+        assert_eq!(document.name, "evidence/result.txt");
+        let mut request = remote::DocumentRequest {
+            v: 1,
+            read: "detail".into(),
+            store: data.store,
+            project: project.key.clone(),
+            target: ticket.id.clone(),
+            version: document.version.clone().unwrap(),
+            document: document.name.clone(),
+        };
+        let read_detail = |input: &remote::DocumentRequest| -> remote::DocumentReply {
+            serde_json::from_slice(&run(root, "snapshot", &serde_json::to_vec(input).unwrap()))
+                .unwrap()
+        };
+        assert_eq!(
+            read_detail(&request).detail.text.as_deref(),
+            Some("First run")
+        );
+        let store = std::mem::replace(&mut request.store, "b".repeat(32));
+        assert!(read_detail(&request).detail.error.is_some());
+        request.store = store;
+        let project = std::mem::replace(&mut request.project, "not configured".into());
+        assert!(read_detail(&request).detail.error.is_some());
+        request.project = project;
+        let name = std::mem::replace(&mut request.document, "../../docket.toml".into());
+        assert!(read_detail(&request).detail.error.is_some());
+        request.document = name;
+        output.write_all(b" changed").unwrap();
+        let changed = read_detail(&request);
+        assert!(changed.detail.text.is_none());
+        assert!(changed.detail.error.unwrap().contains("changed"));
+    }
+
     fn seed_hold(root: &Path, checkout: &Path) {
         for args in [
             &["go", "app-1", "--owner"][..],

@@ -5,6 +5,29 @@ use gpui::{
     SharedString, div, prelude::*, px, rgb,
 };
 
+impl Timeline {
+    pub(crate) fn far_track(item: &docket_core::remote::TicketRow, span: i32, t: Theme) -> Div {
+        let age = |day: &str| docket_core::ages::days_ago(&item.today, day);
+        let row = Row {
+            id: item.id.clone(),
+            title: item.title.clone(),
+            age: item.age_days,
+            idle: item.effective_idle_days,
+            commit: item.last_commit.as_deref().and_then(age),
+            note: item.last_note.as_deref().and_then(age),
+            since: item.status_since.as_deref().and_then(age),
+            single: false,
+        };
+        let axis = Axis {
+            days: span,
+            total: span,
+            width: 290,
+            near: 0,
+        };
+        div().relative().h(px(64.)).child(row.track(axis, t))
+    }
+}
+
 fn pixels(n: i32) -> Pixels {
     Pixels::from(f64::from(n))
 }

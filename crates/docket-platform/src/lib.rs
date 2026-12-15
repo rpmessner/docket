@@ -7,12 +7,25 @@ pub mod control;
 mod desktop;
 #[cfg(feature = "client")]
 pub mod launcher;
-#[cfg(all(feature = "window", target_os = "macos"))]
+#[cfg(any(
+    all(feature = "client", not(feature = "window"), unix),
+    all(feature = "window", target_os = "macos")
+))]
 mod protected_reads;
 #[cfg(all(feature = "window", test, target_os = "linux"))]
 pub mod protected_reads;
-#[cfg(all(feature = "window", target_os = "macos"))]
+#[cfg(any(
+    all(feature = "client", not(feature = "window"), unix),
+    all(feature = "window", target_os = "macos")
+))]
 pub use protected_reads::{metadata_beneath, open_beneath};
+
+/// # Errors
+/// Refuse document reads without a protected opener.
+#[cfg(all(feature = "client", not(feature = "window"), not(unix)))]
+pub fn open_beneath(_: &std::path::Path, _: &std::path::Path) -> io::Result<std::fs::File> {
+    Err(io::ErrorKind::Unsupported.into())
+}
 #[cfg(feature = "window")]
 mod notification;
 #[cfg(feature = "window")]
