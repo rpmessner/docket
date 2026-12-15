@@ -101,7 +101,7 @@ pub(crate) fn focused(feed: &Feed, w: &gpui::Window, cx: &gpui::App) -> bool {
 
 pub(crate) fn received(feed: &Feed, number: u64) -> bool {
     feed.receipts
-        .contains_key(&format!("https://github.com/demo/alpha/pull/{number}"))
+        .contains_key(&super::fixture_url("alpha", number))
 }
 
 fn seed_rows<'a>(
@@ -118,10 +118,7 @@ fn seed_rows<'a>(
         let mut p = pull(state, index);
         if let Some(n) = number {
             p.number = n;
-            p.url = format!(
-                "https://github.com/demo/{}/pull/{n}",
-                crate::model::name(root)
-            );
+            p.url = super::fixture_url(&crate::model::name(root), n);
             p.created_at = format!("2026-12-13T11:{n:02}:00Z");
             p.title = match n {
                 1 => "Keep the toolbar visible",

@@ -273,6 +273,10 @@ fn rollup_and_identity() {
     assert!(parse(SAMPLE.replace("pull/7", "pull/8").as_bytes()).is_err());
 }
 
+pub(super) fn fixture_url(project: &str, number: u64) -> String {
+    format!("https://github.com/demo/{project}/pull/{number}")
+}
+
 pub(crate) fn stub(dir: &Path, body: &str) {
     use std::io::Write;
     let file = dir.join("gh");
