@@ -3,6 +3,7 @@ use super::{
     Event as Nav, Shell, Theme,
     panes::{group, tab},
 };
+use crate::menu::{Subject, mark};
 use gpui::{AvailableSpace, Div, MouseButton, Pixels, Window, prelude::*, px, size};
 use std::ops::Range;
 
@@ -213,6 +214,9 @@ impl Shell {
             let event = item.event;
             let button = item
                 .button(t, i == active && !self.desk.layout.reading())
+                .when(i != active || self.desk.layout.reading(), |d| {
+                    d.child(mark(cx, Subject::Tab(item.label, event)))
+                })
                 .map(crate::hit!(format!("tab {} {}", item.label, item.count)))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if s.strip.state == State::Dragging {

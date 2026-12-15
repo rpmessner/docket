@@ -218,7 +218,7 @@ pub(super) fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> 
         })
 }
 impl Shell {
-    fn owner_rows(&self, index: usize) -> &[OwnerStep] {
+    pub(super) fn owner_rows(&self, index: usize) -> &[OwnerStep] {
         self.model
             .as_ref()
             .and_then(|m| m.steps.get(&m.repos.get(index)?.root))
@@ -436,7 +436,27 @@ impl Shell {
             .when_some(self.steps.errors.get(&r.id), |d, error| {
                 d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
             });
+        let row = row.when_some(self.checkout_root(), |d, root| {
+            d.child(crate::menu::mark(
+                cx,
+                crate::menu::Subject::Step(root.to_owned(), r.id.clone()),
+            ))
+        });
         self.step_actions(r, row, t, cx)
+    }
+    pub(super) fn copy_command(&mut self, key: String, command: &str, cx: &mut Context<Self>) {
+        docket_platform::copy_text(cx, command);
+        self.steps.copies = Some(key);
+        self.steps.copy_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
+            drop(this.update(cx, |s, cx| {
+                s.steps.copies = None;
+                cx.notify();
+            }));
+        }));
+        cx.notify();
     }
     pub(super) fn copy_line(&self, id: &str, text: &str, t: Theme, cx: &Context<Self>) -> Div {
         self.copy_block(id, text, false, t, cx)
@@ -476,18 +496,7 @@ impl Shell {
                 })
                 .map(crate::hit!(format!("Copy {id}")))
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    docket_platform::copy_text(cx, &command);
-                    s.steps.copies = Some(key.clone());
-                    s.steps.copy_timer = Some(cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(1500))
-                            .await;
-                        drop(this.update(cx, |s, cx| {
-                            s.steps.copies = None;
-                            cx.notify();
-                        }));
-                    }));
-                    cx.notify();
+                    s.copy_command(key.clone(), &command, cx);
                 })),
             )
             .child(
