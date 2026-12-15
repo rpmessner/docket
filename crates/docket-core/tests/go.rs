@@ -584,6 +584,87 @@ mod tests {
     }
 
     #[test]
+    fn approved_work_rejects_replaced_and_removed_mark_even_when_inheritance_matches() {
+        use docket_core::Role::Owner;
+        let dir = batch_fixture();
+        let mut repo = Repository::load(dir.path()).unwrap();
+        repo.edit_go("test-7", true, Some(Owner)).unwrap();
+        let undo = repo
+            .withdraw_approval("test-7", false, None, Owner)
+            .unwrap();
+        repo.edit_go("test-7", true, Some(Owner)).unwrap();
+        repo.edit_go("test-7", false, Some(Owner)).unwrap();
+        assert!(undo.restore_approval(&mut repo, None, Owner).is_err());
+        assert_eq!(repo.go_source("test-7").unwrap().id, "test-6");
+    }
+
+    #[test]
+    fn approved_work_checks_builds_inheritance_and_later_decisions() {
+        use docket_core::Role::Owner;
+        let dir = batch_fixture();
+        let root = dir.path();
+        let mut repo = Repository::load(root).unwrap();
+        let running = std::collections::BTreeSet::from(["test-7".to_owned()]);
+        assert!(
+            repo.withdraw_approval("test-7", false, None, Owner)
+                .is_err()
+        );
+        repo.edit_go("test-7", true, Some(Owner)).unwrap();
+        for park in [true, false] {
+            assert!(
+                repo.withdraw_approval("test-7", park, Some(&running), Owner)
+                    .is_err()
+            );
+            let undo = repo.withdraw_approval("test-7", park, None, Owner).unwrap();
+            assert_eq!(
+                repo.go_source("test-7").map(|t| t.id.as_str()),
+                (!park).then_some("test-6")
+            );
+            assert!(
+                undo.restore_approval(&mut repo, Some(&running), Owner)
+                    .is_err()
+            );
+            repo.edit_go("test-7", true, Some(Owner)).unwrap();
+            assert!(undo.restore_approval(&mut repo, None, Owner).is_err());
+        }
+        repo.edit_go("test-7", false, Some(Owner)).unwrap();
+        let undo = repo.withdraw_approval("test-7", true, None, Owner).unwrap();
+        repo.edit_go("test-6", false, Some(Owner)).unwrap();
+        assert!(undo.restore_approval(&mut repo, None, Owner).is_err());
+    }
+
+    #[test]
+    fn approved_work_restores_exact_ticket_and_mark() {
+        use docket_core::Role::Owner;
+        let dir = batch_fixture();
+        let root = dir.path();
+        let mut repo = Repository::load(root).unwrap();
+        repo.edit_go("test-1", true, Some(Owner)).unwrap();
+        let snapshot = || {
+            (
+                fs::read(root.join("tickets/test-1.md")).unwrap(),
+                fs::read(root.join(".git/docket/go/test-1")).unwrap(),
+            )
+        };
+        let original = snapshot();
+        for park in [false, true] {
+            let receipt = repo
+                .withdraw_approval("test-1", park, None, Owner)
+                .expect("withdraw approval");
+            assert!(
+                Repository::load(root)
+                    .unwrap()
+                    .get("test-1")
+                    .unwrap()
+                    .is_backlogged()
+            );
+            assert!(!root.join(".git/docket/go/test-1").exists());
+            receipt.restore_approval(&mut repo, None, Owner).unwrap();
+            assert_eq!(snapshot(), original);
+        }
+    }
+
+    #[test]
     fn park_revokes_direct_go_and_bring_back_does_not_restore_it() {
         use docket_core::{Role::Owner, Triage};
         let dir = batch_fixture();

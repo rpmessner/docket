@@ -4,7 +4,7 @@ mod store;
 pub use store::steps;
 pub(crate) use store::{read as read_record, records::Records};
 mod write;
-pub use write::{GoReceipt, Triage, TriageReceipt};
+pub use write::{GoReceipt, Triage, TriageReceipt, Withdrawal};
 
 use std::{
     collections::{BTreeMap, BTreeSet},

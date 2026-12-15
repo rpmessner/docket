@@ -25,5 +25,7 @@ pub mod work_approval;
 
 pub use codec::{ParseError, parse, print};
 pub use repository::{ForeignBlocker, steps};
-pub use repository::{GoReceipt, Repository, RepositoryError, Tree, Triage, TriageReceipt};
+pub use repository::{
+    GoReceipt, Repository, RepositoryError, Tree, Triage, TriageReceipt, Withdrawal,
+};
 pub use ticket::{Approval, Decision, Role, Status, Ticket, TicketType, natural_cmp, valid_id};

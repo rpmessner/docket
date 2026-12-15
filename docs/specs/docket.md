@@ -608,7 +608,8 @@ Screen states and their words:
     children or a live build prevent closure. These decisions belong in the ticket history,
     not live steering. Like answers, they stay uncommitted until the coordinator includes
     them in a pull request. While the window is open, Undo can restore the previous ticket
-    bytes only if the saved content still matches. Undo does not grant Go.
+    bytes only if the saved content still matches. Ordinary triage Undo does not grant Go.
+    The Approved section has a narrow exception for the same window’s withdrawal receipt (37).
 
     (owner, question docket-q-b56ad8ff2b918ec6) Backlog uses the existing `deferred` value
     in ticket files and JSON. From Work approvals or Timeline, collect an optional single-line reason
@@ -676,7 +677,8 @@ Screen states and their words:
 
     `check` warns about a stored direct mark on a parked ticket. The owner removes it with
     `docket go ID --clear --owner` before editing. Never dispatch a parked ticket. Undo cannot
-    park over a later mark or restore a revoked mark. Use owner triage, not `update --status
+    park over a later mark. Only Undo on an Approved withdrawal receipt may restore the
+    exact Go it removed. Use owner triage, not `update --status
     deferred`, to park directly marked work.
 
     See [Work approval](work-approval.md) for the proposed filing rules and cards that replace the reason preview.
@@ -704,6 +706,16 @@ Screen states and their words:
     on both new and legacy rows. Do not count receipts or approved work. Put **Approve all ready**
     directly above the ready rows it affects, after New and Finished epics. Keep receipts and errors
     visible outside the scroll area. Approval never overrides dependencies, live builds or pickup rules.
+
+    **Approved** follows the queue. Count every unfinished approved ticket once, including
+    blocked and stalled work. Remember the disclosure per project until the window closes;
+    start open. Show the pickup state, blockers and any pending design choice. Lock both
+    controls during a build. **Remove Go** clears direct approval. Keep the ticket approved
+    through another eligible epic, otherwise park it. Explain inherited-only approval instead
+    of offering to remove it. **Move to Backlog** always parks, clearing any direct mark.
+    Notify the coordinator on either action and Undo. Show the result and Undo under the
+    disclosure. Only these two owner actions can restore their own withdrawn mark and ticket
+    contents, while the receipt is current and no affected work has changed or started.
 
 38. (owner, docket-dnc.37.23) A failed check or merge conflict takes precedence over
     earlier approval in the row, without changing the approval. Conflicts win the label.
