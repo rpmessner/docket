@@ -19,11 +19,13 @@ fn open(width: f32, listing: &str) -> Session {
     .expect("config");
     super::install(&mut s, super::Model::read(config.path()));
     s.draw();
-    if s.visible("waiting pulls alpha") {
-        s.hit("waiting pulls alpha");
+    if s.visible("needs you alpha") {
+        s.hit("needs you alpha");
     } else {
         s.hit("Decisions");
-        s.draw();
+    }
+    s.draw();
+    if !s.visible("Refresh") {
         s.hit("Pull requests");
     }
     s.draw();

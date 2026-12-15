@@ -12,6 +12,7 @@ use docket_core::{
 use gpui::{Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
 use std::time::SystemTime;
 
+mod coordinators;
 mod step_cards;
 fn row() -> Div {
     div().flex().items_center().gap_2()
@@ -131,7 +132,7 @@ impl Shell {
     pub(crate) fn machine_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
         let selected = &self.machines.selected;
         let local = self.model.as_ref().map(|m| {
-            tally(m.repos.iter().enumerate().flat_map(|(i, repo)| {
+            tally(m.active_projects().flat_map(|(i, repo)| {
                 [
                     (!m.unreadable_questions.contains(&repo.root)).then(|| self.waiting_count(i)),
                     (!m.unreadable_steps.contains(&repo.root)).then(|| self.step_badge(i)),
@@ -529,6 +530,7 @@ impl Shell {
                 Config::Ok => format!("No projects configured on {name}."),
             };
             return root
+                .children(self.machines.coordinator_line(s, None, name, t, cx))
                 .child(line(text).p_3())
                 .child(self.machines.unlisted(s, name, t, cx));
         }
@@ -547,11 +549,11 @@ impl Shell {
         let project = projects.iter().find(|p| Some(&p.key) == selected);
         let [questions, steps, pulls, go] = project_counts(s, selected.map(String::as_str));
         let mut tabs = crate::view::panes::group(t);
-        for (tab, title, count, color) in [
-            (Tab::Questions, "Questions", questions, t.accent),
-            (Tab::Steps, "Your steps", steps, t.colors[2]),
-            (Tab::Pulls, "Pull requests", pulls, t.colors[0]),
-            (Tab::Go, "Go", go, t.colors[1]),
+        for (tab, title, count) in [
+            (Tab::Questions, "Questions", questions),
+            (Tab::Steps, "Your steps", steps),
+            (Tab::Pulls, "Pull requests", pulls),
+            (Tab::Go, "Go", go),
         ] {
             let active = s.prefs.page.tab == tab;
             let page = Page {
@@ -559,7 +561,7 @@ impl Shell {
                 tab,
             };
             tabs = tabs.child(
-                crate::view::panes::decision_tab(t, title, active, count, color).on_click(
+                crate::view::panes::decision_tab(t, title, active, count).on_click(
                     cx.listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
                 ),
             );
@@ -572,6 +574,12 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .p_3();
+        if let Some(control) = self
+            .machines
+            .coordinator_line(s, project.copied(), name, t, cx)
+        {
+            list = list.child(control);
+        }
         if matches!(s.prefs.page.tab, Tab::Questions | Tab::Steps) {
             list = list.child(self.machines.unlisted(s, name, t, cx));
         }
@@ -730,6 +738,7 @@ impl Machines {
                 continue;
             }
             let card = match &d.reviewed {
+                Reviewed::Coordinator { .. } => continue,
                 Reviewed::Question(q) => Shell::far_question(&q.question, name, t)
                     .child("Last reviewed · Current question unavailable"),
                 Reviewed::Step { step, .. } => card(
@@ -835,7 +844,7 @@ fn card(t: Theme, source: &str, title: String) -> Div {
         .rounded_md()
         .bg(rgb(t.surface))
         .child(line(source.to_owned()).text_color(rgb(t.muted)))
-        .child(line(title).text_color(rgb(t.accent)))
+        .child(line(title).text_color(rgb(t.foreground)))
 }
 fn failure<T>(
     s: &Session,

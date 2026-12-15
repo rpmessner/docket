@@ -203,6 +203,16 @@ pub fn window_snapshot() -> io::Result<Snapshot> {
     Ok(live)
 }
 
+/// Remote Start and Resume must distinguish empty history from an incomplete read.
+/// # Errors
+/// Fails closed if either coordinator history or live roles cannot be read.
+pub fn coordinator_snapshot() -> io::Result<Snapshot> {
+    let finished = coordinator_history()?;
+    let mut live = snapshot()?;
+    live.finished = finished;
+    Ok(live)
+}
+
 fn coordinator_history() -> io::Result<BTreeMap<String, Terminal>> {
     let deadline = Instant::now()
         .checked_add(Duration::from_millis(250))

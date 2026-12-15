@@ -36,7 +36,14 @@ pub(super) fn isolated_case(test: &str, case: &str) -> bool {
 fn recording_herdr(bin: &Path) {
     stub(
         bin,
-        r#"if test -f "$TMPDIR/global-ended"; then
+        r#"if test -f "$TMPDIR/dead-label"; then
+  read -r repo < "$TMPDIR/dead-label"
+  case "$*" in
+    'ls --json') echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t42","state":"live"}]}'; exit 0 ;;
+    'get t42 --json') echo '{"address":"t42","state":"live","cwd":"'"$repo"'","labels":{"role":"coordinator"},"status":{"app":"pi","state":"blocked"}}'; exit 0 ;;
+  esac
+fi
+if test -f "$TMPDIR/global-ended"; then
   case "$*" in
     'ls --all --label role=global-coordinator --json') echo '{"terminals":[{"address":"t90","state":"finished"}]}'; exit 0 ;;
     'get t90 --json') echo '{"address":"t90","state":"finished","labels":{"role":"global-coordinator"},"exit_code":143,"finished_ms":1000}'; exit 0 ;;
@@ -280,7 +287,7 @@ fn watched_repo_with_an_open_step_shows_only_pulls() {
     assert_pull_only(&mut s);
     s.app.update(|cx| {
         let targets = &cx.global::<super::Targets>().0;
-        for label in ["Your steps", "waiting steps gamma", "Divider"] {
+        for label in ["Your steps", "Divider"] {
             assert!(!targets.contains_key(label), "unexpected {label}");
         }
     });
@@ -1484,6 +1491,43 @@ fn board_fixture(width: f32, count: usize) -> Session {
     s
 }
 
+#[test]
+fn type_hierarchy() {
+    use crate::theme::Theme;
+    let light = Theme::parse(
+        "background='#eff1f5'\nforeground='#4c4f69'\nlighter_background='#e6e9ef'\nselection='#ccd0da'\nlight_foreground='#5c5f77'\naccent='#1e66f5'\nblue='#1e66f5'\nyellow='#df8e1d'\nred='#d20f39'\ngreen='#40a02b'",
+    );
+    for width in [658., 1198.] {
+        for (name, theme) in [("dark", Theme::default()), ("light", light)] {
+            let mut s = board_fixture(width, 5);
+            for (view, target) in [
+                ("Board", "tile-test-1"),
+                ("Go", "read go test-1.1"),
+                ("Backlog tab", "read backlog test-3.1"),
+            ] {
+                if width < 860. && view != "Board" {
+                    s.hit(if view == "Go" { "Decisions" } else { "Tickets" });
+                }
+                s.hit(view);
+                s.shell.update(&mut s.app, |shell, cx| {
+                    shell.model.as_mut().unwrap().theme = theme;
+                    cx.notify();
+                });
+                s.draw();
+                assert!(s.visible(target), "{name} {width}: {target}");
+                if let Some(dir) = env::var_os("DOCKET_TYPE_SHOTS") {
+                    let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+                    let file = format!("{name}-{width}-{}.png", view.replace(" tab", ""));
+                    fs::File::create_new(Path::new(&dir).join(file))
+                        .unwrap()
+                        .write_all(&png)
+                        .unwrap();
+                }
+            }
+        }
+    }
+}
+
 fn resume_graph(s: &mut Session) {
     let before = s.state();
     s.hit("Board");
@@ -1808,10 +1852,6 @@ fn ended_coordinator() {
         r#"printf '%s\n' "$@" >> "$TMPDIR/calls"
 if test "$2" = --expect; then
   echo "alpha: focused $3"
-elif test "$2" = --fresh; then
-  if test -f "$TMPDIR/old"; then echo 'unrecognized arguments: --fresh' >&2; exit 2; fi
-  echo "$3" > "$TMPDIR/root"
-  echo 'alpha: started at t42'
 else
   echo "$2" > "$TMPDIR/root"
   echo 'alpha: last coordinator t38 ended by hang-up at 12:34'
@@ -1854,11 +1894,9 @@ fi"#,
         fs::remove_file(bin.join("root")).unwrap();
         reload(&mut s, Some("t99"));
         let resume = s.bounds("Resume coordinator");
-        let fresh = s.bounds("Start a new one");
-        let focus = s.bounds("global-focus");
-        assert_eq!(resume.origin.y, fresh.origin.y);
-        assert!(focus.origin.y < resume.origin.y);
-        assert!(fresh.right() < s.bounds("build indicator").left());
+        assert!(!s.visible("Start a new one"));
+        assert!(!s.visible("global-focus"));
+        assert!(resume.right() < s.bounds("build indicator").left());
         s.shell.update(&mut s.app, |shell, _| {
             let text = shell.connection_text(&root, true).unwrap();
             assert!(
@@ -1869,23 +1907,17 @@ fi"#,
         assert_eq!(rx.try_recv().unwrap(), "alpha: coordinator ended");
         assert!(!s.visible("lead (global)"));
         s.hit("Resume coordinator");
-        s.bounds("Coordinator: t42");
+        s.bounds("Coordinator: t42 · Configured address unavailable: t99");
+        s.bounds("Focus");
         fs::remove_file(bin.join("root")).unwrap();
         reload(&mut s, None);
         watch_shot(&mut s, &format!("ended-{width}"));
-        fs::File::create(bin.join("old")).unwrap();
-        s.hit("Start a new one");
-        s.bounds("this launcher cannot start fresh: update coordinator-start");
-        fs::remove_file(bin.join("old")).unwrap();
-        s.hit("Start a new one");
+        s.hit("Resume coordinator");
         s.bounds("Coordinator: t42");
         assert!(rx.try_recv().is_err());
         assert_eq!(
             fs::read_to_string(bin.join("calls")).unwrap(),
-            format!(
-                "--focus\n{0}\n--focus\n--fresh\n{0}\n--focus\n--fresh\n{0}\n",
-                root.display()
-            )
+            format!("--focus\n{0}\n--focus\n{0}\n", root.display())
         );
         fs::remove_file(bin.join("root")).unwrap();
         fs::File::create(bin.join("other")).unwrap();
@@ -1895,6 +1927,48 @@ fi"#,
         for file in ["calls", "other", "ended", "ended-ms"] {
             fs::remove_file(bin.join(file)).unwrap();
         }
+    }
+}
+
+#[test]
+fn covered_coordinator_warning() {
+    if !isolated("covered_coordinator_warning") {
+        return;
+    }
+    let mut s = Session::sized(658., 689.);
+    stub(s.dir.path(), "echo '[]'");
+    writeln!(
+        fs::File::create(env::temp_dir().join("dead-label")).unwrap(),
+        "{}",
+        s.dir.path().join("alpha").display()
+    )
+    .unwrap();
+    reload(&mut s, Some("t99"));
+    watch_shot(&mut s, "dead-label");
+    s.bounds("Global coordinator t99 covers alpha · t42 cannot receive notices. Remove its role=coordinator label.");
+    s.bounds("Start coordinator");
+    assert!(!s.visible("global-focus"));
+}
+
+#[test]
+fn compact_board() {
+    if !isolated("compact_board") {
+        return;
+    }
+    fs::File::create(env::temp_dir().join("global-ended")).unwrap();
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 689.);
+        stub(s.dir.path(), "echo '[]'");
+        reload(&mut s, None);
+        watch_shot(&mut s, &format!("board-{width}"));
+        let card = s.bounds("test-1.1");
+        assert!(card.top() < gpui::px(230.), "{card:?}");
+        assert_eq!(card.left(), gpui::px(19.)); // 16px inset + 3px stripe
+        assert!(card.size.width > gpui::px(600.));
+        s.bounds("Blocked (0)");
+        s.bounds("Building (0)");
+        s.bounds("Start coordinator");
+        assert!(!s.visible("global-resume"));
     }
 }
 
@@ -1909,9 +1983,11 @@ fn global_unsupported() {
     let mut s = Session::sized(658., 689.);
     stub(s.dir.path(), "echo '[]'");
     reload(&mut s, None);
+    s.hit("Project picker");
+    s.hit("All projects");
     s.hit("global-start");
     s.bounds("Update coordinator-start to manage the global coordinator.");
-    s.bounds("Start coordinator");
+    assert!(!s.visible("Start coordinator"));
 }
 
 #[test]
@@ -1939,7 +2015,10 @@ esac"#,
         let mut s = Session::sized(width, 689.);
         stub(s.dir.path(), "echo '[]'");
         reload(&mut s, None);
+        s.hit("Project picker");
+        s.hit("All projects");
         s.bounds("No global coordinator");
+        assert!(!s.visible("Start coordinator"));
         s.hit("global-start");
         s.bounds("Global coordinator: t99");
         s.hit("global-focus");
@@ -1961,19 +2040,16 @@ esac"#,
             fs::remove_file(bin.join(flag)).unwrap();
         }
         fs::File::create(bin.join("global-ended")).unwrap();
-        for action in ["global-resume", "global-fresh"] {
-            fs::remove_file(bin.join("global")).unwrap();
-            reload(&mut s, None);
-            s.bounds("Global coordinator ended");
-            if action == "global-resume" {
-                watch_shot(&mut s, &format!("global-ended-{width}"));
-            }
-            s.hit(action);
-            s.bounds("Global coordinator: t99");
-        }
+        fs::remove_file(bin.join("global")).unwrap();
+        reload(&mut s, None);
+        s.bounds("Global coordinator ended");
+        assert!(!s.visible("global-fresh"));
+        watch_shot(&mut s, &format!("global-ended-{width}"));
+        s.hit("global-resume");
+        s.bounds("Global coordinator: t99");
         assert_eq!(
             fs::read_to_string(bin.join("calls")).unwrap(),
-            "--global --focus\n--global --focus --expect t99\n--global --focus\n--global --focus --fresh\n"
+            "--global --focus\n--global --focus --expect t99\n--global --focus\n"
         );
         for file in ["calls", "global", "global-ended"] {
             fs::remove_file(bin.join(file)).unwrap();
@@ -2026,10 +2102,12 @@ fi"#,
         reload(&mut s, Some("t99"));
         watch_shot(&mut s, &format!("global-{width}"));
         assert!(!s.visible("Coordinator: lead (global)"));
-        s.bounds("Global coordinator: t99");
+        s.bounds("Global coordinator t99 covers alpha");
+        assert!(!s.visible("global-focus"));
         s.bounds("coordinator is deprecated. Use role=global-coordinator.");
         s.hit("Start coordinator");
-        s.hit("Coordinator: t42");
+        s.bounds("Coordinator: t42 · Configured address unavailable: t99");
+        s.hit("Focus");
         assert_eq!(
             fs::read_to_string(bin.join("calls")).expect("calls"),
             format!(
@@ -2142,10 +2220,12 @@ echo 'alpha: started at t42'"#,
     install(&mut s, load());
     s.hit("Mark go");
     install(&mut s, load());
-    s.bounds("No coordinator is running for alpha.");
     s.bounds("Runs launch probe");
-    s.bounds("Go start coordinator");
-    s.check_selectable("No coordinator is running for alpha.", "No coordinator");
+    assert!(!s.visible("Go start coordinator"));
+    s.check_selectable(
+        "No coordinator is running for alpha. 1 Go mark is waiting.",
+        "No coordinator",
+    );
     s.check_selectable("Runs launch probe", "Runs launch");
     s.app.update(|cx| {
         assert!(
@@ -2155,7 +2235,7 @@ echo 'alpha: started at t42'"#,
         );
     });
     fs::File::create_new(bin.join("fail-start")).expect("fail");
-    s.hit("Go start coordinator");
+    s.hit("Start coordinator");
     s.bounds("cannot start probe");
     fs::remove_file(bin.join("fail-start")).expect("success");
     s.hit("Start coordinator");
@@ -2326,7 +2406,7 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         let mark = s.bounds("warning alpha");
         assert!(s.bounds("repo frame alpha").contains(&mark.center()));
         assert!(s.bounds("alpha").right() <= mark.origin.x);
-        assert!(mark.right() <= s.bounds("waiting go alpha").origin.x);
+        assert!(mark.right() <= s.bounds("needs you alpha").origin.x);
         s.hit(repo);
         if repo == "alpha" {
             let warning = s.bounds("coordinator warning");
@@ -2343,6 +2423,50 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
             });
         }
     }
+}
+
+#[test]
+fn parked_project_stays_quiet_with_a_live_coordinator() {
+    if !isolated("parked_project_stays_quiet_with_a_live_coordinator") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let (store, id) = s.ask(None);
+    let root = s.dir.path().join("alpha").canonicalize().unwrap();
+    let mut config = tempfile::NamedTempFile::new().unwrap();
+    writeln!(
+        config,
+        "repos=[{root:?}]\nparked=[{root:?}]\ncoordinator='t99'"
+    )
+    .unwrap();
+    let alerts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = std::sync::Arc::clone(&alerts);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.alerts = crate::alerts::Alerts::new(move |_| {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        });
+    });
+    install(&mut s, Model::read(config.path()));
+    assert!(!s.visible("Start coordinator"));
+    assert!(!s.visible("global-focus"));
+    assert!(!s.visible("global-start"));
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert!(shell.connection_text(&root, false).is_none());
+        assert!(shell.coordinator_warning(&root).is_none());
+        crate::Shell::wake(
+            &root,
+            Some("t99"),
+            docket_core::question::delivery::Wake::Ready(vec!["test-1.1".into()]),
+            cx,
+        );
+    });
+    s.hit("Accept");
+    s.draw();
+    assert!(store.show(&id).unwrap().header.answer.is_some());
+    assert_eq!(messages(), "");
+    assert_eq!(alerts.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
 
 #[test]
@@ -2817,7 +2941,7 @@ fn backlog_history_never_parks_or_brings_back() {
         model.add_repo(docket_core::Repository::load(&root).expect("alpha"));
         install(s, model);
     };
-    s.hit("waiting go alpha");
+    s.hit("needs you alpha");
     s.hit("park go test-1.1");
     let editor = s.shell.update(&mut s.app, |shell, _| {
         shell.backlog.editor.clone().expect("reason")
@@ -2943,7 +3067,7 @@ fn backlog_round_trip() {
             }
             install(s, model);
         };
-        s.hit("waiting go alpha");
+        s.hit("needs you alpha");
         s.hit("park go test-1.1");
         s.list_key("escape");
         assert_eq!(s.state().go_by_repo[&root], 1);

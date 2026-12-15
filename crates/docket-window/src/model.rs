@@ -160,6 +160,7 @@ pub(super) struct Model {
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
     pub config_path: PathBuf,
+    pub parked: std::collections::BTreeSet<PathBuf>,
     pub requests: Vec<docket_core::onboarding::Request>,
     pub limits: docket_core::capacity::Limits,
     pub routing: docket_core::coordinator::Config,
@@ -183,6 +184,23 @@ pub(super) struct Model {
     pub theme: crate::theme::Theme,
 }
 impl Model {
+    pub(super) fn active_projects(&self) -> impl Iterator<Item = (usize, &Checkout)> {
+        self.repos
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !self.parked.contains(&r.root))
+    }
+    pub(super) fn refresh_parking(&mut self) {
+        self.parked = self
+            .repos
+            .iter()
+            .filter(|r| self.routing.is_parked(&r.root))
+            .map(|r| r.root.clone())
+            .collect();
+        self.routes.retain(|root, _| !self.parked.contains(root));
+        self.watched_contacts
+            .retain(|root, _| !self.parked.contains(root));
+    }
     pub(super) fn coordinator(&self, root: &Path) -> Option<&str> {
         self.routes.get(root)?.route.address()
     }
@@ -402,6 +420,7 @@ impl Model {
                 .notices
                 .push(format!("Could not read {}: {e}.", config.display())),
         }
+        model.refresh_parking();
         let snapshot = model.feed.read();
         model.set_questions(snapshot);
         model

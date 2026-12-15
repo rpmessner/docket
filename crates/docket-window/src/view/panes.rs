@@ -7,13 +7,15 @@ pub(crate) fn decision_tab(
     label: &'static str,
     active: bool,
     count: usize,
-    color: u32,
 ) -> gpui::Stateful<Div> {
     tab(t, label, active)
         .flex_none()
         .when_some(super::count_label(count), |button, text| {
             button.child(
-                t.dot(text, color)
+                div()
+                    .text_color(rgb(t.foreground))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(text)
                     .map(crate::hit!(format!("{label} badge {count}"))),
             )
         })
@@ -63,17 +65,13 @@ impl Shell {
             }))
     }
     fn badges(&self, t: Theme, b: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
-        let b = t.counted_inline(b, self.queue_count(false), t.accent);
-        if self.all_projects() {
-            return t.counted_inline(b, self.queue_count(true), t.colors[0]);
-        }
-        let b = t.counted_inline(b, self.step_badge(self.repo), t.colors[2]);
-        let b = t.counted_inline(
-            b,
-            self.pull_count(self.repo).unwrap_or_default(),
-            t.colors[0],
-        );
-        t.counted_inline(b, self.go_count(self.repo), t.colors[1])
+        let n = if self.all_projects() {
+            self.queue_count(false)
+                .saturating_add(self.queue_count(true))
+        } else {
+            self.needs_you(self.repo)
+        };
+        t.counted_inline(b, n)
     }
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = group(t);
@@ -129,7 +127,7 @@ impl Shell {
         }
         tabs
     }
-    pub(super) fn decision_items(&self, t: Theme) -> Vec<super::strip::Item> {
+    pub(super) fn decision_items(&self) -> Vec<super::strip::Item> {
         let answered = self.desk.answers != crate::answered::State::Waiting
             && matches!(self.desk.decision, State::Questions | State::Evidence);
         let mut items: Vec<_> = [
@@ -138,28 +136,24 @@ impl Shell {
                 Event::ShowQuestions,
                 !answered && matches!(self.desk.decision, State::Questions | State::Evidence),
                 self.queue_count(false),
-                t.accent,
             ),
             (
                 "Your steps",
                 Event::ShowSteps,
                 self.desk.decision == State::Steps,
                 self.step_badge(self.repo),
-                t.colors[2],
             ),
             (
                 "Pull requests",
                 Event::ShowPulls,
                 self.desk.decision.pulls(),
                 self.queue_count(true),
-                t.colors[0],
             ),
             (
                 "Go",
                 Event::ShowGo,
                 self.desk.decision == State::Go,
                 self.go_count(self.repo),
-                t.colors[1],
             ),
         ]
         .into_iter()
@@ -170,12 +164,11 @@ impl Shell {
                 !self.watched() || *event == Event::ShowPulls
             }
         })
-        .map(|(label, event, active, count, color)| super::strip::Item {
+        .map(|(label, event, active, count)| super::strip::Item {
             label,
             event: Some(event),
             active,
             count,
-            color,
         })
         .collect();
         if !self.watched() && !self.all_projects() {
@@ -184,7 +177,6 @@ impl Shell {
                 event: None,
                 active: answered,
                 count: self.answered_count(),
-                color: t.muted,
             });
         }
         items
@@ -321,11 +313,23 @@ impl Shell {
         )
     }
     fn outage(&self, t: Theme) -> Option<Div> {
+        if self.all_projects()
+            && self
+                .model
+                .as_ref()
+                .is_some_and(|m| !m.parked.is_empty() && m.active_projects().next().is_none())
+        {
+            return Some(
+                div()
+                    .p_4()
+                    .child("All projects are parked. Bring one back in the project picker."),
+            );
+        }
         let repo = self.model.as_ref()?.repos.get(self.repo)?;
         Some(
             stack()
                 .p_4()
-                .child(div().text_color(rgb(t.colors[2])).child(repo.message()?)),
+                .child(div().text_color(rgb(t.foreground)).child(repo.message()?)),
         )
     }
     pub(super) fn panes(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {

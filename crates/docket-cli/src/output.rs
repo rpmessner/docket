@@ -34,6 +34,44 @@ pub(crate) fn initialized(prefix: &str, use_json: bool) -> io::Result<()> {
         "Created tickets/ and docket.toml (prefix = \"{prefix}\")."
     )
 }
+pub(crate) fn setup(
+    repo: &std::path::Path,
+    config: &std::path::Path,
+    added: bool,
+    check_report: &docket_core::check::Report,
+    use_json: bool,
+) -> Result<(), crate::CliError> {
+    #[derive(Serialize)]
+    struct Setup<'a> {
+        repo: &'a std::path::Path,
+        config: &'a std::path::Path,
+        added: bool,
+        check: &'a docket_core::check::Report,
+    }
+    if use_json {
+        return json(&Setup {
+            repo,
+            config,
+            added,
+            check: check_report,
+        })
+        .map_err(crate::CliError::Stdout);
+    }
+    let action = if added {
+        "Added to"
+    } else {
+        "Already listed in"
+    };
+    writeln!(
+        io::stdout().lock(),
+        "{action} {}: {}",
+        config.display(),
+        repo.display()
+    )
+    .map_err(crate::CliError::Stdout)?;
+    check(check_report, false)
+}
+
 pub(crate) fn check(
     report: &docket_core::check::Report,
     use_json: bool,
