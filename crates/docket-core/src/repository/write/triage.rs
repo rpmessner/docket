@@ -5,7 +5,7 @@ use crate::{
     status::{Event, today},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
 };
@@ -41,6 +41,7 @@ pub struct TriageReceipt {
     after: String,
     granted: Option<crate::ticket::GoMark>,
     finished: bool,
+    epic_children: Option<Vec<Self>>,
 }
 impl TriageReceipt {
     pub(super) fn new(path: PathBuf, before: String, after: String) -> Self {
@@ -50,6 +51,7 @@ impl TriageReceipt {
             after,
             granted: None,
             finished: false,
+            epic_children: None,
         }
     }
 
@@ -70,6 +72,9 @@ impl TriageReceipt {
                     &self.path,
                     "Ticket changed since triage. Undo would overwrite edits.",
                 ));
+            }
+            if let Some(children) = &self.epic_children {
+                return self.undo_epic(children, &repo, store, &sources);
             }
             // A legacy inline mark may have been consumed since this receipt.
             let (mut original, _) = crate::codec::parse_stored(&self.before).map_err(|source| {
@@ -129,6 +134,52 @@ impl TriageReceipt {
         })
     }
 
+    fn undo_epic(
+        &self,
+        children: &[Self],
+        repo: &Repository,
+        store: &Path,
+        sources: &BTreeMap<PathBuf, String>,
+    ) -> Result<(), RepositoryError> {
+        let id = self
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| invalid(&self.path, "Missing epic"))?;
+        let mark = store.join(crate::store_paths::GO).join(id);
+        if self.granted.is_none() || repo.get(id).and_then(Ticket::own_go) != self.granted.as_ref()
+        {
+            return Err(invalid(&mark, "Epic approval changed. Review the ticket."));
+        }
+        let mut edits = BTreeMap::from([(self.path.clone(), self.before.clone())]);
+        for child in children {
+            let child_id = child
+                .path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| invalid(&child.path, "Missing child"))?;
+            if sources.get(&child.path) != Some(&child.after)
+                || repo.get(child_id).is_none_or(|t| t.own_go().is_some())
+                || repo.go_source(child_id).is_none()
+            {
+                return Err(invalid(
+                    &child.path,
+                    "Child changed. Undo would overwrite a decision.",
+                ));
+            }
+            edits.insert(child.path.clone(), child.before.clone());
+        }
+        // A later ticket relying on this grant must not lose it as a side effect.
+        if repo.tickets.values().any(|t| {
+            repo.go_source(&t.id).is_some_and(|source| source.id == id)
+                && !edits.contains_key(&repo.root.join("tickets").join(format!("{}.md", t.id)))
+        }) {
+            return Err(invalid(&mark, "Other tickets now depend on this approval."));
+        }
+        let saved = Repository::save_edits(edits, sources)?;
+        store::remove(&mark).map_err(|e| saved.rollback(e))
+    }
+
     pub(super) fn restore_ticket(&self) -> Result<(), RepositoryError> {
         self.rollback(&self.after, &self.before)
     }
@@ -172,6 +223,133 @@ impl Repository {
         Self::record_if(root, id, action, reason, owner, |repo| {
             reviewed.is_none() || repo.get(id) == reviewed
         })
+    }
+
+    /// Eligible new descendants and the number of other descendants staying in Backlog.
+    #[must_use]
+    pub fn preview_new_epic(&self, id: &str) -> (BTreeSet<String>, usize) {
+        let mut ids = BTreeSet::new();
+        let mut excluded = 0usize;
+        if !self
+            .get(id)
+            .is_some_and(|t| t.ticket_type == crate::TicketType::Epic && self.needs_decision(t))
+        {
+            return (ids, excluded);
+        }
+        for ticket in self.tickets.values().filter(|t| t.is_backlogged()) {
+            let ancestors = std::iter::successors(ticket.parent.as_deref(), |parent| {
+                self.get(parent)?.parent.as_deref()
+            });
+            if !ancestors.into_iter().any(|parent| parent == id) {
+                continue;
+            }
+            if self.needs_decision(ticket) && crate::work_approval::incomplete(ticket).is_none() {
+                ids.insert(ticket.id.clone());
+            } else {
+                excluded = excluded.saturating_add(1);
+            }
+        }
+        (ids, excluded)
+    }
+
+    /// Reopen the exact preview under one writer lock. Children inherit the
+    /// epic grant; no independent marks are created for them.
+    /// # Errors
+    /// Refuses missing owner authority, changed proposals or membership and failed writes.
+    pub fn approve_new_epic(
+        &mut self,
+        id: &str,
+        children: &BTreeSet<String>,
+        role: Option<crate::Role>,
+    ) -> Result<TriageReceipt, RepositoryError> {
+        store::owner(&self.root, role)?;
+        let root = self.root.clone();
+        Self::with_store(&root, |store| {
+            let mut sources = BTreeMap::new();
+            let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(store))?;
+            if !repo
+                .get(id)
+                .is_some_and(|t| t.ticket_type == crate::TicketType::Epic && repo.needs_decision(t))
+                || !self.get(id).is_some_and(|t| self.needs_decision(t))
+                || &repo.preview_new_epic(id).0 != children
+                || &self.preview_new_epic(id).0 != children
+                || std::iter::once(id)
+                    .chain(children.iter().map(String::as_str))
+                    .any(|key| {
+                        self.hashes.get(key) != repo.hashes.get(key)
+                            || self.get(key) != repo.get(key)
+                    })
+            {
+                return Err(invalid(
+                    &root,
+                    "Epic or children changed. Review them before approving.",
+                ));
+            }
+            let mut edits = BTreeMap::new();
+            let mut receipt = repo.reopen_new(id, store, role, &sources, &mut edits)?;
+            let mut rows = Vec::new();
+            for child in children {
+                rows.push(repo.reopen_new(child, store, None, &sources, &mut edits)?);
+            }
+            receipt.epic_children = Some(rows);
+            repo.validate()?;
+            repo.resolve_inheritance();
+            repo.resolve_blockers();
+            if children.iter().any(|child| repo.go_source(child).is_none()) {
+                return Err(invalid(&root, "A child cannot inherit approval."));
+            }
+            let path = store.join(crate::store_paths::GO).join(id);
+            let grant = receipt
+                .granted
+                .as_ref()
+                .ok_or_else(|| invalid(&path, "Missing epic approval"))?;
+            let text = store::encode(&path, grant)?;
+            let mut current = BTreeMap::new();
+            Self::load_snapshot(&root, Some(&mut current), Some(store))?;
+            if current != sources {
+                return Err(invalid(&root, "Tickets changed since review."));
+            }
+            let saved = Self::save_edits(edits, &sources)?;
+            if let Err(error) = store::save(&path, &text) {
+                return Err(saved.rollback(error));
+            }
+            // Refresh file hashes as well as inheritance before another action can run.
+            *self = match Self::load_snapshot(&root, None, Some(store)) {
+                Ok(published) => published,
+                Err(error) => {
+                    store::remove(&path)?;
+                    return Err(saved.rollback(error));
+                }
+            };
+            Ok(receipt)
+        })
+    }
+
+    fn reopen_new(
+        &mut self,
+        id: &str,
+        store: &Path,
+        grant: Option<crate::Role>,
+        sources: &BTreeMap<PathBuf, String>,
+        edits: &mut BTreeMap<PathBuf, String>,
+    ) -> Result<TriageReceipt, RepositoryError> {
+        let path = self.root.join("tickets").join(format!("{id}.md"));
+        let mut ticket = self
+            .triage_edit(id, Triage::MarkGo, "")
+            .map_err(|e| failure(&path, e))?;
+        self.check_mark(&ticket, &store.join(crate::store_paths::GO).join(id))?;
+        if grant.is_some() {
+            ticket.set_go(true, grant).map_err(|e| failure(&path, e))?;
+        }
+        let before = sources
+            .get(&path)
+            .ok_or_else(|| invalid(&path, "Missing ticket"))?;
+        let after = Self::checked_text(&path, &ticket)?;
+        edits.insert(path.clone(), after.clone());
+        let mut receipt = TriageReceipt::new(path, before.clone(), after);
+        receipt.granted = ticket.own_go().cloned();
+        self.tickets.insert(id.to_owned(), ticket);
+        Ok(receipt)
     }
 
     /// Approve a displayed New row only if it still needs a decision under the writer lock.

@@ -105,6 +105,7 @@ pub(super) struct Panel {
     // Keep the clicked row in place until the watch catches up, then offer Undo in the bar.
     inline: Option<(usize, String)>,
     error: Option<String>,
+    backlog_root: Option<std::path::PathBuf>,
 }
 impl Panel {
     pub(super) fn reload(&mut self) {
@@ -125,6 +126,7 @@ impl Panel {
 #[derive(Clone)]
 enum Action {
     Approve(String),
+    Epic(String, BTreeSet<String>),
     Keep(String),
     Mark(usize, String),
     All(BTreeSet<String>),
@@ -193,6 +195,7 @@ impl Shell {
                 .and_then(|m| m.repos.get(index)?.readable()?.get(id))
                 .map_or(State::Locked, |ticket| self.withdrawal_state(ticket)),
             Action::Approve(_)
+            | Action::Epic(..)
             | Action::Keep(_)
             | Action::Mark(..)
             | Action::All(_)
@@ -204,6 +207,7 @@ impl Shell {
         if !start.effects.contains(&Effect::Persist) {
             return;
         }
+        self.go.backlog_root = None;
         self.go.preview = Preview::Off;
         let result = self.persist_go(index, action);
         let event = match &result {
@@ -295,6 +299,12 @@ impl Shell {
                                 message,
                                 Box::new(saved),
                             )));
+                        }
+                        Action::Epic(id, children) => {
+                            return repo
+                                .approve_new_epic(id, children, owner)
+                                .map(|saved| Some(Receipt::Approved(id.clone(), saved)))
+                                .map_err(failed);
                         }
                         Action::Approve(id) => {
                             return Receipt::approve(repo, id).map(Some).map_err(failed);

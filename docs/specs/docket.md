@@ -722,7 +722,15 @@ Screen states and their words:
     title, ID, type, first line of the reason and an epic’s open descendant count. The title
     opens the reader. **Approve** grants direct approval. **Keep in Backlog** writes an owner and UTC
     timestamp to `<git common dir>/docket/kept/<id>` without changing the ticket or granting
-    approval. Offer Undo for either action. Only decided rows appear on the Backlog tab.
+    approval. Offer Undo for either action.
+
+    The Backlog tab counts and shows all Backlog tickets. In each project show **New, not decided**
+    above **Kept in Backlog**. Under All projects, keep actions and Undo bound to the row’s checkout.
+    New rows offer the same decisions as Work approvals. In both lists **Approve epic + N** reopens
+    the epic and its N eligible new descendants together under the epic’s approval. Say how many stay
+    in Backlog when descendants are kept or ineligible. Refuse a changed selection or changed proposal.
+    One Undo restores that set, never overwriting a separate decision or revoking a later dependency.
+    Kept rows retain **Approve** and **Close as stale**.
 
     Without a keep record or conflicting Go mark, treat deferred tickets as new unless dated
     Notes show owner parking (`Backlog`, `Backlog: …`, `deferred`) or docket parking for Go
