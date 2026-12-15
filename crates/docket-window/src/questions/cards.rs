@@ -492,6 +492,7 @@ impl Shell {
         let exit = self.inbox.exits.get(id);
         let key = id.clone();
         let mut card = question_frame(t)
+            .when(h.kind == Kind::Design, |frame| frame.gap_1().py_3())
             .id(SharedString::from(id.clone()))
             .on_mouse_down(
                 MouseButton::Left,
