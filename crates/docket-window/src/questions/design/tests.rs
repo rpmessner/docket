@@ -299,9 +299,9 @@ fn pictured_options_must_load_before_pick() {
             .into_iter()
             .map(|job| scope.spawn(|| job.run(&cache, Some(dir.as_os_str()))))
             .collect();
-        for (i, worker) in workers.into_iter().rev().enumerate() {
+        for worker in workers.into_iter().rev() {
             assert!(review.finish(worker.join().expect("picture")));
-            assert_eq!(review.can_pick(&q, "Blue"), i == 3);
+            assert!(!review.can_pick(&q, "Blue"));
             assert!(!review.can_pick(&q, "Red"));
         }
     });
@@ -323,6 +323,7 @@ fn pictured_options_must_load_before_pick() {
                 .run(&cache, Some(dir.as_os_str()))
         )
     );
+    assert!(review.can_pick(&q, "Blue"));
     assert!(review.can_pick(&q, "Red"));
     assert!(review.viewer("Red", None).is_ok());
     assert!(

@@ -76,7 +76,7 @@ const ASK: &[Flag] = &[
     (
         "--design-options",
         "JSON",
-        "Design only. Map each option to change names and their image URL arrays.",
+        "Design only. Map options to changes with an after URL. Give before once per change, before its after in evidence. Legacy URL arrays still work.",
     ),
     (
         "--supersedes",

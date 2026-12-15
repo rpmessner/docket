@@ -1,0 +1,148 @@
+use super::*;
+
+fn forecast(store: &Questions, named: bool, count: usize) -> String {
+    let mut evidence = Vec::new();
+    let mut options = Vec::new();
+    let mut mapping = Vec::new();
+    for option in ["Line", "Bars", "Area", "Dots"].into_iter().take(count) {
+        options.push(option.to_owned());
+        let mut changes = Vec::new();
+        for change in ["Wind", "Waves", "Visibility"] {
+            let url = |side| {
+                format!(
+                    "https://github.com/demo/alpha/blob/{}/test-1.1/{change}/{option}-{side}.png?raw=true",
+                    "a".repeat(40)
+                )
+            };
+            let before = url("before");
+            let after = url("after");
+            let pair = change != "Visibility" && (!named || option == "Line");
+            if pair {
+                evidence.push(before.clone());
+            }
+            evidence.push(after.clone());
+            let pictures = match (named, pair) {
+                (true, true) => format!(r#"{{"before":"{before}","after":"{after}"}}"#),
+                (true, false) => format!(r#"{{"after":"{after}"}}"#),
+                (false, true) => format!(r#"["{before}","{after}"]"#),
+                (false, false) => format!(r#"["{after}"]"#),
+            };
+            changes.push(format!(r#""{change}":{pictures}"#));
+        }
+        mapping.push(format!(r#""{option}":{{{}}}"#, changes.join(",")));
+    }
+    options.push("Neither".into());
+    let json = format!(r#"{{{},"Neither":{{}}}}"#, mapping.join(","));
+    store.create_design(Draft {
+        ticket: Some("test-1.1".into()), pull: None, kind: Kind::Design,
+        title: "Which chart makes the afternoon crossing easiest to plan?".into(),
+        ask: "Compare Wind speed, Waves and Visibility for the 12 hours after sunrise at North Pier. Which style makes it easiest to spot a short stretch of rough weather without losing sight of the rest of the day?".into(),
+        recommendation: Some("Bars".into()), options, evidence, asked_by: None,
+    }, serde_json::from_str(&json).unwrap(), None).unwrap().header.id
+}
+
+mod charts;
+fn station(width: u16, named: bool, count: usize) -> Card {
+    let card = Card::with_proposal(width, |store| forecast(store, named, count));
+    charts::draw(card.s.dir.path());
+    card
+}
+
+#[test]
+fn grid_columns() {
+    for count in [3, 4] {
+        for (width, maximum) in [(658, false), (1198, false), (1198, true)] {
+            let mut card = station(width, true, count);
+            if maximum {
+                card.s
+                    .shell
+                    .update(&mut card.s.app, |s, _| s.set_split(Some(1)).unwrap());
+                card.s.draw();
+            }
+            card.click("Review options");
+            card.capture(&format!(
+                "{count}-{}",
+                if maximum { "maximum" } else { "default" }
+            ));
+            assert!(card.s.visible("Pick Area"));
+            let last = if count == 4 { "Pick Dots" } else { "Pick Area" };
+            for _ in 1..count {
+                if card.s.visible(last) {
+                    break;
+                }
+                card.click("→");
+            }
+            assert!(card.s.bounds(last).right() <= px(f32::from(width)));
+            card.click(last);
+            card.check(last.strip_prefix("Pick "));
+        }
+    }
+}
+
+#[test]
+fn forecast_grid() {
+    for width in [658, 1198] {
+        let mut card = station(width, true, 3);
+        card.click("Review options");
+        card.capture("card");
+        assert!(card.s.visible("No Before"));
+        assert!(card.s.visible("Pick Line"));
+        card.click("View 11 images");
+        assert!(card.s.state().viewer.unwrap().contains("Wind/Line-after"));
+        card.click("Bars");
+        card.capture("single");
+        assert!(card.s.state().viewer.unwrap().contains("Wind/Bars-after"));
+        card.click("Paired");
+        card.capture("paired");
+        assert!(card.s.visible("Shared Before"));
+        card.click("→");
+        card.click("Area");
+        assert!(card.s.state().viewer.unwrap().contains("Waves/Area-after"));
+        card.click("Bars");
+        card.click("→");
+        card.capture("missing");
+        assert!(card.s.visible("After only"));
+        card.click("Paired");
+        assert!(
+            !card
+                .s
+                .shell
+                .update(&mut card.s.app, |s, _| s.showing_pairs())
+        );
+        card.click("←");
+        assert!(
+            card.s
+                .shell
+                .update(&mut card.s.app, |s, _| s.showing_pairs())
+        );
+        card.click("Single");
+        card.click("Shared Before");
+        assert!(card.s.state().viewer.unwrap().contains("Waves/Line-before"));
+        card.click("Paired");
+        assert!(card.s.visible("After · Bars"));
+        card.check(None);
+    }
+}
+
+#[test]
+fn forecast_legacy() {
+    for width in [658, 1198] {
+        let mut card = station(width, false, 3);
+        card.click("Review options");
+        card.capture("legacy-card");
+        card.click("Wind/Bars-after.png");
+        card.capture("legacy-single");
+        card.click("Paired");
+        card.capture("legacy-paired");
+        card.click("→");
+        card.click("→");
+        card.capture("legacy-missing");
+        assert!(
+            card.s
+                .state()
+                .viewer
+                .unwrap()
+                .contains("Visibility/Bars-after")
+        );
+    }
+}
