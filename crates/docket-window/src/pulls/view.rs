@@ -155,8 +155,10 @@ impl Shell {
     }
 
     pub(crate) fn combined_pulls(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let mut items = Vec::new();
-        let mut list = div().flex().flex_col().gap_2().p_3();
+        let mut list = div().flex().flex_col().gap_2().p_3().when_some(
+            self.pulls.order.focus.as_ref(),
+            InteractiveElement::track_focus,
+        );
         for repo in self
             .model
             .iter()
@@ -172,13 +174,9 @@ impl Shell {
                     crate::model::name(&repo.root)
                 )));
             }
-            for p in cache.rows.iter().flatten() {
-                items.push((repo, p, cache));
-            }
         }
-        items.sort_by_key(|(repo, p, _)| (&p.created_at, &repo.root, p.number));
         list = list.child(format!("{} waiting · Oldest first", self.queue_count(true)));
-        for (i, (repo, p, cache)) in items.into_iter().enumerate() {
+        for (repo, p, cache) in self.ordered_pulls() {
             let root = repo.root.clone();
             let name = crate::model::name(&root);
             let url = p.url.clone();
@@ -198,7 +196,11 @@ impl Shell {
             };
             list = list.child(
                 div()
-                    .id(("combined-pull", i))
+                    .id(gpui::SharedString::from(format!(
+                        "combined-pull-{}-{}",
+                        root.display(),
+                        p.number
+                    )))
                     .when_some(repo.readable().and_then(|r| p.ticket_hint(r)), |row, id| {
                         crate::number::reveal(row, id, false, t)
                     })
@@ -304,27 +306,12 @@ impl Shell {
                 if rows.len() == forge::MAX_ROWS {
                     list = list.child("Showing the newest 1,000 pull requests only. Counts exclude older requests.");
                 }
-                for p in rows {
-                    let url = p.url.clone();
-                    let subject = crate::menu::Subject::Pull(
-                        repo.root.clone(),
-                        url.clone(),
-                        p.head_ref_oid.clone(),
-                    );
-                    list = list.child(
-                        self.pull_row(repo, p, t, cx, false)
-                            .id(("pull", p.number))
-                            .when_some(repo.readable().and_then(|r| p.ticket_hint(r)), |row, id| {
-                                crate::number::reveal(row, id, false, t)
-                            })
-                            .map(crate::hit!("pull row"))
-                            .child(crate::menu::mark(cx, subject))
-                            .cursor_pointer()
-                            .hover(|d| d.border_color(rgb(t.accent)))
-                            .on_click(
-                                cx.listener(move |s, _, _, cx| s.open_pull_card(url.clone(), cx)),
-                            ),
-                    );
+                list = list.when_some(
+                    self.pulls.order.focus.as_ref(),
+                    InteractiveElement::track_focus,
+                );
+                for (_, p, _) in self.ordered_pulls() {
+                    list = list.child(self.listed_pull(repo, p, t, cx));
                 }
                 let help = if rows
                     .iter()
@@ -338,6 +325,33 @@ impl Shell {
             }
         }
     }
+    fn listed_pull(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let url = p.url.clone();
+        let subject =
+            crate::menu::Subject::Pull(repo.root.clone(), url.clone(), p.head_ref_oid.clone());
+        self.pull_row(repo, p, t, cx, false)
+            .id(("pull", p.number))
+            .when_some(repo.readable().and_then(|r| p.ticket_hint(r)), |row, id| {
+                crate::number::reveal(row, id, false, t)
+            })
+            .map(crate::hit!("pull row"))
+            .map(crate::hit!(format!(
+                "Pull {} #{}",
+                crate::model::name(&repo.root),
+                p.number
+            )))
+            .child(crate::menu::mark(cx, subject))
+            .cursor_pointer()
+            .hover(|d| d.border_color(rgb(t.accent)))
+            .on_click(cx.listener(move |s, _, _, cx| s.open_pull_card(url.clone(), cx)))
+    }
+
     fn open_pull_card(&mut self, url: String, cx: &mut Context<Self>) {
         self.pull_click(&url);
         if self

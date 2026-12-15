@@ -569,7 +569,11 @@ impl Shell {
     }
 
     fn rail_decision(&self) -> bool {
-        self.decisions_visible() && matches!(self.desk.decision, State::Steps | State::PullReading)
+        self.decisions_visible()
+            && matches!(
+                self.desk.decision,
+                State::Steps | State::Pulls | State::PullReading
+            )
     }
     fn root_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         // A hidden epic map can retain focus after switching narrow panes.
@@ -617,7 +621,7 @@ impl Shell {
                     && self.decisions_visible()
                     && (matches!(
                         self.desk.decision,
-                        State::Go | State::Steps | State::PullReading
+                        State::Go | State::Steps | State::Pulls | State::PullReading
                     ) || self.chooser_tab().is_some()),
                 |root| {
                     root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
