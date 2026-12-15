@@ -3,15 +3,21 @@ use crate::{Shell, editor::Editor, theme::Theme};
 use docket_core::{Repository, Role, Triage, TriageReceipt, question::delivery::Wake};
 use gpui::{Div, Entity, KeyDownEvent, SharedString, div, prelude::*, rgb};
 use std::{collections::BTreeMap, path::PathBuf, time::Instant};
+mod notice;
 
 docket_fsm::machine! {
-    states { Idle, Reason, Confirming, Writing, Done, Failed }
-    events { Ask, Close, Park, BringBack, MarkGo, Confirm, Cancel, Saved, Restored, Error, Undo }
-    effects { Edit, Postpone, Reopen, Approve, Finish, Restore }
+    states { Idle, Reason, Confirming, Writing, Done, Failed, Locked, Asking, Asked, Unreachable, Uncertain }
+    events { Ask, Close, Park, BringBack, MarkGo, Confirm, Cancel, Saved, Restored, Error, Undo, Delivered, Offline, Unknown }
+    effects { Edit, Postpone, Reopen, Approve, Finish, Restore, Notify }
     refusals { Busy, NoWrite, NoReceipt }
     transitions {
         Idle | Done | Failed + Ask => Reason / [Edit];
-        Idle | Done | Failed + Close => Confirming;
+        Idle | Done | Failed | Locked | Asking | Asked | Unreachable | Uncertain + Close => Confirming;
+        Locked + BringBack => Asking / [Notify];
+        Locked + MarkGo => Asking / [Notify];
+        Asking + Delivered => Asked;
+        Asking + Offline => Unreachable;
+        Asking + Unknown => Uncertain;
         Reason + Park => Writing / [Postpone];
         Confirming + Confirm => Writing / [Finish];
         Idle | Done | Failed + BringBack => Writing / [Reopen];
@@ -23,17 +29,20 @@ docket_fsm::machine! {
         Writing + Error => Failed;
     }
     refuse {
-        Reason | Confirming | Writing + Ask => Busy;
+        Reason | Confirming | Writing | Locked | Asking | Asked | Unreachable | Uncertain + Ask => Busy;
+        Idle | Reason | Confirming | Writing | Done | Failed | Locked | Asked | Unreachable | Uncertain + Delivered => NoWrite;
+        Idle | Reason | Confirming | Writing | Done | Failed | Locked | Asked | Unreachable | Uncertain + Offline => NoWrite;
+        Idle | Reason | Confirming | Writing | Done | Failed | Locked | Asked | Unreachable | Uncertain + Unknown => NoWrite;
         Reason | Confirming | Writing + Close => Busy;
-        Idle | Done | Failed | Confirming | Writing + Park => NoWrite;
-        Idle | Done | Failed | Reason | Writing + Confirm => NoWrite;
-        Reason | Confirming | Writing + BringBack => Busy;
-        Reason | Confirming | Writing + MarkGo => Busy;
-        Idle | Writing + Cancel => Busy;
-        Idle | Reason | Confirming | Writing + Undo => NoReceipt;
-        Idle | Reason | Confirming | Done | Failed + Saved => NoWrite;
-        Idle | Reason | Confirming | Done | Failed + Restored => NoWrite;
-        Idle | Reason | Confirming | Done | Failed + Error => NoWrite;
+        Idle | Done | Failed | Confirming | Writing | Locked | Asking | Asked | Unreachable | Uncertain + Park => NoWrite;
+        Idle | Done | Failed | Reason | Writing | Locked | Asking | Asked | Unreachable | Uncertain + Confirm => NoWrite;
+        Reason | Confirming | Writing | Asking | Asked | Unreachable | Uncertain + BringBack => Busy;
+        Reason | Confirming | Writing | Asking | Asked | Unreachable | Uncertain + MarkGo => Busy;
+        Idle | Writing | Locked | Asking | Asked | Unreachable | Uncertain + Cancel => Busy;
+        Idle | Reason | Confirming | Writing | Locked | Asking | Asked | Unreachable | Uncertain + Undo => NoReceipt;
+        Idle | Reason | Confirming | Done | Failed | Locked | Asking | Asked | Unreachable | Uncertain + Saved => NoWrite;
+        Idle | Reason | Confirming | Done | Failed | Locked | Asking | Asked | Unreachable | Uncertain + Restored => NoWrite;
+        Idle | Reason | Confirming | Done | Failed | Locked | Asking | Asked | Unreachable | Uncertain + Error => NoWrite;
     }
 }
 
@@ -48,6 +57,10 @@ mod tests {
                 assert_eq!(
                     effect(Effect::Postpone),
                     from == State::Reason && row.event == Event::Park
+                );
+                assert_eq!(
+                    effect(Effect::Notify),
+                    from == State::Locked && matches!(row.event, Event::BringBack | Event::MarkGo)
                 );
                 assert_eq!(
                     effect(Effect::Finish),
@@ -72,11 +85,14 @@ struct Decision {
     state: State,
     id: String,
     receipt: Option<TriageReceipt>,
+    approved_title: Option<String>,
     message: String,
 }
 #[derive(Default, Clone)]
 pub(super) struct Panel {
     rows: BTreeMap<(PathBuf, Place), Decision>,
+    requests: BTreeMap<(PathBuf, String), notice::Request>,
+    focus: std::cell::OnceCell<gpui::FocusHandle>,
     pub(super) editor: Option<Entity<Editor>>,
     draft: String,
 }
@@ -84,6 +100,8 @@ impl Panel {
     pub(super) fn snapshot(&self) -> Self {
         Self {
             rows: self.rows.clone(),
+            requests: self.requests.clone(),
+            focus: std::cell::OnceCell::new(),
             editor: None,
             draft: self.draft.clone(),
         }
@@ -127,6 +145,7 @@ impl Shell {
                 state: State::Idle,
                 id: id.to_owned(),
                 receipt: None,
+                approved_title: None,
                 message: String::new(),
             });
         if row.id != id && row.state == State::Writing {
@@ -154,7 +173,7 @@ impl Shell {
             Some(Effect::Finish) if key.1 == Place::Epic => Some(Triage::CloseFinished),
             Some(Effect::Finish) => Some(Triage::CloseStale),
             Some(Effect::Restore) => None,
-            Some(Effect::Edit) | None => return,
+            Some(Effect::Edit | Effect::Notify) | None => return,
         };
         let receipt = row.receipt.clone();
         let reason = if edit == Some(Triage::Park) {
@@ -180,6 +199,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let target = root.clone();
             let ticket = id.clone();
+            let approved_title = reviewed.as_ref().filter(|_| edit == Some(Triage::MarkGo)).map(|t| t.title.clone());
             let result = cx
                 .background_spawn(async move {
                     match edit {
@@ -220,6 +240,7 @@ impl Shell {
                 match result {
                     Ok((saved, parked)) => {
                         row.receipt = saved;
+                        row.approved_title = approved_title;
                         row.message = match edit {
                             Some(Triage::Park) => "Parked in Backlog",
                             Some(Triage::BringBack) if parked => {
@@ -361,6 +382,11 @@ impl Shell {
             matches!(label, "Park" | "Use epic approval")
                 || (place.1 == Place::Epic && event != Event::Cancel),
         )
+        .when(place.1 == Backlog, |b| {
+            b.focusable()
+                .tab_stop(true)
+                .focus_visible(|s| s.border_color(rgb(t.accent)))
+        })
         .map(crate::hit!(format!("{id} {label}")))
         .map(crate::hit!(format!("backlog {label} {id}")))
         .on_click(cx.listener(move |s, _, _, cx| {
@@ -427,6 +453,35 @@ impl Shell {
     ) -> Option<Div> {
         let row = self.parked_row(place)?;
         let mut line = div().flex().items_center().gap_2().text_xs().px_2().py_1();
+        if place.1 == Backlog
+            && row.state == State::Done
+            && let Some(title) = &row.approved_title
+        {
+            let id = &row.id;
+            return Some(
+                line.my_2()
+                    .py_2()
+                    .gap_4()
+                    .rounded_md()
+                    .bg(rgb(t.wash(t.foreground, 8)))
+                    .child(
+                        t.pill(t.closed)
+                            .bg(rgb(t.closed))
+                            .text_color(rgb(t.on(t.closed)))
+                            .map(crate::hit!("Approved"))
+                            .child("Approved"),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_sm()
+                            .text_color(rgb(t.closed))
+                            .child(format!("{id} · {title}")),
+                    )
+                    .child(Self::row_button(place, id, "Undo", Event::Undo, t, cx)),
+            );
+        }
         match row.state {
             State::Writing => Some(line.child("Saving…")),
             State::Failed | State::Done => {
@@ -436,6 +491,13 @@ impl Shell {
                 } else {
                     format!("{id} · {}", row.message)
                 };
+                if place.1 == Backlog && row.state == State::Failed {
+                    line = line
+                        .rounded_md()
+                        .py_2()
+                        .bg(rgb(t.wash(t.colors[2], 12)))
+                        .text_color(rgb(t.colors[2]));
+                }
                 line = line.child(div().min_w_0().child(message));
                 if row.receipt.is_some() {
                     line = line.child(Self::row_button(place, id, "Undo", Event::Undo, t, cx));
@@ -445,7 +507,14 @@ impl Shell {
                 }
                 Some(line)
             }
-            State::Reason | State::Idle | State::Confirming => None,
+            State::Reason
+            | State::Idle
+            | State::Confirming
+            | State::Locked
+            | State::Asking
+            | State::Asked
+            | State::Unreachable
+            | State::Uncertain => None,
         }
     }
     pub(crate) fn timeline_park(
@@ -461,8 +530,32 @@ impl Shell {
             .or_else(|| self.park_message(key, t, cx))
     }
     pub(crate) fn backlog_view(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let focus = self.backlog.focus.get_or_init(|| cx.focus_handle()).clone();
+        let desk = self.desk_focus.clone();
         let mut list = div()
             .id("backlog-list")
+            .track_focus(&focus)
+            .child(
+                gpui::canvas(
+                    move |_, w, app| {
+                        if desk.as_ref().is_some_and(|root| root.is_focused(w)) {
+                            focus.focus(w, app);
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute(),
+            )
+            .on_key_down(cx.listener(|_, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.key == "tab" {
+                    if e.keystroke.modifiers.shift {
+                        w.focus_prev(cx);
+                    } else {
+                        w.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                }
+            }))
             .px_4()
             .track_scroll(&self.scroll.backlog)
             .flex_1()
@@ -500,9 +593,16 @@ impl Shell {
             let root = repo.root.clone();
             let id = &row.ticket.id;
             let target = id.clone();
-            let meta = row
-                .parked
-                .map_or_else(|| id.clone(), |date| format!("{id} · Parked {date}"));
+            let mut meta = id.clone();
+            if row.ticket.ticket_type == docket_core::TicketType::Epic {
+                meta.push_str(" · Epic");
+            }
+            if let Some(date) = row.parked {
+                meta.push_str(" · Parked ");
+                meta.push_str(date);
+            }
+            let problem = docket_core::work_approval::incomplete(row.ticket);
+            let inherit = repo.can_use_epic_approval(row.ticket);
             let text = |value: String| crate::selection::Pane::Backlog.plain(cx, value);
             let button = |label, event| Self::row_button(key, id, label, event, t, cx);
             let actions = div().flex().flex_wrap().gap_2().items_center();
@@ -514,9 +614,18 @@ impl Shell {
                     .child(button("Cancel", Event::Cancel))
                     .child(button("Confirm close", Event::Confirm))
             } else {
+                let approval = |label, event| {
+                    if problem.is_some() {
+                        Self::locked_button(&repo.root, id, label, event, t, cx).into_any_element()
+                    } else {
+                        button(label, event).into_any_element()
+                    }
+                };
                 actions
-                    .child(button("Use epic approval", Event::BringBack))
-                    .child(button("Approve", Event::MarkGo))
+                    .when(inherit, |a| {
+                        a.child(approval("Use epic approval", Event::BringBack))
+                    })
+                    .child(approval("Approve", Event::MarkGo))
                     .child(button("Close as stale", Event::Close))
             };
             div()
@@ -550,6 +659,9 @@ impl Shell {
                     )
                 })
                 .when_some(row.reason, |d, reason| d.child(text(reason.to_owned())))
+                .when_some(problem, |d, problem| {
+                    d.child(self.proposal_notice(&repo.root, &problem, inherit, t, cx))
+                })
                 .child(actions.mt_1())
         }))
     }
