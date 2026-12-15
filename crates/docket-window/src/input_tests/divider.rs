@@ -77,7 +77,7 @@ fn reader_escape_cancels_the_drag_before_closing_the_ticket() {
 #[test]
 fn reading_from_focus_uses_and_restores_the_split() {
     let mut s = Session::open();
-    s.hit("Focus tickets");
+    s.hit("Hide decisions");
     s.hit("test-1.1");
     assert_eq!(s.state().layout, "ReadingFromFocus");
     s.press(650., 350.);
@@ -226,7 +226,7 @@ fn divider_remembers_share_and_double_click_resets_it() {
     s.press(650., 350.);
     s.drag_to(600.);
     s.release(600., 350.);
-    s.hit("Focus tickets");
+    s.hit("Hide decisions");
     s.hit("Show decisions");
     assert_eq!(s.divider_x(), px(600.));
     let mut s = s.restart(800.);

@@ -64,19 +64,62 @@ fn grid_columns() {
                 "{count}-{}",
                 if maximum { "maximum" } else { "default" }
             ));
-            assert!(card.s.visible("Pick Area"));
+            if width == 1198 && !maximum {
+                assert!(!card.s.visible("Pick Area"));
+                assert!(card.s.visible("Next option"));
+            } else {
+                assert!(card.s.visible("Pick Area"));
+            }
+            for option in ["Line", "Bars"] {
+                let pick = card.s.bounds(&format!("Pick {option}"));
+                let picture = card.s.bounds(&format!("Wind/{option}-after.png"));
+                // The kit hit marker is inside the button's one-pixel border.
+                assert_eq!(pick.left(), picture.left() + px(1.));
+                assert_eq!(pick.right(), picture.right() - px(1.));
+                assert!(pick.top() >= picture.bottom());
+            }
             let last = if count == 4 { "Pick Dots" } else { "Pick Area" };
             for _ in 1..count {
                 if card.s.visible(last) {
                     break;
                 }
-                card.click("→");
+                card.click("Next option");
             }
             assert!(card.s.bounds(last).right() <= px(f32::from(width)));
             card.click(last);
             card.check(last.strip_prefix("Pick "));
         }
     }
+}
+
+#[test]
+fn narrow_grid_keeps_before_beside_each_option() {
+    let mut card = station(1198, true, 3);
+    card.s
+        .shell
+        .update(&mut card.s.app, |s, _| s.set_split(Some(99)).unwrap());
+    card.s.draw();
+    card.click("Review options");
+    for option in ["Line", "Bars", "Area"] {
+        if option != "Line" {
+            card.click("Next option");
+        }
+        let before = card.s.bounds("Wind/Line-before.png");
+        let after = card.s.bounds(&format!("Wind/{option}-after.png"));
+        let pick = card.s.bounds(&format!("Pick {option}"));
+        assert_eq!(before.top(), after.top());
+        assert!(
+            before.right() < after.left()
+                && after.right() < card.s.bounds("measured question").right()
+        );
+        assert_eq!(pick.center().x, after.center().x);
+    }
+    card.click("Previous option");
+    card.s.scroll_at(1100., -200.);
+    card.s.draw();
+    assert!(card.s.bounds("Pick Bars").bottom() < card.s.bounds("build indicator").top());
+    card.click("Pick Bars");
+    card.check(Some("Bars"));
 }
 
 #[test]

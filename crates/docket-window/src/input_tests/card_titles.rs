@@ -2,6 +2,8 @@ use super::{COMPLETE, Model, Session, TextTargets};
 use crate::pulls::tests::{SAMPLE, stub};
 use std::io::Write as _;
 
+mod responses;
+
 const TITLE: &str = "Should we keep the last published timetable available while the station team tests the new platform assignments for May?";
 const LONG: &str = "Should we keep the weekend timetable on station displays while the maintenance team reviews the temporary platform assignments for the Wednesday morning trains?";
 const CHILD: &str = "docket-dnc.37.17";
@@ -103,7 +105,7 @@ fn check_cards(width: f32, share: u8, title: &str) {
     }
     s.hit("Questions");
     measure(&mut s, "title slot", title, true);
-    measure(&mut s, "recommendation slot", REC, true);
+    measure(&mut s, "recommendation slot", REC, false);
     s.hit("ask text");
     measure(&mut s, "title slot", title, false);
     measure(&mut s, "recommendation slot", REC, false);
