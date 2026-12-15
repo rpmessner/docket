@@ -11,11 +11,15 @@ struct Card {
 }
 
 pub(super) fn propose(store: &Questions, previous: Option<String>) -> String {
+    propose_for(store, previous, "test-1.1")
+}
+
+pub(super) fn propose_for(store: &Questions, previous: Option<String>, ticket: &str) -> String {
     let mut evidence = Vec::new();
     let rev = if previous.is_some() { "b" } else { "a" }.repeat(40);
     let mut changes = |option: &str| {
         let mut pair = |change: &str| {
-            let urls = ["before","after"].map(|stage|format!("https://github.com/demo/alpha/blob/{rev}/test-1.1/{change}/{option}-{stage}.png?raw=true"));
+            let urls = ["before","after"].map(|stage|format!("https://github.com/demo/alpha/blob/{rev}/{ticket}/{change}/{option}-{stage}.png?raw=true"));
             evidence.extend(urls.clone());
             urls
         };
@@ -33,7 +37,7 @@ pub(super) fn propose(store: &Questions, previous: Option<String>) -> String {
     store
         .create_design(
             Draft {
-                ticket: Some("test-1.1".into()),
+                ticket: Some(ticket.into()),
                 pull: None,
                 kind: Kind::Design,
                 title: "How should the forecast read?".into(),
