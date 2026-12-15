@@ -665,12 +665,44 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "step create",
         "Request an owner action.",
-        "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]...",
-        "Run from the asking Herdr terminal. Use one line per field.",
+        "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]... [--machine NAME] [--report TEXT] [--note TEXT]... [--warning TEXT]... [--image URL]... [--action TEXT [--run COMMAND] --expect RESULT]...",
+        "Run from the asking Herdr terminal. Use one line per field. Limit INSTRUCTION and each --action to 120 characters. Notes, warnings and images before the first action apply to the whole step; later ones apply to the preceding action.",
         &[
             ("--then", "TEXT", "What you will do next."),
             ("--ticket", "ID", "Any non-closed ticket."),
-            ("--copy", "TEXT", "Command or path to copy."),
+            (
+                "--copy",
+                "TEXT",
+                "Legacy single copy value. Do not mix with actions."
+            ),
+            (
+                "--action",
+                "TEXT",
+                "Start an ordered action. Repeat for each action."
+            ),
+            (
+                "--run",
+                "COMMAND",
+                "One command to copy for the preceding action."
+            ),
+            (
+                "--expect",
+                "RESULT",
+                "Required once per action. Describe what to look for."
+            ),
+            ("--note", "TEXT", "Add context. Repeatable."),
+            (
+                "--warning",
+                "TEXT",
+                "Caution before running the command. Repeatable."
+            ),
+            (
+                "--image",
+                "URL",
+                "Same-repo pr-assets PNG at a full commit URL. Repeat up to 16 times."
+            ),
+            ("--machine", "NAME", "Where the owner acts. Label only."),
+            ("--report", "TEXT", "What to include in Add result."),
             (
                 "--evidence",
                 "PATH_OR_ID",
@@ -679,7 +711,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         ],
         [
             "step create 'Attach drive' --then 'Run backup'",
-            "step create 'Check theme' --ticket app-1 --then 'Publish'"
+            "step create 'Check export' --ticket app-1 --action 'List files' --run 'ls' --expect '12 files' --then 'Publish'"
         ],
         "Saved step."
     ),

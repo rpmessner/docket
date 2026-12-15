@@ -232,7 +232,7 @@ esac
             "{args:?} {}",
             String::from_utf8(out.stderr).unwrap()
         );
-        out.stdout
+        if ok { out.stdout } else { out.stderr }
     }
     #[test]
     fn legacy_steps_copy_once_and_local_outcomes_win() {
@@ -294,6 +294,140 @@ esac
         assert_eq!(result.delivered, Some(false));
         assert_eq!(result.state, "done");
         assert!(!root.join("messages").exists());
+    }
+    #[test]
+    fn rich_steps() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args(["remote", "add", "origin", "git@github.com:demo/app.git"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let image = "https://github.com/demo/app/blob/0123456789abcdef0123456789abcdef01234567/app-1/demo/chart.png?raw=true";
+        let create = ["step", "create", "Check export", "--then", "Publish"];
+        check_invalid_steps(root, &create, image);
+        assert!(
+            serde_json::from_slice::<Vec<Item>>(&run(&["step", "list"]))
+                .unwrap()
+                .is_empty()
+        );
+        check_saved_step(root, &create, image);
+    }
+    fn check_invalid_steps(root: &std::path::Path, create: &[&str], image: &str) {
+        for (bad, hint) in [
+            (vec!["--run", "ls"], "--action"),
+            (vec!["--expect", "files"], "--action"),
+            (
+                vec!["--action", "List", "--expect", "files", "--expect", "12"],
+                "--expect",
+            ),
+            (vec!["--action", "List", "--expect", " "], "--expect"),
+            (["--image", image].repeat(17), "16"),
+            (vec!["--action", "List", "--run", "ls"], "--expect"),
+            (
+                vec!["--action", "List", "--run", "ls", "--run", "pwd"],
+                "--run",
+            ),
+            (
+                vec!["--action", "List", "--run", "ls\npwd", "--expect", "files"],
+                "--run",
+            ),
+            (
+                vec!["--action", "List", "--expect", "files", "--copy", "ls"],
+                "--copy",
+            ),
+            (vec!["--image", "file:///tmp/test.png"], "--image"),
+            (
+                vec!["--image", &image.replace("demo/app", "other/app")],
+                "--image",
+            ),
+            (
+                vec!["--image", &image.replace("/demo/chart", "/../chart")],
+                "--image",
+            ),
+            (
+                vec![
+                    "--image",
+                    &image.replace("0123456789abcdef0123456789abcdef01234567", "main"),
+                ],
+                "--image",
+            ),
+        ] {
+            let msg = invoke(root, "t42", &[create, &bad].concat(), false);
+            let error = String::from_utf8(msg).unwrap();
+            assert!(error.contains(hint), "{error}");
+        }
+        for long in ["1. List files 2. Report total".to_owned(), "a".repeat(121)] {
+            let msg = invoke(
+                root,
+                "t42",
+                &["step", "create", &long, "--then", "Publish"],
+                false,
+            );
+            assert!(String::from_utf8(msg).unwrap().contains("--action"));
+        }
+    }
+    fn check_saved_step(root: &std::path::Path, create: &[&str], image: &str) {
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        let raw = run(&[
+            create,
+            &[
+                "--machine",
+                "work_mac",
+                "--report",
+                "Send total",
+                "--note",
+                "Demo only",
+                "--image",
+                image,
+                "--action",
+                "List",
+                "--run",
+                "ls",
+                "--expect",
+                "files",
+                "--warning",
+                "Local only",
+                "--action",
+                "Count",
+                "--expect",
+                "12",
+            ],
+        ]
+        .concat());
+        let step: Item = serde_json::from_slice(&raw).unwrap();
+        let show = run(&["step", "show", &step.id]);
+        assert_eq!(show, raw);
+        let text = String::from_utf8(show).unwrap();
+        for item in [
+            "work_mac",
+            "Send total",
+            "Demo only",
+            image,
+            "Local only",
+            "files",
+        ] {
+            assert!(text.contains(item));
+        }
+        assert!(text.find("List") < text.find("Count"));
+        run(&["step", "done", &step.id, "--owner"]);
+        assert!(
+            String::from_utf8(run(&["step", "show", &step.id]))
+                .unwrap()
+                .contains(image)
+        );
+        let record: docket_core::steps::OwnerStep = serde_json::from_slice(&raw).unwrap();
+        let details = record.details.unwrap();
+        assert_eq!(details.context.warnings, Vec::<String>::new());
+        assert_eq!(details.actions[0].context.warnings, ["Local only"]);
+        assert_eq!(details.actions[1].expect, "12");
     }
     #[test]
     fn evidence_and_result_round_trip() {

@@ -45,6 +45,10 @@ fn catalog_routes_keep_their_jobs() {
         (Write, "dep add ID OTHER"),
         (Write, "dep rm ID OTHER"),
         (Write, "step create task --then verify"),
+        (
+            Write,
+            "step create task --then verify --machine work_mac --action list --run ls --expect files --note note --warning warning --image url --action check --expect done --report total",
+        ),
         (Write, "step list"),
         (Write, "step show ID"),
         (Write, "step withdraw ID"),
