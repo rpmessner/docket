@@ -238,7 +238,8 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
         r#""body":"""#,
         &format!(r#""body":"{}""#, "Paragraph.\\n\\n".repeat(50)),
     );
-    stub(s.dir.path(), &format!("echo '{long}'"));
+    // Some shells expand JSON backslash escapes in echo's arguments.
+    stub(s.dir.path(), &format!("printf '%s' '{long}'"));
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
@@ -265,7 +266,7 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
         false
     )));
     assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 1);
-    stub(s.dir.path(), &format!("echo '{long}'"));
+    stub(s.dir.path(), &format!("printf '%s' '{long}'"));
     s.hit("alpha");
     s.draw();
     assert_eq!(s.state().screen, "PullReading");
@@ -341,7 +342,7 @@ fn pull_list_and_card_scroll_survive_switching_decision_tabs() {
         })
         .collect::<Vec<_>>()
         .join(",");
-    stub(s.dir.path(), &format!("echo '[{rows}]'"));
+    stub(s.dir.path(), &format!("printf '%s' '[{rows}]'"));
     s.hit("Pull requests");
     s.draw();
     s.shell.update(&mut s.app, |shell, _| {
@@ -516,8 +517,18 @@ impl Session {
     fn open() -> Self {
         Self::sized(1000., 720.)
     }
+    fn assert_primary(&mut self, text: &str) {
+        let primary = self.app.update(|cx| docket_platform::primary_text(cx));
+        assert_eq!(
+            primary.as_deref(),
+            cfg!(target_os = "linux").then_some(text)
+        );
+    }
+
     fn sized(width: f32, height: f32) -> Self {
-        let dir = tempfile::tempdir().expect("state");
+        // Match the physical roots returned by Git and evidence routing.
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().expect("temp root"))
+            .expect("state");
         let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
         shell.pulls.path = Some(dir.path().into());
         let mut model = Model::default();
@@ -1647,7 +1658,7 @@ fn pull_card_renders_screenshot_pair_and_opens_viewer() {
     stub(
         s.dir.path(),
         &format!(
-            "if [ \"$1\" = api ]; then exec /usr/bin/dd if={} status=none; fi\nprintf '%s' '{data}'",
+            "if [ \"$1\" = api ]; then exec /bin/cat '{}'; fi\nprintf '%s' '{data}'",
             png.display()
         ),
     );
