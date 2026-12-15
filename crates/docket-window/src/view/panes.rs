@@ -258,6 +258,24 @@ impl Shell {
         }
         None
     }
+    fn pull_toolbar(&self, t: Theme, cx: &Context<Self>) -> Div {
+        row()
+            .justify_between()
+            .child(self.pull_link(t, cx))
+            .child(crate::kit::icon_button(
+                t,
+                "close-pull",
+                "Close",
+                Icon::Error,
+                66.,
+                crate::kit::State::Rest,
+                cx.listener(|s, _, _, cx| {
+                    if s.decision_transition(Event::Close, None).is_ok() {
+                        cx.notify();
+                    }
+                }),
+            ))
+    }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         if self.all_projects()
             && let Some(body) = self.combined_body(t, cx)
@@ -276,27 +294,15 @@ impl Shell {
             return self.go_panel(repo, t, cx);
         }
         if self.desk.decision == State::PullReading {
-            return body
-                .p_3()
-                .child(
-                    row().justify_between().child(self.pull_link(t, cx)).child(
-                        t.button("close-pull", "Close".into(), false)
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if s.decision_transition(Event::Close, None).is_ok() {
-                                    cx.notify();
-                                }
-                            })),
-                    ),
-                )
-                .child(
-                    div()
-                        .id("pull-card")
-                        .track_scroll(&self.scroll.pull_card)
-                        .min_h_0()
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .child(self.pull_description(repo, t, cx)),
-                );
+            return body.p_3().child(self.pull_toolbar(t, cx)).child(
+                div()
+                    .id("pull-card")
+                    .track_scroll(&self.scroll.pull_card)
+                    .min_h_0()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(self.pull_description(repo, t, cx)),
+            );
         }
         if self.desk.decision == State::Pulls {
             return body.child(

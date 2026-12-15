@@ -1,0 +1,398 @@
+//! Rail controls. GPUI dispatches Enter and Space as clicks on focusable elements.
+use crate::theme::{Icon, Theme};
+use gpui::{Div, ElementId, FontWeight, Role, Stateful, Toggled, div, prelude::*, px, rgb};
+
+type Button = Stateful<Div>;
+pub(crate) fn tab_key(e: &gpui::KeyDownEvent, w: &mut gpui::Window, cx: &mut gpui::App) {
+    if e.keystroke.key == "tab" && !w.default_prevented() {
+        if e.keystroke.modifiers.shift {
+            w.focus_prev(cx);
+        } else {
+            w.focus_next(cx);
+        }
+        cx.stop_propagation();
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum State {
+    #[default]
+    Rest,
+    On,
+    Disabled,
+    #[cfg(test)]
+    Hover,
+    #[cfg(test)]
+    Focus,
+}
+impl From<bool> for State {
+    fn from(on: bool) -> Self {
+        if on { Self::On } else { Self::Rest }
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Kind {
+    Primary,
+    Secondary,
+    Status,
+    Sort,
+    Tool,
+    Check,
+    Link,
+    Menu,
+    Tab,
+}
+
+fn ring<S: Styled>(d: S, t: Theme) -> S {
+    d.border_color(rgb(t.foreground)).shadow(vec![
+        gpui::BoxShadow::new(px(0.), px(0.), rgb(t.accent).into()).spread_radius(px(2.)),
+    ])
+}
+fn hover<S: Styled>(d: S, t: Theme, kind: Kind, hue: u32) -> S {
+    if kind == Kind::Primary {
+        return d.underline();
+    }
+    let d = d.bg(rgb(t.wash(hue, 20))).border_color(rgb(hue));
+    if kind == Kind::Link {
+        d.text_color(rgb(t.foreground))
+    } else {
+        d
+    }
+}
+fn pressed<S: Styled>(d: S, t: Theme, kind: Kind, hue: u32) -> S {
+    let (fill, ink) = match kind {
+        Kind::Primary => (t.foreground, t.on(t.foreground)),
+        Kind::Sort => (hue, t.on(hue)),
+        Kind::Secondary
+        | Kind::Status
+        | Kind::Tool
+        | Kind::Check
+        | Kind::Link
+        | Kind::Menu
+        | Kind::Tab => (t.wash(hue, 14), hue),
+    };
+    let d = d.bg(rgb(fill)).text_color(rgb(ink));
+    match kind {
+        Kind::Primary | Kind::Secondary | Kind::Check => d,
+        Kind::Tab => d.border_b_2().border_color(rgb(hue)),
+        Kind::Status | Kind::Sort | Kind::Tool | Kind::Link | Kind::Menu => {
+            d.border_color(rgb(fill))
+        }
+    }
+}
+fn face(t: Theme, kind: Kind, hue: u32, state: State) -> Div {
+    let compact = matches!(kind, Kind::Status | Kind::Sort);
+    let primary = kind == Kind::Primary;
+    let edge = match kind {
+        Kind::Secondary => t.muted,
+        Kind::Primary => hue,
+        Kind::Check => t.needs_you,
+        Kind::Status | Kind::Sort | Kind::Tool | Kind::Link | Kind::Menu | Kind::Tab => t.surface,
+    };
+    let ink = if primary {
+        t.on(hue)
+    } else if kind == Kind::Link {
+        hue
+    } else {
+        t.foreground
+    };
+    let d = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(5.))
+        .h(px(if compact { 26. } else { 32. }))
+        .px(px(if compact { 7. } else { 14. }))
+        .text_size(px(if compact { 11.5 } else { 12.5 }))
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .rounded(px(5.))
+        .border_1()
+        .border_color(rgb(edge))
+        .text_color(rgb(ink))
+        .bg(rgb(if primary { hue } else { t.surface }));
+    match state {
+        State::Rest => d,
+        State::On => pressed(d, t, kind, hue),
+        State::Disabled => d.opacity(0.46),
+        #[cfg(test)]
+        State::Hover => hover(d, t, kind, hue),
+        #[cfg(test)]
+        State::Focus => ring(d, t),
+    }
+}
+pub(crate) fn control(
+    t: Theme,
+    id: impl Into<ElementId>,
+    label: String,
+    kind: Kind,
+    hue: u32,
+    state: State,
+) -> Button {
+    let role = match kind {
+        Kind::Check => Role::CheckBox,
+        Kind::Tab => Role::Tab,
+        Kind::Link => Role::Link,
+        Kind::Primary | Kind::Secondary | Kind::Status | Kind::Sort | Kind::Tool | Kind::Menu => {
+            Role::Button
+        }
+    };
+    face(t, kind, hue, state)
+        .id(id)
+        .role(role)
+        .when(state != State::Disabled, |d| {
+            d.map(crate::hit!(label.clone()))
+        })
+        .aria_label(label.clone())
+        .when(kind == Kind::Link, |d| link(d, t, state))
+        .when(!matches!(kind, Kind::Check | Kind::Status), |d| {
+            d.child(label)
+        })
+        .when(kind == Kind::Menu, |d| menu(d, t, state))
+        .when(kind == Kind::Tab, |d| tab(d, state))
+        .when(state != State::Disabled, |d| {
+            d.focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .hover(|s| {
+                    if state == State::On {
+                        s.underline()
+                    } else {
+                        hover(s, t, kind, hue)
+                    }
+                })
+                .active(|s| pressed(s, t, kind, hue))
+                .focus_visible(|s| ring(s, t))
+        })
+}
+pub(crate) fn primary(t: Theme, id: impl Into<ElementId>, label: String, state: State) -> Button {
+    control(t, id, label, Kind::Primary, t.accent, state)
+}
+pub(crate) fn secondary(t: Theme, id: impl Into<ElementId>, label: String, state: State) -> Button {
+    control(t, id, label, Kind::Secondary, t.accent, state)
+}
+pub(crate) fn group(t: Theme) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .bg(rgb(t.chrome))
+        .rounded(px(6.))
+        .p(px(2.))
+        .gap(px(2.))
+}
+fn arrows(d: Button, first: bool, last: bool) -> Button {
+    d.on_key_down(move |e, w, cx| {
+        if e.keystroke.modifiers.modified() {
+            return;
+        }
+        match e.keystroke.key.as_str() {
+            "left" if !first => w.focus_prev(cx),
+            "right" if !last => w.focus_next(cx),
+            "left" | "right" => {}
+            _ => return,
+        }
+        cx.stop_propagation();
+    })
+}
+pub(crate) fn status(
+    t: Theme,
+    label: &'static str,
+    hue: u32,
+    state: State,
+    first: bool,
+    last: bool,
+) -> Button {
+    let on = state == State::On;
+    let d = control(t, label, label.into(), Kind::Status, hue, state)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .child(Theme::spot(hue).when(!on, |s| {
+            s.bg(gpui::transparent_black())
+                .border_1()
+                .border_color(rgb(t.muted))
+        }))
+        .child(label);
+    arrows(d, first, last)
+}
+pub(crate) fn choice(
+    t: Theme,
+    label: &'static str,
+    state: State,
+    first: bool,
+    last: bool,
+) -> Button {
+    arrows(
+        control(t, label, label.into(), Kind::Sort, t.accent, state)
+            .role(Role::RadioButton)
+            .aria_toggled(if state == State::On {
+                Toggled::True
+            } else {
+                Toggled::False
+            }),
+        first,
+        last,
+    )
+}
+pub(crate) fn checkbox(
+    t: Theme,
+    id: impl Into<ElementId>,
+    name: String,
+    state: State,
+    inline: bool,
+) -> Button {
+    control(t, id, name, Kind::Check, t.accent, state)
+        .size(px(26.))
+        .px_0()
+        .border_color(rgb(t.needs_you))
+        // The inline step mark keeps a 24×20 layout slot and 26×26 hit area.
+        .when(inline, |d| {
+            d.mx(px(-1.))
+                .my(px(-3.))
+                .group("step-checkbox")
+                .bg(gpui::transparent_black())
+                .border_color(gpui::transparent_black())
+                .child(
+                    div()
+                        .size(px(18.))
+                        .rounded(px(5.))
+                        .border_2()
+                        .border_color(rgb(t.needs_you))
+                        .bg(rgb(t.well))
+                        .when(state != State::Disabled, |mark| {
+                            mark.group_hover("step-checkbox", |s| {
+                                s.bg(rgb(t.wash(t.needs_you, 20)))
+                            })
+                        })
+                        .when(state == State::On, |mark| {
+                            mark.child(Icon::Check.draw(14., t.accent))
+                        }),
+                )
+        })
+        .aria_toggled(if state == State::On {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .when(!inline && state == State::On, |d| {
+            d.child(Icon::Check.draw(16., t.accent))
+        })
+}
+pub(crate) fn disclosure(
+    d: Div,
+    id: impl Into<ElementId>,
+    label: &'static str,
+    open: bool,
+) -> Button {
+    d.id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .aria_expanded(open)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .hover(Styled::underline)
+        .focus_visible(Styled::underline)
+}
+fn menu(button: Button, t: Theme, state: State) -> Button {
+    button
+        .aria_expanded(state == State::On)
+        .child(Icon::Down.draw(
+            14.,
+            if state == State::On {
+                t.accent
+            } else {
+                t.foreground
+            },
+        ))
+}
+fn tab(button: Button, state: State) -> Button {
+    button.aria_selected(state == State::On)
+}
+fn link(button: Button, t: Theme, state: State) -> Button {
+    button.underline().when(state == State::On, |d| {
+        d.child(Icon::Right.draw(14., t.accent))
+    })
+}
+
+#[derive(IntoElement)]
+pub(crate) struct Tool {
+    id: ElementId,
+    button: Button,
+    name: &'static str,
+    theme: Theme,
+    state: State,
+    icon: Icon,
+}
+impl RenderOnce for Tool {
+    fn render(self, w: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let t = self.theme;
+        let name = self.name;
+        let focus = w
+            .use_keyed_state(self.id, cx, |_, cx| cx.focus_handle().tab_stop(true))
+            .read(cx)
+            .clone();
+        let focused =
+            self.state != State::Disabled && focus.is_focused(w) && w.last_input_was_keyboard();
+        let mut square = face(t, Kind::Tool, t.accent, self.state)
+            .w(px(32.))
+            .px_0()
+            .child(self.icon.draw(
+                16.,
+                if self.state == State::On {
+                    t.accent
+                } else {
+                    t.foreground
+                },
+            ));
+        if focused {
+            square = ring(square, t);
+        }
+        self.button
+            .when(self.state != State::Disabled, |d| {
+                d.track_focus(&focus)
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .group("rail-tool")
+                    .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(name.into(), t)).into())
+            })
+            .child(square.group_hover("rail-tool", |s| hover(s, t, Kind::Tool, t.accent)))
+            .when(focused, |d| {
+                d.child(gpui::deferred(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top(px(34.))
+                        .child(cx.new(|_| crate::connection::Tip(name.into(), t))),
+                ))
+            })
+    }
+}
+pub(crate) fn icon_button(
+    t: Theme,
+    id: impl Into<ElementId>,
+    name: &'static str,
+    icon: Icon,
+    width: f32,
+    state: State,
+    click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> Tool {
+    let id = id.into();
+    let button = div()
+        .id(id.clone())
+        .role(Role::Button)
+        .aria_label(name)
+        .map(crate::hit!(name))
+        .w(px(width))
+        .h(px(32.))
+        .flex_none()
+        .flex()
+        .justify_center()
+        .when(state != State::Disabled, |d| d.on_click(click));
+    Tool {
+        id,
+        button,
+        name,
+        theme: t,
+        state,
+        icon,
+    }
+}

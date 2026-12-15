@@ -281,21 +281,18 @@ fn step_checkbox() {
                     assert_pixel(
                         &mut s,
                         &format!("Mark done: {}", row.instruction),
-                        13,
+                        14,
                         t.accent,
                     );
-                    for (button, color) in [
-                        ("Add result", t.accent),
-                        ("Cannot do", t.accent),
-                        ("Done", t.foreground),
-                    ] {
+                    for button in ["Done", "Add result", "Cannot do"] {
                         s.list_key("tab");
                         let label = format!("{button} {}", row.id);
-                        assert_pixel(&mut s, &label, 16, color);
+                        assert_pixel(&mut s, &label, 16, t.foreground);
+                        assert_pixel(&mut s, &label, 17, t.accent);
                     }
                     s.list_key("tab");
                 }
-                assert_pixel(&mut s, &target, 13, t.accent);
+                assert_pixel(&mut s, &target, 14, t.accent);
                 let key = if step.id == rich.id { "space" } else { "enter" };
                 s.list_key(key);
                 s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {

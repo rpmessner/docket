@@ -231,7 +231,7 @@ impl Shell {
                     .font_weight(FontWeight::MEDIUM)
                     .child(StepText.plain(cx, r.instruction.clone()));
                 if self.steps.opened.contains(&r.id) {
-                    Self::disclosure(
+                    self.disclosure(
                         r,
                         heading.map(crate::hit!(format!("Hide actions {}", r.id))),
                         cx,
@@ -242,20 +242,23 @@ impl Shell {
                 }
             })
     }
-    fn disclosure(r: &OwnerStep, button: Div, cx: &Context<Self>) -> gpui::Stateful<Div> {
+    fn disclosure(&self, r: &OwnerStep, button: Div, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let id = r.id.clone();
-        button
-            .id(SharedString::from(format!("expand-{id}")))
-            .cursor_pointer()
-            .hover(Styled::underline)
-            .on_click(cx.listener(move |s, event, _, cx| {
-                if s.selection.is_click(event) {
-                    if !s.steps.opened.remove(&id) {
-                        s.steps.opened.insert(id.clone());
-                    }
-                    cx.notify();
+        let open = self.steps.opened.contains(&id);
+        crate::kit::disclosure(
+            button,
+            SharedString::from(format!("expand-{id}")),
+            if open { "Hide actions" } else { "Show actions" },
+            open,
+        )
+        .on_click(cx.listener(move |s, event, _, cx| {
+            if s.selection.is_click(event) {
+                if !s.steps.opened.remove(&id) {
+                    s.steps.opened.insert(id.clone());
                 }
-            }))
+                cx.notify();
+            }
+        }))
     }
     pub(super) fn rich_step(
         &self,
@@ -293,14 +296,16 @@ impl Shell {
                                 .text_color(rgb(t.muted))
                                 .child(summary(details)),
                         )
-                        .child(Self::disclosure(
-                            r,
-                            div()
-                                .text_color(rgb(t.accent))
-                                .map(crate::hit!(format!("Show actions {}", r.id)))
-                                .child("Show actions  ›"),
-                            cx,
-                        )),
+                        .child(
+                            self.disclosure(
+                                r,
+                                div()
+                                    .text_color(rgb(t.accent))
+                                    .map(crate::hit!(format!("Show actions {}", r.id)))
+                                    .child("Show actions  ›"),
+                                cx,
+                            ),
+                        ),
                 );
                 return card.child(self.step_heading(r, header, t, cx));
             }
@@ -353,11 +358,7 @@ impl Shell {
         if let Some(report) = &details.report {
             body = body.child(StepText.plain(cx, report.clone()));
         }
-        body = body.child(
-            div()
-                .text_color(rgb(t.muted))
-                .child(StepText.plain(cx, format!("Agent next: {}", r.then))),
-        );
+        body = body.child(Self::next_action(r, StepText, t, cx));
         if let Some(error) = self.steps.errors.get(&r.id) {
             body = body.child(error.clone());
         }

@@ -15,6 +15,7 @@ mod divider;
 mod finished;
 mod graph_input;
 mod history;
+pub(crate) mod kit;
 mod list;
 mod menu;
 mod pane_pulls;

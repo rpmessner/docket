@@ -54,7 +54,7 @@ fn pull_block(t: Theme, color: u32, source: String, screenshots: Option<Div>) ->
 }
 fn pull_title_line(t: Theme, expanded: bool, title: impl IntoElement) -> Div {
     div()
-        .when(!expanded, Styled::truncate)
+        .min_w_0()
         .text_color(rgb(t.foreground))
         .text_size(gpui::px(13.))
         .items_center()
@@ -62,7 +62,13 @@ fn pull_title_line(t: Theme, expanded: bool, title: impl IntoElement) -> Div {
         .flex()
         .gap_1()
         .child(Icon::Github.draw(14., t.muted))
-        .child(title)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .when(!expanded, |d| d.line_clamp(2).text_ellipsis())
+                .child(title),
+        )
 }
 fn pull_metadata(t: Theme) -> Div {
     div()
@@ -226,7 +232,7 @@ impl Shell {
                         p.number
                     )))
                     .children(self.check_lines(p, t, false, cx))
-                    .child(p.title.clone())
+                    .child(div().line_clamp(2).text_ellipsis().child(p.title.clone()))
                     .children(self.evidence_panel(p, t, cx))
                     .when_some(cache.stale(p, questions), |row, earlier| {
                         row.child(self.pulls.earlier_label(&earlier))
@@ -432,11 +438,16 @@ impl Shell {
             return div();
         };
         div().child(
-            t.button("host-pull", format!("Open on {} ↗", forge::HOST), false)
-                .text_color(rgb(t.accent))
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.launch_pull(url.clone(), cx);
-                })),
+            crate::kit::secondary(
+                t,
+                "host-pull",
+                format!("Open on {} ↗", forge::HOST),
+                crate::kit::State::Rest,
+            )
+            .text_color(rgb(t.accent))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.launch_pull(url.clone(), cx);
+            })),
         )
     }
     pub(crate) fn pull_description(&self, repo: &Checkout, t: Theme, cx: &Context<Self>) -> Div {
@@ -635,12 +646,17 @@ impl Shell {
             let root = repo.root.clone();
             let pull = p.clone();
             controls = controls.child(
-                t.button(("send-back", p.number), label.into(), true)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        cx.stop_propagation();
-                        shell.pull_click(&format!("{label} #{}", pull.number));
-                        shell.send_back(&root, &pull, event, cx);
-                    })),
+                crate::kit::primary(
+                    t,
+                    ("send-back", p.number),
+                    label.into(),
+                    crate::kit::State::Rest,
+                )
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    cx.stop_propagation();
+                    shell.pull_click(&format!("{label} #{}", pull.number));
+                    shell.send_back(&root, &pull, event, cx);
+                })),
             );
         }
         controls
@@ -871,16 +887,13 @@ impl Shell {
                 return row;
             }
             return row.child(
-                div()
-                    .rounded_md()
-                    .px_2()
-                    .py_1()
-                    .border_1()
-                    .border_color(rgb(t.border))
-                    .text_color(rgb(t.muted))
-                    .child("Approve on Local")
-                    .id(("disabled-approve", p.number))
-                    .on_click(|_, _, cx| cx.stop_propagation()),
+                crate::kit::primary(
+                    t,
+                    ("disabled-approve", p.number),
+                    "Approve on Local".into(),
+                    crate::kit::State::Disabled,
+                )
+                .on_click(|_, _, cx| cx.stop_propagation()),
             );
         }
         if state == State::Approved {
@@ -894,11 +907,16 @@ impl Shell {
             let id = q.header.id.clone();
             let root = repo.root.clone();
             row = row.child(
-                t.button(("review", p.number), label.into(), false)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        cx.stop_propagation();
-                        shell.review_question(&root, &id, cx);
-                    })),
+                crate::kit::secondary(
+                    t,
+                    ("review", p.number),
+                    label.into(),
+                    crate::kit::State::Rest,
+                )
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    cx.stop_propagation();
+                    shell.review_question(&root, &id, cx);
+                })),
             );
         } else {
             let root = repo.root.clone();
@@ -906,21 +924,27 @@ impl Shell {
             let pull = p.clone();
             let primary = p.status().1.is_none();
             row = row.child(
-                t.button(("approve", p.number), "Approve on Local".into(), primary)
-                    .map(crate::hit!("Approve"))
-                    .when(!primary, |button| {
-                        button.border_1().border_color(rgb(t.muted))
-                    })
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        cx.stop_propagation();
-                        shell.pull_click(&format!("Approve #{}", pull.number));
-                        if shell
-                            .decision_checkout()
-                            .is_some_and(|r| watched == r.watched())
-                        {
-                            shell.approve(&root, &pull, cx);
-                        }
-                    })),
+                (if primary {
+                    crate::kit::primary
+                } else {
+                    crate::kit::secondary
+                })(
+                    t,
+                    ("approve", p.number),
+                    "Approve on Local".into(),
+                    crate::kit::State::Rest,
+                )
+                .map(crate::hit!("Approve"))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    cx.stop_propagation();
+                    shell.pull_click(&format!("Approve #{}", pull.number));
+                    if shell
+                        .decision_checkout()
+                        .is_some_and(|r| watched == r.watched())
+                    {
+                        shell.approve(&root, &pull, cx);
+                    }
+                })),
             );
         }
         row
