@@ -175,7 +175,7 @@ reopen, a hand-written ticket, a check warning and a repair that preserves Notes
 ## Risk or cost
 Old scripts that file only a title will fail. Update callers and fixtures before enabling the rule.
 ## Visual change
-Yes
+No
 ```
 
 ### 3. Show the full scope on Work approvals
