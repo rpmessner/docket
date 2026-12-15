@@ -651,7 +651,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Documents,
         "doc",
-        "Find where documents belong.",
+        "Find document paths or read a build loop.",
         "<command>",
         GROUP,
         NEXT,
@@ -670,6 +670,16 @@ pub(crate) static COMMANDS: &[Command] = &[
             "doc path note research search-index"
         ],
         "Bare path on a terminal or when piped. --json gives an object with path."
+    ),
+    command!(
+        Documents,
+        "doc show",
+        "Read a build loop as JSON.",
+        "loop <ticket-id>",
+        "Reads builds/<ticket-id>/loop.md in the main checkout. State describes\nthe recorded launch phase, not whether a terminal is still running.",
+        &[],
+        ["doc show loop app-1 --json", "doc show loop app-2"],
+        "JSON object with build fields, dated entries and unknown lines."
     ),
     command!(
         Write,

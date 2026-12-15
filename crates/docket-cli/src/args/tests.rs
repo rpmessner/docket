@@ -56,6 +56,7 @@ fn catalog_routes_keep_their_jobs() {
         (Write, "step done ID --owner"),
         (Write, "step cannot-do ID --reason busy --owner"),
         (Documents, "doc path brief ID"),
+        (Documents, "doc show loop ID --json"),
         (
             Questions,
             "question new --ticket ID --kind text --title test --ask why",
@@ -82,11 +83,9 @@ fn catalog_routes_keep_their_jobs() {
     for (job, line) in cases {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
         let request = parse(&input).expect(line);
-        assert!(
-            matches!(&request, Request::Run(args) if args.cmd.job == job),
-            "{line}"
-        );
+        assert!(matches!(&request, Request::Run(_)), "{line}");
         if let Request::Run(args) = request {
+            assert_eq!(args.cmd.job, job, "{line}");
             covered.insert(args.cmd.path);
         }
     }
