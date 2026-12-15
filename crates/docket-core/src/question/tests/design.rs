@@ -19,6 +19,15 @@ Which badge?
 }
 
 #[test]
+fn legacy_questions_still_reject_design_metadata_even_null() {
+    let text = include_str!("../../../../../questions/docket-q-a803719ba89b740d.md");
+    for field in ["design_options", "supersedes"] {
+        let bad = text.replacen('{', &format!("{{\"{field}\":null,"), 1);
+        assert!(Question::decode(&bad).is_err());
+    }
+}
+
+#[test]
 fn replay_owner_pick_bound_to_canonical_proposal() {
     let q = Question::decode(&picked()).expect("valid design pick");
     assert!(!q.approves(IMAGE, HASH, true));

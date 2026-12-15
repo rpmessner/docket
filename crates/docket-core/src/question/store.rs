@@ -78,6 +78,18 @@ impl Questions {
         text: &str,
     ) -> Result<Question, RepositoryError> {
         let q = Question::decode(text).map_err(|e| io(path, e))?;
+        // There were no legacy design records. Never trust one from Git,
+        // including during migration into the shared store.
+        if q.header.kind == super::Kind::Design
+            && !path
+                .parent()
+                .is_some_and(|dir| dir.ends_with(".git/docket/questions"))
+        {
+            return Err(invalid(
+                path,
+                "design questions require the clone's shared store",
+            ));
+        }
         if !valid_question_id(&q.header.id)
             || path.file_stem() != Some(q.header.id.as_ref())
             || !q.header.id.starts_with(&format!("{prefix}-q-"))

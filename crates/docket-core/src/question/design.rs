@@ -61,7 +61,11 @@ fn segment(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 fn image(url: &str, ticket: &str, change: &str) -> bool {
-    let Some((home, path)) = url.split_once("/blob/") else {
+    let Some(path) = url
+        .strip_prefix("https://github.com/")
+        .and_then(|s| s.splitn(3, '/').nth(2))
+        .and_then(|s| s.strip_prefix("blob/"))
+    else {
         return false;
     };
     let Some((sha, rest)) = path.split_once('/') else {
@@ -73,8 +77,7 @@ fn image(url: &str, ticket: &str, change: &str) -> bool {
     else {
         return false;
     };
-    home.starts_with("https://github.com/")
-        && sha.len() == 40
+    sha.len() == 40
         && sha
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
@@ -83,12 +86,13 @@ fn image(url: &str, ticket: &str, change: &str) -> bool {
 
 impl DesignOptions {
     pub(super) fn same_repo(&self, home: &str) -> bool {
+        let prefix = format!("{home}/blob/");
         let Self(mapping) = self;
         mapping.0.iter().all(|(_, changes)| {
             changes.0.iter().all(|(_, urls)| {
                 urls.iter().all(|url| {
-                    url.split_once("/blob/")
-                        .is_some_and(|(base, _)| base.eq_ignore_ascii_case(home))
+                    url.get(..prefix.len())
+                        .is_some_and(|base| base.eq_ignore_ascii_case(&prefix))
                 })
             })
         })
@@ -134,8 +138,9 @@ impl DesignOptions {
                 }
             }
         }
-        if seen.is_empty() {
-            return Err(Error::other("design requires a pictured option"));
+        // Match the pull viewer's COUNT without depending on the window.
+        if !(1..=16).contains(&seen.len()) {
+            return Err(Error::other("design requires 1 to 16 images"));
         }
         Ok(seen.len())
     }

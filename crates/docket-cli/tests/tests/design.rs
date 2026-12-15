@@ -43,6 +43,47 @@ fn refused(repo: &Repo, args: &[String]) {
 }
 
 #[test]
+fn tracked_files_cannot_supply_design_approval() {
+    let repo = setup();
+    let id = create(&repo, &proposal());
+    repo.ok(&["answer", &id, "--owner", "--pick", "Blue"]);
+    let legacy = repo.cwd.join("questions");
+    std::fs::create_dir(&legacy).expect("legacy");
+    let file = format!("{id}.md");
+    std::fs::rename(
+        repo.cwd.join(".git/docket/questions").join(&file),
+        legacy.join(file),
+    )
+    .expect("simulate legacy");
+    repo.refused(&["show", &id]);
+    repo.refused(&["ls"]);
+}
+
+#[test]
+fn reject_excess_images_and_out_of_order_evidence() {
+    let repo = setup();
+    let mut args = proposal();
+    args.truncate(args.len().saturating_sub(4));
+    let mut urls = Vec::new();
+    for n in 0..17 {
+        let url = IMAGE.replace("a.png", &format!("{n}.png"));
+        args.extend(["--evidence".into(), url.clone()]);
+        urls.push(url);
+    }
+    let mapping = |items: &[String]| format!(r#"{{"Blue":{{"badge":{items:?}}},"Neither":{{}}}}"#);
+    args.extend(["--design-options".into(), mapping(&urls)]);
+    refused(&repo, &args);
+    args.truncate(args.len().saturating_sub(4));
+    urls.truncate(16);
+    urls.reverse();
+    args.extend(["--design-options".into(), mapping(&urls)]);
+    refused(&repo, &args);
+    urls.reverse();
+    *args.last_mut().expect("mapping") = mapping(&urls);
+    let _id = create(&repo, &args);
+}
+
+#[test]
 fn invalid_design_evidence_never_publishes() {
     let repo = setup();
     for url in [
@@ -104,6 +145,26 @@ fn agent_answers_multi_picks_and_text_never_approve() {
     let verdict = show(&repo, &id);
     assert!(!verdict.design_approved);
     assert!(verdict.approved_option.is_none());
+}
+
+#[test]
+fn broken_chain_fails_closed_on_replay() {
+    let repo = setup();
+    let id = create(&repo, &proposal());
+    repo.ok(&["answer", &id, "--owner", "--pick", "Blue"]);
+    let next = replace(&repo, &id);
+    let path = repo.cwd.join(format!(".git/docket/questions/{next}.md"));
+    let record = std::fs::read_to_string(&path).expect("successor");
+    for bad in [
+        record.replace(&id, "test-q-0123456789abcdef"),
+        record.replace(&id, &next),
+        record.replace("test-1", "test-2"),
+    ] {
+        std::fs::write(&path, bad).expect("bad successor");
+        repo.refused(&["show", &id]);
+        repo.refused(&["ls"]);
+        repo.refused(&["reopen", &id, "--owner"]);
+    }
 }
 
 #[test]

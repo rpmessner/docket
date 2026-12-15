@@ -31,9 +31,17 @@ pub struct Entry {
     pub remote_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub by: Option<crate::Role>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub proposal: Option<String>,
 }
 
@@ -59,9 +67,17 @@ pub struct Header {
     pub title: String,
     pub kind: Kind,
     pub options: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub design_options: Option<super::DesignOptions>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub supersedes: Option<String>,
     pub recommendation: Option<String>,
     pub asked_by: Option<Asker>,
@@ -79,6 +95,14 @@ pub struct Question {
     pub ask: String,
     pub evidence: Vec<String>,
     pub history: Vec<Entry>,
+}
+
+// An absent design field is fine. Explicit null must not make previously
+// rejected metadata readable on a legacy confirmation.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 impl Action {
