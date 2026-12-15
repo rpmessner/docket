@@ -16,7 +16,7 @@ On macOS, `open_beneath` pins the supplied root and opens one name at a time wit
 
 Each snapshot arms `Watch` before reading. Linux uses inotify. On macOS, `notify` restarts a stream when adding paths, so the backend keeps existing streams running and adds a stream only for a tree not already covered. It includes the parent to catch directory replacement and filters events to registered directories and their immediate children. For missing directories it registers the nearest existing ancestor.
 
-An edit, rename or dropped batch wakes the window for a full reread with fresh watches. Events arriving during a read coalesce into one pending refresh. Watch errors appear as notices without discarding readable tickets. `cargo test --locked -p docket-platform --features window` exercises the boundary. On macOS it also reports edit-to-reread times and one minute of idle CPU and resident memory in an isolated test process, not a rendered window.
+An edit, rename or dropped batch wakes the window for a full reread with fresh watches. Events arriving during a read coalesce into one pending refresh. Watch errors appear as notices without discarding readable tickets. `cargo test --locked -p docket-platform --features window` exercises the boundary. On macOS it also reports edit-to-reread times and one minute of idle wakes, CPU and resident memory in an isolated test process, not a rendered window. These idle numbers are diagnostic: FSEvents can deliver setup events after registration. A separate test feeds unrelated paths directly to the watcher and checks for zero wakes, then one wake for a burst of matching edits.
 
 ## Inventory before the move
 
