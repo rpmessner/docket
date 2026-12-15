@@ -998,6 +998,15 @@ Screen states and their words:
     reserving columns for lanes empty across the filtered board. At 658 × 689 the first
     card starts in the top third in the normal single-project view.
 
+    (docket-4kb.4) The Board map shows one epic per row, with its number and aligned
+    state counts. Graph keeps its grid. In the ticket view, stack cards by state across
+    epics, keeping each epic's order within a lane. Show the ticket number, the List's
+    green circle-check for approval, the wrapping title and any dependency or wait detail.
+    Tab moves between cards; Enter or Space opens the focused ticket. **Show Done**
+    adds a lane with the existing recent closures and per-epic **View all** links.
+    Keep a single active epic's clickable progress header above the lanes. With multiple
+    rows, put the active epic links below the finished summary instead.
+
     Board tiles use Graph groups and progress, but count only Board cards in Blocked,
     Ready, Building and Done order. Parked children contribute to progress, not lanes.
     Omit empty lane grids and omit the Done count when it differs from closed children.
