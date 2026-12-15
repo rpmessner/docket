@@ -1,4 +1,5 @@
 //! Durable, local pull decisions. Never open a question store.
+pub mod receipt;
 pub mod sent_back;
 use crate::forge::pull_identity;
 use serde::{Deserialize, Serialize};
@@ -116,31 +117,18 @@ impl Approval {
         }
         Ok(Some(record))
     }
-
-    /// Publish once so racing windows cannot both notify the coordinator.
-    /// # Errors
-    /// Returns an error for invalid URLs, duplicate decisions or filesystem failures.
-    pub fn publish(root: &Path, url: &str, head: &str) -> io::Result<()> {
-        if !valid_head(head) {
-            return Err(io::Error::other("Invalid approval head"));
-        }
-        let file = path(url)?.with_extension("").join(format!("{head}.json"));
-        let dir = prepare(root, &file)?;
-        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-        serde_json::to_writer_pretty(
-            &mut temp,
-            &Self::accepted(url, jiff::Timestamp::now().to_string(), Some(head.into())),
-        )?;
-        temp.as_file().sync_all()?;
-        drop(temp.persist_noclobber(&file).map_err(|e| e.error)?);
-        fs::File::open(dir)?.sync_all()
-    }
 }
 
 fn prepare<'a>(root: &Path, file: &'a Path) -> io::Result<&'a Path> {
     let dir = file
         .parent()
         .ok_or_else(|| io::Error::other("No approval directory"))?;
+    outside_checkout(root, dir)?;
+    fs::create_dir_all(dir)?;
+    Ok(dir)
+}
+
+fn outside_checkout(root: &Path, dir: &Path) -> io::Result<()> {
     let root = root.canonicalize()?;
     for parent in dir.ancestors() {
         if parent.try_exists()? {
@@ -152,6 +140,5 @@ fn prepare<'a>(root: &Path, file: &'a Path) -> io::Result<&'a Path> {
             break;
         }
     }
-    fs::create_dir_all(dir)?;
-    Ok(dir)
+    Ok(())
 }

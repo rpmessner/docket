@@ -2,9 +2,86 @@
 
 The owner chose B in docket-q-88a102cd1dc3aebb: "One record for every pull request approval".
 Use one receipt format, keep the two storage locations and give both guards one
-live `docket pull show <url>`. These are proposed changes, not installed behavior.
+live `docket pull show <url>`.
 
-## What the button does now
+## Contract for the guards
+
+Run the trusted installed `docket pull show URL --json` in the uniquely resolved
+configured checkout, with the same trusted config, Git and data roots. Resolve
+one literal GitHub pull target to its exact canonical HTTPS URL. Require one
+matching origin (canonical checkout path; repos wins over watch on overlap).
+Refuse watch-only until both guards pass identical exact-version tests.
+
+Require exit 0 and stdout containing exactly one JSON object with exactly these
+five top-level keys (order immaterial, no duplicates). This is the only allow:
+
+```json
+{"version":1,"pull":"https://github.com/demo/alpha/pull/7","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","approved":true,"reason":"owner_approved"}
+```
+
+Require integer 1, exact target URL, 40 lowercase hex characters equal to the
+single literal `--match-head-commit` argument, boolean true and the exact reason.
+Docket checks live GitHub URL, OPEN and head and validates the owner's window
+receipt at that key. Permit only an immediate server-pinned merge. Reject missing
+or duplicate pins, deferred merges and any route without server enforcement.
+If a push wins, GitHub must refuse; never retry without a fresh check and pin.
+
+Exit 0 with `approved:false` (missing, stale, closed or unconfigured) refuses.
+Unknown head is null. Lookup, validation or transport failures exit nonzero.
+Refuse every other result including old nested verdicts, malformed output,
+timeouts and failed commands or hooks even with empty stderr. No fallback to
+questions, notices, cached rows or legacy receipts. Pause merges throughout
+installation and rollback; resume only after both active paths pass comparison.
+
+## Cutover (docket-of9)
+
+Owner decision docket-q-99f1a8141e5d3755: “Fine: approvals live on the pull request card only”.
+In either mode the window publishes one receipt for the displayed URL and head,
+then sends `[docket pull] Approved. Verify: docket pull show <url> --json` using
+the existing route. No new Answered card, no reopen, no conversion or dual write.
+Existing questions and watched files remain readable as history. Open pulls ask
+again even if an old acceptance names the current head. Send back is independent.
+
+The executable deployment model is `crates/docket-core/tests/cutover.rs`.
+These are installation phases, not a runtime fallback or a new settings file.
+
+| Phase | Window writes | Docket reads for open pulls | Shell and Pi may merge |
+| --- | --- | --- | --- |
+| Legacy | question or legacy watch | legacy | pinned tracked question only |
+| Paused | old until replaced, then v1 | installed version | nothing; coordinator freezes merges even if an old hook would allow |
+| Tracked | v1 | v1 | pinned tracked v1 only, after both guards verified |
+| Both (future) | v1 | v1 | pinned v1 for either mode after watch parity and activation |
+
+Stage all three releases and verify readers before changing the writer. Merge
+release PRs at their approved heads under the old installation before activating
+any component. Pause, install docket and both guards together, rerun verify-merge,
+then resume tracked merges only. On failure or rollback stay paused. An older
+question may still satisfy an old hook; never use it as a fallback after cutover.
+
+## Historical slice 1: read only (docket-uj3)
+
+`pull show <url> --json` keeps the legacy watched fields, including `approved`.
+The new `verdict` object has the five fields below. Its `approved` is true only
+for `owner_approved`. It can disagree with the outer `approved` in either direction.
+Neither guard consumes it yet. Approve still writes the two old formats.
+
+Resolve the configured GitHub origin across `repos` and `watch` by canonical
+checkout path, preferring `repos` for the same path. Two distinct matches are
+ambiguous. No match gives `unconfigured` without contacting GitHub. For one
+match, request `url,state,headRefOid` live. Never use a cached head.
+
+Only `HEAD.json` for the live head is a candidate. Correctly keyed older heads
+are history (`stale` if there is no current record). Check every sibling: a
+second claim for a head or a content/filename mismatch is ambiguous. Bad files,
+symlinks within the store and unknown versions fail closed. No receipt means
+`missing`, even with a valid question. Lookup or validation errors return nonzero;
+known negative answers (missing, stale, closed or unconfigured) return zero.
+`head` is null when lookup fails. Invalid legacy data still fails the old read.
+
+Slice 2 must coordinate protected directories, publication, both guards and
+the final output contract before switching. The rest describes the design.
+
+## What the button did before cutover
 
 At `a2617f6`, `crates/docket-window/src/pulls.rs` routes one click two ways:
 
@@ -34,9 +111,9 @@ check for any match, not exactly one record per URL. For merged history at H,
 `approves(url, H, true)` accepts both; only the second proves which head was approved.
 
 `pull show --json` reads neither question. `approval_store: "watch"` identifies
-its local receipt lookup, not the live verdict proposed below. After merge it still
+its top-level local receipt lookup, not the separate live `verdict`. After merge it still
 returns `approved: false` without a watch receipt and `approved: true` with one.
-It does not check GitHub or establish that the merged head matched the receipt.
+That field does not establish that the merged head matched the receipt.
 
 ## Two choices for the same click
 
@@ -61,7 +138,7 @@ conflicting base, time and delivery → notify. Retry updates delivery for the s
 head. This neither grants nor revokes approval. A fix that moves the head always
 needs approval again.
 
-## One merge check for either choice
+## Original proposal: one merge check for either choice
 
 ```text
 Claude or Pi → shared shell hook → resolve literal target and unique configured origin
@@ -103,11 +180,13 @@ Resume only after `verify-merge` agrees across core, CLI, Python, shell and Pi
 on both modes, including wrong URL, stale head, old data and failed reads.
 On rollback stop merges rather than restoring a weaker reader.
 
-Far pulls stay read-only until [remote R11](remote.md) ships the action. Send
-machine, checkout, URL and displayed head with the owner's intent. The far side
-rechecks the open pull and action eligibility, writes A or B there once and
-notifies there. The merge guard runs there too. Never copy approvals between
-machines. B needs R11's two writers replaced before enabling far clicks.
+Owner decision docket-q-1b583f2a2b3d15ba: Approve stays local. For a pull on
+work_mac, click Approve in the window running on work_mac. Its local window is
+the only writer of the v1 record and its merge guard checks that record there.
+Never copy approvals between machines. [Remote R11](remote.md) permits Send back,
+not approval. The owner flag is a role assertion, not proof of a click. Paired,
+user-present proof is deferred to docket-vbl; no new source or guard verdict is
+accepted here.
 
 ## Why refuse words in questions?
 

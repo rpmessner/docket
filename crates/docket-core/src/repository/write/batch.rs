@@ -125,9 +125,6 @@ impl Repository {
                 return Err(invalid(&root, "Ready work changed. Review the graph"));
             }
             let dir = store.join("go");
-            fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
-            let backups = tempfile::tempdir_in(store).map_err(|e| io(store, e))?;
-            let mut staged = Vec::new();
             let mut marks = BTreeMap::new();
             for id in ids {
                 let path = dir.join(id);
@@ -139,7 +136,8 @@ impl Repository {
                     if ticket.own_go() != receipt.marks.get(id) {
                         return Err(invalid(&path, "Go mark changed. Review the ticket"));
                     }
-                } else if self.get(id) != Some(ticket) {
+                } else if self.get(id) != Some(ticket) || self.hashes.get(id) != repo.hashes.get(id)
+                {
                     return Err(invalid(
                         &path,
                         "Ticket changed. Review it before changing go",
@@ -150,6 +148,15 @@ impl Repository {
                     .map_err(|e| io(&path, e))?;
                 if let Some(mark) = ticket.own_go() {
                     marks.insert(id.clone(), mark.clone());
+                }
+            }
+            // No staging files or directories until every reviewed row passes.
+            fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
+            let backups = tempfile::tempdir_in(store).map_err(|e| io(store, e))?;
+            let mut staged = Vec::new();
+            for id in ids {
+                let path = dir.join(id);
+                if let Some(mark) = marks.get(id) {
                     let text = store::encode(&path, mark)?;
                     let temp = Self::stage(&path, &text, false, "")?.into_temp_path();
                     staged.push((path, Some(temp), backups.path().join(id)));

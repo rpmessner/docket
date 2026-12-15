@@ -17,6 +17,7 @@ pub fn window_options(bounds: WindowBounds) -> WindowOptions {
 
 struct FontPolicy {
     platform: &'static str,
+    bundled_ui: Option<&'static str>,
     code: &'static [&'static str],
     prose: &'static [&'static str],
     code_fallback: &'static str,
@@ -25,6 +26,7 @@ struct FontPolicy {
 const FONTS: &[FontPolicy] = &[
     FontPolicy {
         platform: "macos",
+        bundled_ui: None,
         code: &["Menlo", "Monaco", "Courier"],
         // GPUI resolves its system alias directly, not via installed family names.
         prose: &[],
@@ -32,9 +34,10 @@ const FONTS: &[FontPolicy] = &[
     },
     FontPolicy {
         platform: "linux",
+        bundled_ui: Some("Geist"),
         code: &[
-            "JetBrainsMono Nerd Font",
             "JetBrains Mono",
+            "JetBrainsMono Nerd Font",
             "DejaVu Sans Mono",
             "Liberation Mono",
             "Noto Sans Mono",
@@ -45,6 +48,16 @@ const FONTS: &[FontPolicy] = &[
     },
 ];
 
+fn policy(platform: &str) -> Option<&'static FontPolicy> {
+    FONTS.iter().find(|row| row.platform == platform)
+}
+
+/// None keeps GPUI's system UI family without registering a bundled face.
+#[must_use]
+pub fn bundled_ui_font() -> Option<&'static str> {
+    policy(std::env::consts::OS)?.bundled_ui
+}
+
 /// Code and body families, in that order, for the host's installed fonts.
 #[must_use]
 pub fn prose_fonts(installed: &[String]) -> (&'static str, &'static str) {
@@ -52,7 +65,7 @@ pub fn prose_fonts(installed: &[String]) -> (&'static str, &'static str) {
 }
 
 fn families(platform: &str, installed: &[String]) -> (&'static str, &'static str) {
-    let Some(policy) = FONTS.iter().find(|row| row.platform == platform) else {
+    let Some(policy) = policy(platform) else {
         return ("monospace", ".SystemUIFont");
     };
     let first = |names: &'static [&'static str]| {
@@ -63,7 +76,11 @@ fn families(platform: &str, installed: &[String]) -> (&'static str, &'static str
     };
     (
         first(policy.code).unwrap_or(policy.code_fallback),
-        first(policy.prose).unwrap_or(".SystemUIFont"),
+        policy
+            .bundled_ui
+            .filter(|name| installed.iter().any(|f| f == name))
+            .or_else(|| first(policy.prose))
+            .unwrap_or(".SystemUIFont"),
     )
 }
 
@@ -74,7 +91,14 @@ mod tests {
 
     #[test]
     fn mac_prose_matches_chrome_even_with_linux_fonts_installed() {
-        let installed = ["JetBrainsMono Nerd Font", "Menlo", "Liberation Sans"].map(String::from);
+        let installed = [
+            "Geist",
+            "JetBrainsMono Nerd Font",
+            "Menlo",
+            "Liberation Sans",
+        ]
+        .map(String::from);
+        assert_eq!(policy("macos").and_then(|p| p.bundled_ui), None);
         let (mono, body) = families("macos", &installed);
         assert_eq!(body, gpui::TextStyle::default().font_family.as_ref());
         assert_eq!(mono, "Menlo");
@@ -92,12 +116,14 @@ mod tests {
     #[test]
     fn host_uses_system_fonts_without_nerd_fonts() {
         let installed = ["DejaVu Sans Mono", "Noto Sans", "Menlo"].map(String::from);
+        assert_eq!(bundled_ui_font(), None);
         assert_eq!(prose_fonts(&installed), ("Menlo", ".SystemUIFont"));
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn host_keeps_linux_preferences_and_fallbacks() {
+        assert_eq!(bundled_ui_font(), Some("Geist"));
         let installed = [
             "Menlo",
             "Noto Sans",
@@ -109,6 +135,14 @@ mod tests {
             prose_fonts(&installed),
             ("JetBrainsMono Nerd Font", "Liberation Sans")
         );
+        let preferred = [
+            "Geist",
+            "JetBrains Mono",
+            "JetBrainsMono Nerd Font",
+            "Noto Sans",
+        ]
+        .map(String::from);
+        assert_eq!(prose_fonts(&preferred), ("JetBrains Mono", "Geist"));
         assert_eq!(prose_fonts(&[]), ("monospace", ".SystemUIFont"));
     }
 

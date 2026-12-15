@@ -1,9 +1,48 @@
+mod widgets;
+pub(crate) use widgets::{Icon, font, mono, prose_fonts};
+
+#[cfg(test)]
+const ROLES: &[(&str, &str, &str)] = &[
+    (
+        "Orange",
+        "Needs you",
+        "Counts, waiting decisions, warnings and idle time",
+    ),
+    ("Yellow", "Working", "Building, pending checks and retries"),
+    (
+        "Green",
+        "Ready",
+        "Ready, mergeable, connected and added lines",
+    ),
+    (
+        "Red",
+        "Stopped",
+        "Blocked, failed, conflicts, sent back, errors and removed lines",
+    ),
+    (
+        "Foreground blend",
+        "Finished",
+        "Closed, approved, delivered and completed progress",
+    ),
+    ("Muted", "Parked", "Backlog, draft and inactive work"),
+    (
+        "Accent",
+        "Action",
+        "Links, primary buttons, focus, selected filters and recommendations",
+    ),
+    ("Cyan", "Identity", "Project initial"),
+];
+
 #[derive(Clone, Copy)]
 pub(super) struct Theme {
     pub background: u32,
     pub foreground: u32,
     pub accent: u32,
     pub surface: u32,
+    pub chrome: u32,
+    pub well: u32,
+    pub needs_you: u32,
+    pub identity: u32,
     pub border: u32,
     pub muted: u32,
     pub closed: u32,
@@ -15,7 +54,11 @@ impl Default for Theme {
             background: 0x001e_1e2e,
             foreground: 0x00cd_d6f4,
             accent: 0x0089_b4fa,
-            surface: 0x0031_3244,
+            surface: blend(0x001e_1e2e, 0x00cd_d6f4, 5),
+            chrome: 0x0016_1622,
+            well: 0x0010_1019,
+            needs_you: 0x00f6_b6ab,
+            identity: 0x0094_e2d5,
             border: 0x0045_475a,
             muted: 0,
             closed: 0,
@@ -42,10 +85,24 @@ impl Theme {
                 .find(|&card| contrast(ink, card, 4.5))
                 .unwrap_or(self.background);
         }
-        let readable =
-            |color| contrast(color, self.background, 4.5) && contrast(color, self.surface, 4.5);
-        // Start two thirds of the way to ink. Move closer on lower-contrast themes.
-        self.muted = (65..=100)
+        for base in [&mut self.chrome, &mut self.well, &mut self.border] {
+            if !contrast(ink, *base, 4.5) {
+                *base = self.background;
+            }
+        }
+        let surfaces = [self.background, self.surface, self.chrome, self.well];
+        let readable = |color| surfaces.iter().all(|&bg| contrast(color, bg, 4.5));
+        // Resolve coloured inks once, including their use inside a tinted pill.
+        let signal = |hue| {
+            (0..=100)
+                .map(|p| blend(hue, ink, p))
+                .find(|&c| readable(c) && contrast(c, blend(self.surface, c, 15), 4.5))
+                .unwrap_or(ink)
+        };
+        self.colors = self.colors.map(signal);
+        self.needs_you = signal(self.needs_you);
+        self.accent = signal(self.accent);
+        self.muted = (72..=100)
             .map(|percent| blend(self.background, ink, percent))
             .find(|&color| readable(color))
             .unwrap_or(ink);
@@ -58,6 +115,25 @@ impl Theme {
             self.closed ^= 1;
         }
         self
+    }
+
+    pub(super) fn wash(self, hue: u32, percent: u32) -> u32 {
+        let tint = blend(self.surface, hue, percent);
+        if contrast(hue, tint, 4.5) {
+            tint
+        } else {
+            self.surface
+        }
+    }
+
+    pub(super) fn on(self, fill: u32) -> u32 {
+        if contrast(self.background, fill, 4.5) {
+            self.background
+        } else if contrast(0, fill, 4.5) {
+            0
+        } else {
+            0x00ff_ffff
+        }
     }
 
     pub(super) fn parse(text: &str) -> Self {
@@ -77,11 +153,17 @@ impl Theme {
             u32::from_str_radix(hex, 16).unwrap_or(default)
         };
         let [building, ready, blocked] = fallback.colors;
+        let background = color("background", fallback.background);
+        let foreground = color("foreground", fallback.foreground);
         Self {
-            background: color("background", fallback.background),
-            foreground: color("foreground", fallback.foreground),
+            background,
+            foreground,
             accent: color("accent", fallback.accent),
-            surface: color("lighter_background", fallback.surface),
+            surface: blend(background, foreground, 5),
+            chrome: color("dark_background", background),
+            well: color("darker_background", background),
+            needs_you: color("orange", fallback.needs_you),
+            identity: color("cyan", fallback.identity),
             border: color("selection", fallback.border),
             colors: [
                 color("yellow", building),
@@ -170,7 +252,52 @@ mod tests {
     #[test]
     fn reads_omarchy_colors_and_falls_back_on_invalid_hex() {
         let t = Theme::parse("accent='#010203'\nred='oops'\ngreen='#bb0011'");
-        assert_eq!(t.accent, 0x0001_0203);
-        assert_eq!(t.colors, [0x00f9_e2af, 0x00bb_0011, 0x00f3_8ba8]);
+        let [building, ready, blocked] = t.colors;
+        assert_eq!(building, 0x00f9_e2af);
+        assert_eq!(blocked, Theme::default().colors[2]);
+        assert_ne!(ready, Theme::default().colors[1]);
+        assert!(contrast(t.accent, t.surface, 4.5));
+    }
+
+    #[test]
+    fn role_table_matches_the_spec() {
+        let table = ROLES
+            .iter()
+            .map(|(source, role, uses)| format!("    | {source} | {role} | {uses} |"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            include_str!("../../../docs/specs/docket.md")
+                .contains(&format!("| --- | --- | --- |\n{table}\n\n"))
+        );
+    }
+
+    #[test]
+    fn signal_ink_is_readable_on_dark_light_and_partial_palettes() {
+        for theme in [
+            Theme::default(),
+            Theme::parse("background='#ffffff'\nforeground='#202030'"),
+            Theme::parse(
+                "background='#eff1f5'\nforeground='#4c4f69'\nyellow='#df8e1d'\norange='#d84e2b'\ngreen='#40a02b'\nred='#d20f39'\naccent='#1e66f5'",
+            ),
+        ] {
+            for hue in theme
+                .colors
+                .into_iter()
+                .chain([theme.accent, theme.needs_you, theme.closed])
+            {
+                for bg in [
+                    theme.background,
+                    theme.surface,
+                    theme.chrome,
+                    theme.wash(hue, 15),
+                ] {
+                    assert!(contrast(hue, bg, 4.5), "{hue:x} on {bg:x}");
+                }
+            }
+            for fill in [theme.accent, theme.identity] {
+                assert!(contrast(theme.on(fill), fill, 4.5));
+            }
+        }
     }
 }

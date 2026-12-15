@@ -107,9 +107,7 @@ pub(super) struct Prose<'a> {
 }
 impl<'a> Prose<'a> {
     pub(super) fn new(theme: Theme, shell: &'a Shell, cx: &'a Context<'a, Shell>) -> Self {
-        static FONTS: std::sync::OnceLock<(&str, &str)> = std::sync::OnceLock::new();
-        let (mono, body) =
-            FONTS.get_or_init(|| docket_platform::prose_fonts(&cx.text_system().all_font_names()));
+        let (mono, body) = crate::theme::prose_fonts(cx);
         Self {
             theme,
             shell,
@@ -354,7 +352,13 @@ impl<'a> Prose<'a> {
                         let mut run = TextStyle::default().to_run(line.len());
                         run.font.family = self.mono.into();
                         run.color = rgb(match (&block.kind, line.as_bytes().first()) {
-                            (Kind::Diff, Some(b'-' | b'@')) => self.theme.muted,
+                            (Kind::Diff, Some(sign @ (b'+' | b'-'))) => {
+                                let [_, added, removed] = self.theme.colors;
+                                let hue = if *sign == b'+' { added } else { removed };
+                                run.background_color = Some(rgb(self.theme.wash(hue, 9)).into());
+                                hue
+                            }
+                            (Kind::Diff, Some(b'@')) => self.theme.accent,
                             _ => self.theme.foreground,
                         })
                         .into();
@@ -363,7 +367,8 @@ impl<'a> Prose<'a> {
                     .collect();
                 row.child(
                     area.rounded_md()
-                        .bg(rgb(self.theme.background))
+                        .map(crate::hit!("code block"))
+                        .bg(rgb(self.theme.well))
                         .p_2()
                         .font_family(self.mono)
                         .child(self.styled(text.to_owned(), runs, std::convert::identity)),

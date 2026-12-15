@@ -856,7 +856,7 @@ mod tests {
             size,
         };
         let tmp = tempfile::tempdir().expect("state");
-        let mut app = HeadlessAppContext::new(gpui_platform::current_platform(true).text_system());
+        let mut app = HeadlessAppContext::new(docket_platform::headless_text_system());
         let shell = app.new(|_| {
             let mut shell = Shell::empty(Some(Journal(tmp.path().to_owned())));
             shell.model = Some(crate::Model::default());

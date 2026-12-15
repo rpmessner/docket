@@ -88,6 +88,7 @@ mod tests {
             "ls",
             "ages",
             "ready",
+            "branch",
             "capacity",
             "stalled",
             "build-limit",
@@ -152,6 +153,7 @@ mod tests {
     #[test]
     fn first_steps_are_safe_to_follow() {
         let guide = help(&["--skill"]);
+        assert!(guide.contains("exactly one GitHub URL for `origin`"));
         for page in [help(&["help"]), help(&["new", "--help"]), guide.clone()] {
             assert!(page.contains("docket init --prefix app"));
         }

@@ -1,0 +1,241 @@
+use super::{Model, SAMPLE, Session, Write, fs, install, isolated, messages, stub, watch_shot};
+use crate::pulls::tests::HEAD;
+use docket_core::{
+    pull::{
+        receipt::{Store, Verdict},
+        sent_back,
+    },
+    question::{Action, Draft, Kind, Questions},
+};
+const URL: &str = "https://github.com/demo/alpha/pull/158";
+const BASE: &str = "1111111111111111111111111111111111111111";
+const FIX: &str = "Send back for a fix";
+const READY: &str = "Design evidence ready";
+const MISSING: &str = "test-1.1/warning-colours: missing Before";
+
+fn asset(change: &str, name: &str) -> String {
+    format!("https://github.com/demo/alpha/blob/{BASE}/test-1.1/{change}/{name}.png?raw=true")
+}
+fn proposal(store: &Questions) -> (String, String) {
+    let warning = asset("warning-colours", "proposal");
+    let badge = asset("badge", "proposal");
+    let question=store.create_design(Draft{ticket:Some("test-1.1".into()),pull:None,kind:Kind::Design,title:"Which project counter?".into(),ask:"Compare warning-colours and badge.".into(),recommendation:None,options:vec!["One count".into(),"Neither".into()],evidence:vec![warning.clone(),badge.clone()],asked_by:None},serde_json::from_str(&format!(r#"{{"One count":{{"warning-colours":["{warning}"],"badge":["{badge}"]}},"Neither":{{}}}}"#)).unwrap(),None).unwrap();
+    store
+        .respond(&question, Action::Pick(vec!["One count".into()]))
+        .unwrap();
+    let id = question.header.id;
+    let hash = store.show_with_design(&id).unwrap().1.unwrap().proposal;
+    (id, hash)
+}
+fn body(id: &str, hash: &str) -> String {
+    let pair = |name: &str| {
+        format!(
+            "test-1.1/{name} | ![Before]({}) | ![After]({})",
+            asset(name, "before"),
+            asset(name, "after")
+        )
+    };
+    format!(
+        "## Summary\nTickets: test-1.1\nDesign: test-1.1 {id} {hash} One count\nVisual change: test-1.1/warning-colours: Remove colour from failing checks, merge conflicts and requests for fixes. Keep the status in words.\nVisual change: test-1.1/badge: Replace four coloured dots with one count of decisions waiting for you.\n\n## Evidence\nCaptured: {BASE} {HEAD}\n\nChange | Before | After\n---|---|---\n{}\n{}",
+        pair("warning-colours"),
+        pair("badge")
+    )
+}
+fn listing(s: &Session, text: &str, head: &str) {
+    let json = SAMPLE
+        .replace("\"number\":7", "\"number\":158")
+        .replace("pull/7", "pull/158")
+        .replace(
+            "Rebuild index",
+            "Count project decisions and change warning colours",
+        )
+        .replace(HEAD, head)
+        .replace(
+            "\"body\":\"\"",
+            &format!(
+                "\"baseRefOid\":\"{BASE}\",\"body\":{}",
+                serde_json::to_string(text).unwrap()
+            ),
+        );
+    let dir = s.dir.path();
+    stub(
+        dir,
+        &format!(
+            "if [ \"$1\" = api ]; then test ! -f '{0}/fail' || exit 1; exec /bin/cat '{0}/fixture.png'; fi\nprintf '%s' '{json}'",
+            dir.display()
+        ),
+    );
+}
+fn refresh(s: &mut Session, text: &str) {
+    listing(s, text, HEAD);
+    s.hit("Refresh");
+    s.draw();
+}
+fn setup(width: u16, coordinator: bool) -> (Session, Questions, String, String) {
+    let mut s = Session::sized(f32::from(width), 900.);
+    let dir = s.dir.path();
+    let root = dir.join("alpha");
+    fs::File::create_new(root.join("docket.toml"))
+        .unwrap()
+        .write_all(b"prefix='test'\n")
+        .unwrap();
+    let ticket = root.join("tickets/test-1.1.md");
+    let source = fs::read_to_string(&ticket).unwrap();
+    fs::File::create(&ticket)
+        .unwrap()
+        .write_all(source.replace("labels: []", "labels: [design]").as_bytes())
+        .unwrap();
+    image::RgbImage::new(160, 80)
+        .save(dir.join("fixture.png"))
+        .unwrap();
+    let store = Questions::open(&root).unwrap();
+    let (id, hash) = proposal(&store);
+    let mut config = tempfile::NamedTempFile::new().unwrap();
+    writeln!(config, "repos = ['{0}/alpha']", dir.display()).unwrap();
+    if coordinator {
+        writeln!(config, "[coordinators]\n'{0}/alpha' = 't99'", dir.display()).unwrap();
+    }
+    listing(
+        &s,
+        "## Summary\nOne number per project.\n\n## Evidence\nBefore | After\n---|---\n![badge](https://github.com/demo/alpha/blob/d6c3582/test-1.1/before.png?raw=true) | ![badge](https://github.com/demo/alpha/blob/d6c3582/test-1.1/after.png?raw=true)\n\n**Not verified:** warnings lose colour.",
+        HEAD,
+    );
+    install(&mut s, Model::read(config.path()));
+    if width == 658 {
+        s.hit("Decisions");
+        s.draw();
+    }
+    s.reveal("Pull requests", "›");
+    s.hit("Pull requests");
+    s.draw();
+    let text = body(&id, &hash);
+    (s, store, id, text)
+}
+fn missing(text: &str) -> String {
+    text.replace(
+        &format!("![Before]({})", asset("warning-colours", "before")),
+        "",
+    )
+}
+#[test]
+fn cards() {
+    if !isolated("marked_pull::cards") {
+        return;
+    }
+    for width in [658, 1198] {
+        let (mut s, store, _, text) = setup(width, false);
+        assert!(s.visible("Not ready: 9 items missing"));
+        assert!(!s.visible("Approve"));
+        assert!(s.visible(FIX));
+        watch_shot(&mut s, &format!("missing-{width}"));
+        refresh(&mut s, &missing(&text));
+        assert!(s.visible(MISSING));
+        assert!(!s.visible("Approve"));
+        assert!(s.visible(FIX));
+        watch_shot(&mut s, &format!("one-{width}"));
+        refresh(&mut s, &text);
+        assert!(s.visible(READY));
+        assert!(s.visible("Approve"));
+        watch_shot(&mut s, &format!("ready-{width}"));
+        s.hit("View 4 screenshots · 2 pairs");
+        s.draw();
+        assert!(s.state().viewer.is_some());
+        s.list_key("escape");
+        s.draw();
+        let receipts = Store::local(URL, store.root(), false).unwrap();
+        assert_eq!(receipts.check(HEAD), Verdict::Missing);
+        listing(&s, &missing(&text), HEAD);
+        s.hit("Approve");
+        s.draw();
+        assert_eq!(receipts.check(HEAD), Verdict::Missing);
+        assert!(s.visible(MISSING));
+        assert_eq!(sent_back::list(Some(URL)).unwrap(), []);
+        refresh(&mut s, &text);
+        s.hit("Approve");
+        s.draw();
+        assert_eq!(receipts.check(HEAD), Verdict::OwnerApproved);
+    }
+}
+#[test]
+fn send_back() {
+    if !isolated("marked_pull::send_back") {
+        return;
+    }
+    let (mut s, store, _, text) = setup(658, true);
+    refresh(&mut s, &missing(&text));
+    s.hit(FIX);
+    s.draw();
+    let record = sent_back::read(URL, HEAD).unwrap().unwrap();
+    assert_eq!(record.design_gaps, [MISSING]);
+    assert_eq!(record.checks, []);
+    assert!(messages().contains("missing Before"), "{}", messages());
+    assert_eq!(
+        Store::local(URL, store.root(), false).unwrap().check(HEAD),
+        Verdict::Missing
+    );
+    refresh(&mut s, &text);
+    assert!(s.visible("Approve"));
+}
+#[test]
+fn two_marked_tickets_and_a_late_label() {
+    if !isolated("marked_pull::two_marked_tickets_and_a_late_label") {
+        return;
+    }
+    let (mut s, store, _, text) = setup(658, false);
+    let text = text.replace("Tickets: test-1.1", "Tickets: test-1.1, test-1");
+    refresh(&mut s, &text);
+    assert!(s.visible(READY));
+    let file = store.root().join("tickets/test-1.md");
+    let source = fs::read_to_string(&file).unwrap();
+    fs::File::create(file)
+        .unwrap()
+        .write_all(source.replace("labels: []", "labels: [design]").as_bytes())
+        .unwrap();
+    s.hit("Approve");
+    s.draw();
+    assert_eq!(
+        Store::local(URL, store.root(), false).unwrap().check(HEAD),
+        Verdict::Missing
+    );
+    assert!(!s.visible("Approve"));
+    assert!(s.visible("test-1: missing current approval for Design"));
+    assert!(s.visible(FIX));
+}
+
+#[test]
+fn recheck() {
+    if !isolated("marked_pull::recheck") {
+        return;
+    }
+    let (mut s, store, id, text) = setup(1198, false);
+    let fail = s.dir.path().join("fail");
+    fs::File::create_new(&fail).unwrap();
+    refresh(&mut s, &text);
+    assert!(s.visible("Retry design"));
+    assert!(!s.visible("Approve"));
+    watch_shot(&mut s, "failed-1198");
+    fs::remove_file(fail).unwrap();
+    s.hit("Retry design");
+    s.draw();
+    assert!(s.visible(READY));
+    let receipts = Store::local(URL, store.root(), false).unwrap();
+    stub(s.dir.path(), "exit 1");
+    s.hit("Refresh");
+    s.draw();
+    assert!(!s.visible("Approve"));
+    assert!(s.visible("Retry design"));
+    refresh(&mut s, &text);
+    listing(&s, &text, BASE);
+    s.hit("Approve");
+    s.draw();
+    assert!(!s.visible("Approve"));
+    assert_eq!(receipts.check(HEAD), Verdict::Missing);
+    refresh(&mut s, &text);
+    store
+        .change(&id, Action::Reopen, Some(docket_core::Role::Owner))
+        .unwrap();
+    s.hit("Approve");
+    s.draw();
+    assert!(!s.visible("Approve"));
+    assert_eq!(receipts.check(HEAD), Verdict::Missing);
+}

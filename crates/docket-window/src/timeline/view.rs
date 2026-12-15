@@ -5,6 +5,29 @@ use gpui::{
     SharedString, div, prelude::*, px, rgb,
 };
 
+impl Timeline {
+    pub(crate) fn far_track(item: &docket_core::remote::TicketRow, span: i32, t: Theme) -> Div {
+        let age = |day: &str| docket_core::ages::days_ago(&item.today, day);
+        let row = Row {
+            id: item.id.clone(),
+            title: item.title.clone(),
+            age: item.age_days,
+            idle: item.effective_idle_days,
+            commit: item.last_commit.as_deref().and_then(age),
+            note: item.last_note.as_deref().and_then(age),
+            since: item.status_since.as_deref().and_then(age),
+            single: false,
+        };
+        let axis = Axis {
+            days: span,
+            total: span,
+            width: 290,
+            near: 0,
+        };
+        div().relative().h(px(64.)).child(row.track(axis, t))
+    }
+}
+
 fn pixels(n: i32) -> Pixels {
     Pixels::from(f64::from(n))
 }
@@ -101,6 +124,7 @@ impl Shell {
 }
 impl Axis {
     fn legend<'a>(self, rows: impl Iterator<Item = &'a Row>, t: Theme) -> Option<Div> {
+        let [_, ready, _] = t.colors;
         let visible = |days| self.visible(days);
         let mut created = false;
         let mut note = false;
@@ -118,12 +142,12 @@ impl Axis {
         let keys = [
             ("○ Created", t.foreground, created),
             ("◆ Last note", t.foreground, note),
-            ("● Last commit", t.foreground, commit),
-            ("▪ Status since", t.muted, since),
-            ("━ Idle", t.muted, idle),
+            ("● Last commit", t.accent, commit),
+            ("▪ Status since", ready, since),
+            ("━ Idle", t.needs_you, idle),
         ];
         let mut legend = strip()
-            .h(px(34.))
+            .h(px(26.))
             .px_4()
             .gap_2()
             .text_xs()
@@ -259,8 +283,8 @@ impl Row {
         match graph::state(repo, ticket, live) {
             State::Closed => ("Closed", t.closed),
             _ if ticket.is_backlogged() => ("Backlog", t.muted),
-            _ if repo.owner_hold(&self.id, live).is_some() => ("Waiting on you", t.foreground),
-            _ if graph::stale_claim(ticket, live) => ("claimed, nothing running", t.foreground),
+            _ if repo.owner_hold(&self.id, live).is_some() => ("Waiting on you", t.needs_you),
+            _ if graph::stale_claim(ticket, live) => ("claimed, nothing running", t.needs_you),
             _ if ticket.ticket_type == TicketType::Epic => ("Epic", t.foreground),
             State::Building => ("Building", building),
             State::Ready => ("Ready", ready),
@@ -386,7 +410,7 @@ impl Row {
                         .top(pixels(LINE - 2))
                         .w(pixels(axis.width.saturating_sub(x)))
                         .h(px(4.))
-                        .bg(rgb(t.muted)),
+                        .bg(rgb(t.needs_you)),
                 );
         }
         if axis.visible(self.age) {
@@ -411,12 +435,13 @@ impl Row {
                     .top(pixels(LINE - 4))
                     .size(px(8.))
                     .rounded_full()
-                    .bg(rgb(t.foreground)),
+                    .bg(rgb(t.accent)),
             );
         }
         self.annotations(track, axis, t)
     }
     fn annotations(&self, mut track: Div, axis: Axis, t: Theme) -> Div {
+        let [_, ready, _] = t.colors;
         // Separate coincident events without losing their date on the track.
         let stem = |days, y, color| {
             div()
@@ -442,13 +467,13 @@ impl Row {
             );
         }
         if let Some(days) = self.since.filter(|d| axis.visible(*d)) {
-            track = track.child(stem(days, LINE, t.muted)).child(
+            track = track.child(stem(days, LINE, ready)).child(
                 div()
                     .absolute()
                     .left(pixels(axis.x(days).saturating_sub(3)))
                     .top(pixels(LINE + 8))
                     .size(px(6.))
-                    .bg(rgb(t.muted)),
+                    .bg(rgb(ready)),
             );
         }
         track

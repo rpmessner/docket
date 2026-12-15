@@ -32,9 +32,11 @@ mod journal;
 mod list;
 mod machines;
 mod markdown;
+mod menu;
 mod model;
 mod navigation;
 mod overview;
+mod paired;
 mod prose;
 mod pulls;
 mod questions;
@@ -79,6 +81,7 @@ struct Shell {
     repo: usize,
     scope: scope::Scope,
     picker: view::Picker,
+    popup: menu::Popup,
     inboxes: std::collections::BTreeMap<PathBuf, questions::Inbox>,
     review: Option<docket_core::onboarding::Request>,
     review_error: Option<String>,
@@ -102,6 +105,7 @@ struct Shell {
     backlog: backlog::Panel,
     evidence: evidence::Evidence,
     viewer: Option<viewer::Viewer>,
+    screenshot_mode: paired::mode::State,
     screen: State,
     desk: desk::Desk,
     divider: divider::Divider,
@@ -186,6 +190,7 @@ impl Shell {
                 shell.activate_pulls(cx);
             } else {
                 shell.cancel_divider();
+                shell.popup.dismiss();
                 cx.notify();
             }
         })
@@ -235,7 +240,9 @@ impl Shell {
             scope: scope::Scope::Project,
             inboxes: std::collections::BTreeMap::default(),
             picker: view::Picker::load(journal.as_ref()),
+            popup: menu::Popup::default(),
             divider: divider::Divider::load(journal.as_ref()),
+            screenshot_mode: paired::mode::load(journal.as_ref()),
             selection: selection::Selection::default(),
             desk_focus: None,
             divider_focus: None,
