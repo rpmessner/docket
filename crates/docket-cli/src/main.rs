@@ -7,6 +7,7 @@ mod doc;
 mod graph;
 mod help;
 mod output;
+mod pull;
 mod question;
 mod remote;
 mod stalled;
@@ -184,30 +185,11 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             }
         }
         Job::Read if args.cmd.path == "pull show" => {
-            #[derive(serde::Serialize)]
-            struct Missing<'a> {
-                pull: &'a str,
-                approved: bool,
-            }
             let url = args
                 .words
                 .first()
                 .ok_or_else(|| usage("missing pull URL"))?;
-            let record = docket_core::pull::Approval::read(url)?;
-            match (json, record) {
-                (true, Some(record)) => watch_json(record),
-                (true, None) => watch_json(Missing {
-                    pull: url,
-                    approved: false,
-                }),
-                (false, Some(record)) => writeln!(
-                    io::stdout().lock(),
-                    "{url}: approved by owner in window at {}",
-                    record.at
-                ),
-                (false, None) => writeln!(io::stdout().lock(), "{url}: not approved"),
-            }
-            .map_err(CliError::Stdout)?;
+            return pull::show(url, json);
         }
         Job::Read if args.cmd.path == "check" => {
             return check::run(&checkout()?, &args);
@@ -216,19 +198,6 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Read => read(&args)?,
     }
     Ok(ExitCode::SUCCESS)
-}
-
-fn watch_json<T: serde::Serialize>(decision: T) -> io::Result<()> {
-    #[derive(serde::Serialize)]
-    struct Report<T> {
-        approval_store: &'static str,
-        #[serde(flatten)]
-        decision: T,
-    }
-    output::json(&Report {
-        approval_store: "watch",
-        decision,
-    })
 }
 
 fn coordinator(json: bool) -> Result<(), CliError> {

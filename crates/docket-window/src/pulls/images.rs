@@ -17,6 +17,25 @@ use std::{
 const LIMIT: u64 = 8 * 1024 * 1024;
 const COUNT: usize = 16;
 
+// Derive the card state from the reader's pictures, never a second load queue.
+docket_fsm::machine! {
+    states { Idle, Loading, Ready, Failed }
+    events { Click, Loaded, Unavailable }
+    effects { Fetch, Show }
+    refusals { Busy, Stale }
+    transitions {
+        Idle | Failed + Click => Loading / [Fetch];
+        Ready + Click => Ready / [Show];
+        Loading + Loaded => Ready / [Show];
+        Loading + Unavailable => Failed / [];
+    }
+    refuse {
+        Loading + Click => Busy;
+        Idle | Ready | Failed + Loaded => Stale;
+        Idle | Ready | Failed + Unavailable => Stale;
+    }
+}
+
 fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, &'static str> {
     use image::ImageDecoder;
     let format = image::guess_format(bytes).map_err(|_error| "Unknown image")?;
@@ -94,8 +113,112 @@ pub(super) struct Description {
     pub(super) blocks: Arc<[Block]>,
     pictures: Vec<(String, Option<Arc<RenderImage>>)>,
     completed: usize,
+    // Only a resting-card request should open the viewer on completion.
+    card: Option<(String, String)>,
 }
+
+fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
+    let mut urls = Vec::new();
+    for block in blocks {
+        let mut collect = |span: &markdown::Span| {
+            if urls.len() < COUNT
+                && span.image
+                && let Some(url) = &span.style.link
+                && endpoint(url).is_some()
+                && !urls.contains(url)
+            {
+                urls.push(url.clone());
+            }
+        };
+        block.spans.iter().for_each(&mut collect);
+        if let Kind::Table(rows) = &block.kind {
+            rows.iter().flatten().flatten().for_each(collect);
+        }
+    }
+    urls
+}
+
+pub(super) fn screenshot_count(source: &str) -> usize {
+    screenshot_urls(&markdown::parse(source)).len()
+}
+
+impl Description {
+    fn matches_card(&self, p: &super::Pull) -> bool {
+        self.card.as_ref().is_some_and(|(url, head)| {
+            url == &p.url && head == &p.head_ref_oid && self.source == p.body
+        })
+    }
+
+    fn first_loaded(&self) -> Option<String> {
+        self.pictures
+            .iter()
+            .find(|(_, image)| image.is_some())
+            .map(|(url, _)| url.clone())
+    }
+
+    fn card_state(&self, p: &super::Pull) -> State {
+        if !self.matches_card(p) {
+            State::Idle
+        } else if self.completed < self.pictures.len() {
+            State::Loading
+        } else if self.pictures.iter().any(|(_, image)| image.is_some()) {
+            State::Ready
+        } else {
+            State::Failed
+        }
+    }
+
+    pub(super) fn card_label(&self, p: &super::Pull) -> (String, usize, bool) {
+        let state = self.card_state(p);
+        let loading = state == State::Loading;
+        let failed = if matches!(state, State::Ready | State::Failed) {
+            self.pictures
+                .iter()
+                .filter(|(_, image)| image.is_none())
+                .count()
+        } else {
+            0
+        };
+        let count = p.screenshots.saturating_sub(failed);
+        let noun = if count == 1 {
+            "screenshot"
+        } else {
+            "screenshots"
+        };
+        let label = if loading {
+            format!("Loading {count} {noun}…")
+        } else if state == State::Failed {
+            if failed == 1 {
+                "Retry screenshot"
+            } else {
+                "Retry screenshots"
+            }
+            .into()
+        } else {
+            format!("View {count} {noun}")
+        };
+        (label, failed, loading)
+    }
+}
+
 impl Shell {
+    fn open_screenshots(&mut self, name: &str) {
+        let loaded = self
+            .pulls
+            .description
+            .pictures
+            .iter()
+            .filter_map(|(u, p)| Some((u.clone(), Arc::clone(p.as_ref()?))))
+            .collect();
+        match crate::viewer::Viewer::screenshots(loaded, name) {
+            Ok(viewer) => {
+                self.desk.image_question = None;
+                self.viewer = Some(viewer);
+            }
+            Err(error) => self.evidence.error = Some(error),
+        }
+    }
+
     pub(crate) fn screenshot(
         &self,
         id: String,
@@ -130,20 +253,7 @@ impl Shell {
                                 .object_fit(gpui::ObjectFit::Contain),
                         )
                         .on_click(cx.listener(move |s, _, _, cx| {
-                            let loaded = s
-                                .pulls
-                                .description
-                                .pictures
-                                .iter()
-                                .filter_map(|(u, p)| Some((u.clone(), Arc::clone(p.as_ref()?))))
-                                .collect();
-                            match crate::viewer::Viewer::screenshots(loaded, &name) {
-                                Ok(viewer) => {
-                                    s.desk.image_question = None;
-                                    s.viewer = Some(viewer);
-                                }
-                                Err(error) => s.evidence.error = Some(error),
-                            }
+                            s.open_screenshots(&name);
                             cx.notify();
                         })),
                 );
@@ -179,7 +289,63 @@ impl Shell {
             .child(format!("Image unavailable · {alt}"))
             .child(link)
     }
+    fn resting_pull(&self, url: &str) -> Option<&super::Pull> {
+        if self.desk.decision == crate::State::Pulls
+            && self.decisions_visible()
+            && !self.all_projects()
+        {
+            self.pull(url)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn card_screenshots(&mut self, url: &str, cx: &mut Context<Self>) {
+        let Some(p) = self.resting_pull(url) else {
+            return;
+        };
+        let state = self.pulls.description.card_state(p);
+        self.card_event(url, state, Event::Click, cx);
+    }
+
+    fn card_event(&mut self, url: &str, state: State, event: Event, cx: &mut Context<Self>) {
+        let Ok(next) = step(state, event) else { return };
+        for effect in next.effects {
+            match effect {
+                Effect::Fetch => {
+                    if let Some(p) = self.resting_pull(url) {
+                        self.load_description(
+                            Arc::clone(&p.body),
+                            Some((p.url.clone(), p.head_ref_oid.clone())),
+                            cx,
+                        );
+                    }
+                }
+                Effect::Show => {
+                    if self.viewer.is_none()
+                        && self.current_card()
+                        && let Some(name) = self.pulls.description.first_loaded()
+                    {
+                        self.open_screenshots(&name);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn current_card(&self) -> bool {
+        let d = &self.pulls.description;
+        d.card
+            .as_ref()
+            .and_then(|(url, _)| self.resting_pull(url))
+            .is_some_and(|p| d.matches_card(p))
+    }
+
     pub(super) fn prepare_description(&mut self, cx: &Context<Self>) {
+        if self.current_card() {
+            return;
+        }
         let source = self
             .desk
             .pull
@@ -187,32 +353,26 @@ impl Shell {
             .and_then(|url| self.pull(url))
             .map_or_else(Arc::default, |p| Arc::clone(&p.body));
         if self.pulls.description.source == source {
+            self.pulls.description.card = None;
             return;
         }
-        let blocks = markdown::parse(&source);
-        let mut pictures = Vec::new();
-        for block in &blocks {
-            let mut collect = |span: &markdown::Span| {
-                if pictures.len() < COUNT
-                    && span.image
-                    && let Some(url) = &span.style.link
-                    && endpoint(url).is_some()
-                    && !pictures.iter().any(|(u, _)| u == url)
-                {
-                    pictures.push((url.clone(), None));
-                }
-            };
-            block.spans.iter().for_each(&mut collect);
-            if let Kind::Table(rows) = &block.kind {
-                rows.iter().flatten().flatten().for_each(collect);
-            }
-        }
-        let urls: Vec<_> = pictures.iter().map(|(u, _)| u.clone()).collect();
+        self.load_description(source, None, cx);
+    }
+
+    fn load_description(
+        &mut self,
+        source: Arc<str>,
+        card: Option<(String, String)>,
+        cx: &Context<Self>,
+    ) {
+        let blocks: Arc<[Block]> = markdown::parse(&source).into();
+        let urls = screenshot_urls(&blocks);
         self.pulls.description = Description {
-            source: Arc::clone(&source),
-            blocks: blocks.into(),
-            pictures,
+            source,
+            blocks: Arc::clone(&blocks),
+            pictures: urls.iter().map(|url| (url.clone(), None)).collect(),
             completed: 0,
+            card,
         };
         if urls.is_empty() {
             return;
@@ -235,7 +395,8 @@ impl Shell {
                 if !this
                     .update(cx, |s, cx| {
                         let d = &mut s.pulls.description;
-                        if !Arc::ptr_eq(&d.source, &source) {
+                        // A second click can start a new request for the same body.
+                        if !Arc::ptr_eq(&d.blocks, &blocks) {
                             return false;
                         }
                         if let Some((_, slot)) = d.pictures.get_mut(i)
@@ -244,7 +405,19 @@ impl Shell {
                             *slot = Some(image);
                         }
                         d.completed = i.saturating_add(1);
-                        cx.notify();
+                        if d.completed == d.pictures.len()
+                            && let Some((url, _)) = &d.card
+                        {
+                            let url = url.clone();
+                            let event = if d.pictures.iter().any(|(_, image)| image.is_some()) {
+                                Event::Loaded
+                            } else {
+                                Event::Unavailable
+                            };
+                            s.card_event(&url, State::Loading, event, cx);
+                        } else {
+                            cx.notify();
+                        }
                         true
                     })
                     .unwrap_or(false)
@@ -260,6 +433,24 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_available_pictures_open_the_slideshow() {
+        use super::{Effect, Event, State, TABLE, step};
+        for row in TABLE {
+            for &from in row.from {
+                let result = step(from, row.event);
+                assert_eq!(result, row.result);
+                assert_eq!(
+                    result.is_ok_and(|next| next.effects.contains(&Effect::Show)),
+                    matches!(
+                        (from, row.event),
+                        (State::Ready, Event::Click) | (State::Loading, Event::Loaded)
+                    )
+                );
+            }
+        }
+    }
+
     #[test]
     fn cache_uses_the_complete_url_and_does_not_store_errors() {
         let tmp = tempfile::tempdir().expect("scratch");
