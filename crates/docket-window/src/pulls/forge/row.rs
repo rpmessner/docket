@@ -109,7 +109,13 @@ impl Pull {
             at: jiff::Timestamp::now().to_string(),
             conflicts_with: (self.mergeable == "CONFLICTING").then(|| self.base_ref_name.clone()),
             checks,
-            design_gaps: self.review.gaps.iter().map(ToString::to_string).collect(),
+            design_gaps: self
+                .review
+                .gaps
+                .iter()
+                .map(ToString::to_string)
+                .chain(self.evidence.reasons())
+                .collect(),
             delivery: Delivery::Unknown,
         }
     }

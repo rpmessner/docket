@@ -13,6 +13,7 @@ mod colours;
 mod design;
 mod divider;
 mod finished;
+mod graph_input;
 mod history;
 mod list;
 mod menu;
@@ -627,6 +628,8 @@ impl Session {
     }
     fn with_shell(shell: Shell, dir: tempfile::TempDir, width: f32, height: f32) -> Self {
         let mut app = HeadlessAppContext::new(docket_platform::headless_text_system());
+        // Existing fixtures replay Linux input, including Alt-arrows and Ctrl-C.
+        app.update(|cx| cx.set_global(docket_platform::KeyMap::Control));
         let shell = app.new(|_| shell);
         let handle = app
             .open_window(size(px(width), px(height)), |_, _| shell.clone())
@@ -720,9 +723,12 @@ impl Session {
         self.shell.update(&mut self.app, |s, _| s.state())
     }
     fn wheel(&mut self, x: f32) {
-        self.scroll_at(x, 12.);
+        self.scroll_delta_at(x, ScrollDelta::Lines(point(0., 1.)));
     }
     fn scroll_at(&mut self, x: f32, delta: f32) {
+        self.scroll_delta_at(x, ScrollDelta::Pixels(point(px(0.), px(delta))));
+    }
+    fn scroll_delta_at(&mut self, x: f32, delta: ScrollDelta) {
         let position = point(px(x), px(350.));
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position,
@@ -730,7 +736,7 @@ impl Session {
         }));
         self.dispatch(PlatformInput::Scroll(ScrollEvent {
             position,
-            delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+            delta,
             ..Default::default()
         }));
     }
@@ -855,7 +861,7 @@ fn evidence_opens_in_place_without_replacing_the_question() {
         session.state().recorded_open.as_deref(),
         root.join("b.png").to_str()
     );
-    session.wheel(825.);
+    session.scroll_at(825., 12.);
     session.draw();
     session.click(680., 350.);
     assert!(session.state().viewer.is_some(), "zoom fills the letterbox");
@@ -2705,9 +2711,9 @@ fn pan_is_one_press_and_one_end_with_the_final_pan() {
 #[test]
 fn scroll_burst_sums_deltas_and_keeps_last_position() {
     let mut test = Session::open();
-    test.wheel(210.);
+    test.scroll_at(210., 12.);
     test.wait(100);
-    test.wheel(230.);
+    test.scroll_at(230., 12.);
     test.wait(151);
     let events = test.records();
     let scrolls: Vec<_> = events

@@ -503,18 +503,10 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if e.keystroke.modifiers
-            != (gpui::Modifiers {
-                alt: true,
-                ..Default::default()
-            })
-        {
+        let Some(docket_platform::Shortcut::History(direction)) =
+            docket_platform::shortcut(cx, &e.keystroke)
+        else {
             return;
-        }
-        let direction = match e.keystroke.key.as_str() {
-            "left" => NavigationDirection::Back,
-            "right" => NavigationDirection::Forward,
-            _ => return,
         };
         cx.stop_propagation();
         w.prevent_default();

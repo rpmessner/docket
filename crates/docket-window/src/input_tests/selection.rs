@@ -48,10 +48,31 @@ impl Session {
         self.app
             .update(|cx| docket_platform::copy_text(cx, "unchanged"));
         self.list_key("ctrl-c");
+        self.clipboard()
+    }
+    pub(super) fn clipboard(&mut self) -> Option<String> {
         self.app
             .update(|cx| docket_platform::paste_item(cx).and_then(|i| i.text()))
     }
 }
+#[test]
+fn command_copy_is_explicit_and_has_no_primary_selection() {
+    let mut s = Session::open();
+    s.app.update(|cx| {
+        cx.set_global(docket_platform::KeyMap::Command);
+        docket_platform::copy_text(cx, "before");
+    });
+    let start = s.text_at("Read me", 0);
+    let end = s.text_at("Read me", 6);
+    s.select_text(start, end);
+    assert_eq!(s.clipboard().as_deref(), Some("before"));
+    assert_eq!(s.app.update(|cx| docket_platform::primary_text(cx)), None);
+    s.list_key("ctrl-c");
+    assert_eq!(s.clipboard().as_deref(), Some("before"));
+    s.list_key("cmd-c");
+    assert_eq!(s.clipboard().as_deref(), Some("Read m"));
+}
+
 #[test]
 fn board_drag_does_not_open_but_small_motion_does() {
     let mut s = Session::sized(1198., 720.);

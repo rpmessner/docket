@@ -5,7 +5,8 @@ use gpui::{AppContext, Context, Window};
 use std::io;
 
 pub(super) fn listen(window: &Window, cx: &Context<Shell>) -> io::Result<()> {
-    let endpoint = Endpoint::bind()?;
+    let endpoint = std::sync::Arc::new(Endpoint::bind()?);
+    endpoint.unlink_on_quit(cx);
     cx.spawn_in(window, async move |this, cx| {
         while let Ok(stream) = endpoint.accept().await {
             let (stream, request) = cx

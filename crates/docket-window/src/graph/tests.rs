@@ -34,6 +34,19 @@ fn pan_is_in_screen_pixels_and_zoom_keeps_the_cursor_fixed() {
 }
 
 #[test]
+fn graph_pinch_keeps_the_same_card_under_the_pointer_even_when_clamped() {
+    let mut camera = Camera::default();
+    let card = point(300, 180);
+    let cursor = point(224, 247);
+    camera.pan(card, cursor);
+    for (delta, percent) in [(2000, 120), (-2500, 90), (30_000, 300), (-9500, 25)] {
+        camera.pinch(cursor, delta);
+        assert_eq!(camera.percent, percent);
+        assert_eq!(camera.project(card), cursor);
+    }
+}
+
+#[test]
 fn fit_obeys_both_axes_and_zoom_limits() {
     let frame = point(800, 360);
     for (extent, percent) in [

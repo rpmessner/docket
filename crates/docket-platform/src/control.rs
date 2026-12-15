@@ -17,8 +17,19 @@ pub fn writer(stream: &Connection) -> io::Result<impl io::Write + '_> {
     Ok(stream)
 }
 
+#[cfg(any(target_os = "macos", test))]
+mod darwin;
+
+/// # Errors
+/// Fails if the Darwin runtime directory cannot be found or verified as private.
+#[cfg(target_os = "macos")]
+pub fn runtime() -> io::Result<PathBuf> {
+    darwin::runtime(env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from))
+}
+
 /// # Errors
 /// Requires an absolute runtime directory.
+#[cfg(not(target_os = "macos"))]
 pub fn runtime() -> io::Result<PathBuf> {
     env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -80,9 +91,11 @@ mod server {
     use super::{Connection, PathBuf, fs, io, runtime};
     use async_io::Async;
     use std::os::unix::{
-        fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
+        fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
         net::UnixListener,
     };
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Hand off the accepted connection to a blocking worker. Keep the reply
     /// channel even when decoding fails so the client gets a protocol error.
@@ -102,21 +115,26 @@ mod server {
     pub struct Endpoint {
         listener: Async<UnixListener>,
         path: PathBuf,
+        identity: (u64, u64),
+        unlinked: AtomicBool,
     }
     impl Drop for Endpoint {
         fn drop(&mut self) {
-            drop(fs::remove_file(&self.path));
+            self.unlink();
         }
     }
     impl Endpoint {
         /// # Errors
         /// Fails if the window cannot bind its private socket.
         pub fn bind() -> io::Result<Self> {
-            let root = runtime()?;
+            Self::bind_in(&runtime()?)
+        }
+
+        fn bind_in(root: &std::path::Path) -> io::Result<Self> {
             fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
-                .create(&root)?;
+                .create(root)?;
             let path = root.join(format!("{}.sock", std::process::id()));
             // One window per process. A previous owner of this PID cannot be alive.
             if path
@@ -126,9 +144,39 @@ mod server {
                 fs::remove_file(&path)?;
             }
             let listener = Async::new(UnixListener::bind(&path)?)?;
-            let endpoint = Self { listener, path };
+            let metadata = path.symlink_metadata()?;
+            let endpoint = Self {
+                listener,
+                path,
+                identity: (metadata.dev(), metadata.ino()),
+                unlinked: AtomicBool::new(false),
+            };
             fs::set_permissions(&endpoint.path, fs::Permissions::from_mode(0o600))?;
             Ok(endpoint)
+        }
+
+        fn unlink(&self) {
+            if !self.unlinked.load(Ordering::Relaxed)
+                && self
+                    .path
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.file_type().is_socket() && (m.dev(), m.ino()) == self.identity)
+                && fs::remove_file(&self.path).is_ok()
+            {
+                self.unlinked.store(true, Ordering::Relaxed);
+            }
+        }
+
+        /// `AppKit` can terminate without dropping the detached accept loop.
+        pub fn unlink_on_quit(self: &Arc<Self>, cx: &gpui::App) {
+            let weak = Arc::downgrade(self);
+            cx.on_app_quit(move |_| {
+                if let Some(endpoint) = weak.upgrade() {
+                    endpoint.unlink();
+                }
+                std::future::ready(())
+            })
+            .detach();
         }
 
         /// # Errors
@@ -140,6 +188,38 @@ mod server {
                     return Ok(Incoming(stream));
                 }
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn quit_unlinks_before_the_listener_drops_and_relaunch_survives_old_drop() {
+            let dir = tempfile::tempdir().expect("runtime");
+            let endpoint = Arc::new(Endpoint::bind_in(dir.path()).expect("bind"));
+            let app = gpui::TestAppContext::single();
+            app.update(|cx| {
+                endpoint.unlink_on_quit(cx);
+                cx.shutdown();
+            });
+            assert!(!endpoint.path.exists());
+            let next = Endpoint::bind_in(dir.path()).expect("relaunch");
+            drop(endpoint);
+            assert!(Connection::connect(&next.path).is_ok());
+            let path = next.path.clone();
+            drop(next);
+            assert!(!path.exists());
+        }
+
+        #[test]
+        fn old_listener_leaves_a_replacement_socket_alone() {
+            let dir = tempfile::tempdir().expect("runtime");
+            let old = Endpoint::bind_in(dir.path()).expect("bind");
+            let next = Endpoint::bind_in(dir.path()).expect("replace");
+            drop(old);
+            assert!(Connection::connect(&next.path).is_ok());
         }
     }
 }

@@ -1,10 +1,16 @@
 //! Host services shared by the command line and the optional desktop window.
 #[cfg(feature = "client")]
 pub mod checkout;
+#[cfg(feature = "window")]
+mod chrome;
+#[cfg(feature = "window")]
+pub use chrome::*;
 #[cfg(feature = "client")]
 pub mod control;
 #[cfg(feature = "window")]
 mod desktop;
+#[cfg(feature = "window")]
+pub mod graph_input;
 #[cfg(feature = "client")]
 pub mod launcher;
 #[cfg(any(

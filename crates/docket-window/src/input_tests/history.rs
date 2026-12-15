@@ -182,6 +182,40 @@ fn alt_arrows_do_not_resize_the_focused_divider() {
 }
 
 #[test]
+fn command_history_keeps_the_draft_and_leaves_option_arrows_to_text() {
+    use gpui::EntityInputHandler;
+    let mut s = Session::open();
+    s.app
+        .update(|cx| cx.set_global(docket_platform::KeyMap::Command));
+    let (store, id) = s.ask(None);
+    s.hit("question badge");
+    let editor = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            editor.update(cx, |input, cx| {
+                input.focus.focus(w, cx);
+                input.replace_text_in_range(None, "draft 🦀", w, cx);
+            });
+        })
+        .expect("type answer");
+    s.draw();
+    s.list_key("alt-left");
+    assert_eq!(s.state().history_position, 1);
+    s.list_key("cmd-[");
+    assert_eq!(s.state().history_position, 0);
+    s.list_key("alt-right");
+    assert_eq!(s.state().history_position, 0);
+    s.list_key("cmd-]");
+    assert_eq!(s.state().question, Some(id.clone()));
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert_eq!(shell.inbox.editors[&id].read(cx).text, "draft 🦀");
+    });
+    assert!(store.show(&id).expect("question").header.answer.is_none());
+}
+
+#[test]
 fn answer_editor_keeps_arrows_and_draft_across_history() {
     use gpui::EntityInputHandler;
     let mut s = Session::open();

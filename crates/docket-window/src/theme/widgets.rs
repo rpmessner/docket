@@ -7,32 +7,24 @@ impl gpui::Global for UiFont {}
 
 pub(crate) fn font(cx: &mut App) -> &'static str {
     if !cx.has_global::<UiFont>() {
-        let bytes = include_bytes!("../assets/Geist.ttf");
-        let loaded = cx
-            .text_system()
-            .add_fonts(vec![std::borrow::Cow::Borrowed(bytes)])
-            .is_ok();
-        cx.set_global(UiFont(if loaded { "Geist" } else { ".SystemUIFont" }));
+        let loaded = docket_platform::bundled_ui_font().filter(|_| {
+            let bytes = include_bytes!("../assets/Geist.ttf");
+            cx.text_system()
+                .add_fonts(vec![std::borrow::Cow::Borrowed(bytes)])
+                .is_ok()
+        });
+        cx.set_global(UiFont(loaded.unwrap_or(".SystemUIFont")));
     }
     cx.global::<UiFont>().0
 }
 
 pub(crate) fn mono(cx: &App) -> &'static str {
-    static MONO: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
-    MONO.get_or_init(|| {
-        let fonts = cx.text_system().all_font_names();
-        [
-            "JetBrains Mono",
-            "JetBrainsMono Nerd Font",
-            "DejaVu Sans Mono",
-            "Liberation Mono",
-            "Noto Sans Mono",
-            "Menlo",
-        ]
-        .into_iter()
-        .find(|name| fonts.iter().any(|f| f == name))
-        .unwrap_or("monospace")
-    })
+    prose_fonts(cx).0
+}
+
+pub(crate) fn prose_fonts(cx: &App) -> (&'static str, &'static str) {
+    static FONTS: std::sync::OnceLock<(&str, &str)> = std::sync::OnceLock::new();
+    *FONTS.get_or_init(|| docket_platform::prose_fonts(&cx.text_system().all_font_names()))
 }
 
 macro_rules! icons {

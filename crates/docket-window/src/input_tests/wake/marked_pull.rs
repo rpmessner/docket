@@ -61,7 +61,10 @@ fn listing(s: &Session, text: &str, head: &str) {
     stub(
         dir,
         &format!(
-            "if [ \"$1\" = api ]; then test ! -f '{0}/fail' || exit 1; exec /bin/cat '{0}/fixture.png'; fi\nprintf '%s' '{json}'",
+            "if [ \"$1\" = api ]; then case \"$4\" in
+              *badge/after.png*) test ! -f '{0}/fail' || exit 1;;
+              *warning-colours/before.png*) test ! -f '{0}/large.png' || exec /bin/cat '{0}/large.png';;
+            esac; exec /bin/cat '{0}/fixture.png'; fi\nprintf '%s' '{json}'",
             dir.display()
         ),
     );
@@ -203,6 +206,77 @@ fn two_marked_tickets_and_a_late_label() {
 }
 
 #[test]
+fn picture_reasons() {
+    if !isolated("marked_pull::picture_reasons") {
+        return;
+    }
+    let large = "Too large: 9,392,320 pixels. Limit: 9,000,000. The coordinator must replace it.";
+    for width in [658, 1198] {
+        for case in ["size", "retry"] {
+            let (mut s, _, _, text) = setup(width, false);
+            if case == "size" {
+                image::GrayImage::new(2396, 3920)
+                    .save(s.dir.path().join("large.png"))
+                    .unwrap();
+            } else {
+                fs::File::create_new(s.dir.path().join("fail")).unwrap();
+            }
+            refresh(&mut s, &text);
+            watch_shot(&mut s, &format!("{case}{width}"));
+            assert!(!s.visible("Approve"));
+            assert!(!s.visible(FIX));
+            for expanded in [false, true] {
+                if expanded {
+                    s.hit("pull row");
+                    s.draw();
+                }
+                assert_eq!(s.visible("Retry design"), case == "retry");
+                assert_eq!(s.visible(large), case == "size");
+                assert_eq!(s.visible("Download failed."), case == "retry");
+            }
+        }
+    }
+}
+
+#[test]
+fn mixed_pictures() {
+    if !isolated("marked_pull::mixed_pictures") {
+        return;
+    }
+    let (mut s, _, _, text) = setup(658, true);
+    image::GrayImage::new(2396, 3920)
+        .save(s.dir.path().join("large.png"))
+        .unwrap();
+    let fail = s.dir.path().join("fail");
+    fs::File::create_new(&fail).unwrap();
+    let gap = text.replace(&format!("![Before]({})", asset("badge", "before")), "");
+    refresh(&mut s, &gap);
+    assert!(s.visible("warning-colours Before"));
+    assert!(s.visible("badge After"));
+    assert!(s.visible("Retry design"));
+    s.hit("Retry design");
+    s.draw();
+    assert!(s.visible("Download failed."));
+    assert!(s.visible("Retry design"));
+    s.hit(FIX);
+    s.draw();
+    let record = sent_back::read(URL, HEAD).unwrap().unwrap();
+    assert!(record.design_gaps.contains(&"test-1.1/warning-colours Before: Too large: 9392320 pixels. Limit: 9000000. The coordinator must replace it.".into()));
+    assert!(
+        record
+            .design_gaps
+            .contains(&"test-1.1/badge After: Download failed.".into())
+    );
+    fs::remove_file(fail).unwrap();
+    s.hit("Retry design");
+    s.draw();
+    assert!(s.visible("warning-colours Before"));
+    assert!(!s.visible("badge After"));
+    assert!(!s.visible("Retry design"));
+    assert!(!s.visible("Approve"));
+}
+
+#[test]
 fn recheck() {
     if !isolated("marked_pull::recheck") {
         return;
@@ -215,7 +289,27 @@ fn recheck() {
     assert!(!s.visible("Approve"));
     watch_shot(&mut s, "failed-1198");
     fs::remove_file(fail).unwrap();
-    s.hit("Retry design");
+    // Draw the click synchronously before the headless executor can finish the fetch.
+    let position = s.bounds("Retry design").center();
+    s.press(position.x.into(), position.y.into());
+    s.app
+        .update(|cx| cx.set_global(crate::input_tests::Targets::default()));
+    s.app
+        .update_window(s.handle.into(), |_, window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    position,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+    assert!(s.visible("Retrying download…"));
+    assert!(!s.visible("Retry design"));
+    s.app.run_until_parked();
     s.draw();
     assert!(s.visible(READY));
     let receipts = Store::local(URL, store.root(), false).unwrap();
@@ -223,7 +317,8 @@ fn recheck() {
     s.hit("Refresh");
     s.draw();
     assert!(!s.visible("Approve"));
-    assert!(s.visible("Retry design"));
+    assert!(!s.visible("Retry design"));
+    assert!(s.visible("Refresh"));
     refresh(&mut s, &text);
     listing(&s, &text, BASE);
     s.hit("Approve");

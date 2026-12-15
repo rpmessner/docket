@@ -1,5 +1,5 @@
 mod widgets;
-pub(crate) use widgets::{Icon, font, mono};
+pub(crate) use widgets::{Icon, font, mono, prose_fonts};
 
 #[cfg(test)]
 const ROLES: &[(&str, &str, &str)] = &[
