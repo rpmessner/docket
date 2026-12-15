@@ -663,6 +663,19 @@ mod tests {
         assert!(decode(b"<svg></svg>").is_err());
     }
     #[test]
+    fn only_full_commit_paths_are_immutable() {
+        let sha = "a".repeat(40);
+        let raw = "https://raw.githubusercontent.com/demo/app";
+        assert!(immutable(&format!("{raw}/{sha}/test.png?raw=true")));
+        assert!(!immutable(&format!(
+            "{raw}/main/test.png?ref=/{sha}/test.png"
+        )));
+        assert!(!immutable(&format!("{raw}?file=/{sha}/test.png")));
+        assert!(!immutable(&format!("{raw}/abcdef1/test.png")));
+        assert!(!immutable(&format!("{raw}/{}/test.png", "g".repeat(40))));
+    }
+
+    #[test]
     fn only_github_images() {
         assert_eq!(
             endpoint("https://github.com/demo/app/blob/main/screens/a.png?raw=true").as_deref(),

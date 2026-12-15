@@ -53,13 +53,20 @@ fn pinned(request: &str) -> Option<(&str, &str, &str)> {
         let (file, sha) = tail.strip_prefix("contents/")?.split_once("?ref=")?;
         (slug, sha, file)
     } else {
-        let raw = request.strip_prefix("https://raw.githubusercontent.com/")?;
+        let raw = request
+            .strip_prefix("https://raw.githubusercontent.com/")?
+            .split(['?', '#'])
+            .next()?;
         let tail = raw.splitn(3, '/').nth(2)?;
         let slug = raw.strip_suffix(tail)?.strip_suffix('/')?;
         let (sha, file) = tail.split_once('/')?;
         (slug, sha, file)
     };
-    (sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())).then_some((slug, sha, file))
+    (!file.is_empty()
+        && slug.split('/').all(|s| !s.is_empty())
+        && sha.len() == 40
+        && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+    .then_some((slug, sha, file))
 }
 
 pub(in crate::pulls) fn immutable(url: &str) -> bool {
