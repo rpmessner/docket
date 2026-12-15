@@ -43,13 +43,22 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
         "act" => serde_json::to_vec(&book.act(&serde_json::from_slice(&bytes)?)?)?,
         "retire" => serde_json::to_vec(&book.retire(&serde_json::from_slice(&bytes)?)?)?,
         "snapshot" if version.read.as_deref() == Some("detail") => {
+            #[derive(serde::Deserialize)]
+            #[serde(untagged)]
+            enum Detail {
+                Document(remote::DocumentRequest),
+                Image(remote::ImageRequest),
+            }
             let store = book.store.clone();
             drop(book);
-            images::reply(store, &serde_json::from_slice(&bytes)?)?
+            match serde_json::from_slice(&bytes)? {
+                Detail::Document(request) => document(store, &request)?,
+                Detail::Image(request) => images::reply(store, &request)?,
+            }
         }
         "snapshot" => {
             let input: Request = serde_json::from_slice(&bytes)?;
-            if input.read != "overview" {
+            if !matches!(input.read.as_str(), "overview" | "tickets") {
                 return Err(io::ErrorKind::InvalidInput.into());
             }
             let receipts = input
@@ -59,7 +68,7 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
                 .collect::<io::Result<Vec<_>>>()?;
             let store = book.store.clone();
             drop(book);
-            serde_json::to_vec(&overview(store, receipts))?
+            serde_json::to_vec(&overview(store, receipts, input.read == "tickets"))?
         }
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     };
@@ -69,8 +78,21 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
     io::stdout().lock().write_all(&bytes)
 }
 
-fn overview(store: String, receipts: Vec<remote::Receipt>) -> Overview {
+fn document(store: String, request: &remote::DocumentRequest) -> io::Result<Vec<u8>> {
+    let config = coordinator::Config::read()?;
+    let roots: Vec<_> = config.repos.into_iter().map(expand_home).collect();
+    let repo = roots
+        .iter()
+        .find(|root| root.to_str() == Some(&request.project))
+        .map(|root| Repository::load_with(root, Some(&roots)))
+        .transpose()
+        .map_err(|_error| io::Error::other("Cannot read the ticket checkout"))?;
+    Ok(serde_json::to_vec(&request.reply(store, repo.as_ref()))?)
+}
+
+fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Overview {
     let mut result = Overview {
+        ticket_version: Some(1),
         store,
         receipts,
         v: 1,
@@ -124,7 +146,7 @@ fn overview(store: String, receipts: Vec<remote::Receipt>) -> Overview {
                     };
                     let roots = &roots;
                     let live = &live;
-                    scope.spawn(move || project(root, kind, roots, live))
+                    scope.spawn(move || project(root, kind, roots, live, tickets))
                 })
                 .collect();
             for job in jobs {
@@ -151,7 +173,10 @@ fn project(
     kind: Kind,
     roots: &[PathBuf],
     live: &io::Result<BTreeSet<String>>,
+    include_tickets: bool,
 ) -> Project {
+    let mut tickets = (include_tickets && kind == Kind::Repos)
+        .then(|| Section::new(Err("Check the checkout and ticket files")));
     let (questions, steps, go) = if kind == Kind::Watch {
         (
             Section::new(Ok(vec![])),
@@ -172,9 +197,12 @@ fn project(
             ),
             Section::new(
                 Repository::load_with(root, Some(roots))
-                    .map(|repo| match live {
-                        Ok(labels) => remote::work(&repo, roots, Some(labels)),
-                        Err(_) => remote::work(&repo, roots, None),
+                    .map(|repo| {
+                        let labels = live.iter().next();
+                        if include_tickets {
+                            tickets = Some(remote::tickets(&repo, labels));
+                        }
+                        remote::work(&repo, roots, labels)
                     })
                     .map_err(|_error| "Check the checkout and ticket files"),
             ),
@@ -215,6 +243,7 @@ fn project(
             .into_owned(),
         kind,
         sections: Sections {
+            tickets,
             questions,
             step_versions: Some(step_versions),
             steps,
