@@ -3,9 +3,9 @@ use super::{
     decision::{self, Event, State},
     forge,
 };
-use crate::model::Checkout;
 use crate::theme::Icon;
 use crate::theme::Theme;
+use crate::{kit, model::Checkout};
 mod actions;
 use gpui::{Div, div, prelude::*, rgb};
 
@@ -30,7 +30,7 @@ fn pull_block(t: Theme, color: u32, source: String, screenshots: Option<Div>) ->
         .h(gpui::px(20.))
         .child(t.mark(project))
         .map(crate::hit!(source.clone()))
-        .child(source);
+        .child(div().min_w_0().truncate().child(source));
     let header = if let Some(button) = screenshots {
         div()
             .flex()
@@ -71,8 +71,10 @@ fn pull_title_line(t: Theme, expanded: bool, title: impl IntoElement) -> Div {
                         .whitespace_normal()
                         // GPUI estimates the clamp in one font before shaping the mono
                         // number and UI title. Reserve an em per line for the difference.
-                        .when(!expanded, |d| {
-                            d.mr(gpui::px(26.)).line_clamp(2).text_ellipsis()
+                        .when(!expanded, |mut d| {
+                            // Let the shaped ellipsis use the reserve, not a clipped glyph.
+                            d.text_style().line_clamp = Some(2);
+                            d.mr(gpui::px(26.)).text_ellipsis()
                         })
                         .child(title),
                 ),
@@ -242,7 +244,13 @@ impl Shell {
         let cache = self.pulls.listings.get(&repo.root);
         let busy = cache.is_some_and(super::Cache::busy);
         // Keep the first row under the pointer when a refresh fails or recovers.
-        let mut header = div().flex().items_center().min_h(gpui::px(30.)).gap_2();
+        let compact = self.decision_width() < 400;
+        let mut header = div()
+            .flex()
+            .items_center()
+            .min_h(gpui::px(30.))
+            .gap_2()
+            .when(compact, Styled::gap_1);
         if let Some(reason) = cache.and_then(|c| c.error) {
             header = header.child(
                 div()
@@ -260,27 +268,31 @@ impl Shell {
                     .child(format!("{count} waiting")),
             );
             if let Some(age) = cache.and_then(|c| c.age(cx.background_executor().now())) {
-                header = header.child(div().text_sm().text_color(rgb(t.muted)).child(age));
+                header = header.child(
+                    div()
+                        .text_sm()
+                        .min_w_0()
+                        .truncate()
+                        .when(compact, Styled::text_xs)
+                        .text_color(rgb(t.muted))
+                        .child(age),
+                );
             }
         }
         header = header.child(div().flex_1());
         header = if cache.is_some_and(|c| c.remote.repo().is_none()) {
             header
-        } else if busy {
-            header.child("Refreshing…")
         } else {
+            let face = if busy {
+                kit::State::Busy("Refreshing…")
+            } else {
+                kit::State::Rest
+            };
             header.child(
-                div()
-                    .id("refresh-pulls")
-                    .map(crate::hit!("Refresh"))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(gpui::px(26.))
-                    .rounded(gpui::px(7.))
-                    .hover(|d| d.bg(rgb(t.surface)))
-                    .child(Icon::Refresh.draw(15., t.muted))
+                kit::secondary(t, "refresh-pulls", "Refresh".into(), face)
+                    .w(gpui::px(126.))
+                    .flex_row_reverse()
+                    .child(Icon::Refresh.draw(15., if busy { t.colors[0] } else { t.muted }))
                     .on_click(cx.listener(|shell, _, _, cx| {
                         shell.pull_click("Refresh");
                         shell.fetch_pulls(super::Trigger::Manual, cx);
@@ -435,11 +447,11 @@ impl Shell {
             return div();
         };
         div().child(
-            crate::kit::secondary(
+            kit::secondary(
                 t,
                 "host-pull",
                 format!("Open on {} ↗", forge::HOST),
-                crate::kit::State::Rest,
+                kit::State::Rest,
             )
             .text_color(rgb(t.accent))
             .on_click(cx.listener(move |shell, _, _, cx| {
@@ -595,33 +607,19 @@ impl Shell {
             label = format!("{label} · {n} {}", if n == 1 { "pair" } else { "pairs" });
         }
         let url = p.url.clone();
-        let button = div()
-            .id(("screenshots", p.number))
-            .map(crate::hit!(label.clone()))
-            .flex()
-            .items_center()
-            .rounded_md()
-            .px_2()
-            .h(gpui::px(32.))
-            .when(!loading, |d| {
-                d.bg(rgb(t.background))
-                    .text_color(rgb(t.foreground))
-                    .cursor_pointer()
-                    .hover(|h| h.bg(rgb(t.border)))
+        let button = kit::named_link(t, ("screenshots", p.number), label, Icon::Layers)
+            .when(loading, |d| {
+                d.tab_stop(false).cursor_default().text_color(rgb(t.muted))
             })
-            .gap_1()
-            .child(Icon::Files.draw(14., t.muted))
-            .child(label)
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
                 shell.card_screenshots(&url, cx);
             }));
         // Borrow space from the card padding and gap without moving the title.
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .my(gpui::px(-6.))
+        kit::group(t)
+            .min_w_0()
+            .max_w(gpui::relative(0.78))
+            .my(gpui::px(-8.))
             .text_sm()
             .text_color(rgb(t.muted))
             .child(button)
@@ -635,6 +633,33 @@ impl Shell {
             })
     }
 
+    fn check_info(&self, t: Theme, name: &str, text: &'static str, color: u32) -> Div {
+        let compact = self.decision_width() < 500;
+        div()
+            .flex()
+            .when(self.decision_width() >= 370, Styled::flex_1)
+            .min_w_0()
+            .max_w_full()
+            .items_center()
+            .gap_2()
+            .when(compact, |d| d.flex_col().items_start().gap_0())
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w_full()
+                    .truncate()
+                    .when(!compact, Styled::flex_1)
+                    .text_color(rgb(t.foreground))
+                    .map(crate::hit!(format!("{name} name")))
+                    .child(name.to_owned()),
+            )
+            .child(
+                div()
+                    .text_color(rgb(color))
+                    .map(crate::hit!(format!("{name} outcome")))
+                    .child(text),
+            )
+    }
     fn check_lines(&self, p: &Pull, t: Theme, expanded: bool, cx: &Context<Self>) -> Vec<Div> {
         let mut lines = Vec::new();
         for advisory in [false, true] {
@@ -646,18 +671,30 @@ impl Shell {
                 let name = check.label();
                 let (color, text) = match (advisory, check.failure()) {
                     (false, None) => continue,
-                    (false, Some(_)) => (t.colors[2], "failed · Blocks approval"),
-                    (true, None) => (t.colors[0], "running · Does not block approval"),
-                    (true, Some(_)) => (t.needs_you, "failed · Does not block approval"),
+                    (false, Some(_)) => (t.colors[2], "Failed · Blocks approval"),
+                    (true, None) => (t.colors[0], "Running · Does not block approval"),
+                    (true, Some(_)) => (t.needs_you, "Failed · Does not block approval"),
                 };
+                let icon = if check.failure().is_some() {
+                    Icon::Error
+                } else {
+                    Icon::Working
+                };
+                let info = self.check_info(t, name, text, color);
                 let mut line = div()
                     .flex()
-                    .flex_wrap()
-                    .gap_2()
                     .items_center()
-                    .text_sm()
-                    .text_color(rgb(color))
-                    .child(div().min_w_0().truncate().child(format!("{name} {text}")));
+                    .gap_2()
+                    .px_2()
+                    .min_h(gpui::px(32.))
+                    .rounded_md()
+                    .bg(rgb(t.chrome))
+                    .text_size(gpui::px(12.5))
+                    .when(self.decision_width() < 370, |d| {
+                        d.flex_col().items_start().gap_1().py_1()
+                    })
+                    .child(icon.draw(16., color))
+                    .child(info);
                 if let Some(link) = check.link().filter(|link| {
                     link.starts_with("https://")
                         && !link.contains(char::is_whitespace)
@@ -665,17 +702,22 @@ impl Shell {
                 }) {
                     let url = link.to_owned();
                     line = line.child(
-                        div()
-                            .id(gpui::SharedString::from(format!("check-{}-{index}", p.url)))
-                            .map(crate::hit!(format!("{name} run")))
-                            .cursor_pointer()
-                            .underline()
-                            .text_color(rgb(t.accent))
-                            .child("View run ↗")
-                            .on_click(cx.listener(move |shell, _, _, cx| {
-                                cx.stop_propagation();
-                                shell.launch_pull(url.clone(), cx);
-                            })),
+                        kit::control(
+                            t,
+                            gpui::SharedString::from(format!("check-{}-{index}", p.url)),
+                            "View run".into(),
+                            kit::Kind::Link,
+                            t.accent,
+                            kit::State::Rest,
+                        )
+                        .aria_label(format!("View run: {name}"))
+                        .map(crate::hit!(format!("{name} run")))
+                        .px_2()
+                        .child(Icon::ExternalLink.draw(14., t.accent))
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            cx.stop_propagation();
+                            shell.launch_pull(url.clone(), cx);
+                        })),
                     );
                 }
                 lines.push(line);

@@ -196,6 +196,9 @@ fn stationary_actions_and_guarded_approval() {
                 state,
                 "checking" | "ready" | "saving" | "approved" | "quiet" | "unsaved"
             ) {
+                let panel = s.bounds("evidence panel");
+                assert!(panel.bottom() <= send.top());
+                assert!(title.left() >= card.left() && title.right() <= card.right());
                 assert_eq!(
                     *ready_y.get_or_insert(send.top()),
                     send.top(),
@@ -292,6 +295,87 @@ fn kit_busy_buttons_override_labels_and_stop_motion() {
     }
 }
 
+#[test]
+fn grouped_command() {
+    let command = "album preview --library coast --album summer --display external --restore-selection --compare-originals --show-captions --sort capture-time --limit 1200 --demos";
+    assert_eq!(command.len(), 160);
+    for width in [1000, 658, 1198] {
+        let mut s = fixture(width, 1400.);
+        let root = s.dir.path().join("alpha");
+        s.shell.update(&mut s.app, |shell, _| {
+            use docket_core::steps::{Details, Instruction, OwnerStep, State};
+            let step = OwnerStep {
+                id: "album".into(),
+                repo: "alpha".into(),
+                ticket: Some("docket-dnc.37.17".into()),
+                instruction: buttons::title(),
+                then: "Compare the selections.".into(),
+                copy: None,
+                evidence: vec![],
+                result: None,
+                asked_by: "t17".into(),
+                created: "2026-12-15T15:00:00Z".into(),
+                state: State::Open,
+                reason: None,
+                resolved: None,
+                remote_id: None,
+                details: Some(Details {
+                    actions: vec![Instruction {
+                        action: "Preview the album".into(),
+                        run: Some(command.into()),
+                        expect: "Summer".into(),
+                        ..Instruction::default()
+                    }],
+                    ..Details::default()
+                }),
+            };
+            shell.model.as_mut().unwrap().steps.insert(root, vec![step]);
+            shell.desk.decision = crate::State::Steps;
+        });
+        s.draw();
+        s.hit("Show actions album");
+        let ticket = s.bounds("album link docket-dnc.37.17");
+        let title = buttons::title();
+        assert_eq!(title.len(), 160);
+        for (i, _) in title.char_indices() {
+            let point = s.text_at(&title, i);
+            assert!(point.x < ticket.left());
+        }
+        let copy = s.bounds("Copy album-1");
+        assert!(copy.right() <= gpui::px(f32::from(width)));
+        let area = s.bounds("command album-1");
+        assert!(copy.right() <= area.right() && copy.bottom() <= area.bottom());
+        for argument in command.split_inclusive(' ') {
+            let left = s.text_at(argument, 0);
+            let right = s.text_at(argument, argument.trim_end().len());
+            assert!(left.x >= area.left() && right.y < area.bottom());
+            assert_eq!(left.y, right.y, "{width} {argument}");
+            assert!(
+                right.x < copy.left(),
+                "{width} {argument} {right:?} {copy:?}"
+            );
+        }
+        if width == 658 {
+            // From the expanded heading, Tab passes the ticket link, then Copy.
+            s.list_key("tab");
+            s.list_key("tab");
+            s.list_key("space");
+            s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("space").unwrap(),
+            }));
+            s.draw();
+        } else {
+            s.hit("Copy album-1");
+        }
+        assert_eq!(s.bounds("Copied"), copy);
+        assert_eq!(
+            s.app
+                .update(|cx| docket_platform::paste_item(cx).and_then(|i| i.text()))
+                .as_deref(),
+            Some(command)
+        );
+    }
+}
 #[test]
 fn capture_pull_buttons() {
     let Some(out) = std::env::var_os("DOCKET_PULL_SHOTS") else {
