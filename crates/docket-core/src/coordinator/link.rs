@@ -152,6 +152,9 @@ impl Config {
     pub fn link(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Option<Link> {
         let scope = self.scope(root)?;
         let route = self.resolve_at(&scope, snapshot);
+        if route == Route::Parked {
+            return None;
+        }
         let main = scope.main;
         let mut link = Link {
             main: main.as_deref().unwrap_or(root).to_owned(),

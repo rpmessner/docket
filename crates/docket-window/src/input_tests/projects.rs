@@ -294,6 +294,67 @@ fn waiting_projects(width: f32) -> Session {
 }
 
 #[test]
+fn parked_project_keeps_pulls_but_leaves_badges_and_questions() {
+    for (width, label) in [(658., "658"), (1198., "1198")] {
+        let mut s = Session::sized(width, 689.);
+        let (store, id) = s.ask(None);
+        let path = s.dir.path().join("config.toml");
+        writeln!(
+            fs::File::create_new(&path).unwrap(),
+            "repos=['{0}/alpha','{0}/beta']",
+            s.dir.path().display()
+        )
+        .unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.model.as_mut().unwrap().config_path = path;
+        });
+        stub(
+            s.dir.path(),
+            &format!("case \"$PWD\" in */alpha) echo '{SAMPLE}';; *) echo '[]';; esac"),
+        );
+        s.shell.update(&mut s.app, Shell::start_pulls);
+        s.draw();
+        s.draw();
+        assert!(s.visible("waiting questions alpha"));
+        capture(&mut s, &format!("{label}-before"));
+        s.hit("Project picker");
+        s.draw();
+        s.hit("Park alpha");
+        s.draw();
+        assert!(s.visible("Parked") && s.visible("Bring back alpha"));
+        assert!(
+            !s.visible("alpha")
+                && !s.visible("alpha badge 1")
+                && !s.visible("All projects badge 1")
+        );
+        capture(&mut s, &format!("{label}-parked"));
+        s.hit("Choose alpha");
+        s.draw();
+        assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+        assert!(!s.visible("alpha"));
+        s.hit("Project picker");
+        s.draw();
+        s.hit("All projects");
+        s.draw();
+        assert!(!s.visible("Question alpha"));
+        s.shell.update(&mut s.app, |shell, _| {
+            assert_eq!(shell.ticket_repos().len(), 1);
+            assert!(shell.repo().is_some_and(|repo| repo.root.ends_with("beta")));
+        });
+        s.hit("Pull requests");
+        s.draw();
+        assert!(s.visible("Pull alpha #7"));
+        capture(&mut s, &format!("{label}-pulls"));
+        s.hit("Project picker");
+        s.draw();
+        s.hit("Bring back alpha");
+        s.draw();
+        assert!(s.visible("waiting questions alpha") && !s.visible("Parked"));
+        assert!(store.show(&id).unwrap().header.answer.is_none());
+    }
+}
+
+#[test]
 fn wide_project_badges() {
     let mut s = waiting_projects(1198.);
     capture(&mut s, "1198-badges");
@@ -310,6 +371,26 @@ fn wide_project_badges() {
         s.draw();
         assert_eq!(s.state().repo.as_deref(), Some(name));
         assert!(!s.visible(name));
+    }
+}
+
+#[test]
+fn parked_pin_does_not_take_a_shortcut_or_overflow_slot() {
+    for width in [658., 1198.] {
+        let mut s = waiting_projects(width);
+        s.hit("Project picker");
+        s.draw();
+        s.hit("Pin project-05");
+        s.list_key("escape");
+        s.shell.update(&mut s.app, |shell, cx| {
+            let model = shell.model.as_mut().unwrap();
+            model.parked.insert(s.dir.path().join("project-05"));
+            cx.notify();
+        });
+        s.draw();
+        assert!(!s.visible("project-05"));
+        assert!(s.visible("project-06"));
+        assert!(!s.visible("+2 more need you"));
     }
 }
 

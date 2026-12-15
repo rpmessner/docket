@@ -327,7 +327,9 @@ impl Shell {
             })?;
         self.last_write = Some(Instant::now());
         self.inbox.notices.remove(id);
-        if let Some(message) = change.notification {
+        if let Some(message) = change.notification
+            && !self.parked(&root)
+        {
             self.inbox.notices.insert(
                 id.to_owned(),
                 Notice {

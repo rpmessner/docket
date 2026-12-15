@@ -131,7 +131,7 @@ impl Shell {
     pub(crate) fn machine_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
         let selected = &self.machines.selected;
         let local = self.model.as_ref().map(|m| {
-            tally(m.repos.iter().enumerate().flat_map(|(i, repo)| {
+            tally(m.active_projects().flat_map(|(i, repo)| {
                 [
                     (!m.unreadable_questions.contains(&repo.root)).then(|| self.waiting_count(i)),
                     (!m.unreadable_steps.contains(&repo.root)).then(|| self.step_badge(i)),

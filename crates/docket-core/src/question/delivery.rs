@@ -154,7 +154,7 @@ pub(crate) fn answer_result(
 ) -> (String, Result<(), DeliveryError>) {
     use crate::coordinator::Route;
     let route = route.unwrap_or(&Route::NotConfigured);
-    if matches!(route, Route::NotConfigured) {
+    if matches!(route, Route::NotConfigured | Route::Parked) {
         return (
             "coordinator".into(),
             Err(DeliveryError::Refused(route.to_string())),

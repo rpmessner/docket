@@ -55,11 +55,12 @@ fn earlier_receipt(t: Theme, label: String) -> Div {
         .child(label)
 }
 
-fn approval_receipt(t: Theme, receipt: Option<&Receipt>) -> Div {
+fn approval_receipt(t: Theme, receipt: Option<&Receipt>, parked: bool) -> Div {
     let message = match receipt {
         Some(Receipt::Telling(target)) => format!("Approved ✓ · telling {target}…"),
         Some(Receipt::Sent(target)) => format!("Approved ✓ · sent to {target}"),
         Some(Receipt::Failed(target)) => format!("Approved ✓ · notice not delivered to {target}"),
+        Some(Receipt::Local) if parked => "Approved ✓ · project parked".into(),
         Some(Receipt::Local) => "Approved ✓ · no coordinator to tell".into(),
         Some(Receipt::Unsaved(_) | Receipt::Saving) | None => "Approved ✓".into(),
     };
@@ -415,6 +416,7 @@ impl Shell {
                 },
             );
             let suffix = match &record.delivery {
+                Delivery::Local if self.parked(&repo.root) => "project parked".into(),
                 Delivery::Local => "no coordinator to tell".into(),
                 Delivery::Failed(target) => format!("notice not delivered to {target}"),
                 Delivery::Sent(target) => format!("sent to {target}"),
@@ -515,7 +517,7 @@ impl Shell {
         if blocked {
             row = row.child(self.fix_controls(repo, p, state, t, cx));
         } else if state == State::Approved {
-            row = row.child(approval_receipt(t, receipt));
+            row = row.child(approval_receipt(t, receipt, self.parked(&repo.root)));
         } else if matches!(receipt, Some(Receipt::Saving)) {
             row = row.child(t.recorded("Saving approval…".into(), true));
         } else if let Some(q) = card

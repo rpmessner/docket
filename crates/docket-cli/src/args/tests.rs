@@ -31,6 +31,8 @@ fn catalog_routes_keep_their_jobs() {
         (Write, "reopen ID"),
         (Write, "build-limit 2 --owner"),
         (Write, "park-unmarked"),
+        (Write, "park --owner"),
+        (Write, "unpark --owner"),
         (Write, "triage ID park --owner"),
         (Write, "hold ID --reason wait"),
         (Write, "release ID"),

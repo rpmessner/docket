@@ -89,6 +89,7 @@ Questions and steps for the owner
 Approval
   go                    Give or remove approval as the owner.
   triage                Review idle work or park a ticket in Backlog.
+  park, unpark          Pause this whole project or bring it back as the owner.
   pull                  Check pull request approvals and requests for fixes.
 Builds and capacity
   capacity, build-limit Check available slots or set a limit as the owner.

@@ -442,6 +442,30 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "park",
+        "Park this project (owner only).",
+        "--owner",
+        "Pause new work and notices. Running builds and pull requests stay.",
+        &[("--owner", "", "Required. Agents must not park projects.")],
+        ["park --owner", "park --owner --json"],
+        "True if parked."
+    ),
+    command!(
+        Write,
+        "unpark",
+        "Bring back this project (owner only).",
+        "--owner",
+        "Restore shortcuts, notices and new work.",
+        &[(
+            "--owner",
+            "",
+            "Required. Agents must not bring back projects."
+        )],
+        ["unpark --owner", "unpark --owner --json"],
+        "True if parked."
+    ),
+    command!(
+        Write,
         "build-limit",
         "Set or clear a build limit (owner only).",
         "<number> | --clear [--repo] --owner",

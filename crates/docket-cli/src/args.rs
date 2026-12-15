@@ -226,6 +226,8 @@ impl Args<'_> {
             | "capacity"
             | "stalled"
             | "ls"
+            | "park"
+            | "unpark"
             | "park-unmarked"
             | "copy-records"
             | "ages"
