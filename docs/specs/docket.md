@@ -289,6 +289,12 @@ Rules, in the owner's terms:
     comparison fails say “changed since you approved”; if no head was recorded say the previous
     commit is unknown. Offer Approve again under the usual check and conflict rules.
     An inferred ticket is a hint, never required or created. Approve never reviews or merges on GitHub.
+    On a resting project pull card, show “View N screenshots” in the header without changing card
+    height (docket-1ob, owner choice A, docket-q-54eb0bb16417919b). Count the reader’s distinct
+    eligible images, including tables, without fetching them. Omit the button at zero. Clicking loads
+    only that pull’s gallery, shows progress, then opens the slideshow at the first available image.
+    Report unavailable images on the card and offer Retry if none load. Escape returns to the same
+    list position. Viewing screenshots neither opens the reader nor records a decision.
     Herdr notices require a match by canonical Git common directory. Linked worktrees count.
     Answers (including direct replies in 22b), Go and triage require `repos`. Only pull notices
     (approval, merged, closed) also accept `watch`. For all other notices a watch-only match

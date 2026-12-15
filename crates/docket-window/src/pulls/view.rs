@@ -8,7 +8,18 @@ use crate::theme::Theme;
 use docket_core::pull::sent_back::Delivery;
 use gpui::{Div, div, prelude::*, rgb};
 
-fn pull_block(t: Theme, color: u32, source: String) -> Div {
+fn pull_block(t: Theme, color: u32, source: String, screenshots: Option<Div>) -> Div {
+    let label = div().map(crate::hit!(source.clone())).child(source);
+    let header = if let Some(button) = screenshots {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(label.flex_1().min_w_0().truncate())
+            .child(button)
+    } else {
+        label
+    };
     div()
         .flex()
         .flex_col()
@@ -18,7 +29,7 @@ fn pull_block(t: Theme, color: u32, source: String) -> Div {
         .border_l_4()
         .border_color(rgb(color))
         .p_3()
-        .child(div().map(crate::hit!(source.clone())).child(source))
+        .child(header)
 }
 fn pull_title_line(t: Theme, expanded: bool, title: impl IntoElement) -> Div {
     div()
@@ -342,7 +353,7 @@ impl Shell {
             )
             .child(if p.draft { "Draft" } else { "Open" })
             .child(format!("{} → {}", p.head, p.base));
-        pull_block(t, color, source.to_owned())
+        pull_block(t, color, source.to_owned(), None)
             .flex_none()
             .child(pull_summary(title, meta))
             .child(p.url.clone())
@@ -462,6 +473,42 @@ impl Shell {
             self.activate(crate::Event::ShowQuestions, Some(id.to_owned()), cx);
         }
     }
+    fn screenshot_button(&self, p: &Pull, t: Theme, cx: &Context<Self>) -> Div {
+        let (label, failed, loading) = self.pulls.description.card_label(p);
+        let url = p.url.clone();
+        let button = div()
+            .id(("screenshots", p.number))
+            .map(crate::hit!(label.clone()))
+            .flex()
+            .items_center()
+            .rounded_md()
+            .px_2()
+            .h(gpui::px(32.))
+            .when(!loading, |d| {
+                d.bg(rgb(t.background))
+                    .text_color(rgb(t.foreground))
+                    .cursor_pointer()
+                    .hover(|h| h.bg(rgb(t.border)))
+            })
+            .child(label)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.card_screenshots(&url, cx);
+            }));
+        // Borrow space from the card padding and gap without moving the title.
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .my(gpui::px(-6.))
+            .text_sm()
+            .text_color(rgb(t.muted))
+            .child(button)
+            .when(failed > 0, |d| {
+                d.child(div().truncate().child(format!("{failed} unavailable")))
+            })
+    }
+
     fn pull_row(
         &self,
         repo: &Checkout,
@@ -495,6 +542,7 @@ impl Shell {
             t,
             color,
             format!("Local · {}", crate::model::name(&repo.root)),
+            (!expanded && p.screenshots > 0).then(|| self.screenshot_button(p, t, cx)),
         )
         .child(Self::pull_content(cx, pane, p, color, status, t, expanded));
         if let Some(earlier) = cache.and_then(|c| c.stale(p, questions)) {
