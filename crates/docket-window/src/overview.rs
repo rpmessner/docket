@@ -210,15 +210,24 @@ impl Overview {
         }
         Ok((mode, next))
     }
+    pub(crate) fn group_items<'a, I: Item>(
+        &self,
+        items: &'a [I],
+        group: EpicGroup,
+    ) -> impl DoubleEndedIterator<Item = (usize, &'a I)> {
+        let included = self.includes(group);
+        items.iter().enumerate().filter(move |(_, item)| {
+            included && item.id() != crate::board::UNASSIGNED && item.group() == group
+        })
+    }
     fn groups<'a, I: Item>(
         &self,
         items: &'a [I],
     ) -> impl Iterator<Item = (&'static str, Vec<&'a I>)> {
         let epics = FILTERS.into_iter().filter_map(|(name, group)| {
-            let group = group.filter(|g| self.includes(*g))?;
-            let items: Vec<_> = items
-                .iter()
-                .filter(|d| d.id() != crate::board::UNASSIGNED && d.group() == group)
+            let items: Vec<_> = self
+                .group_items(items, group?)
+                .map(|(_, item)| item)
                 .collect();
             (!items.is_empty()).then_some((name, items))
         });
