@@ -47,15 +47,7 @@ fn load(req: &ImageRequest) -> Result<String, &'static str> {
         .iter()
         .find(|p| p.url == req.target && p.details.image_version.as_ref() == Some(&req.version))
         .ok_or("Pull changed")?;
-    let endpoint = endpoint(&pull.url, &pull.body, &req.image).ok_or("Image unavailable")?;
-    let cmd = forge::command(&[
-        "api",
-        "-H",
-        "Accept: application/vnd.github.raw",
-        &endpoint,
-        "--hostname",
-        "github.com",
-    ]);
+    let cmd = forge::pull_image(&pull.url, &pull.body, &req.image).ok_or("Image unavailable")?;
     // Leave room for both the detail and Herdr base64 envelopes.
     let data = forge::response(checkout::run(
         &root,
@@ -67,44 +59,6 @@ fn load(req: &ImageRequest) -> Result<String, &'static str> {
     (!data.is_empty())
         .then(|| encode(&data))
         .ok_or("Empty image")
-}
-
-// Only GitHub attachments and contents of this very repository. Never use
-// a path, host or API route supplied by the window as a command argument.
-fn endpoint(pull: &str, body: &str, image: &str) -> Option<String> {
-    if image.len() > 4096
-        || !body.split("![").skip(1).any(|span| {
-            span.split_once("](")
-                .and_then(|(_, dest)| dest.split_once(')'))
-                .is_some_and(|(url, _)| url == image)
-        })
-    {
-        return None;
-    }
-    let safe = |s: &str| {
-        !matches!(s, "" | "." | "..")
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    };
-    if let Some(id) = image.strip_prefix("https://github.com/user-attachments/assets/") {
-        return safe(id).then(|| format!("https://github.com/user-attachments/assets/{id}"));
-    }
-    let (slug, _) = forge::pull_identity(pull)?;
-    let path = if let Some(raw) = image.strip_prefix("https://raw.githubusercontent.com/") {
-        raw.strip_prefix(slug)?.strip_prefix('/')?
-    } else {
-        let rest = image
-            .strip_prefix("https://github.com/")?
-            .strip_prefix(slug)?;
-        rest.strip_prefix("/blob/")
-            .or_else(|| rest.strip_prefix("/raw/"))?
-    };
-    let (branch, file) = path
-        .strip_suffix("?raw=true")
-        .unwrap_or(path)
-        .split_once('/')?;
-    (safe(branch) && file.split('/').all(safe))
-        .then(|| format!("repos/{slug}/contents/{file}?ref={branch}"))
 }
 
 fn encode(bytes: &[u8]) -> String {
@@ -131,7 +85,7 @@ fn encode(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode, endpoint};
+    use super::{encode, forge::image_endpoint as endpoint};
 
     #[test]
     fn only_attached_images_or_same_repo_contents() {

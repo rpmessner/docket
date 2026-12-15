@@ -1,8 +1,10 @@
 //! Keys are opaque to the receiving window, never local paths.
 mod actions;
 mod coordinators;
+mod pulls;
 pub use actions::*;
 pub use coordinators::*;
+pub use pulls::pulls;
 #[cfg(test)]
 mod tests;
 use crate::{Repository, graph, question::Question, steps::OwnerStep};
@@ -146,6 +148,8 @@ pub struct PullDetails {
     pub files: Option<Vec<PullFile>>,
     pub image_version: Option<String>,
     pub approval_version: Option<u32>,
+    pub fix_version: Option<String>,
+    pub sent_back: Option<crate::pull::sent_back::Record>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -154,6 +158,10 @@ pub struct PullCheck {
     pub context: Option<String>,
     pub status: Option<String>,
     pub conclusion: Option<String>,
+    #[serde(rename = "detailsUrl")]
+    pub details_url: Option<String>,
+    #[serde(rename = "targetUrl")]
+    pub target_url: Option<String>,
     pub state: Option<String>,
 }
 
@@ -183,7 +191,7 @@ impl Pull {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImageRequest {
     pub v: u32,

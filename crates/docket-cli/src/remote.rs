@@ -1,17 +1,15 @@
 mod images;
 use docket_core::{
-    Repository, coordinator, forge, herdr,
-    pull::receipt::{Store, Verdict},
+    Repository, coordinator, herdr,
     question::Questions,
-    remote::{self, Config, Kind, Overview, Project, Pull, Section, Sections},
+    remote::{self, Config, Kind, Overview, Project, Section, Sections, pulls},
     steps::Steps,
 };
-use docket_platform::{checkout, expand_home};
+use docket_platform::expand_home;
 use std::{
     collections::BTreeSet,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 pub(super) fn run(verb: &str) -> io::Result<()> {
@@ -224,45 +222,4 @@ fn project(
             pulls,
         },
     }
-}
-
-fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
-    let url = checkout::remote_url(root).ok_or("No GitHub remote")?;
-    let remote = forge::Remote::parse(&url);
-    let repo = remote.repo().ok_or("Not a GitHub checkout")?;
-    let bytes = forge::response(checkout::run(
-        root,
-        None,
-        Duration::from_secs(8),
-        forge::LIST_LIMIT,
-        forge::open_pulls(repo),
-    ))?;
-    let mut rows: Vec<Pull> =
-        serde_json::from_slice(&bytes).map_err(|_error| "Invalid GitHub reply")?;
-    if rows.len() >= forge::MAX_ROWS {
-        return Err("Too many open pull requests");
-    }
-    for p in &mut rows {
-        if !repo.pull(p.number).eq_ignore_ascii_case(&p.url) {
-            return Err("Unexpected GitHub pull URL");
-        }
-        p.details.image_version = Some(p.image_version().map_err(|_error| "Cannot version pull")?);
-        p.details.approval_version = Some(1);
-        let verdict = Store::local(&p.url, root, kind == Kind::Watch)
-            .map_or_else(|reason| reason, |store| store.check(&p.oid));
-        p.approved = match verdict {
-            Verdict::OwnerApproved => Some(true),
-            Verdict::Missing | Verdict::Stale => Some(false),
-            Verdict::Malformed
-            | Verdict::UnsupportedVersion
-            | Verdict::WrongPull
-            | Verdict::NotOwner
-            | Verdict::NotWindow
-            | Verdict::Ambiguous
-            | Verdict::Unavailable
-            | Verdict::Closed
-            | Verdict::Unconfigured => None,
-        };
-    }
-    Ok(rows)
 }

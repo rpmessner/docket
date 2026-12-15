@@ -213,7 +213,11 @@ mod tests {
             Args::Result { result } => assert_eq!(saved.result.as_ref(), Some(result)),
             Args::Reason { reason } => assert_eq!(saved.reason.as_ref(), Some(reason)),
             Args::Empty {} => assert!(saved.result.is_none()),
-            Args::Address { .. } | Args::Write { .. } | Args::Accept { .. } | Args::Pick { .. } => {
+            Args::Pull { .. }
+            | Args::Address { .. }
+            | Args::Write { .. }
+            | Args::Accept { .. }
+            | Args::Pick { .. } => {
                 panic!("not a step")
             }
         }
@@ -512,6 +516,90 @@ mod tests {
             assert_eq!(approved(), Some(true));
             check_detail(root);
         }
+        check_send_back(root);
+    }
+
+    fn check_send_back(root: &Path) {
+        let gh = root.join("gh");
+        let listing = fs::read_to_string(&gh).unwrap();
+        File::create(gh)
+            .unwrap()
+            .write_all(
+                listing
+                    .replace("SUCCESS", "FAILURE")
+                    .replace(
+                        "\"name\":\"test\"",
+                        "\"status\":\"COMPLETED\",\"name\":\"test\"",
+                    )
+                    .as_bytes(),
+            )
+            .unwrap();
+        let request = |op: &str| {
+            let data = read(root, &[]);
+            let project = data.projects.first().unwrap();
+            let p = project
+                .sections
+                .pulls
+                .rows
+                .as_ref()
+                .unwrap()
+                .first()
+                .unwrap();
+            Request {
+                v: 1,
+                store: data.store,
+                project: project.key.clone(),
+                target: p.url.clone(),
+                id: remote::random_id().unwrap(),
+                version: p.details.fix_version.clone().unwrap(),
+                op: op.into(),
+                args: Args::Pull {
+                    url: p.url.clone(),
+                    head: p.oid.clone(),
+                },
+            }
+        };
+        let req = request("send_back");
+        let mut changed = req.clone();
+        changed.id = remote::random_id().unwrap();
+        changed.version = "old".into();
+        assert!(matches!(
+            act(root, &changed).outcome,
+            Outcome::Changed { .. }
+        ));
+        let mut moved = req.clone();
+        moved.id = remote::random_id().unwrap();
+        moved.args = Args::Pull {
+            url: moved.target.clone(),
+            head: "c".repeat(40),
+        };
+        assert!(matches!(act(root, &moved).outcome, Outcome::Changed { .. }));
+        let mut wrong = req.clone();
+        wrong.id = remote::random_id().unwrap();
+        wrong.op = "approve_pull".into();
+        assert!(matches!(act(root, &wrong).outcome, Outcome::Refused { .. }));
+        let receipt = act(root, &req);
+        assert!(matches!(
+            &receipt.outcome,
+            Outcome::Confirmed {
+                notice: Notice::None, version,
+                ..
+            } if version == &request("retry_send_back").version
+        ));
+        assert_eq!(
+            act(root, &req).outcome,
+            Outcome::Duplicate {
+                original: Box::new(receipt)
+            }
+        );
+        assert!(matches!(
+            act(root, &request("send_back")).outcome,
+            Outcome::Refused { .. }
+        ));
+        assert!(matches!(
+            act(root, &request("retry_send_back")).outcome,
+            Outcome::Confirmed { .. }
+        ));
     }
 
     fn check_detail(root: &Path) {
