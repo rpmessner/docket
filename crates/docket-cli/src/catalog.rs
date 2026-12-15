@@ -285,7 +285,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "show",
         "Read one ticket and its notes.",
         "<id>",
-        "Use a ticket ID from docket ls.",
+        "Use a ticket ID from docket ls. JSON includes proposal_complete, not an approval decision.",
         &[],
         ["show app-1", "show app-1.2 --json"],
         TICKET

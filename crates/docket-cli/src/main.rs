@@ -248,7 +248,20 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             let ticket = id
                 .and_then(|id| repository.get(id))
                 .ok_or_else(|| usage("ticket not found"))?;
-            output::ticket(ticket, args.json)
+            if args.json {
+                #[derive(serde::Serialize)]
+                struct Shown<'a> {
+                    #[serde(flatten)]
+                    ticket: &'a docket_core::Ticket,
+                    proposal_complete: bool,
+                }
+                output::json(&Shown {
+                    ticket,
+                    proposal_complete: docket_core::work_approval::incomplete(ticket).is_none(),
+                })
+            } else {
+                output::ticket(ticket, false)
+            }
         }
         "ages" => return ages::run(&repository, args),
         "ls" if args.options.contains_key("--ages") => return ages::run(&repository, args),

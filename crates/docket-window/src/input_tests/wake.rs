@@ -3,6 +3,7 @@ use crate::pulls::tests::{SAMPLE, stub};
 use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
+mod backlog;
 mod marked_pull;
 mod onboarding;
 mod send_back;
@@ -3327,19 +3328,9 @@ fn backlog_round_trip() {
         s.hit("backlog Undo test-1.1");
         refresh(&mut s);
         assert!(read().get("test-1.1").unwrap().own_go().is_none());
-        s.hit("Use epic approval");
-        refresh(&mut s);
+        assert!(!s.visible("Use epic approval"));
         assert_eq!(s.state().go_by_repo[&root], 0);
         assert_eq!(s.state().backlog[&root], ["test-1.1"]);
-        assert!(
-            read()
-                .get("test-1.1")
-                .unwrap()
-                .body
-                .contains("Still in Backlog")
-        );
-        s.hit("backlog Undo test-1.1");
-        refresh(&mut s);
         s.hit("Close as stale");
         s.hit("Confirm close");
         refresh(&mut s);

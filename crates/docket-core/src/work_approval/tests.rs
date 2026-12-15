@@ -60,7 +60,23 @@ fn refusal_rows() {
         ),
         ("Disk", "TBD", &[], "Missing: ## Risk or cost."),
     ] {
-        let verdict = check(&chore(&CHORE.replace(from, to), labels));
+        let ticket = chore(&CHORE.replace(from, to), labels);
+        let verdict = check(&ticket);
+        let problem = super::incomplete(&ticket);
+        assert_eq!(problem.is_none(), expected.is_empty());
+        if let Some(problem) = problem {
+            let reason = problem.owner_reason();
+            assert!(
+                !reason.contains("##") && reason.contains("coordinator"),
+                "{reason}"
+            );
+            if expected.starts_with("Missing") {
+                assert_eq!(
+                    reason,
+                    "This ticket was written before proposals were required. Its coordinator must complete the proposal before you can approve it."
+                );
+            }
+        }
         assert_eq!(
             verdict
                 .gaps
