@@ -45,14 +45,16 @@ impl Shell {
 
     fn choose_approval(
         &mut self,
+        id: String,
         choice: Choice,
         t: Theme,
         w: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.go.menu.take() else {
+        let menu = self.go.menu.take();
+        if choice != Choice::Move && menu.as_ref() != Some(&id) {
             return;
-        };
+        }
         cx.notify();
         let Some(index) = self.ticket_index() else {
             return;
@@ -188,6 +190,7 @@ impl Shell {
         let panel = div().flex_none().flex().flex_col().gap_1().text_xs().child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_2()
@@ -213,9 +216,56 @@ impl Shell {
                             )
                         }),
                 )
-                .child(trigger),
+                .child(if choices(ticket).contains(&Choice::Move) {
+                    Self::reader_actions(id, trigger, lock.is_some(), t, cx)
+                } else {
+                    trigger
+                }),
         );
         self.reader_feedback(panel, repo, id, t, cx)
+    }
+
+    fn reader_actions(id: &str, trigger: Div, locked: bool, t: Theme, cx: &Context<Self>) -> Div {
+        let button = t
+            .compact_button("reader-park", Choice::Move.label().into(), false)
+            .flex_none();
+        // Wrap the pair below the status first, then stack the buttons at the split minimum.
+        div()
+            .flex()
+            .flex_wrap()
+            .max_w_full()
+            .items_center()
+            .gap_2()
+            .child(if locked {
+                button.opacity(0.5).cursor_default()
+            } else {
+                Self::bind_choice(button, id, Choice::Move, t, cx)
+            })
+            .child(trigger)
+    }
+
+    fn bind_choice(
+        button: gpui::Stateful<Div>,
+        id: &str,
+        choice: Choice,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let click_id = id.to_owned();
+        let key_id = id.to_owned();
+        button
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(|row| row.bg(rgb(t.border)).text_color(rgb(t.accent)))
+            .on_click(cx.listener(move |s, _, w, cx| {
+                s.choose_approval(click_id.clone(), choice, t, w, cx);
+            }))
+            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
+                if activate(e) {
+                    s.choose_approval(key_id.clone(), choice, t, w, cx);
+                    cx.stop_propagation();
+                }
+            }))
     }
 
     fn approval_items(ticket: &Ticket, locked: bool, t: Theme, cx: &Context<Self>) -> Div {
@@ -232,6 +282,9 @@ impl Shell {
             .shadow_lg()
             .map(crate::hit!("approval overlay"));
         for &choice in choices(ticket) {
+            if choice == Choice::Move {
+                continue;
+            }
             let disabled =
                 locked || (!complete && matches!(choice, Choice::Approve | Choice::Separate));
             let item = div()
@@ -239,26 +292,18 @@ impl Shell {
                 .px_3()
                 .py_2()
                 .text_color(rgb(t.foreground))
-                .when(choice == Choice::Move, |row| {
-                    row.border_t_1().border_color(rgb(t.border))
-                })
                 .map(crate::hit!(choice.label()))
                 .child(choice.label());
             menu = menu.child(if disabled {
                 item.text_color(rgb(t.muted)).opacity(0.6).cursor_default()
             } else {
-                item.cursor_pointer()
-                    .hover(|row| row.bg(rgb(t.border)))
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(|row| row.bg(rgb(t.border)).text_color(rgb(t.accent)))
-                    .on_click(cx.listener(move |s, _, w, cx| s.choose_approval(choice, t, w, cx)))
-                    .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
-                        if activate(e) {
-                            s.choose_approval(choice, t, w, cx);
-                            cx.stop_propagation();
-                        }
-                    }))
+                Self::bind_choice(
+                    item.cursor_pointer().hover(|row| row.bg(rgb(t.border))),
+                    &ticket.id,
+                    choice,
+                    t,
+                    cx,
+                )
             });
         }
         menu

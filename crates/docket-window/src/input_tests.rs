@@ -544,6 +544,7 @@ mod choose_project;
 mod list_sign;
 mod machines;
 mod new_decisions;
+mod reader_park;
 mod scope_card;
 
 const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
