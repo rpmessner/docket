@@ -1,3 +1,4 @@
+pub(super) mod wording;
 use crate::{CliError, output};
 use docket_core::{
     coordinator::Config,
@@ -26,6 +27,7 @@ fn lookup(url: &str) -> Result<(String, Verdict), Verdict> {
     let config = Config::read().map_err(|_error| Verdict::Unavailable)?;
     let store = Store::resolve(url, &config)?;
     let command = forge::command(&["pr", "view", url, "--json", "url,state,headRefOid"]);
+    let started = std::time::SystemTime::now();
     let bytes = forge::response(docket_platform::checkout::run(
         store.checkout(),
         None,
@@ -43,7 +45,11 @@ fn lookup(url: &str) -> Result<(String, Verdict), Verdict> {
     }
     let reason = match live.state.as_str() {
         "OPEN" => store.check(&live.head_ref_oid),
-        "CLOSED" | "MERGED" => Verdict::Closed,
+        "CLOSED" | "MERGED" => {
+            let _cleanup =
+                docket_core::Repository::retire_pull_holds(store.checkout(), url, started);
+            Verdict::Closed
+        }
         _ => return Err(Verdict::Unavailable),
     };
     Ok((live.head_ref_oid, reason))
