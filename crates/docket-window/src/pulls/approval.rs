@@ -10,6 +10,12 @@ pub(super) struct Comparison {
     to: String,
 }
 
+#[derive(Clone)]
+pub(super) enum Saved {
+    Receipt(String),
+    History(Option<String>),
+}
+
 pub(super) enum Earlier {
     Legacy,
     Known(Comparison),
@@ -17,20 +23,21 @@ pub(super) enum Earlier {
 
 impl Cache {
     pub(super) fn stale(&self, p: &Pull, questions: &[Question]) -> Option<Earlier> {
-        if self.approved(p, questions) {
-            return None;
-        }
-        let head = if self.watched {
-            self.approvals.get(&p.url)?.as_ref()
-        } else {
-            questions
+        let head = match self.approvals.get(&p.url) {
+            Some(Saved::Receipt(head)) => Some(head),
+            Some(Saved::History(head)) => head.as_ref(),
+            None if self.watched => return None,
+            None => questions
                 .iter()
                 .filter(|q| q.accepted_pull(&p.url))
                 .filter_map(|q| q.history.last())
                 .max_by_key(|e| e.at.parse().unwrap_or(jiff::Timestamp::MIN))?
                 .head
-                .as_ref()
+                .as_ref(),
         };
+        if head == Some(&p.head_ref_oid) {
+            return None;
+        }
         Some(head.map_or(Earlier::Legacy, |from| {
             Earlier::Known(Comparison {
                 url: p.url.clone(),

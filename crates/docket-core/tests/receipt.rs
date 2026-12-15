@@ -7,6 +7,46 @@ mod tests {
     const RECORD: &str = r#"{"version":1,"pull":"https://github.com/demo/app/pull/42","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","by":"owner","source":"window","at":"2026-12-14T00:00:00Z"}"#;
 
     #[test]
+    fn concurrent_clicks_publish_once() {
+        let dir = tempfile::tempdir().unwrap();
+        for args in [
+            vec!["init", "-q"],
+            vec!["remote", "add", "origin", "https://github.com/demo/app"],
+        ] {
+            assert!(
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(dir.path())
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let store = docket_core::pull::receipt::Store::local(URL, dir.path(), false).unwrap();
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            let clicks: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        store.publish(HEAD).is_ok()
+                    })
+                })
+                .collect();
+            assert_eq!(
+                clicks
+                    .into_iter()
+                    .map(|t| t.join().unwrap())
+                    .filter(|ok| *ok)
+                    .count(),
+                1
+            );
+        });
+        assert_eq!(store.check(HEAD), Verdict::OwnerApproved);
+        assert!(store.publish(HEAD).is_err());
+    }
+
+    #[test]
     fn exact_owner_receipt() {
         assert_eq!(
             validate(URL, Some(HEAD), RECORD.as_bytes()),
