@@ -39,7 +39,10 @@ jobs:
         run: cargo test --workspace --locked --no-run
 
   # Runs suites that need no screen. Not required yet: docket-lqi.20 makes failures block.
+  # Only on pushes to the Mac branches: on pull requests a red result here blocked
+  # unrelated work (owner, 2026-12-14). docket-lqi.20 turns it back on for pull requests.
   tests:
+    if: github.event_name == 'push'
     runs-on: macos-15
     continue-on-error: true
     steps:
