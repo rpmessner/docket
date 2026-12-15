@@ -12,6 +12,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) const GROUP: &str = "remote";
+pub(super) const ACT: &str = "act";
+
 pub(super) fn run(verb: &str) -> io::Result<()> {
     #[derive(serde::Deserialize)]
     struct Version {
@@ -38,9 +41,10 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
             .lock()
             .write_all(br#"{"error":"unsupported","supported":[1]}"#);
     }
-    let mut book = remote::Book::open(&docket_platform::data_dir()?.join("remote"))?;
+    let mut book =
+        remote::Book::open(&docket_platform::data_dir()?.join(docket_core::store_paths::REMOTE))?;
     let bytes = match verb {
-        "act" => serde_json::to_vec(&book.act(&serde_json::from_slice(&bytes)?)?)?,
+        ACT => serde_json::to_vec(&book.act(&serde_json::from_slice(&bytes)?)?)?,
         "retire" => serde_json::to_vec(&book.retire(&serde_json::from_slice(&bytes)?)?)?,
         "snapshot" if version.read.as_deref() == Some("detail") => {
             #[derive(serde::Deserialize)]

@@ -24,6 +24,70 @@ impl Session {
     }
 }
 
+// GPUI macOS 0.3.0 events.rs:224–248 emits only a down for an ended Swipe.
+fn ended_swipe(s: &mut Session, direction: NavigationDirection) {
+    let position = s.bounds("Board").center();
+    s.dispatch(PlatformInput::MouseDown(MouseDownEvent {
+        position,
+        button: MouseButton::Navigate(direction),
+        click_count: 1,
+        ..Default::default()
+    }));
+    s.draw();
+}
+
+#[test]
+fn ended_swipe_moves_one_visit_without_a_mouse_up() {
+    let mut s = Session::open();
+    s.hit("Timeline");
+    s.hit("List");
+    for (direction, index, tab) in [
+        (Back, 1, "Timeline"),
+        (Back, 0, "Dashboard"),
+        (Back, 0, "Dashboard"),
+        (Forward, 1, "Timeline"),
+        (Forward, 2, "List"),
+        (Forward, 2, "List"),
+    ] {
+        ended_swipe(&mut s, direction);
+        let state = s.state();
+        assert_eq!((state.history_position, state.history_length), (index, 3));
+        assert_eq!(state.tickets, tab);
+    }
+}
+
+#[test]
+fn scroll_without_navigate_never_travels() {
+    // GPUI drops cancelled Swipe. With tracking off we expect only scroll.
+    // Cancelled scroll and momentum both look like Moved, not Navigate.
+    use gpui::TouchPhase::{Ended, Moved, Started};
+    let mut s = Session::open();
+    s.hit("Timeline");
+    s.hit("List");
+    ended_swipe(&mut s, Back);
+    let position = s.bounds("Board").center();
+    for (phase, dx) in [
+        (Started, 0.),
+        (Moved, 450.),
+        (Moved, -450.),
+        (Moved, 0.),
+        (Started, 0.),
+        (Moved, -600.),
+        (Ended, 0.),
+        (Moved, -100.),
+    ] {
+        s.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(dx), px(0.))),
+            touch_phase: phase,
+            ..Default::default()
+        }));
+        let state = s.state();
+        assert_eq!((state.history_position, state.history_length), (1, 3));
+        assert_eq!(state.tickets, "Timeline");
+    }
+}
+
 #[test]
 fn map_graph_and_reader_are_distinct_visits() {
     let mut s = Session::open();
@@ -326,6 +390,12 @@ fn go_is_not_a_visit_and_history_does_not_replay_it() {
     s.reader_action("Remove Go");
     s.side(Back);
     s.side(Forward);
+    for _ in 0..2 {
+        ended_swipe(&mut s, Back);
+        assert_eq!(s.state().history_position, 0);
+        ended_swipe(&mut s, Forward);
+        assert_eq!(s.state().history_position, 1);
+    }
     assert_eq!(
         docket_core::Repository::load(&root)
             .expect("repo")

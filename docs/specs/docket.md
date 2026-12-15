@@ -808,6 +808,24 @@ Screen states and their words:
     Report unavailable terminal and pull reads in `skipped`; omit their evidence. JSON lists
     all Go work in `tickets`; human output lists only stalled work and a count. Success exits
     0 regardless of count. The window uses the same rule with its current observations.
+    `stalled --json` also returns the coordinator board (docket-hp7.1). Lists are present even when empty:
+
+    - `stale_holds`: `id`, `reason`, whole `age_minutes`. Only rescope ages out (>60 min).
+      A different open ask (`other_open_ask`) or owner hold beside an open pull with no build terminal (confirmed by Herdr)
+      (`pull_request_is_the_ask: true`) needs attention immediately.
+    - `finished_epics`: `id`, `title`, direct `children` count; requires children and no open descendants.
+    - `go_outside_queue`: `id`, `title`, `go: true`, `status`, `blocked_by`, `root`, `why`.
+      Exclude inherited approvals, running builds and open work accounted as `blocked_by`.
+    - `needs_design`: actionable `id`, `why` from ready Go pickups, excluding pending designs.
+    - `needs_attention` and `skipped_builds`: stopped `id`, `kind`, `terminal`. The latter adds
+      `reason` when pull evidence is unavailable. `skipped` remains the original list of notes.
+    - `unreported`: `id`, `report` for stopped builds with a current local report, no live wait
+      and no open pull on the loop branch. Null with `unreported_reason` when unknown (including
+      absent Herdr or a parked repo); the reason is null on success. Never treat null as an empty list.
+    - `board` is `work` for finished epics, design work, either stopped list, unclaimed Go
+      pickups or ready open work outside the queue; otherwise `empty`. Check hidden approvals,
+      stale holds and reports separately. Parked repos return an empty board.
+
     Show **Stalled** before **Blocked, awaiting approval**, without changing the Work approvals badge, batch or controls.
     Show the nonzero count in the status line. Expose rows and counts by repo in `ui state`.
 

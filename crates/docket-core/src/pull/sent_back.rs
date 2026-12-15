@@ -39,7 +39,7 @@ fn directory(url: &str) -> io::Result<PathBuf> {
     let (slug, number) = pull_identity(url)
         .ok_or_else(|| io::Error::other("Expected a canonical pull request URL"))?;
     Ok(docket_platform::data_dir()?
-        .join("sent-back")
+        .join(crate::store_paths::SENT_BACK)
         .join(slug)
         .join(number.to_string()))
 }
@@ -76,7 +76,10 @@ pub fn read(url: &str, head: &str) -> io::Result<Option<Record>> {
 pub fn list(url: Option<&str>) -> io::Result<Vec<Record>> {
     let (dir, depth) = match url {
         Some(url) => (directory(url)?, 0),
-        None => (docket_platform::data_dir()?.join("sent-back"), 3),
+        None => (
+            docket_platform::data_dir()?.join(crate::store_paths::SENT_BACK),
+            3,
+        ),
     };
     let mut records = Vec::new();
     if dir.try_exists()? {

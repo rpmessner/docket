@@ -1,0 +1,19 @@
+# Loop: ex-42
+
+- Build name: example
+- Tickets: ex-42 ex-43
+- Worktree: /work/example
+- Branch: feat/example
+- Base SHA: ea9ef12f677fba1a61ea8a9ca5c19265b242c379
+- Model: example/model
+- Startup: state=live status=idle turn=0
+- Coordinator: t1
+- Brief: /work/builds/ex-42/brief-r2.md
+- Report: /work/builds/ex-42/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 3bbc42af10ff3b9cb09a3c40c478df6bb33441ba
+- Previous terminal: t2
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t3
+- Startup: state=live status=working turn=0
