@@ -393,7 +393,15 @@ impl Shell {
                             )
                         }),
                 )
-                .child(Self::row_button(place, id, "Park", Event::Park, t, cx))
+                .child(Self::row_button(
+                    place,
+                    id,
+                    "Park",
+                    Event::Park,
+                    place.1 == Place::Go,
+                    t,
+                    cx,
+                ))
                 .on_key_down(cx.listener(move |s, e: &KeyDownEvent, _, cx| {
                     let event = match e.keystroke.key.as_str() {
                         "enter" => Event::Park,
@@ -410,19 +418,25 @@ impl Shell {
         id: &str,
         label: &'static str,
         event: Event,
+        rail: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let target = id.to_owned();
         let key = (place.0.to_owned(), place.1);
         let button_id = SharedString::from(format!("{id}-{label}"));
-        let button = if place.1 == Place::Epic {
-            crate::kit::secondary(t, button_id, label.into(), crate::kit::State::Rest)
+        let button = if rail {
+            if event == Event::Park {
+                crate::kit::primary(t, button_id, label.into(), crate::kit::State::Rest)
+            } else {
+                crate::kit::secondary(t, button_id, label.into(), crate::kit::State::Rest)
+            }
         } else {
             t.button(
                 button_id,
                 label.into(),
-                matches!(label, "Park" | "Use epic approval"),
+                matches!(label, "Park" | "Use epic approval")
+                    || (place.1 == Place::Epic && event != Event::Cancel),
             )
         };
         button
@@ -468,7 +482,7 @@ impl Shell {
             .parked_row(place)
             .filter(|r| r.id == id)
             .map(|r| r.state);
-        let button = |label, event| Self::row_button(place, id, label, event, t, cx);
+        let button = |label, event| Self::row_button(place, id, label, event, !with_count, t, cx);
         // Leave the center of a compact map tile available for opening the epic.
         let line = div()
             .flex()
@@ -553,10 +567,26 @@ impl Shell {
                 }
                 line = line.child(div().min_w_0().child(message));
                 if row.receipt.is_some() {
-                    line = line.child(Self::row_button(place, id, "Undo", Event::Undo, t, cx));
+                    line = line.child(Self::row_button(
+                        place,
+                        id,
+                        "Undo",
+                        Event::Undo,
+                        place.1 != Timeline,
+                        t,
+                        cx,
+                    ));
                 }
                 if row.state == State::Failed {
-                    line = line.child(Self::row_button(place, id, "Dismiss", Event::Cancel, t, cx));
+                    line = line.child(Self::row_button(
+                        place,
+                        id,
+                        "Dismiss",
+                        Event::Cancel,
+                        place.1 == Place::Go,
+                        t,
+                        cx,
+                    ));
                 }
                 Some(line)
             }
@@ -801,7 +831,7 @@ impl Shell {
         let id = &ticket.id;
         let inherit = repo.can_use_epic_approval(ticket);
         let problem = docket_core::work_approval::incomplete(ticket);
-        let button = |label, event| Self::row_button(key, id, label, event, t, cx);
+        let button = |label, event| Self::row_button(key, id, label, event, false, t, cx);
         let actions = div()
             .flex()
             .gap_2()

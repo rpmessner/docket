@@ -53,12 +53,7 @@ fn number(ticket: &Ticket, t: Theme, cx: &Context<Shell>) -> Div {
 }
 impl Shell {
     fn compact_work(&self) -> bool {
-        let width = u32::from(self.size.width);
-        (if self.split_visible() {
-            width.saturating_sub(self.ticket_width())
-        } else {
-            width
-        }) < 610
+        self.decision_width() < 610
     }
     pub(super) fn decision_row(
         &self,

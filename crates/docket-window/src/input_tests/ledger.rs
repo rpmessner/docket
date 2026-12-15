@@ -4,8 +4,8 @@ use super::Session;
 use data::{ASKS, EPIC, NEW, STUCK, WORK};
 const SIZES: [(&str, f32, f32, u32); 3] = [
     ("go-narrow", 960., 1810., 9500),
-    ("go-658", 658., 1430., 6500),
-    ("go-1198", 1747., 1358., 1000),
+    ("go-658", 672., 1430., 6500),
+    ("go-1198", 1758., 1358., 1000),
 ];
 fn capture(s: &mut Session, name: &str) {
     let Some(stage) = std::env::var_os("LEDGER_CAPTURE") else {
@@ -24,10 +24,30 @@ fn capture(s: &mut Session, name: &str) {
     docket_platform::save_capture(&path, &bytes).unwrap();
 }
 #[test]
-fn ledger_groups() {
+fn capture_ledger() {
+    if std::env::var_os("LEDGER_CAPTURE").is_none() {
+        return;
+    }
     for (name, width, height, share) in SIZES {
         let mut s = fixture::window(width, height, share);
         capture(&mut s, name);
+    }
+}
+#[test]
+fn ledger_groups() {
+    for (name, width, height, share) in SIZES {
+        let mut s = fixture::window(width, height, share);
+        let inner = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.decision_width());
+        assert_eq!(
+            inner,
+            match name {
+                "go-narrow" => 288,
+                "go-658" => 658,
+                _ => 1198,
+            }
+        );
         s.bounds("Mockups being prepared docket-dnc.37.2");
         for (id, _, _) in WORK {
             s.bounds(&format!("expand {id}"));
