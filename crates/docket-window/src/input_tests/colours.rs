@@ -2,15 +2,26 @@ use super::Session;
 use crate::theme::Theme;
 
 impl Session {
+    pub(super) fn window_theme(&mut self) -> Theme {
+        self.app
+            .update_window(self.handle.into(), |_, window, cx| {
+                self.shell
+                    .read(cx)
+                    .model
+                    .as_ref()
+                    .unwrap()
+                    .theme
+                    .for_window(window)
+            })
+            .unwrap()
+    }
+
     /// Check the actual element, not another use of the same colour elsewhere on screen.
     pub(super) fn assert_ink(&mut self, name: &str, role: impl FnOnce(Theme) -> u32) {
         let bounds = self.bounds(name);
-        let (png, width, theme) = self.shell.update(&mut self.app, |s, _| {
-            (
-                s.shot().unwrap(),
-                u32::from(s.size.width),
-                s.model.as_ref().unwrap().theme,
-            )
+        let theme = self.window_theme();
+        let (png, width) = self.shell.update(&mut self.app, |s, _| {
+            (s.shot().unwrap(), u32::from(s.size.width))
         });
         let frame = image::load_from_memory(&png).unwrap().into_rgb8();
         let [_, r, g, b] = role(theme).to_be_bytes();

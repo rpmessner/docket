@@ -265,6 +265,150 @@ fn grouped_backlog_writes_to_the_row_checkout() {
     }
 }
 
+const REST: [&str; 7] = [
+    "atlas",
+    "beacon",
+    "relay",
+    "studio",
+    "form-engine-playground",
+    "docs",
+    "orbit",
+];
+
+fn overflow_names(width: f32) -> [&'static str; 7] {
+    [
+        if width < 860. {
+            "atlas"
+        } else {
+            "observatory-infrastructure-dashboard"
+        },
+        "analytics-console",
+        "build-automation",
+        "form-engine-playground",
+        "customer-account-service",
+        "notification-delivery-api",
+        "docs",
+    ]
+}
+
+fn seven_projects(width: f32, names: [&str; 7], first_waiting: usize) -> Session {
+    let mut s = Session::sized(width, 689.);
+    s.ask(None);
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().unwrap();
+        let sample = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
+        model.repos.clear();
+        for name in names {
+            let root = s.dir.path().join(name);
+            fs::create_dir_all(root.join("tickets")).unwrap();
+            model.add_repo(docket_core::Repository::load(&root).unwrap());
+        }
+        for (name, n) in names.iter().skip(first_waiting).zip([3, 2, 1]) {
+            model.questions.insert(
+                s.dir.path().join(name),
+                sample.iter().cycle().take(n).cloned().collect(),
+            );
+        }
+        cx.notify();
+    });
+    s.draw();
+    s.hit("Project picker");
+    s.draw();
+    for name in &names[1..3] {
+        s.hit(&format!("Pin {name}"));
+        s.draw();
+    }
+    s.list_key("escape");
+    s.draw();
+    s
+}
+
+fn assert_project_mark(s: &mut Session, frame: &str, name: &str) {
+    let initial = name.chars().next().unwrap();
+    let mark = s.bounds(&format!("project mark {name} {initial}"));
+    assert_eq!(mark.size.width, px(18.));
+    assert!(s.bounds(frame).contains(&mark.center()), "{frame}: {name}");
+}
+
+#[test]
+fn project_marks_in_shortcuts_picker_and_menu() {
+    for width in [658., 1198.] {
+        let mut s = seven_projects(width, REST, 1);
+        capture(&mut s, &format!("rest-{width}"));
+        for name in &REST[1..4] {
+            assert_project_mark(&mut s, name, name);
+        }
+        for name in &REST[4..] {
+            assert!(!s.visible(name));
+        }
+        assert_project_mark(&mut s, "Project picker", "atlas");
+        s.hit("Project picker");
+        s.draw();
+        capture(&mut s, &format!("menu-{width}"));
+        for name in REST {
+            assert_project_mark(&mut s, &format!("Choose {name}"), name);
+        }
+        assert!(!s.visible("project mark All projects A"));
+        s.hit("All projects");
+        s.draw();
+        assert!(!s.visible("project mark All projects A"));
+    }
+}
+
+#[test]
+fn small_project_picker_marks_only_a_named_project() {
+    for width in [658., 1198.] {
+        let mut s = projects(width, 2);
+        assert_project_mark(&mut s, "Project picker", "alpha");
+        for name in ["alpha", "beta"] {
+            let button = s.bounds(&format!("repo frame {name}"));
+            assert!(button.contains(&s.bounds(name).center()));
+            assert!(button.right() <= s.bounds("Project picker").left());
+        }
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell
+                .model
+                .as_mut()
+                .unwrap()
+                .parked
+                .insert(s.dir.path().join("alpha"));
+            cx.notify();
+        });
+        s.draw();
+        assert!(s.visible("Project picker"));
+        assert!(!s.visible("project mark alpha a") && !s.visible("project mark Projects P"));
+    }
+}
+
+#[test]
+fn project_marks_leave_room_for_overflow_and_shorten_long_names() {
+    for (width, shown, more) in [
+        (658., 1, "+3 more need you"),
+        (1198., 3, "+2 more need you"),
+    ] {
+        let names = overflow_names(width);
+        let mut s = seven_projects(width, names, 3);
+        capture(&mut s, &format!("overflow-{width}"));
+        let mut right = s.bounds("Local machine").right();
+        for name in &names[1..=shown] {
+            assert_project_mark(&mut s, name, name);
+            let button = s.bounds(name);
+            assert!(right <= button.left());
+            let text = s.bounds(&format!("project text {name}"));
+            assert!(text.right() <= button.right());
+            right = button.right();
+        }
+        assert!(s.bounds("project text analytics-console").size.width < px(100.));
+        for name in names.iter().skip(shown.saturating_add(1)) {
+            assert!(!s.visible(name));
+        }
+        assert_project_mark(&mut s, "Project picker", names[0]);
+        assert!(right <= s.bounds(more).left());
+        assert!(s.bounds(more).right() <= s.bounds("Project picker").left());
+        assert!(s.bounds("Project picker").right() <= px(width));
+    }
+}
+
 fn waiting_projects(width: f32) -> Session {
     let mut s = projects(width, 8);
     s.ask(None);
@@ -411,12 +555,8 @@ fn mergeable_pull_uses_the_ready_colour() {
     s.hit("needs you alpha");
     s.draw();
     assert!(s.visible("Approve"));
-    let (png, colors) = s.shell.update(&mut s.app, |shell, _| {
-        (
-            shell.shot().unwrap(),
-            shell.model.as_ref().unwrap().theme.colors,
-        )
-    });
+    let colors = s.window_theme().colors;
+    let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
     let frame = image::load_from_memory(&png).unwrap().into_rgb8();
     let [_, ready, _] = colors;
     let [_, r, g, b] = ready.to_be_bytes();
@@ -474,26 +614,27 @@ fn parked_pin_does_not_take_a_shortcut_or_overflow_slot() {
 fn narrow_project_badges() {
     let mut s = waiting_projects(658.);
     capture(&mut s, "658-badges");
-    assert!(s.bounds("project-05").right() <= s.bounds("project-06").left());
-    assert!(s.bounds("project-06").right() <= s.bounds("project-03").left());
-    assert!(s.bounds("project-03").right() <= s.bounds("Project picker").left());
+    let more = "+2 more need you";
+    assert!(s.bounds(more).right() <= s.bounds("Project picker").left());
     assert!(s.bounds("Project picker").right() <= px(658.));
     assert!(!s.visible("Global coordinator: Herdr offline"));
-    let mut s = waiting_projects(520.);
-    let more = "+2 more need you";
     let top = s.bounds("project-05");
     assert!(top.contains(&s.bounds("project-05 badge 3").center()));
     assert!(top.origin.x >= px(0.) && top.right() <= s.bounds(more).origin.x);
     assert!(!s.visible("project-06") && !s.visible("project-03"));
+    let mut s = waiting_projects(520.);
+    let more = "+3 more need you";
+    assert!(!s.visible("project-05"));
     assert!(s.bounds("Project picker").right() <= px(520.));
     assert!(s.bounds(more).right() <= s.bounds("Project picker").origin.x);
     s.hit(more);
     s.draw();
     capture(&mut s, "520-overflow");
+    assert!(s.bounds("Choose project-05").bottom() <= s.bounds("Choose project-06").origin.y);
     assert!(s.bounds("Choose project-06").bottom() <= s.bounds("Choose project-03").origin.y);
     assert!(s.bounds("Choose project-03").bottom() <= s.bounds("All projects").origin.y);
     s.list_key("enter");
-    assert_eq!(s.state().repo.as_deref(), Some("project-06"));
+    assert_eq!(s.state().repo.as_deref(), Some("project-05"));
 }
 
 #[test]

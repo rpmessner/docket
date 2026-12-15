@@ -18,9 +18,56 @@ fn state_home() -> Option<PathBuf> {
         .or_else(|| env::home_dir().map(|h| h.join(".local/state")))
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ThemeSource {
+    File,
+    System,
+}
+
+pub const THEME_SOURCE: ThemeSource = if cfg!(target_os = "macos") {
+    ThemeSource::System
+} else {
+    ThemeSource::File
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Appearance {
+    Light,
+    Dark,
+}
+
+impl ThemeSource {
+    #[must_use]
+    pub fn appearance(self, current: gpui::WindowAppearance) -> Option<Appearance> {
+        use gpui::WindowAppearance::{Dark, Light, VibrantDark, VibrantLight};
+        match self {
+            Self::File => None,
+            Self::System => Some(match current {
+                Light | VibrantLight => Appearance::Light,
+                Dark | VibrantDark => Appearance::Dark,
+            }),
+        }
+    }
+
+    pub fn observe(self, window: &gpui::Window) {
+        if self == Self::System {
+            window
+                .observe_window_appearance(|window, _| window.refresh())
+                .detach();
+        }
+    }
+
+    fn path(self) -> Option<PathBuf> {
+        match self {
+            Self::File => state_home().map(|p| p.join("omarchy/current/theme/colors.toml")),
+            Self::System => None,
+        }
+    }
+}
+
 #[must_use]
 pub fn theme_source() -> Option<PathBuf> {
-    state_home().map(|p| p.join("omarchy/current/theme/colors.toml"))
+    THEME_SOURCE.path()
 }
 
 /// # Errors
@@ -173,4 +220,45 @@ pub fn capture_with_renderer<V: Render + 'static>(
         .write_to(&mut png, image::ImageFormat::Png)
         .map_err(|e| e.to_string())?;
     Ok(png.into_inner())
+}
+
+#[cfg(test)]
+mod appearance_tests {
+    use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_uses_system_appearance_without_a_theme_file() {
+        assert_eq!(THEME_SOURCE, ThemeSource::System);
+        assert_eq!(theme_source(), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_uses_the_theme_file() {
+        assert_eq!(THEME_SOURCE, ThemeSource::File);
+        assert_eq!(
+            theme_source(),
+            state_home().map(|p| p.join("omarchy/current/theme/colors.toml"))
+        );
+    }
+
+    #[test]
+    fn appearance_tracks_live_changes_only_for_system_themes() {
+        use gpui::WindowAppearance::{Dark, Light, VibrantDark, VibrantLight};
+        for (event, expected) in [
+            (Light, Appearance::Light),
+            (Dark, Appearance::Dark),
+            (VibrantLight, Appearance::Light),
+            (VibrantDark, Appearance::Dark),
+        ] {
+            assert_eq!(ThemeSource::System.appearance(event), Some(expected));
+            assert_eq!(ThemeSource::File.appearance(event), None);
+        }
+    }
+
+    #[test]
+    fn system_appearance_has_no_file_to_read_or_watch() {
+        assert_eq!(ThemeSource::System.path(), None);
+    }
 }

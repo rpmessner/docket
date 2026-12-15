@@ -49,6 +49,34 @@ fn closing_a_pending_check_does_not_redirect_a_late_reply() {
 }
 
 #[test]
+fn picker_shortens_before_scrolling_projects() {
+    let measure = |width, scrolls| {
+        let mut s = Session::sized(width, 720.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.strip_fixture(&["laptop", "workbench"]);
+        });
+        s.draw();
+        let projects = s.bounds("Project scroller");
+        let beta = s.bounds("repo frame beta");
+        if scrolls {
+            assert!(beta.left() >= projects.right());
+        } else {
+            assert!(beta.right() <= projects.right());
+        }
+        let picker = s.bounds("Project picker");
+        assert!(picker.left() >= projects.right() && picker.right() <= gpui::px(width));
+        assert!(picker.contains(&s.bounds("project mark alpha a").center()));
+        s.bounds("picker text").size.width
+    };
+    let full = measure(720., false);
+    let shortened = measure(660., false);
+    let minimum = measure(658., false);
+    assert!(full > shortened && shortened > minimum);
+    assert!(minimum >= gpui::px(27.));
+    assert_eq!(measure(657., true), minimum);
+}
+
+#[test]
 fn inline_machine() {
     for width in [1198_u16, 658] {
         let mut s = Session::sized(f32::from(width), 720.);

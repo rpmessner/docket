@@ -386,10 +386,14 @@ impl Render for Shell {
             });
         }
         self.scale = window.scale_factor();
+        let t = self
+            .model
+            .as_ref()
+            .map_or_else(Theme::default, |m| m.theme)
+            .for_window(window);
         if let Some(name) = self.machines.selected.clone() {
             self.popup.dismiss();
             window.set_window_title(&format!("docket · {name}"));
-            let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
             return self
                 .machine_screen(&name, t, window, cx)
                 .font_family(ui_font);
@@ -398,7 +402,6 @@ impl Render for Shell {
         self.prepare();
         self.finish_visit();
         self.prepare_graph(start, window, cx);
-        let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
         self.selection.frame(t.border);
         self.prepare_editors(t, cx);
         self.prepare_search(t, window, cx);
