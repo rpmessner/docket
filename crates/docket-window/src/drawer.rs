@@ -156,7 +156,7 @@ impl Shell {
                 .px_1()
                 .text_xs()
                 .font_weight(FontWeight::BOLD)
-                .text_color(rgb(t.accent))
+                .text_color(rgb(t.foreground))
                 .child(label),
         )
     }
@@ -179,7 +179,7 @@ impl Shell {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_color(rgb(t.accent))
+                        .text_color(rgb(t.foreground))
                         .child(crate::selection::Pane::Title.plain(cx, id.to_owned())),
                 );
             }
@@ -241,12 +241,13 @@ impl Shell {
                         .child(crate::selection::Pane::Title.plain(cx, ticket.title.clone()))
                 }))
             })
-            .children(
-                self.evidence
-                    .error
-                    .as_ref()
-                    .map(|e| div().text_color(rgb(t.colors[2])).child(e.clone())),
-            )
+            .children(self.evidence.error.as_ref().map(|e| {
+                div().text_color(rgb(t.foreground)).child(e.replacen(
+                    "Go not saved.",
+                    "Approval not saved.",
+                    1,
+                ))
+            }))
             .child(content)
     }
     fn question_link(
@@ -307,7 +308,7 @@ impl Shell {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .text_color(rgb(t.accent))
+            .text_color(rgb(t.muted))
             .map(crate::hit!(format!("reader {label}")))
             .child(crate::selection::Pane::Reader.plain(cx, label.clone()));
         Some(

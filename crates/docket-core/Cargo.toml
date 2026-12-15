@@ -10,7 +10,8 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-docket-platform = { version = "0.1.0", path = "../docket-platform" }
+# client: remote coordinator launches run commands through docket_platform::checkout.
+docket-platform = { version = "0.1.0", path = "../docket-platform", features = ["client"] }
 docket-fsm = { version = "0.1.0", path = "../docket-fsm" }
 getrandom = { version = "0.4.4", features = ["std"] }
 jiff = { version = "0.2.46", default-features = false, features = ["tz-system", "tzdb-zoneinfo"] }
