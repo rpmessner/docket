@@ -102,6 +102,24 @@ pub(super) fn fetch(machine: &Machine, lookup: &[String]) -> Result<Overview, Pr
     unpack(&reply.map_err(|_error| Problem::Failed("No complete reply from docket"))?)
 }
 
+fn valid_coordinator(c: &docket_core::remote::Coordinator) -> bool {
+    use docket_core::remote::{Presence, terminal_id};
+    let mut seen = BTreeSet::new();
+    !c.version.is_empty()
+        && c.candidates
+            .iter()
+            .all(|s| terminal_id(&s.address) && seen.insert(&s.address))
+        && match &c.presence {
+            Presence::Live { address } => terminal_id(address) && c.covered.is_none(),
+            Presence::Ended { ended } => {
+                terminal_id(&ended.address) && matches!(ended.exit, 129 | 143)
+            }
+            Presence::Missing | Presence::Offline | Presence::Choose | Presence::Trouble { .. } => {
+                true
+            }
+        }
+}
+
 fn unpack(reply: &Reply) -> Result<Overview, Problem> {
     #[derive(Deserialize)]
     struct Version {
@@ -140,7 +158,8 @@ fn unpack(reply: &Reply) -> Result<Overview, Problem> {
     }
     let data: Overview = serde_json::from_slice(&bytes).map_err(|_error| INVALID)?;
     let mut keys = BTreeSet::new();
-    if data.as_of.is_empty()
+    if data.global.as_ref().is_some_and(|c| !valid_coordinator(c))
+        || data.as_of.is_empty()
         || data.store.is_empty()
         || (data.config == Config::Error && data.reason.is_none())
         || data.projects.iter().any(|p| {
@@ -148,6 +167,9 @@ fn unpack(reply: &Reply) -> Result<Overview, Problem> {
             let mut targets = BTreeSet::new();
             p.key.is_empty()
                 || p.name.is_empty()
+                || p.coordinator
+                    .as_ref()
+                    .is_some_and(|c| !valid_coordinator(c))
                 || !keys.insert(&p.key)
                 || !s.questions.valid()
                 || s.questions.rows.iter().flatten().any(|q| {

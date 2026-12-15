@@ -46,7 +46,7 @@ impl Render for Tip {
     }
 }
 
-fn age(start: Option<u64>) -> String {
+pub(super) fn age(start: Option<u64>) -> String {
     let Some(start) = start else {
         return "age unknown".into();
     };
