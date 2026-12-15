@@ -91,6 +91,8 @@ impl Signal {
 #[derive(Debug)]
 pub struct Watch {
     signal: Arc<Signal>,
+    #[cfg(target_os = "macos")]
+    streams: Mutex<std::collections::BTreeMap<PathBuf, notify::FsEventWatcher>>,
 }
 
 impl Watch {
@@ -98,6 +100,8 @@ impl Watch {
     /// Directory registration reports native stream errors.
     pub fn new() -> io::Result<Self> {
         Ok(Self {
+            #[cfg(target_os = "macos")]
+            streams: Mutex::default(),
             signal: Arc::new(Signal(Mutex::new(Pending {
                 directories: BTreeSet::new(),
                 state: State::Watching,
@@ -114,6 +118,8 @@ impl Watch {
             .map_err(|_poison| io::Error::other("watch poisoned"))?
             .directories
             .insert(root.to_owned());
+        #[cfg(target_os = "macos")]
+        self.arm(root)?;
         Ok(())
     }
 
@@ -170,6 +176,44 @@ impl Watch {
             }
         })
         .await
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Signal {
+    fn native(&self, result: notify::Result<notify::Event>) {
+        match result {
+            // Dropped batches need not identify a registered child.
+            Ok(event) if event.need_rescan() || event.paths.is_empty() => self.receive(Ok(())),
+            Ok(event) => self.paths(&event.paths),
+            Err(error) => self.receive(Err(io::Error::other(error))),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Watch {
+    fn arm(&self, root: &Path) -> io::Result<()> {
+        use notify::{Config, FsEventWatcher, RecursiveMode, Watcher};
+        // notify restarts its entire FSEvents stream on each watch() call.
+        // Never interrupt an armed stream while later directories are read.
+        // Include the parent to see the root itself moved or replaced.
+        let tree = root.parent().unwrap_or(root);
+        let mut streams = self
+            .streams
+            .lock()
+            .map_err(|_poison| io::Error::other("watch poisoned"))?;
+        if tree.ancestors().any(|path| streams.contains_key(path)) {
+            return Ok(());
+        }
+        let signal = Arc::clone(&self.signal);
+        let mut stream = FsEventWatcher::new(move |event| signal.native(event), Config::default())
+            .map_err(io::Error::other)?;
+        stream
+            .watch(tree, RecursiveMode::Recursive)
+            .map_err(io::Error::other)?;
+        streams.insert(tree.to_owned(), stream);
+        Ok(())
     }
 }
 
@@ -250,10 +294,15 @@ mod signal_tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn overflow_during_snapshot_queues_a_rescan() {
+        use notify::{EventKind, event::Flag};
         let watch = Watch::new().expect("watch");
-        watch.signal.receive(Ok(()));
+        let dropped = notify::Event::new(EventKind::Other)
+            .add_path(PathBuf::from("/unmatched"))
+            .set_flag(Flag::Rescan);
+        watch.signal.native(Ok(dropped));
         assert!(matches!(poll(&watch), Poll::Ready(Ok(()))));
         assert!(poll(&watch).is_pending());
     }
