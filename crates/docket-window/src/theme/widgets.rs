@@ -51,6 +51,7 @@ macro_rules! icons {
     };
 }
 icons! {
+    ZoomIn => "zoom-in", ZoomOut => "zoom-out", Scan => "scan",
     Check => "check", Down => "chevron-down", Left => "chevron-left", Right => "chevron-right",
     Approved => "circle-check", Files => "files", Document => "file-text",
     Branch => "git-branch", Conflict => "git-compare",
