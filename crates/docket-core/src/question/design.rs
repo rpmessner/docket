@@ -61,38 +61,19 @@ fn segment(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 fn image(url: &str, ticket: &str, change: &str) -> bool {
-    let Some(path) = url
-        .strip_prefix("https://github.com/")
-        .and_then(|s| s.splitn(3, '/').nth(2))
-        .and_then(|s| s.strip_prefix("blob/"))
-    else {
-        return false;
-    };
-    let Some((sha, rest)) = path.split_once('/') else {
-        return false;
-    };
-    let Some(file) = rest
-        .strip_prefix(&format!("{ticket}/{change}/"))
-        .and_then(|s| s.strip_suffix(".png?raw=true"))
-    else {
-        return false;
-    };
-    sha.len() == 40
-        && sha
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        && segment(file)
+    crate::forge::design_asset(url)
+        .and_then(|(_, stem)| stem.strip_prefix(&format!("{ticket}/{change}/")))
+        .is_some_and(segment)
 }
 
 impl DesignOptions {
-    pub(super) fn same_repo(&self, home: &str) -> bool {
-        let prefix = format!("{home}/blob/");
+    pub(super) fn same_repo(&self, origin: &crate::forge::Repo) -> bool {
         let Self(mapping) = self;
         mapping.0.iter().all(|(_, changes)| {
             changes.0.iter().all(|(_, urls)| {
                 urls.iter().all(|url| {
-                    url.get(..prefix.len())
-                        .is_some_and(|base| base.eq_ignore_ascii_case(&prefix))
+                    crate::forge::design_asset(url)
+                        .is_some_and(|(slug, _)| slug.eq_ignore_ascii_case(origin.slug()))
                 })
             })
         })
@@ -238,7 +219,7 @@ impl Question {
 fn supplemental(item: &str) -> bool {
     let lower = item.to_ascii_lowercase();
     !crate::forge::contains_pull_url(item)
-        && !lower.contains("/pull/")
+        && !crate::forge::mentions_pull(&lower)
         && !lower.contains('%')
         && !lower.contains("raw=true")
         && ![

@@ -1,6 +1,6 @@
 use super::{Question, Questions, Repository, RepositoryError, invalid, io};
 use crate::{
-    forge::Remote,
+    forge,
     question::{DesignOptions, DesignVerdict, Kind, State},
 };
 use std::{
@@ -9,7 +9,7 @@ use std::{
 };
 
 impl Questions {
-    fn origin_home(&self) -> Result<String, RepositoryError> {
+    fn origin(&self) -> Result<forge::Repo, RepositoryError> {
         let mut git = Repository::checkout_git(&self.root);
         git.args(["remote", "get-url", "--all", "origin"]);
         let output =
@@ -20,18 +20,7 @@ impl Questions {
         if !output.status.success() || urls.lines().count() != 1 {
             return Err(bad());
         }
-        let origin = urls.trim().trim_end_matches('/');
-        let Remote::Hosted(repo) = Remote::parse(origin) else {
-            return Err(bad());
-        };
-        let base = origin.strip_suffix(".git").unwrap_or(origin);
-        if base != repo.home()
-            && base != format!("git@github.com:{}", repo.slug())
-            && base != format!("ssh://git@github.com/{}", repo.slug())
-        {
-            return Err(bad());
-        }
-        Ok(repo.home())
+        forge::design_origin(urls.trim()).ok_or_else(bad)
     }
 
     // Each (ticket, predecessor) has at most one successor. Walk from each
@@ -44,7 +33,7 @@ impl Questions {
             let h = &q.header;
             let home = match &origin {
                 Some(home) => home,
-                None => origin.insert(self.origin_home()?),
+                None => origin.insert(self.origin()?),
             };
             if !h
                 .design_options

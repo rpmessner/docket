@@ -6,6 +6,7 @@ const PR_420: &str = "https://github.com/example/project/pull/420";
 
 mod approval;
 mod design;
+const DESIGN_IMAGE: &str = "https://github.com/demo/alpha/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/test-1/badge/a.png?raw=true";
 
 #[test]
 fn existing_files_round_trip_byte_for_byte() {

@@ -1,6 +1,6 @@
 use super::super::Question;
 
-const IMAGE: &str = "https://github.com/demo/alpha/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/test-1/badge/a.png?raw=true";
+use super::DESIGN_IMAGE as IMAGE;
 const HASH: &str = "28ccfbb35352839e09f6aa291e1f743353066940e546a1aac3bb2bac158e842d";
 
 fn picked() -> String {
