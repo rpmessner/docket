@@ -488,10 +488,7 @@ impl Shell {
         } else {
             h.status.as_str()
         };
-        if h.kind == Kind::Design
-            && self.split_visible()
-            && u32::from(self.size.width).saturating_sub(self.ticket_width()) < 560
-        {
+        if h.kind == Kind::Design && self.split_visible() && self.decision_width() < 560 {
             meta = meta.child(items);
             items = meta_items();
         }

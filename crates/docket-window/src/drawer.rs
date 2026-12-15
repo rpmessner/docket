@@ -219,6 +219,7 @@ impl Shell {
             .w_full()
             .bg(rgb(t.surface))
             .p_4()
+            .when(self.split_visible(), |reader| reader.px(px(10.)))
             .gap_2()
             .child(bar)
             .when(!self.screen.document(), |reader| {

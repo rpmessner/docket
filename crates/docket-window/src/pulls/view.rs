@@ -65,10 +65,17 @@ fn pull_title_line(t: Theme, expanded: bool, title: impl IntoElement) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .whitespace_normal()
-                .when(!expanded, |d| d.line_clamp(2).text_ellipsis())
                 .map(crate::hit!("pull title slot"))
-                .child(title),
+                .child(
+                    div()
+                        .whitespace_normal()
+                        // GPUI estimates the clamp in one font before shaping the mono
+                        // number and UI title. Reserve an em per line for the difference.
+                        .when(!expanded, |d| {
+                            d.mr(gpui::px(26.)).line_clamp(2).text_ellipsis()
+                        })
+                        .child(title),
+                ),
         )
 }
 fn pull_metadata(t: Theme) -> Div {

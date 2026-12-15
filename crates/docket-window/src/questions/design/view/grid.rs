@@ -38,16 +38,12 @@ impl Shell {
     }
 
     fn grid_size(&self) -> (bool, usize) {
-        let width = u32::from(self.size.width).saturating_sub(if self.split_visible() {
-            self.ticket_width()
-        } else {
-            0
-        });
-        // Tight: reserve 60px of card chrome; each picture needs 82px + 8px gap.
+        let width = self.decision_width();
+        // Tight: reserve 60px of card chrome; each picture needs 80px + 8px gap.
         // Larger panes also reserve 84px for change names and use 110px pictures.
         let tight = width < 616;
         let cells = if tight {
-            width.saturating_sub(52) / 90
+            width.saturating_sub(52) / 88
         } else {
             width.saturating_sub(144) / 118
         };

@@ -359,8 +359,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let key = q.header.id.clone();
-        let width = u32::from(self.size.width);
-        let roomy = !self.desk.layout.split() || width.saturating_sub(self.ticket_width()) >= 500;
+        let roomy = !self.desk.layout.split() || self.decision_width() >= 500;
         let when = stamp(q).map_or_else(|| "—".into(), |at| date(at, now, false));
         // Reserve the kind column even when hidden so virtual rows keep stable offsets.
         let cell = |column, text| {
