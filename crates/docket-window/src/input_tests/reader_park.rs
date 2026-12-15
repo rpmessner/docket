@@ -42,6 +42,14 @@ fn timetable(width: f32, height: f32, title: &str) -> Session {
             (21, "Notify station staff"),
         ] {
             let id = format!("{parent}.{n}");
+            let name = match id.as_str() {
+                "docket-brt.18" => "Check bus connections",
+                "docket-hrw.20" => "Confirm lift access",
+                "docket-rtx.18" => "Verify departure times",
+                "docket-snd.20" => "Test station displays",
+                "docket-tds.18" => "Review shift coverage",
+                _ => name,
+            };
             let mut text = task
                 .replace("test-1", &id)
                 .replace("Read me", name)
@@ -69,13 +77,7 @@ fn timetable(width: f32, height: f32, title: &str) -> Session {
                 ] {
                     write(&builds.join(format!("{name}.md")), "Check the timetable.");
                 }
-                text = text.replace(
-                    "## Why now",
-                    &format!(
-                        "{}\n\n## Why now",
-                        "Check the morning and evening schedules at each depot. ".repeat(6)
-                    ),
-                );
+                text.push_str("\n\n## Notes\n\n- 2026-12-13 Dispatch: Check the morning and evening schedules at each depot.\n- 2026-12-14 Dispatch: Compare the printed platform list with the departure board.\n- 2026-12-15 Dispatch: Verify the last service after midnight.\n");
             }
             write(&tickets.join(format!("{id}.md")), &text);
         }
@@ -477,9 +479,9 @@ fn reader_bookends() {
     use gpui::{point, px};
 
     for (name, width, height) in [
-        ("narrow", 1198., 826.),
-        ("658", 658., 1018.),
-        ("1198", 1198., 904.),
+        ("narrow", 1198., 852.),
+        ("658", 658., 1044.),
+        ("1198", 1198., 930.),
     ] {
         let mut s = timetable(width, height, &format!("{TITLE} at midday"));
         if name == "narrow" {
@@ -492,17 +494,17 @@ fn reader_bookends() {
         let close = s.bounds("Close");
         let body = s.bounds("reader viewport");
         let panel = s.bounds("reader panel");
-        let top = px(if name == "658" { 89. } else { 46. });
-        let left = s.shell.update(&mut s.app, |shell, _| {
-            if name == "658" {
-                px(0.)
-            } else {
-                shell.split_position() + px(1.)
-            }
-        });
-        assert_eq!(panel.origin, point(left, top));
-        assert_eq!(panel.right(), px(width));
-        assert_eq!(panel.bottom(), px(height) - px(32.));
+        let top = px(if name == "658" { 102. } else { 59. });
+        let inner = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.decision_width());
+        let right = px(width) - px(7.);
+        assert_eq!(
+            panel.origin,
+            point(right - gpui::Pixels::from(f64::from(inner)), top)
+        );
+        assert_eq!(panel.right(), right);
+        assert_eq!(panel.bottom(), px(height) - px(45.));
         let header = s.bounds("reader header");
         let footer = s.bounds("reader footer");
         assert_eq!(panel.top(), header.top());
@@ -515,8 +517,7 @@ fn reader_bookends() {
             "dispatch-notes.md"
         };
         // Stop between lines at both ends of the viewport.
-        let inset = if name == "658" { px(10.) } else { px(-3.) };
-        let delta = body.top() - s.bounds(anchor).top() + inset;
+        let delta = body.top() - s.bounds(anchor).top() + px(2.);
         s.scroll_at(body.center().x.into(), delta.into());
         s.draw();
         check_edges(&mut s, name, true);

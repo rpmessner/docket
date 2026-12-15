@@ -361,6 +361,12 @@ impl Shell {
         }
         cx.notify();
     }
+    fn header_budget(&self, fixed: u32, gaps: u32) -> u32 {
+        self.single_width()
+            .saturating_sub(Theme::HEADER_GUTTER * 2)
+            .saturating_sub(gaps.saturating_mul(8))
+            .saturating_sub(fixed)
+    }
     pub(super) fn project_header(
         &self,
         header: Div,
@@ -412,10 +418,10 @@ impl Shell {
                 .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx)))
         };
         if model.repos.len() <= 5 {
-            // Two gutters and three gaps around the spacer and scroller.
-            let budget = u32::from(self.size.width)
-                .saturating_sub(48)
-                .saturating_sub(width(self.machine_bar(t, cx), window, cx));
+            // Reclaim the frame from the two 12px gutters before scrolling a project.
+            let machine = width(self.machine_bar(t, cx), window, cx);
+            let normal = self.header_budget(machine, 3);
+            let budget = normal.saturating_add(Theme::SINGLE_TRIM);
             let natural = width(row().child(button(cx, false)), window, cx);
             let compact = natural.saturating_sub(20);
             // Tight picker: 18px mark, two 4px gaps, 27px text and 13px arrow.
@@ -445,6 +451,8 @@ impl Shell {
             if needed > available && (whole > 0 || model.requests.is_empty()) {
                 switcher = switcher.max_w(gpui::Pixels::from(whole));
             }
+            let snug = normal < needed.saturating_add(natural);
+            let header = header.px(Theme::header_gutter(snug));
             let room = budget.saturating_sub(needed);
             let tight = named && room < compact;
             return header.child(div().flex_1()).child(switcher).child(
@@ -464,9 +472,7 @@ impl Shell {
                     .map(|request| Self::request_button(t, 0, request, cx)),
             );
         // Two 12px gutters and two 8px gaps around the flexible spacer.
-        let available = u32::from(self.size.width)
-            .saturating_sub(40)
-            .saturating_sub(width(fixed, window, cx));
+        let available = self.header_budget(width(fixed, window, cx), 2);
         let header = header.child(switcher).child(div().flex_1());
         self.shortcuts(header, model, available, window, cx)
             .child(button(cx, false))

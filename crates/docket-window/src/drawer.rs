@@ -164,6 +164,10 @@ impl Shell {
         )
     }
 
+    pub(super) fn reader_gutter(&self) -> gpui::Pixels {
+        px(if self.split_visible() { 10. } else { 16. })
+    }
+
     fn reader_bar(&self, t: Theme, ticket: Option<&Ticket>, cx: &Context<Self>) -> Div {
         let bar = div().flex().items_center().flex_none().gap_2();
         if self.screen.document() {
@@ -188,7 +192,7 @@ impl Shell {
         }
         let scrolled = self.scroll.drawer.offset().y < px(0.);
         let id = self.ticket_id().unwrap_or_default().to_owned();
-        bar.px_4()
+        bar.px(self.reader_gutter())
             .py_3()
             .bg(rgb(t.surface))
             .border_b_2()
@@ -255,7 +259,13 @@ impl Shell {
             .w_full()
             .map(crate::hit!("reader panel"))
             .bg(rgb(t.chrome))
-            .when(document, |reader| reader.bg(rgb(t.surface)).p_4().gap_2())
+            .when(document, |reader| {
+                reader
+                    .bg(rgb(t.surface))
+                    .py_4()
+                    .px(self.reader_gutter())
+                    .gap_2()
+            })
             .child(self.reader_bar(t, ticket, cx))
             .children(self.evidence.error.as_ref().map(|e| {
                 div()
@@ -271,7 +281,7 @@ impl Shell {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .mx_4()
+                    .mx(self.reader_gutter())
                     .my_3()
                     .overflow_hidden()
                     .map(crate::hit!("reader viewport"))

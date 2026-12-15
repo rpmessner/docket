@@ -59,10 +59,10 @@ fn list_sign_geometry() {
             .shell
             .update(&mut s.app, |shell, _| shell.selection.list_layouts());
         assert_eq!(layouts.len(), 36);
-        let slot = px(slot);
+        let slot = px(slot) - px(7.);
         let priority_x = slot + px(111.);
         let dates_x = slot + px(141.);
-        let end = px(width) - px(24.);
+        let end = px(width) - px(31.);
         let mut previous = None;
         for (id, cells) in [
             CHILD,
@@ -109,8 +109,8 @@ fn list_sign_geometry() {
             }
             assert!(title.bounds().bottom() <= meta.bounds().top());
             assert!(age.bounds().bottom() <= changed.bounds().top());
-            assert_eq!(title.bounds().left(), px(50.));
-            assert_eq!(meta.bounds().left(), px(50.));
+            assert_eq!(title.bounds().left(), px(57.));
+            assert_eq!(meta.bounds().left(), px(57.));
             assert_eq!(state.bounds().left(), slot + px(27.));
             assert_eq!(priority.bounds().left(), priority_x);
             assert_eq!(age.bounds().left(), dates_x);
@@ -195,7 +195,7 @@ fn epic_keyboard_reveal_and_compact_copy() {
         let area = s.bounds(&reveal);
         let button = s.bounds(&format!("Copy number {PARENT}"));
         assert_eq!(button.size.width < px(30.), width < 600.);
-        assert_eq!(area.left() == px(50.), width < 560.);
+        assert_eq!(area.left() == px(57.), width < 560.);
         s.list_key("enter");
         assert_eq!(s.clipboard().as_deref(), Some(PARENT));
         s.app

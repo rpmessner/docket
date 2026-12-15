@@ -186,7 +186,7 @@ impl Shell {
             .gap_1()
             .text_xs()
             .bg(rgb(t.surface))
-            .px_4()
+            .px(self.reader_gutter())
             .py_3()
             .border_t_1()
             .border_color(rgb(t.border))
