@@ -269,7 +269,6 @@ impl Viewport {
         if self.diagrams.is_some() {
             return None;
         }
-        self.jump.dismiss();
         let mut cancelled = None;
         self.diagrams = Some(graph::build(repo, None, live).map(|mut graph| {
             graph
@@ -309,6 +308,7 @@ impl Viewport {
             *requested = diagrams.get(self.current).map(|d| d.id.clone());
             diagrams
         }));
+        self.refresh_jump();
         cancelled
     }
     fn diagrams(&self) -> &[Diagram] {

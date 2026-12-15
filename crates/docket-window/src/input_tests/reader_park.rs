@@ -506,7 +506,8 @@ fn reader_bookends() {
             point(right - gpui::Pixels::from(f64::from(inner)), top)
         );
         assert_eq!(panel.right(), right);
-        assert_eq!(panel.bottom(), px(height) - px(45.));
+        // Six pixels between panels, plus the two one-pixel borders.
+        assert_eq!(panel.bottom() + px(8.), s.bounds("footer panel").top());
         let header = s.bounds("reader header");
         let footer = s.bounds("reader footer");
         assert_eq!(panel.top(), header.top());

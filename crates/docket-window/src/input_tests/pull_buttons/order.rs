@@ -116,7 +116,8 @@ fn keyboard_approves_first_visual_card_across_refresh() {
             break;
         }
     }
-    // Show changes, then the enabled action on the first card.
+    // Refresh now starts the list's tab order. Pass the first card's disclosure.
+    key(&mut s, "tab");
     key(&mut s, "tab");
     seed(&mut s, "alpha", &[(1, "ready"), (2, "ready"), (3, "ready")]);
     order(&mut s, &[2, 3, 1], false);

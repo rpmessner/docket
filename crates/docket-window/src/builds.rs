@@ -1,6 +1,9 @@
-use crate::{Shell, theme::Theme};
+use crate::{
+    Shell, kit,
+    theme::{Icon, Theme},
+};
 use docket_core::capacity::{Capacity, Limits};
-use gpui::{Div, div, prelude::*, rgb};
+use gpui::{Div, div, prelude::*, px, rgb};
 
 docket_fsm::machine! {
     states { Closed, Open }
@@ -39,11 +42,9 @@ impl Adjustment {
 
 fn label(capacity: &Capacity) -> String {
     let count = |n: Option<usize>| n.map_or_else(|| "unknown".into(), |v| v.to_string());
-    let running = count(capacity.running);
-    let mut text = match capacity.limit {
-        Some(limit) => format!("Builds {running}/{limit}"),
-        None => format!("Set build limit · {running} running"),
-    };
+    let mut text = capacity
+        .running
+        .map_or_else(|| "Running: unknown".into(), |n| format!("{n} running"));
     if let Some(limit) = capacity.repo_limit {
         text = format!("{text} · repo {}/{limit}", count(capacity.repo_running));
     }
@@ -56,11 +57,7 @@ fn label(capacity: &Capacity) -> String {
 }
 
 impl Shell {
-    pub(super) fn build_indicator(
-        &self,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<gpui::Stateful<Div>> {
+    pub(super) fn build_indicator(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         let model = self.model.as_ref()?;
         let repo = self.repo()?;
         let capacity =
@@ -68,21 +65,48 @@ impl Shell {
                 .limits
                 .capacity(repo.prefix(), repo.repo_limit, self.builds.as_deref());
         let text = label(&capacity);
+        let compact = self.compact_footer();
+        let title = capacity
+            .limit
+            .map_or_else(|| "Set build limit".into(), |n| format!("Build limit: {n}"));
+        let detail = format!("{title} · {text}");
+        let menu = kit::control(
+            t,
+            "builds",
+            if compact {
+                "Limit".into()
+            } else {
+                title.clone()
+            },
+            kit::Kind::Menu,
+            t.accent,
+            (self.limits == State::Open).into(),
+        )
+        .map(crate::hit!("build indicator"))
+        .aria_label(title)
+        .when(compact, |b| b.px(px(3.)))
+        .when(capacity.limit.is_none(), |b| b.text_color(rgb(t.colors[0])))
+        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(detail.clone(), t)).into())
+        .on_click(cx.listener(|shell, _, _, cx| {
+            shell.change_limit(Event::Toggle, None, None, cx);
+        }));
+        let waiting = capacity.running.is_none() || capacity.remaining == Some(0);
         Some(
-            t.button("builds", text, self.limits == State::Open)
-                .h(gpui::px(28.))
-                .when(self.limits == State::Closed, |b| b.bg(rgb(t.chrome)))
-                .border_0()
-                .text_size(gpui::px(11.8))
-                .when(
-                    capacity.limit.is_none() && self.limits == State::Closed,
-                    |button| button.text_color(rgb(t.needs_you)),
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .min_w(px(if compact { 80. } else { 226. }))
+                .gap(px(if compact { 3. } else { 10. }))
+                .when(!waiting && !compact, |row| {
+                    row.child(Icon::Layers.draw(16., t.muted))
+                })
+                .child(
+                    crate::connection::message("running", text, t, cx)
+                        .map(crate::hit!("running status"))
+                        .when(waiting, |d| d.text_color(rgb(t.muted)).text_size(px(11.8))),
                 )
-                .min_w_0()
-                .truncate()
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.change_limit(Event::Toggle, None, None, cx);
-                })),
+                .child(menu),
         )
     }
 
@@ -157,57 +181,15 @@ impl Shell {
             return None;
         }
         let prefix = self.repo()?.prefix();
-        let mut row = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_end()
-            .gap_3()
-            .px_4()
-            .py_2();
-        let mut feedback = None;
+        // The rows contain independent controls, not a single menu_row action.
+        let mut row = kit::menu_panel(t)
+            .tab_group()
+            .tab_index(4)
+            .tab_stop(false)
+            .on_key_down(kit::tab_key)
+            .gap_1();
         for key in std::iter::once(None).chain(prefix.map(Some)) {
-            let limit = self.build_limit(key);
-            let scope = key.map_or_else(|| "Global".into(), |p| format!("Repo ({p})"));
-            let mut group = div().flex().items_center().gap_1().child(format!(
-                "{scope}: {}",
-                limit.map_or_else(|| "unset".into(), |n| n.to_string())
-            ));
-            for (title, change) in [
-                ("−", Adjustment::Decrease),
-                ("+", Adjustment::Increase),
-                ("Clear", Adjustment::Clear),
-            ] {
-                let prefix = key.map(str::to_owned);
-                let button = t.button(
-                    gpui::SharedString::from(format!("{scope}-{title}")),
-                    title.into(),
-                    false,
-                );
-                group = group.child(if change.apply(limit).is_ok() {
-                    button.on_click(cx.listener(move |shell, _, _, cx| {
-                        // Several clicks can use the same frame's listener.
-                        let prefix = prefix.as_deref();
-                        if let Ok(value) = change.apply(shell.build_limit(prefix)) {
-                            shell.change_limit(Event::Change, prefix, value, cx);
-                        }
-                    }))
-                } else {
-                    button.opacity(0.45).cursor_default()
-                });
-            }
-            row = row.child(group);
-            if let Some((failed, message)) = &self.limit_error
-                && failed.as_deref() == key
-            {
-                feedback = Some(
-                    div()
-                        .px_4()
-                        .text_right()
-                        .text_color(rgb(t.colors[2]))
-                        .child(format!("{scope}: {message}")),
-                );
-            }
+            row = row.child(self.limit_row(key, t, cx));
         }
         let controls = row.child(
             div()
@@ -215,7 +197,103 @@ impl Shell {
                 .text_color(rgb(t.muted))
                 .child("0 pauses builds"),
         );
-        Some(div().flex_none().children(feedback).child(controls))
+        Some(
+            div()
+                .absolute()
+                .right(Theme::inset())
+                .bottom(px(52.))
+                .w(px(324.))
+                .max_w(gpui::Pixels::from(self.single_width()))
+                .child(controls),
+        )
+    }
+
+    fn limit_row(&self, key: Option<&str>, t: Theme, cx: &Context<Self>) -> Div {
+        let limit = self.build_limit(key);
+        let scope = key.map_or_else(|| "Global".into(), |p| format!("Repo ({p})"));
+        let value = format!(
+            "{scope}: {}",
+            limit.map_or_else(|| "unset".into(), |n| n.to_string())
+        );
+        let mut group = div().flex().items_center().gap_1().child(
+            crate::connection::message(
+                if key.is_some() {
+                    "repo-value"
+                } else {
+                    "global-value"
+                },
+                value,
+                t,
+                cx,
+            )
+            .flex_1(),
+        );
+        for (title, change) in [
+            ("−", Adjustment::Decrease),
+            ("+", Adjustment::Increase),
+            ("Clear", Adjustment::Clear),
+        ] {
+            let prefix = key.map(str::to_owned);
+            let enabled = change.apply(limit).is_ok();
+            let action = match change {
+                Adjustment::Decrease => "Decrease",
+                Adjustment::Increase => "Increase",
+                Adjustment::Clear => "Clear",
+            };
+            let name = format!("{action} {scope} build limit");
+            let button = kit::secondary(
+                t,
+                gpui::SharedString::from(format!("{scope}-{title}")),
+                title.into(),
+                if enabled {
+                    kit::State::Rest
+                } else {
+                    kit::State::Disabled
+                },
+            )
+            .px(px(7.))
+            .min_w(px(32.))
+            .map(crate::hit!(format!("{scope}-{title}")))
+            .aria_label(name.clone())
+            .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(name.clone(), t)).into());
+            group = group.child(if enabled {
+                button.on_click(
+                    cx.listener(move |shell, click: &gpui::ClickEvent, window, cx| {
+                        // Several clicks can use the same frame's listener.
+                        let prefix = prefix.as_deref();
+                        if let Ok(value) = change.apply(shell.build_limit(prefix)) {
+                            shell.change_limit(Event::Change, prefix, value, cx);
+                            // Keep Tab in the row when this control disables itself.
+                            if matches!(click, gpui::ClickEvent::Keyboard(_))
+                                && change.apply(shell.build_limit(prefix)).is_err()
+                            {
+                                match change {
+                                    Adjustment::Clear | Adjustment::Increase => {
+                                        window.focus_prev(cx);
+                                    }
+                                    Adjustment::Decrease => window.focus_next(cx),
+                                }
+                            }
+                        }
+                    }),
+                )
+            } else {
+                button
+            });
+        }
+        let mut row = div().child(group);
+        if let Some((failed, message)) = &self.limit_error
+            && failed.as_deref() == key
+        {
+            row = row.child(
+                div()
+                    .px_4()
+                    .text_right()
+                    .text_color(rgb(t.colors[2]))
+                    .child(format!("{scope}: {message}")),
+            );
+        }
+        row
     }
 }
 
@@ -238,7 +316,7 @@ mod tests {
         let mut settings = Limits::default();
         let unknown = label(&settings.capacity(Some("demo"), None, None));
         assert!(unknown.contains("unknown"));
-        assert!(unknown.starts_with("Set build limit"));
+        assert_eq!(unknown, "Running: unknown · Approved work waits for Herdr");
         settings.global = Some(3);
         let full = settings.capacity(
             Some("demo"),
@@ -247,7 +325,7 @@ mod tests {
         );
         assert_eq!(
             label(&full),
-            "Builds 2/3 · repo 1/1 · Approved work waits: limit reached"
+            "2 running · repo 1/1 · Approved work waits: limit reached"
         );
     }
 }

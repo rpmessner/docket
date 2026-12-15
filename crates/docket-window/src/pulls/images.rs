@@ -405,22 +405,43 @@ impl Shell {
             if let Some(image) = picture {
                 let name = url.to_owned();
                 return tile.child(
-                    div()
-                        .id(key)
-                        .map(crate::hit!(alt.to_owned()))
-                        .cursor_pointer()
-                        .w_full()
-                        .child(
-                            img(Arc::clone(image))
-                                .w_full()
-                                .h_full()
-                                .max_h(gpui::px(420.))
-                                .object_fit(gpui::ObjectFit::Contain),
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.open_screenshots(&name);
-                            cx.notify();
-                        })),
+                    crate::kit::preview(
+                        t,
+                        key,
+                        format!("View image: {alt}"),
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .bg(rgb(t.well))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .h(gpui::px(32.))
+                                    .px_2()
+                                    .gap_2()
+                                    .text_size(gpui::px(12.))
+                                    .text_color(rgb(t.accent))
+                                    .child(crate::theme::Icon::ZoomIn.draw(15., t.accent))
+                                    .child(div().min_w_0().truncate().child(if alt.is_empty() {
+                                        "View image".into()
+                                    } else {
+                                        alt.to_owned()
+                                    })),
+                            )
+                            .child(
+                                img(Arc::clone(image))
+                                    .w_full()
+                                    .h(gpui::px(112.))
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            ),
+                    )
+                    .map(crate::hit!(alt.to_owned()))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.open_screenshots(&name);
+                        cx.notify();
+                    })),
                 );
             }
             if let Some(flag) = description.pending.get(&i) {

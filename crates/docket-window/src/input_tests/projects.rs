@@ -345,7 +345,7 @@ fn project_marks_in_shortcuts_picker_and_menu() {
         }
         assert_project_mark(&mut s, "atlas", "atlas");
         s.hit("Project picker");
-        s.draw();
+        s.assert_menu_stays_open("Choose atlas");
         capture(&mut s, &format!("menu-{width}"));
         for name in REST {
             assert_project_mark(&mut s, &format!("Choose {name}"), name);

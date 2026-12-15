@@ -23,16 +23,30 @@ use gpui::{Div, div, prelude::*, px, rgb};
 
 fn checks(t: Theme, r: &Review) -> Div {
     let [_, good, bad] = t.colors;
-    let mut row = div().flex().flex_wrap().gap_3();
+    let mut row = div()
+        .flex()
+        .items_center()
+        .min_h(px(26.))
+        .cursor_default()
+        .bg(rgb(t.chrome))
+        .flex_wrap();
     for item in ["Tickets", "Design", "Captured"] {
         let missing = r.gaps.iter().any(|g| g.item == item);
-        let (icon, color) = if missing { ("×", bad) } else { ("✓", good) };
-        let text = format!("{icon} {item}");
+        let color = if missing { bad } else { good };
         row = row.child(
             div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap_1()
                 .text_color(rgb(color))
-                .map(crate::hit!(text.clone()))
-                .child(text),
+                .map(crate::hit!(format!(
+                    "{} {item}",
+                    if missing { "×" } else { "✓" }
+                )))
+                .child(if missing { Icon::Error } else { Icon::Approved }.draw(14., color))
+                .child(item),
         );
     }
     row
@@ -53,37 +67,45 @@ fn disclosure(
         Some(n) => format!("{verb} {n} passed changes"),
     };
     let icon = if open { Icon::Down } else { Icon::Right };
-    div()
-        .id(gpui::SharedString::from(format!("changes-{url}")))
-        .role(gpui::Role::Button)
-        .aria_label(label.clone())
-        .aria_expanded(open)
-        .focusable()
-        .tab_stop(true)
-        .focus_visible(|s| s.bg(rgb(t.border)))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .text_color(rgb(t.accent))
-        .text_size(px(12.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .cursor_pointer()
-        .h(px(26.))
-        .child(icon.draw(14., t.accent))
-        .map(crate::hit!(label.clone()))
-        .child(label)
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            cx.stop_propagation();
-            let state = shell
-                .pulls
-                .disclosures
-                .entry(url.clone())
-                .or_insert(State::Closed);
-            let Ok(next) = step(*state, Event::Toggle);
-            *state = next.to;
-            cx.notify();
-        }))
+    let n = passed.unwrap_or(p.review.changes.len());
+    let noun = if n == 1 { "change" } else { "changes" };
+    let count = if passed.is_some() {
+        format!("{n} passed {noun}")
+    } else {
+        format!("{n} {noun}")
+    };
+    crate::kit::disclosure(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .text_color(rgb(t.accent))
+            .text_size(px(12.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .h(px(32.))
+            .px_2()
+            .bg(rgb(t.chrome))
+            .rounded_md()
+            .child(icon.draw(14., t.accent))
+            .child(count),
+        gpui::SharedString::from(format!("changes-{url}")),
+        "Changes",
+        open,
+    )
+    .map(crate::hit!(label.clone()))
+    .aria_label(label)
+    .on_click(cx.listener(move |shell, _, _, cx| {
+        cx.stop_propagation();
+        let state = shell
+            .pulls
+            .disclosures
+            .entry(url.clone())
+            .or_insert(State::Closed);
+        let Ok(next) = step(*state, Event::Toggle);
+        *state = next.to;
+        cx.notify();
+    }))
 }
 
 fn picture_sign(state: PictureState, t: Theme) -> (Icon, u32, &'static str) {
@@ -156,12 +178,14 @@ impl Shell {
             let review = std::sync::Arc::clone(&p.review);
             let url = capture.url.clone();
             row = row.child(
-                t.button(
+                crate::kit::secondary(
+                    t,
                     gpui::SharedString::from(format!("design-retry-{}-{url}", p.url)),
                     "Retry".into(),
-                    false,
+                    crate::kit::State::Rest,
                 )
-                .border_color(rgb(t.muted))
+                .flex_row_reverse()
+                .child(Icon::Refresh.draw(14., t.foreground))
                 .flex_none()
                 .map(crate::hit!("Retry design"))
                 .on_click(cx.listener(move |s, _, _, cx| {
@@ -195,10 +219,25 @@ impl Shell {
     }
 
     pub(super) fn evidence_panel(&self, p: &Pull, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        // pull_actions already reserves 3.5px above the buttons while checking.
+        let height = match (
+            self.decision_width() < 400,
+            p.evidence == Evidence::Checking,
+        ) {
+            (true, true) => 64.5,
+            (true, false) => 68.,
+            (false, true) => 44.5,
+            (false, false) => 48.,
+        };
         let mut panel = div()
             .flex()
             .flex_col()
             .gap_1()
+            // The count disclosure wraps below the summary in the minimum pane.
+            // Reserve its row even while the evidence check is running.
+            .min_h(px(height))
+            .line_height(px(18.))
+            .justify_center()
             .rounded_md()
             .p_2()
             .bg(rgb(t.background))
@@ -206,7 +245,18 @@ impl Shell {
             .text_color(rgb(t.foreground));
         match &p.evidence {
             Evidence::Unmarked => return None,
-            Evidence::Checking => panel = panel.child("Checking design evidence…"),
+            Evidence::Checking => {
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .text_size(px(13.))
+                        .text_color(rgb(t.colors[0]))
+                        .child(Icon::Working.draw(16., t.colors[0]))
+                        .child("Checking design evidence…"),
+                );
+            }
             Evidence::Failed(reason) => {
                 let [_, _, bad] = t.colors;
                 panel = panel.child(
@@ -222,6 +272,6 @@ impl Shell {
         {
             panel = grid::render(self, p, t, cx, panel);
         }
-        Some(panel)
+        Some(panel.map(crate::hit!("evidence panel")))
     }
 }

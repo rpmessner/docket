@@ -464,6 +464,12 @@ fn go_tab_reads_and_marks_in_the_selected_checkout() {
         s.hit("Close");
         assert_eq!(s.state().screen, "Go");
         let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
+        // The taller footer leaves the last action partly below the scrollport.
+        let approve = s.bounds("Approve");
+        if approve.bottom() >= s.bounds("footer panel").top() {
+            s.scroll_at(approve.center().x.into(), -60.);
+            s.draw();
+        }
         s.hit("Approve");
         assert!(mark.exists());
         assert!(!s.dir.path().join("alpha/.git/docket/go/test-1.1").exists());
@@ -2555,12 +2561,11 @@ fn build_limit_click_survives_an_in_flight_reload() {
         model.add_repo(docket_core::Repository::load(&root).expect("load"));
         model
     };
-    s.click(910., 698.);
+    s.hit("Set build limit");
     let started = std::time::Instant::now();
     let stale = snapshot();
-    s.click(795., 650.);
-    let label =
-        "Set build limit · unknown running · repo unknown/1 · Approved work waits for Herdr";
+    s.hit("Repo (test)-+");
+    let label = "Running: unknown · repo unknown/1 · Approved work waits for Herdr";
     assert!(s.visible(label));
     s.shell.update(&mut s.app, |shell, cx| {
         shell.install(stale, started, cx);
@@ -2578,10 +2583,10 @@ fn build_limit_click_survives_an_in_flight_reload() {
 #[test]
 fn build_limit_clicks_before_redraw_accumulate() {
     let mut s = Session::open();
-    s.click(910., 698.);
+    s.hit("Set build limit");
+    let position = s.bounds("Repo (test)-+").center();
     s.app
         .update_window(s.handle.into(), |_, window, cx| {
-            let position = point(px(795.), px(650.));
             for _ in 0..3 {
                 window.dispatch_event(
                     PlatformInput::MouseDown(MouseDownEvent {
@@ -2605,14 +2610,10 @@ fn build_limit_clicks_before_redraw_accumulate() {
     s.draw();
     let path = s.dir.path().join("alpha/.git/docket/build-limit");
     assert_eq!(fs::read_to_string(&path).expect("repo limit"), "3");
-    assert!(s.visible(
-        "Set build limit · unknown running · repo unknown/3 · Approved work waits for Herdr"
-    ));
+    assert!(s.visible("Running: unknown · repo unknown/3 · Approved work waits for Herdr"));
     s.hit("−");
     assert_eq!(fs::read_to_string(path).expect("repo limit"), "2");
-    assert!(s.visible(
-        "Set build limit · unknown running · repo unknown/2 · Approved work waits for Herdr"
-    ));
+    assert!(s.visible("Running: unknown · repo unknown/2 · Approved work waits for Herdr"));
 }
 
 #[test]
@@ -2622,22 +2623,22 @@ fn builds_button_opens_limit_controls() {
     session.shell.update(&mut session.app, |shell, _| {
         shell.model.as_mut().expect("loaded").config_path = path.clone();
     });
-    session.click(910., 698.);
+    session.hit("Set build limit");
     session.draw();
     assert!(session.records().iter().any(
         |record| matches!(&record.detail, Detail::Click { hit: Some(label) } if label == "Builds")
     ));
     let store = session.dir.path().join("alpha/.git/docket");
     fs::File::create_new(&store).expect("invalid store");
-    session.click(795., 650.);
-    assert!(session.visible("Set build limit · unknown running · Approved work waits for Herdr"));
+    session.hit("Repo (test)-+");
+    assert!(session.visible("Running: unknown · Approved work waits for Herdr"));
     session.shell.update(&mut session.app, |shell, _| {
         let (prefix, reason) = shell.limit_error.as_ref().expect("failed limit");
         assert_eq!(prefix.as_deref(), Some("test"));
         assert!(reason.contains("Build limit not saved"));
     });
     fs::remove_file(&store).expect("restore");
-    session.click(795., 650.);
+    session.hit("Repo (test)-+");
     session.shell.update(&mut session.app, |shell, _| {
         assert!(shell.limit_error.is_none());
     });
@@ -2646,6 +2647,14 @@ fn builds_button_opens_limit_controls() {
         "1"
     );
     assert!(!path.exists());
+    session.hit("Repo (test)-Clear");
+    assert!(!store.join("build-limit").exists());
+    session.hit("Global-+");
+    assert!(session.visible("Build limit: 1"));
+    session.hit("Global-−");
+    assert!(session.visible("Build limit: 0"));
+    session.hit("Global-Clear");
+    assert!(session.visible("Set build limit"));
 }
 
 #[test]

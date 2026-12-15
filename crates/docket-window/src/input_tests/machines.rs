@@ -221,6 +221,7 @@ fn far_ticket_views() {
             s.draw();
             assert!(s.visible("test-1"));
             s.hit("Project picker");
+            s.assert_menu_stays_open("Choose beta");
             s.hit("Choose beta");
             s.draw();
             assert!(!s.visible("work_mac · alpha"));

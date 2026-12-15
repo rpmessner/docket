@@ -52,6 +52,10 @@ fn advisory_checks() {
             s.draw();
             assert_eq!(s.visible("Linux run"), case == "both");
             capture(&mut s, width.into(), &format!("{case}-list"));
+            let outcome = s.bounds("mac outcome");
+            assert!(outcome.right() <= s.bounds("mac run").left());
+            let name = s.bounds("mac name");
+            assert!(name.right() <= outcome.left() || name.bottom() <= outcome.top());
             s.hit("mac run");
             assert_eq!(s.state().recorded_open.as_deref(), Some(run));
             // The center can be the run link, not the row.

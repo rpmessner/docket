@@ -345,67 +345,78 @@ impl Shell {
             }
         }))
     }
+    pub(super) fn compact_footer(&self) -> bool {
+        // Allow for both action groups, the stalled chip and the panel gutters.
+        self.single_width() < 570
+    }
+
     fn footer(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        let compact = self.compact_footer();
+        // Follow the top bar (group 2), then the open limit menu (group 4).
         let mut footer = row()
+            .tab_group()
+            .tab_index(3)
+            .tab_stop(false)
             .flex_none()
             .bg(rgb(t.chrome))
-            .px(px(14.))
-            .h(px(32.))
-            .gap(px(16.))
-            .text_size(px(11.8))
-            .border_t_1()
-            .border_color(rgb(t.border));
+            .px(px(if compact { 3. } else { 10. }))
+            .h(px(44.))
+            .gap(px(if compact { 3. } else { 10. }))
+            .text_size(px(12.5))
+            .whitespace_nowrap()
+            .mx(Theme::inset())
+            .on_key_down(crate::kit::tab_key)
+            .map(crate::hit!("footer panel"));
         if !self.all_projects()
             && let Some(root) = self.checkout_root().filter(|r| self.parked(r))
         {
-            return Some(
-                footer
-                    .text_sm()
-                    .child(format!("{} · Parked", model::name(root))),
-            );
+            let text = format!("{} · Parked", model::name(root));
+            return Some(t.frame(
+                footer.child(crate::connection::message("parked", text, t, cx)),
+                false,
+            ));
         }
         if self.watched() {
             let text = self.connection_text(self.checkout_root()?, false)?;
-            return Some(
-                footer
-                    .text_sm()
-                    .child(crate::selection::Pane::Status.plain(cx, text)),
-            );
+            return Some(t.frame(
+                footer.child(crate::connection::message("watched", text, t, cx)),
+                false,
+            ));
         }
-        let (status, named) = if self.all_projects() || self.checkout_root().is_none() {
-            (self.global_control(t, cx), false)
+        let status = if self.all_projects() || self.checkout_root().is_none() {
+            self.global_control(t, cx)
         } else {
             self.connection_controls(self.checkout_root()?, t, cx)
-                .map_or((None, false), |(control, named)| (Some(control), named))
         };
-        // Reclaim the gutters before shortening the name. Reserve space for
-        // the prefix even when Builds includes a limit warning.
-        let compact = named && self.single_width() < 280;
-        footer = footer.when(compact, |bar| bar.px_1().gap_1()).child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .when(named, |d| d.min_w(px(136.)))
-                .when(!compact, Styled::pr_2)
-                .children(status),
-        );
+        footer = footer.children(status);
         if let Some(indicator) = self.build_indicator(t, cx) {
             let count = self.repo().map_or(0, |repo| self.stalled(repo).len());
             footer = footer
                 .when(count > 0, |bar| {
                     let label = format!("{count} stalled");
+                    let chip = t.pill(t.colors[2])
+                        .id("stalled")
+                        .flex_none()
+                        .h(px(26.))
+                        .text_size(px(11.5))
+                        .px(px(if compact { 2. } else { 8. }))
+                        .map(crate::hit!(label.clone()));
+                    #[cfg(test)]
+                    let (chip, label) = {
+                        let text = gpui::StyledText::new(label);
+                        let probe = crate::input_tests::text_target("stalled label", text.layout().clone());
+                        (chip.child(probe), text)
+                    };
                     bar.child(
-                        div()
-                            .flex_none()
-                            .text_sm()
-                            .text_color(rgb(t.needs_you))
-                            .map(crate::hit!(label.clone()))
-                            .child(label),
+                        chip.child(label)
+                            .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(
+                                "See Decisions → Work approvals → Stuck. Idle design tickets may also count here.".into(), t)).into()),
                     )
                 })
-                .child(indicator.map(crate::hit!("build indicator")));
+                .child(div().flex_grow(1.))
+                .child(indicator);
         }
-        Some(t.frame(footer.mx(Theme::inset()), false))
+        Some(t.frame(footer, false))
     }
 }
 impl Render for Shell {
@@ -494,8 +505,8 @@ impl Render for Shell {
             .children(self.request_detail(t, cx))
             .child(notices)
             .child(body)
-            .children(self.limit_controls(t, cx))
             .children(self.footer(t, cx))
+            .children(self.limit_controls(t, cx))
             .child(monitor)
             .children(self.project_menu(t, cx))
             .children(self.context_menu(t, cx))
