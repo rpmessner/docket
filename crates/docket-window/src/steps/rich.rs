@@ -166,7 +166,14 @@ impl Shell {
                                     Some((name.clone(), Arc::clone(picture)))
                                 })
                                 .collect();
-                            if let Ok(viewer) = crate::viewer::Viewer::screenshots(loaded, &key) {
+                            let entries = urls
+                                .iter()
+                                .cloned()
+                                .map(crate::paired::Entry::Single)
+                                .collect();
+                            if let Ok(viewer) =
+                                crate::viewer::Viewer::screenshots(loaded, &key, entries)
+                            {
                                 s.desk.image_question = None;
                                 s.viewer = Some(viewer);
                                 cx.notify();
