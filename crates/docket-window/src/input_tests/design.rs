@@ -55,7 +55,7 @@ fn pictures(dir: &std::path::Path) {
     crate::pulls::tests::stub(
         dir,
         &format!(
-            "case \"$4\" in\n *Alert/bars-after*) test ! -f '{0}/fail' || exit 1; pic=warning;;\n *Alert/peaks-after*) pic=notice;;\n *Alert/*) pic=plain;;\n *Trend/bars-after*) pic=bars;;\n *Trend/peaks-after*) pic=peak;;\n *) pic=base;;\nesac\nexec /usr/bin/dd if='{0}/'\"$pic\".png status=none",
+            "case \"$4\" in\n *Alert/bars-after*) test ! -f '{0}/fail' || exit 1; pic=warning;;\n *Alert/peaks-after*) pic=notice;;\n *Alert/*) pic=plain;;\n *Trend/bars-after*) pic=bars;;\n *Trend/peaks-after*) pic=peak;;\n *) pic=base;;\nesac\nexec /bin/cat '{0}/'\"$pic\".png",
             dir.display()
         ),
     );
