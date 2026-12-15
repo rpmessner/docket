@@ -1,7 +1,10 @@
 use super::{Action, Shell, approved::activate};
-use crate::{Event, theme::Theme};
+use crate::{
+    Event,
+    theme::{Icon, Theme},
+};
 use docket_core::{Approval, Decision, Repository, Ticket};
-use gpui::{Div, SharedString, div, prelude::*, rgb};
+use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Choice {
@@ -124,13 +127,17 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let id = &ticket.id;
-        let label = match ticket.decision() {
-            Decision::Go(Approval::Own { .. }) => "Approved".into(),
-            Decision::Go(Approval::Inherited { go_from }) => {
-                format!("Approved through epic {go_from}")
+        let (label, color, sign): (String, _, _) = match ticket.decision() {
+            Decision::Go(Approval::Own { .. }) => {
+                ("Approved".into(), t.colors[1], Some(Icon::Approved))
             }
-            Decision::Undecided => "Not decided".into(),
-            Decision::Backlog { .. } => "Backlog".into(),
+            Decision::Go(Approval::Inherited { go_from }) => (
+                format!("Approved through epic {go_from}"),
+                t.colors[1],
+                Some(Icon::Approved),
+            ),
+            Decision::Undecided => ("Not decided".into(), t.needs_you, Some(Icon::Square)),
+            Decision::Backlog { .. } => ("Backlog".into(), t.muted, None),
         };
         let open = self.go.menu.as_ref() == Some(id);
         let lock = match self.build_reading(id) {
@@ -144,8 +151,14 @@ impl Shell {
             .tab_stop(true)
             .focus_visible(|b| b.border_1().border_color(rgb(t.accent)))
             .text_color(rgb(t.accent))
-            .gap_2()
-            .child(if open { "⌃" } else { "⌄" })
+            .w(px(184.))
+            .justify_between()
+            .border_color(rgb(t.accent))
+            .child(Icon::Down.draw(13., t.accent).when(open, |icon| {
+                icon.with_transformation(gpui::Transformation::rotate(gpui::radians(
+                    std::f32::consts::PI,
+                )))
+            }))
             .on_click(cx.listener(|s, _, _, cx| s.toggle_approval(cx)))
             .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
                 if activate(e) {
@@ -153,7 +166,26 @@ impl Shell {
                     cx.stop_propagation();
                 }
             }));
-        let mut panel = div().flex_none().flex().flex_col().gap_1().text_xs().child(
+        let trigger = div()
+            .relative()
+            .flex_none()
+            .child(button)
+            .when(open, |slot| {
+                slot.child(gpui::deferred(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .w_full()
+                        .pt(px(36.))
+                        .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                            s.go.menu = None;
+                            cx.notify();
+                        }))
+                        .child(Self::approval_items(ticket, lock.is_some(), t, cx)),
+                ))
+            });
+        let panel = div().flex_none().flex().flex_col().gap_1().text_xs().child(
             div()
                 .flex()
                 .items_center()
@@ -162,27 +194,27 @@ impl Shell {
                 .child(
                     div()
                         .min_w_0()
-                        .text_color(rgb(if repo.go_source(id).is_some() {
-                            t.closed
-                        } else {
-                            t.muted
-                        }))
-                        .map(crate::hit!(format!("reader {label}")))
-                        .child(label),
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_color(rgb(color))
+                                .map(crate::hit!(format!("reader {label}")))
+                                .when_some(sign, |row, icon| row.child(icon.draw(14., color)))
+                                .child(label),
+                        )
+                        .when_some(lock, |d, reason| {
+                            d.child(
+                                div()
+                                    .text_color(rgb(t.colors[0]))
+                                    .map(crate::hit!(reason))
+                                    .child(reason),
+                            )
+                        }),
                 )
-                .child(button),
+                .child(trigger),
         );
-        if let Some(reason) = lock {
-            panel = panel.child(
-                div()
-                    .text_color(rgb(t.colors[0]))
-                    .map(crate::hit!(reason))
-                    .child(reason),
-            );
-        }
-        if open {
-            panel = panel.child(Self::approval_items(ticket, lock.is_some(), t, cx));
-        }
         self.reader_feedback(panel, repo, id, t, cx)
     }
 
@@ -191,25 +223,35 @@ impl Shell {
         let mut menu = div()
             .flex()
             .flex_col()
-            .self_end()
-            .gap_1()
-            .p_1()
+            .w_full()
+            .occlude()
+            .border_1()
+            .border_color(rgb(t.border))
             .bg(rgb(t.background))
-            .rounded_md();
+            .rounded_md()
+            .shadow_lg()
+            .map(crate::hit!("approval overlay"));
         for &choice in choices(ticket) {
             let disabled =
                 locked || (!complete && matches!(choice, Choice::Approve | Choice::Separate));
-            let item = t.compact_button(
-                SharedString::from(format!("reader-{}", choice.label())),
-                choice.label().into(),
-                false,
-            );
+            let item = div()
+                .id(SharedString::from(format!("reader-{}", choice.label())))
+                .px_3()
+                .py_2()
+                .text_color(rgb(t.foreground))
+                .when(choice == Choice::Move, |row| {
+                    row.border_t_1().border_color(rgb(t.border))
+                })
+                .map(crate::hit!(choice.label()))
+                .child(choice.label());
             menu = menu.child(if disabled {
-                item.opacity(0.5).cursor_default()
+                item.text_color(rgb(t.muted)).opacity(0.6).cursor_default()
             } else {
-                item.focusable()
+                item.cursor_pointer()
+                    .hover(|row| row.bg(rgb(t.border)))
+                    .focusable()
                     .tab_stop(true)
-                    .focus_visible(|b| b.border_1().border_color(rgb(t.accent)))
+                    .focus_visible(|row| row.bg(rgb(t.border)).text_color(rgb(t.accent)))
                     .on_click(cx.listener(move |s, _, w, cx| s.choose_approval(choice, t, w, cx)))
                     .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
                         if activate(e) {

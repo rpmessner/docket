@@ -193,6 +193,7 @@ impl Shell {
         );
         let mut content = div()
             .id("ticket")
+            .map(crate::hit!("reader body"))
             .track_scroll(&self.scroll.drawer)
             .flex_1()
             .min_h_0()

@@ -141,6 +141,34 @@ fn ticket_actions_capture() {
 }
 
 #[test]
+fn approval_overlay_preserves_body_and_fits_window() {
+    for width in [658., 1198.] {
+        let mut s = sized_fixture(width, 689.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell
+                .decision_transition(crate::Event::Pick, Some("test-5".into()))
+                .unwrap();
+        });
+        s.draw();
+        let body = s.bounds("reader body");
+        let trigger = s.bounds("Approval");
+        s.hit("Approval");
+        s.draw();
+        assert_eq!(s.bounds("reader body"), body);
+        let menu = s.bounds("approval overlay");
+        assert!(menu.left() >= gpui::px(0.) && menu.right() <= gpui::px(width));
+        assert!(menu.top() >= trigger.bottom() && menu.bottom() <= gpui::px(689.));
+        assert_eq!(menu.right(), trigger.right());
+        assert!(menu.bottom() > body.top());
+        s.assert_ink("reader Approved", |t| t.colors[1]);
+        s.hit("reader Approved");
+        s.draw();
+        assert!(!s.visible("approval overlay"));
+        assert!(s.visible("Approval"));
+    }
+}
+
+#[test]
 fn reader_approval_and_undo() {
     let mut s = fixture(658.);
     s.shell.update(&mut s.app, |shell, _| {
