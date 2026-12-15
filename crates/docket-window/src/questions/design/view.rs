@@ -279,14 +279,18 @@ impl Shell {
         let current = r.pictures.iter().find(|p| p.url == url)?;
         let mut options = row().flex_wrap();
         for (n, key) in r.card.header.options.iter().enumerate() {
-            let Some(first) = r
+            let mut loaded = r
                 .pictures
                 .iter()
-                .find(|p| &p.option == key && p.state == State::Loaded)
+                .filter(|p| &p.option == key && p.state == State::Loaded);
+            let Some(target) = loaded
+                .clone()
+                .find(|p| p.change == current.change && p.position == current.position)
+                .or_else(|| loaded.next())
             else {
                 continue;
             };
-            let start = first.url.clone();
+            let start = target.url.clone();
             options = options.child(
                 t.button(("design-tab", n), key.clone(), key == &current.option)
                     .on_click(cx.listener(move |s, _, _, cx| {
