@@ -130,20 +130,21 @@ pub(super) fn verify(words: &[&str], json: bool) -> Result<ExitCode, CliError> {
         _ => return Err(crate::usage("wrong number of arguments").into()),
     };
     let complete = review.gaps.is_empty();
+    // Propagate I/O errors: main treats a broken CliError::Stdout as success,
+    // which would turn a failed verification into a successful exit.
     if json {
         output::json(&Verification {
             version: 1,
             complete,
             gaps: review.gaps,
-        })
-        .map_err(CliError::Stdout)?;
+        })?;
     } else {
         let mut out = io::stdout().lock();
         if complete {
-            writeln!(out, "Design evidence complete.").map_err(CliError::Stdout)?;
+            writeln!(out, "Design evidence complete.")?;
         }
         for gap in review.gaps {
-            writeln!(out, "{gap}").map_err(CliError::Stdout)?;
+            writeln!(out, "{gap}")?;
         }
     }
     Ok(if complete {

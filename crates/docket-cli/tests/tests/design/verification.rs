@@ -51,6 +51,22 @@ fn verify(repo: &Repo, args: &[&str], items: &[&str]) {
     }
 }
 
+#[test]
+fn a_closed_reader_cannot_turn_a_gap_into_success() {
+    let repo = setup();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = Command::new(env!("CARGO_BIN_EXE_docket"))
+        .current_dir(&repo.cwd)
+        .envs(crate::support::sandbox(&repo.cwd))
+        .args(["pull", "verify-design", "invalid", "--json"])
+        .stdout(writer)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!status.success());
+}
+
 fn stage(path: &std::path::Path, text: &str) {
     let staged = path.with_extension("tmp");
     super::super::seed(&staged, text);
