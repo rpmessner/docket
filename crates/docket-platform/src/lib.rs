@@ -112,3 +112,17 @@ pub fn save_capture(path: &Path, png: &[u8]) -> io::Result<()> {
         .open(path)?
         .write_all(png)
 }
+
+#[cfg(feature = "client")]
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn offscreen_fixture_files_are_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("offscreen-fixture.png");
+        super::save_capture(&path, b"fixture").unwrap();
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}

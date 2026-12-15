@@ -79,6 +79,7 @@ impl Response {
             mentions(&self.body),
             files,
         ];
+        pull.screenshots = super::images::screenshot_count(&self.body);
         pull.body = self.body.into();
         pull.sources = super::Sources { ordered, added }.into();
         pull

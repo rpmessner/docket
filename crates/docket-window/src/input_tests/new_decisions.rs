@@ -1,6 +1,5 @@
 use super::{Model, Session};
 use docket_core::Repository;
-use std::io::Write;
 
 #[test]
 fn new_backlog_decisions() {
@@ -24,13 +23,7 @@ fn new_backlog_decisions() {
         s.draw();
         s.hit("needs you beta");
         if let Some(dir) = std::env::var_os("DOCKET_DECISION_SHOTS") {
-            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-            std::fs::File::create_new(
-                std::path::PathBuf::from(dir).join(format!("s2p-after-{width}.png")),
-            )
-            .unwrap()
-            .write_all(&png)
-            .unwrap();
+            s.save_offscreen_fixture(dir, &format!("s2p-after-{width}"));
         }
         assert!(s.visible("New, needs your decision"));
         assert!(s.visible("Work approvals"));

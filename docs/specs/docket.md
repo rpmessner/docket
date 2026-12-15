@@ -178,6 +178,8 @@ accepts a request. `watch` alone does not count as a ticket repo.
 
 ### Questions
 
+For proposals, dispatch and captures before Approve, see [Design approval](design-approval.md).
+
 The Decisions pane opens on **Questions**. The tab row keeps its normal height and 13 px labels. When tabs overflow, the wheel, drag and edge chevrons scroll by whole tabs without changing selection. Each chevron uses the underline color if it hides the selected tab and shows the sum of hidden pending counts (omit zero, cap at 99+, exclude Answered). Opening, selecting a tab or resizing reveals the selection.
 
 Board, List, Graph, Timeline, Backlog and Answered inset headers and rows 16 logical pixels
@@ -284,6 +286,12 @@ Rules, in the owner's terms:
     comparison fails say “changed since you approved”; if no head was recorded say the previous
     commit is unknown. Offer Approve again under the usual check and conflict rules.
     An inferred ticket is a hint, never required or created. Approve never reviews or merges on GitHub.
+    On a resting project pull card, show “View N screenshots” in the header without changing card
+    height (docket-1ob, owner choice A, docket-q-54eb0bb16417919b). Count the reader’s distinct
+    eligible images, including tables, without fetching them. Omit the button at zero. Clicking loads
+    only that pull’s gallery, shows progress, then opens the slideshow at the first available image.
+    Report unavailable images on the card and offer Retry if none load. Escape returns to the same
+    list position. Viewing screenshots neither opens the reader nor records a decision.
     Herdr notices require a match by canonical Git common directory. Linked worktrees count.
     Answers (including direct replies in 22b), Go and triage require `repos`. Only pull notices
     (approval, merged, closed) also accept `watch`. For all other notices a watch-only match
@@ -322,11 +330,12 @@ Rules, in the owner's terms:
     this is never a question. Read `docket pull show <url> --json` before merging a watched
     pull. Require `approved: true`, `by: "owner"`, `source: "window"`, a timestamp `at`,
     `kind: "confirm"`, `status: "answered"`, `answer: "accept"`, exact `pull` and that URL
-    alone in `evidence`, and `head` equal to GitHub's current head. `show` reports the latest local
-    receipt, not a live lookup. JSON always includes `approval_store: "watch"` on success.
-    A merge does not change the result: a receipt still gives `approved: true`; no receipt
+    alone in `evidence`, and `head` equal to GitHub's current head. The top-level fields report
+    the latest local receipt. JSON always includes `approval_store: "watch"` on success.
+    A merge does not change that result: a receipt still gives `approved: true`; no receipt
     gives `approved: false` even if a question approved the merged head. Neither value
-    reports merge state or authorizes another merge. Invalid records fail. Neither a
+    reports merge state or authorizes another merge. The separate [`verdict`](pull-approval.md)
+    checks a v1 receipt against the live pull. Invalid records fail. Neither a
     message nor a successful exit alone authorizes merging. This trusts local files, not
     authenticated authorship. It does not change external merge hooks.
 

@@ -1,4 +1,5 @@
 //! Durable, local pull decisions. Never open a question store.
+pub mod receipt;
 pub mod sent_back;
 use crate::forge::pull_identity;
 use serde::{Deserialize, Serialize};
