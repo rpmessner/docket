@@ -56,6 +56,7 @@ pub fn change(path: &Path, root: &Path, action: Event) -> io::Result<Config> {
             State::Active
         };
         let Ok(next) = step(from, action);
+        let changed = !next.effects.is_empty();
         for effect in next.effects {
             match effect {
                 Effect::Add => {
@@ -75,7 +76,7 @@ pub fn change(path: &Path, root: &Path, action: Event) -> io::Result<Config> {
             doc.insert("parked", toml_edit::value(paths));
         }
         updated = config;
-        Ok(())
+        Ok(changed)
     })?;
     Ok(updated)
 }
