@@ -17,8 +17,8 @@ pub(crate) enum Records {
 impl Records {
     fn folder(self) -> &'static str {
         match self {
-            Self::Questions => "questions",
-            Self::Steps => "steps",
+            Self::Questions => crate::store_paths::QUESTIONS,
+            Self::Steps => crate::store_paths::STEPS,
         }
     }
     fn extension(self) -> &'static str {
@@ -30,12 +30,14 @@ impl Records {
     // document_root has already resolved the clone's main checkout.
     pub(crate) fn dirs(self, main: &Path) -> [PathBuf; 2] {
         [
-            main.join(".git/docket").join(self.folder()),
+            main.join(".git")
+                .join(crate::store_paths::ROOT)
+                .join(self.folder()),
             main.join(self.folder()),
         ]
     }
     pub(crate) fn local(self, main: &Path) -> Result<PathBuf, RepositoryError> {
-        directory(&main.join(".git/docket"))?;
+        directory(&main.join(".git").join(crate::store_paths::ROOT))?;
         let [local, _] = self.dirs(main);
         directory(&local)?;
         Ok(local)

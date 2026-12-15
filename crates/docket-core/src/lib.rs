@@ -20,6 +20,7 @@ pub mod remote;
 mod repository;
 pub mod stalled;
 pub mod status;
+pub mod store_paths;
 mod ticket;
 pub mod work_approval;
 

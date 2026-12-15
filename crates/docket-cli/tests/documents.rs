@@ -59,6 +59,44 @@ mod tests {
             .output()
             .expect("docket")
     }
+    #[test]
+    fn show_loop_reads_json_and_reports_bad_files() {
+        #[derive(serde::Deserialize)]
+        struct Build {
+            ticket: String,
+            terminal: String,
+            state: String,
+            round: u64,
+            report: String,
+        }
+        let dir = fixture();
+        let path = dir.path().join("builds/ex-42/loop.md");
+        let show = || docket(dir.path(), &["doc", "show", "loop", "ex-42", "--json"]);
+        let missing = show();
+        assert_eq!(missing.status.code(), Some(2));
+        assert!(
+            String::from_utf8(missing.stderr)
+                .unwrap()
+                .contains("loop.md")
+        );
+        assert!(!path.exists());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        put(&path, "# Loop: ex-42\n- Worktree: /work\n").unwrap();
+        let bad = show();
+        assert_eq!(bad.status.code(), Some(2));
+        assert!(String::from_utf8(bad.stderr).unwrap().contains("missing"));
+        let text = include_str!("../../docket-core/src/doc/fixtures/round.txt");
+        put(&path, text).unwrap();
+        let out = show();
+        assert!(out.status.success(), "{out:?}");
+        let build: Build = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(build.ticket, "ex-42");
+        assert_eq!(build.terminal, "t3");
+        assert_eq!(build.state, "round launched");
+        assert_eq!(build.round, 2);
+        assert_eq!(build.report, "/work/builds/ex-42/report-r2.md");
+        assert_eq!(fs::read_to_string(path).unwrap(), text);
+    }
     fn result(out: &Output, status: i32) -> Reply {
         assert_eq!(out.status.code(), Some(status), "{out:?}");
         serde_json::from_slice(&out.stdout).expect("JSON")

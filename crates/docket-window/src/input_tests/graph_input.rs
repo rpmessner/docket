@@ -66,6 +66,19 @@ fn graph_pan_follows_signed_pixels_including_momentum_without_travel() {
         (12.5, -4., gpui::TouchPhase::Moved, [x, y]),
         (0., 0., gpui::TouchPhase::Ended, [x, y]),
         (2., 0., gpui::TouchPhase::Moved, [x.saturating_add(200), y]),
+        // A horizontal page-sized stroke still belongs to the canvas.
+        (
+            400.,
+            0.,
+            gpui::TouchPhase::Started,
+            [x.saturating_add(40200), y],
+        ),
+        (
+            0.,
+            0.,
+            gpui::TouchPhase::Ended,
+            [x.saturating_add(40200), y],
+        ),
     ] {
         s.dispatch(PlatformInput::Scroll(ScrollEvent {
             position: point(px(210.), px(350.)),

@@ -96,7 +96,7 @@ impl Request {
 const MAX_BYTES: u64 = 1_048_576;
 
 fn read(dir: &Path) -> io::Result<Vec<Request>> {
-    let path = dir.join("requests.json");
+    let path = dir.join(crate::store_paths::REQUESTS);
     match path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
@@ -143,7 +143,7 @@ fn update(dir: &Path, change: impl FnOnce(&mut Vec<Request>) -> io::Result<()>) 
         return Err(Error::other("repo request file is full"));
     }
     tmp.as_file().sync_all()?;
-    tmp.persist(dir.join("requests.json"))
+    tmp.persist(dir.join(crate::store_paths::REQUESTS))
         .map_err(|e| e.error)?;
     Ok(())
 }

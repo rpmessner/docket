@@ -5,6 +5,7 @@ mod catalog;
 mod check;
 mod doc;
 mod graph;
+mod guard;
 mod help;
 mod output;
 mod pull;
@@ -74,9 +75,21 @@ fn run() -> Result<ExitCode, CliError> {
     if input.is_empty() {
         require_config()?;
     }
+    if input == ["guard", "paths", "--json"] {
+        guard::paths()?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let [group, verb, url, format] = input.as_slice()
+        && group == "pull"
+        && verb == "checkout"
+        && format == "--json"
+    {
+        pull::checkout(url).map_err(CliError::Stdout)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if let [_, verb, ..] = input.as_slice()
         && (input == ["remote", "snapshot", "--json"]
-            || input == ["remote", "act", "--owner", "--json"]
+            || input == [remote::GROUP, remote::ACT, args::OWNER, "--json"]
             || input == ["remote", "retire", "--json"])
     {
         remote::run(verb)?;
@@ -144,6 +157,7 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             let words: Vec<_> = args.words.into_iter().map(str::to_owned).collect();
             return question::run(args.cmd.path, &words, json);
         }
+        Job::Documents if args.cmd.path == "doc show" => doc::show(&args.words)?,
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
         Job::Window => ui::run(&args)?,
         Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,
@@ -175,6 +189,9 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                     output::sent_back(&mut out, record).map_err(CliError::Stdout)?;
                 }
             }
+        }
+        Job::Read if matches!(args.cmd.path, "pull verify-design" | "pull check-body") => {
+            return pull::verify(&args.words, json);
         }
         Job::Read if args.cmd.path == "pull show" => {
             let url = args

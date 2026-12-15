@@ -157,6 +157,184 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
         }
     }
     #[test]
+    fn board_distinguishes_hidden_marks_from_accounted_dependencies() {
+        #[derive(Deserialize)]
+        struct Summary {
+            board: String,
+            finished_epics: Vec<Epic>,
+            go_outside_queue: Vec<Outside>,
+            needs_design: Vec<Design>,
+        }
+        #[derive(Deserialize)]
+        struct Epic {
+            id: String,
+            children: usize,
+        }
+        #[derive(Deserialize)]
+        struct Outside {
+            id: String,
+            root: String,
+            why: String,
+            go: bool,
+            status: String,
+            blocked_by: Vec<String>,
+        }
+        #[derive(Deserialize)]
+        struct Design {
+            id: String,
+            why: String,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        let board = || serde_json::from_str::<Summary>(&run(root, &["stalled", "--json"])).unwrap();
+        let save = |id: &str, text: String| {
+            fs::File::create(root.join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+        };
+        let ticket = |id: &str| {
+            include_str!("../../docket-core/tests/fixtures/complete.ticket").replace("test-1", id)
+        };
+        save(
+            "docket-abc",
+            ticket("docket-abc").replace("type: task", "type: epic"),
+        )
+        .unwrap();
+        save(
+            "docket-abc.1",
+            ticket("docket-abc.1")
+                .replace("parent: null", "parent: docket-abc")
+                .replace("status: open", "status: closed")
+                .replace("closed: null", "closed: 2026-12-14")
+                .replace("close_reason: null", "close_reason: Done"),
+        )
+        .unwrap();
+        save(
+            "docket-abc.1.1",
+            ticket("docket-abc.1.1").replace("parent: null", "parent: docket-abc.1"),
+        )
+        .unwrap();
+        save(
+            ROOT,
+            ticket(ROOT).replace("blocked_by: []", "blocked_by: [docket-abc.1.1]"),
+        )
+        .unwrap();
+        save(LONE, ticket(LONE).replace("labels: []", "labels: [design]")).unwrap();
+        let result = board();
+        assert!(result.finished_epics.is_empty());
+        assert_eq!(result.board, "work");
+        assert_eq!(result.needs_design[0].id, LONE);
+        assert_eq!(result.needs_design[0].why, "missing");
+        assert_eq!(result.go_outside_queue.len(), 1);
+        let hidden = &result.go_outside_queue[0];
+        assert_eq!(hidden.id, ROOT);
+        assert!(hidden.go);
+        assert_eq!(hidden.status, "open");
+        assert_eq!(hidden.blocked_by, ["docket-abc.1.1"]);
+        assert_eq!(hidden.root, "docket-abc.1.1");
+        assert!(hidden.why.contains("no Go"));
+        run(root, &["close", "docket-abc.1.1", "--reason", "Done"]);
+        let finished = board();
+        assert!(finished.go_outside_queue.is_empty());
+        assert_eq!(finished.finished_epics[0].id, "docket-abc");
+        assert_eq!(finished.finished_epics[0].children, 1);
+    }
+
+    #[test]
+    fn reports_require_a_stopped_terminal_and_an_unpublished_current_round() {
+        #[derive(Deserialize)]
+        struct Board {
+            unreported: Option<Vec<ReportFile>>,
+            unreported_reason: Option<String>,
+            needs_attention: Vec<Stop>,
+            skipped_builds: Vec<Stop>,
+        }
+        #[derive(Deserialize)]
+        struct ReportFile {
+            id: String,
+            report: String,
+        }
+        #[derive(Deserialize)]
+        struct Stop {
+            id: String,
+            kind: String,
+            terminal: String,
+            reason: Option<String>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        run(root, &["update", ROOT, "--status", "in_progress"]);
+        let board = || serde_json::from_str::<Board>(&run(root, &["stalled", "--json"])).unwrap();
+        let absent = board();
+        assert!(absent.unreported.is_none());
+        assert_eq!(
+            absent.unreported_reason.as_deref(),
+            Some("Terminals were not read.")
+        );
+        let folder = root.canonicalize().unwrap().join("builds").join(ROOT);
+        fs::create_dir_all(&folder).unwrap();
+        let report = folder.join("report-r2.md");
+        let write_loop = |branch: &str| {
+            writeln!(
+                fs::File::create(folder.join("loop.md")).unwrap(),
+                "- Branch: {branch}\n- Terminal: t8\n- Report: {}",
+                report.display()
+            )
+            .unwrap();
+        };
+        write_loop("feat/unpublished");
+        fs::File::create(folder.join("report.md")).unwrap();
+        fs::File::create(root.join("hc")).unwrap().write_all(br#"#!/bin/sh
+case "$2" in
+--json) echo '{"terminals":[{"address":"t8","state":"live"}]}' ;;
+--all) echo '{"terminals":[{"address":"t8","state":"finished"}]}' ;;
+t8) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"},"status":{"state":"done"}}' ;;
+esac"#).unwrap();
+        let failed = board();
+        assert!(failed.needs_attention.is_empty());
+        assert_eq!(
+            failed.skipped_builds[0].reason.as_deref(),
+            Some("Pull request read skipped.")
+        );
+        let mut pull = fs::File::create(root.join("pull")).unwrap();
+        writeln!(pull, "closed").unwrap();
+        let ready = board();
+        assert!(ready.unreported.unwrap().is_empty());
+        let stop = &ready.needs_attention[0];
+        assert_eq!(
+            (&*stop.id, &*stop.kind, &*stop.terminal),
+            (ROOT, "turn_ended", "t8")
+        );
+        assert!(ready.skipped_builds.is_empty());
+        fs::File::create(&report).unwrap();
+        let rows = board().unreported.unwrap();
+        assert_eq!(rows[0].id, ROOT);
+        assert_eq!(Path::new(&rows[0].report), report);
+        fs::remove_file(&report).unwrap();
+        std::os::unix::fs::symlink(folder.join("report.md"), &report).unwrap();
+        assert!(board().unreported.unwrap().is_empty());
+        fs::remove_file(&report).unwrap();
+        fs::File::create(&report).unwrap();
+        write_loop("feat/docket-dnc.380-index");
+        fs::File::create(root.join("pull")).unwrap();
+        assert!(board().unreported.unwrap().is_empty());
+    }
+
+    #[test]
+    fn absent_herdr_does_not_reoffer_claims_as_board_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        for id in [ROOT, LONE] {
+            run(root, &["update", id, "--status", "in_progress"]);
+        }
+        assert_eq!(run(root, &["ready", "--go", "--json"]).trim(), "[]");
+        assert!(run(root, &["stalled", "--json"]).contains(r#""board":"empty""#));
+    }
+
+    #[test]
     fn parking_preserves_live_build_and_restores_queue() {
         #[derive(Deserialize)]
         struct Slots {
@@ -417,21 +595,77 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
 
     #[test]
     fn aged_rescope_reports_the_reason_only_at_the_root() {
+        #[derive(Deserialize)]
+        struct Board {
+            stale_holds: Vec<Stale>,
+        }
+        #[derive(Deserialize)]
+        struct Stale {
+            id: String,
+            reason: String,
+            age_minutes: i64,
+        }
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
         run(root, &["hold", ROOT, "--reason", "Check layout"]);
+        let stale = || {
+            serde_json::from_str::<Board>(&run(root, &["stalled", "--json"]))
+                .unwrap()
+                .stale_holds
+        };
         report(root, "held");
+        assert!(stale().is_empty());
         let path = root.join(".git/docket/hold").join(ROOT);
         let mut hold: docket_core::pickup::Hold =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         hold.at = "2000-01-01T00:00:00Z".into();
-        serde_json::to_writer(fs::File::create(path).unwrap(), &hold).unwrap();
+        serde_json::to_writer(fs::File::create(&path).unwrap(), &hold).unwrap();
         report(root, "stalled");
+        let rows = stale();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, ROOT);
+        assert_eq!(rows[0].reason, "Check layout");
+        assert!(rows[0].age_minutes > 60);
+        hold.waits_on = LONE.into();
+        serde_json::to_writer(fs::File::create(&path).unwrap(), &hold).unwrap();
+        assert!(stale().is_empty());
+        hold.waits_on = "rescope".into();
+        serde_json::to_writer(fs::File::create(&path).unwrap(), &hold).unwrap();
         assert!(run(root, &["stalled", "--json"]).contains("without a wait target: Check layout"));
         assert_turn(root, "done", "stalled", Some("held"), 0);
         assert!(run(root, &["stalled", "--json"]).contains("without a wait target: Check layout"));
         assert_turn(root, "working", "building", None, 1);
+    }
+
+    #[test]
+    fn owner_hold_beside_pull_requires_known_terminal_absence() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        run(
+            root,
+            &[
+                "hold",
+                ROOT,
+                "--waits-on",
+                "owner",
+                "--reason",
+                "Open Filters. You should see Saved.",
+            ],
+        );
+        fs::File::create_new(root.join("pull")).unwrap();
+        let flagged =
+            || run(root, &["stalled", "--json"]).contains(r#""pull_request_is_the_ask":true"#);
+        assert!(!flagged());
+        fs::File::create_new(root.join("live")).unwrap();
+        assert!(!flagged());
+        fs::File::create(root.join("hc"))
+            .unwrap()
+            .write_all(b"#!/bin/sh\necho '{\"terminals\":[]}'\n")
+            .unwrap();
+        report(root, "asked");
+        assert!(flagged());
     }
 
     #[test]
@@ -571,6 +805,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             ],
         );
         let asked = report(root, "asked");
+        assert!(run(root, &["stalled", "--json"]).contains(r#""other_open_ask":"docket-s-"#));
         assert!(asked.tickets.iter().any(|r| {
             r.accounted
                 .id
