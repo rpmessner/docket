@@ -11,7 +11,7 @@ categories.workspace = true
 
 [features]
 client = ["dep:tempfile"]
-window = ["client", "dep:docket-fsm", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:image", "dep:notify-rust", "dep:rustix", "dep:notify"]
+window = ["client", "dep:docket-fsm", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:gpui_platform_apple", "dep:image", "dep:notify-rust", "dep:rustix", "dep:notify"]
 
 [dependencies]
 tempfile = { version = "3.27", optional = true }
@@ -30,6 +30,7 @@ notify-rust = { version = "4.19", optional = true }
 notify = { version = "8.2", default-features = false, features = ["macos_fsevent"], optional = true }
 docket-fsm = { version = "0.1.0", path = "../docket-fsm", optional = true }
 gpui_platform = { version = "0.3", features = ["font-kit"], optional = true }
+gpui_platform_apple = { version = "0.3", features = ["font-kit"], optional = true }
 
 [dev-dependencies]
 docket-fsm = { version = "0.1.0", path = "../docket-fsm" }

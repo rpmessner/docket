@@ -31,6 +31,11 @@ marked work. They cannot detect an omitted label or prove a screenshot covers a 
 
 ## Proposal and answer
 
+**Rollout (slice 1):** Upgrade the CLI, window and other strict readers before
+creating the first `design` record. Older binaries reject `question ls` for the
+whole clone on an unknown kind, including reads by the merge guard. The record
+and CLI are available first; image review, dispatch and pull checks come later.
+
 Use the ticket question in the clone's shared store ([decision 42](docket.md)). Keep
 its history, lock and atomic publication. No tracked answer, separate approval file,
 new Go mark or merge permission. A step marked Done, agent critique, free-text "yes",
@@ -53,7 +58,9 @@ Under the question lock, compare the proposal the owner saw with the current one
 On mismatch refresh without answering. On success append the existing single-choice
 `pick` with `by:"owner"`, `at` and a `proposal` fingerprint. Use SHA-256 of the
 canonical JSON (RFC 8785) of question ID, ticket, title, ask, ordered options,
-recommendation, design mapping and evidence. As with Go, the role is a local
+recommendation, design mapping and evidence. The object keys are `id`, `ticket`,
+`title`, `ask`, `options`, `recommendation` (null if absent), `design_options`
+and `evidence`. As with Go, the role is a local
 assertion, not authentication. Require replay to agree with the final entry,
 answer and timestamp. Never infer the role from old history. A text answer,
 empty option, multi-pick, generic choice or confirm cannot pass.
@@ -64,7 +71,8 @@ questions allow only supplemental non-image references in that transition. Bind
 the full evidence list at answer time and replay each answer against its own
 revision. Never edit an answered proposal in place.
 
-A replacement question names the current design question in `supersedes`. Under
+A replacement question names the current design question in `supersedes`
+(`question new --kind design --supersedes QUESTION ...`). Under
 the store lock allow one first proposal per ticket and only a successor to the
 current one. Withdraw an unanswered proposal before replacing it. Retain answered
 ones as history. Only the tail counts, even if withdrawn. Reject forks, gaps and

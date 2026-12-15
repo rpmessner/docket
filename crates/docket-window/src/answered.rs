@@ -118,7 +118,7 @@ fn kind(q: &Question) -> Filter {
     match q.header.kind {
         Kind::Confirm => Filter::Confirm,
         Kind::Text => Filter::Text,
-        Kind::Choice | Kind::Multi => Filter::Choice,
+        Kind::Choice | Kind::Design | Kind::Multi => Filter::Choice,
     }
 }
 fn subject(q: &Question) -> String {

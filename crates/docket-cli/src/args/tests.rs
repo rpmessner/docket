@@ -55,6 +55,10 @@ fn catalog_routes_keep_their_jobs() {
             Questions,
             "question new --ticket ID --kind text --title test --ask why",
         ),
+        (
+            Questions,
+            "question new --ticket ID --kind design --title test --ask badge --option Blue --design-options {} --supersedes OLD",
+        ),
         (Questions, "question ls"),
         (Questions, "question show ID"),
         (Questions, "question answer ID --owner --text yes"),
