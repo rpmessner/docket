@@ -12,6 +12,7 @@ pub(super) struct Args<'a> {
     pub json: bool,
     pub words: Vec<&'a str>,
     pub step_evidence: Vec<String>,
+    pub step_fields: Vec<(&'a str, &'a str)>,
     pub options: BTreeMap<&'a str, &'a str>,
 }
 
@@ -23,6 +24,13 @@ pub(super) enum Request<'a> {
     Run(Args<'a>),
 }
 
+fn option_value<'a>(key: &str, value: &'a str) -> &'a str {
+    if key == "--status" && value.eq_ignore_ascii_case("backlog") {
+        "deferred"
+    } else {
+        value
+    }
+}
 fn filter(arg: &str) -> bool {
     let key = arg.split_once('=').map_or(arg, |(key, _)| key);
     crate::catalog::FILTERS
@@ -111,6 +119,12 @@ pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
     options(cmd, json, prefix.into_iter().chain(args))
 }
 
+fn grouped_step_field(key: &str) -> bool {
+    matches!(
+        key,
+        "--action" | "--run" | "--expect" | "--note" | "--warning" | "--image"
+    )
+}
 fn options<'a>(
     cmd: &'static Command,
     json: bool,
@@ -124,6 +138,7 @@ fn options<'a>(
         words: Vec::new(),
         options: BTreeMap::new(),
         step_evidence: vec![],
+        step_fields: vec![],
     };
     let mut tail = args.peekable();
     let mut warned = false;
@@ -188,18 +203,13 @@ fn options<'a>(
                         result.words.extend(tail);
                         break;
                     }
+                } else if cmd.path == "step create" && grouped_step_field(key) {
+                    result.step_fields.push((key, value));
                 } else if key == "--evidence" {
                     result.step_evidence.push(value.to_owned());
                 } else if result
                     .options
-                    .insert(
-                        key,
-                        if key == "--status" && value.eq_ignore_ascii_case("backlog") {
-                            "deferred"
-                        } else {
-                            value
-                        },
-                    )
+                    .insert(key, option_value(key, value))
                     .is_some()
                     && cmd.job == Job::Write
                 {
