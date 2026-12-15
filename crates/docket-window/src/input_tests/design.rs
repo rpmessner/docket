@@ -59,6 +59,10 @@ fn pictures(dir: &std::path::Path) {
             dir.display()
         ),
     );
+    charts(dir);
+}
+
+pub(super) fn charts(dir: &std::path::Path) {
     for name in ["base", "peak", "bars", "plain", "notice", "warning"] {
         image::RgbImage::from_fn(360, 120, |x, y| {
             let height = (x.abs_diff(180) / 3).saturating_add(27);
@@ -181,6 +185,23 @@ impl Card {
         self.s.hit(label);
         self.s.draw();
         self.s.draw();
+    }
+}
+
+#[test]
+fn paired_design_changes_follow_the_selected_option() {
+    for width in [658, 1198] {
+        let mut card = Card::new(width);
+        card.click("View 8 images");
+        card.capture("design-single");
+        card.click("Paired");
+        card.capture("design-paired");
+        card.click("Bars");
+        assert!(card.s.state().viewer.unwrap().contains("Trend/bars-before"));
+        card.s.list_key("right");
+        assert!(card.s.state().viewer.unwrap().contains("Alert/bars-before"));
+        card.click("Close");
+        card.check(None);
     }
 }
 
