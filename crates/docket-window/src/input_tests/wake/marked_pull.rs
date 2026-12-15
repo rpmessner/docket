@@ -10,7 +10,8 @@ use docket_core::{
 const URL: &str = "https://github.com/demo/alpha/pull/158";
 const BASE: &str = "1111111111111111111111111111111111111111";
 const FIX: &str = "Send back for a fix";
-const READY: &str = "Design evidence ready";
+mod summary;
+const READY: &str = "Design evidence ready · 2 changes · 4 pictures";
 const MISSING: &str = "test-1.1/warning-colours: missing Before";
 
 fn asset(change: &str, name: &str) -> String {
@@ -42,12 +43,19 @@ fn body(id: &str, hash: &str) -> String {
     )
 }
 fn listing(s: &Session, text: &str, head: &str) {
+    list_number(s, text, head, 158);
+}
+fn list_number(s: &Session, text: &str, head: &str, number: u64) {
     let json = SAMPLE
-        .replace("\"number\":7", "\"number\":158")
-        .replace("pull/7", "pull/158")
+        .replace("\"number\":7", &format!("\"number\":{number}"))
+        .replace("pull/7", &format!("pull/{number}"))
         .replace(
             "Rebuild index",
-            "Count project decisions and change warning colours",
+            if text.contains("reader-658") {
+                "Show approval status in the ticket reader"
+            } else {
+                "Count project decisions and change warning colours"
+            },
         )
         .replace(HEAD, head)
         .replace(
@@ -63,7 +71,7 @@ fn listing(s: &Session, text: &str, head: &str) {
         &format!(
             "if [ \"$1\" = api ]; then case \"$4\" in
               *badge/after.png*) test ! -f '{0}/fail' || exit 1;;
-              *warning-colours/before.png*) test ! -f '{0}/large.png' || exec /bin/cat '{0}/large.png';;
+              *warning-colours/before.png*|*menu-1198/before.png*) test ! -f '{0}/large.png' || exec /bin/cat '{0}/large.png';;
             esac; exec /bin/cat '{0}/fixture.png'; fi\nprintf '%s' '{json}'",
             dir.display()
         ),
@@ -75,7 +83,16 @@ fn refresh(s: &mut Session, text: &str) {
     s.draw();
 }
 fn setup(width: u16, coordinator: bool) -> (Session, Questions, String, String) {
-    let mut s = Session::sized(f32::from(width), 900.);
+    fixture(width, coordinator, 900., proposal, body)
+}
+fn fixture(
+    width: u16,
+    coordinator: bool,
+    height: f32,
+    proposal: fn(&Questions) -> (String, String),
+    body: fn(&str, &str) -> String,
+) -> (Session, Questions, String, String) {
+    let mut s = Session::sized(f32::from(width), height);
     let dir = s.dir.path();
     let root = dir.join("alpha");
     fs::File::create_new(root.join("docket.toml"))
@@ -127,7 +144,7 @@ fn cards() {
     }
     for width in [658, 1198] {
         let (mut s, store, _, text) = setup(width, false);
-        assert!(s.visible("Not ready: 9 items missing"));
+        assert!(s.visible("Not ready · 2 of 2 changes need fixes"));
         assert!(!s.visible("Approve"));
         assert!(s.visible(FIX));
         watch_shot(&mut s, &format!("missing-{width}"));

@@ -227,9 +227,7 @@ impl Shell {
                     )))
                     .children(self.check_lines(p, t, false, cx))
                     .child(p.title.clone())
-                    .when(!p.evidence.pictures().is_empty(), |row| {
-                        row.children(self.evidence_panel(p, t, cx))
-                    })
+                    .children(self.evidence_panel(p, t, cx))
                     .when_some(cache.stale(p, questions), |row, earlier| {
                         row.child(self.pulls.earlier_label(&earlier))
                     })
