@@ -153,7 +153,7 @@ fn approval_overlay_preserves_body_and_fits_window() {
         let body = s.bounds("reader body");
         let trigger = s.bounds("Approval");
         s.hit("Approval");
-        s.draw();
+        s.assert_menu_stays_open("approval overlay");
         assert_eq!(s.bounds("reader body"), body);
         let menu = s.bounds("approval overlay");
         assert!(menu.left() >= gpui::px(0.) && menu.right() <= gpui::px(width));
