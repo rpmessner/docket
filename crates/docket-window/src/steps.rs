@@ -40,10 +40,10 @@ impl Line {
     fn render(&self, t: Theme, route_problem: Option<&str>) -> Div {
         let (status, color) = match self.state {
             Delivery::Sending | Delivery::Waiting | Delivery::Baseline => ("Sending", t.muted),
-            Delivery::Retrying => ("Retrying", t.foreground),
-            Delivery::Delivered => ("Delivered", t.muted),
-            Delivery::Uncertain => ("Delivery uncertain", t.foreground),
-            Delivery::Failed | Delivery::Retired => ("Failed", t.foreground),
+            Delivery::Retrying => ("Retrying", t.colors[0]),
+            Delivery::Delivered => ("Delivered", t.closed),
+            Delivery::Uncertain => ("Delivery uncertain", t.needs_you),
+            Delivery::Failed | Delivery::Retired => ("Failed", t.colors[2]),
         };
         let mut text = format!("{} · {status}", self.outcome);
         if let Some(why) = self
@@ -188,6 +188,9 @@ pub(super) fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> 
         .flex()
         .flex_wrap()
         .gap_x_2()
+        .when(record.state == State::Done, |d| {
+            d.child(crate::theme::Icon::Check.draw(13., t.closed))
+        })
         .child(div().min_w_0().truncate().child(StepText.plain(
             cx,
             format!(
@@ -350,7 +353,7 @@ impl Shell {
             )
             .child(Self::next_action(step, pane, t, cx))
             .when_some(self.steps.errors.get(&step.id), |d, error| {
-                d.child(div().text_color(rgb(t.foreground)).child(error.clone()))
+                d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
             });
         Some(self.step_actions(step, row, t, cx))
     }
@@ -403,12 +406,13 @@ impl Shell {
                     .flex()
                     .gap_2()
                     .items_start()
+                    .child(crate::theme::Icon::Square.draw(13., t.needs_you))
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
-                            .text_size(px(16.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(13.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .when(self.steps.focus.as_ref() == Some(&r.id), |d| {
                                 d.text_color(rgb(t.accent))
                             })
@@ -430,7 +434,7 @@ impl Shell {
                 )
             })
             .when_some(self.steps.errors.get(&r.id), |d, error| {
-                d.child(div().text_color(rgb(t.foreground)).child(error.clone()))
+                d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
             });
         self.step_actions(r, row, t, cx)
     }
@@ -489,11 +493,16 @@ impl Shell {
             .child(
                 div()
                     .min_w_0()
-                    .text_size(px(13.))
-                    .text_color(rgb(t.foreground))
-                    .when(inline, |d| {
-                        d.flex_1().font_family("monospace").text_size(px(12.))
-                    })
+                    .text_size(px(12.))
+                    .font_family(crate::theme::mono(cx))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1()
+                    .bg(rgb(t.surface))
+                    .rounded_sm()
+                    .child(crate::theme::Icon::Terminal.draw(13., t.muted))
+                    .when(inline, Styled::flex_1)
                     .child(StepText.plain(cx, text.to_owned())),
             )
     }

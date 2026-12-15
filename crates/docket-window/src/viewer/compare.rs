@@ -60,8 +60,8 @@ impl Shell {
         }
         let active = v.mode(self.screenshot_mode);
         let choice = |label: &'static str, state| {
-            t.button(label, label.into(), active == state)
-                .px_2()
+            t.compact_button(label, label.into(), active == state)
+                .flex_none()
                 .when(v.changes.is_empty() && state == State::Paired, |b| {
                     b.opacity(0.5).cursor_default()
                 })
@@ -109,7 +109,8 @@ impl Shell {
             change.caption.clone()
         };
         let button = |id: &'static str, label: &str, event| {
-            t.button(id, label.into(), false)
+            t.compact_button(id, label.into(), false)
+                .flex_none()
                 .on_click(cx.listener(move |s, _, _, cx| s.viewer_input(event, cx)))
         };
         let controls = div()
@@ -133,7 +134,7 @@ impl Shell {
                 .flex_col()
                 .gap_1()
                 .p_2()
-                .bg(rgb(t.surface))
+                .bg(rgb(t.chrome))
                 .children(options)
                 .child(controls)
                 .when(!caption.is_empty(), |bar| {

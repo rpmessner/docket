@@ -877,15 +877,20 @@ Screen states and their words:
     still switches projects normally. Decisions and Show decisions use one total;
     labelled tabs show the breakdown in plain numbers. Answered never adds to it.
 
-    Reserve ticket status colours for these meanings. Other messages, controls and
-    counts use text, neutral tones or the interface accent, not status colours.
+    The window uses Omarchy colours and Herdr-style status marks. Keep a word or
+    shape with each signal. Ticket and pull cards keep a 3 px stripe. The active
+    tab joins the sheet; decision tabs use a selected fill. Counts share one role.
 
-    | Theme role | Meaning | Uses |
+    | Omarchy source | Meaning | Uses |
     | --- | --- | --- |
-    | Red (pink) | Blocked | Blocked tickets and open blocking edges |
-    | Green | Ready | Ready tickets |
-    | Yellow | Building | Work in progress |
-    | Closed (blue) | Done | Closed tickets and the completed share of progress |
+    | Orange | Needs you | Counts, waiting decisions, warnings and idle time |
+    | Yellow | Working | Building, pending checks and retries |
+    | Green | Ready | Ready, mergeable, connected and added lines |
+    | Red | Stopped | Blocked, failed, conflicts, sent back, errors and removed lines |
+    | Foreground blend | Finished | Closed, approved, delivered and completed progress |
+    | Muted | Parked | Backlog, draft and inactive work |
+    | Accent | Action | Links, primary buttons, focus, selected filters and recommendations |
+    | Cyan | Identity | Project initial |
 
     (docket-dnc.37.25) Above five projects, show the same total on shortcuts.
     After pins, show other projects with work waiting, highest total first, then

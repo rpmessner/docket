@@ -372,7 +372,7 @@ fn finish_answer(
         );
     });
     s.draw();
-    assert!(s.visible("Refused · Check your answer."));
+    s.assert_ink("Refused · Check your answer.", |t| t.colors[2]);
     capture(&mut s, width, "refused");
     s.hit("Review question");
     q.ask = "Should the next window always open on Local?".into();

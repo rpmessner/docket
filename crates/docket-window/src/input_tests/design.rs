@@ -292,6 +292,7 @@ fn paired_design_changes_follow_the_selected_option() {
 fn design_card_at_both_widths() {
     for width in [658, 1198] {
         let mut card = Card::new(width);
+        assert!(card.s.visible("question needs you"));
         card.capture("resting");
         card.check(None);
         assert_eq!(card.store.list().unwrap().len(), 1);
@@ -308,11 +309,15 @@ fn design_card_at_both_widths() {
         assert!(card.s.state().viewer.unwrap().contains("Trend/bars-before"));
         card.click("→");
         assert!(card.s.state().viewer.unwrap().contains("Trend/bars-after"));
+        assert_eq!(card.s.bounds("Close").top(), card.s.bounds("→").top());
         card.capture("slideshow");
         card.click("Close");
         card.check(None);
         assert!(!card.s.visible("Pick Peaks"));
         card.click("Review options");
+        card.s
+            .assert_ink("recommendation", |t| t.wash(t.accent, 15));
+        card.s.assert_ink("Pick Peaks", |t| t.accent);
         card.capture("open");
         card.click("Trend/peaks-after.png");
         assert!(card.s.state().viewer.unwrap().contains("Trend/peaks-after"));
@@ -321,6 +326,7 @@ fn design_card_at_both_widths() {
         card.click("Pick Peaks");
         card.check(Some("Peaks"));
         card.answered();
+        assert!(!card.s.visible("question needs you"));
         card.capture("answered");
         assert!(card.s.visible("Trend/peaks-after.png"));
         card.click("Change answer");
@@ -356,6 +362,7 @@ fn design_card_at_both_widths() {
         });
         card.s.draw();
         card.answered();
+        assert!(!card.s.visible("question needs you"));
         card.capture("superseded");
         assert!(card.s.visible("Superseded"));
         assert!(!card.s.visible("Change answer"));
@@ -405,6 +412,9 @@ fn failed_option_has_no_pick_until_retry() {
         }
         s.release(position.x.into(), position.y.into());
         s.draw();
+        assert!(card.s.bounds("Not now").bottom() <= card.s.bounds("build indicator").top());
+        card.s
+            .assert_ink("Image unavailable", |t| t.wash(t.colors[2], 9));
         card.capture("failed");
         assert!(!card.s.visible("Pick Bars"));
         assert!(card.s.visible("Pick Peaks"));

@@ -232,6 +232,20 @@ fn outcome_precedes_settled_ready_notice() {
     );
 }
 
+fn queue_badges(s: &mut Session) {
+    for name in [
+        "tab Your steps 6",
+        "repo 0 needs you 11",
+        "needs you beta",
+        "tab Questions 1",
+        "tab Pull requests 1",
+        "tab Work approvals 3",
+    ] {
+        s.bounds(name);
+    }
+    s.assert_ink("repo frame beta", |t| t.chrome);
+}
+
 #[test]
 fn clicks() {
     if !isolated("steps::clicks") {
@@ -243,11 +257,7 @@ fn clicks() {
         let first = &rows[0].id;
         let second = &rows[1].id;
         assert_eq!(rows.len(), 6);
-        s.bounds("tab Your steps 6");
-        s.bounds("repo 0 needs you 11");
-        s.bounds("needs you beta");
-        s.bounds("tab Questions 1");
-        s.bounds("tab Pull requests 1");
+        queue_badges(&mut s);
         capture(&mut s, width, "list");
         s.app.update(|cx| {
             let text = &cx.global::<crate::input_tests::TextTargets>().0;
@@ -444,7 +454,7 @@ fn offline_receipt_leaves_connection_detail_to_footer() {
     let first = &store.list().unwrap()[0];
     s.hit(&format!("Done {}", first.id));
     s.draw();
-    s.bounds("receipt test-2 · Done · Failed");
+    s.assert_ink("receipt test-2 · Done · Failed", |t| t.colors[2]);
     s.shell.update(&mut s.app, |shell, _| {
         let root = shell.checkout_root().unwrap();
         assert!(shell.connection_text(root, false).is_some());
