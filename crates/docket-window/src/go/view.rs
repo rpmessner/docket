@@ -153,11 +153,11 @@ impl Shell {
                                     "Open question".into(),
                                     true,
                                 )
-                                .on_click(
-                                    cx.listener(move |s, _, _, cx| {
+                                .on_click(cx.listener(
+                                    move |s, _, _, cx| {
                                         s.ticket_question(&root, &id, cx);
-                                    }),
-                                ),
+                                    },
+                                )),
                             )
                         }),
                 ),
