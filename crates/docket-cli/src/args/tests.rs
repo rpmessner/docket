@@ -20,6 +20,7 @@ fn catalog_routes_keep_their_jobs() {
         (Read, "check"),
         (Read, "check --clean-closed ID"),
         (Read, "check --clean-go --owner"),
+        (Write, "repo add --owner"),
         (Write, "repo request"),
         (Read, "repo status"),
         (Write, "repo withdraw"),

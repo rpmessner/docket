@@ -112,13 +112,28 @@ read, or whose view disagrees with its command line.
     (the values foreman's config holds today). For a repo not yet cut over, docket infers the prefix from
     the existing tickets and reads foreman's config read-only, so the two cannot drift.
 
+### Local setup (docket-ftn)
+
+Run `docket repo add --owner` inside a Git checkout on the machine being set up.
+No path argument, window or Herdr connection is required. Discover the checkout
+before writing. Create the platform config directory and file if absent. Under
+the config lock, append the root to `repos` only if not already listed. Preserve
+other settings and comments. Do not read or decide requests. Report the checkout,
+config path and whether it was added, then report the same checks as `docket check`
+even on a repeat run. JSON: `repo`, `config`, `added`, `check`. A failed check
+exits 2 and leaves the listing intact. Agents use `docket repo request` instead.
+
+Without config, bare `docket`, `docket coordinator` and local `docket ui` exit 2
+and name the missing file and setup command. Explicit help, checkout-local work,
+requests and the remote snapshot protocol still work without config.
+
 ### Repo requests (docket-ir2)
 
 `docket repo request` snapshots the main checkout path, requester, prefix and ticket
 count into `$XDG_DATA_HOME/docket/requests.json` (default `~/.local/share/docket`).
 The window watches that directory independently of config. Request data is untrusted:
 show an outlined Review button without selecting, probing or watching the checkout.
-Show the path and effect before Add. Only the window's Add click may validate the
+Show the path and effect before Add. Only the window's Add click may act on a request to validate the
 checkout and atomically append to `repos`, retaining config comments and other keys.
 Never infer membership from the request file. The config watch reloads the repo.
 
@@ -383,7 +398,7 @@ Screen states and their words:
     actions only in scratch repos and must never grant or revoke real approval.
 
 32. (user, 2026-12-13, question docket-q-933f289756e42b40) The role is `owner`. Question
-    answers and reopens, go marks and build limits use `--owner`. The former flag still works
+    answers and reopens, go marks, local repo adds and build limits use `--owner`. The former flag still works
     with a warning. The former `by` value denotes the same role and becomes `owner` on the
     owner's migration. Reads never migrate files. Optional top-level `owner_name` in the
     window config changes only the displayed name, never the flag or stored role.

@@ -219,7 +219,8 @@ fn options<'a>(
 impl Args<'_> {
     fn validate(&self) -> io::Result<()> {
         let valid = match self.cmd.path {
-            "repo request"
+            "repo add"
+            | "repo request"
             | "repo status"
             | "repo withdraw"
             | "init"
