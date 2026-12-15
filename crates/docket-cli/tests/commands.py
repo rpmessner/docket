@@ -9,6 +9,9 @@ import tomllib
 import unittest
 
 BINARY = sys.argv.pop(1)
+BODY = (Path(__file__).resolve().parents[2] / 'docket-core/tests/fixtures/complete.ticket').read_text().split('\n---\n\n', 1)[1]
+# A complete body for a design-labelled ticket: docket refuses one whose Visual change is not Yes.
+DESIGN_BODY = BODY.replace('## Visual change\nNo', '## Visual change\nYes')
 
 
 def ticket(ident, **changes):
@@ -17,7 +20,7 @@ def ticket(ident, **changes):
                  discovered_from=None, labels=[], created="2026-12-12", closed=None,
                  close_reason=None)
     facts.update(changes)
-    return "---\n" + "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in facts.items()) + "\n---\n\nHello.\n"
+    return "---\n" + "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in facts.items()) + "\n---\n\nHello.\n" + BODY
 
 
 class Commands(unittest.TestCase):
@@ -45,6 +48,96 @@ class Commands(unittest.TestCase):
         result = self.run_cli(*args, cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def branch_remote(self, config=None):
+        def git(*args):
+            subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True)
+
+        git('init', '--bare', '-b', 'trunk', 'remote.git')
+        if config is not None:
+            (self.root / 'docket.toml').write_text(config)
+            git('add', 'docket.toml')
+        git('config', 'user.name', 'Test')
+        git('config', 'user.email', 'test@example.org')
+        git('commit', '--allow-empty', '--no-gpg-sign', '-m', 'seed')
+        git('remote', 'add', 'origin', 'remote.git')
+        git('push', 'origin', 'HEAD:refs/heads/trunk', 'HEAD:refs/heads/team/next')
+        git('remote', 'set-head', 'origin', 'trunk')
+        return git
+
+    def test_branch_defaults_to_cached_origin_head(self):
+        self.branch_remote()
+        (self.root / 'docket.toml').write_text('prefix = "test"\nwork_branch = "team/next"\n')
+        self.assertEqual(self.read('branch', '--json', cwd=self.root / 'tickets'),
+                         dict(work_branch='trunk', default_branch='trunk'))
+
+    def test_branch_reads_work_branch_without_contacting_origin(self):
+        self.branch_remote('prefix = "test"\nwork_branch = "team/next"\n')
+        (self.root / 'remote.git').rename(self.root / 'offline.git')
+        (self.root / 'docket.toml').unlink()
+        self.assertEqual(self.read('branch', '--json'),
+                         dict(work_branch='team/next', default_branch='trunk'))
+
+    def test_branch_ignores_feature_only_setting(self):
+        git = self.branch_remote('prefix = "test"\n')
+        git('switch', '-c', 'feature')
+        (self.root / 'docket.toml').write_text('prefix = "test"\nwork_branch = "team/next"\n')
+        git('commit', '-am', 'feature only', '--no-gpg-sign')
+        self.assertEqual(self.read('branch', '--json'),
+                         dict(work_branch='trunk', default_branch='trunk'))
+
+    def test_branch_agrees_in_linked_and_detached_checkouts(self):
+        git = self.branch_remote('prefix = "test"\nwork_branch = "team/next"\n')
+        git('worktree', 'add', '-b', 'feature', 'linked')
+        git('switch', '--detach')
+        for cwd in [self.root, self.root / 'linked']:
+            with self.subTest(cwd=cwd):
+                (cwd / 'docket.toml').write_text('prefix = "test"\nwork_branch = "trunk"\n')
+                self.assertEqual(self.read('branch', '--json', cwd=cwd),
+                                 dict(work_branch='team/next', default_branch='trunk'))
+
+    def test_branch_refuses_malformed_cached_config(self):
+        self.branch_remote('work_branch = [')
+        (self.root / 'docket.toml').write_text('prefix = "test"\n')
+        self.assert_branch_refusal('origin/trunk:docket.toml')
+
+    def test_branch_refuses_unreadable_cached_blob(self):
+        self.branch_remote('prefix = "test"\n')
+        oid = subprocess.check_output(['git', 'rev-parse', 'origin/trunk:docket.toml'],
+                                      cwd=self.root, text=True).strip()
+        (self.root / '.git/objects' / oid[:2] / oid[2:]).unlink()
+        self.assert_branch_refusal('origin/trunk:docket.toml')
+
+    def assert_branch_refusal(self, *details):
+        result = self.run_cli('branch', '--json')
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertTrue(result.stderr.startswith('error: '), result.stderr)
+        self.assertEqual(result.stdout, '')
+        for detail in details:
+            self.assertIn(detail, result.stderr)
+
+    def test_branch_requires_exact_remote_work_branch(self):
+        git = self.branch_remote()
+        git('branch', 'next')
+        for name in ['next', 'HEAD', 'trunk~0']:
+            with self.subTest(name=name):
+                (self.root / 'docket.toml').write_text(f'prefix = "test"\nwork_branch = "{name}"\n')
+                git('add', 'docket.toml')
+                git('commit', '--no-gpg-sign', '-m', name)
+                git('push', 'origin', 'HEAD:refs/heads/trunk')
+                self.assert_branch_refusal('origin/trunk:docket.toml', name)
+
+    def test_branch_requires_origin_even_with_cached_refs(self):
+        git = self.branch_remote()
+        git('config', '--remove-section', 'remote.origin')
+        self.assert_branch_refusal('remote', 'origin')
+
+    def test_branch_requires_resolvable_default_even_with_work_branch(self):
+        git = self.branch_remote('prefix = "test"\nwork_branch = "team/next"\n')
+        git('update-ref', '-d', 'refs/remotes/origin/trunk')
+        self.assert_branch_refusal('default branch', 'origin/HEAD')
+        git('remote', 'set-head', 'origin', '--delete')
+        self.assert_branch_refusal('default branch', 'origin/HEAD')
 
     def test_product_names_roles_not_people(self):
         root = Path(__file__).resolve().parents[3]
@@ -454,6 +547,101 @@ esac
         counts = self.read('capacity', '--json')['excluded']
         self.assertEqual((counts['turn_ended'], counts['waiting_for_slot']), (1, 1))
 
+    @unittest.skipUnless(os.name == 'posix', 'PTY requires POSIX')
+    def test_plain_design_omission_and_go_hold_precedence(self):
+        import pty
+        self.capacity_fixture()
+        os.environ['HOME'] = str(self.root)
+        ticket = self.read('new', 'Card', '--labels', 'design', '--body', DESIGN_BODY)['id']
+        self.read('go', ticket, '--owner')
+        master, slave = pty.openpty()
+        try:
+            result = subprocess.run([BINARY, 'ready'], cwd=self.root, stdout=slave, timeout=10)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(os.read(master, 65536).decode().strip(),
+                             f'Not ready: {ticket} needs design approval (missing)')
+        finally:
+            os.close(master)
+            os.close(slave)
+        self.assertEqual(self.read('ready'), [])
+        self.read('hold', ticket, '--reason', 'Rescope')
+        row, = self.read('ready', '--go')
+        self.assertEqual(row['pickup'], 'held')
+        self.assertNotIn('why', row)
+        self.assertEqual(self.read('capacity')['excluded']['needs_design'], 0)
+
+    def test_design_dispatch_across_worktrees(self):
+        self.capacity_fixture()
+        os.environ['HOME'] = str(self.root)
+        gh = self.root / 'gh'  # No pull listing: stay offline.
+        gh.write_text('#!/bin/sh\nexit 1\n')
+        gh.chmod(0o700)
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                            *args], cwd=self.root, check=True)
+        git('remote', 'add', 'origin', 'https://github.com/demo/alpha.git')
+        epic = self.read('new', 'Epic', '--type', 'epic', '--labels', 'design',
+                         '--body', DESIGN_BODY)['id']
+        self.read('go', epic, '--owner')
+        marked = self.read('new', 'Card', '--parent', epic, '--priority', '0', '--labels', 'design',
+                           '--body', DESIGN_BODY)['id']
+        plain = self.read('new', 'Sibling', '--parent', epic, '--body', BODY)['id']
+        self.read('build-limit', '1', '--owner')
+        git('add', 'tickets', 'docket.toml')
+        git('commit', '-qm', 'fixture')
+        linked = self.root / 'linked'
+        git('worktree', 'add', '-q', '--detach', str(linked))
+        def check(reason):
+            for cwd in (self.root, linked):
+                ready = self.read('ready', '--json', cwd=cwd)
+                self.assertEqual([r['id'] for r in ready], [plain] if reason else [marked, plain])
+                rows = self.read('ready', '--go', '--json', cwd=cwd)
+                self.assertEqual([(r['id'], r['pickup'], r.get('why'), r['pulls_checked']) for r in rows],
+                                 [(marked, 'needs_design' if reason else 'unclaimed', reason, False),
+                                  (plain, 'unclaimed' if reason else 'waiting_for_slot',
+                                   None if reason else 'limit_reached', False)])
+                self.assertEqual(self.read('ready', '--go', '--unclaimed', cwd=cwd),
+                                 [rows[1 if reason else 0]])
+                cap = self.read('capacity', '--json', cwd=cwd)
+                self.assertEqual(cap['next'], [plain if reason else marked])
+                self.assertEqual(cap['excluded'], dict(building=0, held=0, in_review=0, waiting_on_you=0,
+                                 needs_design=int(bool(reason)), waiting_for_slot=int(not reason)))
+        check('missing')
+        def accounts():
+            return {row['id']: row['accounted']['kind'] for row in self.read('stalled', '--json')['tickets']}
+        self.assertEqual(accounts()[plain], 'stalled')
+        self.assertEqual(accounts()[marked], 'stalled')
+        url = f'https://github.com/demo/alpha/blob/{"a"*40}/{marked}/badge/a.png?raw=true'
+        proposal = ['question', 'new', '--ticket', marked, '--kind', 'design', '--title', 'Badge',
+                    '--ask', 'Which badge?', '--option', 'Blue', '--option', 'Neither', '--evidence', url,
+                    '--design-options', json.dumps({'Blue': {'badge': [url]}, 'Neither': {}})]
+        q = self.read(*proposal)['id']
+        check('pending')
+        self.assertEqual(accounts()[marked], 'asked')
+        def answer(*args):
+            self.read('question', 'answer', q, '--owner', *args, cwd=linked)
+        answer('--not-now')
+        check('pending')
+        answer('--needs-evidence')
+        check('incomplete')
+        self.read('question', 'evidence', q, marked)
+        check('pending')
+        for response, reason in [(('--pick', 'Neither'), 'not_approved'), (('yes',), 'not_approved'),
+                                 (('--pick', 'Blue'), None)]:
+            answer(*response)
+            check(reason)
+            self.read('question', 'reopen', q, '--owner')
+            check('pending')
+        answer('--pick', 'Blue')
+        successor = self.read(*proposal, '--supersedes', q)['id']
+        check('pending')
+        self.read('question', 'withdraw', successor)
+        check('missing')
+        record = self.root / '.git' / 'docket' / 'questions' / f'{q}.md'
+        record.write_text(record.read_text().replace('Which badge?', 'Changed badge?'))
+        for args in [('ready',), ('ready', '--go'), ('capacity',)]:
+            self.assertEqual(self.run_cli(*args, '--json').returncode, 2)
+
     def test_capacity_filters_pickup_before_filling_slots(self):
         self.capacity_fixture()
         for ident in ['test-1', 'test-2', 'test-3', 'test-4', 'test-5', 'test-6']:
@@ -472,7 +660,7 @@ esac
             self.read('build-limit', str(slots), '--repo', '--owner')
             result = self.read('capacity', '--json')
             self.assertEqual(result['next'], expected)
-            self.assertEqual(result['excluded'], dict(held=1, waiting_on_you=2, building=1,
+            self.assertEqual(result['excluded'], dict(held=1, in_review=0, waiting_on_you=2, building=1, needs_design=0,
                                                       waiting_for_slot=2 - slots))
 
     def test_capacity_respects_foreign_blocker(self):
@@ -670,7 +858,7 @@ esac
         self.assertEqual(result["related"], ["other-1", "other-9"])
         self.assertEqual(result["supersedes"], [])
         self.assertIsNone(result["parent"])
-        self.assertEqual(result["body"], 'Hello.\n\n---\nBody delimiter stays.\n')
+        self.assertEqual(result["body"], 'Hello.\n' + BODY + '\n---\nBody delimiter stays.\n')
 
     def test_yaml_aliases_resolve_to_typed_lists(self):
         text = ticket("test-1").replace('related: []', 'related: &ids [test-1]').replace('supersedes: []', 'supersedes: *ids')
@@ -684,7 +872,7 @@ esac
         (self.root / "tickets/test-1.md").write_bytes(text.encode())
         result = self.read("show", "test-1")
         self.assertIsNone(result["kind"])
-        self.assertEqual(result["body"], '\r\nHello.\r\n')
+        self.assertEqual(result["body"], '\r\nHello.\r\n' + BODY.replace('\n', '\r\n'))
 
     def test_one_bad_file_stops_every_read_and_reports_the_file(self):
         self.put("test-good")
@@ -745,16 +933,25 @@ esac
     @unittest.skipUnless(os.name == "posix", "PTY requires POSIX")
     def test_terminal_text_and_forced_json(self):
         import pty
+        import select
         self.put("test-1")
         for force_json in (False, True):
             master, slave = pty.openpty()
             try:
                 args = [BINARY, "show", "test-1"] + (["--json"] if force_json else [])
                 process = subprocess.Popen(args, cwd=self.root, stdout=slave, stderr=subprocess.PIPE)
-                os.close(slave)
                 process.communicate(timeout=10)
                 self.assertEqual(process.returncode, 0)
-                output = os.read(master, 65536).decode()
+                # Darwin can discard unread output when the last slave closes.
+                # The writer has exited, so drain queued bytes without waiting for EOF.
+                output_bytes = bytearray()
+                self.assertTrue(select.select([master], [], [], 10)[0], "no terminal output")
+                while select.select([master], [], [], 0)[0]:
+                    chunk = os.read(master, 65536)
+                    if not chunk:
+                        break
+                    output_bytes.extend(chunk)
+                output = output_bytes.decode()
                 if force_json:
                     self.assertEqual(json.loads(output)["id"], "test-1")
                 else:
@@ -762,6 +959,7 @@ esac
                     self.assertIn("Hello.", output)
                     self.assertFalse(output.startswith("{"))
             finally:
+                os.close(slave)
                 os.close(master)
 
 

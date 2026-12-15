@@ -118,7 +118,7 @@ fn decision_strip_keeps_font_and_height_during_resize() {
         s.drag_to(x);
         assert_eq!(s.divider_x(), px(x));
         let font = s.app.update(|cx| cx.global::<Targets>().1["Questions"]);
-        assert_eq!(font, px(13.));
+        assert_eq!(font, px(12.5));
         let size = (
             s.bounds("Questions").size,
             s.bounds("Decision strip").size.height,

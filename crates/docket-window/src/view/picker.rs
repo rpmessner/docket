@@ -1,4 +1,5 @@
 use super::{Shell, Theme, model, row, stack};
+use crate::theme::Icon;
 use gpui::{Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
 use std::{
     collections::BTreeSet,
@@ -56,7 +57,7 @@ impl Picker {
     pub(crate) fn dismiss(&mut self) {
         self.menu = None;
     }
-    pub(super) fn open(&self) -> bool {
+    pub(crate) fn open(&self) -> bool {
         self.menu.is_some()
     }
     pub(crate) fn ordered<'a>(&self, model: &'a model::Model) -> Vec<&'a model::Checkout> {
@@ -149,7 +150,18 @@ impl Shell {
         }
         cx.notify();
     }
-    fn pin(&mut self, root: &PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn project_menu_target(&self, root: &PathBuf) -> Option<crate::menu::Target> {
+        let model = self.model.as_ref()?;
+        let i = model.repos.iter().position(|r| &r.root == root)?;
+        (!model.parked.contains(root)).then_some(crate::menu::Target::Project {
+            current: !self.all_projects() && i == self.repo,
+            pinned: self.picker.pins.contains(root),
+        })
+    }
+    pub(crate) fn choose_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        self.choose_scope(&Choice::Project(root), cx);
+    }
+    pub(crate) fn pin(&mut self, root: &PathBuf, cx: &mut Context<Self>) {
         if !self.picker.pins.remove(root) {
             self.picker.pins.insert(root.clone());
         }
@@ -310,7 +322,7 @@ impl Shell {
             .gap_1()
             .child(div().min_w_0().truncate().child(name.to_owned()))
             .when(warning, |d| {
-                d.child(div().text_color(rgb(t.foreground)).child("!"))
+                d.child(div().text_color(rgb(t.needs_you)).child("!"))
             })
             .when_some(super::count_label(n), |d, text| {
                 let dot = t.dot(text).map(crate::hit!(format!("{name} badge {n}")));
@@ -350,6 +362,11 @@ impl Shell {
         };
         let button = |cx: &Context<Self>| {
             t.button_frame("project-picker", false)
+                .h(px(28.))
+                .rounded(px(7.))
+                .bg(rgb(t.chrome))
+                .border_0()
+                .text_color(rgb(t.muted))
                 .map(crate::hit!("Project picker"))
                 .flex()
                 .items_center()
@@ -365,17 +382,46 @@ impl Shell {
                         self.project_label(&current, t, None)
                     },
                 )
-                .child("▾")
+                .child(Icon::Down.draw(13., t.muted))
                 .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx)))
         };
         if model.repos.len() <= 5 {
+            let fixed = row().child(self.machine_bar(t, cx)).child(button(cx));
+            // Two gutters and the two gaps not included in the measured row.
+            let available = u32::from(self.size.width)
+                .saturating_sub(40)
+                .saturating_sub(width(fixed, window, cx));
+            // Compact picker padding from 14 to 4 on each side before scrolling.
+            let compact = available.saturating_add(20);
+            let mut needed = 0_u32;
+            let mut whole = 0;
+            let mut include = |item_width: u32| {
+                if needed > 0 {
+                    needed = needed.saturating_add(8);
+                }
+                needed = needed.saturating_add(item_width);
+                if needed <= compact {
+                    whole = needed;
+                }
+            };
+            for (i, request) in model.requests.iter().enumerate() {
+                let item = row().child(Self::request_button(t, i, request, cx));
+                include(width(item, window, cx));
+            }
             for (i, r) in model.active_projects() {
+                let item = row().child(self.repo_button(t, i, r, cx));
+                include(width(item, window, cx));
                 switcher = switcher.child(self.repo_button(t, i, r, cx));
             }
-            return header
-                .child(div().flex_1())
-                .child(switcher)
-                .child(button(cx).flex_none());
+            // Leave the next project entirely beyond the initial viewport.
+            if needed > compact && (whole > 0 || model.requests.is_empty()) {
+                switcher = switcher.max_w(gpui::Pixels::from(whole));
+            }
+            return header.child(div().flex_1()).child(switcher).child(
+                button(cx)
+                    .flex_none()
+                    .when(needed > available, Styled::px_1),
+            );
         }
         let fixed = row()
             .child(self.machine_bar(t, cx))
@@ -515,7 +561,7 @@ impl Shell {
             .children(
                 menu.error
                     .as_ref()
-                    .map(|e| div().p_2().text_color(rgb(t.foreground)).child(e.clone())),
+                    .map(|e| div().p_2().text_color(rgb(t.needs_you)).child(e.clone())),
             )
             .child(list)
             .child(

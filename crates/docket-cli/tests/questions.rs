@@ -48,6 +48,7 @@ mod tests {
         fn cmd(&self, args: &[&str]) -> Command {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
             cmd.current_dir(&self.cwd)
+                .env("HOME", &self.cwd)
                 .env_remove("HC_TERMINAL_ID")
                 .envs(super::support::sandbox(&self.cwd))
                 .arg("question")
@@ -86,6 +87,7 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice(&output.stdout).expect("JSON")
     }
+    mod design;
     const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const URL: &str = "https://github.com/demo/alpha/pull/7";
     #[test]
@@ -582,7 +584,7 @@ esac
             r#"#!/bin/sh
 case "$1" in
   get) printf '{"address":"t99","name":"builder","status":{"app":"claude-code","state":"%s"},"foreground":{"name":"claude"},"state":"live"}' "${TEST_STATE:-working}" ;;
-  send) cp .git/docket/questions/*.md delivered; echo "$*" > message; exit 1 ;;
+  send) /bin/cp .git/docket/questions/*.md delivered; echo "$*" > message; exit 1 ;;
 esac
 "#,
         );
@@ -739,7 +741,7 @@ esac
         use std::os::unix::fs::PermissionsExt;
         let repo = Repo::new();
         let hc = repo.cwd.join("hc");
-        seed(&hc, "#!/bin/sh\nexec sleep 3\n");
+        seed(&hc, "#!/bin/sh\nexec /bin/sleep 3\n");
         fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).expect("mode");
         let path =
             std::env::join_paths([repo.cwd.as_path(), Path::new("/usr/bin")]).expect("paths");

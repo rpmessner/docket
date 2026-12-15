@@ -1,10 +1,12 @@
+use super::view::card;
 use super::{Action, GoReceipt, Repository, Role, Shell};
 use crate::{selection::Pane::Go as GoText, theme::Theme};
 use docket_core::{RepositoryError, Ticket, TicketType, TriageReceipt, backlog::KeepReceipt};
-use gpui::{Div, SharedString, div, prelude::*, rgb};
+use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 
 pub(super) enum Receipt {
     Batch(GoReceipt),
+    Withdrawn(String, String, Box<docket_core::Withdrawal>),
     Approved(String, TriageReceipt),
     Kept(String, KeepReceipt),
 }
@@ -15,8 +17,13 @@ impl Receipt {
         Ok(Self::Approved(id.to_owned(), saved))
     }
 
-    pub(super) fn undo(&self, repo: &mut Repository) -> Result<(), RepositoryError> {
+    pub(super) fn undo(
+        &self,
+        repo: &mut Repository,
+        live: Option<&std::collections::BTreeSet<String>>,
+    ) -> Result<(), RepositoryError> {
         match self {
+            Self::Withdrawn(_, _, saved) => saved.restore_approval(repo, live, Role::Owner),
             Self::Batch(saved) => repo.undo_go(saved, Some(Role::Owner)),
             Self::Kept(_, saved) => repo.undo_keep(saved, Some(Role::Owner)),
             Self::Approved(_, saved) => {
@@ -29,6 +36,7 @@ impl Receipt {
 
     pub(super) fn message(&self) -> String {
         match self {
+            Self::Withdrawn(_, message, _) => message.clone(),
             Self::Kept(id, _) => format!("Kept {id} in Backlog"),
             Self::Approved(id, _) => format!("Approved {id}"),
             Self::Batch(saved) => {
@@ -64,43 +72,32 @@ impl Shell {
             let noun = if count == 1 { "ticket" } else { "tickets" };
             meta = format!("{meta} · {count} open {noun}");
         }
-        let why = ticket
-            .body
-            .lines()
-            .map(str::trim)
-            .take_while(|l| *l != "## Notes")
-            .find(|l| !l.is_empty() && !l.starts_with('#'))
-            .unwrap_or_default();
+        let proposal = docket_core::work_approval::check(ticket);
+        let eligible = proposal.gaps.is_empty();
+        let meta = div()
+            .font_family(crate::theme::mono(cx))
+            .text_size(px(11.5))
+            .text_color(rgb(t.accent))
+            .child(GoText.plain(cx, meta));
         div()
             .flex()
             .flex_col()
             .min_w_0()
-            .gap_1()
+            .gap(px(6.))
             .p_3()
             .border_b_1()
             .border_color(rgb(t.border))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .child(GoText.plain(cx, meta)),
-            )
+            .child(card::header(meta, &proposal, t))
             .child(Self::go_title(ticket, t, cx))
-            .when(!why.is_empty(), |row| {
-                row.child(
-                    div()
-                        .truncate()
-                        .text_color(rgb(t.muted))
-                        .child(GoText.plain(cx, why.to_owned())),
-                )
-            })
+            .child(card::answers(proposal, t, cx))
             .child(
-                div().flex().flex_wrap().gap_2().children(
+                div().mt(px(2.)).flex().flex_wrap().gap_2().children(
                     [
                         ("Approve", Action::Approve(id.clone()), true),
                         ("Keep in Backlog", Action::Keep(id.clone()), false),
                     ]
                     .into_iter()
+                    .filter(|(_, _, primary)| !primary || eligible)
                     .map(|(label, action, primary)| {
                         t.button(
                             SharedString::from(format!("{label}-{id}")),

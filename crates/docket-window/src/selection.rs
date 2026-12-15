@@ -280,7 +280,26 @@ impl Pane {
     }
 }
 impl Selection {
-    fn text(&self) -> Option<String> {
+    pub(super) fn menu_anchor(
+        &self,
+        pointer: Option<(Point<Pixels>, &Window)>,
+    ) -> Option<Point<Pixels>> {
+        let span = self.span.as_ref()?;
+        let blocks = self.blocks.get(&span.pane)?;
+        blocks.iter().find_map(|(&n, b)| {
+            let range = span.range(span.pane, n, &b.text)?;
+            if range.is_empty() {
+                return None;
+            }
+            match pointer {
+                Some((p, w)) => (b.hit.is_some_and(|h| h.is_hovered(w))
+                    && range.contains(&b.index(p)))
+                .then_some(p),
+                None => b.hit.map(|_| b.layout.bounds().bottom_left()),
+            }
+        })
+    }
+    pub(super) fn text(&self) -> Option<String> {
         let span = self.span.as_ref()?;
         let lines = self
             .blocks

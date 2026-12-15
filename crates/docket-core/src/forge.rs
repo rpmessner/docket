@@ -4,6 +4,15 @@ use std::{
     process::{Command, Output},
 };
 
+/// Unknown or unreadable policy never exempts a check.
+#[must_use]
+pub fn advisory_checks(root: &std::path::Path) -> std::collections::BTreeSet<String> {
+    match crate::config::Config::load(root) {
+        Ok(config) => config.advisory_checks,
+        Err(_error) => std::collections::BTreeSet::new(),
+    }
+}
+
 pub const MAX_ROWS: usize = 1000;
 pub const LIST_LIMIT: u64 = 16 * 1024 * 1024;
 
@@ -18,6 +27,55 @@ pub fn command(args: &[&str]) -> Command {
 }
 
 #[must_use]
+pub fn pull_image(pull: &str, body: &str, image: &str) -> Option<Command> {
+    let endpoint = image_endpoint(pull, body, image)?;
+    Some(command(&[
+        "api",
+        "-H",
+        "Accept: application/vnd.github.raw",
+        &endpoint,
+        "--hostname",
+        "github.com",
+    ]))
+}
+
+// Only attachments or files in the pull's repository. Never arbitrary API routes.
+#[must_use]
+pub fn image_endpoint(pull: &str, body: &str, image: &str) -> Option<String> {
+    if image.len() > 4096
+        || !body.split("![").skip(1).any(|span| {
+            span.split_once("](")
+                .and_then(|(_, dest)| dest.split_once(')'))
+                .is_some_and(|(url, _)| url == image)
+        })
+    {
+        return None;
+    }
+    let safe = |s: &str| {
+        !matches!(s, "" | "." | "..")
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    if let Some(id) = image.strip_prefix("https://github.com/user-attachments/assets/") {
+        return safe(id).then(|| image.into());
+    }
+    let (slug, _) = pull_identity(pull)?;
+    let path = if let Some(raw) = image.strip_prefix("https://raw.githubusercontent.com/") {
+        raw.strip_prefix(slug)?.strip_prefix('/')?
+    } else {
+        let rest = image.strip_prefix(WEB)?.strip_prefix(slug)?;
+        rest.strip_prefix("/blob/")
+            .or_else(|| rest.strip_prefix("/raw/"))?
+    };
+    let (branch, file) = path
+        .strip_suffix("?raw=true")
+        .unwrap_or(path)
+        .split_once('/')?;
+    (safe(branch) && file.split('/').all(safe))
+        .then(|| format!("repos/{slug}/contents/{file}?ref={branch}"))
+}
+
+#[must_use]
 pub fn open_pulls(repo: &Repo) -> Command {
     command(&[
         "pr",
@@ -29,7 +87,7 @@ pub fn open_pulls(repo: &Repo) -> Command {
         "--limit",
         &MAX_ROWS.to_string(),
         "--json",
-        "number,title,url,headRefName,headRefOid,baseRefName,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
+        "number,title,url,headRefName,headRefOid,baseRefName,baseRefOid,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
     ])
 }
 
@@ -201,6 +259,33 @@ fn valid_slug(repo: &str) -> bool {
     segment(owner, false) && segment(name, true)
 }
 
+pub(crate) const IMAGE_FORMAT: &str =
+    "https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true";
+
+/// Return the repository slug only for an immutable asset URL.
+pub(crate) fn image_repo(url: &str) -> Option<&str> {
+    let path = url.strip_prefix(WEB)?.strip_suffix("?raw=true")?;
+    let asset = path.splitn(3, '/').nth(2)?;
+    let slug = path.strip_suffix(asset)?.strip_suffix('/')?;
+    let (sha, file) = asset.strip_prefix("blob/")?.split_once('/')?;
+    (url.len() <= 4096
+        && valid_slug(slug)
+        && sha.len() == 40
+        && sha
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        && file.split('/').count() >= 3
+        && file.split('/').all(|s| {
+            !matches!(s, "" | "." | "..")
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        })
+        && std::path::Path::new(file)
+            .extension()
+            .is_some_and(|ext| ext == "png"))
+    .then_some(slug)
+}
+
 /// Accept only the canonical spelling stored in approval evidence.
 #[must_use]
 pub fn pull_identity(url: &str) -> Option<(&str, u64)> {
@@ -211,9 +296,58 @@ pub fn pull_identity(url: &str) -> Option<(&str, u64)> {
     (valid_slug(repo) && n > 0 && number == n.to_string()).then_some((repo, n))
 }
 
+/// Only unambiguous checkout spellings, not every displayable remote.
+pub(crate) fn design_origin(url: &str) -> Option<Repo> {
+    let origin = url.trim_end_matches('/');
+    let Remote::Hosted(repo) = Remote::parse(origin) else {
+        return None;
+    };
+    let base = origin.strip_suffix(".git").unwrap_or(origin);
+    (base == repo.home()
+        || base == format!("git@github.com:{}", repo.slug())
+        || base == format!("ssh://git@github.com/{}", repo.slug()))
+    .then_some(repo)
+}
+
+/// Return the repository and relative path stem of a commit-pinned PNG.
+pub(crate) fn design_asset(url: &str) -> Option<(&str, &str)> {
+    let rest = url.strip_prefix(WEB)?;
+    let (end, _) = rest.match_indices('/').nth(1)?;
+    let (slug, path) = rest.split_at(end);
+    let (sha, file) = path.strip_prefix("/blob/")?.split_once('/')?;
+    let stem = file.strip_suffix(".png?raw=true")?;
+    (valid_slug(slug)
+        && sha.len() == 40
+        && sha
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+    .then_some((slug, stem))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn design_assets_are_pinned_to_a_hosted_repository() {
+        let url = "https://github.com/demo/blob/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/test-1/blob/a.png?raw=true";
+        assert_eq!(design_asset(url), Some(("demo/blob", "test-1/blob/a")));
+        assert_eq!(design_asset(&url.replace("aaaa", "AAAA")), None);
+        assert_eq!(design_asset(&url.replace("?raw=true", "")), None);
+        for origin in [
+            "https://github.com/demo/blob.git",
+            "git@github.com:demo/blob",
+            "ssh://git@github.com/demo/blob.git",
+        ] {
+            assert_eq!(design_origin(origin).expect("origin").slug(), "demo/blob");
+        }
+        for bad in [
+            "https://github.com@other.test/demo/blob",
+            "https://github.com:other/demo/blob",
+            "git@github.com:demo/..",
+        ] {
+            assert_eq!(design_origin(bad), None);
+        }
+    }
     #[test]
     fn checkout_links() {
         for url in [

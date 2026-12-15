@@ -1,8 +1,12 @@
 //! Keys are opaque to the receiving window, never local paths.
 mod actions;
 mod coordinators;
+mod pulls;
+mod tickets;
 pub use actions::*;
 pub use coordinators::*;
+pub use pulls::pulls;
+pub use tickets::{Document, DocumentReply, DocumentRequest, TicketRow, tickets};
 #[cfg(test)]
 mod tests;
 use crate::{Repository, graph, question::Question, steps::OwnerStep};
@@ -12,6 +16,7 @@ use std::{collections::BTreeSet, path::PathBuf};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Overview {
     pub v: u32,
+    pub ticket_version: Option<u32>,
     pub store: String,
     pub receipts: Vec<Receipt>,
     pub as_of: String,
@@ -48,6 +53,8 @@ pub struct Project {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sections {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tickets: Option<Section<TicketRow>>,
     pub questions: Section<Card>,
     pub steps: Section<OwnerStep>,
     pub step_versions: Option<std::collections::BTreeMap<String, String>>,
@@ -131,4 +138,89 @@ pub struct Pull {
     pub oid: String,
     pub body: String,
     pub approved: Option<bool>,
+    #[serde(flatten)]
+    pub details: PullDetails,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PullDetails {
+    #[serde(rename = "createdAt")]
+    pub created: Option<String>,
+    pub mergeable: Option<String>,
+    #[serde(rename = "statusCheckRollup")]
+    pub checks: Option<Vec<PullCheck>>,
+    pub files: Option<Vec<PullFile>>,
+    pub image_version: Option<String>,
+    pub approval_version: Option<u32>,
+    pub fix_version: Option<String>,
+    pub sent_back: Option<crate::pull::sent_back::Record>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PullCheck {
+    pub name: Option<String>,
+    pub context: Option<String>,
+    pub status: Option<String>,
+    pub conclusion: Option<String>,
+    #[serde(rename = "detailsUrl")]
+    pub details_url: Option<String>,
+    #[serde(rename = "targetUrl")]
+    pub target_url: Option<String>,
+    pub state: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PullFile {
+    pub path: String,
+    pub additions: u64,
+    pub deletions: u64,
+}
+
+impl Pull {
+    /// Older snapshots populated `approved` from legacy questions or watch files.
+    #[must_use]
+    pub fn approval(&self) -> Option<bool> {
+        if self.details.approval_version == Some(1) {
+            self.approved
+        } else {
+            None
+        }
+    }
+
+    /// Bind an image lookup to the exact pull description reviewed in this snapshot.
+    /// # Errors
+    /// Returns an error if the version inputs cannot be serialized.
+    pub fn image_version(&self) -> std::io::Result<String> {
+        digest(&(&self.url, &self.oid, &self.body))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageRequest {
+    pub v: u32,
+    pub read: String,
+    pub store: String,
+    pub project: String,
+    pub target: String,
+    pub version: String,
+    pub image: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImageReply {
+    pub v: u32,
+    pub store: String,
+    pub as_of: String,
+    pub next: (),
+    pub detail: ImageDetail,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImageDetail {
+    pub kind: String,
+    pub text: (),
+    pub bytes: Option<String>,
+    pub error: Option<String>,
 }
