@@ -1111,6 +1111,66 @@ fn graph_first() {
 }
 
 #[test]
+fn graph_arrows_stop_at_category_ends() {
+    if !isolated("graph_arrows_stop_at_category_ends") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let mut s = map_fixture(width, 5);
+        s.hit("Active");
+        s.hit("tile-test-1");
+        for (id, arrow, key) in [("test-1", "←", "left"), ("test-5", "→", "right")] {
+            let before = s.state();
+            assert_eq!(before.epic.as_deref(), Some(id));
+            s.hit(arrow);
+            s.list_key(key);
+            assert_eq!(s.state().epic, before.epic);
+            assert_eq!(s.state().history_length, before.history_length);
+            if let Some(dir) = env::var_os("DOCKET_ARROW_SHOTS") {
+                s.save_offscreen_fixture(dir, &format!("{width}-{id}"));
+            }
+            if id == "test-1" {
+                s.list_key("right");
+            }
+        }
+        s.hit("←");
+        assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+    }
+}
+
+#[test]
+fn graph_arrows_follow_the_open_epic_after_it_finishes() {
+    if !isolated("graph_arrows_follow_the_open_epic_after_it_finishes") {
+        return;
+    }
+    let mut s = board_fixture(1198., 5);
+    add_map_blockers(&mut s);
+    s.hit("Project picker");
+    s.hit("All projects");
+    s.graph();
+    assert!(s.state().all_projects);
+    s.hit("tile-test-5");
+    assert_eq!(s.state().repo.as_deref(), Some("alpha"));
+    s.hit("→");
+    assert_eq!(s.state().epic.as_deref(), Some("test-5"));
+    s.hit("←");
+    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+    let tickets = s.dir.path().join("alpha/tickets");
+    let done = fs::read_to_string(tickets.join("test-4.1.md")).expect("finished child");
+    fs::write(
+        tickets.join("test-1.1.md"),
+        done.replace("test-4", "test-1"),
+    )
+    .expect("finish");
+    reload_override(&mut s);
+    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+    s.hit("→");
+    assert_eq!(s.state().epic.as_deref(), Some("test-4"));
+    s.list_key("left");
+    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+}
+
+#[test]
 fn epic_map() {
     if !isolated("epic_map") {
         return;
@@ -1250,7 +1310,8 @@ fn board_finished_and_unassigned() {
         .expect("unassigned");
     reload_override(&mut s);
     s.graph();
-    s.hit("→");
+    s.hit("Epic map");
+    s.hit("tile-test-2");
     let last = s.state().epic;
     assert_ne!(last.as_deref(), Some("test-1"));
     s.hit("Board");
@@ -1358,12 +1419,11 @@ fn epic_links() {
         for (filter, tile) in [("Idle", "tile-test-3"), ("Finished", "tile-test-4")] {
             s.hit(filter);
             s.hit(tile);
-            for _ in 0..5 {
-                if s.visible("needs-test-2-test-1.1") {
-                    break;
-                }
-                s.hit("←");
-            }
+            // Focus a source outside the filter without changing the return map.
+            s.shell.update(&mut s.app, |shell, _| {
+                shell.epic_map(None, Some("test-2")).expect("focus source");
+            });
+            s.draw();
             s.hit("needs-test-2-test-1.1");
             assert_eq!(s.state().epic.as_deref(), Some("test-1"));
             s.list_key("escape");
