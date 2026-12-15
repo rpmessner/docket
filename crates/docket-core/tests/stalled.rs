@@ -129,7 +129,7 @@ mod tests {
                 .write_all(text.as_bytes())
                 .unwrap();
         }
-        let error = Repository::load(dir.path()).err().unwrap();
+        let error = Repository::load(dir.path()).unwrap_err();
         assert!(error.to_string().contains("blocked_by cycle"));
     }
 

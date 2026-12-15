@@ -58,7 +58,11 @@ mod tests {
             assert_eq!(row.accounted.kind, expected);
             if row.id == "docket-dnc.39" {
                 assert_eq!(row.accounted.ticket.as_deref(), Some(ROOT));
-                assert!(!row.accounted.reason.as_deref().unwrap().is_empty());
+                let reason = row.accounted.reason.as_deref().unwrap();
+                assert_ne!(reason, "");
+                if kind == "stalled" {
+                    assert!(reason.contains(ROOT));
+                }
             }
             if expected == "stalled" {
                 assert_eq!(
