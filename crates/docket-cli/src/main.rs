@@ -220,6 +220,15 @@ fn coordinator(json: bool) -> Result<(), CliError> {
 
 fn read(args: &Args<'_>) -> Result<(), CliError> {
     let root = Repository::discover(&env::current_dir()?)?;
+    if args.cmd.path == "branch" {
+        let branches = Repository::branches(&root)?;
+        return if args.json {
+            output::json(&branches)
+        } else {
+            writeln!(io::stdout().lock(), "{}", branches.work_branch)
+        }
+        .map_err(CliError::Stdout);
+    }
     if args.cmd.path == "repo status" {
         use docket_core::onboarding::{State, status};
         let state = status(&root)?;

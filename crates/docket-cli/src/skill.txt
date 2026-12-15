@@ -45,6 +45,11 @@ Act on the stalled root, not each dependant. Backlog and unapproved blockers sti
 A `parked` coordinator source or capacity status means the owner paused the project.
 Do not dispatch, warn, park or unpark. Leave existing builds running.
 
+Read `docket branch --json` in the target checkout. Use `work_branch` as the
+pull request base. It defaults to `default_branch` (cached origin/HEAD) unless
+docket.toml sets work_branch. The command never fetches. Stop on failure:
+origin or a cached branch may be missing. Do not guess a base.
+
 Before each go dispatch, coordinators run `docket capacity --json`. Start only
 IDs in `next`, label the terminal `ticket=<id>`, then recheck. For two tickets
 on one terminal use `--label ticket=app-1,app-2` (no spaces). Both count as
