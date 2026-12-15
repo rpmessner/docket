@@ -311,6 +311,9 @@ impl Shell {
                             .child(format!("{name} · {}", q.header.status.as_str())),
                     )
                     .child(q.header.title.clone())
+                    .when_some(q.header.ticket.as_deref(), |row, id| {
+                        crate::number::reveal(row, id, false, t)
+                    })
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.all_projects() {
                             s.set_row(target.clone());
@@ -380,6 +383,37 @@ impl Shell {
             )
             .into_any_element()
     }
+    fn question_ticket(
+        &self,
+        q: &Question,
+        ticket: &str,
+        label: Div,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        if !self.all_projects()
+            || self.inbox.exits.contains_key(&q.header.id)
+            || self
+                .decision_checkout()
+                .and_then(crate::model::Checkout::readable)
+                .is_none_or(|r| r.get(ticket).is_none())
+        {
+            return label;
+        }
+        let id = q.header.id.clone();
+        let target = ticket.to_owned();
+        div().child(
+            crate::evidence::link("question-ticket", label, t, cx, true, move |s, cx| {
+                s.inbox.error = s
+                    .open_target(&target, Some(&id), &[])
+                    .err()
+                    .map(|error| (id.clone(), error));
+                cx.notify();
+            })
+            .map(crate::hit!(format!("question ticket {ticket}"))),
+        )
+    }
+
     fn question_meta(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
         let h = &q.header;
         let id = &h.id;
@@ -430,13 +464,14 @@ impl Shell {
                     }),
             );
         } else if let Some(ticket) = &h.ticket {
-            items = items.child(if h.kind == Kind::Design {
+            let subject = if h.kind == Kind::Design {
                 t.pill(t.accent)
                     .max_w_full()
                     .child(item(format!("Design for {ticket}")))
             } else {
                 item(ticket.clone())
-            });
+            };
+            items = items.child(self.question_ticket(q, ticket, subject, t, cx));
         }
         let status = if exit.is_some() {
             "recorded"

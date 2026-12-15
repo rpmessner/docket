@@ -108,7 +108,10 @@ impl Viewport {
                     .text_color(rgb(t.accent))
                     .underline()
                     .cursor_pointer()
+                    .flex()
+                    .gap_2()
                     .child(format!("Back to {name}"))
+                    .map(|row| crate::number::reveal(row, &origin.id, false, t))
                     .on_click(cx.listener(|s, _, _, cx| {
                         drop(s.graph_back());
                         cx.notify();
@@ -225,8 +228,8 @@ impl Viewport {
         let ticket = b.ticket.clone();
         let link = self.destination(b).is_some();
         let key = format!("needs-{source}-{ticket}");
+        let text = div().min_w_0().map(crate::hit!(key.clone())).child(label);
         div()
-            .map(crate::hit!(key.clone()))
             .id(SharedString::from(key))
             .min_w_0()
             .when(detail, Styled::flex_none)
@@ -237,7 +240,10 @@ impl Viewport {
                     el.text_color(rgb(t.muted)).cursor_default()
                 }
             })
-            .child(label)
+            .child(text)
+            .when_some(b.epic.as_deref(), |row, id| {
+                crate::number::reveal(row.flex().gap_2(), id, false, t)
+            })
             .on_click(cx.listener(move |s, _, _, cx| {
                 cx.stop_propagation();
                 if link {

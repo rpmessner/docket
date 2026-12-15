@@ -3,7 +3,11 @@ use docket_core::{Repository, Role::Owner, pickup::Hold};
 use std::{fs, io::Write};
 
 fn fixture(width: f32) -> Session {
-    let mut s = Session::sized(width, 3400.);
+    sized_fixture(width, 3400.)
+}
+
+fn sized_fixture(width: f32, height: f32) -> Session {
+    let mut s = Session::sized(width, height);
     let mut model = Model::default();
     model.limits.global = Some(8);
     for name in ["alpha", "beta"] {
@@ -101,6 +105,278 @@ fn fixture(width: f32) -> Session {
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
     s
+}
+
+#[test]
+fn ticket_actions_capture() {
+    let Some(dir) = std::env::var_os("DOCKET_ACTION_SHOTS") else {
+        return;
+    };
+    for width in [658., 1198.] {
+        let mut s = sized_fixture(width, 930.);
+        s.save_offscreen_fixture(&dir, &format!("approved-{width}"));
+        s.shell.update(&mut s.app, |shell, _| {
+            shell
+                .decision_transition(crate::Event::Pick, Some("test-5".into()))
+                .unwrap();
+        });
+        s.draw();
+        if s.visible("Approval") {
+            s.hit("Approval");
+            s.draw();
+        }
+        s.save_offscreen_fixture(&dir, &format!("reader-{width}"));
+        let mut s = Session::sized(width, 930.);
+        s.hit("Epic map");
+        s.draw();
+        let position = s.bounds("tile-test-1").center();
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.draw();
+        s.draw();
+        s.save_offscreen_fixture(&dir, &format!("numbers-{width}"));
+    }
+}
+
+#[test]
+fn approval_overlay_preserves_body_and_fits_window() {
+    for width in [658., 1198.] {
+        let mut s = sized_fixture(width, 689.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell
+                .decision_transition(crate::Event::Pick, Some("test-5".into()))
+                .unwrap();
+        });
+        s.draw();
+        let body = s.bounds("reader body");
+        let trigger = s.bounds("Approval");
+        s.hit("Approval");
+        s.draw();
+        assert_eq!(s.bounds("reader body"), body);
+        let menu = s.bounds("approval overlay");
+        assert!(menu.left() >= gpui::px(0.) && menu.right() <= gpui::px(width));
+        assert!(menu.top() >= trigger.bottom() && menu.bottom() <= gpui::px(689.));
+        assert_eq!(menu.right(), trigger.right());
+        assert!(menu.bottom() > body.top());
+        s.assert_ink("reader Approved", |t| t.colors[1]);
+        s.hit("reader Approved");
+        s.draw();
+        assert!(!s.visible("approval overlay"));
+        assert!(s.visible("Approval"));
+    }
+}
+
+#[test]
+fn reader_approval_and_undo() {
+    let mut s = fixture(658.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell
+            .decision_transition(crate::Event::Pick, Some("test-5".into()))
+            .unwrap();
+    });
+    s.draw();
+    s.hit("Approval");
+    s.draw();
+    assert!(s.visible("Remove Go"));
+    s.list_key("escape");
+    assert!(!s.visible("Remove Go"));
+    s.hit("Approval");
+    s.draw();
+    s.hit("Move to Backlog");
+    s.draw();
+    assert!(s.visible("reader Backlog"));
+    s.hit("Undo");
+    s.draw();
+    assert!(s.visible("reader Approved"));
+}
+
+#[test]
+fn approval_menu_keyboard_and_build_lock() {
+    let mut s = fixture(658.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell
+            .decision_transition(crate::Event::Pick, Some("test-6".into()))
+            .unwrap();
+    });
+    s.draw();
+    s.list_key("tab");
+    s.list_key("enter");
+    assert!(s.visible("Remove Go"));
+    assert!(s.visible("Both actions are locked during a build."));
+    s.hit("Move to Backlog");
+    s.draw();
+    assert!(s.visible("reader Approved"));
+    s.hit("Approval");
+    s.draw();
+    assert!(!s.visible("Remove Go"));
+}
+
+#[test]
+fn epic_number_does_not_navigate_when_copied() {
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 930.);
+        s.hit("Epic map");
+        let position = s.bounds("tile-test-1").center();
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.draw();
+        s.hit("Copy number test-1");
+        s.draw();
+        assert_eq!(s.clipboard().as_deref(), Some("test-1"));
+        assert!(s.visible("Copied test-1"));
+        assert!(s.visible("tile-test-1"));
+    }
+}
+
+#[test]
+fn pinned_approved_count_reopens_and_jumps() {
+    for width in [658., 1198.] {
+        let mut s = sized_fixture(width, 730.);
+        let pinned = s.bounds("Show approved 7");
+        let initial = s.bounds("Approved 7").top();
+        assert!(initial > gpui::px(730.));
+        s.hit("Show approved 7");
+        s.draw();
+        assert_eq!(pinned, s.bounds("Show approved 7"));
+        assert!(s.bounds("Approved 7").top() < gpui::px(300.));
+        s.hit("Approved 7");
+        s.draw();
+        assert!(!s.visible("Remove Go test-5"));
+        s.hit("Show approved 7");
+        s.draw();
+        assert!(s.visible("Remove Go test-5"));
+        assert!(s.bounds("Approved 7").top() < gpui::px(300.));
+    }
+}
+
+#[test]
+fn reader_unmarked_park_then_approve() {
+    let mut s = Session::sized(658., 800.);
+    s.hit("test-1.1");
+    assert!(s.visible("reader Not decided"));
+    s.reader_action("Move to Backlog");
+    s.list_key("escape");
+    assert!(s.visible("Approval"));
+    s.reader_action("Move to Backlog");
+    s.list_key("enter");
+    let root = s.dir.path().join("alpha");
+    let load = || Repository::load(&root).unwrap();
+    assert!(load().get("test-1.1").unwrap().is_backlogged());
+    s.shell.update(&mut s.app, |shell, _| {
+        let mut model = Model::default();
+        model.add_repo(load());
+        shell.model = Some(model);
+    });
+    s.draw();
+    assert!(s.visible("reader Backlog"));
+    s.hit("Approval");
+    assert!(!s.visible("Move to Backlog"));
+    s.hit("Approve");
+    s.draw();
+    assert!(load().get("test-1.1").unwrap().own_go().is_some());
+    s.hit("backlog Undo test-1.1");
+    s.draw();
+    assert!(load().get("test-1.1").unwrap().is_backlogged());
+}
+
+#[test]
+fn parent_numbers_use_the_epic_not_the_child() {
+    let mut s = Session::sized(658., 960.);
+    s.copy_number("test-1");
+    s.hit("List");
+    s.copy_number("test-1");
+    s.hit("needs you alpha");
+    s.copy_number("test-1");
+    s.hit("park go test-1.1");
+    s.list_key("enter");
+    s.shell.update(&mut s.app, |shell, _| {
+        let mut model = Model::default();
+        model.add_repo(Repository::load(&s.dir.path().join("alpha")).unwrap());
+        shell.model = Some(model);
+    });
+    s.hit("Tickets");
+    s.hit("Backlog tab");
+    s.copy_number("test-1");
+}
+
+fn owner_wait() -> (Session, String) {
+    let mut s = Session::sized(658., 1400.);
+    let root = s.dir.path().join("alpha");
+    fs::File::create_new(root.join("docket.toml"))
+        .unwrap()
+        .write_all(b"prefix='test'\n")
+        .unwrap();
+    let id = "test-2";
+    fs::File::create_new(root.join("tickets/test-2.md"))
+        .unwrap()
+        .write_all(COMPLETE.replace("test-1", id).as_bytes())
+        .unwrap();
+    let mut repo = Repository::load(&root).unwrap();
+    repo.edit_go(id, true, Some(Owner)).unwrap();
+    repo.hold(id, "Move this ticket to Backlog.", "owner", "t99", &[])
+        .unwrap();
+    let repo = Repository::load(&root).unwrap();
+    let ticket = repo.get(id).unwrap();
+    assert_eq!(ticket.status(), docket_core::Status::Open);
+    assert!(ticket.parent.is_none() && ticket.blocked_by.is_empty() && ticket.own_go().is_some());
+    assert!(repo.owner_hold(id, None).is_some());
+    let mut model = Model::default();
+    model.add_repo(repo);
+    model.add_repo(Repository::load(&s.dir.path().join("beta")).unwrap());
+    let [step] = model.steps[&root].as_slice() else {
+        panic!("expected one owner step")
+    };
+    assert_eq!(step.state, docket_core::steps::State::Open);
+    assert_eq!(step.ticket.as_deref(), Some(id));
+    let link = format!("{} link {id}", step.id);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model = Some(model);
+        shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
+    });
+    s.draw();
+    s.hit("Decisions");
+    (s, link)
+}
+
+#[test]
+fn owner_wait_project_approved_and_step_can_park() {
+    let (mut s, _) = owner_wait();
+    s.hit("Work approvals");
+    s.bounds("Approved 1");
+    s.bounds("Waiting on you test-2");
+    s.hit("Move to Backlog test-2");
+    s.bounds("Moved test-2 to Backlog and removed Go.");
+    let (mut s, link) = owner_wait();
+    s.hit("Your steps");
+    s.hit(&link);
+    s.bounds("reader Approved");
+    s.hit("Approval");
+    s.hit("Move to Backlog");
+    s.bounds("reader Backlog");
+}
+
+#[test]
+fn owner_wait_all_projects_requires_choosing_a_project_to_park() {
+    let (mut s, _) = owner_wait();
+    s.hit("Project picker");
+    s.hit("All projects");
+    assert!(s.state().all_projects);
+    s.bounds("Questions");
+    s.bounds("Pull requests");
+    for hidden in ["Work approvals", "Your steps", "Answered"] {
+        assert!(!s.visible(hidden));
+    }
+    s.hit("alpha");
+    assert!(!s.state().all_projects);
+    s.hit("Work approvals");
+    s.bounds("Approved 1");
+    s.bounds("Waiting on you test-2");
+    s.hit("Move to Backlog test-2");
+    s.bounds("Moved test-2 to Backlog and removed Go.");
 }
 
 fn pending_design(s: &mut Session) {

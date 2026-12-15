@@ -327,7 +327,11 @@ impl Shell {
         );
         if expanded {
             done.sort_by(|a, b| b.resolved.cmp(&a.resolved));
-            list = list.children(done.into_iter().map(|s| history_row(s, t, cx)));
+            list = list.children(done.into_iter().map(|s| {
+                history_row(s, t, cx).when_some(s.ticket.as_deref(), |row, id| {
+                    crate::number::named_line(row, &s.id, id, t)
+                })
+            }));
         }
         list
     }
@@ -382,6 +386,7 @@ impl Shell {
     fn step_row(&self, r: &OwnerStep, t: Theme, cx: &Context<Self>) -> Div {
         let link = |name: String| {
             let target = name.clone();
+            let ticket = r.ticket.as_ref() == Some(&name);
             #[cfg(test)]
             let hit = format!("{} link {name}", r.id);
             crate::evidence::link(
@@ -391,7 +396,11 @@ impl Shell {
                 cx,
                 true,
                 move |s, cx| {
-                    s.open_step_link(&target);
+                    if ticket {
+                        s.evidence.error = s.open_decision_ticket(&target).err();
+                    } else {
+                        s.open_step_link(&target);
+                    }
                     cx.notify();
                 },
             )

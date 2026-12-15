@@ -223,6 +223,11 @@ fn dragging_outside_scrolls_only_the_originating_document() {
         .write_all(body.as_bytes())
         .expect("body");
     s.hit("test-1.1");
+    // Scroll the link clear of the footer in this short viewport.
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.scroll.drawer.set_offset(point(px(0.), px(-60.)));
+    });
+    s.draw();
     s.hit("brief.md");
     let start = s.text_at("Paragraph 0", 0);
     s.press(start.x.into(), start.y.into());

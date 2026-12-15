@@ -246,9 +246,11 @@ fn grouped_board_reader_keeps_its_checkout_through_history() {
     assert_eq!(s.state().ticket_selection.as_deref(), Some("alpha-1.1"));
     s.side(gpui::NavigationDirection::Back);
     s.side(gpui::NavigationDirection::Forward);
-    s.hit("Approve");
+    s.reader_action("Approve");
     assert!(s.dir.path().join("alpha/.git/docket/go/alpha-1.1").exists());
     assert!(!s.dir.path().join("gamma/.git/docket/go/alpha-1.1").exists());
+    s.hit("Undo Go");
+    assert!(!s.dir.path().join("alpha/.git/docket/go/alpha-1.1").exists());
 }
 
 #[test]
@@ -746,6 +748,33 @@ fn all_projects_restores_the_project_card_and_draft() {
 }
 
 #[test]
+fn all_projects_question_opens_its_own_ticket_for_approval() {
+    for (width, link) in [(658., "evidence"), (1198., "question ticket test-1.1")] {
+        let mut s = projects(width, 5);
+        s.ask(None);
+        s.hit("beta");
+        s.hit("Project picker");
+        s.hit("All projects");
+        s.hit("Question alpha");
+        s.hit(link);
+        assert!(s.state().all_projects);
+        s.bounds("reader Not decided");
+        s.reader_action("Approve");
+        s.bounds("reader Approved");
+        for project in ["alpha", "beta"] {
+            let repo = docket_core::Repository::load(&s.dir.path().join(project)).unwrap();
+            assert_eq!(
+                repo.get("test-1.1").unwrap().own_go().is_some(),
+                project == "alpha"
+            );
+        }
+        s.hit("Undo Go");
+        s.hit("Close");
+        s.bounds("Back to questions");
+    }
+}
+
+#[test]
 fn all_projects_keeps_ticket_project_and_routes_decisions() {
     let mut s = projects(1198., 5);
     let (store, id) = s.ask(None);
@@ -757,6 +786,7 @@ fn all_projects_keeps_ticket_project_and_routes_decisions() {
     s.draw();
     assert!(s.state().all_projects);
     capture(&mut s, "all-questions");
+    s.copy_number("test-1.1");
     s.hit("Question alpha");
     s.draw();
     s.hit("Accept");
@@ -781,6 +811,7 @@ fn all_projects_keeps_ticket_project_and_routes_decisions() {
     s.draw();
     assert!(s.visible("Pull alpha #7"));
     capture(&mut s, "all-pulls");
+    s.copy_number("test-1.1");
     s.hit("Pull beta #7");
     s.draw();
     capture(&mut s, "beta-pull");

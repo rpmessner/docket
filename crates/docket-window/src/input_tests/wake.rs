@@ -2533,6 +2533,7 @@ fn catch_up_once() {
     let root = s.dir.path().join("alpha");
     reload(&mut s, None);
     s.hit("test-1.1");
+    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, None);
     assert_eq!(
@@ -2763,6 +2764,7 @@ fn replaced_coordinator() {
     coordinator_at(&root);
     reload_override(&mut s);
     s.hit("test-1.1");
+    s.hit("Approval");
     s.hit("Approve");
     reload_override(&mut s);
     reload_override(&mut s);
@@ -2813,7 +2815,7 @@ fn go_wording_on_graph_and_reader() {
     for width in [658., 1198.] {
         for (mark, label, action) in [
             (Some("test-1"), "Approved via test-1", "Approve separately"),
-            (Some("test-1.1"), "Approved", "Withdraw approval"),
+            (Some("test-1.1"), "Approved", "Remove Go"),
             (None, "", "Approve"),
         ] {
             let mut s = Session::sized(width, 689.);
@@ -2836,24 +2838,30 @@ fn go_wording_on_graph_and_reader() {
             s.hit("test-1.1");
             s.draw();
             for status in ["Approved", "Approved via test-1"] {
-                assert_eq!(s.visible(&format!("reader {status}")), label == status);
+                let header = status.replace("via", "through epic");
+                assert_eq!(s.visible(&format!("reader {header}")), label == status);
             }
-            for button in ["Approve separately", "Withdraw approval", "Approve"] {
+            s.hit("Approval");
+            s.draw();
+            assert!(s.visible("Move to Backlog"));
+            for button in ["Approve separately", "Remove Go", "Approve"] {
                 assert_eq!(s.visible(button), action == button);
             }
             if mark == Some("test-1") {
                 watch_shot(&mut s, &format!("inherited-{width}"));
                 s.hit(action);
                 s.draw();
-                assert!(s.visible("Withdraw approval"));
+                s.hit("Approval");
+                s.draw();
+                assert!(s.visible("Remove Go"));
                 let mut repo = docket_core::Repository::load(&root).unwrap();
                 let owner = Some(docket_core::Role::Owner);
                 repo.edit_go("test-1", false, owner).unwrap();
                 assert_eq!(repo.go_source("test-1.1").unwrap().id, "test-1.1");
                 repo.edit_go("test-1", true, owner).unwrap();
-                s.hit("Withdraw approval");
+                s.hit("Remove Go");
                 s.draw();
-                assert!(s.visible("reader Approved via test-1"));
+                assert!(s.visible("reader Approved through epic test-1"));
                 assert!(!s.visible("Approve"));
             }
         }
@@ -3857,6 +3865,7 @@ fn stale_claim_go() {
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
     s.draw();
+    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
@@ -3878,6 +3887,7 @@ fn busy_queue() -> Session {
     fs::File::create_new(env::temp_dir().join("busy")).expect("busy");
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
+    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, Some("t99"));
     assert_eq!(messages(), "");
@@ -4100,6 +4110,7 @@ fn marked() -> Session {
     stub(s.dir.path(), "echo '[]'");
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
+    s.hit("Approval");
     s.hit("Approve");
     s
 }
@@ -4239,6 +4250,7 @@ fn queue() {
     reload(&mut s, Some("t99"));
     s.hit("test-1.1");
     s.draw();
+    s.hit("Approval");
     s.hit("Approve");
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));

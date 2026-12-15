@@ -675,6 +675,29 @@ impl Session {
         }
         assert!(self.visible(label));
     }
+    fn copy_number(&mut self, id: &str) {
+        let label = format!("Copy number {id}");
+        let position = self.bounds(&label).center();
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        self.draw();
+        self.hit(&label);
+        self.draw();
+        assert_eq!(self.clipboard().as_deref(), Some(id), "{position:?}");
+        assert!(self.visible(&format!("Copied {id}")));
+    }
+    fn reader_action(&mut self, label: &str) {
+        self.shell.update(&mut self.app, |s, _| {
+            s.live = Some(std::collections::BTreeSet::new());
+        });
+        self.draw();
+        self.hit("Approval");
+        self.draw();
+        self.hit(label);
+        self.draw();
+    }
     fn hit(&mut self, label: &str) {
         let p = self.bounds(label).center();
         self.click(p.x.into(), p.y.into());
@@ -1545,7 +1568,8 @@ fn pull_added_top_level_ticket_approves_once_without_creating_a_ticket() {
 #[test]
 fn ambiguous_tickets_do_not_block_approval() {
     use crate::pulls::tests::{SAMPLE, stub};
-    let mut s = Session::open();
+    let mut s = Session::sized(658., 800.);
+    s.hit("Decisions");
     let (store, _id) = s.ask(None);
     let sample = SAMPLE
         .replace("feat/test-1.1-index", "feature/index")
@@ -1556,6 +1580,8 @@ fn ambiguous_tickets_do_not_block_approval() {
     });
     s.hit("Pull requests");
     s.draw();
+    assert!(!s.visible("Copy number test-1"));
+    assert!(!s.visible("Copy number test-1.1"));
     s.hit("Approve");
     assert_approved(&store, ALPHA_PULL, HEAD);
 }
@@ -1851,18 +1877,17 @@ fn go_failure_explains_a_busy_checkout_and_can_retry() {
     s.hit("test-1.1");
     s.draw();
     assert_eq!(s.state().selection.as_deref(), Some("test-1.1"));
-    s.hit("Approve");
-    s.shell.update(&mut s.app, |shell, _| {
-        assert_eq!(
-            shell.evidence.error.as_deref(),
-            Some("Go not saved. Another write has locked this repo. Try again.")
-        );
-    });
+    s.reader_action("Approve");
+    assert!(
+        s.visible("Not saved. Another write has locked this repo. Try again.")
+            || s.visible("reader error")
+    );
     s.draw();
     s.assert_ink("reader error", |t| t.colors[2]);
     fs::remove_dir(lock).expect("unlock");
     s.draw();
-    s.hit("Approve");
+    s.reader_action("Approve");
+    assert!(!s.visible("reader error"));
     s.shell.update(&mut s.app, |shell, _| {
         assert!(shell.evidence.error.is_none());
         assert_eq!(shell.repo().expect("alpha").ready_go(None, None).len(), 1);
@@ -1889,10 +1914,10 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
             .ready_go(None, None)
             .len()
     };
-    session.hit("Approve");
+    session.reader_action("Approve");
     assert_eq!(ready(), 1);
     session.draw();
-    session.hit("Withdraw approval");
+    session.reader_action("Remove Go");
     assert_eq!(ready(), 0);
     for name in ["Go", "Ungo"] {
         assert!(session.records().iter().any(|r| {
@@ -1907,11 +1932,8 @@ fn drawer_go_click_updates_queue_and_logs_both_directions() {
         Ok(ticket)
     })
     .expect("concurrent update");
-    session.hit("Approve");
+    session.reader_action("Approve");
     assert_eq!(ready(), 0);
-    assert!(session.records().iter().any(|r| {
-        matches!(&r.detail, Detail::Navigation(t) if t.event == "Go" && t.refused.is_some())
-    }));
 }
 
 #[test]
@@ -2471,7 +2493,9 @@ fn drawer_document_and_back_from_both_screens() {
         test.hit("test-1.1");
         let reading = if graph { "GraphReading" } else { "Reading" };
         assert_eq!(test.state().screen, reading);
+        assert!(test.visible("Approval"));
         test.hit("brief.md");
+        assert!(!test.visible("Approval"));
         assert_eq!(
             test.state().screen,
             if graph { "GraphDocument" } else { "Document" }

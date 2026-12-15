@@ -432,6 +432,20 @@ impl Shell {
             return Err("Wait for the receipt to finish before opening evidence.".into());
         }
         self.evidence.error = None;
+        if let Some(id) = question
+            && let crate::scope::Row::Question(project, selected) = self.combined_row()
+            && selected == id
+            && self
+                .decision_checkout()
+                .and_then(crate::model::Checkout::readable)
+                .is_some_and(|r| r.get(name).is_some())
+        {
+            let project = project.clone();
+            if !self.target_project(&project) {
+                return Err("Ticket project unavailable.".into());
+            }
+            return self.open_decision_ticket(name);
+        }
         let root = self
             .evidence_root(question.is_some())
             .ok_or("No repository.")?

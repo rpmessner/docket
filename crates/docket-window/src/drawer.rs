@@ -185,15 +185,6 @@ impl Shell {
             }
         }
         bar = bar.when(self.screen.document(), |b| b.child(div().flex_1()));
-        if !self.screen.document()
-            && let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id))
-            && ticket.status() != Status::Closed
-        {
-            let go = crate::go::wording(ticket);
-            if !go.secondary() {
-                bar = bar.child(Self::go_button(t, ticket, &go, cx));
-            }
-        }
         bar = bar.child(
             t.button("close", "Close".into(), false)
                 .flex_none()
@@ -202,6 +193,7 @@ impl Shell {
         );
         let mut content = div()
             .id("ticket")
+            .map(crate::hit!("reader body"))
             .track_scroll(&self.scroll.drawer)
             .flex_1()
             .min_h_0()
@@ -241,6 +233,12 @@ impl Shell {
                         .child(crate::selection::Pane::Title.plain(cx, ticket.title.clone()))
                 }))
             })
+            .children(
+                self.ticket_id()
+                    .and_then(|id| repo.get(id))
+                    .filter(|ticket| !self.screen.document() && ticket.status() != Status::Closed)
+                    .map(|ticket| self.reader_approval(repo, ticket, t, cx)),
+            )
             .children(self.evidence.error.as_ref().map(|e| {
                 div()
                     .map(crate::hit!("reader error"))
@@ -282,41 +280,6 @@ impl Shell {
         self.evidence.launch(cx);
         cx.notify();
     }
-    fn go_button(
-        t: Theme,
-        ticket: &Ticket,
-        go: &crate::go::Wording,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let id = ticket.id.clone();
-        let event = go.event;
-        t.button("go", go.action.into(), event == Event::Ungo)
-            .flex_none()
-            .when(event == Event::Go, |button| button.bg(rgb(t.background)))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                s.evidence.error = s.pointer_transition(event, Some(id.clone())).err();
-                cx.notify();
-            }))
-    }
-
-    fn go_status(t: Theme, ticket: &Ticket, cx: &Context<Self>) -> Option<Div> {
-        let go = crate::go::wording(ticket);
-        let label = go.label.as_ref()?;
-        let status = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .text_color(rgb(t.muted))
-            .map(crate::hit!(format!("reader {label}")))
-            .child(crate::selection::Pane::Reader.plain(cx, label.clone()));
-        Some(
-            status.when(go.secondary() && ticket.status() != Status::Closed, |row| {
-                row.child(Self::go_button(t, ticket, &go, cx).text_xs())
-            }),
-        )
-    }
-
     fn claim_status(&self, ticket: &Ticket) -> String {
         if docket_core::graph::stale_claim(ticket, self.live.as_ref()) {
             "claimed, nothing running".to_owned()
@@ -346,7 +309,7 @@ impl Shell {
                 ticket.ticket_type.as_str(),
                 ticket.priority
             )));
-            body = body.children(trial.or_else(|| Self::go_status(t, ticket, cx)));
+            body = body.children(trial);
             if !ticket.labels.is_empty() {
                 body = body.child(text(ticket.labels.join(" · ")));
             }

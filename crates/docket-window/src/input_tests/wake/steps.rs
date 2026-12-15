@@ -181,6 +181,12 @@ fn links_and_results() {
         capture(&mut s, width, "links");
         for target in ["backup.md", "summary.md", "test-2"] {
             s.hit(&format!("{} link {target}", step.id));
+            if target == "test-2" {
+                s.bounds("Approval");
+                assert_eq!(s.state().selection.as_deref(), Some(target));
+                s.hit("Close");
+                continue;
+            }
             s.bounds("preview text");
             s.bounds(&format!("Step document {target}"));
             if target == "backup.md" {
@@ -208,8 +214,9 @@ fn links_and_results() {
                 && ticket == "test-6"
             {
                 s.hit(&format!("{} link test-6", row.id));
-                s.bounds("Step document test-6");
-                s.hit("Back to steps");
+                s.bounds("Approval");
+                assert_eq!(s.state().selection.as_deref(), Some("test-6"));
+                s.hit("Close");
             }
             s.hit(&format!("Done {}", row.id));
             s.draw();
@@ -217,6 +224,7 @@ fn links_and_results() {
         s.hit("Show done (7)");
         s.bounds(&format!("Result {}", step.id));
         capture(&mut s, width, "history");
+        s.copy_number("test-2");
     }
 }
 #[test]

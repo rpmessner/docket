@@ -531,6 +531,18 @@ impl Viewport {
                 || diagram.title.clone(),
                 |c| format!("{} · {}", c.id, c.title),
             );
+        let title = div().min_w_0().truncate().child(heading);
+        let mut heading = Some(
+            if diagram
+                .cards
+                .iter()
+                .any(|c| Some(&c.id) == self.selected.as_ref())
+            {
+                title
+            } else {
+                crate::number::line(title, &diagram.id, t)
+            },
+        );
         let compact = width < 548;
         bar = bar
             .flex_wrap()
@@ -539,7 +551,7 @@ impl Viewport {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .when(!compact, |el| el.child(heading.clone())),
+                    .when(!compact, |el| el.children(heading.take())),
             )
             .child(
                 div()
@@ -558,7 +570,7 @@ impl Viewport {
                 .flex()
                 .flex_col()
                 .child(bar)
-                .child(div().px_4().pb_1().child(heading))
+                .child(div().px_4().pb_1().children(heading))
         } else {
             bar
         }

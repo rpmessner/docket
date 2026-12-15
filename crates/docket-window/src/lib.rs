@@ -35,6 +35,7 @@ mod markdown;
 mod menu;
 mod model;
 mod navigation;
+mod number;
 mod overview;
 mod paired;
 mod prose;
