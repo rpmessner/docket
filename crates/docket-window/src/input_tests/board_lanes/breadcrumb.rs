@@ -15,14 +15,99 @@ fn graph(width: f32) -> Session {
     s
 }
 
+fn reload_graph(s: &mut Session) {
+    let mut model = Model::default();
+    model.add_repo(Repository::load(&s.dir.path().join("docket")).unwrap());
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert!(shell.install(model, std::time::Instant::now(), cx));
+    });
+    s.draw();
+}
+
 #[test]
 fn jump_to_epic() {
-    let mut s = graph(658.);
-    s.hit("1 of 6");
+    let mut s = graph(1198.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.desk.layout = crate::desk::State::SplitTickets;
+        shell.live = Some([String::from("docket-q4a.18")].into());
+        shell.graph.invalidate();
+    });
+    s.draw();
+    let p = s.bounds("1 of 6").center();
+    s.press(p.x.into(), p.y.into());
+    s.wait(80);
+    s.draw();
+    s.release(p.x.into(), p.y.into());
+    assert!(s.visible("Epic menu"));
+    for frame in 1..=24 {
+        assert!(
+            s.shell
+                .update(&mut s.app, |shell, _| shell.graph.frame_pending())
+        );
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: p,
+            ..Default::default()
+        }));
+        if frame == 12 {
+            reload_graph(&mut s);
+        }
+        s.wait(70);
+        s.draw();
+        assert!(s.visible("Epic menu"), "menu gone at frame {frame}");
+    }
     s.hit("Jump to docket-dnc.37");
     assert_eq!(s.state().epic.as_deref(), Some("docket-dnc.37"));
     assert!(s.visible("2 of 6"));
+    assert!(!s.visible("Epic menu"));
+    key(&mut s, "enter");
+    assert!(s.visible("Epic menu"));
+    key(&mut s, "escape");
     s.copy_number("docket-dnc.37");
+}
+
+#[test]
+fn jump_follows_the_highlighted_epic_across_refresh() {
+    let mut s = graph(658.);
+    s.hit("1 of 6");
+    key(&mut s, "down");
+    key(&mut s, "down");
+    // Remove the second epic while the third is highlighted.
+    for entry in fs::read_dir(s.dir.path().join("docket/tickets")).unwrap() {
+        let file = entry.unwrap();
+        if file
+            .file_name()
+            .to_string_lossy()
+            .starts_with("docket-dnc.37.")
+        {
+            fs::rename(file.path(), s.dir.path().join(file.file_name())).unwrap();
+        }
+    }
+    reload_graph(&mut s);
+    assert!(s.visible("1 of 5"));
+    key(&mut s, "enter");
+    assert!(s.visible("2 of 5"));
+    assert!(!s.visible("Epic menu"));
+}
+
+#[test]
+fn jump_ends_on_outside_press_tab_or_project_change() {
+    let mut s = Session::open();
+    s.graph();
+    s.hit("1 of 1");
+    assert!(s.visible("Epic menu"));
+    let p = s.bounds("List").center();
+    s.press(p.x.into(), p.y.into());
+    s.draw();
+    assert!(!s.visible("Epic menu"));
+    s.release(p.x.into(), p.y.into());
+    s.graph();
+    assert!(!s.visible("Epic menu"));
+    s.hit("1 of 1");
+    assert!(s.visible("Epic menu"));
+    s.hit("beta");
+    s.hit("alpha");
+    assert!(s.visible("1 of 1"));
+    assert!(!s.visible("Epic menu"));
 }
 
 #[test]

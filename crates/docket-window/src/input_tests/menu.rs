@@ -18,12 +18,21 @@ impl Session {
     fn pair(&mut self, width: u16, change: &str, target: &str, action: &str) {
         self.menu_evidence(width, change, "before");
         self.right(target);
+        self.assert_menu_stays_open(&format!("menu {action}"));
         let row = self.bounds(&format!("menu {action}"));
         assert!(row.right() <= px(f32::from(width)));
         assert_eq!(row.size.height, px(32.));
         self.menu_evidence(width, change, "after");
         self.list_key("escape");
         assert!(!self.visible(&format!("menu {action}")));
+    }
+
+    pub(super) fn assert_menu_stays_open(&mut self, item: &str) {
+        for frame in 1..=12 {
+            self.wait(70);
+            self.draw();
+            assert!(self.visible(item), "{item} gone at frame {frame}");
+        }
     }
 
     pub(super) fn right(&mut self, label: &str) {
@@ -88,7 +97,7 @@ fn menu_pairs_at_both_widths() {
         s.menu_evidence(width, "chip", "before");
         let chip = s.bounds("repo frame beta");
         s.right_at(point(chip.center().x, chip.bottom() - px(2.)));
-        assert!(s.visible("menu Pin project"));
+        s.assert_menu_stays_open("menu Pin project");
         s.menu_evidence(width, "chip", "after");
         s.list_key("escape");
         if width == 658 {
@@ -101,6 +110,7 @@ fn menu_pairs_at_both_widths() {
         );
         s.menu_evidence(width, "edges", "before");
         s.right_at(p);
+        s.assert_menu_stays_open(&format!("menu Open {name}"));
         let row = s.bounds(&format!("menu Open {name}"));
         assert!(
             row.right() <= p.x && row.bottom() <= p.y,
@@ -124,6 +134,7 @@ fn menu_pairs_at_both_widths() {
 fn tabs_list_and_project_use_the_right_clicked_target() {
     let mut s = Session::open();
     s.right("List");
+    s.assert_menu_stays_open("menu Show List");
     s.hit("menu Show List");
     s.right("test-1.1");
     s.hit("menu Open ticket");
@@ -279,6 +290,7 @@ fn selection_overrides_its_board_card() {
     s.select_text(start, end);
     let inside = s.text_at("Read me", 2);
     s.right_at(inside);
+    s.assert_menu_stays_open("menu Copy");
     assert!(!s.visible("menu Open ticket"));
     assert!(s.visible("menu hint Ctrl+C"));
     s.hit("menu Copy");

@@ -5,12 +5,12 @@ use gpui::{FocusHandle, KeyDownEvent, ScrollHandle, Window};
 #[derive(Default)]
 pub(in crate::graph) struct Jump {
     focus: Option<FocusHandle>,
-    open: Option<usize>,
+    open: Option<(usize, String)>,
     scroll: ScrollHandle,
 }
 
 impl Jump {
-    fn change(&mut self, event: MenuEvent, cursor: usize) -> bool {
+    fn change(&mut self, event: MenuEvent, choice: Option<(usize, String)>) -> bool {
         let state = if self.open.is_some() {
             menu::State::Open
         } else {
@@ -19,11 +19,17 @@ impl Jump {
         let Ok(next) = menu::step(state, event) else {
             return false;
         };
-        self.open = (next.to == menu::State::Open).then_some(cursor);
+        self.open = if next.to == menu::State::Open {
+            choice
+        } else {
+            None
+        };
         for effect in next.effects {
             match effect {
                 menu::Effect::Replace | menu::Effect::Highlight => {
-                    self.scroll.scroll_to_item(cursor);
+                    if let Some((cursor, _)) = &self.open {
+                        self.scroll.scroll_to_item(*cursor);
+                    }
                 }
                 menu::Effect::Invoke => return true,
             }
@@ -32,7 +38,7 @@ impl Jump {
     }
 
     pub(in crate::graph) fn dismiss(&mut self) {
-        self.change(MenuEvent::Dismiss, 0);
+        self.change(MenuEvent::Dismiss, None);
     }
 
     pub(in crate::graph) fn prepare(&mut self, visible: bool, w: &Window, cx: &Context<Shell>) {
@@ -48,7 +54,7 @@ impl Jump {
 
 impl Shell {
     fn choose_epic(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.graph.jump.change(MenuEvent::Activate, 0)
+        if self.graph.jump.change(MenuEvent::Activate, None)
             && let Some(d) = self.graph.diagram()
             && d.id != id
             && self.graph.peers(d).any(|(_, peer)| peer.id == id)
@@ -59,33 +65,37 @@ impl Shell {
     }
 
     fn jump_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(at) = self.graph.jump.open else {
+        let Some((at, ref highlighted)) = self.graph.jump.open else {
             return;
         };
         let Some(d) = self.graph.diagram() else {
             return;
         };
         let last = self.graph.peers(d).count().saturating_sub(1);
-        let next = match e.keystroke.key.as_str() {
-            "up" | "left" => Some(at.checked_sub(1).unwrap_or(last)),
-            "down" | "right" => Some(if at == last { 0 } else { at.saturating_add(1) }),
-            "escape" => {
-                self.graph.jump.dismiss();
-                None
+        match e.keystroke.key.as_str() {
+            key @ ("up" | "left" | "down" | "right") => {
+                let index = if matches!(key, "up" | "left") {
+                    at.checked_sub(1).unwrap_or(last)
+                } else if at == last {
+                    0
+                } else {
+                    at.saturating_add(1)
+                };
+                let choice = self
+                    .graph
+                    .peers(d)
+                    .nth(index)
+                    .map(|(_, peer)| (index, peer.id.clone()));
+                self.graph.jump.change(MenuEvent::Move, choice);
             }
+            "escape" => self.graph.jump.dismiss(),
             "enter" | "space" => {
-                let id = self.graph.peers(d).nth(at).map(|(_, peer)| peer.id.clone());
-                if let Some(id) = id
-                    && !e.is_held
-                {
+                if !e.is_held {
+                    let id = highlighted.clone();
                     self.choose_epic(&id, cx);
                 }
-                None
             }
             _ => return,
-        };
-        if let Some(index) = next {
-            self.graph.jump.change(MenuEvent::Move, index);
         }
         w.prevent_default();
         cx.stop_propagation();
@@ -94,6 +104,23 @@ impl Shell {
 }
 
 impl Viewport {
+    // A live snapshot can reorder peers. Never let Enter select a different epic.
+    pub(in crate::graph) fn refresh_jump(&mut self) {
+        let Some((at, id)) = &self.jump.open else {
+            return;
+        };
+        let position = self
+            .diagram()
+            .and_then(|d| self.peers(d).position(|(_, peer)| peer.id == *id));
+        match position {
+            None => self.jump.dismiss(),
+            Some(i) if i != *at => {
+                self.jump.change(MenuEvent::Move, Some((i, id.clone())));
+            }
+            Some(_) => (),
+        }
+    }
+
     // A reload can move the focused epic outside the saved filter. In that
     // case the current epic alone is reachable, including in the jump menu.
     pub(in crate::graph) fn peers<'a>(
@@ -124,6 +151,7 @@ impl Viewport {
             "Jump to epic"
         };
         let open = self.jump.open.is_some();
+        let id = d.id.clone();
         kit::control(
             t,
             "jump-epic",
@@ -145,7 +173,7 @@ impl Viewport {
             if open {
                 jump.dismiss();
             } else {
-                jump.change(MenuEvent::Show, at);
+                jump.change(MenuEvent::Show, Some((at, id.clone())));
             }
             cx.notify();
         }))
@@ -158,7 +186,7 @@ impl Viewport {
         width: u32,
         cx: &Context<Shell>,
     ) -> Option<impl IntoElement + use<>> {
-        let at = self.jump.open?;
+        let (at, _) = self.jump.open.as_ref()?;
         let mut list = div()
             .id("epic-choices")
             .role(gpui::Role::Menu)
@@ -181,7 +209,7 @@ impl Viewport {
                 .h(px(40.))
                 .rounded_md()
                 .cursor_pointer()
-                .when(at == i, |row| row.bg(rgb(t.border)))
+                .when(*at == i, |row| row.bg(rgb(t.border)))
                 .hover(|row| row.bg(rgb(t.wash(t.accent, 18))))
                 .child(
                     div()

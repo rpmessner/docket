@@ -42,6 +42,7 @@ fn menu_copy_without_completion() {
     let rows = store.list().unwrap();
     let first = rows.first().unwrap();
     s.right(&format!("Copy {}", first.id));
+    s.assert_menu_stays_open("menu Copy command");
     assert!(!s.visible("menu Done"));
     s.hit("menu Copy command");
     assert_eq!(
