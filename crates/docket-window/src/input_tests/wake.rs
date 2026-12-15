@@ -4,6 +4,7 @@ use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
 mod backlog;
+mod chrome;
 mod marked_pull;
 mod onboarding;
 mod send_back;
@@ -2960,14 +2961,18 @@ fn stalled_go_group_and_status_follow_the_same_observation() {
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
         let state = s.state();
-        assert_eq!(state.stalled_by_repo[&root], 3);
+        assert_eq!(state.stalled_by_repo[&root], 2);
         assert_eq!(
-            state.stalled[&root][1].why,
-            "blocked by test-1.2, which is stalled"
+            state.stalled[&root]
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            ["test-1.2", "test-1.4"]
         );
         assert_eq!(state.go_by_repo[&root], 2);
         assert!(s.bounds("Stalled").bottom() < s.bounds("Blocked, awaiting approval").top());
-        s.bounds("3 stalled");
+        s.bounds("2 stalled");
+        s.text_at("Waiting on test-1.2 Land the integration branch", 0);
         watch_shot(&mut s, &format!("stalled-{width}"));
         s.text_at("Nothing is working on this", 0);
         for id in ["test-1.2", "test-1.4"] {

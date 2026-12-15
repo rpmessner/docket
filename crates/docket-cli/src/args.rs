@@ -234,6 +234,7 @@ impl Args<'_> {
             | "repo status"
             | "repo withdraw"
             | "init"
+            | "branch"
             | "capacity"
             | "stalled"
             | "ls"

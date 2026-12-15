@@ -38,9 +38,17 @@ CLI edits send nothing. Read `docket ready --go --json` at every wake.
 Before going quiet, run `docket stalled`. For automation use
 `docket stalled --json`: filter tickets by accounted.kind == "stalled" and inspect skipped for
 missing terminal or pull request reads. A successful read always exits 0.
+`accounted.kind == "blocked_by"` means the ticket is outside the ready queue waiting on approved work.
+Read `accounted.ticket` for the blocker ID and `accounted.reason` for context.
+Act on the stalled root, not each dependant. Backlog and unapproved blockers still cause stalls.
 
 A `parked` coordinator source or capacity status means the owner paused the project.
 Do not dispatch, warn, park or unpark. Leave existing builds running.
+
+Read `docket branch --json` in the target checkout. Use `work_branch` as the
+pull request base. It defaults to `default_branch` (cached origin/HEAD) unless
+docket.toml sets work_branch. The command never fetches. Stop on failure:
+origin or a cached branch may be missing. Do not guess a base.
 
 Before each go dispatch, coordinators run `docket capacity --json`. Start only
 IDs in `next`, label the terminal `ticket=<id>`, then recheck. For two tickets

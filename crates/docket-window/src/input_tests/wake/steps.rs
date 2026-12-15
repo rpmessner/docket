@@ -260,10 +260,12 @@ fn queue_badges(s: &mut Session) {
         "needs you beta",
         "tab Questions 1",
         "tab Pull requests 1",
-        "tab Work approvals 3",
     ] {
         s.bounds(name);
     }
+    s.reveal("Work approvals", "›");
+    s.bounds("tab Work approvals 3");
+    s.reveal("Questions", "‹");
     s.assert_ink("repo frame beta", |t| t.chrome);
 }
 

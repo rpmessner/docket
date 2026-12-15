@@ -336,12 +336,23 @@ impl Shell {
                     .child(crate::selection::Pane::Status.plain(cx, text)),
             );
         }
-        let status = if self.all_projects() || self.checkout_root().is_none() {
-            self.global_control(t, cx)
+        let (status, named) = if self.all_projects() || self.checkout_root().is_none() {
+            (self.global_control(t, cx), false)
         } else {
             self.connection_controls(self.checkout_root()?, t, cx)
+                .map_or((None, false), |(control, named)| (Some(control), named))
         };
-        footer = footer.child(div().flex_1().min_w_0().pr_2().children(status));
+        // Reclaim the gutters before shortening the name. Reserve space for
+        // the prefix even when Builds includes a limit warning.
+        let compact = named && self.size.width < px(280.);
+        footer = footer.when(compact, |bar| bar.px_1().gap_1()).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .when(named, |d| d.min_w(px(136.)))
+                .when(!compact, Styled::pr_2)
+                .children(status),
+        );
         if let Some(indicator) = self.build_indicator(t, cx) {
             let count = self.repo().map_or(0, |repo| self.stalled(repo).len());
             footer = footer

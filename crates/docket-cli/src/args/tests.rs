@@ -9,6 +9,7 @@ fn catalog_routes_keep_their_jobs() {
         (Read, "pull sent-back"),
         (Read, "coordinator"),
         (Read, "stalled"),
+        (Read, "branch"),
         (Read, "capacity"),
         (Read, "ready"),
         (Read, "ready --unmarked"),

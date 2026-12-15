@@ -88,6 +88,7 @@ mod tests {
             "ls",
             "ages",
             "ready",
+            "branch",
             "capacity",
             "stalled",
             "build-limit",
