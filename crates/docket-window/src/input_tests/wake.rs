@@ -4,6 +4,7 @@ use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
 mod backlog;
+mod chrome;
 mod marked_pull;
 mod onboarding;
 mod send_back;

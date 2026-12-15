@@ -30,7 +30,27 @@ impl Session {
 }
 
 #[test]
-fn four_decision_queues_fit_the_default_wide_split() {
+fn decision_tabs_match_board() {
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 720.);
+        let board = s.bounds("Board");
+        let font = |s: &mut Session, label: &str| {
+            s.app.update(|cx| cx.global::<super::Targets>().1[label])
+        };
+        let size = font(&mut s, "Board");
+        if !s.visible("Questions") {
+            s.hit("Decisions");
+        }
+        let tab = s.bounds("Questions");
+        assert_eq!(tab.size.height, board.size.height);
+        assert_eq!(font(&mut s, "Questions"), size);
+        assert_eq!(tab.bottom(), s.bounds("Decision strip").bottom());
+        s.assert_ink("Questions", |t| t.background);
+    }
+}
+
+#[test]
+fn default_split_keeps_whole_tabs_and_reveals_overflow() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::sized(1198., 720.);
     s.ask(None);
@@ -40,7 +60,14 @@ fn four_decision_queues_fit_the_default_wide_split() {
     s.draw();
     let strip = s.bounds("Decision strip");
     s.bounds("Pull requests badge 1");
-    for name in ["Questions", "Your steps", "Pull requests", "Work approvals"] {
+    for name in [
+        "Questions",
+        "Your steps",
+        "Pull requests",
+        "Work approvals",
+        "Answered",
+    ] {
+        s.reveal(name, "›");
         let tab = s.bounds(name);
         assert!(tab.left() >= strip.left() && tab.right() <= strip.right());
     }

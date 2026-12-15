@@ -36,25 +36,13 @@ pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful
             d.bg(rgb(t.background))
                 .font_weight(gpui::FontWeight::MEDIUM)
         })
-        .when(
-            matches!(
-                label,
-                "Questions"
-                    | "Your steps"
-                    | "Pull requests"
-                    | "Work approvals"
-                    | "Answered"
-                    | "›"
-                    | "‹"
-            ),
-            |d| {
-                d.h(gpui::px(28.))
-                    .px(gpui::px(3.))
-                    .gap(gpui::px(3.))
-                    .rounded(gpui::px(7.))
-                    .when(active, |d| d.bg(rgb(t.border)))
-            },
-        )
+        .when(matches!(label, "›" | "‹"), |d| {
+            d.h(gpui::px(28.))
+                .px(gpui::px(3.))
+                .gap(gpui::px(3.))
+                .rounded(gpui::px(7.))
+                .when(active, |d| d.bg(rgb(t.border)))
+        })
         .hover(|d| d.bg(rgb(t.surface)))
         .when(matches!(label, "›" | "‹"), |d| {
             d.child(
@@ -68,6 +56,10 @@ pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful
         })
         .when(!matches!(label, "›" | "‹"), |d| d.child(label))
 }
+pub(super) fn tab_row(t: Theme) -> Div {
+    group(t).pb_0()
+}
+
 pub(crate) fn group(t: Theme) -> Div {
     row()
         .flex_none()
@@ -110,7 +102,7 @@ impl Shell {
         t.counted_inline(b, n)
     }
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let mut tabs = group(t).pb_0();
+        let mut tabs = tab_row(t);
         for (label, event, active) in [
             (
                 "Board",
