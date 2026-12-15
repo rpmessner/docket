@@ -69,7 +69,11 @@ fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, &'static str> {
     Ok(Arc::new(RenderImage::new([image::Frame::new(data)])))
 }
 
-fn load(dir: &Path, url: &str, path: Option<&OsStr>) -> Result<Arc<RenderImage>, &'static str> {
+pub(crate) fn load(
+    dir: &Path,
+    url: &str,
+    path: Option<&OsStr>,
+) -> Result<Arc<RenderImage>, &'static str> {
     let mut hash = DefaultHasher::new();
     url.hash(&mut hash);
     let key = format!("{:016x}", hash.finish());

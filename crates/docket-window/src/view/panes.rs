@@ -333,6 +333,9 @@ impl Shell {
         )
     }
     pub(super) fn panes(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.desk.decision == State::Steps && self.decisions_visible() {
+            self.prepare_step_images(cx);
+        }
         let layout = self.desk.layout;
         let mut desk = stack().gap_0().flex_1().min_h_0();
         if layout.narrow() && !self.watched() {

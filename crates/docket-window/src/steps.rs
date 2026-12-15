@@ -1,4 +1,5 @@
 //! Owner requests are records. Drafts, disclosure and notice receipts live in this window.
+mod rich;
 use crate::{
     Shell,
     editor::Editor,
@@ -120,6 +121,8 @@ pub(super) struct Panel {
     pub(super) scroll: ScrollHandle,
     pub(super) focus: Option<String>,
     expanded: BTreeSet<PathBuf>,
+    opened: BTreeSet<String>,
+    images: rich::Images,
     editing: Option<(String, Field)>,
     pub(super) editor: Option<Entity<Editor>>,
     draft: String,
@@ -141,6 +144,8 @@ impl Panel {
             scroll,
             focus: self.focus.clone(),
             expanded: self.expanded.clone(),
+            opened: self.opened.clone(),
+            images: self.images.snapshot(),
             editing: self.editing.clone(),
             draft: self.draft.clone(),
             pending: self.pending.clone(),
@@ -370,6 +375,21 @@ impl Shell {
             .map(crate::hit!(hit))
         };
         let links = crate::prose::step_links(r, self.evidence_root(true));
+        if let Some(details) = &r.details {
+            let heading = self
+                .rich_heading(r, details, t, cx)
+                .when_some(r.ticket.clone(), |d, id| {
+                    d.child(div().flex_none().child(link(id)))
+                });
+            let links = (!links.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x_3()
+                    .children(links.into_iter().map(link))
+            });
+            return self.rich_step(r, details, heading, links, t, cx);
+        }
         let row = div()
             .flex()
             .flex_col()
@@ -415,6 +435,9 @@ impl Shell {
         self.step_actions(r, row, t, cx)
     }
     pub(super) fn copy_line(&self, id: &str, text: &str, t: Theme, cx: &Context<Self>) -> Div {
+        self.copy_block(id, text, false, t, cx)
+    }
+    fn copy_block(&self, id: &str, text: &str, inline: bool, t: Theme, cx: &Context<Self>) -> Div {
         let command = text.to_owned();
         let key = id.to_owned();
         let label = if self.steps.copies.as_deref() == Some(id) {
@@ -427,12 +450,26 @@ impl Shell {
             .items_center()
             .gap_2()
             .min_w_0()
+            .when(inline, |d| {
+                d.flex_row_reverse()
+                    .rounded_md()
+                    .bg(rgb(t.background))
+                    .px_2()
+                    .py_1()
+            })
             .child(
                 t.button(
                     SharedString::from(format!("copy-{id}")),
                     label.into(),
                     false,
                 )
+                .when(inline, |b| {
+                    b.bg(rgb(t.border))
+                        .px(px(6.))
+                        .py(px(3.))
+                        .rounded(px(4.))
+                        .text_size(px(12.))
+                })
                 .map(crate::hit!(format!("Copy {id}")))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     docket_platform::copy_text(cx, &command);
@@ -454,6 +491,9 @@ impl Shell {
                     .min_w_0()
                     .text_size(px(13.))
                     .text_color(rgb(t.foreground))
+                    .when(inline, |d| {
+                        d.flex_1().font_family("monospace").text_size(px(12.))
+                    })
                     .child(StepText.plain(cx, text.to_owned())),
             )
     }
@@ -474,7 +514,10 @@ impl Shell {
                 row = row.child(line);
             }
         }
-        actions = actions.child(div().flex_1());
+        let rich = record.details.is_some();
+        if !rich {
+            actions = actions.child(div().flex_1());
+        }
         if self.steps.pending.contains(&id) {
             return row.child(actions.child("Saving…"));
         }
@@ -500,6 +543,13 @@ impl Shell {
                         })),
                 );
         } else {
+            if rich {
+                actions = actions.child(
+                    Self::done_button(id.clone(), t, cx)
+                        .rounded(px(8.))
+                        .text_size(px(12.5)),
+                );
+            }
             for (kind, label) in [(Field::Result, "Add result"), (Field::Reason, "Cannot do")] {
                 let key = id.clone();
                 actions = actions.child(
@@ -508,27 +558,36 @@ impl Shell {
                         label.into(),
                         false,
                     )
+                    .when(rich, |b| {
+                        b.border_1()
+                            .border_color(rgb(t.border))
+                            .rounded(px(8.))
+                            .text_size(px(12.5))
+                    })
                     .map(crate::hit!(format!("{label} {id}")))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.edit_step(key.clone(), kind, t, w, cx);
                     })),
                 );
             }
-            actions = actions.child(
-                t.button(
-                    SharedString::from(format!("done-{id}")),
-                    "Done".into(),
-                    true,
-                )
-                .map(crate::hit!(format!("Done {id}")))
-                .on_click(cx.listener(move |s, event, _, cx| {
-                    if s.selection.is_click(event) {
-                        s.respond_step(&id, None, cx);
-                    }
-                })),
-            );
+            if !rich {
+                actions = actions.child(Self::done_button(id, t, cx));
+            }
         }
         row.child(actions)
+    }
+    fn done_button(id: String, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        t.button(
+            SharedString::from(format!("done-{id}")),
+            "Done".into(),
+            true,
+        )
+        .map(crate::hit!(format!("Done {id}")))
+        .on_click(cx.listener(move |s, event, _, cx| {
+            if s.selection.is_click(event) {
+                s.respond_step(&id, None, cx);
+            }
+        }))
     }
     fn edit_step(
         &mut self,

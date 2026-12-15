@@ -1,0 +1,216 @@
+use super::super::{Model, install, step_tickets, stub};
+use super::{Session, Steps, capture, isolated, type_reason};
+use docket_core::steps::{Details, Extras, Instruction};
+use std::{fs, io::Write, path::Path};
+
+const CHART: &str = "https://github.com/demo/alpha/blob/0123456789abcdef0123456789abcdef01234567/test-1.1/demo/chart.png?raw=true";
+const ACTIONS: [(&str, &str, &str); 5] = [
+    (
+        "Find the demo album",
+        "album list --demo",
+        "Coast · 12 photos",
+    ),
+    (
+        "Check the originals",
+        "album check coast",
+        "12 ready, 0 missing",
+    ),
+    (
+        "Build the thumbnails",
+        "album preview coast --size 320",
+        "12 thumbnails created",
+    ),
+    (
+        "Check the cover",
+        "album cover coast",
+        "Pier.jpg · 320 × 320",
+    ),
+    (
+        "Read the export total",
+        "album stats coast",
+        "12 originals, 12 previews",
+    ),
+];
+fn fixture(width: f32, height: f32, pictures: Vec<String>) -> (Session, Steps) {
+    let mut s = Session::sized(width, height);
+    let dir = s.dir.path();
+    let root = dir.join("alpha");
+    step_tickets(&root);
+    let steps = Steps::open(&root).unwrap();
+    let add = |ticket: &str, title: &str, then: &str, details: Details| {
+        let evidence = if details.actions.is_empty() {
+            vec![]
+        } else {
+            vec!["docs/export.md".into()]
+        };
+        steps
+            .create_with_details(
+                Some(ticket),
+                title,
+                then,
+                None,
+                "t99",
+                Extras {
+                    details: Some(details),
+                    evidence,
+                },
+            )
+            .unwrap();
+    };
+    add(
+        "test-2",
+        "Choose a cover for the spring album.",
+        "I’ll check the crop.",
+        Details::default(),
+    );
+    let mut album = Details {
+        actions: ACTIONS
+            .iter()
+            .map(|&(title, cmd, result)| Instruction {
+                action: title.into(),
+                run: Some(cmd.into()),
+                expect: result.into(),
+                ..Instruction::default()
+            })
+            .collect(),
+        report: Some("Add the export total to your result.".into()),
+        ..Details::default()
+    };
+    album.context.notes.push("Run in the demo folder.".into());
+    album
+        .context
+        .warnings
+        .push("Preview replaces the demo thumbnails.".into());
+    add(
+        "test-5",
+        "Verify the Coast album export",
+        "I’ll compare the totals before publishing.",
+        album,
+    );
+    let mut chart = Details::default();
+    chart.context.images = pictures;
+    chart
+        .context
+        .notes
+        .push("12 bars, tallest on the right.".into());
+    add(
+        "test-1.1",
+        "Compare the import chart with this sample.",
+        "I’ll verify the chart scale.",
+        chart,
+    );
+    add(
+        "test-6",
+        "Open Coast in Photos.",
+        "I’ll check the sync time.",
+        Details {
+            machine: Some("work_mac".into()),
+            ..Details::default()
+        },
+    );
+    chart_image(dir);
+    let config = docket_platform::window_config().unwrap();
+    assert!(config.starts_with(std::env::temp_dir()));
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::File::create(&config)
+        .unwrap()
+        .write_all(format!("repos = [{root:?}]\n").as_bytes())
+        .unwrap();
+    install(&mut s, Model::read(&config));
+    s.hit("Backlog tab");
+    s.hit("needs you alpha");
+    s.hit("Your steps");
+    s.draw();
+    (s, steps)
+}
+
+fn chart_image(dir: &Path) {
+    let mut pixels = image::RgbImage::from_pixel(144, 68, image::Rgb([30, 30, 46]));
+    for (x, h) in (8_u32..)
+        .step_by(11)
+        .zip([8, 14, 21, 17, 26, 22, 35, 29, 42, 36, 48, 52])
+    {
+        for i in (x..).take(7) {
+            for y in 60_u32.saturating_sub(h)..60 {
+                pixels.put_pixel(i, y, image::Rgb([137, 180, 250]));
+            }
+        }
+    }
+    pixels.save(dir.join("chart.png")).unwrap();
+    stub(
+        dir,
+        &format!(
+            "if [ \"$1\" = api ]; then exec /usr/bin/dd if='{}/chart.png' status=none; fi\necho '[]'",
+            dir.display()
+        ),
+    );
+}
+#[test]
+fn picture_order() {
+    if !isolated("steps::rich::picture_order") {
+        return;
+    }
+    let second = CHART.replace("chart.png", "cover.png");
+    let (mut s, store) = fixture(658., 1000., vec![CHART.into(), second.clone()]);
+    let rows = store.list().unwrap();
+    s.draw();
+    s.hit("View image 1");
+    assert_eq!(s.state().viewer.as_deref(), Some(CHART));
+    s.list_key("right");
+    assert_eq!(s.state().viewer.as_deref(), Some(second.as_str()));
+    s.list_key("escape");
+    s.hit("View image 2");
+    assert_eq!(s.state().viewer.as_deref(), Some(second.as_str()));
+    assert_eq!(store.list().unwrap(), rows);
+}
+#[test]
+fn inline_actions() {
+    if !isolated("steps::rich::inline_actions") {
+        return;
+    }
+    for width in [658., 1198.] {
+        let (mut s, store) = fixture(width, 810., vec![CHART.into()]);
+        let rows = store.list().unwrap();
+        let id = &rows[1].id;
+        capture(&mut s, width, "rich-rest");
+        s.bounds("tab Your steps 4");
+        assert!(!s.visible(&format!("Done {id}")));
+        s.hit(&format!("Show actions {id}"));
+        s.hit(&format!("Hide actions {id}"));
+        s.hit("View image");
+        assert_eq!(s.state().viewer.as_deref(), Some(CHART));
+        s.list_key("escape");
+        assert_eq!(s.state().decisions, "Steps");
+        assert_eq!(store.list().unwrap(), rows);
+        let (mut s, store) = fixture(width, 1420., vec![CHART.into()]);
+        let rows = store.list().unwrap();
+        let id = &rows[1].id;
+        s.hit(&format!("Show actions {id}"));
+        capture(&mut s, width, "rich-open");
+        for (n, (_, cmd, result)) in (1..).zip(ACTIONS) {
+            s.text_at(result, 0);
+            s.hit(&format!("Copy {id}-{n}"));
+            assert_eq!(
+                s.app
+                    .update(|cx| docket_platform::paste_item(cx).and_then(|i| i.text()))
+                    .as_deref(),
+                Some(cmd)
+            );
+            assert_eq!(store.list().unwrap(), rows);
+        }
+        s.hit(&format!("Cannot do {id}"));
+        type_reason(&mut s, "No export");
+        s.hit("Cancel");
+        s.hit(&format!("Add result {id}"));
+        type_reason(&mut s, "12 previews");
+        s.hit("Done & send");
+        s.draw();
+        assert_eq!(
+            store.list().unwrap()[1].result.as_deref(),
+            Some("12 previews")
+        );
+        s.hit(&format!("Done {}", rows[0].id));
+        s.draw();
+        s.bounds("tab Your steps 2");
+    }
+}
