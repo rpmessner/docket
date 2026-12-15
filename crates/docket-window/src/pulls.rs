@@ -16,7 +16,7 @@ use crate::{Model, Shell};
 use docket_core::forge::Remote;
 use docket_core::{
     Repository,
-    question::{Question, Questions, delivery},
+    question::{Question, delivery},
 };
 use gpui::prelude::*;
 use std::{
@@ -149,7 +149,7 @@ impl Feed {
         let rows = cache.rows.as_ref()?;
         Some(
             rows.iter()
-                .filter(|p| p.waiting(cache.approved(p, questions)))
+                .filter(|p| p.waiting(cache.approved(p)))
                 .map(|p| {
                     // Notify once per invalidated approval, not on every subsequent push.
                     let key = match cache.stale(p, questions) {
@@ -242,20 +242,28 @@ impl Shell {
             }
         }
     }
-    fn watched_approvals(
+    fn saved_approvals(
+        root: &Path,
+        watched: bool,
         repo: &docket_core::forge::Repo,
         rows: &[Pull],
-    ) -> Result<BTreeMap<String, Option<String>>, &'static str> {
+    ) -> Result<BTreeMap<String, approval::Saved>, &'static str> {
         let mut approvals = BTreeMap::new();
         for row in rows {
             if !repo.pull(row.number).eq_ignore_ascii_case(&row.url) {
                 return Err("Pull request does not match this remote");
             }
-            if let Some(record) =
-                docket_core::pull::Approval::for_display(&row.url, &row.head_ref_oid)
-                    .map_err(|_error| "Cannot verify saved approval")?
+            if let Some(head) = docket_core::pull::receipt::Store::local(&row.url, root, watched)
+                .and_then(|store| store.for_display(&row.head_ref_oid))
+                .map_err(|_error| "Cannot verify saved approval")?
             {
-                approvals.insert(row.url.clone(), record.head);
+                approvals.insert(row.url.clone(), approval::Saved::Receipt(head));
+            } else if watched
+                && let Some(record) =
+                    docket_core::pull::Approval::for_display(&row.url, &row.head_ref_oid)
+                        .map_err(|_error| "Cannot verify saved approval")?
+            {
+                approvals.insert(row.url.clone(), approval::Saved::History(record.head));
             }
         }
         Ok(approvals)
@@ -280,9 +288,8 @@ impl Shell {
                         forge::fetch(&repo, &dir, path.as_deref(), Duration::from_secs(12))
                             .and_then(send_back::restore)
                             .and_then(|rows| {
-                                if watched {
-                                    approvals = Some(Self::watched_approvals(&repo, &rows)?);
-                                }
+                                approvals =
+                                    Some(Self::saved_approvals(&dir, watched, &repo, &rows)?);
                                 Ok(rows)
                             });
                     let mut outcomes = Vec::new();
@@ -372,7 +379,7 @@ impl Shell {
             && (!self.all_projects()
                 || matches!(self.combined_row(), crate::scope::Row::Pull(_, selected) if selected == url))
     }
-    fn approve(&mut self, root: &Path, p: &Pull, card: Option<Question>, cx: &mut Context<Self>) {
+    fn approve(&mut self, root: &Path, p: &Pull, cx: &mut Context<Self>) {
         if !self.decisions_visible()
             || !self.desk.decision.pulls()
             || matches!(self.pulls.receipts.get(&p.url), Some(Receipt::Saving))
@@ -407,24 +414,16 @@ impl Shell {
             let displayed = head.clone();
             let saved = cx
                 .background_spawn(async move {
-                    if watched {
-                        return docket_core::pull::Approval::publish(&dir, &evidence, &displayed)
-                            .map(|()| None)
-                            .map_err(|e| e.to_string());
-                    }
-                    Questions::open(&dir)
-                        .and_then(|store| match card {
-                            Some(q) => store.accept_pull(&q, &evidence, &displayed),
-                            None => store.approve_pull(evidence, &displayed),
-                        })
-                        .map(Some)
+                    docket_core::pull::receipt::Store::local(&evidence, &dir, watched)
+                        .map_err(|_error| String::from("Cannot verify saved approval"))?
+                        .publish(&displayed)
                         .map_err(|e| crate::model::cause(&e))
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
                 cx.notify();
                 match saved {
-                    Ok(question) => shell.published(&root, url, number, head, question, cx),
+                    Ok(()) => shell.published(&root, url, number, head, watched, cx),
                     Err(error) => {
                         shell.pulls.receipts.insert(url, Receipt::Unsaved(error));
                     }
@@ -441,7 +440,7 @@ impl Shell {
         url: String,
         number: u64,
         head: String,
-        question: Option<Question>,
+        watched: bool,
         cx: &Context<Self>,
     ) {
         self.last_write = Some(Instant::now());
@@ -458,24 +457,14 @@ impl Shell {
         {
             Self::read_pulls(root.to_owned(), cache, self.pulls.path.clone(), cx);
         }
-        let id = question.map(|question| {
-            let id = question.header.id.clone();
-            if let Some(model) = &mut self.model
-                && model.repos.iter().any(|r| r.root == root && !r.watched())
-            {
-                let records = model.questions.entry(root.to_owned()).or_default();
-                records.retain(|q| q.header.id != id);
-                records.push(question);
-            }
-            id
-        });
-        if id.is_none()
-            && let Some(cache) = self.pulls.listings.get_mut(root)
-            && cache.watched
+        if let Some(cache) = self.pulls.listings.get_mut(root)
+            && cache.watched == watched
         {
-            cache.approvals.insert(url.clone(), Some(head));
+            cache
+                .approvals
+                .insert(url.clone(), approval::Saved::Receipt(head));
         }
-        self.tell_pull(root, url, number, Notice::Approval(id), cx);
+        self.tell_pull(root, url, number, Notice::Approval(watched), cx);
     }
 
     fn tell_pull(

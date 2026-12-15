@@ -231,6 +231,21 @@ fn repo_switch_restores_question_draft_and_finder() {
     assert_eq!(s.state().tickets, "List");
     assert_eq!(s.state().decisions, "Pulls");
 }
+fn assert_approved(store: &docket_core::question::Questions, url: &str, head: &str) {
+    use docket_core::pull::receipt::{Store, Verdict};
+    let receipts = Store::local(url, store.root(), false).unwrap();
+    assert_eq!(receipts.check(head), Verdict::OwnerApproved);
+    assert!(
+        !store
+            .list()
+            .unwrap()
+            .iter()
+            .any(|q| q.approves(url, head, false))
+    );
+}
+
+const ALPHA_PULL: &str = "https://github.com/demo/alpha/pull/7";
+
 #[test]
 fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     use crate::pulls::tests::{SAMPLE, stub};
@@ -239,7 +254,13 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
         r#""body":"""#,
         &format!(r#""body":"{}""#, "Paragraph.\\n\\n".repeat(50)),
     );
-    stub(s.dir.path(), &format!("echo '{long}'"));
+    stub(
+        s.dir.path(),
+        &format!(
+            "case $PWD in */beta) echo '{}' ;; *) echo '{long}' ;; esac",
+            SAMPLE.replace("alpha", "beta")
+        ),
+    );
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
@@ -260,11 +281,7 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     s.hit("Approve");
     s.draw();
     let store = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
-    assert!(store.list().expect("cards").iter().any(|q| q.approves(
-        "https://github.com/demo/beta/pull/7",
-        HEAD,
-        false
-    )));
+    assert_approved(&store, "https://github.com/demo/beta/pull/7", HEAD);
     assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 1);
     stub(s.dir.path(), &format!("echo '{long}'"));
     s.hit("alpha");
@@ -318,11 +335,7 @@ fn repo_pull_count_reaches_approval_in_two_clicks_even_from_hidden_decisions() {
         }
         s.hit("needs you alpha");
         s.hit("Approve");
-        assert!(store.list().expect("cards").iter().any(|q| q.approves(
-            "https://github.com/demo/alpha/pull/7",
-            HEAD,
-            false
-        )));
+        assert_approved(&store, ALPHA_PULL, HEAD);
     }
 }
 #[test]
@@ -915,7 +928,7 @@ fn desktop_alerts_summarize_once_and_ignore_local_reopen() {
 }
 
 #[test]
-fn desktop_alerts_ignore_pull_made_waiting_by_local_reopen() {
+fn old_open_pull_asks_again_and_reopening_legacy_question_does_not_repeat_alert() {
     use crate::pulls::tests::{SAMPLE, stub};
     use docket_wire::{Action, Reply, Response};
     let mut s = Session::open();
@@ -944,7 +957,8 @@ fn desktop_alerts_ignore_pull_made_waiting_by_local_reopen() {
         shell.check_alerts(cx);
     });
     s.draw();
-    assert!(rx.try_recv().is_err());
+    assert!(rx.try_recv().is_ok());
+    assert_eq!(s.state().pulls_by_repo[store.root()], 1);
     s.shell.update(&mut s.app, |shell, cx| {
         let reply = shell
             .request(Request::Send(Action::Answer(id, Response::Reopen)))
@@ -1140,7 +1154,11 @@ fn desktop_alerts_follow_badges_once_even_when_delivery_fails() {
 fn pulls_badges_refresh_on_dashboard_at_start_focus_and_one_minute() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
-    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    let both = format!(
+        "case $PWD in */beta) echo '{}' ;; *) echo '{SAMPLE}' ;; esac",
+        SAMPLE.replace("alpha", "beta")
+    );
+    stub(s.dir.path(), &both);
     s.shell.update(&mut s.app, |shell, cx| {
         shell.pulls.path = Some(s.dir.path().into());
         Shell::poll_pulls(cx);
@@ -1154,7 +1172,7 @@ fn pulls_badges_refresh_on_dashboard_at_start_focus_and_one_minute() {
     s.shell.update(&mut s.app, Shell::activate_pulls);
     s.app.run_until_parked();
     assert_eq!(badges(&mut s), [0, 0]);
-    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    stub(s.dir.path(), &both);
     s.wait(59_000);
     assert_eq!(badges(&mut s), [0, 0]);
     s.wait(1_000);
@@ -1200,7 +1218,11 @@ fn pulls_switch_refreshes_only_destination_and_refresh_keeps_last_good() {
     let mut s = Session::open();
     let alpha = s.dir.path().join("alpha");
     let beta = s.dir.path().join("beta");
-    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    let both = format!(
+        "case $PWD in */beta) echo '{}' ;; *) echo '{SAMPLE}' ;; esac",
+        SAMPLE.replace("alpha", "beta")
+    );
+    stub(s.dir.path(), &both);
     s.shell.update(&mut s.app, |shell, _| {
         shell.pulls.path = Some(s.dir.path().into());
     });
@@ -1211,7 +1233,7 @@ fn pulls_switch_refreshes_only_destination_and_refresh_keeps_last_good() {
     s.hit("beta");
     assert_eq!(s.state().pulls.get(&beta), Some(&Vec::new()));
     assert_eq!(s.state().pulls[&alpha], [7]);
-    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    stub(s.dir.path(), &both);
     s.hit("Refresh");
     assert_eq!(s.state().pulls[&beta], [7]);
     stub(s.dir.path(), "exit 1");
@@ -1252,11 +1274,7 @@ fn approval_failure_names_the_checkout_problem_and_can_retry() {
         .write_all(original.as_bytes())
         .expect("restore");
     s.hit("Approve");
-    assert!(store.list().expect("retry").iter().any(|q| q.approves(
-        "https://github.com/demo/alpha/pull/7",
-        HEAD,
-        false
-    )));
+    assert_approved(&store, ALPHA_PULL, HEAD);
 }
 
 #[test]
@@ -1287,11 +1305,7 @@ fn pulls_approve_across_painted_button_logs_once_and_refetches() {
         s.draw();
         stub(s.dir.path(), "echo '[]'");
         s.release(x, y);
-        assert!(store.list().expect("cards").iter().any(|q| q.approves(
-            "https://github.com/demo/alpha/pull/7",
-            HEAD,
-            false
-        )));
+        assert_approved(&store, ALPHA_PULL, HEAD);
         let records = s.records();
         let clicks: Vec<_> = records
             .iter()
@@ -1322,7 +1336,7 @@ fn pull_branch_match_notifies_resting_coordinator_after_publication() {
             r#"case "$1" in
 ls) echo '{"terminals":[{"address":"t99","state":"live"}]}' ;;
 get) echo '{"labels":{},"address":"t99","name":"lead","status":{"app":"claude-code","state":"done"},"foreground":{"name":"claude"},"state":"live"}' ;;
-send) grep -q '"answer": "accept"' "$TMPDIR"/.tmp*/alpha/.git/docket/questions/*.md || exit 1; echo "$*" >> "$TMPDIR/message"; echo '{}' ;;
+send) grep -q '"source":"window"' "$TMPDIR"/.tmp*/alpha/.git/docket/approvals/demo/alpha/7/*.json || exit 1; echo "$*" >> "$TMPDIR/message"; echo '{}' ;;
 esac"#,
         );
         fs::rename(bin.path().join("gh"), bin.path().join("hc")).expect("hc stub");
@@ -1342,7 +1356,7 @@ esac"#,
             .expect("run");
         assert!(output.status.success(), "{output:?}");
         let message = fs::read_to_string(bin.path().join("message")).expect("notice");
-        assert!(message.starts_with("send --json t99 [docket question test-q-"));
+        assert!(message.starts_with("send --json t99 [docket pull] Approved. Verify: docket pull show https://github.com/demo/alpha/pull/7 --json"));
         assert!(message.contains("] answered. Run: docket question show test-q-"));
         assert!(!message.contains("Rebuild"));
         assert_eq!(message.lines().count(), 2, "approval and answer");
@@ -1375,14 +1389,7 @@ esac"#,
     s.hit("Pull requests");
     s.draw();
     s.hit("Approve");
-    assert!(
-        store
-            .list()
-            .expect("cards")
-            .iter()
-            .any(|q| q.header.ticket.is_none()
-                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
-    );
+    assert_approved(&store, ALPHA_PULL, HEAD);
     s.shell.update(&mut s.app, |shell, cx| {
         use docket_wire::{Action, Reply, Response};
         shell.request(Request::Send(Action::Questions));
@@ -1409,14 +1416,7 @@ fn pull_description_approves_in_one_click() {
     s.hit("Pull requests");
     s.draw();
     s.hit("Approve");
-    assert!(
-        store
-            .list()
-            .expect("cards")
-            .iter()
-            .any(|q| q.header.ticket.is_none()
-                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
-    );
+    assert_approved(&store, ALPHA_PULL, HEAD);
 }
 #[test]
 fn pull_added_child_does_not_use_ancestor() {
@@ -1440,14 +1440,7 @@ fn pull_added_child_does_not_use_ancestor() {
     s.hit("Pull requests");
     s.draw();
     s.hit("Approve");
-    assert!(
-        store
-            .list()
-            .expect("cards")
-            .iter()
-            .any(|q| q.header.ticket.is_none()
-                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
-    );
+    assert_approved(&store, ALPHA_PULL, HEAD);
 }
 #[test]
 fn pull_added_top_level_ticket_approves_once_without_creating_a_ticket() {
@@ -1478,18 +1471,10 @@ fn pull_added_top_level_ticket_approves_once_without_creating_a_ticket() {
     };
     assert_eq!(count(), 2);
     let url = "https://github.com/demo/alpha/pull/7";
-    assert_eq!(
-        store
-            .list()
-            .expect("cards")
-            .iter()
-            .filter(|q| q.approves(url, HEAD, false))
-            .count(),
-        1
-    );
+    assert_approved(&store, url, HEAD);
     s.click(first.x.into(), first.y.into());
     assert_eq!(count(), 2);
-    assert_eq!(store.list().expect("cards").len(), 2);
+    assert_eq!(store.list().expect("cards").len(), 1);
 }
 #[test]
 fn ambiguous_tickets_do_not_block_approval() {
@@ -1506,14 +1491,7 @@ fn ambiguous_tickets_do_not_block_approval() {
     s.hit("Pull requests");
     s.draw();
     s.hit("Approve");
-    assert!(
-        store
-            .list()
-            .expect("cards")
-            .iter()
-            .any(|q| q.header.ticket.is_none()
-                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
-    );
+    assert_approved(&store, ALPHA_PULL, HEAD);
 }
 #[test]
 fn pull_without_ticket_records_approval_once() {
@@ -1550,13 +1528,7 @@ fn pull_without_ticket_records_approval_once() {
             .len(),
         2
     );
-    let cards = store.list().expect("after approval");
-    let q = cards
-        .iter()
-        .find(|q| q.approves(url, HEAD, false))
-        .expect("accepted");
-    assert_eq!(q.header.pull.as_deref(), Some(url));
-    assert_eq!(q.header.ticket, None);
+    assert_approved(&store, url, HEAD);
 }
 #[test]
 fn pull_retry_does_not_write_a_ticket() {
@@ -1578,25 +1550,18 @@ fn pull_retry_does_not_write_a_ticket() {
     assert_eq!(load().list(None, None).len(), 2);
     assert_eq!(store.list().expect("no approval").len(), 1);
     fs::remove_dir(lock).expect("release");
-    let bad = root.join(".git/docket/questions/broken.md");
-    fs::File::create_new(&bad).expect("block question publication");
+    let bad = root.join(".git/docket/approvals");
+    fs::File::create_new(&bad).expect("block receipt publication");
     s.hit("Approve");
     assert_eq!(load().list(None, None).len(), 2);
     fs::rename(bad, root.join("broken.txt")).expect("repair questions");
     assert_eq!(store.list().expect("no approval").len(), 1);
     s.hit("Approve");
     assert_eq!(load().list(None, None).len(), 2);
-    assert!(
-        store
-            .list()
-            .expect("retry")
-            .iter()
-            .any(|q| q.header.ticket.is_none()
-                && q.approves("https://github.com/demo/alpha/pull/7", HEAD, false))
-    );
+    assert_approved(&store, ALPHA_PULL, HEAD);
 }
 #[test]
-fn pull_reuses_confirmation_even_on_closed_ticket() {
+fn pull_preserves_confirmation_even_on_closed_ticket() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     let url = "https://github.com/demo/alpha/pull/7";
@@ -1622,12 +1587,8 @@ fn pull_reuses_confirmation_even_on_closed_ticket() {
     s.hit("Pull requests");
     s.draw();
     s.hit("Approve");
-    assert!(
-        store
-            .show(&id)
-            .expect("question")
-            .approves(url, HEAD, false)
-    );
+    assert_approved(&store, url, HEAD);
+    assert_eq!(store.show(&id).unwrap().history.len(), 0);
     assert_eq!(store.list().expect("cards").len(), 1);
 }
 #[test]
@@ -1697,11 +1658,7 @@ fn pull_failed_image_keeps_link_and_one_click_approval() {
     assert_eq!(s.state().recorded_open.as_deref(), Some(url));
     assert!(s.state().viewer.is_none());
     s.hit("Approve");
-    assert!(store.list().expect("confirmed").iter().any(|q| q.approves(
-        "https://github.com/demo/alpha/pull/7",
-        HEAD,
-        false
-    )));
+    assert_approved(&store, ALPHA_PULL, HEAD);
 }
 #[test]
 fn pull_card_opens_empty_description_approves_and_closes() {
@@ -1718,16 +1675,12 @@ fn pull_card_opens_empty_description_approves_and_closes() {
     assert_eq!(s.state().screen, "PullReading");
     assert_eq!(store.list().expect("no approval").len(), 1);
     s.hit("Approve");
-    assert!(store.list().expect("list").iter().any(|q| q.approves(
-        "https://github.com/demo/alpha/pull/7",
-        HEAD,
-        false
-    )));
+    assert_approved(&store, ALPHA_PULL, HEAD);
     s.hit("Close");
     assert_eq!(s.state().screen, "Pulls");
 }
 #[test]
-fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
+fn pull_subject_opens_its_url_and_approve_preserves_files_evidence() {
     use crate::pulls::tests::{SAMPLE, stub};
     use docket_core::question::{Draft, Kind};
     let mut s = Session::sized(860., 780.);
@@ -1786,16 +1739,12 @@ fn pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence() {
     s.hit("Pull requests");
     s.draw();
     s.hit("Approve");
-    assert!(
-        store
-            .show(&id)
-            .expect("question")
-            .approves(url, HEAD, false)
-    );
+    assert_approved(&store, url, HEAD);
+    assert_eq!(store.show(&id).unwrap().history.len(), 0);
     assert_eq!(store.list().expect("cards").len(), 2);
 }
 #[test]
-fn approve_pull_reuses_open_confirm() {
+fn approve_pull_preserves_open_confirm() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     let url = "https://github.com/demo/alpha/pull/7";
@@ -1814,12 +1763,8 @@ fn approve_pull_reuses_open_confirm() {
         Some(&1)
     );
     s.hit("Approve");
-    assert!(
-        store
-            .show(&id)
-            .expect("question")
-            .approves(url, HEAD, false)
-    );
+    assert_approved(&store, url, HEAD);
+    assert_eq!(store.show(&id).unwrap().history.len(), 0);
     assert_eq!(store.list().expect("list").len(), 1);
     assert_eq!(
         s.state().pulls_by_repo.get(&s.dir.path().join("alpha")),
