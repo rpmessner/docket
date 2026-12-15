@@ -80,6 +80,18 @@ pub(super) struct Targets(
 #[derive(Default)]
 pub(super) struct TextTargets(pub std::collections::BTreeMap<String, gpui::TextLayout>);
 impl gpui::Global for TextTargets {}
+pub(super) fn text_target(name: &'static str, layout: gpui::TextLayout) -> impl gpui::IntoElement {
+    use gpui::Styled;
+    gpui::canvas(
+        |_, _, _| (),
+        move |_, (), _, cx| {
+            cx.default_global::<TextTargets>()
+                .0
+                .insert(name.into(), layout);
+        },
+    )
+    .absolute()
+}
 impl gpui::Global for Targets {}
 pub(super) fn target(name: impl Into<String>) -> impl gpui::IntoElement {
     use gpui::Styled;

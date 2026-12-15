@@ -375,15 +375,21 @@ impl Shell {
             footer = footer
                 .when(count > 0, |bar| {
                     let label = format!("{count} stalled");
+                    let chip = t.pill(t.colors[2])
+                        .id("stalled")
+                        .flex_none()
+                        .h(px(26.))
+                        .text_size(px(11.5))
+                        .px(px(if compact { 2. } else { 8. }))
+                        .map(crate::hit!(label.clone()));
+                    #[cfg(test)]
+                    let (chip, label) = {
+                        let text = gpui::StyledText::new(label);
+                        let probe = crate::input_tests::text_target("stalled label", text.layout().clone());
+                        (chip.child(probe), text)
+                    };
                     bar.child(
-                        t.pill(t.colors[2])
-                            .id("stalled")
-                            .flex_none()
-                            .h(px(26.))
-                            .text_size(px(11.5))
-                            .px(px(if compact { 2. } else { 8. }))
-                            .map(crate::hit!(label.clone()))
-                            .child(label)
+                        chip.child(label)
                             .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(
                                 "See Decisions → Work approvals → Stuck. Idle design tickets may also count here.".into(), t)).into()),
                     )

@@ -103,6 +103,16 @@ fn direct_footer() {
             ),
         ] {
             let mut s = fixture(width, state);
+            if state == "attention" {
+                let chip = s.bounds("3 stalled");
+                s.app.update(|cx| {
+                    let text = &cx.global::<crate::input_tests::TextTargets>().0["stalled label"];
+                    assert_eq!(text.text(), "3 stalled");
+                    let bounds = text.bounds();
+                    assert!(bounds.left() >= chip.left() && bounds.right() <= chip.right());
+                    assert!(bounds.top() >= chip.top() && bounds.bottom() <= chip.bottom());
+                });
+            }
             if width == 240 {
                 let panel = s.bounds("footer panel");
                 let second = if state == "none" { "Start" } else { labels[1] };
