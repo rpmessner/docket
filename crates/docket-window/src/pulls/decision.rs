@@ -3,25 +3,32 @@ use super::Pull;
 use docket_core::pull::sent_back::{Delivery, Record};
 
 docket_fsm::machine! {
-    states { Mergeable, Pending, Draft, Failing, Conflicts, SentBack, Approved }
+    states { Mergeable, Pending, Draft, Failing, Conflicts, MissingEvidence, Checking, SentBack, Approved }
     events { Approve, SendBack, Retry }
     effects { SaveApproval, RequestFix }
     refusals { Unavailable }
     transitions {
         Mergeable | Pending | Draft + Approve => Approved / [SaveApproval];
-        Failing | Conflicts + SendBack => SentBack / [RequestFix];
+        Failing | Conflicts | MissingEvidence + SendBack => SentBack / [RequestFix];
         SentBack + Retry => SentBack / [RequestFix];
     }
     refuse {
-        Failing | Conflicts | SentBack | Approved + Approve => Unavailable;
-        Mergeable | Pending | Draft | SentBack | Approved + SendBack => Unavailable;
-        Mergeable | Pending | Draft | Failing | Conflicts | Approved + Retry => Unavailable;
+        Failing | Conflicts | MissingEvidence | Checking | SentBack | Approved + Approve => Unavailable;
+        Mergeable | Pending | Draft | Checking | SentBack | Approved + SendBack => Unavailable;
+        Mergeable | Pending | Draft | Failing | Conflicts | MissingEvidence | Checking | Approved + Retry => Unavailable;
     }
 }
 
 impl Pull {
     pub(super) fn decision(&self, approved: bool) -> State {
-        let status = self.status().0;
+        let mut status = self.status().0;
+        if !approved && !matches!(status, State::Failing | State::Conflicts) {
+            if !self.review.gaps.is_empty() {
+                status = State::MissingEvidence;
+            } else if !self.evidence.available() {
+                status = State::Checking;
+            }
+        }
         if step(status, Event::SendBack).is_ok() {
             if self
                 .sent_back
@@ -40,7 +47,8 @@ impl Pull {
     }
 
     pub(super) fn waiting(&self, approved: bool) -> bool {
-        action(self.decision(approved), self.sent_back.as_ref()).is_some()
+        let state = self.decision(approved);
+        state == State::Checking || action(state, self.sent_back.as_ref()).is_some()
     }
 }
 
@@ -63,7 +71,10 @@ mod tests {
             for &from in row.from {
                 assert_eq!(step(from, row.event), row.result);
                 let allowed = match row.event {
-                    Event::SendBack => matches!(from, State::Failing | State::Conflicts),
+                    Event::SendBack => matches!(
+                        from,
+                        State::Failing | State::Conflicts | State::MissingEvidence
+                    ),
                     Event::Retry => from == State::SentBack,
                     Event::Approve => {
                         matches!(from, State::Mergeable | State::Pending | State::Draft)

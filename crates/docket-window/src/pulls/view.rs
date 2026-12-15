@@ -164,6 +164,8 @@ impl Shell {
             let status = match p.decision(cache.approved(p)) {
                 State::Approved => "Approved",
                 State::Mergeable => "Ready",
+                State::MissingEvidence => "Not ready: design evidence",
+                State::Checking => "Checking design evidence",
                 State::Draft => "Draft",
                 State::Failing => "Checks failed",
                 State::Conflicts => "Conflicts",
@@ -472,7 +474,16 @@ impl Shell {
         }
     }
     fn screenshot_button(&self, p: &Pull, t: Theme, cx: &Context<Self>) -> Div {
-        let (label, failed, loading) = self.pulls.description.card_label(p);
+        let (mut label, failed, loading) = self.pulls.description.card_label(p);
+        if !loading
+            && failed == 0
+            && !p.review.images.is_empty()
+            && p.review.gaps.is_empty()
+            && p.evidence.available()
+        {
+            let n = p.review.images.len() / 2;
+            label = format!("{label} · {n} {}", if n == 1 { "pair" } else { "pairs" });
+        }
         let url = p.url.clone();
         let button = div()
             .id(("screenshots", p.number))
@@ -522,7 +533,11 @@ impl Shell {
         };
         let status = p.status();
         let color = match status.0 {
-            State::Approved | State::Pending | State::Draft => t.muted,
+            State::Approved
+            | State::Pending
+            | State::Draft
+            | State::Checking
+            | State::MissingEvidence => t.muted,
             State::Mergeable | State::Failing | State::Conflicts | State::SentBack => t.foreground,
         };
         let mut row = div()
@@ -532,10 +547,8 @@ impl Shell {
             .flex_wrap()
             .gap_2();
         let questions = self.checkout_questions(&repo.root);
-        let receipt = self.pulls.receipts.get(&p.url);
         let cache = self.pulls.listings.get(&repo.root);
         let approved = cache.is_some_and(|c| c.approved(p));
-        let card = questions.iter().find(|q| q.open_confirmation(&p.url));
         let mut block = pull_block(
             t,
             color,
@@ -557,10 +570,67 @@ impl Shell {
                 .child(div().flex_1());
         }
         let state = p.decision(approved);
-        let blocked = matches!(state, State::Failing | State::Conflicts | State::SentBack);
-        if blocked {
-            row = row.child(self.fix_controls(repo, p, state, t, cx));
-        } else if state == State::Approved {
+        if let Some(panel) = Self::evidence_panel(p, t, cx) {
+            block = block.child(panel);
+        }
+        if !p.review.gaps.is_empty() && !matches!(state, State::SentBack | State::Approved) {
+            block = block.child(
+                div()
+                    .text_sm()
+                    .child("Send back asks the coordinator for the missing evidence."),
+            );
+        }
+        block = block.child(self.pull_actions(repo, p, state, row, t, cx));
+        if !approved
+            && decision::step(state, Event::Approve).is_ok()
+            && let Some(message) = self.pulls.failure(&p.url)
+        {
+            block = block.child(div().text_color(rgb(t.foreground)).child(message));
+        }
+        block
+    }
+    fn pull_actions(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        state: State,
+        mut row: Div,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let receipt = self.pulls.receipts.get(&p.url);
+        let card = self
+            .checkout_questions(&repo.root)
+            .iter()
+            .find(|q| q.open_confirmation(&p.url));
+        if matches!(
+            state,
+            State::Failing
+                | State::Conflicts
+                | State::SentBack
+                | State::MissingEvidence
+                | State::Checking
+        ) {
+            if state != State::Checking {
+                row = row.child(self.fix_controls(repo, p, state, t, cx));
+            }
+            if p.review.gaps.is_empty() && p.evidence.available() {
+                return row;
+            }
+            return row.child(
+                div()
+                    .rounded_md()
+                    .px_2()
+                    .py_1()
+                    .border_1()
+                    .border_color(rgb(t.border))
+                    .text_color(rgb(t.muted))
+                    .child("Approve on Local")
+                    .id(("disabled-approve", p.number))
+                    .on_click(|_, _, cx| cx.stop_propagation()),
+            );
+        }
+        if state == State::Approved {
             row = row.child(approval_receipt(t, receipt, self.parked(&repo.root)));
         } else if matches!(receipt, Some(Receipt::Saving)) {
             row = row.child(t.recorded("Saving approval…".into(), true));
@@ -581,7 +651,7 @@ impl Shell {
             let root = repo.root.clone();
             let watched = repo.watched();
             let pull = p.clone();
-            let primary = status.1.is_none();
+            let primary = p.status().1.is_none();
             row = row.child(
                 t.button(("approve", p.number), "Approve on Local".into(), primary)
                     .map(crate::hit!("Approve"))
@@ -600,13 +670,6 @@ impl Shell {
                     })),
             );
         }
-        block = block.child(row);
-        if !blocked
-            && !approved
-            && let Some(message) = self.pulls.failure(&p.url)
-        {
-            block = block.child(div().text_color(rgb(t.foreground)).child(message));
-        }
-        block
+        row
     }
 }

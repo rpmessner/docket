@@ -134,6 +134,8 @@ impl Pull {
             conflicts_with: (self.details.mergeable.as_deref() == Some("CONFLICTING"))
                 .then(|| self.base.clone()),
             checks,
+            // A send-back asked for from another machine carries no design checklist yet.
+            design_gaps: Vec::new(),
             delivery: Delivery::Unknown,
         }
     }
