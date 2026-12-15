@@ -2087,7 +2087,7 @@ fn right_reader_focus_narrow_and_repo_change() {
     let mut s = Session::open();
     s.hit("Focus tickets");
     s.hit("test-1.1");
-    s.bounds("Questions");
+    assert!(!s.visible("Questions"));
     s.hit("Close");
     assert_eq!(s.state().layout, "Focused");
     s.hit("test-1.1");
@@ -2643,6 +2643,7 @@ fn clicks_name_the_board_ticket_repo_and_controls() {
     test.hit("beta");
     test.graph();
     test.hit("test-1.1");
+    test.hit("Close");
     test.hit("Questions");
     test.hit("Board");
     let records = test.records();
@@ -2654,6 +2655,7 @@ fn clicks_name_the_board_ticket_repo_and_controls() {
         ("Switch", "Dashboard", "beta"),
         ("ShowGraph", "Graph", "Graph"),
         ("Toggle", "GraphReading", "test-1.1"),
+        ("Close", "Graph", "Close"),
         ("ShowQuestions", "Questions", "Questions"),
         ("Home", "Dashboard", "Board"),
     ] {

@@ -117,7 +117,10 @@ impl Shell {
     }
 }
 
-use crate::{Event, theme::Theme};
+use crate::{
+    Event, kit,
+    theme::{Icon, Theme},
+};
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 
 fn heading(text: &'static str, t: Theme, cx: &Context<Shell>) -> Div {
@@ -161,43 +164,76 @@ impl Shell {
         )
     }
 
-    pub(super) fn ticket_reading(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
-        let mut bar = div().flex().items_center().flex_none().gap_2();
-        if let Some(id) = self.ticket_id() {
-            if self.screen.document() {
-                bar = bar.child(
-                    t.button("back", format!("Back to {id}"), false)
+    fn reader_bar(&self, t: Theme, ticket: Option<&Ticket>, cx: &Context<Self>) -> Div {
+        let bar = div().flex().items_center().flex_none().gap_2();
+        if self.screen.document() {
+            return bar
+                .when_some(self.ticket_id(), |bar, id| {
+                    bar.child(
+                        t.button("back", format!("Back to {id}"), false)
+                            .bg(rgb(t.background))
+                            .text_color(rgb(t.accent))
+                            .min_w_0()
+                            .truncate()
+                            .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
+                    )
+                })
+                .child(div().flex_1())
+                .child(
+                    t.button("close", "Close".into(), false)
+                        .flex_none()
                         .bg(rgb(t.background))
-                        .text_color(rgb(t.accent))
-                        .min_w_0()
-                        .truncate()
-                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
+                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx))),
                 );
-            } else {
-                bar = bar.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(rgb(t.foreground))
-                        .child(crate::selection::Pane::Title.plain(cx, id.to_owned())),
-                );
-            }
         }
-        bar = bar.when(self.screen.document(), |b| b.child(div().flex_1()));
-        bar = bar.child(
-            t.button("close", "Close".into(), false)
-                .flex_none()
-                .bg(rgb(t.background))
-                .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx))),
-        );
+        let scrolled = self.scroll.drawer.offset().y < px(0.);
+        let id = self.ticket_id().unwrap_or_default().to_owned();
+        bar.px_4()
+            .py_3()
+            .bg(rgb(t.surface))
+            .border_b_2()
+            .border_color(rgb(if scrolled { t.accent } else { t.muted }))
+            .map(crate::hit!("reader header"))
+            .child(
+                div()
+                    .id("reader-number")
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(t.identity))
+                    .when_some(ticket, |number, ticket| {
+                        let title = ticket.title.clone();
+                        number
+                            .role(gpui::Role::Heading)
+                            .aria_label(format!("{id}: {title}"))
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| crate::connection::Tip(title.clone(), t)).into()
+                            })
+                    })
+                    .child(crate::selection::Pane::Title.plain(cx, id)),
+            )
+            .child(kit::icon_button(
+                t,
+                "close-ticket",
+                "Close",
+                Icon::Error,
+                66.,
+                kit::State::Rest,
+                cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx)),
+            ))
+    }
+
+    pub(super) fn ticket_reading(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
+        let ticket = self.ticket_id().and_then(|id| repo.get(id));
+        let document = self.screen.document();
         let mut content = div()
             .id("ticket")
             .map(crate::hit!("reader body"))
             .track_scroll(&self.scroll.drawer)
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .when(!document, Styled::overflow_x_hidden);
         content = match self.ticket_id() {
             _ if let Some(page) = self.evidence_view(t, cx) => content.child(page),
             None => content.child("Pick a ticket to read it here."),
@@ -217,41 +253,36 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .w_full()
-            .bg(rgb(t.surface))
-            .p_4()
-            .gap_2()
-            .child(bar)
-            .when(!self.screen.document(), |reader| {
-                reader.children(self.ticket_id().and_then(|id| repo.get(id)).map(|ticket| {
-                    div()
-                        .id("reader-title")
-                        .flex_none()
-                        // Allow seven lines at the minimum split, reserving space for
-                        // stacked actions, their menu and the body in short windows.
-                        .max_h(if self.size.height < px(600.) {
-                            px(90.)
-                        } else {
-                            px(210.)
-                        })
-                        .overflow_y_scroll()
-                        .text_size(px(18.))
-                        .font_weight(FontWeight::BOLD)
-                        .child(crate::selection::Pane::Title.plain(cx, ticket.title.clone()))
-                }))
-            })
-            .children(
-                self.ticket_id()
-                    .and_then(|id| repo.get(id))
-                    .filter(|ticket| !self.screen.document() && ticket.status() != Status::Closed)
-                    .map(|ticket| self.reader_approval(repo, ticket, t, cx)),
-            )
+            .map(crate::hit!("reader panel"))
+            .bg(rgb(t.chrome))
+            .when(document, |reader| reader.bg(rgb(t.surface)).p_4().gap_2())
+            .child(self.reader_bar(t, ticket, cx))
             .children(self.evidence.error.as_ref().map(|e| {
                 div()
                     .map(crate::hit!("reader error"))
                     .text_color(rgb(t.colors[2]))
                     .child(e.replacen("Go not saved.", "Approval not saved.", 1))
             }))
-            .child(content)
+            .child(if document {
+                content.into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .mx_4()
+                    .my_3()
+                    .overflow_hidden()
+                    .map(crate::hit!("reader viewport"))
+                    .child(content)
+                    .into_any_element()
+            })
+            .children(
+                ticket
+                    .filter(|ticket| !document && ticket.status() != Status::Closed)
+                    .map(|ticket| self.reader_approval(repo, ticket, t, cx)),
+            )
     }
     fn question_link(
         &self,
@@ -303,6 +334,12 @@ impl Shell {
                 return body.child(format!("Could not read builds/{}/{name}. Check that the file exists and is readable text.",ticket.id));
             }
         } else {
+            body = body.child(
+                title
+                    .line_height(px(24.))
+                    .mb_2()
+                    .child(text(ticket.title.clone())),
+            );
             let trial = self.trial_card(&ticket.id, crate::selection::Pane::Reader, t, cx);
             let status = if trial.is_some() {
                 "Waiting on you".to_owned()
