@@ -1,5 +1,4 @@
 use super::{Session, coordinator_at, env, fs, isolated, reload, stub};
-use crate::input_tests::TextTargets;
 use gpui::px;
 
 fn connected(width: f32, name: &str) -> Session {
@@ -22,43 +21,64 @@ fn coordinator_label_fits() {
     if !isolated("chrome::coordinator_label_fits") {
         return;
     }
+    let long = format!("docket-dnc.37.17 {}", "W".repeat(160));
     for width in [240., 260., 280., 658., 1198.] {
-        for name in ["docket", "form-engine-playground"] {
+        for name in ["docket", "form-engine-playground", &long] {
             let mut s = connected(width, name);
-            let button = s.bounds(&format!("Coordinator: {name}"));
-            assert!(
-                button.top() > px(682.) && button.bottom() < px(714.),
-                "{width} {name}: {button:?}"
-            );
-            // Hit targets span the inside of the 1 px border.
-            assert_eq!(button.size.height, px(22.));
-            let prefix = s.bounds("coordinator prefix");
-            let project = s.bounds("coordinator name");
-            let shown = s
-                .app
-                .update(|cx| cx.global::<TextTargets>().0["coordinator name"].text());
-            if name == "docket" {
-                assert_eq!(shown, name);
-            } else {
-                let (head, tail) = shown.split_once('…').expect("middle ellipsis");
+            let panel = s.bounds("footer panel");
+            let mut start = panel.left();
+            for label in [
+                "coordinator status",
+                "Focus",
+                "running status",
+                "build indicator",
+            ] {
+                let cell = s.bounds(label);
                 assert!(
-                    !head.is_empty()
-                        && !tail.is_empty()
-                        && name.starts_with(head)
-                        && name.ends_with(tail),
-                    "{shown}"
+                    cell.left() >= start
+                        && cell.right() <= panel.right()
+                        && cell.top() >= panel.top()
+                        && cell.bottom() <= panel.bottom()
+                        && cell.size.width >= px(13.),
+                    "{width} {label} {cell:?} {panel:?}"
                 );
+                start = cell.right();
             }
-            assert!(prefix.top() >= button.top() && prefix.bottom() <= button.bottom());
-            assert!(project.top() >= button.top() && project.bottom() <= button.bottom());
-            assert!(prefix.left() >= button.left() + px(10.) && prefix.right() < project.left());
-            assert!(
-                project.right() <= button.right() - px(10.),
-                "{width}: {button:?} {project:?}"
-            );
-            assert!(
-                button.left() >= px(0.) && button.right() <= s.bounds("build indicator").left()
-            );
+            let layouts = s.shell.update(&mut s.app, |shell, _| {
+                shell.selection.pane_layouts(crate::selection::Pane::Status)
+            });
+            for (label, full) in [
+                (
+                    "coordinator status",
+                    if width < 500. {
+                        name.to_owned()
+                    } else {
+                        format!("Coordinator: {name}")
+                    },
+                ),
+                ("running status", "0 running".to_owned()),
+            ] {
+                let cell = s.bounds(label);
+                let layout = layouts
+                    .iter()
+                    .find(|l| cell.contains(&l.bounds().center()))
+                    .unwrap();
+                let lines = layout.line_layouts();
+                let [line] = lines.as_slice() else {
+                    panic!("{}", layout.text())
+                };
+                let text = layout.text();
+                assert!(
+                    line.wrap_boundaries().is_empty()
+                        && layout.bounds().left() + line.width() <= cell.right()
+                        && (text == full || text.ends_with('…')),
+                    "{width} {text} {cell:?} {:?}",
+                    line.width()
+                );
+                if name == long && label == "coordinator status" {
+                    assert!(text.ends_with('…'));
+                }
+            }
         }
     }
 }

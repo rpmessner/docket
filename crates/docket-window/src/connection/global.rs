@@ -6,7 +6,7 @@ use docket_core::{
     },
     herdr,
 };
-use gpui::{Div, div, prelude::*, rgb};
+use gpui::{Div, prelude::*, rgb};
 use std::time::{Duration, Instant};
 
 fn launch(config: &Config, original: &Global, event: Event) -> Result<(), String> {
@@ -117,24 +117,16 @@ impl Shell {
             State::Starting => "Starting global coordinator…".into(),
             State::Focusing => "Focusing global coordinator…".into(),
         };
-        let mut row = div()
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .max_w_full()
-            .child(
-                div()
-                    .map(crate::hit!(text.clone()))
-                    .text_color(rgb(match state {
-                        State::Missing | State::Offline | State::Ended => t.needs_you,
-                        State::Several => t.colors[2],
-                        State::Starting | State::Focusing => t.colors[0],
-                        State::Present => t.foreground,
-                    }))
-                    .child(text),
-            );
+        let mut row = super::coordinator_row(t, self.compact_footer()).child(
+            super::message("global-status", text, t, cx).text_color(rgb(match state {
+                State::Offline | State::Several => t.colors[0],
+                State::Starting
+                | State::Focusing
+                | State::Present
+                | State::Missing
+                | State::Ended => t.foreground,
+            })),
+        );
         for (id, label, event) in [
             ("global-start", "Start", Event::Start),
             ("global-focus", "Focus", Event::Focus),
@@ -145,11 +137,8 @@ impl Shell {
             }
             let observed = global.clone();
             row = row.child(
-                t.button(id, label.into(), false)
+                crate::kit::secondary(t, id, label.into(), crate::kit::State::Rest)
                     .map(crate::hit!(id))
-                    .px_2()
-                    .border_1()
-                    .border_color(rgb(t.border))
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.global_action(&observed, event, cx);
                     })),
@@ -157,10 +146,7 @@ impl Shell {
         }
         if let Some(reason) = &self.connections.global_error {
             row = row.child(
-                div()
-                    .map(crate::hit!(reason.clone()))
-                    .text_color(rgb(t.colors[2]))
-                    .child(reason.clone()),
+                super::message("global-error", reason.clone(), t, cx).text_color(rgb(t.colors[2])),
             );
         }
         Some(row)

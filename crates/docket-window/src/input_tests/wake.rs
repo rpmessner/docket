@@ -2258,7 +2258,7 @@ fi"#,
         watch_shot(&mut s, &format!("none-{width}"));
         s.hit("Start coordinator");
         watch_shot(&mut s, &format!("connected-{width}"));
-        s.hit("Coordinator: t42");
+        s.hit("Focus");
         assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
         let exe = env::current_exe().unwrap();
         assert_eq!(
@@ -2330,12 +2330,12 @@ exit 1"#,
     coordinator_at(&root);
     install(&mut s, Model::read(config.path()));
     fs::File::create_new(bin.join("old")).expect("old");
-    s.hit("Coordinator: t42");
+    s.hit("Focus");
     s.bounds("This launcher cannot focus: update coordinator-start");
     install(&mut s, Model::read(config.path()));
     assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
     fs::remove_file(bin.join("old")).expect("updated");
-    s.hit("Coordinator: t42");
+    s.hit("Focus");
     s.bounds("Terminal t42 is gone.");
     s.bounds("Start coordinator");
     coordinator_at(&root);
@@ -2343,7 +2343,7 @@ exit 1"#,
     assert!(!s.visible("Terminal t42 is gone."));
     fs::remove_file(bin.join("root")).expect("gone");
     fs::File::create_new(bin.join("offline")).expect("offline");
-    s.hit("Coordinator: t42");
+    s.hit("Focus");
     s.bounds("Herdr is offline.");
     assert!(!s.visible("Start coordinator"));
     assert_eq!(
@@ -3658,7 +3658,8 @@ fn two_tickets_one_build() {
             .unwrap();
     }
     reload(&mut s, Some("t99"));
-    s.bounds("Builds 1/8");
+    s.bounds("1 running");
+    s.bounds("Build limit: 8");
     assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
@@ -3675,12 +3676,13 @@ fn pickup_shot(s: &mut Session, width: f32, view: &str) {
 }
 
 fn check_limit_prompt(s: &mut Session, width: f32) {
-    let label = "Set build limit · 1 running";
+    s.bounds("1 running");
+    let label = "Set build limit";
     assert!(s.bounds(label).right() <= gpui::px(width));
     s.bounds("Choose Set build limit below to let approved work start.");
     pickup_shot(s, width, "go");
     s.hit(label);
-    s.bounds("Clear");
+    s.bounds("Global-Clear");
     s.hit(label);
 }
 

@@ -100,7 +100,9 @@ fn tickets(root: &Path) {
         }
     }
 }
-pub(super) fn sample(width: u16, height: f32, subject: &str) -> Session {
+mod footer;
+
+fn sample_shell(subject: &str) -> (crate::Shell, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("alpha");
     tickets(&root);
@@ -167,6 +169,10 @@ pub(super) fn sample(width: u16, height: f32, subject: &str) -> Session {
     let mut shell = crate::Shell::empty(None);
     shell.pulls.path = Some(dir.path().into());
     shell.model = Some(model);
+    (shell, dir)
+}
+pub(super) fn sample(width: u16, height: f32, subject: &str) -> Session {
+    let (shell, dir) = sample_shell(subject);
     Session::with_shell(shell, dir, f32::from(width), height)
 }
 fn open(s: &mut Session, screen: &str) {
