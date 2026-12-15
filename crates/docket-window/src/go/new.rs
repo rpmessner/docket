@@ -1,6 +1,6 @@
 use super::view::card;
 use super::{Action, GoReceipt, Repository, Role, Shell};
-use crate::{selection::Pane::Go as GoText, theme::Theme};
+use crate::{kit, theme::Theme};
 use docket_core::{RepositoryError, Ticket, TicketType, TriageReceipt, backlog::KeepReceipt};
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 
@@ -62,7 +62,7 @@ fn descendants(tree: &docket_core::Tree<'_>) -> usize {
 }
 
 impl Shell {
-    fn new_action_at(
+    pub(super) fn new_action_at(
         &mut self,
         root: &std::path::Path,
         action: &Action,
@@ -92,28 +92,18 @@ impl Shell {
         if self.go.backlog_root.as_ref() != Some(&root) {
             return None;
         }
-        let receipt = self
-            .go
-            .receipt
-            .as_ref()
-            .filter(|_| self.go.receipt_root.as_ref() == Some(&root));
+        let receipt = self.go.latest(&root);
         if receipt.is_none() && self.go.error.is_none() {
             return None;
         }
         Some(
             div()
                 .flex()
-                .items_center()
+                .min_w_0()
                 .gap_2()
                 .py_2()
-                .when_some(receipt, |d, saved| {
-                    d.child(saved.message()).child(
-                        t.button("undo-new", "Undo".into(), false)
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.new_action_at(&root, &Action::Undo, true, cx);
-                            })),
-                    )
-                })
+                .flex_col()
+                .children(receipt.map(|saved| saved.row(true, t, cx)))
                 .when_some(self.go.error.clone(), |d, message| {
                     d.child(div().text_color(rgb(t.colors[2])).child(message))
                 }),
@@ -163,13 +153,24 @@ impl Shell {
                 .map(|(label, action, primary)| {
                     let root = repo.root.clone();
                     let active = primary && (!backlog || epic);
-                    t.button_frame(SharedString::from(format!("{label}-{id}")), active)
+                    let key = SharedString::from(format!("{label}-{id}"));
+                    let accessible = format!("{label} {id}");
+                    #[cfg(test)]
+                    let hit = label.clone();
+                    let button = if backlog {
+                        t.button_frame(key, active).child(label)
+                    } else if active {
+                        kit::primary(t, key, label, kit::State::Rest)
+                    } else {
+                        kit::secondary(t, key, label, kit::State::Rest)
+                    };
+                    button
                         .when(primary && epic, |b| {
                             b.map(crate::hit!(format!("Approve {id}")))
                         })
-                        .map(crate::hit!(label.clone()))
-                        .map(crate::hit!(format!("{label} {id}")))
-                        .child(label)
+                        .map(crate::hit!(hit))
+                        .map(crate::hit!(accessible.clone()))
+                        .aria_label(accessible)
                         .when(backlog, |b| {
                             b.flex_none()
                                 .focusable()
@@ -177,6 +178,18 @@ impl Shell {
                                 .focus_visible(|s| s.border_color(rgb(t.accent)))
                                 .when(!active, |b| b.border_color(rgb(t.muted)))
                                 .when(primary && !epic, |b| b.text_color(rgb(t.accent)))
+                        })
+                        .when(!backlog, |button| {
+                            let keyboard = action.clone();
+                            let path = root.clone();
+                            button.on_key_down(cx.listener(
+                                move |s, e: &gpui::KeyDownEvent, _, cx| {
+                                    if super::approved::activate(e) {
+                                        s.new_action_at(&path, &keyboard, false, cx);
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            ))
                         })
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.new_action_at(&root, &action, backlog, cx);
@@ -186,9 +199,15 @@ impl Shell {
         (actions, note, included)
     }
 
-    pub(super) fn new_row(repo: &Repository, ticket: &Ticket, t: Theme, cx: &Context<Self>) -> Div {
+    pub(super) fn new_row(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let id = &ticket.id;
-        let mut meta = format!("{id} · {}", ticket.ticket_type.as_str());
+        let mut meta = String::from("New");
         if ticket.ticket_type == TicketType::Epic
             && let Some(tree) = repo.tree(id)
         {
@@ -198,23 +217,10 @@ impl Shell {
         }
         let proposal = docket_core::work_approval::check(ticket);
         let (actions, note, _) = Self::new_actions(repo, ticket, false, t, cx);
-        let meta = div()
-            .font_family(crate::theme::mono(cx))
-            .text_size(px(11.5))
-            .text_color(rgb(t.accent))
-            .child(GoText.plain(cx, meta));
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .gap(px(6.))
-            .p_3()
-            .border_b_1()
-            .border_color(rgb(t.border))
-            .child(card::header(meta, &proposal, t))
-            .child(Self::go_title(ticket, t, cx))
-            .child(card::answers(proposal, t, cx))
+        self.decision_row(ticket, meta, actions, t, cx)
             .children(note)
-            .child(actions)
+            .when(!proposal.gaps.is_empty(), |d| {
+                d.child(card::answers(proposal, t, cx))
+            })
     }
 }
