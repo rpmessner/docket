@@ -49,13 +49,17 @@ class Commands(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def branch_remote(self):
+    def branch_remote(self, config=None):
         def git(*args):
             subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True)
 
         git('init', '--bare', '-b', 'trunk', 'remote.git')
-        git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
-            'commit', '--allow-empty', '--no-gpg-sign', '-m', 'seed')
+        if config is not None:
+            (self.root / 'docket.toml').write_text(config)
+            git('add', 'docket.toml')
+        git('config', 'user.name', 'Test')
+        git('config', 'user.email', 'test@example.org')
+        git('commit', '--allow-empty', '--no-gpg-sign', '-m', 'seed')
         git('remote', 'add', 'origin', 'remote.git')
         git('push', 'origin', 'HEAD:refs/heads/trunk', 'HEAD:refs/heads/team/next')
         git('remote', 'set-head', 'origin', 'trunk')
@@ -63,20 +67,51 @@ class Commands(unittest.TestCase):
 
     def test_branch_defaults_to_cached_origin_head(self):
         self.branch_remote()
-        (self.root / 'docket.toml').write_text('prefix = "test"\n')
+        (self.root / 'docket.toml').write_text('prefix = "test"\nwork_branch = "team/next"\n')
         self.assertEqual(self.read('branch', '--json', cwd=self.root / 'tickets'),
                          dict(work_branch='trunk', default_branch='trunk'))
 
     def test_branch_reads_work_branch_without_contacting_origin(self):
-        self.branch_remote()
+        self.branch_remote('prefix = "test"\nwork_branch = "team/next"\n')
         (self.root / 'remote.git').rename(self.root / 'offline.git')
-        (self.root / 'docket.toml').write_text('prefix = "test"\nwork_branch = "team/next"\n')
+        (self.root / 'docket.toml').unlink()
         self.assertEqual(self.read('branch', '--json'),
                          dict(work_branch='team/next', default_branch='trunk'))
 
+    def test_branch_ignores_feature_only_setting(self):
+        git = self.branch_remote('prefix = "test"\n')
+        git('switch', '-c', 'feature')
+        (self.root / 'docket.toml').write_text('prefix = "test"\nwork_branch = "team/next"\n')
+        git('commit', '-am', 'feature only', '--no-gpg-sign')
+        self.assertEqual(self.read('branch', '--json'),
+                         dict(work_branch='trunk', default_branch='trunk'))
+
+    def test_branch_agrees_in_linked_and_detached_checkouts(self):
+        git = self.branch_remote('prefix = "test"\nwork_branch = "team/next"\n')
+        git('worktree', 'add', '-b', 'feature', 'linked')
+        git('switch', '--detach')
+        for cwd in [self.root, self.root / 'linked']:
+            with self.subTest(cwd=cwd):
+                (cwd / 'docket.toml').write_text('prefix = "test"\nwork_branch = "trunk"\n')
+                self.assertEqual(self.read('branch', '--json', cwd=cwd),
+                                 dict(work_branch='team/next', default_branch='trunk'))
+
+    def test_branch_refuses_malformed_cached_config(self):
+        self.branch_remote('work_branch = [')
+        (self.root / 'docket.toml').write_text('prefix = "test"\n')
+        self.assert_branch_refusal('origin/trunk:docket.toml')
+
+    def test_branch_refuses_unreadable_cached_blob(self):
+        self.branch_remote('prefix = "test"\n')
+        oid = subprocess.check_output(['git', 'rev-parse', 'origin/trunk:docket.toml'],
+                                      cwd=self.root, text=True).strip()
+        (self.root / '.git/objects' / oid[:2] / oid[2:]).unlink()
+        self.assert_branch_refusal('origin/trunk:docket.toml')
+
     def assert_branch_refusal(self, *details):
         result = self.run_cli('branch', '--json')
-        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertTrue(result.stderr.startswith('error: '), result.stderr)
         self.assertEqual(result.stdout, '')
         for detail in details:
             self.assertIn(detail, result.stderr)
@@ -87,7 +122,10 @@ class Commands(unittest.TestCase):
         for name in ['next', 'HEAD', 'trunk~0']:
             with self.subTest(name=name):
                 (self.root / 'docket.toml').write_text(f'prefix = "test"\nwork_branch = "{name}"\n')
-                self.assert_branch_refusal('docket.toml', name, 'origin')
+                git('add', 'docket.toml')
+                git('commit', '--no-gpg-sign', '-m', name)
+                git('push', 'origin', 'HEAD:refs/heads/trunk')
+                self.assert_branch_refusal('origin/trunk:docket.toml', name)
 
     def test_branch_requires_origin_even_with_cached_refs(self):
         git = self.branch_remote()
@@ -95,8 +133,7 @@ class Commands(unittest.TestCase):
         self.assert_branch_refusal('remote', 'origin')
 
     def test_branch_requires_resolvable_default_even_with_work_branch(self):
-        git = self.branch_remote()
-        (self.root / 'docket.toml').write_text('prefix = "test"\nwork_branch = "team/next"\n')
+        git = self.branch_remote('prefix = "test"\nwork_branch = "team/next"\n')
         git('update-ref', '-d', 'refs/remotes/origin/trunk')
         self.assert_branch_refusal('default branch', 'origin/HEAD')
         git('remote', 'set-head', 'origin', '--delete')

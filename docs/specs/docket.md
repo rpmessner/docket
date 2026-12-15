@@ -111,6 +111,10 @@ read, or whose view disagrees with its command line.
     cut-over repo carries a small tracked `docket.toml` with its id prefix and its document allowances
     (the values foreman's config holds today). For a repo not yet cut over, docket infers the prefix from
     the existing tickets and reads foreman's config read-only, so the two cannot drift.
+    Only `work_branch` comes from `docket.toml` on the cached `origin/<default>` branch.
+    `docket branch --json` resolves `default_branch` from cached `origin/HEAD` without fetching.
+    If the file or key is absent, `work_branch` equals `default_branch`. An unreadable or invalid
+    file or a missing cached target causes a refusal naming the file at the ref.
 
 ### Local setup (docket-ftn)
 

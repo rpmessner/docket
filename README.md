@@ -697,11 +697,14 @@ already exists. Adoption writes only `docket.toml`. It needs at least one ticket
 and one common ID prefix. Fix any check failures before requesting access.
 
 To land work on an integration branch, add `work_branch = "team/next"` at the
-top of the tracked `docket.toml` by pull request. Run `docket branch --json`
-from that checkout to see `work_branch` and `default_branch`. Without the
-setting both name the default branch. Docket never fetches: it requires
-`origin`, a resolvable cached `origin/HEAD` and a cached remote branch for
-any configured target.
+top of `docket.toml` in a pull request to the default branch. After merging,
+fetch from `origin`, then run `docket branch --json` in any worktree.
+Docket reads `work_branch` from the cached `origin/<default>` copy, so local
+edits have no effect. Only this setting comes from the remote branch.
+If the file or key is absent, `work_branch` and `default_branch` both name
+the default branch. Docket never fetches: the answer is only as fresh as the
+last fetch. It requires `origin`, a resolvable cached `origin/HEAD` and a
+cached remote branch for any configured target.
 
 Run `docket repo status` in the checkout to see `none`, `Requested`, `Added`,
 `Declined` or `Withdrawn`. Only repos listed in config count as `Added`.
