@@ -146,7 +146,7 @@ impl TriageReceipt {
             .file_stem()
             .and_then(|s| s.to_str())
             .ok_or_else(|| invalid(&self.path, "Missing epic"))?;
-        let mark = store.join("go").join(id);
+        let mark = store.join(crate::store_paths::GO).join(id);
         if self.granted.is_none() || repo.get(id).and_then(Ticket::own_go) != self.granted.as_ref()
         {
             return Err(invalid(&mark, "Epic approval changed. Review the ticket."));
@@ -298,7 +298,7 @@ impl Repository {
             if children.iter().any(|child| repo.go_source(child).is_none()) {
                 return Err(invalid(&root, "A child cannot inherit approval."));
             }
-            let path = store.join("go").join(id);
+            let path = store.join(crate::store_paths::GO).join(id);
             let grant = receipt
                 .granted
                 .as_ref()
@@ -337,7 +337,7 @@ impl Repository {
         let mut ticket = self
             .triage_edit(id, Triage::MarkGo, "")
             .map_err(|e| failure(&path, e))?;
-        self.check_mark(&ticket, &store.join("go").join(id))?;
+        self.check_mark(&ticket, &store.join(crate::store_paths::GO).join(id))?;
         if grant.is_some() {
             ticket.set_go(true, grant).map_err(|e| failure(&path, e))?;
         }
