@@ -67,6 +67,19 @@ fn image(url: &str, ticket: &str, change: &str) -> bool {
 }
 
 impl DesignOptions {
+    /// Named changes in evidence order. An empty iterator is a non-design
+    /// choice (such as Neither); `None` means the option does not exist.
+    #[must_use]
+    pub fn changes(&self, option: &str) -> Option<impl Iterator<Item = (&str, &[String])>> {
+        let changes = self.0.get(option)?;
+        Some(
+            changes
+                .0
+                .iter()
+                .map(|(name, urls)| (name.as_str(), urls.as_slice())),
+        )
+    }
+
     pub(super) fn same_repo(&self, origin: &crate::forge::Repo) -> bool {
         let Self(mapping) = self;
         mapping.0.iter().all(|(_, changes)| {
@@ -271,5 +284,25 @@ impl Question {
             proposal,
             approved_option,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DesignOptions;
+
+    #[test]
+    fn changes_preserve_evidence_order_and_distinguish_empty_from_missing() {
+        let options: DesignOptions = serde_json::from_str(
+            r#"{"A":{"zoom":["before","after"],"badge":["small"]},"Neither":{}}"#,
+        )
+        .expect("mapping");
+        let mut changes = options.changes("A").expect("pictured");
+        let (name, images) = changes.next().expect("first change");
+        assert_eq!(name, "zoom");
+        assert_eq!(images, ["before", "after"]);
+        assert_eq!(changes.next().expect("second change").0, "badge");
+        assert_eq!(options.changes("Neither").expect("empty").count(), 0);
+        assert!(options.changes("missing").is_none());
     }
 }

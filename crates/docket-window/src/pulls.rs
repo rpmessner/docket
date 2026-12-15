@@ -5,7 +5,7 @@ use send_back::Notice;
 mod forge;
 use forge::Pull;
 pub(crate) use forge::checkout;
-mod images;
+pub(super) mod images;
 mod refresh;
 use refresh::{Cache, Trigger};
 #[cfg(test)]
