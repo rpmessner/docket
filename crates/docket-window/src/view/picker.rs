@@ -274,7 +274,16 @@ impl Shell {
                 s.open_repo_badge(index, cx);
             }))
     }
+    fn marked_name(name: &str, label: Div, t: Theme) -> Div {
+        let mark = t.mark(name).map(crate::hit!(format!(
+            "project mark {name} {}",
+            name.chars().next().unwrap_or_default()
+        )));
+        row().min_w_0().gap(px(9.)).child(mark).child(label)
+    }
+
     fn project_label(&self, choice: &Choice, t: Theme, cx: Option<&Context<Self>>) -> Div {
+        let name = choice.label();
         let mut target = None;
         let mut warning = false;
         let counts = match choice {
@@ -284,27 +293,26 @@ impl Shell {
                     counts[0] = counts[0].saturating_add(self.waiting_count(i));
                     counts[2] = counts[2].saturating_add(self.pull_count(i).unwrap_or_default());
                 }
-                counts
+                return Self::project_badges(&name, counts, false, t);
             }
             Choice::Project(root) if self.parked(root) => [0; 4],
             Choice::Project(root) => {
-                let Some((i, repo)) = self
+                if let Some((i, repo)) = self
                     .model
                     .as_ref()
                     .and_then(|m| m.repos.iter().enumerate().find(|(_, r)| &r.root == root))
-                else {
-                    return Self::project_badges(&choice.label(), [0; 4], false, t);
-                };
-                if !repo.lists_pulls()
-                    || (!repo.watched() && self.coordinator_warning(root).is_some())
                 {
-                    warning = true;
+                    warning = !repo.lists_pulls()
+                        || (!repo.watched() && self.coordinator_warning(root).is_some());
+                    target = cx.map(|cx| (i, cx));
+                    self.project_counts(i)
+                } else {
+                    [0; 4]
                 }
-                target = cx.map(|cx| (i, cx));
-                self.project_counts(i)
             }
         };
-        Self::project_count(&choice.label(), counts, warning, t, target)
+        let label = Self::project_count(&name, counts, warning, t, target);
+        Self::marked_name(&name, label, t)
     }
     pub(crate) fn project_badges(name: &str, counts: [usize; 4], warning: bool, t: Theme) -> Div {
         Self::project_count(name, counts, warning, t, None)
@@ -320,7 +328,13 @@ impl Shell {
         row()
             .min_w_0()
             .gap_1()
-            .child(div().min_w_0().truncate().child(name.to_owned()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .map(crate::hit!(format!("project text {name}")))
+                    .child(name.to_owned()),
+            )
             .when(warning, |d| {
                 d.child(div().text_color(rgb(t.needs_you)).child("!"))
             })
@@ -360,7 +374,8 @@ impl Shell {
         } else {
             Choice::Project(repo.root.clone())
         };
-        let button = |cx: &Context<Self>| {
+        let named = !self.all_projects() && !model.parked.contains(&repo.root);
+        let button = |cx: &Context<Self>, tight: bool| {
             t.button_frame("project-picker", false)
                 .h(px(28.))
                 .rounded(px(7.))
@@ -377,22 +392,31 @@ impl Shell {
                     if !self.all_projects() && model.parked.contains(&repo.root) {
                         div().child("Projects")
                     } else if !self.all_projects() && model.repos.len() <= 5 {
-                        div().min_w_0().truncate().child(current.label())
+                        let name = current.label();
+                        let label = div()
+                            .min_w_0()
+                            .truncate()
+                            .map(crate::hit!("picker text"))
+                            .child(name.clone());
+                        Self::marked_name(&name, label, t).when(tight, Styled::gap_1)
                     } else {
                         self.project_label(&current, t, None)
                     },
                 )
+                .when(tight, |b| b.px_0().gap_1())
                 .child(Icon::Down.draw(13., t.muted))
                 .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx)))
         };
         if model.repos.len() <= 5 {
-            let fixed = row().child(self.machine_bar(t, cx)).child(button(cx));
-            // Two gutters and the two gaps not included in the measured row.
-            let available = u32::from(self.size.width)
-                .saturating_sub(40)
-                .saturating_sub(width(fixed, window, cx));
-            // Compact picker padding from 14 to 4 on each side before scrolling.
-            let compact = available.saturating_add(20);
+            // Two gutters and three gaps around the spacer and scroller.
+            let budget = u32::from(self.size.width)
+                .saturating_sub(48)
+                .saturating_sub(width(self.machine_bar(t, cx), window, cx));
+            let natural = width(row().child(button(cx, false)), window, cx);
+            let compact = natural.saturating_sub(20);
+            // Tight picker: 18px mark, two 4px gaps, 27px text and 13px arrow.
+            let minimum = if named { compact.min(66) } else { compact };
+            let available = budget.saturating_sub(minimum);
             let mut needed = 0_u32;
             let mut whole = 0;
             let mut include = |item_width: u32| {
@@ -400,7 +424,7 @@ impl Shell {
                     needed = needed.saturating_add(8);
                 }
                 needed = needed.saturating_add(item_width);
-                if needed <= compact {
+                if needed <= available {
                     whole = needed;
                 }
             };
@@ -414,18 +438,21 @@ impl Shell {
                 switcher = switcher.child(self.repo_button(t, i, r, cx));
             }
             // Leave the next project entirely beyond the initial viewport.
-            if needed > compact && (whole > 0 || model.requests.is_empty()) {
+            if needed > available && (whole > 0 || model.requests.is_empty()) {
                 switcher = switcher.max_w(gpui::Pixels::from(whole));
             }
+            let room = budget.saturating_sub(needed);
+            let tight = named && room < compact;
             return header.child(div().flex_1()).child(switcher).child(
-                button(cx)
+                button(cx, tight)
                     .flex_none()
-                    .when(needed > available, Styled::px_1),
+                    .when(!tight && room < natural, Styled::px_1)
+                    .when(tight, |b| b.max_w(gpui::Pixels::from(room.max(minimum)))),
             );
         }
         let fixed = row()
             .child(self.machine_bar(t, cx))
-            .child(button(cx))
+            .child(button(cx, false))
             .children(
                 model
                     .requests
@@ -438,7 +465,7 @@ impl Shell {
             .saturating_sub(width(fixed, window, cx));
         let header = header.child(switcher).child(div().flex_1());
         self.shortcuts(header, model, available, window, cx)
-            .child(button(cx))
+            .child(button(cx, false))
     }
     pub(super) fn project_menu(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
         let menu = self.picker.menu.as_ref()?;
