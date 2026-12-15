@@ -6,7 +6,7 @@ use gpui::{
 };
 use std::io::{Read, Write};
 
-// Four 120px Board columns, three 12px gaps and 16px gutters.
+// Clamp the divider in viewport coordinates, not the framed content widths.
 const TICKETS: u32 = 548;
 // Allow for list and row padding, pull metadata and the fixed Approve button.
 const DECISIONS: u32 = 300;
@@ -96,13 +96,10 @@ impl Shell {
                 .focus(window, cx);
         }
     }
-    pub(super) fn split_position(&self) -> Pixels {
-        Pixels::from(f64::from(self.ticket_width()))
-    }
     fn set_width(&mut self, width: u32) {
         let total = u32::from(self.size.width);
         let width = clamp(width, total);
-        if width != self.ticket_width() {
+        if width != self.split_x() {
             self.divider.share = width
                 .saturating_mul(FULL)
                 .saturating_add(total / 2)
@@ -150,7 +147,7 @@ impl Shell {
                 Effect::Remember => {
                     self.divider.start = self.divider.share;
                     self.divider.grab =
-                        i64::from(u32::from(x)).saturating_sub(i64::from(self.ticket_width()));
+                        i64::from(u32::from(x)).saturating_sub(i64::from(self.split_x()));
                 }
                 Effect::Preview => {
                     let width = i64::from(u32::from(x)).saturating_sub(self.divider.grab);
@@ -182,7 +179,7 @@ impl Shell {
                     && focus.is_focused(w)
                     && !self.divider.dragging() =>
             {
-                let width = self.ticket_width();
+                let width = self.split_x();
                 self.set_width(if e.keystroke.key == "left" {
                     width.saturating_sub(10)
                 } else {
@@ -195,12 +192,14 @@ impl Shell {
         cx.stop_propagation();
         cx.notify();
     }
+    fn divider_ink(&self, t: Theme) -> Option<u32> {
+        match self.divider.state {
+            State::Idle => None,
+            State::Hover => Some(t.accent),
+            State::Dragging => Some(t.foreground),
+        }
+    }
     pub(super) fn divider_view(&self, t: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let color = match self.divider.state {
-            State::Idle => t.border,
-            State::Hover => t.accent,
-            State::Dragging => t.foreground,
-        };
         let shell = cx.entity();
         // Observe the entire window: the pointer can outrun the moving hitbox.
         let monitor = canvas(
@@ -255,13 +254,14 @@ impl Shell {
             .absolute()
             .top_0()
             .bottom_0()
-            .left(self.split_position())
-            .ml(px(-4.))
-            .w(px(8.))
+            .left(Pixels::from(f64::from(
+                self.split_x().saturating_sub(Theme::HALF_GAP),
+            )))
+            .w(Theme::gap())
             .occlude()
             .cursor(CursorStyle::ResizeColumn)
             .when_some(self.divider_focus.as_ref(), InteractiveElement::track_focus)
-            .focus(|style| style.border_1().border_color(rgb(t.accent)))
+            .focus(|style| crate::kit::ring(style.border_1(), t))
             .map(crate::hit!("Divider"))
             .on_hover(cx.listener(|s, over: &bool, _, cx| {
                 if !s.divider.dragging() {
@@ -290,11 +290,11 @@ impl Shell {
             .child(
                 div()
                     .absolute()
-                    .left(px(4.))
+                    .left(Pixels::from(f64::from(Theme::HALF_GAP)))
                     .top_0()
                     .bottom_0()
                     .w_px()
-                    .bg(rgb(color)),
+                    .when_some(self.divider_ink(t), |d, ink| d.bg(rgb(ink))),
             )
             .child(monitor)
     }

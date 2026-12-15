@@ -362,7 +362,7 @@ impl Shell {
         };
         // Reclaim the gutters before shortening the name. Reserve space for
         // the prefix even when Builds includes a limit warning.
-        let compact = named && self.size.width < px(280.);
+        let compact = named && self.single_width() < 280;
         footer = footer.when(compact, |bar| bar.px_1().gap_1()).child(
             div()
                 .flex_1()
@@ -387,7 +387,7 @@ impl Shell {
                 })
                 .child(indicator.map(crate::hit!("build indicator")));
         }
-        Some(footer)
+        Some(t.frame(footer.mx(Theme::inset()), false))
     }
 }
 impl Render for Shell {
@@ -429,7 +429,7 @@ impl Render for Shell {
         self.check_start(cx);
         let mut header = row()
             .h(px(46.))
-            .px(px(12.))
+            .px(Theme::header_gutter(false))
             .bg(rgb(t.chrome))
             .child(self.machine_bar(t, cx));
         let mut body = self.panes(t, window, cx);
@@ -478,11 +478,11 @@ impl Render for Shell {
         self.root_keys(window, cx)
             .size_full()
             .gap_0()
-            .bg(rgb(t.chrome))
+            .map(|root| t.well(root))
             .font_family(ui_font)
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
-            .child(header)
+            .child(t.frame(header.mx(Theme::inset()), false))
             .children(self.machine_form(t, window, cx))
             .children(self.request_detail(t, cx))
             .child(notices)

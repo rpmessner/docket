@@ -1,4 +1,40 @@
 mod widgets;
+
+/// Frame dimensions in logical pixels. The resize target occupies the entire gap.
+impl Theme {
+    const INSET: u32 = 6;
+    const EDGE: u32 = 1;
+    const GAP: u32 = 8;
+    pub(super) const HALF_GAP: u32 = Self::GAP / 2;
+    pub(super) const SPLIT_TRIM: u32 = Self::INSET + Self::HALF_GAP;
+    pub(super) const BORDERS: u32 = Self::EDGE * 2;
+    pub(super) const SINGLE_TRIM: u32 = Self::INSET * 2 + Self::BORDERS;
+    pub(super) const HEADER_GUTTER: u32 = 12;
+    pub(super) const TAB_PAD: u32 = 13;
+    pub(super) const SNUG_TAB_PAD: u32 = 9;
+
+    pub(super) fn well(self, root: gpui::Div) -> gpui::Div {
+        use gpui::prelude::*;
+        root.py(Self::inset()).bg(gpui::rgb(self.well))
+    }
+    pub(super) fn header_gutter(snug: bool) -> gpui::Pixels {
+        let trim = if snug { Self::SINGLE_TRIM / 2 } else { 0 };
+        gpui::Pixels::from(f64::from(Self::HEADER_GUTTER.saturating_sub(trim)))
+    }
+
+    pub(super) fn inset() -> gpui::Pixels {
+        gpui::Pixels::from(f64::from(Self::INSET))
+    }
+    pub(super) fn gap() -> gpui::Pixels {
+        gpui::Pixels::from(f64::from(Self::GAP))
+    }
+    pub(super) fn frame(self, d: gpui::Div, active: bool) -> gpui::Div {
+        use gpui::prelude::*;
+        d.rounded(gpui::px(9.))
+            .border(gpui::Pixels::from(f64::from(Self::EDGE)))
+            .border_color(gpui::rgb(if active { self.accent } else { self.border }))
+    }
+}
 #[cfg(test)]
 pub(crate) use widgets::pin_input_font;
 pub(crate) use widgets::{Icon, font, mono, prose_fonts};

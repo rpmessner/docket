@@ -41,6 +41,22 @@ impl Item {
     }
 }
 
+// Keep the leading tab stable while dragging. Trade trailing padding
+// for another whole tab only if that actually saves a scroll.
+fn fit_tabs(widths: &mut Vec<(u32, u32)>, width: u32) -> bool {
+    let saving = (Theme::TAB_PAD - Theme::SNUG_TAB_PAD) * 2;
+    let mut compact = widths.clone();
+    for (tab, _) in compact.iter_mut().skip(1) {
+        *tab = tab.saturating_sub(saving);
+    }
+    let snug =
+        (0..widths.len()).any(|start| end(&compact, start, width) > end(widths, start, width));
+    if snug {
+        *widths = compact;
+    }
+    snug
+}
+
 // Keep checking through the last tab: fitting it frees the right chevron.
 // group() has two 4 px gutters. The tabs carry their own padding.
 fn end(widths: &[(u32, u32)], start: usize, width: u32) -> usize {
@@ -182,19 +198,14 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let width = u32::from(self.size.width);
-        let width = if self.split_visible() {
-            width.saturating_sub(self.ticket_width()).saturating_sub(1)
-        } else {
-            width
-        };
+        let width = self.decision_width();
         let items = self.decision_items();
         let active = items
             .iter()
             .position(|item| item.active)
             .unwrap_or_default();
         let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-        let widths: Vec<_> = items
+        let mut widths: Vec<_> = items
             .iter()
             .enumerate()
             .map(|(i, item)| {
@@ -207,6 +218,7 @@ impl Shell {
                 (tab, edge_width(hidden))
             })
             .collect();
+        let snug = fit_tabs(&mut widths, width);
         let visible = self.strip.visible(&widths, self.repo, active, width);
         let mut tabs = tab_row(t).flex_nowrap().map(crate::hit!("Decision strip"));
         if let Some(hidden) = items.get(..visible.start).filter(|h| !h.is_empty()) {
@@ -220,6 +232,9 @@ impl Shell {
             let event = item.event;
             let button = item
                 .button(t, i == active && !self.desk.layout.reading())
+                .when(snug && i != 0, |d| {
+                    d.px(Pixels::from(f64::from(Theme::SNUG_TAB_PAD)))
+                })
                 .when(i != active || self.desk.layout.reading(), |d| {
                     d.child(mark(cx, Subject::Tab(item.label, event)))
                 })

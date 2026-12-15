@@ -42,7 +42,7 @@ pub(crate) enum Kind {
     Tab,
 }
 
-fn ring<S: Styled>(d: S, t: Theme) -> S {
+pub(crate) fn ring<S: Styled>(d: S, t: Theme) -> S {
     d.border_color(rgb(t.foreground)).shadow(vec![
         gpui::BoxShadow::new(px(0.), px(0.), rgb(t.accent).into()).spread_radius(px(2.)),
     ])

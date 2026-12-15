@@ -167,6 +167,44 @@ fn decision_strip_scrolls_without_selecting_and_resize_reveals_selection() {
 }
 
 #[test]
+fn panel_edges_follow_the_active_side_and_reader() {
+    let mut s = Session::sized(1198., 828.);
+    let t = crate::theme::Theme::default();
+    for (hit, right) in [
+        ("List", false),
+        ("Questions", true),
+        ("List", false),
+        ("test-1.1", true),
+    ] {
+        s.hit(hit);
+        let gap = s.bounds("Divider");
+        assert_eq!(gap.size.width, px(8.));
+        assert_eq!(gap.center().x, px(779.));
+        let png = s.shell.update(&mut s.app, |shell, _| {
+            shell.scale = 1.;
+            shell.shot().unwrap()
+        });
+        let frame = image::load_from_memory(&png).unwrap().to_rgb8();
+        let (left, right) = if right {
+            (t.border, t.accent)
+        } else {
+            (t.accent, t.border)
+        };
+        for (x, color) in [(6, left), (774, left), (783, right), (1191, right)]
+            .into_iter()
+            .chain((775..783).map(|x| (x, t.well)))
+        {
+            let [_, red, green, blue] = color.to_be_bytes();
+            assert_eq!(
+                frame.get_pixel(x, 400).0,
+                [red, green, blue],
+                "{hit} at {x}"
+            );
+        }
+    }
+}
+
+#[test]
 fn divider_drag_clamps_live_and_cancel_restores_start() {
     let mut s = Session::open();
     assert_eq!(s.divider_x(), px(650.));
@@ -203,6 +241,30 @@ fn divider_remembers_share_and_double_click_resets_it() {
     s.release(900., 350.);
     assert_eq!(s.divider_x(), px(975.));
     assert_eq!(s.restart(1000.).divider_x(), px(650.));
+}
+
+#[test]
+fn divider_focus_ring_is_distinct_from_the_active_edge() {
+    let app = HeadlessAppContext::with_platform(
+        docket_platform::headless_text_system(),
+        std::sync::Arc::new(()),
+        docket_platform::current_headless_renderer,
+    );
+    let (shell, dir) = Session::fixture_shell();
+    let mut s = Session::with_app(app, shell, dir, 1000., 720.);
+    s.list_key("f6");
+    s.draw();
+    let scale = s
+        .app
+        .update_window(s.handle.into(), |_, w, _| w.scale_factor())
+        .unwrap();
+    let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
+    let t = crate::theme::Theme::default();
+    for (x, ink) in [(6., t.accent), (646., t.foreground), (653., t.foreground)] {
+        let [_, red, green, blue] = ink.to_be_bytes();
+        let pixel = frame.get_pixel(px(x).scale(scale).into(), px(350.).scale(scale).into());
+        assert_eq!(pixel.0, [red, green, blue, 255], "{x}");
+    }
 }
 
 #[test]
