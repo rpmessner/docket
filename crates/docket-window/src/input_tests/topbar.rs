@@ -106,15 +106,17 @@ fn sample(width: f32) -> Session {
 }
 
 #[test]
-#[ignore = "offscreen PR evidence"]
 fn topbar_capture() {
-    let output = std::path::PathBuf::from(std::env::var_os("TOPBAR_OUTPUT").unwrap());
+    let scratch = tempfile::tempdir().unwrap();
+    let output = std::env::var_os("TOPBAR_OUTPUT")
+        .map_or_else(|| scratch.path().to_path_buf(), std::path::PathBuf::from);
     for width in [658_u16, 1198] {
         let mut s = sample(f32::from(width));
         let png = s.shell.update(&mut s.app, |shell, _| {
             shell.scale = 1.;
             shell.shot().unwrap()
         });
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
         let dir = output.join(format!("topbar-{width}"));
         fs::create_dir_all(&dir).unwrap();
         docket_platform::save_capture(&dir.join("window.png"), &png).unwrap();
