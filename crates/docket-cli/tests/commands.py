@@ -483,6 +483,9 @@ esac
     def test_design_dispatch_across_worktrees(self):
         self.capacity_fixture()
         os.environ['HOME'] = str(self.root)
+        gh = self.root / 'gh'  # No pull listing: stay offline.
+        gh.write_text('#!/bin/sh\nexit 1\n')
+        gh.chmod(0o700)
         def git(*args):
             subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                             *args], cwd=self.root, check=True)
@@ -511,7 +514,7 @@ esac
                                  [rows[1 if reason else 0]])
                 cap = self.read('capacity', '--json', cwd=cwd)
                 self.assertEqual(cap['next'], [plain if reason else marked])
-                self.assertEqual(cap['excluded'], dict(building=0, held=0, waiting_on_you=0,
+                self.assertEqual(cap['excluded'], dict(building=0, held=0, in_review=0, waiting_on_you=0,
                                  needs_design=int(bool(reason)), waiting_for_slot=int(not reason)))
         check('missing')
         def accounts():
@@ -567,7 +570,7 @@ esac
             self.read('build-limit', str(slots), '--repo', '--owner')
             result = self.read('capacity', '--json')
             self.assertEqual(result['next'], expected)
-            self.assertEqual(result['excluded'], dict(held=1, waiting_on_you=2, building=1, needs_design=0,
+            self.assertEqual(result['excluded'], dict(held=1, in_review=0, waiting_on_you=2, building=1, needs_design=0,
                                                       waiting_for_slot=2 - slots))
 
     def test_capacity_respects_foreign_blocker(self):

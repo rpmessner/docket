@@ -77,13 +77,17 @@ impl Model {
                 })
                 .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created))
         });
-        let state = dispatch(
+        let mut state = dispatch(
             build.map(|b| b.turn),
             building,
             target,
             design,
-            question.is_some() || step.is_some() || pull.is_some(),
+            question.is_some() || step.is_some(),
+            pull.is_some(),
         );
+        if state == Pickup::InReview {
+            state = Pickup::WaitingOnYou;
+        }
         let reason = if state == Pickup::NeedsDesign {
             design.map(str::to_owned)
         } else if state == Pickup::Building {

@@ -59,6 +59,7 @@ pub enum Pickup {
     BuildError,
     Held,
     NeedsDesign,
+    InReview,
     WaitingOnYou,
     WaitingForSlot,
     Unclaimed,
@@ -84,6 +85,7 @@ impl Pickup {
             Self::BuildBlocked => "build_blocked",
             Self::BuildError => "build_error",
             Self::NeedsDesign => "needs_design",
+            Self::InReview => "in_review",
             Self::WaitingOnYou => "waiting_on_you",
             Self::WaitingForSlot => "waiting_for_slot",
             Self::Building | Self::Held | Self::Unclaimed => self.label(),
@@ -98,6 +100,7 @@ impl Pickup {
             Self::BuildError => "build error",
             Self::Held => "held",
             Self::NeedsDesign => "Needs design approval",
+            Self::InReview => "in review",
             Self::WaitingOnYou => "waiting on you",
             Self::WaitingForSlot => "waiting for a slot",
             Self::Unclaimed => "unclaimed",
@@ -126,10 +129,11 @@ pub fn classify_turn(
     question: bool,
     pull: bool,
 ) -> Pickup {
-    dispatch(turn, fallback, hold, None, question || pull)
+    dispatch(turn, fallback, hold, None, question, pull)
 }
 
 /// A design wait precedes generic asks, but never a build or explicit hold.
+/// An open pull alone is review, after every owner wait.
 #[must_use]
 pub fn dispatch(
     turn: Option<crate::herdr::Turn>,
@@ -137,8 +141,9 @@ pub fn dispatch(
     hold: Option<&str>,
     design: Option<&str>,
     ask: bool,
+    pull: bool,
 ) -> Pickup {
-    use Pickup::{Building, Held, NeedsDesign, Unclaimed, WaitingOnYou};
+    use Pickup::{Building, Held, InReview, NeedsDesign, Unclaimed, WaitingOnYou};
     let building = turn.map_or(fallback, |t| t == crate::herdr::Turn::Building);
     let owner = hold.is_some_and(|target| target == "owner" || ask_id(target));
     let rules = [
@@ -147,6 +152,7 @@ pub fn dispatch(
         (owner, WaitingOnYou),
         (design.is_some(), NeedsDesign),
         (ask, WaitingOnYou),
+        (pull, InReview),
     ];
     rules
         .into_iter()

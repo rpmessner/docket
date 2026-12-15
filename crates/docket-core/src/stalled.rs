@@ -54,7 +54,7 @@ pub struct Evidence<'a> {
 const RESCOPE_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
 
 impl Evidence<'_> {
-    fn direct(&self, id: &str, now: jiff::Timestamp, pull: Option<u64>) -> Option<Accounted> {
+    fn direct(&self, id: &str, now: jiff::Timestamp) -> Option<Accounted> {
         use crate::herdr::Turn;
         let build = self
             .terminals
@@ -105,7 +105,10 @@ impl Evidence<'_> {
                 reason: hold.reason.clone(),
             });
         }
-        pull.map(|pull| Accounted::InReview { pull }).or(build)
+        self.pulls
+            .get(id)
+            .map(|&pull| Accounted::InReview { pull })
+            .or(build)
     }
 }
 
@@ -193,11 +196,9 @@ pub fn account_at(
     evidence: &Evidence<'_>,
     now: jiff::Timestamp,
 ) -> BTreeMap<String, Accounted> {
-    // Capacity does not read pulls. Keep its queue order, then let review
-    // evidence win for the ticket itself without reallocating its slot.
     let waits = evidence.capacity.as_ref().map(|capacity| {
         capacity.slot_waits(repo, |ticket| {
-            evidence.direct(&ticket.id, now, None).is_none()
+            evidence.direct(&ticket.id, now).is_none()
                 && matches!(
                     crate::question::design_wait(ticket, evidence.questions),
                     Ok(None)
@@ -220,7 +221,7 @@ pub fn account_at(
                 id.clone(),
                 waiting(repo, ticket, &known, evidence.terminals.is_none()),
             );
-        } else if let Some(value) = evidence.direct(id, now, evidence.pulls.get(id).copied()) {
+        } else if let Some(value) = evidence.direct(id, now) {
             known.insert(id.clone(), value);
         } else if let Some(&why) = waits.as_ref().and_then(|map| map.get(id)) {
             known.insert(id.clone(), Accounted::WaitingForSlot { why });
@@ -281,9 +282,7 @@ mod tests {
             ("test-3", "t3", "build_error"),
             ("test-4", "t4", "building"),
         ] {
-            let result = evidence
-                .direct(id, jiff::Timestamp::UNIX_EPOCH, None)
-                .unwrap();
+            let result = evidence.direct(id, jiff::Timestamp::UNIX_EPOCH).unwrap();
             let row: Row = serde_json::from_slice(&serde_json::to_vec(&result).unwrap()).unwrap();
             assert_eq!(row.kind, kind);
             assert_eq!(row.terminal, terminal);
