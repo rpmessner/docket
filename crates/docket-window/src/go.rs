@@ -1,4 +1,5 @@
 //! Decisions → Work approvals. The finder owns the actual ticket reader, including documents.
+mod approved;
 mod new;
 use new::Receipt;
 mod pickup;
@@ -74,10 +75,10 @@ pub(super) fn wording(ticket: &docket_core::Ticket) -> Wording {
 }
 
 docket_fsm::machine! {
-    states { Idle, Writing, Done, Failed }
+    states { Idle, Writing, Done, Failed, Locked }
     events { Start, Saved, Cleared, Error }
     effects { Persist, Offer, Release, Explain }
-    refusals { Busy, NoWrite }
+    refusals { Busy, NoWrite, Building }
     transitions {
         Idle | Done | Failed + Start => Writing / [Persist];
         Writing + Saved => Done / [Offer];
@@ -86,9 +87,10 @@ docket_fsm::machine! {
     }
     refuse {
         Writing + Start => Busy;
-        Idle | Done | Failed + Saved => NoWrite;
-        Idle | Done | Failed + Cleared => NoWrite;
-        Idle | Done | Failed + Error => NoWrite;
+        Locked + Start => Building;
+        Idle | Done | Failed | Locked + Saved => NoWrite;
+        Idle | Done | Failed | Locked + Cleared => NoWrite;
+        Idle | Done | Failed | Locked + Error => NoWrite;
     }
 }
 
@@ -104,6 +106,7 @@ enum Preview {
 pub(super) struct Panel {
     pub(super) scroll: gpui::ScrollHandle,
     preview: Preview,
+    disclosure: approved::Disclosure,
     receipt: Option<Receipt>,
     // Keep the clicked row in place until the watch catches up, then offer Undo in the bar.
     inline: Option<(usize, String)>,
@@ -125,11 +128,14 @@ impl Panel {
     }
 }
 
+#[derive(Clone)]
 enum Action {
     Approve(String),
     Keep(String),
     Mark(usize, String),
     All(BTreeSet<String>),
+    Remove(String),
+    Park(String),
     Undo,
 }
 
@@ -146,7 +152,30 @@ impl Shell {
     }
 
     fn go_action(&mut self, action: &Action, cx: &mut Context<Self>) {
-        let Ok(start) = step(self.go.state(), Event::Start) else {
+        use docket_core::question::delivery::Wake;
+        let notice = match (action, &self.go.receipt) {
+            (Action::Remove(id), _) => Some(Wake::RemovedGo(id.clone())),
+            (Action::Park(id), _) => {
+                Some(Wake::Triage(id.clone(), Some(docket_core::Triage::Park)))
+            }
+            (Action::Undo, Some(Receipt::Withdrawn(id, _, _))) => {
+                Some(Wake::Triage(id.clone(), None))
+            }
+            _ => None,
+        };
+        let state = match action {
+            Action::Remove(id) | Action::Park(id) => self
+                .model
+                .as_ref()
+                .and_then(|m| m.repos.get(self.repo)?.readable()?.get(id))
+                .map_or(State::Locked, |ticket| self.withdrawal_state(ticket)),
+            Action::Approve(_)
+            | Action::Keep(_)
+            | Action::Mark(..)
+            | Action::All(_)
+            | Action::Undo => self.go.state(),
+        };
+        let Ok(start) = step(state, Event::Start) else {
             return;
         };
         if !start.effects.contains(&Effect::Persist) {
@@ -167,6 +196,12 @@ impl Shell {
             match effect {
                 Effect::Explain => self.go.error = result.as_ref().err().cloned(),
                 Effect::Offer | Effect::Release => {
+                    if let Some(wake) = notice
+                        && let Some(model) = &self.model
+                        && let Some(checkout) = model.repos.get(self.repo)
+                    {
+                        Self::wake(&checkout.root, model.coordinator(&checkout.root), wake, cx);
+                    }
                     self.last_batch = Some(Instant::now());
                     self.go.inline = if let Action::Mark(index, id) = action {
                         Some((*index, id.clone()))
@@ -212,10 +247,31 @@ impl Shell {
             match effect {
                 batch::Effect::Clear => {
                     let receipt = self.go.receipt.as_ref().ok_or("Undo expired.")?;
-                    receipt.undo(repo).map_err(failed)?;
+                    receipt.undo(repo, self.live.as_ref()).map_err(failed)?;
                 }
                 batch::Effect::Write => {
                     let ids = match action {
+                        Action::Remove(id) | Action::Park(id) => {
+                            let park = matches!(action, Action::Park(_));
+                            let saved = repo
+                                .withdraw_approval(id, park, self.live.as_ref(), Role::Owner)
+                                .map_err(failed)?;
+                            let message = if let Some(source) = repo.go_source(id) {
+                                format!(
+                                    "Removed your Go. Still approved through epic {}.",
+                                    source.id
+                                )
+                            } else if !park {
+                                format!("Removed Go and moved {id} to Backlog.")
+                            } else {
+                                format!("Moved {id} to Backlog and removed Go.")
+                            };
+                            return Ok(Some(Receipt::Withdrawn(
+                                id.clone(),
+                                message,
+                                Box::new(saved),
+                            )));
+                        }
                         Action::Approve(id) => {
                             return Receipt::approve(repo, id).map(Some).map_err(failed);
                         }
@@ -256,7 +312,8 @@ mod tests {
                 let change = step(from, row.event);
                 assert_eq!(
                     change.is_ok(),
-                    (from == State::Writing) != (row.event == Event::Start)
+                    from != State::Locked
+                        && (from == State::Writing) != (row.event == Event::Start)
                 );
                 assert_eq!(
                     change.is_ok_and(|s| s.effects.contains(&Effect::Offer)),

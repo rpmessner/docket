@@ -156,12 +156,24 @@ impl Shell {
                         .when_some(question, |d, q| {
                             let id = q.header.id.clone();
                             let root = repo.root.clone();
+                            let key_target = (root.clone(), id.clone());
                             d.child(
                                 t.compact_button(
                                     SharedString::from(format!("design-{id}")),
                                     "Open question".into(),
                                     true,
                                 )
+                                .focusable()
+                                .tab_stop(true)
+                                .map(crate::hit!(format!("Open question {}", row.ticket.id)))
+                                .on_key_down(cx.listener(
+                                    move |s, e: &gpui::KeyDownEvent, _, cx| {
+                                        if super::approved::activate(e) {
+                                            s.ticket_question(&key_target.0, &key_target.1, cx);
+                                            cx.stop_propagation();
+                                        }
+                                    },
+                                ))
                                 .on_click(cx.listener(
                                     move |s, _, _, cx| {
                                         s.ticket_question(&root, &id, cx);
@@ -210,6 +222,7 @@ impl Shell {
             rows.insert((*index).min(rows.len()), ticket);
         }
         let mut panel = column()
+            .on_key_down(cx.listener(Self::approval_tab))
             .flex_1()
             .min_h_0()
             .text_sm()
@@ -218,7 +231,7 @@ impl Shell {
             .children(self.epic_message(repo, t, cx))
             .children(self.park_message((&repo.root, Go), t, cx));
         let stalled = self.stalled(repo);
-        let mut ids: BTreeSet<_> = stalled.iter().map(|row| &row.id).collect();
+        let ids: BTreeSet<_> = stalled.iter().map(|row| &row.id).collect();
         let mut approved = self.approved(repo);
         let mut designs: std::collections::BTreeMap<_, _> = approved
             .iter()
@@ -226,10 +239,7 @@ impl Shell {
             .filter_map(|r| Some((r.ticket.id.as_str(), self.design_notice(repo, r, t, cx)?)))
             .collect();
         panel = panel.children(self.limit_notice(repo, &approved, t));
-        approved.retain(|row| {
-            !ids.contains(&row.ticket.id) && repo.finished_epic(&row.ticket.id).is_none()
-        });
-        ids.extend(approved.iter().map(|row| &row.ticket.id));
+        self.include_blocked(repo, &mut approved);
         let mut blocked = approved_waits(repo);
         blocked.retain(|(ticket, _)| !ids.contains(&ticket.id));
         let mut sections = self.new_and_finished_rows(repo, t, cx);
@@ -238,6 +248,7 @@ impl Shell {
             && approved.is_empty()
             && blocked.is_empty()
             && stalled.is_empty()
+            && !matches!(self.go.receipt, Some(super::Receipt::Withdrawn(..)))
         {
             panel = panel.child(Self::empty_go(repo, t));
         }
@@ -252,8 +263,18 @@ impl Shell {
             };
             self.go_row(repo, ticket, index, &age, t, cx)
         });
-        if split > 0 && (!sections.is_empty() || split < rows.len() || !stalled.is_empty()) {
-            sections.push(heading("Awaiting approval"));
+        if split > 0 {
+            sections.push(
+                heading("Awaiting approval")
+                    .gap_2()
+                    .rounded_md()
+                    .bg(rgb(t.surface))
+                    .child(
+                        div()
+                            .text_color(rgb(t.needs_you))
+                            .child(ready_ids.len().to_string()),
+                    ),
+            );
         }
         if !ready_ids.is_empty() {
             sections.push(self.go_bar(t, ready_ids, cx));
@@ -270,12 +291,7 @@ impl Shell {
             sections.push(heading("Blocked, awaiting approval"));
             sections.extend(decisions);
         }
-        if !approved.is_empty() {
-            sections.push(heading("Approved").pb_1());
-            for row in &approved {
-                sections.push(self.approved_row(repo, row, t, cx));
-            }
-        }
+        sections.extend(self.approved_section(repo, &approved, t, cx));
         Self::blocked_rows(&mut sections, blocked, t, cx);
         panel.child(
             div()
@@ -453,7 +469,7 @@ impl Shell {
         }
     }
 
-    fn approved_row(
+    pub(super) fn approved_row(
         &self,
         repo: &Repository,
         row: &super::pickup::Approved<'_>,
@@ -462,12 +478,12 @@ impl Shell {
     ) -> Div {
         let id = row.ticket.id.clone();
         let design = self.design_notice(repo, row, t, cx);
-        let label = row.state.label();
+        let state = graph::state(repo, row.ticket, self.live.as_ref());
         let trial = self.trial_card(&id, GoText, t, cx);
         let go = super::wording(row.ticket).label.filter(|_| trial.is_none());
         let title = div()
             .id(SharedString::from(format!("approved-{id}")))
-            .map(crate::hit!(format!("{label} {id}")))
+            .map(crate::hit!(format!("{} {id}", row.state.label())))
             .cursor_pointer()
             .text_color(rgb(t.foreground))
             .hover(Styled::underline)
@@ -480,22 +496,17 @@ impl Shell {
         column()
             .px_3()
             .py_2()
+            .border_b_1()
+            .border_color(rgb(t.border))
             .child(
-                div()
+                line()
                     .text_xs()
                     .text_color(rgb(if row.warning.is_some() {
                         t.needs_you
                     } else {
                         t.muted
                     }))
-                    .child(GoText.plain(
-                        cx,
-                        if design.is_some() {
-                            row.ticket.id.clone()
-                        } else {
-                            format!("{} · {label}", row.ticket.id)
-                        },
-                    ))
+                    .child(GoText.plain(cx, row.ticket.id.clone()))
                     .when_some(go, |d, label| {
                         d.child(
                             line()
@@ -505,6 +516,9 @@ impl Shell {
                                 .child(Icon::Approved.draw(13., t.closed))
                                 .child(label),
                         )
+                    })
+                    .when(design.is_none(), |d| {
+                        d.child(self.approval_badge(repo, row, t))
                     }),
             )
             .child(title)
@@ -515,6 +529,10 @@ impl Shell {
                 |d, reason| d.child(GoText.plain(cx, reason)),
             )
             .children(design)
+            .when_some(
+                wait_line(repo, row.ticket, state).filter(|_| state == State::Blocked),
+                |d, why| d.child(GoText.plain(cx, why)),
+            )
             .children(trial)
             .when_some(row.owner_step.clone(), |c, step| {
                 c.child(
@@ -537,6 +555,7 @@ impl Shell {
                         .child(GoText.plain(cx, text)),
                 )
             })
+            .child(self.withdrawal_controls(repo, row.ticket, t, cx))
     }
 
     fn go_bar(&self, t: Theme, ids: BTreeSet<String>, cx: &Context<Self>) -> Div {
@@ -593,11 +612,10 @@ impl Shell {
         bar
     }
     fn go_feedback(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        let receipt = self
-            .go
-            .receipt
-            .as_ref()
-            .filter(|_| self.go.inline.is_none());
+        let receipt =
+            self.go.receipt.as_ref().filter(|r| {
+                self.go.inline.is_none() && !matches!(r, super::Receipt::Withdrawn(..))
+            });
         if receipt.is_none() && self.go.error.is_none() {
             return None;
         }
@@ -628,9 +646,18 @@ impl Shell {
                 }),
         )
     }
-    fn go_undo(t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+    pub(super) fn go_undo(t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
         t.button("undo-waiting", "Undo".into(), false)
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(|s| s.border_1().border_color(rgb(t.accent)))
             .map(crate::hit!("Undo Go"))
+            .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
+                if super::approved::activate(e) {
+                    s.go_action(&Action::Undo, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .on_click(cx.listener(|s, _, _, cx| s.go_action(&Action::Undo, cx)))
     }
     pub(super) fn go_title(ticket: &Ticket, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
