@@ -498,7 +498,11 @@ impl Viewport {
         let bar = if self.on_map() {
             self.map.map_bar(t, cx)
         } else {
+            // Keep the existing batch action first in Graph's tab order.
             self.focus_bar(t, diagram, shell.ticket_width(), cx)
+                .tab_group()
+                .tab_index(1)
+                .tab_stop(false)
         };
         self.content(bar.flex_none(), t, diagram, shell, cx)
     }

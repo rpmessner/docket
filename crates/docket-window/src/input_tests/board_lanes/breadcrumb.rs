@@ -38,6 +38,13 @@ fn keyboard_jump_and_escape() {
     key(&mut s, "enter");
     assert!(!s.visible("Jump to docket-dnc.37"));
     assert_eq!(s.state().epic.as_deref(), Some("docket-dnc.37"));
+    s.hit("Next epic");
+    key(&mut s, "shift-tab");
+    key(&mut s, "space");
+    assert!(s.visible("Jump to docket-dnc.37"));
+    key(&mut s, "up");
+    key(&mut s, "enter");
+    assert!(s.visible("2 of 6"));
     s.hit("Previous epic");
     assert!(s.visible("1 of 6"));
 }
@@ -73,7 +80,8 @@ fn zoom_matches_wheel_and_reset_restores_fit() {
 fn graph_control_geometry() {
     let [(id, _, _, [_, _, _, long, _]), ..] = DATA;
     assert_eq!(long.len(), 160);
-    for width in [480., 548., 658., 1198.] {
+    // 550 framed pixels give the same 536px content as the minimum split pane.
+    for width in [480., 548., 550., 658., 1198.] {
         let mut s = sample(width, false, &[(id, long, "bwbrd", [long; 5])], 760.);
         s.graph();
         check_row(&mut s, width);
@@ -105,9 +113,11 @@ fn check_row(s: &mut Session, width: f32) {
     let counts = s.bounds("Graph counts");
     let nav = s.bounds("Graph navigation");
     let zoom = s.bounds("Graph zoom");
+    let pane = s.bounds("Graph surface");
+    assert!(s.bounds("Epic map").left() >= pane.left());
     assert!(s.bounds("Epic map").right() <= title.left());
     assert!(title.right() <= counts.left() && counts.right() <= px(width));
-    assert!(nav.right() <= zoom.left() && zoom.right() <= px(width));
+    assert!(nav.right() <= zoom.left() && zoom.right() <= pane.right());
     if width >= 548. {
         assert!(counts.right() <= nav.left());
         assert_eq!(title.center().y.round(), zoom.center().y.round());

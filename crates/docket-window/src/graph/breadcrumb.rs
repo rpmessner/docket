@@ -6,6 +6,8 @@ use crate::{
     theme::Icon,
 };
 mod jump;
+
+const SINGLE_ROW: u32 = 530;
 pub(super) use jump::Jump;
 
 fn counts(t: Theme, d: &Diagram, compact: bool) -> Div {
@@ -268,8 +270,9 @@ impl Viewport {
             .px_4()
             .py(px(6.))
             .whitespace_nowrap()
+            .when(width < 660, |row| row.px(px(9.)))
             .when(tight, |row| row.gap_1().px_2());
-        if width < 548 {
+        if width < SINGLE_ROW {
             div()
                 .flex()
                 .flex_col()

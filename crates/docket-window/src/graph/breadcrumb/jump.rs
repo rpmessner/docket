@@ -244,11 +244,11 @@ impl Viewport {
                 .absolute()
                 .top_0()
                 .pt(px(40.))
-                .when(width >= 548, |p| {
+                .when(width >= SINGLE_ROW, |p| {
                     p.right_0()
                         .w(pixels(i64::from(width.saturating_sub(190).min(460))))
                 })
-                .when(width < 548, |p| {
+                .when(width < SINGLE_ROW, |p| {
                     p.left_0().w(pixels(i64::from(width.saturating_sub(24))))
                 })
                 .on_mouse_down_out(cx.listener(|s, _, _, cx| {
