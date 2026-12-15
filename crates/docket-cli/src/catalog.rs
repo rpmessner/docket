@@ -71,7 +71,17 @@ const ASK: &[Flag] = &[
     (
         "--kind",
         "KIND",
-        "Required. confirm, choice, multi or text.",
+        "Required. confirm, choice, design, multi or text.",
+    ),
+    (
+        "--design-options",
+        "JSON",
+        "Design only. Map each option to change names and their image URL arrays.",
+    ),
+    (
+        "--supersedes",
+        "ID",
+        "Design only. Replace the current answered or withdrawn proposal.",
     ),
     ("--title", "TEXT", "Required. Short decision title."),
     ("--ask", "TEXT", "Required. Full question for the owner."),
@@ -802,7 +812,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "question new",
         "Record a question for the owner.",
         "[options]",
-        "For merges, open the pull request with try-it steps in the body, then stop.\nThe owner clicks Approve on the Pull requests tab. If the repo isn't listed,\nname the pull request in chat or ask for the repo to be added.\nDo not file a question. --pull is refused, as is a GitHub pull request URL\nin the title, ask or evidence with merge, approve, land or ship in the title\nor ask.\nSee docket --skill for verification.\n\nUse confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.",
+        "For merges, open the pull request with try-it steps in the body, then stop.\nThe owner clicks Approve on the Pull requests tab. If the repo isn't listed,\nname the pull request in chat or ask for the repo to be added.\nDo not file a question. --pull is refused, as is a GitHub pull request URL\nin the title, ask or evidence with merge, approve, land or ship in the title\nor ask.\nSee docket --skill for verification.\n\nUse confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.\nFor design, name each change in the ask and list each pinned GitHub PNG\nas --evidence in option and change order. See docket --skill.",
         ASK,
         [
             "question new --ticket app-1 --kind choice --title 'Format' \\\n    --ask 'Which format?' --option CSV --option JSON --recommend CSV --evidence app-1",

@@ -238,9 +238,58 @@ pub fn pull_identity(url: &str) -> Option<(&str, u64)> {
     (valid_slug(repo) && n > 0 && number == n.to_string()).then_some((repo, n))
 }
 
+/// Only unambiguous checkout spellings, not every displayable remote.
+pub(crate) fn design_origin(url: &str) -> Option<Repo> {
+    let origin = url.trim_end_matches('/');
+    let Remote::Hosted(repo) = Remote::parse(origin) else {
+        return None;
+    };
+    let base = origin.strip_suffix(".git").unwrap_or(origin);
+    (base == repo.home()
+        || base == format!("git@github.com:{}", repo.slug())
+        || base == format!("ssh://git@github.com/{}", repo.slug()))
+    .then_some(repo)
+}
+
+/// Return the repository and relative path stem of a commit-pinned PNG.
+pub(crate) fn design_asset(url: &str) -> Option<(&str, &str)> {
+    let rest = url.strip_prefix(WEB)?;
+    let (end, _) = rest.match_indices('/').nth(1)?;
+    let (slug, path) = rest.split_at(end);
+    let (sha, file) = path.strip_prefix("/blob/")?.split_once('/')?;
+    let stem = file.strip_suffix(".png?raw=true")?;
+    (valid_slug(slug)
+        && sha.len() == 40
+        && sha
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+    .then_some((slug, stem))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn design_assets_are_pinned_to_a_hosted_repository() {
+        let url = "https://github.com/demo/blob/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/test-1/blob/a.png?raw=true";
+        assert_eq!(design_asset(url), Some(("demo/blob", "test-1/blob/a")));
+        assert_eq!(design_asset(&url.replace("aaaa", "AAAA")), None);
+        assert_eq!(design_asset(&url.replace("?raw=true", "")), None);
+        for origin in [
+            "https://github.com/demo/blob.git",
+            "git@github.com:demo/blob",
+            "ssh://git@github.com/demo/blob.git",
+        ] {
+            assert_eq!(design_origin(origin).expect("origin").slug(), "demo/blob");
+        }
+        for bad in [
+            "https://github.com@other.test/demo/blob",
+            "https://github.com:other/demo/blob",
+            "git@github.com:demo/..",
+        ] {
+            assert_eq!(design_origin(bad), None);
+        }
+    }
     #[test]
     fn checkout_links() {
         for url in [
