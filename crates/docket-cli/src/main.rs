@@ -176,6 +176,9 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                 }
             }
         }
+        Job::Read if matches!(args.cmd.path, "pull verify-design" | "pull check-body") => {
+            return pull::verify(&args.words, json);
+        }
         Job::Read if args.cmd.path == "pull show" => {
             let url = args
                 .words
