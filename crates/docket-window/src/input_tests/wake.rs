@@ -344,7 +344,7 @@ fn watch_listing(with_new_pull: bool) -> String {
         original
     };
     format!(
-        "case $4 in */gamma) echo '{gamma}' ;; */delta) echo '{}' ;; *) echo '[]' ;; esac",
+        "case $4 in */gamma) printf '%s' '{gamma}' ;; */delta) printf '%s' '{}' ;; *) echo '[]' ;; esac",
         SAMPLE.replace("alpha", "delta")
     )
 }
@@ -2148,7 +2148,7 @@ if test -f "$TMPDIR/old"; then
 fi
 echo 'Terminal t42 is gone.' >&2
 echo 'extra detail' >&2
-mv "$TMPDIR/root" "$TMPDIR/gone"
+/bin/mv "$TMPDIR/root" "$TMPDIR/gone"
 exit 1"#,
     );
     fs::rename(bin.join("gh"), launcher).expect("launcher");

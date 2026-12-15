@@ -37,8 +37,13 @@ mod tests {
             .expect("git");
         assert!(result.status.success(), "{result:?}");
     }
+    // Git reports the physical checkout even when TMPDIR goes through /var.
+    fn checkout_dir() -> TempDir {
+        tempfile::tempdir_in(std::env::temp_dir().canonicalize().expect("temp root"))
+            .expect("checkout")
+    }
     fn fixture() -> TempDir {
-        let dir = tempfile::tempdir().expect("fixture");
+        let dir = checkout_dir();
         git(dir.path(), &["init", "-q"]);
         fs::create_dir(dir.path().join("tickets")).expect("tickets");
         put(dir.path().join("docket.toml"), "prefix='ex'\n").expect("config");
@@ -140,7 +145,8 @@ mod tests {
         put(root.join("docket.toml"), "").expect("empty config");
         error(&["new", "First"], example);
     }
-    #[cfg(unix)]
+    // APFS rejects the invalid byte before docket can inspect the file.
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn all_reports_non_utf8_paths_instead_of_treating_them_as_deleted() {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
@@ -634,7 +640,7 @@ mod tests {
 
     #[test]
     fn registry_merges_local_paths_by_key_and_resolves_from_outside_git() {
-        let dir = tempfile::tempdir().expect("outside");
+        let dir = checkout_dir();
         let root = dir.path();
         put(
             root.join("foreman.toml"),
@@ -687,7 +693,7 @@ mod tests {
 
     #[test]
     fn inferred_build_prefix_must_match_and_unreadable_config_is_not_absent() {
-        let dir = tempfile::tempdir().expect("checkout");
+        let dir = checkout_dir();
         let root = dir.path();
         git(root, &["init", "-q"]);
         fs::create_dir(root.join("tickets")).expect("tickets");

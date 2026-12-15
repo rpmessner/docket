@@ -746,16 +746,25 @@ esac
     @unittest.skipUnless(os.name == "posix", "PTY requires POSIX")
     def test_terminal_text_and_forced_json(self):
         import pty
+        import select
         self.put("test-1")
         for force_json in (False, True):
             master, slave = pty.openpty()
             try:
                 args = [BINARY, "show", "test-1"] + (["--json"] if force_json else [])
                 process = subprocess.Popen(args, cwd=self.root, stdout=slave, stderr=subprocess.PIPE)
-                os.close(slave)
                 process.communicate(timeout=10)
                 self.assertEqual(process.returncode, 0)
-                output = os.read(master, 65536).decode()
+                # Darwin can discard unread output when the last slave closes.
+                # The writer has exited, so drain queued bytes without waiting for EOF.
+                output_bytes = bytearray()
+                self.assertTrue(select.select([master], [], [], 10)[0], "no terminal output")
+                while select.select([master], [], [], 0)[0]:
+                    chunk = os.read(master, 65536)
+                    if not chunk:
+                        break
+                    output_bytes.extend(chunk)
+                output = output_bytes.decode()
                 if force_json:
                     self.assertEqual(json.loads(output)["id"], "test-1")
                 else:
@@ -763,6 +772,7 @@ esac
                     self.assertIn("Hello.", output)
                     self.assertFalse(output.startswith("{"))
             finally:
+                os.close(slave)
                 os.close(master)
 
 

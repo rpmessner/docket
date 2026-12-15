@@ -415,6 +415,12 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
         let root = dir.path();
         fixture(root);
         assert_eq!(report(root, "stalled").skipped.len(), 2);
+        // BSD script takes the command as argv after the transcript file;
+        // util-linux requires a shell command and -e to return its status.
+        #[cfg(target_os = "macos")]
+        let args = ["-q", "/dev/null", env!("CARGO_BIN_EXE_docket"), "stalled"];
+        #[cfg(not(target_os = "macos"))]
+        let args = ["-qec", "\"$DOCKET\" stalled", "/dev/null"];
         let out = Command::new("script")
             .current_dir(root)
             .env("SHELL", "/bin/sh")
@@ -423,7 +429,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             .env("XDG_RUNTIME_DIR", root)
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .env("DOCKET", env!("CARGO_BIN_EXE_docket"))
-            .args(["-qec", "\"$DOCKET\" stalled", "/dev/null"])
+            .args(args)
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");

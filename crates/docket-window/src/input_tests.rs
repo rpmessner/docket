@@ -254,10 +254,11 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
         r#""body":"""#,
         &format!(r#""body":"{}""#, "Paragraph.\\n\\n".repeat(50)),
     );
+    // Some shells expand JSON backslash escapes in echo's arguments.
     stub(
         s.dir.path(),
         &format!(
-            "case $PWD in */beta) echo '{}' ;; *) echo '{long}' ;; esac",
+            "case $PWD in */beta) printf '%s' '{}' ;; *) printf '%s' '{long}' ;; esac",
             SAMPLE.replace("alpha", "beta")
         ),
     );
@@ -283,7 +284,7 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     let store = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
     assert_approved(&store, "https://github.com/demo/beta/pull/7", HEAD);
     assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 1);
-    stub(s.dir.path(), &format!("echo '{long}'"));
+    stub(s.dir.path(), &format!("printf '%s' '{long}'"));
     s.hit("alpha");
     s.draw();
     assert_eq!(s.state().screen, "PullReading");
@@ -355,7 +356,7 @@ fn pull_list_and_card_scroll_survive_switching_decision_tabs() {
         })
         .collect::<Vec<_>>()
         .join(",");
-    stub(s.dir.path(), &format!("echo '[{rows}]'"));
+    stub(s.dir.path(), &format!("printf '%s' '[{rows}]'"));
     s.hit("Pull requests");
     s.draw();
     s.shell.update(&mut s.app, |shell, _| {
@@ -544,8 +545,18 @@ impl Session {
     fn open() -> Self {
         Self::sized(1000., 720.)
     }
+    fn assert_primary(&mut self, text: &str) {
+        let primary = self.app.update(|cx| docket_platform::primary_text(cx));
+        assert_eq!(
+            primary.as_deref(),
+            cfg!(target_os = "linux").then_some(text)
+        );
+    }
+
     fn sized(width: f32, height: f32) -> Self {
-        let dir = tempfile::tempdir().expect("state");
+        // Match the physical roots returned by Git and evidence routing.
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().expect("temp root"))
+            .expect("state");
         let mut shell = Shell::empty(Some(Journal(dir.path().to_owned())));
         shell.pulls.path = Some(dir.path().into());
         let mut model = Model::default();
@@ -1623,7 +1634,7 @@ fn pull_card_renders_screenshot_pair_and_opens_viewer() {
     stub(
         s.dir.path(),
         &format!(
-            "if [ \"$1\" = api ]; then exec /usr/bin/dd if={} status=none; fi\nprintf '%s' '{data}'",
+            "if [ \"$1\" = api ]; then exec /bin/cat '{}'; fi\nprintf '%s' '{data}'",
             png.display()
         ),
     );
@@ -2072,6 +2083,13 @@ fn confirm_card_publishes_from_a_real_pointer_click() {
         1
     );
 }
+// Linux queues the write synchronously; FSEvents delivers batches later.
+const WATCH_GRACE: Duration = if cfg!(target_os = "macos") {
+    Duration::from_secs(5)
+} else {
+    Duration::ZERO
+};
+
 #[test]
 fn inactive_repo_badge_tracks_asks_and_answers_without_switching() {
     use docket_core::question::Action;
@@ -2106,8 +2124,18 @@ fn inactive_repo_badge_tracks_asks_and_answers_without_switching() {
         Shell::watch_questions(feed, cx)
     });
     session.draw();
-    session.wait(50);
-    session.draw();
+    // Native events arrive on wall time; only the 40 ms debounce uses
+    // GPUI's virtual clock. Pump both until the badge actually changes.
+    let started = std::time::Instant::now();
+    loop {
+        session.wait(50);
+        session.draw();
+        if started.elapsed() >= WATCH_GRACE
+            || session.state().waiting_by_repo.get(&alpha) != Some(&1)
+        {
+            break;
+        }
+    }
     counts(&mut session, 0);
     session.shell.update(&mut session.app, |s, _| {
         let model = s.model.as_ref().expect("snapshot");
