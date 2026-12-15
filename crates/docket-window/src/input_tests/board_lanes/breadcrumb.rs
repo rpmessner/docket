@@ -1,0 +1,192 @@
+use super::*;
+use crate::input_tests::kit::key;
+
+fn graph(width: f32) -> Session {
+    let mut data = DATA;
+    for (epic, states) in data
+        .iter_mut()
+        .zip(["bwbrd", "brbdb", "brbdd", "rrrdd", "drrrb", "rdddd"])
+    {
+        epic.2 = states;
+    }
+    let mut s = sample(width, false, &data, 760.);
+    s.graph();
+    assert_eq!(s.state().epic.as_deref(), Some("docket-q4a"));
+    s
+}
+
+#[test]
+fn jump_to_epic() {
+    let mut s = graph(658.);
+    s.hit("1 of 6");
+    s.hit("Jump to docket-dnc.37");
+    assert_eq!(s.state().epic.as_deref(), Some("docket-dnc.37"));
+    assert!(s.visible("2 of 6"));
+    s.copy_number("docket-dnc.37");
+}
+
+#[test]
+fn keyboard_jump_and_escape() {
+    let mut s = graph(658.);
+    s.hit("1 of 6");
+    key(&mut s, "down");
+    key(&mut s, "escape");
+    assert!(!s.visible("Jump to docket-dnc.37"));
+    key(&mut s, "enter");
+    assert!(s.visible("Jump to docket-dnc.37"));
+    key(&mut s, "down");
+    key(&mut s, "enter");
+    assert!(!s.visible("Jump to docket-dnc.37"));
+    assert_eq!(s.state().epic.as_deref(), Some("docket-dnc.37"));
+    s.hit("Previous epic");
+    assert!(s.visible("1 of 6"));
+}
+
+#[test]
+fn zoom_matches_wheel_and_reset_restores_fit() {
+    let mut s = graph(658.);
+    let fit = s.state();
+    for (name, direction, limit) in [("Zoom in", 1., 300), ("Zoom out", -1., 25)] {
+        let position = s.bounds("Graph surface").center().map(|v| v.floor());
+        s.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0., direction)),
+            ..Default::default()
+        }));
+        s.draw();
+        let wheel = s.state();
+        assert_ne!(wheel.zoom, fit.zoom);
+        s.hit("Reset view");
+        assert_eq!((s.state().zoom, s.state().pan), (fit.zoom, fit.pan));
+        s.hit(name);
+        assert_eq!((s.state().zoom, s.state().pan), (wheel.zoom, wheel.pan));
+        for _ in 0..21 {
+            s.hit(name);
+        }
+        assert_eq!(s.state().zoom, Some(limit));
+        s.hit("Reset view");
+        assert_eq!((s.state().zoom, s.state().pan), (fit.zoom, fit.pan));
+    }
+}
+
+#[test]
+fn graph_control_geometry() {
+    let [(id, _, _, [_, _, _, long, _]), ..] = DATA;
+    assert_eq!(long.len(), 160);
+    for width in [480., 548., 658., 1198.] {
+        let mut s = sample(width, false, &[(id, long, "bwbrd", [long; 5])], 760.);
+        s.graph();
+        check_row(&mut s, width);
+        s.hit("1 of 1");
+        let item = s.bounds("Jump to docket-dnc.37");
+        assert!(item.left() >= px(0.) && item.right() <= px(width));
+        let number = s.bounds("Menu number docket-dnc.37");
+        let name = s.bounds("Menu title docket-dnc.37");
+        let chips = s.bounds("Menu counts docket-dnc.37");
+        assert!(number.top() >= item.top() && number.bottom() <= name.top());
+        assert!(name.bottom() <= item.bottom() && name.left() >= item.left());
+        assert!(name.right() <= chips.left() && chips.right() <= item.right());
+        key(&mut s, "escape");
+        // A normal click replaces the whole Graph with the reader at narrow widths.
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.graph.apply(
+                crate::Event::Toggle,
+                Some("docket-dnc.37.17"),
+                &mut shell.selected,
+            );
+        });
+        s.draw();
+        check_row(&mut s, width);
+    }
+}
+
+fn check_row(s: &mut Session, width: f32) {
+    let title = s.bounds("Graph title");
+    let counts = s.bounds("Graph counts");
+    let nav = s.bounds("Graph navigation");
+    let zoom = s.bounds("Graph zoom");
+    assert!(s.bounds("Epic map").right() <= title.left());
+    assert!(title.right() <= counts.left() && counts.right() <= px(width));
+    assert!(nav.right() <= zoom.left() && zoom.right() <= px(width));
+    if width >= 548. {
+        assert!(counts.right() <= nav.left());
+        assert_eq!(title.center().y.round(), zoom.center().y.round());
+    } else {
+        assert!(counts.bottom() <= nav.top());
+    }
+    for (group, buttons) in [
+        (nav, ["Previous epic", "1 of 1", "Next epic"]),
+        (zoom, ["Zoom out", "Reset view", "Zoom in"]),
+    ] {
+        let mut end = group.left();
+        for label in buttons {
+            let b = s.bounds(label);
+            assert!(end <= b.left() && b.right() <= group.right());
+            assert!(group.top() <= b.top() && b.bottom() <= group.bottom());
+            end = b.right();
+        }
+    }
+    s.app.update(|cx| {
+        let (label, cell) = cx
+            .global::<Targets>()
+            .0
+            .iter()
+            .find(|(label, _)| label.starts_with("Graph text "))
+            .unwrap();
+        assert!(cell.left() >= title.left() && cell.right() <= title.right());
+        assert!(
+            cell.top() >= title.top() && cell.bottom() <= title.bottom(),
+            "{title:?} {cell:?}"
+        );
+        assert!(label.ends_with('…'), "{label} {cell:?}");
+    });
+}
+
+#[test]
+fn long_menu_scrolls_to_keyboard_choice() {
+    let ids: Vec<_> = (1..=18).map(|i| format!("a{i:02}")).collect();
+    let data: Vec<_> = ids
+        .iter()
+        .map(|id| (id.as_str(), "A long project", "bwbrd", ["Ticket"; 5]))
+        .collect();
+    let mut s = sample(658., false, &data, 760.);
+    s.graph();
+    s.hit("1 of 18");
+    key(&mut s, "up");
+    s.draw();
+    let last = s.bounds("Jump to docket-a18");
+    let panel = s.bounds("Epic menu");
+    assert!(last.bottom() <= panel.bottom() && last.top() >= panel.top());
+    key(&mut s, "enter");
+    assert!(s.visible("18 of 18"));
+    assert_eq!(s.state().epic.as_deref(), Some("docket-a18"));
+}
+
+#[test]
+#[ignore = "offscreen graph evidence"]
+fn graph_capture() {
+    for width in [658_u16, 1198] {
+        let mut s = graph(f32::from(width));
+        s.hit("Next epic");
+        assert_eq!(s.state().epic.as_deref(), Some("docket-dnc.37"));
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../.pi/graph-{width}"));
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["after.png", "menu.png"] {
+            if name == "menu.png" {
+                s.hit("2 of 6");
+            }
+            let png = s
+                .shell
+                .update(&mut s.app, |shell, _| {
+                    shell.scale = 1.;
+                    shell.graph.capture_motion = Some(false);
+                    let result = shell.shot();
+                    shell.graph.capture_motion = None;
+                    result
+                })
+                .unwrap();
+            docket_platform::save_capture(&dir.join(name), &png).unwrap();
+        }
+    }
+}

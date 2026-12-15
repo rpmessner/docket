@@ -1,5 +1,6 @@
 //! The core owns the route. This view converts slots to pixels and handles gestures.
 pub(super) mod batch;
+mod breadcrumb;
 mod diagram;
 mod map;
 pub(super) use map::MapPosition;
@@ -72,12 +73,15 @@ impl Default for Camera {
     }
 }
 impl Camera {
+    const MIN: i64 = 25;
+    const MAX: i64 = 300;
+
     fn fit(frame: Pos, extent: Pos) -> Self {
         let ratio =
             |space: i64, length: i64| space.saturating_mul(100).checked_div(length).unwrap_or(100);
         let percent = ratio(frame.x, extent.x)
             .min(ratio(frame.y, extent.y))
-            .clamp(25, 100);
+            .clamp(Self::MIN, 100);
         let slack = difference(
             frame.map(|v| v.saturating_mul(100)),
             extent.map(|v| v.saturating_mul(percent)),
@@ -119,14 +123,14 @@ impl Camera {
         let steps = change.saturating_add(5000).div_euclid(10_000);
         self.zoom_to(anchor, self.percent.saturating_add(steps));
         self.pinch_remainder = match self.percent {
-            25 if change < 0 => 0,
-            300 if change > 0 => 0,
+            Self::MIN if change < 0 => 0,
+            Self::MAX if change > 0 => 0,
             _ => change.saturating_sub(steps.saturating_mul(10_000)),
         };
     }
     fn zoom_to(&mut self, anchor: Pos, percent: i64) {
         let old = self.percent;
-        self.percent = percent.clamp(25, 300);
+        self.percent = percent.clamp(Self::MIN, Self::MAX);
         if self.percent == old {
             return;
         }
@@ -157,6 +161,7 @@ docket_fsm::machine! {
 
 pub(super) struct Viewport {
     batch: batch::Batch,
+    jump: breadcrumb::Jump,
     pub(crate) map: crate::overview::Overview,
     projects: Option<Vec<crate::board::Project>>,
     #[cfg(test)]
@@ -181,6 +186,7 @@ impl Default for Viewport {
     fn default() -> Self {
         Self {
             batch: batch::Batch::default(),
+            jump: breadcrumb::Jump::default(),
             map: crate::overview::Overview::default(),
             projects: None,
             #[cfg(test)]
@@ -263,6 +269,7 @@ impl Viewport {
         if self.diagrams.is_some() {
             return None;
         }
+        self.jump.dismiss();
         let mut cancelled = None;
         self.diagrams = Some(graph::build(repo, None, live).map(|mut graph| {
             graph
@@ -317,9 +324,7 @@ impl Viewport {
         if self.on_map() {
             return None;
         }
-        let mut peers = self
-            .map
-            .group_items(self.diagrams(), self.diagram()?.summary.group);
+        let mut peers = self.peers(self.diagram()?);
         let (index, _) = if event == Nav::Previous {
             peers.rfind(|(i, _)| *i < self.current)
         } else {
@@ -497,91 +502,6 @@ impl Viewport {
         };
         self.content(bar.flex_none(), t, diagram, shell, cx)
     }
-    fn focus_bar(&self, t: Theme, diagram: &Diagram, width: u32, cx: &Context<Shell>) -> Div {
-        let mut bar = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .px_4()
-            .py_2();
-        bar = bar.child(t.map_return(cx));
-        if self.diagrams().len() > 1 {
-            for (label, event) in [("←", Nav::Previous), ("→", Nav::Next)] {
-                let button = t.button(label, label.into(), false);
-                bar = bar.child(if self.available(event, None) {
-                    button.on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx)))
-                } else {
-                    button.opacity(0.5).cursor_default()
-                });
-            }
-            let mut peers = self.map.group_items(self.diagrams(), diagram.summary.group);
-            // A reload can move the focused epic outside the saved filter. It then stands alone.
-            let position = peers
-                .position(|(i, _)| i == self.current)
-                .unwrap_or(0)
-                .saturating_add(1);
-            let count = position.saturating_add(peers.count());
-            let counter = format!("Epic {position}/{count}");
-            bar = bar.child(
-                div()
-                    .map(crate::hit!(counter.clone()))
-                    .text_color(rgb(t.muted))
-                    .child(counter),
-            );
-        }
-        let heading = diagram
-            .cards
-            .iter()
-            .find(|c| Some(&c.id) == self.selected.as_ref())
-            .map_or_else(
-                || diagram.title.clone(),
-                |c| format!("{} · {}", c.id, c.title),
-            );
-        let title = div().min_w_0().truncate().child(heading);
-        let mut heading = Some(
-            if diagram
-                .cards
-                .iter()
-                .any(|c| Some(&c.id) == self.selected.as_ref())
-            {
-                title
-            } else {
-                crate::number::line(title, &diagram.id, t)
-            },
-        );
-        let compact = width < 548;
-        bar = bar
-            .flex_wrap()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .when(!compact, |el| el.children(heading.take())),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .child(format!("{}%", self.camera().percent)),
-            )
-            .child(
-                t.button("reset-graph", "Reset view".into(), false)
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.navigate(Nav::Reset, cx);
-                    })),
-            );
-        if compact {
-            div()
-                .flex()
-                .flex_col()
-                .child(bar)
-                .child(div().px_4().pb_1().children(heading))
-        } else {
-            bar
-        }
-    }
     fn content(
         &self,
         bar: Div,
@@ -661,6 +581,7 @@ impl Viewport {
         .absolute()
         .size_full();
         let mut area = div()
+            .map(crate::hit!("Graph surface"))
             .relative()
             .flex_1()
             .min_h_0()
@@ -773,6 +694,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let visible = self.finder_visible() && self.screen.graph() && self.repo().is_some();
+        if self.graph.capture_motion.is_none() {
+            self.graph
+                .jump
+                .prepare(visible && !self.graph.on_map(), window, cx);
+        }
         // Combined tiles use summaries, not the hidden project’s animated diagrams.
         let animate = visible && !(self.all_projects() && self.graph.on_map());
         self.graph.animate(animate, self.started, start, cx);
