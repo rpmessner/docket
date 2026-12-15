@@ -467,7 +467,7 @@ mod tests {
         crate::pulls::tests::stub(
             dir,
             &format!(
-                "test \"$1\" = api && test \"$4\" = 'repos/demo/app/contents/test.png?ref=main' && exec /usr/bin/dd if={} status=none",
+                "test \"$1\" = api && test \"$4\" = 'repos/demo/app/contents/test.png?ref=main' && exec /bin/cat '{}'",
                 png.display()
             ),
         );

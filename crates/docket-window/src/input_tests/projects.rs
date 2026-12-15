@@ -570,7 +570,7 @@ fn all_projects_restores_the_project_card_and_draft() {
         r#""body":"""#,
         &format!(r#""body":"{}""#, "Read me.\\n\\n".repeat(50)),
     );
-    stub(s.dir.path(), &format!("echo '{listing}'"));
+    stub(s.dir.path(), &format!("printf '%s' '{listing}'"));
     s.hit("Pull requests");
     s.draw();
     s.hit("pull row");
