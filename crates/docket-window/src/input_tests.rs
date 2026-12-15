@@ -2102,8 +2102,15 @@ fn inactive_repo_badge_tracks_asks_and_answers_without_switching() {
         Shell::watch_questions(feed, cx)
     });
     session.draw();
-    session.wait(50);
-    session.draw();
+    // Native events arrive on wall time; only the 40 ms debounce uses
+    // GPUI's virtual clock. Pump both until the badge actually changes.
+    let started = std::time::Instant::now();
+    while session.state().waiting_by_repo.get(&alpha) == Some(&1)
+        && started.elapsed() < Duration::from_secs(5)
+    {
+        session.wait(50);
+        session.draw();
+    }
     counts(&mut session, 0);
     session.shell.update(&mut session.app, |s, _| {
         let model = s.model.as_ref().expect("snapshot");
