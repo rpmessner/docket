@@ -82,7 +82,7 @@ mod tests {
             .expect("show");
         assert_eq!(output.status.success(), success, "{output:?}");
         // The merge hook checks the exact key set, including null heads.
-        let fields: std::collections::BTreeMap<String, serde::de::IgnoredAny> =
+        let fields: std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>> =
             serde_json::from_slice(&output.stdout).expect("object");
         assert_eq!(
             fields.keys().collect::<Vec<_>>(),
@@ -94,6 +94,7 @@ mod tests {
     #[derive(Deserialize, Debug)]
     #[serde(deny_unknown_fields)]
     struct Location {
+        #[serde(deserialize_with = "Option::deserialize")]
         checkout: Option<std::path::PathBuf>,
         reason: String,
     }
