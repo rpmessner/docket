@@ -115,6 +115,14 @@ impl Default for Selection {
     }
 }
 impl Selection {
+    #[cfg(test)]
+    pub(super) fn list_layouts(&self) -> Vec<TextLayout> {
+        self.blocks[&Pane::List]
+            .values()
+            .map(|block| block.layout.clone())
+            .collect()
+    }
+
     pub(super) fn frame(&mut self, color: u32) {
         self.color = color;
         // The uniform list only constructs visible rows. Keep the previously

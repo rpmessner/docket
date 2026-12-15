@@ -43,6 +43,7 @@ impl Render for Tip {
             .bg(rgb(t.background))
             .text_color(rgb(t.foreground))
             .text_sm()
+            .map(crate::hit!(format!("Tooltip {}", self.0)))
             .child(self.0.clone())
     }
 }

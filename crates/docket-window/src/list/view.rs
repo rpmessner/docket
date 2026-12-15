@@ -3,7 +3,7 @@ use crate::{
     Event, Shell,
     editor::Editor,
     menu::{Subject, mark},
-    theme::Theme,
+    theme::{Icon, Theme},
 };
 use gpui::{
     Div, Entity, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb, uniform_list,
@@ -39,6 +39,101 @@ fn row_status(
         ("Backlog", t.muted)
     } else {
         (label(row.state), t.color(row.state))
+    }
+}
+
+fn ticket_text(
+    row: &Row,
+    repo: Option<&docket_core::Repository>,
+    t: Theme,
+    cell: impl Fn(usize, String) -> gpui::AnyElement,
+) -> Div {
+    let parent = row
+        .epic
+        .as_deref()
+        .and_then(|key| repo?.get(key))
+        .filter(|_| !row.is_epic);
+    let fallback = if row.is_epic { "Epic" } else { "No epic" };
+    let epic = parent.map_or(fallback, |e| e.title.as_str());
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(div().truncate().child(cell(0, row.title.clone())))
+        .child(
+            div()
+                .truncate()
+                .text_xs()
+                .text_color(rgb(t.muted))
+                .child(cell(1, format!("{}  ·  {epic}", row.id)))
+                .when_some(parent, |line, parent| {
+                    crate::number::list_overlay(line, &row.id, parent, t)
+                }),
+        )
+}
+
+struct ApprovalTip {
+    label: String,
+    theme: Theme,
+    sign: Entity<gpui::Bounds<gpui::Pixels>>,
+}
+
+impl Render for ApprovalTip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sign = *self.sign.read(cx);
+        let tip = cx.new(|_| crate::connection::Tip(self.label.clone(), self.theme));
+        gpui::anchored()
+            .anchor(gpui::Anchor::RightCenter)
+            .position(sign.left_center())
+            .offset(gpui::point(px(-6.), px(0.)))
+            .child(
+                div()
+                    .max_w(gpui::Pixels::from(f64::from(
+                        u32::from(sign.left()).saturating_sub(24),
+                    )))
+                    .child(tip),
+            )
+    }
+}
+
+#[derive(IntoElement)]
+struct ApprovalSign {
+    label: String,
+    theme: Theme,
+    #[cfg(test)]
+    id: String,
+}
+
+impl RenderOnce for ApprovalSign {
+    fn render(self, w: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
+        let label = self.label;
+        let t = self.theme;
+        let bounds = w.use_state(cx, |_, _| gpui::Bounds::default());
+        let measured = bounds.clone();
+        let sign = div()
+            .on_children_prepainted(move |children, _, cx| {
+                if let Some(icon) = children.first() {
+                    measured.update(cx, |bounds, _| *bounds = *icon);
+                }
+            })
+            .id("approval")
+            .role(gpui::Role::Image)
+            .aria_label(label.clone())
+            .child(Icon::Approved.draw(15., t.color(State::Ready)));
+        #[cfg(test)]
+        {
+            let mut node = gpui::accesskit::Node::new(sign.a11y_role().expect("approval role"));
+            sign.write_a11y_info(&mut node);
+            assert_eq!(node.label(), Some(label.as_str()));
+        }
+        sign.map(crate::hit!(format!("List sign {}", self.id)))
+            .tooltip(move |_, cx| {
+                cx.new(|_| ApprovalTip {
+                    label: label.clone(),
+                    theme: t,
+                    sign: bounds.clone(),
+                })
+                .into()
+            })
     }
 }
 
@@ -191,33 +286,43 @@ impl Shell {
                 }),
             ));
         }
-        controls = controls.child(div().pl_2().child("Sort by"));
+        let mut sorting = line().child("Sort by");
         for (name, sort) in [
             ("Priority", Sort::Priority),
             ("Age", Sort::Age),
             ("Last change", Sort::Changed),
         ] {
-            controls = controls.child(
+            sorting = sorting.child(
                 t.filter(name, f.sort == sort)
                     .on_click(cx.listener(move |s, _, _, cx| s.change(|f| f.sort = sort, cx))),
             );
         }
-        controls
+        line().text_xs().gap_x_4().child(controls).child(sorting)
     }
     fn list_heading(t: Theme, filters: &Filters, matches: usize, cx: &Context<Self>) -> Div {
-        let mut heading =
-            line()
-                .child("List")
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(t.muted))
-                        .child(if matches == 1 {
-                            "1 ticket".into()
-                        } else {
-                            format!("{matches} tickets")
-                        }),
-                );
+        let mut heading = line().child("List").child(
+            div()
+                .text_xs()
+                .text_color(rgb(t.muted))
+                .map(crate::hit!("List count"))
+                .child(if matches == 1 {
+                    "1 ticket".into()
+                } else {
+                    format!("{matches} tickets")
+                }),
+        );
+        heading = heading.child(
+            div()
+                .pl_3()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .text_color(rgb(t.muted))
+                .child(Icon::Approved.draw(14., t.color(State::Ready)))
+                .map(crate::hit!("List Approved"))
+                .child("Approved"),
+        );
         if let Some(epic) = &filters.epic {
             heading = heading.child(
                 t.filter("Epic", true)
@@ -344,13 +449,9 @@ impl Shell {
             .is_some();
         let (status, color) = row_status(repo, r, waiting, t);
         let root = root.to_owned();
-        let parent = r
-            .epic
-            .as_deref()
-            .and_then(|key| repo?.get(key))
-            .filter(|_| !r.is_epic);
-        let fallback = if r.is_epic { "Epic" } else { "No epic" };
-        let epic = parent.map_or(fallback, |e| e.title.as_str());
+        let approval = repo
+            .and_then(|repo| repo.get(&id))
+            .and_then(|ticket| crate::go::wording(ticket).label);
         div()
             .id(gpui::SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
@@ -377,22 +478,21 @@ impl Shell {
                 d.bg(rgb(t.surface))
             })
             .hover(|d| d.bg(rgb(t.surface)))
+            .child(ticket_text(r, repo, t, cell))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().child(cell(0, r.title.clone())))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(rgb(t.muted))
-                            .child(cell(1, format!("{id}  ·  {epic}"))),
-                    )
-                    .children(
-                        repo.filter(|_| !waiting)
-                            .and_then(|r| Self::go_marker(r, &id, t)),
-                    ),
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .w(px(15.))
+                    .when_some(approval, |slot, label| {
+                        slot.child(ApprovalSign {
+                            label,
+                            theme: t,
+                            #[cfg(test)]
+                            id: id.clone(),
+                        })
+                    }),
             )
             .child(
                 div()
@@ -402,7 +502,12 @@ impl Shell {
                     .text_color(rgb(color))
                     .child(cell(2, status.to_owned())),
             )
-            .child(cell(3, format!("P{}", r.priority)))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(18.))
+                    .child(cell(3, format!("P{}", r.priority))),
+            )
             .child(
                 div()
                     .flex_none()
@@ -419,9 +524,6 @@ impl Shell {
                         },
                     ))),
             )
-            .when_some(parent, |row, parent| {
-                crate::number::reveal(row, &parent.id, self.selected.as_ref() == Some(&id), t)
-            })
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.target_project(&root) {
                     s.activate(Event::Pick, Some(id.clone()), cx);

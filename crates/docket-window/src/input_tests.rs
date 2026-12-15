@@ -541,6 +541,7 @@ struct Session {
 }
 mod approved_work;
 mod choose_project;
+mod list_sign;
 mod machines;
 mod new_decisions;
 mod scope_card;
@@ -677,6 +678,15 @@ impl Session {
         assert!(self.visible(label));
     }
     fn copy_number(&mut self, id: &str) {
+        let epic = format!("Epic name {id}");
+        if self.visible(&epic) {
+            let position = self.bounds(&epic).center();
+            self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                ..Default::default()
+            }));
+            self.draw();
+        }
         let label = format!("Copy number {id}");
         let position = self.bounds(&label).center();
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
