@@ -138,7 +138,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "pull",
         "Check pull approvals and read requests for fixes.",
-        "show <url> | sent-back [url]",
+        "show <url> | sent-back [url] | verify-design | check-body",
         "Show checks the live pull for configured repositories. Sent-back reads local history.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
@@ -153,6 +153,32 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "version, pull, head, approved and reason. Require version 1, exact URL and head, approved true and reason owner_approved."
+    ),
+    command!(
+        Read,
+        "pull verify-design",
+        "Check a Design line against the current owner pick.",
+        "<line>",
+        "Quote the value after Design: as one argument: ticket question proposal option.\nReads main-checkout labels and local questions. Never approves a pull request.",
+        &[],
+        [
+            "pull verify-design \"$line\"",
+            "pull verify-design \"$line\" --json"
+        ],
+        "version, complete and gaps (subject, item, reason). Exit zero only if complete."
+    ),
+    command!(
+        Read,
+        "pull check-body",
+        "Check a design pull request body against the selected changes.",
+        "<file> <base> <head> <ticket>...",
+        "Give full comparison SHAs and all build tickets, including unmarked ones.\nChecks local design evidence only. Does not fetch pictures or approve a merge.",
+        &[],
+        [
+            "pull check-body pr.md \"$base\" \"$head\" app-1",
+            "pull check-body pr.md \"$base\" \"$head\" app-1 app-2 --json"
+        ],
+        "version, complete and gaps (subject, item, reason). Exit zero only if complete."
     ),
     command!(
         Read,
@@ -651,7 +677,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Documents,
         "doc",
-        "Find where documents belong.",
+        "Find document paths or read a build loop.",
         "<command>",
         GROUP,
         NEXT,
@@ -670,6 +696,16 @@ pub(crate) static COMMANDS: &[Command] = &[
             "doc path note research search-index"
         ],
         "Bare path on a terminal or when piped. --json gives an object with path."
+    ),
+    command!(
+        Documents,
+        "doc show",
+        "Read a build loop as JSON.",
+        "loop <ticket-id>",
+        "Reads builds/<ticket-id>/loop.md in the main checkout. State describes\nthe recorded launch phase, not whether a terminal is still running.",
+        &[],
+        ["doc show loop app-1 --json", "doc show loop app-2"],
+        "JSON object with build fields, dated entries and unknown lines."
     ),
     command!(
         Write,

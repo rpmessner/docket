@@ -1,4 +1,6 @@
+mod board;
 use crate::{CliError, output};
+use board::Board;
 use docket_core::{
     Repository,
     coordinator::Config,
@@ -28,6 +30,15 @@ struct Pull {
 }
 
 pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
+    pull_index(root).map(|index| index.mentions)
+}
+
+struct PullIndex {
+    mentions: BTreeMap<String, u64>,
+    branches: Option<BTreeSet<String>>,
+}
+
+fn pull_index(root: &Path) -> Option<PullIndex> {
     let remote = Remote::parse(&checkout::remote_url(root)?);
     let request = forge::open_pulls(remote.repo()?);
     let Ok(bytes) = forge::response(checkout::run(
@@ -44,6 +55,7 @@ pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
     };
     let mut seen = BTreeSet::new();
     let mut reviews = BTreeMap::new();
+    let mut branches = (pulls.len() < forge::MAX_ROWS).then(BTreeSet::new);
     for p in pulls {
         if pull_identity(&p.url)?.1 != p.number || !seen.insert(p.number) {
             return None;
@@ -53,8 +65,14 @@ pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
                 reviews.insert(id, p.number);
             }
         }
+        if let Some(names) = &mut branches {
+            names.insert(p.head_ref_name);
+        }
     }
-    Some(reviews)
+    Some(PullIndex {
+        mentions: reviews,
+        branches,
+    })
 }
 
 #[derive(Serialize)]
@@ -65,6 +83,8 @@ struct Row<'a> {
 }
 #[derive(Serialize)]
 struct Report<'a> {
+    #[serde(flatten)]
+    board: Board<'a>,
     tickets: Vec<Row<'a>>,
     skipped: Vec<&'static str>,
 }
@@ -103,6 +123,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     if config.is_parked(&repo.root) {
         return show(
             &Report {
+                board: Board::parked(),
                 tickets: Vec::new(),
                 skipped,
             },
@@ -120,19 +141,27 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     } else {
         (Vec::new(), Vec::new())
     };
-    let pulls = reviews(&repo.root).unwrap_or_else(|| {
+    let pulls = pull_index(&repo.root).unwrap_or_else(|| {
         skipped.push("Pull request read skipped.");
-        BTreeMap::new()
+        PullIndex {
+            mentions: BTreeMap::new(),
+            branches: None,
+        }
     });
-    let (terminals, capacity) = match herdr::snapshot() {
+    let pull_skip = skipped.first().copied();
+    let (terminals, capacity, live) = match herdr::snapshot() {
         Ok(snapshot) => {
             let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
             let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&snapshot.builds));
-            (Some(snapshot.ticket_terminals()), Some(capacity))
+            (
+                Some(snapshot.ticket_terminals()),
+                Some(capacity),
+                Some(herdr::building_ids(&snapshot.builds)),
+            )
         }
         Err(_unavailable) => {
             skipped.push("Terminals were not read.");
-            (None, None)
+            (None, None, None)
         }
     };
     let evidence = Evidence {
@@ -141,9 +170,21 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         questions: &questions,
         steps: &steps,
         holds: Some(&holds),
-        pulls,
+        pulls: pulls.mentions,
     };
-    let tickets = account(repo, &evidence)
+    let (states, board) = if json {
+        board::observe(
+            repo,
+            &main,
+            &evidence,
+            live.as_ref(),
+            pulls.branches.as_ref(),
+            pull_skip,
+        )?
+    } else {
+        (account(repo, &evidence), Board::default())
+    };
+    let tickets = states
         .into_iter()
         .filter_map(|(id, accounted)| {
             let ticket = repo.get(&id)?;
@@ -154,7 +195,14 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             })
         })
         .collect();
-    show(&Report { tickets, skipped }, json)
+    show(
+        &Report {
+            board,
+            tickets,
+            skipped,
+        },
+        json,
+    )
 }
 
 fn show(report: &Report<'_>, json: bool) -> Result<(), CliError> {

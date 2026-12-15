@@ -7,6 +7,7 @@ use std::{fs, io::ErrorKind, path::Path};
 mod holds;
 pub(crate) mod records;
 pub mod steps;
+use crate::store_paths as paths;
 
 fn directory(path: &Path) -> Result<bool, RepositoryError> {
     match fs::symlink_metadata(path) {
@@ -71,7 +72,7 @@ impl Repository {
             let common = Self::common_dir(root)?;
             let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
             lock.lock().map_err(|e| io(&common, e))?;
-            let dir = common.join("docket");
+            let dir = common.join(paths::ROOT);
             directory(&dir)?;
             action(&dir)
         })
@@ -83,7 +84,7 @@ impl Repository {
         marks: &mut std::collections::BTreeMap<String, GoMark>,
     ) -> Result<(), RepositoryError> {
         directory(dir)?;
-        let migrated = dir.join("migrated");
+        let migrated = dir.join(paths::MIGRATED);
         let has_migrations = directory(&migrated)?;
         for (id, mark) in &self.legacy {
             let path = migrated.join(id);
@@ -99,7 +100,7 @@ impl Repository {
                 }
             }
         }
-        let limit = dir.join("build-limit");
+        let limit = dir.join(paths::BUILD_LIMIT);
         if limit.is_symlink() || limit.try_exists().map_err(|e| io(&limit, e))? {
             self.repo_limit = Some(
                 read(&limit)?
@@ -108,16 +109,16 @@ impl Repository {
                     .map_err(|e: std::num::ParseIntError| invalid(&limit, e.to_string()))?,
             );
         }
-        self.read_holds(&dir.join("hold"))?;
+        self.read_holds(&dir.join(paths::HOLD))?;
         if !self.holds.records.is_empty() {
             self.holds
                 .approvals
                 .extend(marks.values().map(|m| m.at.clone()));
         }
-        Self::read_marks(&dir.join("kept"), |id, mark| {
+        Self::read_marks(&dir.join(paths::KEPT), |id, mark| {
             self.kept.insert(id.to_owned(), mark);
         })?;
-        Self::read_marks(&dir.join("go"), |id, mark| {
+        Self::read_marks(&dir.join(paths::GO), |id, mark| {
             if !self.holds.records.is_empty() {
                 self.holds.approvals.insert(mark.at.clone());
             }
@@ -190,7 +191,7 @@ impl Repository {
                     format!("{id} is not closed in the main checkout"),
                 ));
             }
-            remove(&dir.join("go").join(&ticket.id))
+            remove(&dir.join(paths::GO).join(&ticket.id))
         })
     }
 
@@ -210,7 +211,7 @@ impl Repository {
                 ));
             }
             for id in repo.stale.into_iter().chain(repo.unknown) {
-                remove(&dir.join("go").join(id))?;
+                remove(&dir.join(paths::GO).join(id))?;
             }
             Ok(())
         })
@@ -226,13 +227,13 @@ impl Repository {
             let repo = Self::load_snapshot(root, None, Some(dir))?;
             let mut files = Vec::new();
             for (id, mark) in &repo.legacy {
-                let path = dir.join("go").join(id);
+                let path = dir.join(paths::GO).join(id);
                 if repo.get(id).is_some_and(|t| t.own_go().is_some())
                     && !path.try_exists().map_err(|e| io(&path, e))?
                 {
                     save(&path, &encode(&path, mark)?)?;
                 }
-                save(&dir.join("migrated").join(id), &mark.at)?;
+                save(&dir.join(paths::MIGRATED).join(id), &mark.at)?;
                 files.push(format!("tickets/{id}.md"));
             }
             Ok(files)
@@ -278,7 +279,7 @@ impl Repository {
                 ));
             }
             ticket.set_go(enabled, role).map_err(|e| io(&root, e))?;
-            let path = dir.join("go").join(id);
+            let path = dir.join(paths::GO).join(id);
             if let Some(mark) = ticket.own_go() {
                 let mut current = std::collections::BTreeMap::new();
                 Self::load_snapshot(&root, Some(&mut current), Some(dir))?;
@@ -294,7 +295,8 @@ impl Repository {
             };
             let saved = repo.save_parking(&parked, &sources)?;
             if let Some(old) = repo.legacy.get(id) {
-                save(&dir.join("migrated").join(id), &old.at).map_err(|e| saved.rollback(e))?;
+                save(&dir.join(paths::MIGRATED).join(id), &old.at)
+                    .map_err(|e| saved.rollback(e))?;
             }
             if !enabled {
                 remove(&path).map_err(|e| saved.rollback(e))?;
@@ -313,7 +315,7 @@ impl Repository {
     ) -> Result<(), RepositoryError> {
         owner(&self.root, role)?;
         Self::with_store(&self.root, |dir| {
-            let path = dir.join("build-limit");
+            let path = dir.join(paths::BUILD_LIMIT);
             match value {
                 Some(n) => save(&path, &n.to_string()),
                 None => remove(&path),

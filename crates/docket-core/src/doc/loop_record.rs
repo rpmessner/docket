@@ -1,0 +1,282 @@
+use crate::{
+    RepositoryError, codec,
+    repository::{invalid, io},
+    valid_id,
+};
+use serde::Serialize;
+use std::{fs, path::Path};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, Serialize)]
+struct Entry {
+    date: String,
+    text: String,
+}
+
+#[derive(Debug, Serialize)]
+struct Unknown {
+    line: usize,
+    text: String,
+}
+
+/// A snapshot of the loop file, not the live status of a terminal.
+#[derive(Debug, Default, Serialize)]
+pub struct LoopRecord {
+    ticket: String,
+    tickets: Vec<String>,
+    build_name: Option<String>,
+    worktree: Option<String>,
+    branch: Option<String>,
+    base_sha: Option<String>,
+    coordinator: Option<String>,
+    author: Option<String>,
+    model: Option<String>,
+    brief: Option<String>,
+    report: Option<String>,
+    fix_rounds: Option<u64>,
+    round: Option<u64>,
+    round_head: Option<String>,
+    previous_terminal: Option<String>,
+    launch: Option<String>,
+    terminal: Option<String>,
+    retiring_design_tip: Option<String>,
+    design: Vec<String>,
+    startup: Vec<String>,
+    held: Vec<String>,
+    check_launch: Vec<String>,
+    state: Option<&'static str>,
+    entries: Vec<Entry>,
+    unknown: Vec<Unknown>,
+}
+
+/// Read the main checkout's build loop without modifying it.
+/// # Errors
+/// Returns a path-specific error for missing, unreadable or malformed records.
+pub fn read_loop(cwd: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError> {
+    let path = super::build_path(cwd, "loop", ticket, false)?;
+    if !path.symlink_metadata().map_err(|e| io(&path, e))?.is_file()
+        || path.canonicalize().map_err(|e| io(&path, e))? != path
+    {
+        return Err(invalid(
+            &path,
+            "expected a regular loop file without symlinks",
+        ));
+    }
+    let text = fs::read_to_string(&path).map_err(|e| io(&path, e))?;
+    parse(ticket, &text).map_err(|reason| invalid(&path, reason))
+}
+
+fn parse(ticket: &str, text: &str) -> Result<LoopRecord, String> {
+    let mut lines = text.lines().enumerate();
+    let title = lines
+        .next()
+        .and_then(|(_, line)| line.strip_prefix("# Loop: "))
+        .ok_or("missing # Loop: header")?;
+    let mut record = LoopRecord {
+        ticket: ticket.into(),
+        ..LoopRecord::default()
+    };
+    // Historical free-form journals have no single set of launcher fields.
+    let first = lines
+        .clone()
+        .map(|(_, line)| line)
+        .find(|line| !line.trim().is_empty())
+        .ok_or("empty loop")?;
+    let legacy = first.starts_with("- Build: ");
+    let journal = if let Some(date) = title.strip_prefix("swarm ") {
+        codec::date(date.into(), "swarm date").map_err(|e| e.to_string())?;
+        record.state = Some("coordinator");
+        true
+    } else if title == ticket {
+        legacy
+            && first.contains(", worktree ")
+            && text
+                .lines()
+                .any(|line| line.starts_with("- Brief/report: "))
+    } else if title == format!("{ticket} (factory blueprint pilot)") {
+        true
+    } else {
+        return Err(format!("expected # Loop: {ticket}"));
+    };
+    for (index, line) in lines {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let number = index.saturating_add(1);
+        if !record
+            .consume(line, journal, legacy)
+            .map_err(|e| format!("line {number}: {e}"))?
+        {
+            record.unknown.push(Unknown {
+                line: number,
+                text: line.into(),
+            });
+        }
+    }
+    if !journal {
+        record.validate(legacy)?;
+    }
+    Ok(record)
+}
+
+impl LoopRecord {
+    fn consume(&mut self, line: &str, journal: bool, legacy: bool) -> Result<bool, String> {
+        let Some(body) = line.strip_prefix("- ") else {
+            return Ok(false);
+        };
+        let (first, rest) = body.split_once(' ').unwrap_or((body, ""));
+        if first
+            .split_once('-')
+            .is_some_and(|(year, _)| year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()))
+        {
+            let date = codec::date(first.into(), "entry date").map_err(|e| e.to_string())?;
+            if rest.trim().is_empty() {
+                return Err("missing entry text".into());
+            }
+            self.entries.push(Entry {
+                date,
+                text: rest.into(),
+            });
+            return Ok(true);
+        }
+        if journal {
+            return Ok(false);
+        }
+        let Some((key, raw)) = body.split_once(':') else {
+            return Ok(false);
+        };
+        let value = raw.trim();
+        let slot = match key {
+            "Build name" | "Build" => &mut self.build_name,
+            "Worktree" => &mut self.worktree,
+            "Branch" => &mut self.branch,
+            "Base SHA" | "Base" => &mut self.base_sha,
+            "Coordinator" => &mut self.coordinator,
+            "Author" => &mut self.author,
+            "Model" => &mut self.model,
+            "Brief" => &mut self.brief,
+            "Report" => &mut self.report,
+            "Round HEAD" => &mut self.round_head,
+            "Previous terminal" => &mut self.previous_terminal,
+            "Launch" => &mut self.launch,
+            "Terminal" => &mut self.terminal,
+            "Retiring design tip" => &mut self.retiring_design_tip,
+            "Tickets" | "Ticket" => {
+                if !self.tickets.is_empty() || value.is_empty() {
+                    return Err("duplicate or empty Tickets".into());
+                }
+                self.tickets = value
+                    .split_whitespace()
+                    .map(|id| if legacy { id.trim_end_matches(',') } else { id })
+                    .map(String::from)
+                    .collect();
+                return Ok(true);
+            }
+            "Fix rounds" => {
+                if self.fix_rounds.is_some() {
+                    return Err("duplicate Fix rounds".into());
+                }
+                let count = if legacy && value.ends_with(')') {
+                    value.split_once(" (").map_or(value, |(n, _)| n)
+                } else {
+                    value
+                };
+                let fixes = count
+                    .parse::<u64>()
+                    .map_err(|e| format!("invalid Fix rounds: {e}"))?;
+                self.fix_rounds = Some(fixes);
+                self.round = Some(fixes.checked_add(1).ok_or("round overflow")?);
+                return Ok(true);
+            }
+            "Design" => {
+                self.design.push(value.into());
+                return Ok(true);
+            }
+            "Startup" => {
+                self.startup.push(value.into());
+                return Ok(true);
+            }
+            "Held" => {
+                self.held.push(value.into());
+                return Ok(true);
+            }
+            "Check launch" => {
+                self.check_launch.push(value.into());
+                return Ok(true);
+            }
+            _ => return Ok(false),
+        };
+        if slot.is_some() || value.is_empty() {
+            return Err(format!("duplicate or empty {key}"));
+        }
+        *slot = Some(value.into());
+        Ok(true)
+    }
+
+    fn validate(&mut self, legacy: bool) -> Result<(), String> {
+        for (key, field) in [
+            ("Build name", &self.build_name),
+            ("Worktree", &self.worktree),
+            ("Branch", &self.branch),
+            ("Base SHA", &self.base_sha),
+            ("Coordinator", &self.coordinator),
+        ] {
+            if field.is_none() {
+                return Err(format!("missing {key}"));
+            }
+        }
+        if legacy && self.tickets.is_empty() {
+            self.tickets.push(self.ticket.clone());
+        }
+        if self.tickets.first() != Some(&self.ticket) || !self.tickets.iter().all(|id| valid_id(id))
+        {
+            return Err(format!("expected Tickets starting with {}", self.ticket));
+        }
+        for address in [
+            &mut self.terminal,
+            &mut self.previous_terminal,
+            &mut self.coordinator,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let token = address
+                .split_whitespace()
+                .next()
+                .ok_or("missing terminal address")?;
+            if !token.strip_prefix('t').is_some_and(|id| {
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            }) {
+                return Err(format!("invalid terminal address: {token}"));
+            }
+            *address = token.into();
+        }
+        let launched = self.launch.is_some() || self.terminal.is_some();
+        if let Some(author) = &self.author {
+            if author != "coordinator" || launched {
+                return Err("expected coordinator author without a launch or terminal".into());
+            }
+            self.state = Some("coordinator");
+        } else {
+            if self.model.is_none()
+                || self.brief.is_none()
+                || self.report.is_none()
+                || self.fix_rounds.is_none()
+            {
+                return Err("missing Model, Brief, Report or Fix rounds".into());
+            }
+            self.state = Some(match (self.round_head.is_some(), launched) {
+                (false, false) => "prepared",
+                (false, true) => "launched",
+                (true, false) => "round prepared",
+                (true, true) => "round launched",
+            });
+        }
+        Ok(())
+    }
+}

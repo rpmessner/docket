@@ -1,3 +1,6 @@
+mod loop_record;
+pub use loop_record::{LoopRecord, read_loop};
+
 use crate::{
     RepositoryError,
     config::document_root,
@@ -49,6 +52,58 @@ pub(crate) fn parse_name(file: &str) -> Option<(&str, u64)> {
     };
     (BUILD.contains(&kind) && round > 0 && name(kind, round) == file).then_some((kind, round))
 }
+/// A loop can point only at a regular, canonical report in its own build directory.
+#[derive(Debug)]
+pub struct CurrentReport {
+    pub path: PathBuf,
+    pub terminal: String,
+    pub branch: String,
+}
+
+/// # Errors
+/// Returns read failures for an existing loop rather than reporting no work.
+pub fn current_report(main: &Path, id: &str) -> std::io::Result<Option<CurrentReport>> {
+    if !valid_id(id) {
+        return Ok(None);
+    }
+    let dir = main.join("builds").join(id);
+    let path = dir.join("loop.md");
+    if !path.try_exists()? || !path.is_file() || path.canonicalize()? != path {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(path)?;
+    let field = |key: &str| {
+        text.lines()
+            .rev()
+            .find_map(|line| line.strip_prefix(key).filter(|s| !s.is_empty()))
+    };
+    let (Some(report), Some(terminal), Some(branch)) = (
+        field("- Report: "),
+        field("- Terminal: "),
+        field("- Branch: "),
+    ) else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(report);
+    if path.parent() != Some(dir.as_path())
+        || !matches!(
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .and_then(parse_name),
+            Some(("report", _))
+        )
+        || !path.is_file()
+        || path.canonicalize()? != path
+    {
+        return Ok(None);
+    }
+    Ok(Some(CurrentReport {
+        path,
+        terminal: terminal.into(),
+        branch: branch.into(),
+    }))
+}
+
 fn next_round(dir: &Path, kind: &str) -> Result<u64, RepositoryError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,

@@ -1,0 +1,11 @@
+# Reading a build loop
+
+`docket doc show loop app-1 --json` reads the main checkout's `builds/app-1/loop.md` using the same resolution as `doc path`. It always prints JSON. It neither writes the file nor checks live terminals. Keep the launcher's lock, identity and liveness checks when acting on a record.
+
+The launcher writes `# Loop: app-1`, a blank line and `- Key: value` lines. Build name, Tickets (primary first), Worktree, Branch, Base SHA and Coordinator identify the build. A worker has Model, Brief, Report and Fix rounds (initially 0). A self-build instead has Author: coordinator and may have Report but no Terminal. Design and Startup may repeat. Launch: attempted precedes Terminal. A new round replaces the launch fields and adds Round HEAD and Previous terminal. Held, Check launch and Retiring design tip are notes, not transitions.
+
+The result contains `ticket`, `tickets` (array), `build_name`, `worktree`, `branch`, `base_sha`, `coordinator`, `author`, `model`, `brief`, `report`, `fix_rounds`, `round` (1 + Fix rounds), `round_head`, `previous_terminal`, `launch`, `terminal` (address only), `retiring_design_tip`, `design`, `startup`, `held`, `check_launch` (ordered arrays), `state`, `entries` and `unknown`. Missing scalars are null; missing lists are empty. `state` is `launched` if Launch or Terminal is present, otherwise `prepared`, prefixed with `round ` when Round HEAD is present. Self-builds use `coordinator`. This never proves a build is parked.
+
+Older Build/Base labels and singular Ticket are accepted. Legacy builds may omit Tickets, separate them with commas or annotate Fix rounds in parentheses. `# Loop: swarm YYYY-MM-DD` identifies a coordinator journal; `ticket` comes from the requested directory. Dated bullets `- YYYY-MM-DD text` become ordered `entries` with `date` and `text`. Undated roster lines and unrecognized lines are returned verbatim in `unknown` with one-based `line` and `text`. Historical narrative records with no structured build use null state and leave prose in `unknown`; never use them as launch instructions.
+
+Missing or unreadable files, invalid headers, mismatched tickets, incomplete builds, duplicate singleton fields and malformed dates, addresses or round counts produce a diagnostic and exit 2.

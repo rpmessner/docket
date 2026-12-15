@@ -19,6 +19,7 @@ fn setup() -> Repo {
     repo
 }
 mod launcher;
+mod verification;
 
 #[derive(Deserialize)]
 struct Verdict {

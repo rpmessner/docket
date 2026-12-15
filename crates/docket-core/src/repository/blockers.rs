@@ -43,7 +43,7 @@ fn read(root: &Path) -> Result<Repository, RepositoryError> {
     let common = Repository::common_dir(root)?;
     let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
     lock.try_lock_shared().map_err(|e| io(&common, e.into()))?;
-    Repository::local_snapshot(root, None, Some(&common.join("docket")))
+    Repository::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))
 }
 
 #[derive(Default)]

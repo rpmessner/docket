@@ -232,7 +232,7 @@ impl Repository {
             }
             return Ok((ticket, None));
         }
-        let mark = store.join("go").join(&ticket.id);
+        let mark = store.join(crate::store_paths::GO).join(&ticket.id);
         repo.check_mark(&ticket, &mark)?;
         let closing = ticket.status() == crate::Status::Closed || repo.stale.contains(&ticket.id);
         let added = ticket.blocked_by.iter().any(|id| {
@@ -293,7 +293,10 @@ impl Repository {
             && let Some(saved) = &receipt
         {
             let consume = repo.legacy.get(&ticket.id).map_or(Ok(()), |old| {
-                super::store::save(&store.join("migrated").join(&ticket.id), &old.at)
+                super::store::save(
+                    &store.join(crate::store_paths::MIGRATED).join(&ticket.id),
+                    &old.at,
+                )
             });
             if let Err(error) = consume.and_then(|()| super::store::remove(&mark)) {
                 saved.restore_ticket()?;

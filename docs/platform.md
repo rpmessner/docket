@@ -12,6 +12,12 @@ The Mac build selects GPUI's native backend without Wayland or notify-rust. It r
 
 On macOS, `open_beneath` pins the supplied root and opens one name at a time with `openat`, no-follow and nonblocking flags. Each intermediate descriptor must be a directory. Only a regular file descriptor is returned for reading. `metadata_beneath` also recognizes directories for evidence routing. Linux keeps `openat2`. Neither backend chooses which files or URLs to launch.
 
+## Tracing page gestures on macOS
+
+Run `DOCKET_TRACE_GESTURES=1 cargo run --locked -p docket-cli -- ui` from the checkout. Window stderr lines beginning `docket gesture:` show elapsed milliseconds, navigation button downs and ups, scroll phases and deltas, pinches and pointer positions. The `enabled` line confirms tracing even if a gesture delivers nothing. Compare completed and cancelled swipes with **Swipe between pages** on and off, then compare a Graph pan and a mouse side button.
+
+This is a GPUI trace, not raw AppKit input. In `gpui_platform_macos` 0.3.0 `src/events.rs:224–248`, an ended horizontal `Swipe` becomes a single `Navigate` down. Mouse buttons 3 and 4 can produce identical downs followed by ups. Scroll alone never drives history: lines 269–296 lose cancellation and momentum distinctions. If two-finger input produces only scroll, GPUI does not expose the original event for [AppKit swipe tracking](https://developer.apple.com/documentation/appkit/nsevent/isswipetrackingfromscrolleventsenabled). See [M11](specs/macos.md) before changing routing.
+
 ## User directories
 
 Both builds use `docket/` under absolute `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME`, defaulting to `~/.config`, `~/.local/share` and `~/.local/state`. Requests and watched pull approvals stay in data, not temporary storage. The legacy registry still uses `FOREMAN_CONFIG_DIR` or `~/.config/foreman` independently.

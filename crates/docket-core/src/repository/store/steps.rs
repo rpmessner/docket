@@ -321,7 +321,7 @@ impl Steps {
             if source.try_exists().map_err(|e| io(&source, e))? {
                 return Err(invalid(&source, "step already exists"));
             }
-            record.publish(&store.join("steps"), None)?;
+            record.publish(&store.join(crate::store_paths::STEPS), None)?;
             Ok(record)
         })
     }
@@ -479,7 +479,7 @@ impl Steps {
             if let Action::CannotDo(reason) = action {
                 record.reason = Some(reason.into());
             }
-            let dir = store.join("steps");
+            let dir = store.join(crate::store_paths::STEPS);
             if next.effects.contains(&Effect::Publish) {
                 let legacy = id.starts_with(&format!("{}-s-hold-", self.prefix));
                 if legacy && !Repository::is_main_checkout(&self.checkout)? {
