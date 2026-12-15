@@ -39,18 +39,136 @@ esac
         fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).unwrap();
     }
     fn refused(root: &std::path::Path, id: &str, reason: &str, expected: &str) {
+        refused_command(
+            root,
+            &["hold", id, "--waits-on", "owner", "--reason", reason],
+            expected,
+        );
+    }
+    fn refused_command(root: &std::path::Path, args: &[&str], expected: &str) {
         let out = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
             .envs(super::support::sandbox(root))
+            .env("HOME", root)
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .env("HC_TERMINAL_ID", "t42")
-            .args(["hold", id, "--waits-on", "owner", "--reason", reason])
+            .args(args)
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(2));
         let message = String::from_utf8(out.stderr).unwrap();
         assert!(message.contains(expected), "{message}");
     }
+    const PULL: &str = "https://github.com/demo/app/pull/12";
+
+    #[test]
+    fn pull_hold_names_the_pull_without_a_step_until_merged_or_closed() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+            .unwrap()
+            .id;
+        run(&["go", &id, "--owner"]);
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args(["remote", "add", "origin", "https://github.com/demo/app.git"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let gh = root.join("gh");
+        fs::File::create_new(&gh)
+            .unwrap()
+            .write_all(b"#!/bin/sh\necho called >> calls\ncat reply\n")
+            .unwrap();
+        fs::set_permissions(gh, fs::Permissions::from_mode(0o700)).unwrap();
+        let reply = |state: &str| {
+            writeln!(fs::File::create(root.join("reply")).unwrap(),
+                r#"{{"url":"{PULL}","state":"{state}","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#).unwrap();
+        };
+        for state in ["MERGED", "CLOSED"] {
+            run(&[
+                "hold",
+                &id,
+                "--waits-on",
+                PULL,
+                "--reason",
+                "Wait for review",
+            ]);
+            let steps: Vec<Item> = serde_json::from_slice(&run(&["step", "list"])).unwrap();
+            assert!(steps.is_empty());
+            // A pending response for the same URL predates this hold.
+            docket_core::Repository::retire_pull_holds(root, PULL, std::time::UNIX_EPOCH).unwrap();
+            let rows: Vec<Row> = serde_json::from_slice(&run(&["ready", "--go"])).unwrap();
+            assert_eq!(rows[0].hold.waits_on, PULL);
+            assert_eq!(rows[0].pickup, "held");
+            if state == "MERGED" {
+                assert!(!root.join("calls").exists());
+            }
+            reply("OPEN");
+            run(&["pull", "show", PULL]);
+            let holds: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
+                serde_json::from_slice(&run(&["hold", "--list"])).unwrap();
+            assert_eq!(holds[&id].waits_on, PULL);
+            reply(state);
+            let with_hold = run(&["pull", "show", PULL]);
+            assert_eq!(run(&["hold", "--list"]), b"{}\n");
+            assert_eq!(with_hold, run(&["pull", "show", PULL]));
+            let other = "https://github.com/demo/app/pull/13";
+            run(&["hold", &id, "--waits-on", other, "--reason", "Other review"]);
+            assert_eq!(with_hold, run(&["pull", "show", PULL]));
+            let other_rows: Vec<Row> = serde_json::from_slice(&run(&["ready", "--go"])).unwrap();
+            assert_eq!(other_rows[0].hold.waits_on, other);
+        }
+        let before = run(&["pull", "show", PULL]);
+        // A broken hold store cannot change the pull verdict or its exit status.
+        fs::File::create_new(root.join(".git/docket/hold/invalid")).unwrap();
+        assert_eq!(before, run(&["pull", "show", PULL]));
+    }
+
+    #[test]
+    fn pull_approval_is_not_an_owner_hold_or_step() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+            .unwrap()
+            .id;
+        run(&["go", &id, "--owner"]);
+        for reason in [
+            "approve pull request 12",
+            "waiting for your Approve on pull request 12",
+            "Merge PR #12",
+        ] {
+            refused(root, &id, reason, "--waits-on <pull-request-url>");
+        }
+        for instruction in [
+            "Approve pull request 12",
+            "Ship https://github.com/demo/app/pull/12",
+        ] {
+            refused_command(
+                root,
+                &["step", "create", instruction, "--then", "Resume"],
+                "--waits-on <pull-request-url>",
+            );
+        }
+        run(&[
+            "step",
+            "create",
+            "Approve the display permission",
+            "--then",
+            "Check display",
+        ]);
+        let steps: Vec<Item> = serde_json::from_slice(&run(&["step", "list"])).unwrap();
+        assert_eq!(steps.len(), 1);
+    }
+
     #[test]
     fn owner_hold_does_not_duplicate_a_step() {
         let temp = tempfile::tempdir().unwrap();
@@ -221,6 +339,8 @@ esac
             .current_dir(root)
             .envs(super::support::sandbox(root))
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("HOME", root)
+            .env("XDG_DATA_HOME", root)
             .env("HC_TERMINAL_ID", who)
             .args(args)
             .arg("--json")

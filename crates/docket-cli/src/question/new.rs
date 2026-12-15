@@ -4,14 +4,11 @@ use docket_core::question::{Draft, Kind};
 use std::io::{self, Write};
 
 fn requests_pull_approval(title: Option<&str>, ask: Option<&str>, evidence: &[String]) -> bool {
-    const VERBS: [&str; 4] = ["merge", "approve", "land", "ship"];
     let wording = title.into_iter().chain(ask);
-    wording.clone().any(|text| {
-        text.split(|c: char| !c.is_alphanumeric() && c != '_')
-            .any(|word| VERBS.iter().any(|verb| word.eq_ignore_ascii_case(verb)))
-    }) && wording
-        .chain(evidence.iter().map(String::as_str))
-        .any(docket_core::forge::contains_pull_url)
+    wording.clone().any(crate::pull::wording::approval_verb)
+        && wording
+            .chain(evidence.iter().map(String::as_str))
+            .any(docket_core::forge::contains_pull_url)
 }
 
 fn once<T>(slot: &mut Option<T>, value: T) -> io::Result<()> {
