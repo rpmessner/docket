@@ -1,6 +1,8 @@
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
+    use super::fixtures::proposal;
     use docket_core::question::{Action, Question, State};
     use serde::Deserialize;
     use std::io::Write;
@@ -86,7 +88,7 @@ mod tests {
             assert!(guide.contains(&format!("docket {command}")));
         }
         assert!(guide.contains("Only the owner"));
-        let created = repo.ticket(&["new", "Fix search"]);
+        let created = repo.ticket(&["new", "Fix search", "--body", proposal()]);
         assert_eq!(created.status, "deferred");
         repo.ticket(&["go", &created.id, "--owner"]);
         let [ticket]: [Ticket; 1] = repo.json(&["ready"]);
@@ -147,7 +149,7 @@ mod tests {
     #[test]
     fn closed_stdout_does_not_turn_a_saved_edit_into_a_failure() {
         let repo = Repo::new();
-        let ticket = repo.ticket(&["new", "First"]);
+        let ticket = repo.ticket(&["new", "First", "--body", proposal()]);
         let id = &ticket.id;
         let root = repo.0.path();
         let path =
@@ -211,7 +213,7 @@ echo '{"terminals":[]}'
     #[test]
     fn existing_option_positions_and_literal_values_survive_help_parsing() {
         let repo = Repo::new();
-        let ticket = repo.ticket(&["new", "--", "--help"]);
+        let ticket = repo.ticket(&["new", "--body", proposal(), "--", "--help"]);
         assert_eq!(ticket.title, "--help");
         let id = &ticket.id;
         let [found]: [Ticket; 1] = repo.json(&["--type=task", "ls"]);
@@ -267,12 +269,26 @@ echo '{"terminals":[]}'
         }
         assert_eq!(repo.terminal("tree"), "No root tickets.");
         assert_eq!(repo.terminal("ls"), "No tickets.");
-        let active = repo.ticket(&["new", "First", "--status", "in_progress"]);
+        let active = repo.ticket(&[
+            "new",
+            "First",
+            "--body",
+            proposal(),
+            "--status",
+            "in_progress",
+        ]);
         repo.ticket(&["go", &active.id, "--owner"]);
         repo.ticket(&["update", &active.id, "--status", "in_progress"]);
-        let blocked = repo.ticket(&["new", "Second", "--blocked-by", &active.id]);
+        let blocked = repo.ticket(&[
+            "new",
+            "Second",
+            "--body",
+            proposal(),
+            "--blocked-by",
+            &active.id,
+        ]);
         repo.ticket(&["go", &blocked.id, "--owner"]);
-        repo.ticket(&["new", "Container", "--type", "epic"]);
+        repo.ticket(&["new", "Container", "--body", proposal(), "--type", "epic"]);
         assert_eq!(
             repo.terminal("ready"),
             format!("{warning}Nothing ready: 1 blocked, 1 in progress.")

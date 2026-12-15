@@ -46,6 +46,93 @@ fn list(width: u16, body: &str) -> Session {
     s
 }
 
+fn chart_list(width: u16, body: &str) -> Session {
+    let s = list(width, body);
+    let dir = s.dir.path();
+    design::charts(dir);
+    stub(
+        dir,
+        &format!(
+            "case \"$*\" in *after.png*) pic=peak;; *456*) pic=notice;; *) pic=base;; esac\nexec /usr/bin/dd if='{}/'\"$pic\".png status=none",
+            dir.display()
+        ),
+    );
+    s
+}
+
+#[test]
+fn paired_pull_changes() {
+    let third = FIRST.replace("123", "456");
+    let body = format!(
+        "Before | After\n---|---\n![]({FIRST}) | ![]({SECOND})\nTrend | Mark the peak\nnew | ![]({third}) Warning"
+    );
+    for width in [658_u16, 1198] {
+        let mut s = chart_list(width, &body);
+        s.hit("View 3 screenshots");
+        s.draw();
+        assert!(!s.visible("Before"));
+        if width == 1198 {
+            assert!(s.bounds("Single").left() > px(500.));
+        }
+        capture(&mut s, width.into(), "pull-single");
+        s.list_key("right");
+        assert_eq!(s.state().viewer.as_deref(), Some(SECOND));
+        s.hit("Paired");
+        s.draw();
+        capture(&mut s, width.into(), "pull-paired");
+        let reopened = Shell::empty(Some(Journal(s.dir.path().to_owned())));
+        assert_eq!(reopened.screenshot_mode, crate::paired::mode::State::Paired);
+        let before = s.bounds("Before");
+        let after = s.bounds("After");
+        if width == 658 {
+            assert!(before.bottom() < after.top());
+        } else {
+            assert!(before.right() < after.left());
+            assert!(before.left() < px(100.));
+        }
+        s.hit("Single");
+        assert_eq!(s.state().viewer.as_deref(), Some(SECOND));
+        s.hit("Paired");
+        s.list_key("right");
+        assert_eq!(s.state().viewer.as_deref(), Some(third.as_str()));
+        assert!(!s.visible("Before"));
+        capture(&mut s, width.into(), "pull-new");
+        s.hit("Open in browser ↗");
+        assert_eq!(s.state().recorded_open.as_deref(), Some(third.as_str()));
+        assert!(s.state().viewer.is_some());
+        s.list_key("escape");
+        s.hit("View 3 screenshots");
+        s.draw();
+        assert!(s.visible("Before"));
+        s.list_key("left");
+        assert_eq!(s.state().viewer.as_deref(), Some(third.as_str()));
+        s.hit("Single");
+        s.list_key("left");
+        assert_eq!(s.state().viewer.as_deref(), Some(SECOND));
+    }
+}
+
+#[test]
+fn paired_preference_survives_single_fallback() {
+    use crate::paired::mode;
+    for width in [658_u16, 1198] {
+        let mut s = chart_list(width, &format!("![]({FIRST}) ![]({SECOND})"));
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.screenshot_mode = mode::State::Paired;
+        });
+        s.hit("View 2 screenshots");
+        s.draw();
+        capture(&mut s, width.into(), "pull-fallback");
+        assert!(s.visible("No complete Before / After rows. Showing single screenshots."));
+        s.hit("Paired");
+        s.list_key("right");
+        assert_eq!(s.state().viewer.as_deref(), Some(SECOND));
+        s.shell.update(&mut s.app, |shell, _| {
+            assert_eq!(shell.screenshot_mode, mode::State::Paired);
+        });
+    }
+}
+
 #[test]
 fn resting_screenshots() {
     let body = format!(

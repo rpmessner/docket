@@ -402,12 +402,12 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "new",
         "Create a ticket.",
-        "<title> [options]",
-        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nInherits Go from an approved epic; otherwise starts in Backlog.",
+        "<title> --body TEXT [options]",
+        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nInherits Go from an approved epic; otherwise starts in Backlog.\nUse the headings below in order, even for chores and children. Answer each\nbefore ## Notes. For visual changes (including copy), answer Yes and include\ndesign in --labels. Otherwise answer No without design.",
         FIELDS,
         [
-            "new 'Fix search' --type bug",
-            "new --title 'Index notes' --parent app-1"
+            "new 'Fix search' --type bug --body '## For you\nSearch finds archived notes.\n## Why now\nPast decisions are hard to find.\n## Touches\nSearch index.\n## Leaves alone\nSorting.\n## How to check\nArchive a note and find it by title.\n## Risk or cost\nMore disk space.\n## Visual change\nNo'",
+            "new --title 'Index notes' --parent app-1 --body \"$(cat proposal.md)\""
         ],
         TICKET
     ),
@@ -675,12 +675,44 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "step create",
         "Request an owner action.",
-        "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]...",
-        "Run from the asking Herdr terminal. Use one line per field.\nFor pull approval, use docket hold <id> --reason <text> --waits-on <pull-request-url> instead.",
+        "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]... [--machine NAME] [--report TEXT] [--note TEXT]... [--warning TEXT]... [--image URL]... [--action TEXT [--run COMMAND] --expect RESULT]...",
+        "Run from the asking Herdr terminal. Use one line per field. Limit INSTRUCTION and each --action to 120 characters. Notes, warnings and images before the first action apply to the whole step; later ones apply to the preceding action.\nFor pull approval, use docket hold <id> --reason <text> --waits-on <pull-request-url> instead.",
         &[
             ("--then", "TEXT", "What you will do next."),
             ("--ticket", "ID", "Any non-closed ticket."),
-            ("--copy", "TEXT", "Command or path to copy."),
+            (
+                "--copy",
+                "TEXT",
+                "Legacy single copy value. Do not mix with actions."
+            ),
+            (
+                "--action",
+                "TEXT",
+                "Start an ordered action. Repeat for each action."
+            ),
+            (
+                "--run",
+                "COMMAND",
+                "One command to copy for the preceding action."
+            ),
+            (
+                "--expect",
+                "RESULT",
+                "Required once per action. Describe what to look for."
+            ),
+            ("--note", "TEXT", "Add context. Repeatable."),
+            (
+                "--warning",
+                "TEXT",
+                "Caution before running the command. Repeatable."
+            ),
+            (
+                "--image",
+                "URL",
+                "Same-repo pr-assets PNG at a full commit URL. Repeat up to 16 times."
+            ),
+            ("--machine", "NAME", "Where the owner acts. Label only."),
+            ("--report", "TEXT", "What to include in Add result."),
             (
                 "--evidence",
                 "PATH_OR_ID",
@@ -689,7 +721,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         ],
         [
             "step create 'Attach drive' --then 'Run backup'",
-            "step create 'Check theme' --ticket app-1 --then 'Publish'"
+            "step create 'Check export' --ticket app-1 --action 'List files' --run 'ls' --expect '12 files' --then 'Publish'"
         ],
         "Saved step."
     ),

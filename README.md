@@ -293,6 +293,19 @@ docket build-limit 3 --owner     # how many builds may run at once (--repo for o
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
 
+Every ticket needs a proposal, even chores and children of approved epics. Use the
+[work approval headings](docs/specs/work-approval.md#what-the-agent-writes) in order.
+`docket new --help` shows a complete example. If you saved the answers in `proposal.md`, run:
+
+```sh
+docket new 'Fix search' --type bug --body "$(cat proposal.md)"
+```
+
+For a visual change (including copy), answer Yes and include `design` in `--labels`.
+Otherwise answer No without `design`. `docket check` warns about incomplete waiting tickets.
+Before retrying approval, read `docket show ID` and repair with `docket update ID --body TEXT`.
+Keep Notes after the answers and preserve labels: `--body` and `--labels` replace their contents.
+
 New tickets inherit approval from an approved epic or start in Backlog. Filing with `docket new`
 asks for a decision in Work approvals when there is no approval. No separate question or step is needed.
 Until approved, the ticket stays out of Ready and the build queue. Keep decisions live in

@@ -257,6 +257,7 @@ fn example_step() -> docket_core::steps::OwnerStep {
         reason: None,
         resolved: None,
         remote_id: None,
+        details: None,
     }
 }
 #[test]
