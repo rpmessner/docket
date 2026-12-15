@@ -58,6 +58,7 @@ pub enum Pickup {
     BuildBlocked,
     BuildError,
     Held,
+    InReview,
     WaitingOnYou,
     WaitingForSlot,
     Unclaimed,
@@ -82,6 +83,7 @@ impl Pickup {
             Self::TurnEnded => "turn_ended",
             Self::BuildBlocked => "build_blocked",
             Self::BuildError => "build_error",
+            Self::InReview => "in_review",
             Self::WaitingOnYou => "waiting_on_you",
             Self::WaitingForSlot => "waiting_for_slot",
             Self::Building | Self::Held | Self::Unclaimed => self.label(),
@@ -95,6 +97,7 @@ impl Pickup {
             Self::BuildBlocked => "build blocked",
             Self::BuildError => "build error",
             Self::Held => "held",
+            Self::InReview => "in review",
             Self::WaitingOnYou => "waiting on you",
             Self::WaitingForSlot => "waiting for a slot",
             Self::Unclaimed => "unclaimed",
@@ -129,7 +132,8 @@ pub fn classify_turn(
     let rules = [
         (building, Building),
         (hold.is_some() && !owner, Held),
-        (owner || question || pull, WaitingOnYou),
+        (owner || question, WaitingOnYou),
+        (pull, Pickup::InReview),
     ];
     rules
         .into_iter()
