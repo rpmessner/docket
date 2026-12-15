@@ -2,7 +2,7 @@
 id: docket-dnc
 title: "docket: Rust ticket tracker, questions and native window"
 type: epic
-status: deferred
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "All 45 child tickets are closed: the Rust tracker, questions, steps, holds, the Go queue and the native window are in use daily. README checked at close: it already describes setup, the window, merge approval, keeping work moving and configuration; added the one missing piece a reader needs now (design questions). Further work continues under its own tickets (Mac, design approval, single approval record, Herdr look)."
 ---
 
 # docket
@@ -285,3 +285,4 @@ Screen states and their words:
 
 ## Notes
 - 2026-12-14 docket: Backlog: No Go mark or approved epic (park-unmarked)
+- 2026-12-14 docket: Backlog: Still in Backlog: no approved epic. Mark go to bring it back.
