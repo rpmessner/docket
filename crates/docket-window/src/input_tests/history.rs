@@ -5,7 +5,7 @@ impl Session {
     pub(super) fn side(&mut self, direction: NavigationDirection) {
         self.side_over(direction, "Board");
     }
-    fn side_over(&mut self, direction: NavigationDirection, region: &str) {
+    pub(super) fn side_over(&mut self, direction: NavigationDirection, region: &str) {
         let position = self.bounds(region).center();
         let button = MouseButton::Navigate(direction);
         self.dispatch(PlatformInput::MouseDown(MouseDownEvent {

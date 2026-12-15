@@ -247,6 +247,15 @@ impl Shell {
             self.go_count(i),
         ]
     }
+    pub(super) fn all_counts(&self) -> [usize; 4] {
+        let mut counts = [0usize; 4];
+        for (i, _) in self.model.iter().flat_map(model::Model::active_projects) {
+            for (total, n) in counts.iter_mut().zip(self.project_counts(i)) {
+                *total = total.saturating_add(n);
+            }
+        }
+        counts
+    }
     pub(super) fn needs_you(&self, index: usize) -> usize {
         self.project_counts(index)
             .into_iter()
@@ -288,12 +297,7 @@ impl Shell {
         let mut warning = false;
         let counts = match choice {
             Choice::All => {
-                let mut counts = [0usize; 4];
-                for (i, _) in self.model.iter().flat_map(model::Model::active_projects) {
-                    counts[0] = counts[0].saturating_add(self.waiting_count(i));
-                    counts[2] = counts[2].saturating_add(self.pull_count(i).unwrap_or_default());
-                }
-                return Self::project_badges(&name, counts, false, t);
+                return Self::project_badges(&name, self.all_counts(), false, t);
             }
             Choice::Project(root) if self.parked(root) => [0; 4],
             Choice::Project(root) => {

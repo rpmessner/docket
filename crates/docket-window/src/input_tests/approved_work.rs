@@ -367,11 +367,12 @@ fn owner_wait_all_projects_requires_choosing_a_project_to_park() {
     assert!(s.state().all_projects);
     s.bounds("Questions");
     s.bounds("Pull requests");
-    for hidden in ["Work approvals", "Your steps", "Answered"] {
-        assert!(!s.visible(hidden));
-    }
-    s.hit("alpha");
+    s.hit("Work approvals");
+    assert!(s.state().all_projects);
+    s.hit("choose alpha");
     assert!(!s.state().all_projects);
+    s.hit("View step test-2");
+    assert_eq!(s.state().decisions, "Steps");
     s.hit("Work approvals");
     s.bounds("Approved 1");
     s.bounds("Waiting on you test-2");
