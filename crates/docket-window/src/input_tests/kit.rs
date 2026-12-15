@@ -277,10 +277,25 @@ fn rail_close() {
 #[test]
 fn rail_measure_list() {
     assert_eq!(LONG.chars().count(), 160);
-    for width in [548, 658, 1198] {
+    for (width, split) in [
+        (520, None),
+        (548, None),
+        (658, None),
+        (1198, None),
+        (1198, Some(1)),
+        (1198, Some(65)),
+    ] {
         let mut s = sample(width, 960., LONG);
-        open(&mut s, "list");
-        let end = px(f32::from(width)) - px(16.);
+        let end = if split.is_some() {
+            s.shell
+                .update(&mut s.app, |shell, _| shell.set_split(split).unwrap());
+            s.hit("List");
+            s.draw();
+            s.bounds("Divider").left() - px(1.)
+        } else {
+            open(&mut s, "list");
+            px(f32::from(width)) - px(7.)
+        } - px(16.);
         for label in [
             "Blocked",
             "Ready",
@@ -327,7 +342,8 @@ fn rail_measure_list() {
             };
             assert!(
                 line.wrap_boundaries().is_empty()
-                    && b.left() + line.width() <= right
+                    && b.left() >= row.left()
+                    && b.left() + line.width() <= right.min(row.right())
                     && b.top() >= row.top()
                     && b.bottom() <= row.bottom(),
                 "{} {b:?}",

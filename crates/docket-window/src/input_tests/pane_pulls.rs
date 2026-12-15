@@ -195,10 +195,10 @@ fn timeline_one_day_at_midpoint() {
 
 #[test]
 fn timeline_rows() {
-    // The wide window's default split gives Tickets 1198 logical pixels.
-    for (width, window) in [(658, 658.), (830, 830.), (1198, 1843.)] {
+    // Single panels lose 14px; at the 1198px split the frame uses 12px.
+    for (width, window, inner) in [(658, 658., 644), (830, 830., 816), (1198, 1843., 1186)] {
         let mut s = mixed_timeline(window);
-        assert_eq!(s.app.update(|cx| s.shell.read(cx).ticket_width()), width);
+        assert_eq!(s.app.update(|cx| s.shell.read(cx).ticket_width()), inner);
         s.assert_ink("Idle", |t| t.needs_you);
         capture(&mut s, width, "timeline");
         for key in [

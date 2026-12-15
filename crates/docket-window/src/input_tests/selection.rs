@@ -225,7 +225,7 @@ fn dragging_outside_scrolls_only_the_originating_document() {
     s.hit("test-1.1");
     // Scroll the link clear of the footer in this short viewport.
     s.shell.update(&mut s.app, |shell, _| {
-        shell.scroll.drawer.set_offset(point(px(0.), px(-60.)));
+        shell.scroll.drawer.set_offset(point(px(0.), px(-86.)));
     });
     s.draw();
     s.hit("brief.md");

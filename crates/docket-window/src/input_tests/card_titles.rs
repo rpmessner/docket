@@ -132,7 +132,9 @@ fn decision_card_titles() {
     assert_eq!(TITLE.len(), 120);
     assert_eq!(LONG.len(), 160);
     for (width, share) in [
+        (520., 50),
         (1000., 99),
+        (1198., 99),
         (1318., 50),
         (2398., 50),
         (658., 50),
