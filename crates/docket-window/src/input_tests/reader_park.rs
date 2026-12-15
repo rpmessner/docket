@@ -515,7 +515,7 @@ fn reader_bookends() {
             "dispatch-notes.md"
         };
         // Stop between lines at both ends of the viewport.
-        let inset = if name == "658" { px(8.) } else { px(-3.) };
+        let inset = if name == "658" { px(10.) } else { px(-3.) };
         let delta = body.top() - s.bounds(anchor).top() + inset;
         s.scroll_at(body.center().x.into(), delta.into());
         s.draw();
