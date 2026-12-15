@@ -29,7 +29,7 @@ fn list(width: u16, body: &str) -> Session {
     stub(
         dir,
         &format!(
-            "if [ \"$1\" = api ]; then\n  echo hit >> '{0}/requests'\n  case \"$*\" in *404*) exit 1;; esac\n  exec /usr/bin/dd if='{0}/fixture.png' status=none\nfi\nprintf '%s' '[{rows}]'",
+            "if [ \"$1\" = api ]; then\n  echo hit >> '{0}/requests'\n  case \"$*\" in *404*) exit 1;; esac\n  exec /bin/cat '{0}/fixture.png'\nfi\nprintf '%s' '[{rows}]'",
             dir.display()
         ),
     );

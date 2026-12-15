@@ -551,7 +551,7 @@ mod tests {
     #[test]
     fn routes_only_readable_repo_files_and_web_links() {
         let dir = tempfile::tempdir().expect("fixture");
-        let root = dir.path().join("repo");
+        let root = dir.path().canonicalize().expect("temp root").join("repo");
         fs::create_dir(&root).expect("repo");
         for (name, kind) in [
             ("brief.md", Route::Markdown),

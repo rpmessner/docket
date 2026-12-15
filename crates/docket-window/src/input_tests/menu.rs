@@ -109,7 +109,7 @@ fn menu_pairs_at_both_widths() {
         s.menu_evidence(width, "edges", "after");
         s.list_key("escape");
         let failing = SAMPLE.replace("SUCCESS", "FAILURE");
-        stub(s.dir.path(), &format!("echo '{failing}'"));
+        stub(s.dir.path(), &format!("printf '%s' '{failing}'"));
         s.reveal("Pull requests", "›");
         s.hit("Pull requests");
         s.draw();
@@ -243,7 +243,7 @@ fn pull_menu_opens_without_approving() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::open();
     let (store, _) = s.ask(None);
-    stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+    stub(s.dir.path(), &format!("printf '%s' '{SAMPLE}'"));
     s.hit("Pull requests");
     s.draw();
     s.right("pull row");
