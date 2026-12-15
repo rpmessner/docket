@@ -23,6 +23,7 @@ impl Shell {
             repo: self.repo,
             scope: std::mem::replace(&mut self.scope, crate::scope::Scope::Project),
             picker: self.picker.clone(),
+            popup: self.popup.snapshot(),
             review: self.review.clone(),
             review_error: self.review_error.clone(),
             views: std::mem::take(&mut self.views),

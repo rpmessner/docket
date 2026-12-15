@@ -32,7 +32,6 @@ mod journal;
 mod list;
 mod machines;
 mod markdown;
-#[cfg(test)]
 mod menu;
 mod model;
 mod navigation;
@@ -81,6 +80,7 @@ struct Shell {
     repo: usize,
     scope: scope::Scope,
     picker: view::Picker,
+    popup: menu::Popup,
     inboxes: std::collections::BTreeMap<PathBuf, questions::Inbox>,
     review: Option<docket_core::onboarding::Request>,
     review_error: Option<String>,
@@ -188,6 +188,7 @@ impl Shell {
                 shell.activate_pulls(cx);
             } else {
                 shell.cancel_divider();
+                shell.popup.dismiss();
                 cx.notify();
             }
         })
@@ -237,6 +238,7 @@ impl Shell {
             scope: scope::Scope::Project,
             inboxes: std::collections::BTreeMap::default(),
             picker: view::Picker::load(journal.as_ref()),
+            popup: menu::Popup::default(),
             divider: divider::Divider::load(journal.as_ref()),
             selection: selection::Selection::default(),
             desk_focus: None,

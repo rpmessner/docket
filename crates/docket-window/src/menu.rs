@@ -1,4 +1,7 @@
-//! Context menu model. No window handlers until the design is selected.
+//! Context menu model. Window input and painting live in `popup`.
+mod popup;
+pub(super) use popup::{Popup, Subject, mark};
+
 #[derive(Clone, Copy)]
 pub(super) enum Fix {
     Request,
@@ -102,7 +105,7 @@ pub(super) enum Input<K> {
 
 /// K identifies the exact target (including checkout and revision). The
 /// caller must invalidate changed targets before routing another input.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) enum Menu<K> {
     #[default]
     Closed,

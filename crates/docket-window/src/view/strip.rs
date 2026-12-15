@@ -201,6 +201,12 @@ impl Shell {
             let event = item.event;
             let button = item
                 .button(t, i == active && !self.desk.layout.reading())
+                .when(i != active || self.desk.layout.reading(), |d| {
+                    d.child(crate::menu::mark(
+                        cx,
+                        crate::menu::Subject::Tab(item.label, event),
+                    ))
+                })
                 .map(crate::hit!(format!("tab {} {}", item.label, item.count)))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if s.strip.state == State::Dragging {

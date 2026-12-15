@@ -13,6 +13,7 @@ mod divider;
 mod finished;
 mod history;
 mod list;
+mod menu;
 mod pane_pulls;
 mod projects;
 mod selection;

@@ -33,6 +33,25 @@ fn type_reason(s: &mut Session, text: &str) {
     s.draw();
 }
 #[test]
+fn menu_copy_without_completion() {
+    if !isolated("steps::menu_copy_without_completion") {
+        return;
+    }
+    let (mut s, store) = open(1198.);
+    let rows = store.list().unwrap();
+    let first = rows.first().unwrap();
+    s.right(&format!("Copy {}", first.id));
+    assert!(!s.visible("menu Done"));
+    s.hit("menu Copy command");
+    assert_eq!(
+        s.app
+            .update(|cx| docket_platform::paste_item(cx).and_then(|i| i.text())),
+        first.copy
+    );
+    assert_eq!(store.list().unwrap().first().unwrap().state, State::Open);
+}
+
+#[test]
 fn linked_trial() {
     if !isolated("steps::linked_trial") {
         return;

@@ -75,6 +75,21 @@ fn combined_send_back() {
 }
 
 #[test]
+fn menu_requests_one_fix() {
+    if !isolated("send_back::menu_requests_one_fix") {
+        return;
+    }
+    let mut s = open(658., &SAMPLE.replace("SUCCESS", "FAILURE"));
+    s.right("pull row");
+    assert!(s.visible("menu Send back for a fix"));
+    assert!(!s.visible("menu Approve"));
+    s.hit("menu Send back for a fix");
+    s.draw();
+    assert_eq!(list(Some(URL)).expect("sent back").len(), 1);
+    assert!(messages().contains("alpha #7 sent back"));
+}
+
+#[test]
 fn failing() {
     if !isolated("send_back::failing") {
         return;

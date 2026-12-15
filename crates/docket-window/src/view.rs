@@ -261,11 +261,16 @@ impl Shell {
         } else {
             t.button(("repo", index), format!("{label}  !"), active)
         };
-        button.on_click(cx.listener(move |shell, _, _, cx| {
-            shell.flush_wheel();
-            shell.change_repo(index);
-            shell.navigate(Event::Switch, cx);
-        }))
+        button
+            .child(crate::menu::mark(
+                cx,
+                crate::menu::Subject::Project(repo.root.clone()),
+            ))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.flush_wheel();
+                shell.change_repo(index);
+                shell.navigate(Event::Switch, cx);
+            }))
     }
 
     fn reader_keys(&self, root: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -351,7 +356,9 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let start = std::time::Instant::now();
+        self.popup.frame(window);
         if self.size != window.viewport_size() {
+            self.popup.dismiss();
             self.size = window.viewport_size();
             self.resize_desk();
             self.record(docket_wire::Detail::Resize {
@@ -360,6 +367,7 @@ impl Render for Shell {
         }
         self.scale = window.scale_factor();
         if let Some(name) = self.machines.selected.clone() {
+            self.popup.dismiss();
             window.set_window_title(&format!("docket · {name}"));
             let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
             return self.machine_screen(&name, t, window, cx);
@@ -434,6 +442,7 @@ impl Render for Shell {
             .children(self.footer(t, cx))
             .child(monitor)
             .children(self.project_menu(t, cx))
+            .children(self.context_menu(t, cx))
     }
 }
 impl Shell {
@@ -443,12 +452,16 @@ impl Shell {
             move |_, (), window, cx| {
                 this.read(cx).slow("frame", start);
                 this.read(cx).scroll_selection(window, this.downgrade());
+                this.update(cx, Self::validate_menu);
                 // A drag can finish over an occluding divider or outside the
                 // root hitbox. Observe both ends at window scope.
                 let pressing = this.clone();
                 window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, w, cx| {
                     if phase == gpui::DispatchPhase::Capture {
                         pressing.update(cx, |s, cx| {
+                            if s.menu_press(e, w, cx) {
+                                return;
+                            }
                             // The picker and divider can occlude the root hitbox.
                             if let gpui::MouseButton::Navigate(direction) = e.button {
                                 cx.stop_propagation();
@@ -478,6 +491,9 @@ impl Shell {
                 });
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
+                        if this.update(cx, |s, cx| s.menu_scroll(e, cx)) {
+                            return;
+                        }
                         if this.read(cx).divider.dragging() {
                             cx.stop_propagation();
                         } else {
@@ -492,6 +508,10 @@ impl Shell {
     fn root_keys(&self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
+        }
+        let root = root.capture_key_down(cx.listener(Self::menu_key));
+        if self.popup.open() {
+            return root;
         }
         let root = root.capture_key_down(cx.listener(Self::text_key));
         self.reader_keys(root, window, cx)

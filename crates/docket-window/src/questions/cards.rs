@@ -489,6 +489,14 @@ impl Shell {
         let key = id.clone();
         let mut card = question_frame(t)
             .id(SharedString::from(id.clone()))
+            .when(exit.is_none() && !q.evidence.is_empty(), |d| {
+                d.when_some(self.inbox_root(), |d, root| {
+                    d.child(crate::menu::mark(
+                        cx,
+                        crate::menu::Subject::Question(root.to_owned(), id.clone()),
+                    ))
+                })
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {
