@@ -1,0 +1,313 @@
+use super::*;
+use docket_core::question::{Draft, Kind, Questions};
+
+struct Card {
+    s: Session,
+    width: u16,
+    store: Questions,
+    reader: Questions,
+    id: String,
+    proposal: String,
+}
+
+fn propose(store: &Questions, previous: Option<String>) -> String {
+    let mut evidence = Vec::new();
+    let rev = if previous.is_some() { "b" } else { "a" }.repeat(40);
+    let mut changes = |option: &str| {
+        let mut pair = |change: &str| {
+            let urls = ["before","after"].map(|stage|format!("https://github.com/demo/alpha/blob/{rev}/test-1.1/{change}/{option}-{stage}.png?raw=true"));
+            evidence.extend(urls.clone());
+            urls
+        };
+        format!(
+            r#"{{"Trend":{:?},"Alert":{:?}}}"#,
+            pair("Trend"),
+            pair("Alert")
+        )
+    };
+    let mapping = format!(
+        r#"{{"Peaks":{},"Bars":{},"Neither":{{}}}}"#,
+        changes("peaks"),
+        changes("bars")
+    );
+    store
+        .create_design(
+            Draft {
+                ticket: Some("test-1.1".into()),
+                pull: None,
+                kind: Kind::Design,
+                title: "How should the forecast read?".into(),
+                ask: "Compare Trend and Alert on the station panel.".into(),
+                recommendation: Some("Peaks".into()),
+                options: vec!["Peaks".into(), "Bars".into(), "Neither".into()],
+                evidence,
+                asked_by: None,
+            },
+            serde_json::from_str(&mapping).expect("mapping"),
+            previous,
+        )
+        .expect("proposal")
+        .header
+        .id
+}
+
+fn pictures(dir: &std::path::Path) {
+    crate::pulls::tests::stub(
+        dir,
+        &format!(
+            "case \"$4\" in\n *Alert/bars-after*) test ! -f '{0}/fail' || exit 1; pic=warning;;\n *Alert/peaks-after*) pic=notice;;\n *Alert/*) pic=plain;;\n *Trend/bars-after*) pic=bars;;\n *Trend/peaks-after*) pic=peak;;\n *) pic=base;;\nesac\nexec /usr/bin/dd if='{0}/'\"$pic\".png status=none",
+            dir.display()
+        ),
+    );
+    for name in ["base", "peak", "bars", "plain", "notice", "warning"] {
+        image::RgbImage::from_fn(360, 120, |x, y| {
+            let height = (x.abs_diff(180) / 3).saturating_add(27);
+            let alert = (20..340).contains(&x) && (30..90).contains(&y);
+            let color = match name {
+                "peak" if x.abs_diff(180) < 8 && y.abs_diff(27) < 8 => [249, 226, 175],
+                "peak" if y.abs_diff(height) < 3 => [137, 180, 250],
+                "base" if y.abs_diff(height) < 3 => [108, 112, 134],
+                "bars" if y > height && y < 106 && x % 30 < 21 => [148, 226, 213],
+                "plain" | "notice" | "warning"
+                    if alert
+                        && x > 50
+                        && (y.abs_diff(48) < 4 || (x < 225 && y.abs_diff(70) < 4)) =>
+                {
+                    [205, 214, 244]
+                }
+                "notice" if alert => [113, 68, 66],
+                "warning" if alert && x < 30 => [246, 182, 171],
+                _ => [22, 22, 33],
+            };
+            image::Rgb(color)
+        })
+        .save(dir.join(format!("{name}.png")))
+        .expect("png");
+    }
+}
+
+impl Card {
+    fn new(width: u16) -> Self {
+        let mut s = Session::sized(f32::from(width), 900.);
+        let dir = s.dir.path();
+        let root = dir.join("alpha");
+        assert!(
+            std::process::Command::new("git")
+                .args([
+                    "worktree", "add", "-q", "--orphan", "-b", "reader", "linked"
+                ])
+                .current_dir(&root)
+                .env("HOME", dir)
+                .status()
+                .expect("git")
+                .success()
+        );
+        for repo in [root.clone(), root.join("linked")] {
+            fs::File::create_new(repo.join("docket.toml"))
+                .expect("config")
+                .write_all(b"prefix='test'\n")
+                .expect("prefix");
+        }
+        let store = Questions::open(&root).expect("store");
+        let reader = Questions::open(&root.join("linked")).expect("reader");
+        let id = propose(&store, None);
+        let proposal = reader.show_with_design(&id).unwrap().1.unwrap().proposal;
+        pictures(dir);
+        s.shell.update(&mut s.app, |shell, _| {
+            let model = shell.model.as_mut().unwrap();
+            model.roots.insert(root.clone(), root.clone());
+            model.questions.insert(root, store.list().unwrap());
+        });
+        s.draw();
+        if width == 658 {
+            s.hit("Decisions");
+            s.draw();
+        }
+        s.hit("Questions");
+        s.draw();
+        Self {
+            s,
+            width,
+            store,
+            reader,
+            id,
+            proposal,
+        }
+    }
+    fn check(&self, pick: Option<&str>) {
+        let (_, v) = self.reader.show_with_design(&self.id).unwrap();
+        let v = v.unwrap();
+        assert_eq!(v.proposal, self.proposal);
+        assert_eq!(v.design_approved, pick.is_some());
+        assert_eq!(v.approved_option.as_deref(), pick);
+    }
+    fn capture(&mut self, name: &str) {
+        if let Some(dir) = std::env::var_os("DOCKET_DESIGN_SHOTS") {
+            self.s
+                .save_offscreen_fixture(dir, &format!("{}-{name}", self.width));
+        }
+    }
+    fn answered(&mut self) {
+        self.s.reveal("Answered", "›");
+        self.click("Answered");
+        self.click(&format!("answer {}", self.id));
+    }
+    fn write(&mut self) {
+        use gpui::EntityInputHandler as _;
+        let editor = self.s.shell.update(&mut self.s.app, |shell, _| {
+            shell.inbox.editors.get(&self.id).unwrap().clone()
+        });
+        self.s
+            .app
+            .update_window(self.s.handle.into(), |_, w, cx| {
+                editor.update(cx, |input, cx| {
+                    input.replace_text_in_range(None, "yes", w, cx);
+                });
+            })
+            .unwrap();
+        self.s.shell.update(&mut self.s.app, |shell, _| {
+            shell.scroll.questions.set_offset(point(px(0.), px(-400.)));
+        });
+        self.s.draw();
+        self.click("Send answer");
+    }
+    fn click(&mut self, label: &str) {
+        if label == "Change answer" {
+            self.s.shell.update(&mut self.s.app, |s, _| {
+                s.scroll.answer.set_offset(point(px(0.), px(-400.)));
+            });
+            self.s.draw();
+        }
+        self.s.hit(label);
+        self.s.draw();
+        self.s.draw();
+    }
+}
+
+#[test]
+fn design_card_at_both_widths() {
+    for width in [658, 1198] {
+        let mut card = Card::new(width);
+        card.capture("resting");
+        card.check(None);
+        assert_eq!(card.store.list().unwrap().len(), 1);
+        assert!(card.s.visible("View 8 images"));
+        card.click("View 8 images");
+        assert!(
+            card.s
+                .state()
+                .viewer
+                .unwrap()
+                .contains("Trend/peaks-before")
+        );
+        card.click("Bars");
+        assert!(card.s.state().viewer.unwrap().contains("Trend/bars-before"));
+        card.click("→");
+        assert!(card.s.state().viewer.unwrap().contains("Trend/bars-after"));
+        card.capture("slideshow");
+        card.click("Close");
+        card.check(None);
+        assert!(!card.s.visible("Pick Peaks"));
+        card.click("Review options");
+        card.capture("open");
+        card.click("Trend/peaks-after.png");
+        assert!(card.s.state().viewer.unwrap().contains("Trend/peaks-after"));
+        card.click("Close");
+        card.check(None);
+        card.click("Pick Peaks");
+        card.check(Some("Peaks"));
+        card.answered();
+        card.capture("answered");
+        assert!(card.s.visible("Trend/peaks-after.png"));
+        card.click("Change answer");
+        card.check(None);
+        card.click("Neither");
+        card.check(None);
+        assert_eq!(
+            card.reader.show(&card.id).unwrap().header.answer,
+            Some(docket_core::question::Action::Pick(vec!["Neither".into()]))
+        );
+        card.answered();
+        card.click("Change answer");
+        card.check(None);
+        card.write();
+        card.check(None);
+        assert_eq!(
+            card.reader.show(&card.id).unwrap().header.answer,
+            Some(docket_core::question::Action::Write("yes".into()))
+        );
+        card.answered();
+        card.click("Change answer");
+        card.check(None);
+        card.click("Pick Peaks");
+        card.check(Some("Peaks"));
+        let next = propose(&card.store, Some(card.id.clone()));
+        let root = card.s.dir.path().join("alpha");
+        card.s.shell.update(&mut card.s.app, |s, _| {
+            s.model
+                .as_mut()
+                .unwrap()
+                .questions
+                .insert(root, card.store.list().unwrap());
+        });
+        card.s.draw();
+        card.answered();
+        card.capture("superseded");
+        assert!(card.s.visible("Superseded"));
+        assert!(!card.s.visible("Change answer"));
+        assert!(!card.s.visible("Pick Peaks"));
+        card.check(None);
+        let verdict = card.reader.show_with_design(&next).unwrap().1.unwrap();
+        assert_ne!(verdict.proposal, card.proposal);
+        assert!(!verdict.design_approved);
+        assert!(verdict.approved_option.is_none());
+    }
+}
+
+#[test]
+fn failed_option_has_no_pick_until_retry() {
+    for width in [658, 1198] {
+        let mut card = Card::new(width);
+        let file = card.s.dir.path().join("fail");
+        fs::File::create_new(&file).unwrap();
+        let s = &mut card.s;
+        let position = s.bounds("Review options").center();
+        // Draw the press frame before the test executor drains the image jobs.
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| {
+                w.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                w.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                cx.set_global(Targets::default());
+                w.draw(cx).clear(cx);
+                assert!(cx.global::<Targets>().0.contains_key("Loading proposal"));
+                assert!(!cx.global::<Targets>().0.contains_key("Pick Peaks"));
+            })
+            .unwrap();
+        if let Some(dir) = std::env::var_os("DOCKET_DESIGN_SHOTS") {
+            s.save_offscreen_fixture(dir, &format!("{width}-loading"));
+        }
+        s.release(position.x.into(), position.y.into());
+        s.draw();
+        card.capture("failed");
+        assert!(!card.s.visible("Pick Bars"));
+        assert!(card.s.visible("Pick Peaks"));
+        card.check(None);
+        fs::remove_file(file).unwrap();
+        card.click("Retry");
+        card.click("Pick Bars");
+        card.check(Some("Bars"));
+    }
+}

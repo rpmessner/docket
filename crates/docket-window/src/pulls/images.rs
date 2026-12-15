@@ -15,7 +15,7 @@ use std::{
 };
 
 const LIMIT: u64 = 8 * 1024 * 1024;
-const COUNT: usize = 16;
+pub(crate) const COUNT: usize = 16;
 
 // Derive the card state from the reader's pictures, never a second load queue.
 docket_fsm::machine! {

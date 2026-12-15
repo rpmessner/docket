@@ -122,14 +122,17 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
             }
             return rows.iter().try_for_each(show).map_err(CliError::Stdout);
         }
-        ("step create", [instruction]) => store.create_with_details(
-            option("--ticket"),
-            instruction,
-            option("--then").ok_or_else(|| usage("missing --then"))?,
-            option("--copy"),
-            &asker()?,
-            extras(args)?,
-        )?,
+        ("step create", [instruction]) => {
+            crate::pull::wording::check_instruction(instruction, option("--copy"))?;
+            store.create_with_details(
+                option("--ticket"),
+                instruction,
+                option("--then").ok_or_else(|| usage("missing --then"))?,
+                option("--copy"),
+                &asker()?,
+                extras(args)?,
+            )?
+        }
         ("step show", [id]) => store
             .list()?
             .into_iter()

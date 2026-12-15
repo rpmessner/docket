@@ -67,6 +67,11 @@ closing. For new work use `docket new 'Fix search'` and keep the returned id.
 
 ## Merge approval on the Pull requests screen
 
+For approved work waiting on a pull request, use
+`docket hold <id> --reason <text> --waits-on <pull-request-url>`, never an owner
+hold or `step create`. The open pull request itself asks for approval. After
+merge or close, run `docket pull show <url>` to clear matching holds.
+
 Open the pull request with “What to try” steps in the body, then stop. It appears
 on the Pull requests tab. Only the owner clicks Approve there. If the repo isn't
 listed, name the pull request to the owner in chat or ask for the repo to be added.
@@ -119,7 +124,8 @@ inspect status:
 ## Ticket design proposals
 
 Upgrade all readers before creating a design: older versions reject the entire
-question list. Use question new --ticket ID --kind design with --title, --ask,
+question list. Design questions require exactly one GitHub URL for `origin`, even in a scratch repo.
+Use question new --ticket ID --kind design with --title, --ask,
 one --option per choice and --design-options JSON, for example:
 
     {"Blue":{"badge":["URL"]},"Neither":{}}
