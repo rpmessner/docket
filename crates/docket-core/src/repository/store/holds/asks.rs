@@ -1,6 +1,6 @@
 use super::{Repository, RepositoryError, Status, invalid};
 use crate::{
-    question::{Questions, State},
+    question::{Question, Questions, State},
     steps::{self, Steps},
 };
 use std::path::Path;
@@ -27,8 +27,21 @@ impl Asks {
     }
 
     pub(super) fn lookup(&self, repo: &Repository, id: &str) -> Option<(Status, String)> {
+        self.lookup_with(repo, id, Questions::show)
+    }
+
+    pub(super) fn lookup_locked(&self, repo: &Repository, id: &str) -> Option<(Status, String)> {
+        self.lookup_with(repo, id, Questions::show_locked)
+    }
+
+    fn lookup_with(
+        &self,
+        repo: &Repository,
+        id: &str,
+        show: fn(&Questions, &str) -> Result<Question, RepositoryError>,
+    ) -> Option<(Status, String)> {
         if id.split_once('-')?.1.starts_with("q-") {
-            let Ok(q) = self.questions.as_ref()?.show(id) else {
+            let Ok(q) = show(self.questions.as_ref()?, id) else {
                 return None;
             };
             let status = match q.header.status {

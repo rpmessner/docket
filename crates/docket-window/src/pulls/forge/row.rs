@@ -11,6 +11,12 @@ pub(in crate::pulls) struct Pull {
     pub(in crate::pulls) head_ref_name: String,
     pub(in crate::pulls) head_ref_oid: String,
     base_ref_name: String,
+    #[serde(default)]
+    pub(in crate::pulls) base_ref_oid: String,
+    #[serde(skip)]
+    pub(in crate::pulls) review: std::sync::Arc<docket_core::design_review::Review>,
+    #[serde(skip)]
+    pub(in crate::pulls) evidence: crate::pulls::design::Evidence,
     #[serde(skip)]
     pub(in crate::pulls) sent_back: Option<Record>,
     #[serde(skip)]
@@ -82,6 +88,7 @@ impl Pull {
             at: jiff::Timestamp::now().to_string(),
             conflicts_with: (self.mergeable == "CONFLICTING").then(|| self.base_ref_name.clone()),
             checks,
+            design_gaps: self.review.gaps.iter().map(ToString::to_string).collect(),
             delivery: Delivery::Unknown,
         }
     }
