@@ -192,6 +192,13 @@ impl Shell {
             name.as_deref().unwrap_or(path)
         );
         let narrow = self.size.width < px(860.) || self.split_visible();
+        // Narrow: the mode switch shares the caption line, so the controls keep one row.
+        let switch = self.mode_switch(v, t, cx);
+        let (above, inline) = if narrow {
+            (switch, None)
+        } else {
+            (None, switch)
+        };
         let bar = div()
             .flex()
             .items_center()
@@ -203,10 +210,12 @@ impl Shell {
             .text_color(rgb(t.muted))
             .children(options)
             .when(narrow, |bar| {
+                let text = div().flex_1().min_w_0().px_2().py_1();
+                let line = div().w_full().flex().items_center().gap_1();
                 bar.gap_1()
-                    .child(div().w_full().px_2().py_1().child(caption.clone()))
+                    .child(line.child(text.child(caption.clone())).children(above))
             })
-            .children(self.mode_switch(v, t, cx))
+            .children(inline)
             .child(button(
                 "prev-image",
                 if narrow { "←" } else { "Previous" },
