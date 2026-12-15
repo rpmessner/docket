@@ -571,6 +571,10 @@ impl Session {
     }
 
     fn sized(width: f32, height: f32) -> Self {
+        let (shell, dir) = Self::fixture_shell();
+        Self::with_shell(shell, dir, width, height)
+    }
+    fn fixture_shell() -> (Shell, tempfile::TempDir) {
         // Match the physical roots returned by Git and evidence routing.
         let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().expect("temp root"))
             .expect("state");
@@ -616,7 +620,7 @@ impl Session {
             model.add_repo(docket_core::Repository::load(&repo).expect("load"));
         }
         shell.model = Some(model);
-        Self::with_shell(shell, dir, width, height)
+        (shell, dir)
     }
     fn save_offscreen_fixture(&mut self, dir: impl AsRef<std::path::Path>, name: &str) {
         let path = dir.as_ref().join(format!("offscreen-fixture-{name}.png"));
@@ -627,7 +631,16 @@ impl Session {
         docket_platform::save_capture(&path, &png).expect("write new offscreen fixture");
     }
     fn with_shell(shell: Shell, dir: tempfile::TempDir, width: f32, height: f32) -> Self {
-        let mut app = HeadlessAppContext::new(docket_platform::headless_text_system());
+        let app = HeadlessAppContext::new(docket_platform::headless_text_system());
+        Self::with_app(app, shell, dir, width, height)
+    }
+    fn with_app(
+        mut app: HeadlessAppContext,
+        shell: Shell,
+        dir: tempfile::TempDir,
+        width: f32,
+        height: f32,
+    ) -> Self {
         // Replay Linux input and measure the same tabs and project badges on every host.
         app.update(|cx| {
             cx.set_global(docket_platform::KeyMap::Control);
