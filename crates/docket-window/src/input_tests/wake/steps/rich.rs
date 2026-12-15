@@ -173,6 +173,11 @@ fn inline_actions() {
         let rows = store.list().unwrap();
         let id = &rows[1].id;
         capture(&mut s, width, "rich-rest");
+        let ticket = rows[1].ticket.as_deref().unwrap();
+        s.hit(&format!("{id} link {ticket}"));
+        s.bounds("Approval");
+        assert_eq!(s.state().selection.as_deref(), Some(ticket));
+        s.hit("Close");
         s.bounds("tab Your steps 4");
         assert!(!s.visible(&format!("Done {id}")));
         s.hit(&format!("Show actions {id}"));

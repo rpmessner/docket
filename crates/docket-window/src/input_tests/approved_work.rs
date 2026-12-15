@@ -185,6 +185,25 @@ fn approval_menu_keyboard_and_build_lock() {
     assert!(!s.visible("Remove Go"));
 }
 
+#[test]
+fn epic_number_does_not_navigate_when_copied() {
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 930.);
+        s.hit("Epic map");
+        let position = s.bounds("tile-test-1").center();
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.draw();
+        s.hit("Copy number test-1");
+        s.draw();
+        assert_eq!(s.clipboard().as_deref(), Some("test-1"));
+        assert!(s.visible("Copied test-1"));
+        assert!(s.visible("tile-test-1"));
+    }
+}
+
 fn pending_design(s: &mut Session) {
     s.ask(None);
     s.shell.update(&mut s.app, |shell, _| {

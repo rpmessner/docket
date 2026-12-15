@@ -306,7 +306,11 @@ impl Shell {
         );
         if expanded {
             done.sort_by(|a, b| b.resolved.cmp(&a.resolved));
-            list = list.children(done.into_iter().map(|s| history_row(s, t, cx)));
+            list = list.children(done.into_iter().map(|s| {
+                history_row(s, t, cx).when_some(s.ticket.as_deref(), |row, id| {
+                    crate::number::line(row, id, t)
+                })
+            }));
         }
         list
     }

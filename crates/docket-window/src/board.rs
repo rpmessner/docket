@@ -533,7 +533,7 @@ impl Theme {
                     .text_xs()
                     .text_color(rgb(self.muted))
                     .py_2()
-                    .child(summary),
+                    .child(self.finished_numbers(summary, board, repo, shell)),
             );
         }
         div()
@@ -550,6 +550,58 @@ impl Theme {
             .children(shell.epic_message(repo, self, cx))
             .child(headings)
             .child(rows)
+    }
+
+    fn finished_numbers(
+        self,
+        summary: String,
+        board: &Dashboard<'_>,
+        repo: &docket_core::Repository,
+        shell: &Shell,
+    ) -> Div {
+        // Closed lanes are omitted from Dashboard.rows. Resolve them from the same project's
+        // counts and IDs, not by splitting titles (which may contain separators or repeat).
+        let mut projects = shell.board_tiles(repo);
+        projects.sort_by_key(|p| {
+            p.id.as_ref()
+                .and_then(|id| repo.get(id))
+                .map(|ticket| ticket.created.clone())
+        });
+        let mut row = div().flex().gap_2().child("Finished projects:");
+        let mut labels = Vec::new();
+        for project in projects {
+            let [0, 0, 0, count] = project.counts else {
+                continue;
+            };
+            if count == 0
+                || board
+                    .rows
+                    .iter()
+                    .any(|lane| lane.epic_id == project.id.as_deref())
+            {
+                continue;
+            }
+            if !labels.is_empty() {
+                row = row.child("·");
+            }
+            let title = if project.id.is_some() {
+                project.title.as_str()
+            } else {
+                "No epic"
+            };
+            let label = format!("{title} ({count})");
+            labels.push(label.clone());
+            row = row.child(
+                div()
+                    .child(label)
+                    .when_some(project.id, |d, id| crate::number::line(d, &id, self)),
+            );
+        }
+        if format!("Finished projects: {}", labels.join(" · ")) == summary {
+            row
+        } else {
+            div().child(summary)
+        }
     }
 
     fn project(self, row: &Row<'_>, root: &std::path::Path, cx: &Context<Shell>) -> Div {
@@ -597,6 +649,7 @@ impl Theme {
             heading = heading.child(
                 title
                     .id(SharedString::from(id.clone()))
+                    .map(|row| crate::number::reveal(row, &id, false, self))
                     .cursor_pointer()
                     .hover(|s| s.text_color(rgb(self.accent)))
                     .on_click(cx.listener(move |shell, _, _, cx| {
@@ -642,6 +695,12 @@ impl Theme {
                 cx,
                 crate::menu::Subject::Board(root.clone(), id.clone()),
             ))
+            .when(
+                card.compact
+                    .as_ref()
+                    .is_some_and(|label| !label.starts_with(&id)),
+                |row| crate::number::reveal(row, &id, shell.ticket_id() == Some(&id), self),
+            )
             .on_mouse_down(gpui::MouseButton::Left, Board.padding(cx))
             .rounded(px(7.))
             .text_size(px(13.))

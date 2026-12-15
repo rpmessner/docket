@@ -684,7 +684,8 @@ impl Shell {
                         div()
                             .text_xs()
                             .text_color(rgb(t.muted))
-                            .child(text(parent.to_owned())),
+                            .child(text(parent.title.clone()))
+                            .map(|line| crate::number::line(line, &parent.id, t)),
                     )
                 })
                 .when_some(row.reason, |d, reason| d.child(text(reason.to_owned())))

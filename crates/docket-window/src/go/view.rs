@@ -14,15 +14,31 @@ use std::collections::BTreeSet;
 use crate::selection::Pane::Go as GoText;
 use docket_core::work_approval::{Verdict, check};
 pub(super) mod card;
-pub(crate) fn epic<'a>(repo: &'a Repository, ticket: &'a Ticket) -> Option<&'a str> {
+pub(crate) fn epic<'a>(repo: &'a Repository, ticket: &'a Ticket) -> Option<&'a Ticket> {
     let mut parent = ticket.parent.as_deref();
     while let Some(t) = parent.and_then(|id| repo.get(id)) {
         if t.ticket_type == TicketType::Epic {
-            return Some(&t.title);
+            return Some(t);
         }
         parent = t.parent.as_deref();
     }
     None
+}
+fn wait_numbers(mut line: Div, repo: &Repository, ticket: &Ticket, t: Theme) -> Div {
+    let mut blockers = ticket
+        .blocked_by
+        .iter()
+        .filter(|id| !repo.blocker_closed(ticket, id))
+        .peekable();
+    if blockers.peek().is_none()
+        && let Some(parent) = &ticket.parent
+    {
+        return crate::number::line(line, parent, t);
+    }
+    for id in blockers {
+        line = crate::number::line(line, id, t);
+    }
+    line
 }
 fn wait_line(repo: &Repository, ticket: &Ticket, state: State) -> Option<String> {
     match state {
@@ -509,7 +525,14 @@ impl Shell {
             .children(design)
             .when_some(
                 wait_line(repo, row.ticket, state).filter(|_| state == State::Blocked),
-                |d, why| d.child(GoText.plain(cx, why)),
+                |d, why| {
+                    d.child(wait_numbers(
+                        div().child(GoText.plain(cx, why)),
+                        repo,
+                        row.ticket,
+                        t,
+                    ))
+                },
             )
             .children(trial)
             .when_some(row.owner_step.clone(), |c, step| {
@@ -743,7 +766,10 @@ impl Shell {
                             t.colors[2]
                         }))
                         .text_size(px(11.5))
-                        .child(GoText.plain(cx, wait)),
+                        .child(GoText.plain(cx, wait))
+                        .when(state == State::Blocked, |line| {
+                            wait_numbers(line, repo, ticket, t)
+                        }),
                 )
             })
             .when_some(epic(repo, ticket), |c, parent| {
@@ -752,7 +778,8 @@ impl Shell {
                         .truncate()
                         .text_xs()
                         .text_color(rgb(t.muted))
-                        .child(GoText.plain(cx, parent.to_owned())),
+                        .child(GoText.plain(cx, parent.title.clone()))
+                        .map(|line| crate::number::line(line, &parent.id, t)),
                 )
             })
             .child(card::answers(proposal, t, cx));

@@ -108,7 +108,10 @@ impl Viewport {
                     .text_color(rgb(t.accent))
                     .underline()
                     .cursor_pointer()
+                    .flex()
+                    .gap_2()
                     .child(format!("Back to {name}"))
+                    .map(|row| crate::number::reveal(row, &origin.id, false, t))
                     .on_click(cx.listener(|s, _, _, cx| {
                         drop(s.graph_back());
                         cx.notify();
@@ -238,6 +241,9 @@ impl Viewport {
                 }
             })
             .child(label)
+            .when_some(b.epic.as_deref(), |row, id| {
+                crate::number::reveal(row.flex().gap_2(), id, false, t)
+            })
             .on_click(cx.listener(move |s, _, _, cx| {
                 cx.stop_propagation();
                 if link {

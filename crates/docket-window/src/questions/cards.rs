@@ -311,6 +311,9 @@ impl Shell {
                             .child(format!("{name} · {}", q.header.status.as_str())),
                     )
                     .child(q.header.title.clone())
+                    .when_some(q.header.ticket.as_deref(), |row, id| {
+                        crate::number::reveal(row, id, false, t)
+                    })
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.all_projects() {
                             s.set_row(target.clone());

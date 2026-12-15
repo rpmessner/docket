@@ -420,6 +420,15 @@ impl Shell {
                         },
                     ))),
             )
+            .when_some(
+                r.epic
+                    .as_deref()
+                    .and_then(|key| repo?.get(key))
+                    .filter(|_| !r.is_epic),
+                |row, parent| {
+                    crate::number::reveal(row, &parent.id, self.selected.as_ref() == Some(&id), t)
+                },
+            )
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.target_project(&root) {
                     s.activate(Event::Pick, Some(id.clone()), cx);

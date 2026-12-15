@@ -210,6 +210,9 @@ impl Shell {
             list = list.child(
                 div()
                     .id(("combined-pull", i))
+                    .when_some(repo.readable().and_then(|r| p.ticket_hint(r)), |row, id| {
+                        crate::number::reveal(row, id, false, t)
+                    })
                     .border_l(gpui::px(3.))
                     .border_color(rgb(pull_color(t, state)))
                     .p_3()
@@ -319,6 +322,9 @@ impl Shell {
                     list = list.child(
                         self.pull_row(repo, p, t, cx, false)
                             .id(("pull", p.number))
+                            .when_some(repo.readable().and_then(|r| p.ticket_hint(r)), |row, id| {
+                                crate::number::reveal(row, id, false, t)
+                            })
                             .map(crate::hit!("pull row"))
                             .child(crate::menu::mark(
                                 cx,

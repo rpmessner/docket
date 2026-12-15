@@ -49,6 +49,8 @@ pub(crate) struct Overview {
     pub scroll: ScrollHandle,
     pub expanded: Option<String>,
     pub highlight: Option<String>,
+    hovered: Option<String>,
+    focused: Option<String>,
     pub history: Vec<Origin>,
     requested: gpui::Pixels,
     tiles: BTreeMap<String, FocusHandle>,
@@ -104,6 +106,8 @@ impl Overview {
             requested: self.requested,
             expanded: self.expanded.clone(),
             highlight: self.highlight.clone(),
+            hovered: self.hovered.clone(),
+            focused: self.focused.clone(),
             history: self.history.clone(),
             tiles: BTreeMap::new(),
         }
@@ -250,6 +254,11 @@ impl Overview {
         window: &mut gpui::Window,
         cx: &mut Context<Shell>,
     ) {
+        self.focused = self
+            .tiles
+            .iter()
+            .find(|(_, h)| h.is_focused(window))
+            .map(|(id, _)| id.clone());
         if self.on_map() {
             for d in items {
                 self.tiles
@@ -386,6 +395,7 @@ impl Overview {
     ) -> gpui::Stateful<Div> {
         let id = d.id().to_owned();
         let key = id.clone();
+        let hover = id.clone();
         let path = root.map(std::path::Path::to_owned);
         let click = path.clone();
         div()
@@ -431,6 +441,25 @@ impl Overview {
                 cx.notify();
             }))
             .child(content)
+            .on_hover(cx.listener(move |s, over, _, cx| {
+                let current = &mut s.graph.map.hovered;
+                if *over {
+                    *current = Some(hover.clone());
+                } else if current.as_ref() == Some(&hover) {
+                    *current = None;
+                }
+                cx.notify();
+            }))
+            .map(|row| {
+                crate::number::reveal(
+                    row,
+                    d.id(),
+                    [&self.highlight, &self.hovered, &self.focused]
+                        .iter()
+                        .any(|id| id.as_deref() == Some(d.id())),
+                    t,
+                )
+            })
     }
 }
 
