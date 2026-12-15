@@ -231,6 +231,20 @@ fn outcome_precedes_settled_ready_notice() {
     );
 }
 
+fn queue_badges(s: &mut Session) {
+    for name in [
+        "tab Your steps 6",
+        "repo 0 needs you 11",
+        "needs you beta",
+        "tab Questions 1",
+        "tab Pull requests 1",
+        "tab Work approvals 3",
+    ] {
+        s.bounds(name);
+    }
+    s.assert_ink("repo frame beta", |t| t.chrome);
+}
+
 #[test]
 fn clicks() {
     if !isolated("steps::clicks") {
@@ -242,11 +256,7 @@ fn clicks() {
         let first = &rows[0].id;
         let second = &rows[1].id;
         assert_eq!(rows.len(), 6);
-        s.bounds("tab Your steps 6");
-        s.bounds("repo 0 needs you 11");
-        s.bounds("needs you beta");
-        s.bounds("tab Questions 1");
-        s.bounds("tab Pull requests 1");
+        queue_badges(&mut s);
         capture(&mut s, width, "list");
         s.app.update(|cx| {
             let text = &cx.global::<crate::input_tests::TextTargets>().0;

@@ -206,7 +206,7 @@ impl Shell {
         let button = if repo.lists_pulls() {
             let button = t
                 .button_frame(("repo", index), active)
-                .bg(rgb(t.border))
+                .bg(rgb(if active { t.border } else { t.chrome }))
                 .border_0()
                 .text_color(rgb(t.foreground))
                 .h(px(28.))
