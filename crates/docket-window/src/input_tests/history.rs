@@ -446,7 +446,7 @@ fn graph_reader_and_go_return_across_repos() {
 #[test]
 fn side_buttons_retrace_reader_close_and_repo_switch() {
     let mut s = Session::open();
-    s.hit("Focus tickets");
+    s.hit("Hide decisions");
     s.hit("test-1.1");
     s.hit("Close");
     s.hit("beta");

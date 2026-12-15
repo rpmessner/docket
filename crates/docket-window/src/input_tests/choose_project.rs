@@ -79,6 +79,24 @@ fn fixture(width: f32, populated: bool) -> Session {
 }
 
 #[test]
+fn hidden_decisions_share_the_narrow_tab_total() {
+    for populated in [false, true] {
+        let mut s = fixture(1198., populated);
+        s.hit("Hide decisions");
+        assert!(!s.visible("decision total 0"));
+        assert_eq!(s.visible("decision total 9"), populated);
+        if populated {
+            let badge = s.bounds("decision total 9");
+            let tool = s.bounds("Show decisions");
+            assert!(badge.left() >= tool.left() && badge.right() <= tool.right() - px(36.));
+            assert!(badge.top() >= tool.top() && badge.bottom() <= tool.bottom());
+        }
+        s.hit("Show decisions");
+        assert!(!s.visible("decision total 9"));
+    }
+}
+
+#[test]
 fn choose_project_tabs() {
     for width in [658., 1198.] {
         let mut s = fixture(width, true);

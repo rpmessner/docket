@@ -42,8 +42,8 @@ fn fixture(width: f32) -> Session {
     dates.insert(PARENT.into(), (12, 2));
     shell.model = Some(model);
     let mut s = Session::with_shell(shell, dir, width, 900.);
-    if s.visible("Focus tickets") {
-        s.hit("Focus tickets");
+    if s.visible("Hide decisions") {
+        s.hit("Hide decisions");
     } else if s.visible("Tickets") {
         s.hit("Tickets");
     }
