@@ -4,7 +4,7 @@ mod store;
 pub use store::steps;
 pub(crate) use store::{read as read_record, records::Records};
 mod write;
-pub use write::{GoReceipt, Triage, TriageReceipt};
+pub use write::{GoReceipt, Triage, TriageReceipt, Withdrawal};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -456,12 +456,8 @@ impl Repository {
             .values()
             .filter(|t| t.status() != Status::Closed && !t.is_backlogged() && t.own_go().is_none())
             .filter_map(|t| {
-                let mut ancestor = t.parent.as_deref();
-                while let Some(parent) = ancestor.and_then(|id| self.get(id)) {
-                    if parent.ticket_type == TicketType::Epic && parent.own_go().is_some() {
-                        return Some((t.id.clone(), Some(parent.id.clone())));
-                    }
-                    ancestor = parent.parent.as_deref();
+                if let Some(parent) = self.approved_ancestor(t) {
+                    return Some((t.id.clone(), Some(parent.id.clone())));
                 }
                 matches!(t.decision(), Decision::Go(Approval::Inherited { .. }))
                     .then(|| (t.id.clone(), None))

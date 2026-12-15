@@ -8,7 +8,15 @@ Build from the checkout with Rust stable, full Xcode and the Metal toolchain. Ch
 
 Run `cargo run --locked -p docket-cli -- ui` with a local checkout listed in `repos` in `$XDG_CONFIG_HOME/docket/config.toml` (default `~/.config/docket/config.toml`). Git is required, Herdr is not. Select the repo and open a ticket in List. Close the window to exit. GPUI asks AppKit to terminate, so window-open failures must be printed before quitting.
 
-The Mac build selects GPUI's native backend without Wayland or notify-rust. It loads a snapshot without a watcher; reopen to see edits. Protected document, evidence and cache reads and desktop notifications return `Unsupported`. Selecting text leaves the clipboard alone; explicit copy and paste still use GPUI. Without an absolute `XDG_RUNTIME_DIR` the control socket reports an error but the window still opens. There is no app bundle or window reuse yet. The [macOS spec](specs/macos.md) tracks the remaining checks.
+The Mac build selects GPUI's native backend without Wayland or notify-rust. It reloads local changes with FSEvents. Desktop notifications return `Unsupported`. Selecting text leaves the clipboard alone; explicit copy and paste still use GPUI. Without an absolute `XDG_RUNTIME_DIR` the control socket reports an error but the window still opens. There is no app bundle or window reuse yet. The [macOS spec](specs/macos.md) tracks the remaining checks.
+
+On macOS, `open_beneath` pins the supplied root and opens one name at a time with `openat`, no-follow and nonblocking flags. Each intermediate descriptor must be a directory. Only a regular file descriptor is returned for reading. `metadata_beneath` also recognizes directories for evidence routing. Linux keeps `openat2`. Neither backend chooses which files or URLs to launch.
+
+## Local file changes
+
+Each snapshot arms `Watch` before reading. Linux uses inotify. On macOS, `notify` restarts a stream when adding paths, so the backend keeps existing streams running and adds a stream only for a tree not already covered. It includes the parent to catch directory replacement and filters events to registered directories and their immediate children. For missing directories it registers the nearest existing ancestor.
+
+An edit, rename or dropped batch wakes the window for a full reread with fresh watches. Events arriving during a read coalesce into one pending refresh. Watch errors appear as notices without discarding readable tickets. `cargo test --locked -p docket-platform --features window` exercises the boundary. On macOS it also reports edit-to-reread times and one minute of idle wakes, CPU and resident memory in an isolated test process, not a rendered window. These idle numbers are diagnostic: FSEvents can deliver setup events after registration. A separate test feeds unrelated paths directly to the watcher and checks for zero wakes, then one wake for a burst of matching edits.
 
 ## Inventory before the move
 
@@ -25,7 +33,7 @@ Locations are pinned to `0c97dcb` under `crates/docket-<crate>/src/` so they rem
 | Control endpoint | wire/lib.rs:173 absolute XDG_RUNTIME_DIR/docket; window/server.rs:14–45 Unix PID socket, stale cleanup, 0700 directory, 0600 socket and async accept; cli/ui.rs:11–46 discovery, PID selection and connect; wire/lib.rs:184–200 Unix stream with read/write deadlines | Pick a short private per-user runtime path shared by GUI and shell. Verify Unix socket permissions, timeouts and cleanup. |
 | Desktop open | window/evidence.rs:137–140 GPUI system path or URL dispatch (portable API) | Verify GPUI launches the default app and browser. |
 | Clipboard | window/editor.rs:86,96 GPUI paste item and copy selected text (portable API) | Verify native pasteboard formats and Command versus Control keybindings. |
-| Application and capture | window/Cargo.toml:22 Wayland feature, window/lib.rs:290 GPUI startup; window/shot.rs:27–55 GPUI offscreen renderer and PNG (Wayland lacks readback); cli/ui.rs:141 Unix exclusive 0600 output | Verify native GPUI features, Metal headless renderer (GPUI Platform 0.3 `current_headless_renderer`), fonts and Retina scale, retain private output. |
+| Application and capture | `desktop.rs` selects GPUI and its headless renderer. `window/shot.rs` restores the view. `save_capture` creates new 0600 files only. | `cargo test --locked -p docket-window -p docket-platform offscreen_fixture` checks 1x and 2x offscreen PNGs, renderer failures and private output. Only owner screenshots show the native window. |
 | Local note date | cli/doc.rs:9 Unix `date +%F` | Verify BSD date, timezone and PATH. |
 
 Only `x86_64-unknown-linux-gnu` was installed. No Apple target was compiled. Two source-level blockers for the window are confirmed: rustix `src/fs/mod.rs:35–36,49–50,115–116` gates inotify and openat2 on `linux_raw_dep`. XDG and Omarchy are runtime assumptions, not compiler errors. No claim about further compiler or linker failures.

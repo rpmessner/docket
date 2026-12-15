@@ -19,15 +19,41 @@ fn open(width: f32, listing: &str) -> Session {
     .expect("config");
     super::install(&mut s, super::Model::read(config.path()));
     s.draw();
-    if s.visible("waiting pulls alpha") {
-        s.hit("waiting pulls alpha");
+    if s.visible("needs you alpha") {
+        s.hit("needs you alpha");
     } else {
         s.hit("Decisions");
-        s.draw();
+    }
+    s.draw();
+    if !s.visible("Refresh") {
         s.hit("Pull requests");
     }
     s.draw();
     s
+}
+
+#[test]
+fn approval_does_not_create_an_answered_card() {
+    if !isolated("send_back::approval_does_not_create_an_answered_card") {
+        return;
+    }
+    let mut counts = Vec::new();
+    for width in [658., 1198.] {
+        let mut s = open(width, SAMPLE);
+        let (store, _) = s.ask(None);
+        let before = store.list().unwrap().len();
+        s.hit("Approve");
+        s.draw();
+        assert!(!s.visible("Approve"));
+        s.assert_ink("pull row", |t| t.closed);
+        watch_shot(&mut s, &format!("approved-{width}"));
+        s.reveal("Answered", "›");
+        s.hit("Answered");
+        s.draw();
+        watch_shot(&mut s, &format!("answered-{width}"));
+        counts.push((before, store.list().unwrap().len()));
+    }
+    assert!(counts.iter().all(|(a, b)| a == b));
 }
 
 #[test]
@@ -73,16 +99,33 @@ fn combined_send_back() {
 }
 
 #[test]
+fn menu_requests_one_fix() {
+    if !isolated("send_back::menu_requests_one_fix") {
+        return;
+    }
+    let mut s = open(658., &SAMPLE.replace("SUCCESS", "FAILURE"));
+    s.right("pull row");
+    assert!(s.visible("menu Send back for a fix"));
+    assert!(!s.visible("menu Approve"));
+    s.hit("menu Send back for a fix");
+    s.draw();
+    assert_eq!(list(Some(URL)).expect("sent back").len(), 1);
+    assert!(messages().contains("alpha #7 sent back"));
+}
+
+#[test]
 fn failing() {
     if !isolated("send_back::failing") {
         return;
     }
     let mut s = open(658., &SAMPLE.replace("SUCCESS", "FAILURE"));
     assert!(!s.visible("Approve"));
+    s.assert_ink("pull row", |t| t.colors[2]);
     watch_shot(&mut s, "before-658");
     s.hit(BUTTON);
     s.draw();
     assert!(!s.visible(BUTTON));
+    s.assert_ink("sent back", |t| t.wash(t.colors[2], 15));
     watch_shot(&mut s, "after-658");
     assert_eq!(
         messages(),
@@ -159,9 +202,8 @@ fn approval_moves() {
         s.hit("Approve");
         s.draw();
         assert!(!s.visible("Approve"));
-        let records = store.list().expect("questions");
         for oid in [head, moved] {
-            assert!(records.iter().any(|q| q.approves(URL, oid, false)));
+            super::super::assert_approved(&store, URL, oid);
         }
     }
 }
@@ -176,11 +218,7 @@ fn approved_then_failing() {
     s.hit("Approve");
     s.draw();
     let before = store.list().expect("questions");
-    assert!(
-        before
-            .iter()
-            .any(|q| q.approves(URL, crate::pulls::tests::HEAD, false))
-    );
+    super::super::assert_approved(&store, URL, crate::pulls::tests::HEAD);
     refresh(&mut s, &SAMPLE.replace("SUCCESS", "FAILURE"));
     assert!(!s.visible("Approve"));
     assert_eq!(s.state().pulls_by_repo[&s.dir.path().join("alpha")], 1);
@@ -190,6 +228,7 @@ fn approved_then_failing() {
     watch_shot(&mut s, "after-1198");
     assert!(messages().contains("#7 sent back: checks failed: Tests"));
     assert_eq!(store.list().expect("questions"), before);
+    super::super::assert_approved(&store, URL, crate::pulls::tests::HEAD);
     refresh(&mut s, SAMPLE);
     assert!(!s.visible(BUTTON) && !s.visible("Approve"));
 }

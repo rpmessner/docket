@@ -86,16 +86,19 @@ Change tickets
   stage, dep, doc path  Set a stage, manage blockers or find a document path.
 Questions and steps for the owner
   question, step        Ask for a decision or request an action.
+  step create           Group instructions with --action, --run and --expect.
 Approval
   go                    Give or remove approval as the owner.
   triage                Review idle work or park a ticket in Backlog.
+  park, unpark          Pause this whole project or bring it back as the owner.
   pull                  Check pull request approvals and requests for fixes.
 Builds and capacity
+  branch                Show the target branch for this checkout.
   capacity, build-limit Check available slots or set a limit as the owner.
   stalled, coordinator  Find stalled work or its coordinator.
   hold, release         Record why work is waiting or lift a hold.
 Setup
-  init, repo            Run docket init --prefix app or manage repo requests.
+  init, repo            Run docket init --prefix app or add a repo locally.
   check, ui             Validate tickets or use the Docket window.
 
 Run docket help <command> for examples or docket help migration for repairs.
@@ -125,7 +128,8 @@ Repair legacy tickets
 
 Remove stale Go marks
   docket check --clean-closed ID
-    Remove one mark after the ticket closes in the main checkout.
+    Coordinators only: once the ticket is closed in the main checkout,
+    run there to remove only its stale Go mark.
   docket check --clean-go --owner
     Remove all marks for closed or missing tickets."
     )
@@ -134,9 +138,7 @@ Remove stale Go marks
 fn migration_flag(path: &str, flag: &str) -> bool {
     matches!(
         (path, flag),
-        ("go", "--migrate")
-            | ("ready", "--unmarked")
-            | ("check", "--clean-closed" | "--clean-go" | "--owner")
+        ("go", "--migrate") | ("ready", "--unmarked") | ("check", "--clean-go" | "--owner")
     )
 }
 

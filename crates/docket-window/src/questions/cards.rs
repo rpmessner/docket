@@ -1,6 +1,7 @@
 use super::feedback::{COLLAPSE, State};
 use super::{Action, Command, Kind, Question, Response, Shell, Status, Theme, waiting};
 use crate::selection::Pane::Questions;
+use crate::theme::Icon;
 use gpui::{
     Animation, AnimationExt, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px, rgb,
 };
@@ -38,11 +39,7 @@ impl Theme {
             .truncate()
             .text_size(px(16.))
             .font_weight(FontWeight::BOLD)
-            .text_color(rgb(if warning {
-                self.colors[0]
-            } else {
-                self.colors[1]
-            }))
+            .text_color(rgb(if warning { self.needs_you } else { self.closed }))
             .child(message)
     }
 }
@@ -58,20 +55,43 @@ fn label(text: &'static str, t: Theme) -> Div {
 }
 fn question_frame(t: Theme) -> Div {
     stack()
-        .p_4()
-        .rounded_md()
+        .p(px(18.))
+        .gap(px(12.))
+        .rounded(px(11.))
         .bg(rgb(t.surface))
         .border_1()
         .border_color(rgb(t.border))
 }
-fn title_line(title: impl IntoElement) -> Div {
+fn title_line(t: Theme, kind: Kind, title: impl IntoElement) -> Div {
+    let icon = match kind {
+        Kind::Confirm => Icon::Approved,
+        Kind::Design | Kind::Choice | Kind::Multi => Icon::Layers,
+        Kind::Text => Icon::Pen,
+    };
     div()
-        .text_size(px(17.))
-        .font_weight(FontWeight::BOLD)
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_color(rgb(t.foreground))
+        .child(icon.draw(14., t.muted))
+        .text_size(px(15.))
+        .font_weight(FontWeight::SEMIBOLD)
         .child(title)
 }
 fn recommendation(t: Theme, text: impl IntoElement) -> Div {
-    div().text_color(rgb(t.colors[1])).child(text)
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            t.pill(t.accent)
+                .map(crate::hit!("recommendation"))
+                .rounded(px(6.))
+                .h(px(20.))
+                .px(px(7.))
+                .child("Recommended"),
+        )
+        .child(text)
 }
 fn evidence_group(t: Theme) -> Div {
     stack().gap_1().child(label("Evidence", t))
@@ -150,15 +170,12 @@ impl Shell {
             div()
                 .id(SharedString::from(format!("badge-{ticket}")))
                 .map(crate::hit!("question badge"))
-                .rounded_md()
-                .px_1()
-                .bg(rgb(t.accent))
-                .text_color(rgb(t.background))
-                .text_size(px(12.))
-                .line_height(px(16.))
-                .font_weight(FontWeight::BOLD)
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
                 .cursor_pointer()
-                .child("?")
+                .child(Icon::Question.draw(14., t.needs_you))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |s, _, _, cx| {
@@ -203,7 +220,7 @@ impl Shell {
                     d.text_size(px(18.))
                 })
                 .when(self.inbox.highlight.is_some(), |d| {
-                    d.text_color(rgb(t.colors[1]))
+                    d.text_color(rgb(t.closed))
                 })
                 .child(title),
         );
@@ -257,7 +274,11 @@ impl Shell {
             };
         }
         let mut items = Vec::new();
-        for (i, repo) in self.model.iter().flat_map(|m| m.repos.iter().enumerate()) {
+        for (i, repo) in self
+            .model
+            .iter()
+            .flat_map(crate::model::Model::active_projects)
+        {
             for q in self
                 .repo_questions(i)
                 .iter()
@@ -371,7 +392,10 @@ impl Shell {
                 .child(Questions.plain(cx, text))
         };
         let mut items = meta_items();
-        if waiting(q) && exit.is_none() {
+        let needs_you = waiting(q)
+            && exit.is_none()
+            && (h.kind != Kind::Design || self.superseded_by(id).is_none());
+        if needs_you {
             items = items.child(item(format!(
                 "For {}",
                 self.owner_name().unwrap_or("the owner")
@@ -406,19 +430,44 @@ impl Shell {
                     }),
             );
         } else if let Some(ticket) = &h.ticket {
-            items = items.child(item(ticket.clone()));
+            items = items.child(if h.kind == Kind::Design {
+                t.pill(t.accent)
+                    .max_w_full()
+                    .child(item(format!("Design for {ticket}")))
+            } else {
+                item(ticket.clone())
+            });
         }
         let status = if exit.is_some() {
             "recorded"
         } else {
             h.status.as_str()
         };
-        meta.child(
+        if h.kind == Kind::Design
+            && self.split_visible()
+            && u32::from(self.size.width).saturating_sub(self.ticket_width()) < 560
+        {
+            meta = meta.child(items);
+            items = meta_items();
+        }
+        let meta = meta.child(
             items
                 .child(item(asker.to_owned()))
                 .child(item(status.to_owned()))
                 .child(item(id.clone())),
-        )
+        );
+        div()
+            .flex()
+            .gap_2()
+            .items_center()
+            .child(div().flex_1().min_w_0().text_size(px(11.5)).child(meta))
+            .when(needs_you, |d| {
+                d.child(
+                    t.pill(t.needs_you)
+                        .map(crate::hit!("question needs you"))
+                        .child("Needs you"),
+                )
+            })
     }
     pub(crate) fn engage_question(&mut self, id: String, cx: &mut Context<Self>) {
         self.begin_visit();
@@ -444,18 +493,22 @@ impl Shell {
             .child(h.status.as_str())
             .child(h.id.clone());
         let mut card = question_frame(t)
+            // Review can nest a second, previously viewed question in the same card.
+            .gap_1()
+            .p_3()
             .flex_none()
             .child(meta)
-            .child(title_line(h.title.clone()).map(crate::hit!(h.title.clone())))
+            .child(title_line(t, h.kind, h.title.clone()).map(crate::hit!(h.title.clone())))
             .child(q.ask.clone());
         for option in &h.options {
             card = card.child(format!("• {option}"));
         }
         if let Some(rec) = &h.recommendation {
+            #[cfg(test)]
             let text = format!("Recommendation: {rec}");
             card = card.child(recommendation(
                 t,
-                div().map(crate::hit!(text.clone())).child(text),
+                div().map(crate::hit!(text.clone())).child(rec.clone()),
             ));
         }
         if !q.evidence.is_empty() {
@@ -474,6 +527,19 @@ impl Shell {
         }
         card
     }
+    fn question_title(q: &Question, t: Theme, cx: &Context<Self>) -> Div {
+        let h = &q.header;
+        let title = Questions.plain(cx, h.title.clone());
+        if h.kind == Kind::Design {
+            title_line(
+                t,
+                h.kind,
+                div().flex_1().min_w_0().whitespace_normal().child(title),
+            )
+        } else {
+            title_line(t, h.kind, title)
+        }
+    }
     pub(crate) fn question_card(
         &self,
         q: &Question,
@@ -485,7 +551,16 @@ impl Shell {
         let exit = self.inbox.exits.get(id);
         let key = id.clone();
         let mut card = question_frame(t)
+            .when(h.kind == Kind::Design, |frame| frame.gap_1().p_3())
             .id(SharedString::from(id.clone()))
+            .when(exit.is_none() && !q.evidence.is_empty(), |d| {
+                d.when_some(self.inbox_root(), |d, root| {
+                    d.child(crate::menu::mark(
+                        cx,
+                        crate::menu::Subject::Question(root.to_owned(), id.clone()),
+                    ))
+                })
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {
@@ -496,14 +571,16 @@ impl Shell {
             )
             .when(exit.is_some(), Styled::h_full)
             .border_color(rgb(if exit.is_some() {
-                t.colors[1]
+                t.muted
             } else if self.desk.question.as_ref() == Some(id) {
                 t.accent
             } else {
                 t.border
             }))
+            .text_size(px(13.))
+            .text_color(rgb(t.muted))
             .child(self.question_meta(q, t, cx))
-            .child(title_line(Questions.plain(cx, h.title.clone())))
+            .child(Self::question_title(q, t, cx))
             .child(if exit.is_some() {
                 Questions.plain(cx, q.ask.clone())
             } else {
@@ -513,14 +590,25 @@ impl Shell {
                     .into_any_element()
             });
         if let Some(rec) = &h.recommendation {
-            card = card.child(recommendation(
-                t,
-                Questions.plain(cx, format!("Recommendation: {rec}")),
-            ));
+            card = card.child(recommendation(t, Questions.plain(cx, rec.clone())));
         }
-        if !q.evidence.is_empty() {
+        let mut skip = 0;
+        if let Some(exit) = exit
+            && h.kind == Kind::Design
+        {
+            return card.child(t.recorded(format!("✓  {}", exit.label), false));
+        }
+        if h.kind == Kind::Design {
+            let (proposal, count, expanded) = self.design_card(q, t, cx);
+            card = card.child(proposal);
+            if !expanded {
+                return card;
+            }
+            skip = count;
+        }
+        if q.evidence.len() > skip {
             let mut evidence = evidence_group(t);
-            for (n, name) in q.evidence.iter().enumerate() {
+            for (n, name) in q.evidence.iter().enumerate().skip(skip) {
                 let key = id.clone();
                 evidence = evidence.child(
                     crate::evidence::link(
@@ -553,6 +641,9 @@ impl Shell {
                 .child(label("Your answer", t))
                 .child(Questions.plain(cx, answer(a)));
         }
+        if h.kind == Kind::Design && self.superseded_by(id).is_some() {
+            return card;
+        }
         card.children(self.delivery_notice(q, t))
             .child(self.responses(q, t, cx))
     }
@@ -581,16 +672,16 @@ impl Shell {
         Some(
             div()
                 .text_color(rgb(if matches!(notice.result, Some(Err(_))) {
-                    t.colors[0]
+                    t.needs_you
                 } else {
-                    t.colors[1]
+                    t.closed
                 }))
                 .child(message),
         )
     }
     // A delayed click belongs to the painted checkout, even when the next
     // checkout has a question with the same id.
-    fn reply_to(
+    pub(super) fn reply_to(
         &self,
         id: &str,
     ) -> impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + use<> {
@@ -728,8 +819,12 @@ impl Shell {
                     .rounded_md()
                     .p_2()
                     .cursor_pointer()
-                    .bg(rgb(t.background))
-                    .text_color(rgb(if marked { t.colors[1] } else { t.accent }))
+                    .bg(rgb(if marked {
+                        t.wash(t.accent, 15)
+                    } else {
+                        t.background
+                    }))
+                    .text_color(rgb(t.accent))
                     .hover(|d| d.bg(rgb(t.border)))
                     .child(format!("{mark}  {opt}"))
                     .on_click(cx.listener(move |s, _, _, cx| {

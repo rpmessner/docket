@@ -1,4 +1,5 @@
 //! Owner requests are records. Drafts, disclosure and notice receipts live in this window.
+mod rich;
 use crate::{
     Shell,
     editor::Editor,
@@ -40,8 +41,8 @@ impl Line {
         let (status, color) = match self.state {
             Delivery::Sending | Delivery::Waiting | Delivery::Baseline => ("Sending", t.muted),
             Delivery::Retrying => ("Retrying", t.colors[0]),
-            Delivery::Delivered => ("Delivered", t.colors[1]),
-            Delivery::Uncertain => ("Delivery uncertain", t.colors[0]),
+            Delivery::Delivered => ("Delivered", t.closed),
+            Delivery::Uncertain => ("Delivery uncertain", t.needs_you),
             Delivery::Failed | Delivery::Retired => ("Failed", t.colors[2]),
         };
         let mut text = format!("{} · {status}", self.outcome);
@@ -120,6 +121,8 @@ pub(super) struct Panel {
     pub(super) scroll: ScrollHandle,
     pub(super) focus: Option<String>,
     expanded: BTreeSet<PathBuf>,
+    opened: BTreeSet<String>,
+    images: rich::Images,
     editing: Option<(String, Field)>,
     pub(super) editor: Option<Entity<Editor>>,
     draft: String,
@@ -141,6 +144,8 @@ impl Panel {
             scroll,
             focus: self.focus.clone(),
             expanded: self.expanded.clone(),
+            opened: self.opened.clone(),
+            images: self.images.snapshot(),
             editing: self.editing.clone(),
             draft: self.draft.clone(),
             pending: self.pending.clone(),
@@ -183,6 +188,9 @@ pub(super) fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> 
         .flex()
         .flex_wrap()
         .gap_x_2()
+        .when(record.state == State::Done, |d| {
+            d.child(crate::theme::Icon::Check.draw(13., t.closed))
+        })
         .child(div().min_w_0().truncate().child(StepText.plain(
             cx,
             format!(
@@ -210,7 +218,7 @@ pub(super) fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> 
         })
 }
 impl Shell {
-    fn owner_rows(&self, index: usize) -> &[OwnerStep] {
+    pub(super) fn owner_rows(&self, index: usize) -> &[OwnerStep] {
         self.model
             .as_ref()
             .and_then(|m| m.steps.get(&m.repos.get(index)?.root))
@@ -308,10 +316,18 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
+        let follow_up = r.then.trim();
+        if follow_up.is_empty()
+            || r.ticket
+                .as_ref()
+                .is_some_and(|id| follow_up == format!("Resume {id}"))
+        {
+            return div().hidden();
+        }
         div()
             .text_color(rgb(t.muted))
             .text_size(px(13.))
-            .child(pane.plain(cx, format!("Agent's next step: {}", r.then)))
+            .child(pane.plain(cx, format!("Agent's next step: {follow_up}")))
     }
 
     pub(super) fn trial_card(
@@ -362,6 +378,21 @@ impl Shell {
             .map(crate::hit!(hit))
         };
         let links = crate::prose::step_links(r, self.evidence_root(true));
+        if let Some(details) = &r.details {
+            let heading = self
+                .rich_heading(r, details, t, cx)
+                .when_some(r.ticket.clone(), |d, id| {
+                    d.child(div().flex_none().child(link(id)))
+                });
+            let links = (!links.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x_3()
+                    .children(links.into_iter().map(link))
+            });
+            return self.rich_step(r, details, heading, links, t, cx);
+        }
         let row = div()
             .flex()
             .flex_col()
@@ -375,12 +406,13 @@ impl Shell {
                     .flex()
                     .gap_2()
                     .items_start()
+                    .child(crate::theme::Icon::Square.draw(13., t.needs_you))
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
-                            .text_size(px(16.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(13.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .when(self.steps.focus.as_ref() == Some(&r.id), |d| {
                                 d.text_color(rgb(t.accent))
                             })
@@ -404,9 +436,32 @@ impl Shell {
             .when_some(self.steps.errors.get(&r.id), |d, error| {
                 d.child(div().text_color(rgb(t.colors[2])).child(error.clone()))
             });
+        let row = row.when_some(self.checkout_root(), |d, root| {
+            d.child(crate::menu::mark(
+                cx,
+                crate::menu::Subject::Step(root.to_owned(), r.id.clone()),
+            ))
+        });
         self.step_actions(r, row, t, cx)
     }
+    pub(super) fn copy_command(&mut self, key: String, command: &str, cx: &mut Context<Self>) {
+        docket_platform::copy_text(cx, command);
+        self.steps.copies = Some(key);
+        self.steps.copy_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
+            drop(this.update(cx, |s, cx| {
+                s.steps.copies = None;
+                cx.notify();
+            }));
+        }));
+        cx.notify();
+    }
     pub(super) fn copy_line(&self, id: &str, text: &str, t: Theme, cx: &Context<Self>) -> Div {
+        self.copy_block(id, text, false, t, cx)
+    }
+    fn copy_block(&self, id: &str, text: &str, inline: bool, t: Theme, cx: &Context<Self>) -> Div {
         let command = text.to_owned();
         let key = id.to_owned();
         let label = if self.steps.copies.as_deref() == Some(id) {
@@ -419,33 +474,44 @@ impl Shell {
             .items_center()
             .gap_2()
             .min_w_0()
+            .when(inline, |d| {
+                d.flex_row_reverse()
+                    .rounded_md()
+                    .bg(rgb(t.background))
+                    .px_2()
+                    .py_1()
+            })
             .child(
                 t.button(
                     SharedString::from(format!("copy-{id}")),
                     label.into(),
                     false,
                 )
+                .when(inline, |b| {
+                    b.bg(rgb(t.border))
+                        .px(px(6.))
+                        .py(px(3.))
+                        .rounded(px(4.))
+                        .text_size(px(12.))
+                })
                 .map(crate::hit!(format!("Copy {id}")))
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    docket_platform::copy_text(cx, &command);
-                    s.steps.copies = Some(key.clone());
-                    s.steps.copy_timer = Some(cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(1500))
-                            .await;
-                        drop(this.update(cx, |s, cx| {
-                            s.steps.copies = None;
-                            cx.notify();
-                        }));
-                    }));
-                    cx.notify();
+                    s.copy_command(key.clone(), &command, cx);
                 })),
             )
             .child(
                 div()
                     .min_w_0()
-                    .text_size(px(13.))
-                    .text_color(rgb(t.accent))
+                    .text_size(px(12.))
+                    .font_family(crate::theme::mono(cx))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1()
+                    .bg(rgb(t.surface))
+                    .rounded_sm()
+                    .child(crate::theme::Icon::Terminal.draw(13., t.muted))
+                    .when(inline, Styled::flex_1)
                     .child(StepText.plain(cx, text.to_owned())),
             )
     }
@@ -466,7 +532,10 @@ impl Shell {
                 row = row.child(line);
             }
         }
-        actions = actions.child(div().flex_1());
+        let rich = record.details.is_some();
+        if !rich {
+            actions = actions.child(div().flex_1());
+        }
         if self.steps.pending.contains(&id) {
             return row.child(actions.child("Saving…"));
         }
@@ -492,6 +561,13 @@ impl Shell {
                         })),
                 );
         } else {
+            if rich {
+                actions = actions.child(
+                    Self::done_button(id.clone(), t, cx)
+                        .rounded(px(8.))
+                        .text_size(px(12.5)),
+                );
+            }
             for (kind, label) in [(Field::Result, "Add result"), (Field::Reason, "Cannot do")] {
                 let key = id.clone();
                 actions = actions.child(
@@ -500,27 +576,36 @@ impl Shell {
                         label.into(),
                         false,
                     )
+                    .when(rich, |b| {
+                        b.border_1()
+                            .border_color(rgb(t.border))
+                            .rounded(px(8.))
+                            .text_size(px(12.5))
+                    })
                     .map(crate::hit!(format!("{label} {id}")))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.edit_step(key.clone(), kind, t, w, cx);
                     })),
                 );
             }
-            actions = actions.child(
-                t.button(
-                    SharedString::from(format!("done-{id}")),
-                    "Done".into(),
-                    true,
-                )
-                .map(crate::hit!(format!("Done {id}")))
-                .on_click(cx.listener(move |s, event, _, cx| {
-                    if s.selection.is_click(event) {
-                        s.respond_step(&id, None, cx);
-                    }
-                })),
-            );
+            if !rich {
+                actions = actions.child(Self::done_button(id, t, cx));
+            }
         }
         row.child(actions)
+    }
+    fn done_button(id: String, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        t.button(
+            SharedString::from(format!("done-{id}")),
+            "Done".into(),
+            true,
+        )
+        .map(crate::hit!(format!("Done {id}")))
+        .on_click(cx.listener(move |s, event, _, cx| {
+            if s.selection.is_click(event) {
+                s.respond_step(&id, None, cx);
+            }
+        }))
     }
     fn edit_step(
         &mut self,

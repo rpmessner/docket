@@ -287,6 +287,21 @@ impl Viewport {
     fn diagram(&self) -> Option<&Diagram> {
         self.diagrams().get(self.current)
     }
+    fn adjacent_epic(&self, event: Nav) -> Option<usize> {
+        let group = self.diagram()?.summary.group;
+        if self.on_map() || !self.map.includes(group) {
+            return None;
+        }
+        // The map preserves diagram order within each group.
+        let diagrams = self.diagrams().iter().enumerate();
+        let peer = |(_, d): &(usize, &Diagram)| d.summary.group == group;
+        let (index, _) = if event == Nav::Previous {
+            diagrams.take(self.current).rfind(peer)
+        } else {
+            diagrams.skip(self.current.saturating_add(1)).find(peer)
+        }?;
+        Some(index)
+    }
     fn camera(&self) -> Camera {
         self.manual.unwrap_or_else(|| {
             self.diagram()
@@ -302,19 +317,14 @@ impl Viewport {
         )
     }
     pub(super) fn available(&self, event: Nav, target: Option<&str>) -> bool {
-        if self.on_map()
-            && matches!(
-                event,
-                Nav::Next | Nav::Previous | Nav::Toggle | Nav::ZoomIn | Nav::ZoomOut | Nav::Reset
-            )
-        {
+        if self.on_map() && matches!(event, Nav::Toggle | Nav::ZoomIn | Nav::ZoomOut | Nav::Reset) {
             return false;
         }
         match event {
             Nav::Toggle => self
                 .diagram()
                 .is_some_and(|d| d.cards.iter().any(|c| Some(c.id.as_str()) == target)),
-            Nav::Next | Nav::Previous => self.diagrams().len() > 1,
+            Nav::Next | Nav::Previous => self.adjacent_epic(event).is_some(),
             Nav::ZoomIn | Nav::ZoomOut | Nav::Reset => self.diagram().is_some(),
             Nav::ShowSteps
             | Nav::Home
@@ -346,14 +356,10 @@ impl Viewport {
     pub(super) fn apply(&mut self, event: Nav, target: Option<&str>, epic: &mut Option<String>) {
         match event {
             Nav::Next | Nav::Previous => {
-                let last = self.diagrams().len().saturating_sub(1);
-                self.current = if event == Nav::Previous {
-                    self.current.checked_sub(1).unwrap_or(last)
-                } else if self.current == last {
-                    0
-                } else {
-                    self.current.saturating_add(1)
+                let Some(index) = self.adjacent_epic(event) else {
+                    return;
                 };
+                self.current = index;
                 self.playback = motion::Playback::default();
                 *epic = self.diagram().map(|d| d.id.clone());
                 self.reset();
@@ -478,11 +484,12 @@ impl Viewport {
         bar = bar.child(t.map_return(cx));
         if count > 1 {
             for (label, event) in [("←", Nav::Previous), ("→", Nav::Next)] {
-                bar = bar.child(t.button(label, label.into(), false).on_click(cx.listener(
-                    move |s, _, _, cx| {
-                        s.navigate(event, cx);
-                    },
-                )));
+                let button = t.button(label, label.into(), false);
+                bar = bar.child(if self.available(event, None) {
+                    button.on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx)))
+                } else {
+                    button.opacity(0.5).cursor_default()
+                });
             }
             bar = bar.child(
                 div()
@@ -889,7 +896,7 @@ impl Camera {
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_color(rgb(t.accent))
+                        .text_color(rgb(t.muted))
                         .map(crate::hit!(format!("node {} {label}", card.id)))
                         .child(label.clone()),
                 )

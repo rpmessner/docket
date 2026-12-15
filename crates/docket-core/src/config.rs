@@ -21,7 +21,13 @@ pub(crate) struct Docs {
 pub(crate) struct Config {
     pub prefix: Option<String>,
     #[serde(default)]
+    pub advisory_checks: std::collections::BTreeSet<String>,
+    #[serde(default)]
     pub docs: Docs,
+}
+#[derive(Deserialize)]
+struct BranchConfig {
+    work_branch: Option<String>,
 }
 #[derive(Deserialize)]
 struct Registration {
@@ -156,6 +162,112 @@ impl Repository {
             .ok_or_else(|| invalid(common, "missing main checkout"))
     }
 }
+/// Short branch names for the current checkout's pull requests.
+#[derive(Debug, serde::Serialize)]
+pub struct Branches {
+    pub work_branch: String,
+    pub default_branch: String,
+}
+
+impl Repository {
+    /// Resolve the pull request base without contacting origin.
+    /// # Errors
+    /// Fails on invalid settings, missing origin or unresolved cached branches.
+    pub fn branches(root: &Path) -> Result<Branches, RepositoryError> {
+        let origin = Self::checkout_git(root)
+            .args(["remote", "get-url", "origin"])
+            .output()
+            .map_err(|e| io(root, e))?;
+        if !origin.status.success() {
+            return Err(invalid(root, "No remote named origin is configured."));
+        }
+        let head = Self::checkout_git(root)
+            .args(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+            .output()
+            .map_err(|e| io(root, e))?;
+        let unresolved = || {
+            invalid(
+                root,
+                "Cannot resolve the default branch from cached origin/HEAD.",
+            )
+        };
+        if !head.status.success() {
+            return Err(unresolved());
+        }
+        let default_branch = std::str::from_utf8(&head.stdout)
+            .map_err(|_encoding| unresolved())?
+            .trim_end_matches('\n')
+            .strip_prefix("refs/remotes/origin/")
+            .ok_or_else(unresolved)?
+            .to_owned();
+        if !cached_branch(root, &default_branch)? {
+            return Err(unresolved());
+        }
+        let path = PathBuf::from(format!("origin/{default_branch}:docket.toml"));
+        let work_branch = cached_work_branch(root, &default_branch, &path)?
+            .unwrap_or_else(|| default_branch.clone());
+        if work_branch != default_branch && !cached_branch(root, &work_branch)? {
+            return Err(invalid(
+                &path,
+                format!(
+                    "The work branch {work_branch:?} is missing from the cached branches of origin."
+                ),
+            ));
+        }
+        Ok(Branches {
+            work_branch,
+            default_branch,
+        })
+    }
+}
+
+fn cached_work_branch(
+    root: &Path,
+    default_branch: &str,
+    path: &Path,
+) -> Result<Option<String>, RepositoryError> {
+    let git = |args: &[&str]| {
+        let out = Repository::checkout_git(root)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .args(args)
+            .output()
+            .map_err(|e| io(path, e))?;
+        if !out.status.success() {
+            return Err(invalid(path, "Cannot read the cached configuration."));
+        }
+        String::from_utf8(out.stdout).map_err(|e| invalid(path, e.to_string()))
+    };
+    // Only an empty listing means absent. Read the listed object even if a fetch moves the ref.
+    let reference = format!("refs/remotes/origin/{default_branch}");
+    let entry = git(&["ls-tree", "--full-tree", &reference, "--", "docket.toml"])?;
+    if entry.is_empty() {
+        return Ok(None);
+    }
+    let mut fields = entry.split_whitespace();
+    let (Some("100644" | "100755"), Some("blob"), Some(id)) =
+        (fields.next(), fields.next(), fields.next())
+    else {
+        return Err(invalid(path, "Expected a regular file."));
+    };
+    let text = git(&["cat-file", "blob", id])?;
+    toml::from_str::<BranchConfig>(&text)
+        .map(|config| config.work_branch)
+        .map_err(|e| invalid(path, e.to_string()))
+}
+
+fn cached_branch(root: &Path, name: &str) -> Result<bool, RepositoryError> {
+    if name == "HEAD" || name.contains('\0') {
+        return Ok(false);
+    }
+    Repository::checkout_git(root)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args(["show-ref", "--verify", "--quiet"])
+        .arg(format!("refs/remotes/origin/{name}"))
+        .output()
+        .map(|out| out.status.success())
+        .map_err(|e| io(root, e))
+}
+
 impl Config {
     fn local(root: &Path) -> Result<Option<Self>, RepositoryError> {
         let path = root.join("docket.toml");
@@ -194,6 +306,7 @@ impl Config {
             .find(|r| r.path.as_ref() == Some(&main));
         Ok(registered.map_or_else(Self::default, |r| Self {
             prefix: r.prefix,
+            advisory_checks: std::collections::BTreeSet::new(),
             docs: r.docs.unwrap_or_default(),
         }))
     }

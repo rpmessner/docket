@@ -104,6 +104,34 @@ impl Alerts {
         }
     }
 
+    pub(super) fn far_ended(
+        &mut self,
+        machine: &str,
+        identity: &str,
+        data: &docket_core::remote::Overview,
+        cx: &Context<Shell>,
+    ) {
+        let projects = data
+            .projects
+            .iter()
+            .filter_map(|p| p.coordinator.as_ref().map(|c| (p.name.as_str(), c)));
+        for (project, c) in projects.chain(data.global.iter().map(|c| ("Global", c))) {
+            if let docket_core::remote::Presence::Ended { ended } = &c.presence {
+                let key = format!("far-ended:{identity}:{}", ended.address);
+                if self.seen.insert(key.clone()) {
+                    self.dispatch(
+                        Notification {
+                            key,
+                            title: format!("docket · {machine}"),
+                            body: format!("{project}: coordinator ended"),
+                        },
+                        cx,
+                    );
+                }
+            }
+        }
+    }
+
     fn dispatch(&self, notice: Notification, cx: &Context<Shell>) {
         let send = Arc::clone(&self.send);
         cx.background_spawn(async move {
@@ -152,6 +180,9 @@ impl Shell {
     pub(super) fn update_health(&mut self, model: &mut crate::Model, cx: &Context<Self>) {
         use crate::model::Health;
         for (index, repo) in model.repos.iter_mut().enumerate() {
+            if model.parked.contains(&repo.root) {
+                continue;
+            }
             let key = format!("unreadable:{}", repo.root.display());
             let Health::Unreadable { since, reason } = &mut repo.health else {
                 self.alerts.seen.remove(&key);
@@ -208,7 +239,7 @@ impl Shell {
         let mut settled = true;
         let mut questions = BTreeSet::new();
         let mut pulls = BTreeSet::new();
-        for (index, repo) in model.repos.iter().enumerate() {
+        for (index, repo) in model.active_projects() {
             if !repo.lists_pulls() {
                 continue;
             }
@@ -245,9 +276,15 @@ impl Shell {
                                 key: format!("new:{}", root.display()),
                                 title: format!("docket · {}", name(root)),
                                 body: if ids.len() == 1 {
-                                    format!("{} needs your decision in Go", ids.join(" "))
+                                    format!(
+                                        "{} needs your decision in Work approvals",
+                                        ids.join(" ")
+                                    )
                                 } else {
-                                    format!("{} new tickets need your decision in Go", ids.len())
+                                    format!(
+                                        "{} new tickets need your decision in Work approvals",
+                                        ids.len()
+                                    )
                                 },
                             },
                             cx,

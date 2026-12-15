@@ -206,6 +206,28 @@ pub fn submit(root: &Path, withdraw: bool) -> io::Result<PathBuf> {
     Ok(main)
 }
 
+/// List a local checkout without reading or deciding any pending request.
+/// Returns false if the checkout was already listed.
+/// # Errors
+/// Refuses invalid paths, malformed config and competing writes.
+pub fn add_local(config: &Path, root: &Path) -> io::Result<bool> {
+    crate::capacity::edit_config(config, |doc| {
+        let current: Config = toml::from_str(&doc.to_string()).map_err(Error::other)?;
+        if current.contains(root) {
+            return Ok(false);
+        }
+        if !doc.contains_key("repos") {
+            doc.insert("repos", toml_edit::value(toml_edit::Array::new()));
+        }
+        doc.get_mut("repos")
+            .and_then(toml_edit::Item::as_array_mut)
+            .ok_or_else(|| Error::other("expected repos array"))?
+            .push(root.to_str().ok_or_else(|| Error::other("invalid path"))?);
+        Ok(true)
+    })
+    .map(|(_, added)| added)
+}
+
 /// Window only: act on exactly the snapshot shown to the owner.
 /// # Errors
 /// Refuses stale records, changed checkouts and failed config writes.
@@ -222,24 +244,7 @@ pub fn decide(dir: &Path, config: &Path, shown: &Request, add: bool) -> io::Resu
             if Request::snapshot(&entry.root, entry.requester.clone())? != *entry {
                 return Err(Error::other("checkout changed; withdraw and request again"));
             }
-            crate::capacity::edit_config(config, |doc| {
-                let current: Config = toml::from_str(&doc.to_string()).map_err(Error::other)?;
-                if !current.contains(&entry.root) {
-                    if !doc.contains_key("repos") {
-                        doc.insert("repos", toml_edit::value(toml_edit::Array::new()));
-                    }
-                    doc.get_mut("repos")
-                        .and_then(toml_edit::Item::as_array_mut)
-                        .ok_or_else(|| Error::other("expected repos array"))?
-                        .push(
-                            entry
-                                .root
-                                .to_str()
-                                .ok_or_else(|| Error::other("invalid path"))?,
-                        );
-                }
-                Ok(())
-            })?;
+            add_local(config, &entry.root)?;
         }
         entry.state = next.to;
         Ok(())

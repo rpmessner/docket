@@ -1,5 +1,10 @@
 use super::{COLUMNS, Filters, Row, Sort, State, mode};
-use crate::{Event, Shell, editor::Editor, theme::Theme};
+use crate::{
+    Event, Shell,
+    editor::Editor,
+    menu::{Subject, mark},
+    theme::Theme,
+};
 use gpui::{
     Div, Entity, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb, uniform_list,
 };
@@ -10,6 +15,7 @@ pub(crate) struct Search {
     pub(crate) editor: Entity<Editor>,
     pub(crate) focus: FocusHandle,
 }
+
 fn label(state: State) -> &'static str {
     match state {
         State::Blocked => "Blocked",
@@ -18,16 +24,21 @@ fn label(state: State) -> &'static str {
         State::Closed => "Done",
     }
 }
-fn row_status(repo: Option<&docket_core::Repository>, row: &Row, waiting: bool) -> &'static str {
+fn row_status(
+    repo: Option<&docket_core::Repository>,
+    row: &Row,
+    waiting: bool,
+    t: Theme,
+) -> (&'static str, u32) {
     if waiting {
-        "Waiting on you"
+        ("Waiting on you", t.needs_you)
     } else if repo
         .and_then(|r| r.get(&row.id))
         .is_some_and(docket_core::Ticket::is_backlogged)
     {
-        "Backlog"
+        ("Backlog", t.muted)
     } else {
-        label(row.state)
+        (label(row.state), t.color(row.state))
     }
 }
 
@@ -211,7 +222,7 @@ impl Shell {
             heading = heading.child(
                 t.filter("Epic", true)
                     .flex()
-                    .child(format!(" · {} ×", epic.id().unwrap_or("No project")))
+                    .child(format!(" · {} ×", epic.id().unwrap_or("No epic")))
                     .on_click(cx.listener(|s, _, _, cx| s.change(|f| f.epic = None, cx))),
             );
         }
@@ -287,7 +298,7 @@ impl Shell {
                             Some(match entries.get(i)? {
                                 Entry::Section(root, count) => div()
                                     .w_full()
-                                    .h(px(64.))
+                                    .h(px(44.))
                                     .flex()
                                     .flex_col()
                                     .justify_end()
@@ -331,6 +342,7 @@ impl Shell {
         let waiting = repo
             .and_then(|r| r.owner_hold(&id, self.live.as_ref()))
             .is_some();
+        let (status, color) = row_status(repo, r, waiting, t);
         let root = root.to_owned();
         let epic = if r.is_epic {
             "Epic"
@@ -338,11 +350,12 @@ impl Shell {
             r.epic
                 .as_deref()
                 .and_then(|id| repo?.get(id))
-                .map_or("No project", |e| e.title.as_str())
+                .map_or("No epic", |e| e.title.as_str())
         };
         div()
             .id(gpui::SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
+            .child(mark(cx, Subject::List(root.clone(), id.clone())))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 crate::selection::Pane::List.padding(cx),
@@ -351,15 +364,20 @@ impl Shell {
             .items_center()
             .gap_3()
             .w_full()
-            .h(px(64.))
-            .border_b_1()
-            .border_color(rgb(t.border))
+            .h(px(44.))
+            .px(px(8.))
+            .rounded(px(7.))
+            .child(if color == t.color(r.state) {
+                t.state_mark(r.state)
+            } else {
+                Theme::spot(color)
+            })
             .cursor_pointer()
-            .text_sm()
+            .text_size(px(13.))
             .when(self.selected.as_ref() == Some(&id), |d| {
                 d.bg(rgb(t.surface))
             })
-            .hover(|d| d.bg(rgb(t.surface)).underline())
+            .hover(|d| d.bg(rgb(t.surface)))
             .child(
                 div()
                     .flex_1()
@@ -382,8 +400,8 @@ impl Shell {
                     .text_xs()
                     .flex_none()
                     .w(px(72.))
-                    .text_color(rgb(t.color(r.state)))
-                    .child(cell(2, row_status(repo, r, waiting).to_owned())),
+                    .text_color(rgb(color))
+                    .child(cell(2, status.to_owned())),
             )
             .child(cell(3, format!("P{}", r.priority)))
             .child(

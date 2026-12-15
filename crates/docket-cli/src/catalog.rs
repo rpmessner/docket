@@ -71,7 +71,17 @@ const ASK: &[Flag] = &[
     (
         "--kind",
         "KIND",
-        "Required. confirm, choice, multi or text.",
+        "Required. confirm, choice, design, multi or text.",
+    ),
+    (
+        "--design-options",
+        "JSON",
+        "Design only. Map options to changes with an after URL. Give before once per change, before its after in evidence. Legacy URL arrays still work.",
+    ),
+    (
+        "--supersedes",
+        "ID",
+        "Design only. Replace the current answered or withdrawn proposal.",
     ),
     ("--title", "TEXT", "Required. Short decision title."),
     ("--ask", "TEXT", "Required. Full question for the owner."),
@@ -127,9 +137,9 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "pull",
-        "Read local approvals and requests for fixes.",
+        "Check pull approvals and read requests for fixes.",
         "show <url> | sent-back [url]",
-        "Read the owner's decision outside the checkout.",
+        "Show checks the live pull for configured repositories. Sent-back reads local history.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "Approval for the exact URL."
@@ -137,12 +147,12 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "pull show",
-        "Read a watched pull request's approval.",
+        "Check the live pull and show watched approval history.",
         "<url>",
-        "Only for watch entries. For repos with tickets verify the answered question instead.",
+        "Only an owner receipt for the exact open URL and current head counts.\nQuestions and legacy watch receipts are history only.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
-        "approved, pull and, if accepted, at, by, source and confirmation evidence."
+        "version, pull, head, approved and reason. Require version 1, exact URL and head, approved true and reason owner_approved."
     ),
     command!(
         Read,
@@ -176,6 +186,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "branch",
+        "Show the branch to target for work in this checkout.",
+        "",
+        "Prints work_branch from docket.toml on the cached default branch (origin/HEAD), or the default branch if unset. Never fetches. The answer is only as fresh as the last fetch.",
+        &[],
+        ["branch", "branch --json"],
+        "work_branch and default_branch as short branch names."
+    ),
+    command!(
+        Read,
         "capacity",
         "Check build slots before dispatching go work.",
         "",
@@ -189,7 +209,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "ready",
         "Find unblocked work in priority order.",
         "[options]",
-        "Epics group work and never appear here. Pick a child ticket instead.\nOnly open tickets without unfinished blockers or a closed parent qualify.\nFilters match exactly and default to all eligible tickets.",
+        "Epics group work and never appear here. Pick a child ticket instead.\nOnly open tickets without unfinished blockers or a closed parent qualify.\nFilters match exactly and default to all eligible tickets.\nTickets labelled design need a pictured owner pick. Plain ready omits them\nuntil then. With --go, JSON reports pickup needs_design and why.",
         &[
             STATUS,
             TYPE,
@@ -206,7 +226,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--unclaimed",
                 "",
-                "With --go, omit known builds, holds, owner waits and slot waits. Check capacity and pull requests separately."
+                "With --go, omit known builds, holds, design waits, owner waits and slot waits. Check capacity and pull requests separately."
             )
         ],
         ["ready", "ready --type bug", "ready --go --json"],
@@ -265,7 +285,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "show",
         "Read one ticket and its notes.",
         "<id>",
-        "Use a ticket ID from docket ls.",
+        "Use a ticket ID from docket ls. JSON includes proposal_complete, not an approval decision.",
         &[],
         ["show app-1", "show app-1.2 --json"],
         TICKET
@@ -294,7 +314,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "check",
         "Validate tickets and document paths.",
-        "[--all]",
+        "[--all] [--clean-closed ID]",
         "Checks all working-tree tickets, their links and cycles. By default checks\nstaged .md and .html additions and legacy folders. New documents in legacy\nfolders are refused even before staging.\nBuild folder IDs must have ticket syntax; the ticket need not exist.\nExample: touch builds/app-1/report-r1.md in an existing build folder,\nthen run docket check --all. Expect (exit 2):\nbuilds/app-1/report-r1.md: not a document layout path\nRename it to report.md for round one.",
         &[
             (
@@ -305,7 +325,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             (
                 "--clean-closed",
                 "ID",
-                "Remove one stale Go mark after the ticket is closed in the main checkout. Run there only."
+                "Coordinators only: once the ticket is\n                          closed in the main checkout, run there to remove\n                          only its stale Go mark."
             ),
             (
                 "--clean-go",
@@ -320,12 +340,26 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Write,
         "repo",
-        "Request a place in the owner's window.",
-        "request | status | withdraw",
+        "Add a checkout or request a place in the window.",
+        "add --owner | request | status | withdraw",
         "Run in the checkout. Only the owner can add it.",
         &[],
-        ["repo request", "repo status", "repo withdraw"],
-        "Request status."
+        ["repo add --owner", "repo request", "repo status"],
+        "Setup report or request status."
+    ),
+    command!(
+        Write,
+        "repo add",
+        "Add this checkout to the local config (owner only).",
+        "--owner",
+        "Create missing config and run docket check. Agents use docket repo request.",
+        &[(
+            "--owner",
+            "",
+            "Required. Only the owner may add a checkout."
+        )],
+        ["repo add --owner", "repo add --owner --json"],
+        "Checkout, config path, whether added and check report."
     ),
     command!(
         Write,
@@ -378,12 +412,12 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "new",
         "Create a ticket.",
-        "<title> [options]",
-        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nInherits Go from an approved epic; otherwise starts in Backlog.",
+        "<title> --body TEXT [options]",
+        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nInherits Go from an approved epic; otherwise starts in Backlog.\nUse the headings below in order, even for chores and children. Answer each\nbefore ## Notes. For visual changes (including copy), answer Yes and include\ndesign in --labels. Otherwise answer No without design.",
         FIELDS,
         [
-            "new 'Fix search' --type bug",
-            "new --title 'Index notes' --parent app-1"
+            "new 'Fix search' --type bug --body '## For you\nSearch finds archived notes.\n## Why now\nPast decisions are hard to find.\n## Touches\nSearch index.\n## Leaves alone\nSorting.\n## How to check\nArchive a note and find it by title.\n## Risk or cost\nMore disk space.\n## Visual change\nNo'",
+            "new --title 'Index notes' --parent app-1 --body \"$(cat proposal.md)\""
         ],
         TICKET
     ),
@@ -442,6 +476,30 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "park",
+        "Park this project (owner only).",
+        "--owner",
+        "Pause new work and notices. Running builds and pull requests stay.",
+        &[("--owner", "", "Required. Agents must not park projects.")],
+        ["park --owner", "park --owner --json"],
+        "True if parked."
+    ),
+    command!(
+        Write,
+        "unpark",
+        "Bring back this project (owner only).",
+        "--owner",
+        "Restore shortcuts, notices and new work.",
+        &[(
+            "--owner",
+            "",
+            "Required. Agents must not bring back projects."
+        )],
+        ["unpark --owner", "unpark --owner --json"],
+        "True if parked."
+    ),
+    command!(
+        Write,
         "build-limit",
         "Set or clear a build limit (owner only).",
         "<number> | --clear [--repo] --owner",
@@ -494,14 +552,14 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "hold",
         "Record why approved work is waiting.",
-        "<id> --reason <text> [--waits-on owner|<ticket-id>|<question-id>|<step-id>] | --list",
-        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
+        "<id> --reason <text> [--waits-on owner|<ticket-id>|<question-id>|<step-id>|<pull-request-url>] | --list",
+        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nFor approval, wait on the open pull request URL, not owner. After merge or close, run docket pull show <url> to clear the hold.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
         &[
             ("--reason", "TEXT", "What needs to happen."),
             (
                 "--waits-on",
                 "TARGET",
-                "owner or an open ticket, question or step in a configured repo."
+                "owner, a ticket, question or step ID, or a GitHub pull request URL."
             ),
             ("--list", "", "Show active holds.")
         ],
@@ -627,12 +685,44 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "step create",
         "Request an owner action.",
-        "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]...",
-        "Run from the asking Herdr terminal. Use one line per field.",
+        "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]... [--machine NAME] [--report TEXT] [--note TEXT]... [--warning TEXT]... [--image URL]... [--action TEXT [--run COMMAND] --expect RESULT]...",
+        "Run from the asking Herdr terminal. Use one line per field. Limit INSTRUCTION and each --action to 120 characters. Notes, warnings and images before the first action apply to the whole step; later ones apply to the preceding action.\nFor pull approval, use docket hold <id> --reason <text> --waits-on <pull-request-url> instead.",
         &[
             ("--then", "TEXT", "What you will do next."),
             ("--ticket", "ID", "Any non-closed ticket."),
-            ("--copy", "TEXT", "Command or path to copy."),
+            (
+                "--copy",
+                "TEXT",
+                "Legacy single copy value. Do not mix with actions."
+            ),
+            (
+                "--action",
+                "TEXT",
+                "Start an ordered action. Repeat for each action."
+            ),
+            (
+                "--run",
+                "COMMAND",
+                "One command to copy for the preceding action."
+            ),
+            (
+                "--expect",
+                "RESULT",
+                "Required once per action. Describe what to look for."
+            ),
+            ("--note", "TEXT", "Add context. Repeatable."),
+            (
+                "--warning",
+                "TEXT",
+                "Caution before running the command. Repeatable."
+            ),
+            (
+                "--image",
+                "URL",
+                "Same-repo pr-assets PNG at a full commit URL. Repeat up to 16 times."
+            ),
+            ("--machine", "NAME", "Where the owner acts. Label only."),
+            ("--report", "TEXT", "What to include in Add result."),
             (
                 "--evidence",
                 "PATH_OR_ID",
@@ -641,7 +731,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         ],
         [
             "step create 'Attach drive' --then 'Run backup'",
-            "step create 'Check theme' --ticket app-1 --then 'Publish'"
+            "step create 'Check export' --ticket app-1 --action 'List files' --run 'ls' --expect '12 files' --then 'Publish'"
         ],
         "Saved step."
     ),
@@ -732,7 +822,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "question new",
         "Record a question for the owner.",
         "[options]",
-        "For merges, open the pull request with try-it steps in the body, then stop.\nThe owner clicks Approve on the Pull requests tab. If the repo isn't listed,\nname the pull request in chat or ask for the repo to be added.\nDo not file a question. --pull is refused, as is a GitHub pull request URL\nin the title, ask or evidence with merge, approve, land or ship in the title\nor ask.\nSee docket --skill for verification.\n\nUse confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.",
+        "For merges, open the pull request with try-it steps in the body, then stop.\nThe owner clicks Approve on the Pull requests tab. If the repo isn't listed,\nname the pull request in chat or ask for the repo to be added.\nDo not file a question. --pull is refused, as is a GitHub pull request URL\nin the title, ask or evidence with merge, approve, land or ship in the title\nor ask.\nSee docket --skill for verification.\n\nUse confirm for approval, choice for one option, multi for several or\ntext for a written reply. Evidence: repo path, ticket ID or HTTP(S) URL.\nFor design, name each change in the ask and list each pinned GitHub PNG\nas --evidence in option and change order. See docket --skill.",
         ASK,
         [
             "question new --ticket app-1 --kind choice --title 'Format' \\\n    --ask 'Which format?' --option CSV --option JSON --recommend CSV --evidence app-1",

@@ -27,7 +27,7 @@ struct Pull {
     body: String,
 }
 
-fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
+pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
     let remote = Remote::parse(&checkout::remote_url(root)?);
     let request = forge::open_pulls(remote.repo()?);
     let Ok(bytes) = forge::response(checkout::run(
@@ -99,7 +99,17 @@ impl Report<'_> {
 
 pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let mut skipped = Vec::new();
-    let holds = repo.observed_holds(&Config::read()?.repos);
+    let config = Config::read()?;
+    if config.is_parked(&repo.root) {
+        return show(
+            &Report {
+                tickets: Vec::new(),
+                skipped,
+            },
+            json,
+        );
+    }
+    let holds = repo.observed_holds(&config.repos);
     let main = Repository::main_checkout(&repo.root)?;
     // Questions and steps live in the clone store, so a checkout folder says nothing.
     let (questions, steps) = if main.join("docket.toml").try_exists()? {
@@ -144,9 +154,12 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             })
         })
         .collect();
-    let report = Report { tickets, skipped };
+    show(&Report { tickets, skipped }, json)
+}
+
+fn show(report: &Report<'_>, json: bool) -> Result<(), CliError> {
     if json {
-        output::json(&report)
+        output::json(report)
     } else {
         report.human(io::stdout().lock())
     }

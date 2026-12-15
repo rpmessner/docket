@@ -122,10 +122,29 @@ pub fn sent_back(
         }
         reasons.push(format!("checks failed: {}", names.join(", ")));
     }
+    if !record.design_gaps.is_empty() {
+        let gaps = record
+            .design_gaps
+            .iter()
+            .map(|gap| {
+                gap.split(": ")
+                    .map(identifier)
+                    .collect::<Vec<_>>()
+                    .join(": ")
+            })
+            .collect::<Vec<_>>();
+        reasons.push(format!("design evidence: {}", gaps.join(", ")));
+    }
     let reason = reasons.join(", ");
-    let line = format!(
+    let mut line = format!(
         "[docket] {repo} #{number} sent back: {reason} at {sha}. Run: docket pull sent-back {url}"
     );
+    if line.len() > 4096 && !record.design_gaps.is_empty() {
+        line = format!(
+            "[docket] {repo} #{number} sent back at {sha}. See all {} design gaps: docket pull sent-back {url}",
+            record.design_gaps.len()
+        );
+    }
     if line.len() > 4096 {
         return Err("Send-back notice too long".into());
     }
@@ -154,7 +173,7 @@ pub(crate) fn answer_result(
 ) -> (String, Result<(), DeliveryError>) {
     use crate::coordinator::Route;
     let route = route.unwrap_or(&Route::NotConfigured);
-    if matches!(route, Route::NotConfigured) {
+    if matches!(route, Route::NotConfigured | Route::Parked) {
         return (
             "coordinator".into(),
             Err(DeliveryError::Refused(route.to_string())),
@@ -241,10 +260,17 @@ fn send_result(asker: &Asker, id: &str, state: State, message: &str) -> Result<(
 #[derive(Debug)]
 pub enum Wake {
     Triage(String, Option<crate::Triage>),
+    RemovedGo(String),
+    Proposal(std::sync::Arc<crate::work_approval::Incomplete>),
     Ready(Vec<String>),
     NewTickets(Vec<String>),
     Merged(String, u64),
     Closed(String, u64),
+    Advisory {
+        pull: String,
+        head: String,
+        check: String,
+    },
 }
 
 #[derive(Debug)]
@@ -281,6 +307,18 @@ impl Wake {
 
     fn send_line(&self, address: String, suffix: &'static str) -> Result<(), DeliveryError> {
         let mut line = match self {
+            Self::RemovedGo(id) if crate::valid_id(id) => {
+                format!(
+                    "[docket] triage: {id} removed direct Go. Recheck capacity before dispatch."
+                )
+            }
+            Self::Proposal(problem) if crate::valid_id(&problem.id) => {
+                format!(
+                    "[docket] Backlog: owner tried to approve {}. Complete its proposal. {}",
+                    problem.id,
+                    problem.diagnostics()
+                )
+            }
             Self::Triage(id, action) if crate::valid_id(id) => {
                 format!(
                     "[docket] triage: {id} {}",
@@ -303,6 +341,16 @@ impl Wake {
             Self::Ready(ids) if !ids.is_empty() && ids.iter().all(|id| crate::valid_id(id)) => {
                 format!("[docket] ready: {}", ids.join(" "))
             }
+            Self::Advisory { pull, head, check }
+                if crate::forge::pull_identity(pull).is_some()
+                    && crate::pull::valid_head(head)
+                    && !check.is_empty()
+                    && !check.contains(char::is_control) =>
+            {
+                format!(
+                    "[docket] {pull} at {head}: advisory check {check} failed. File a ticket for this failure."
+                )
+            }
             Self::Merged(repo, number) | Self::Closed(repo, number)
                 if *number > 0
                     && !matches!(repo.as_str(), "" | "." | "..")
@@ -318,9 +366,12 @@ impl Wake {
                 format!("[docket] {repo} #{number} {verb}")
             }
             Self::Triage(..)
+            | Self::RemovedGo(_)
+            | Self::Proposal(_)
             | Self::Ready(_)
             | Self::NewTickets(_)
             | Self::Merged(..)
+            | Self::Advisory { .. }
             | Self::Closed(..) => {
                 return Err(DeliveryError::Invalid("invalid wake identifier".into()));
             }
@@ -400,6 +451,11 @@ mod tests {
         for notice in [
             Wake::Ready(vec!["test-1\nnext".into()]),
             Wake::Closed("alpha; next".into(), 1),
+            Wake::Advisory {
+                pull: "https://github.com/demo/alpha/pull/7".into(),
+                head: "a".repeat(40),
+                check: "mac\nnext".into(),
+            },
         ] {
             assert_eq!(
                 notice.send(String::new()),

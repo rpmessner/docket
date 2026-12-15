@@ -17,6 +17,26 @@ docket_fsm::machine! {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Adjustment {
+    Decrease,
+    Increase,
+    Clear,
+}
+
+struct Disabled;
+
+impl Adjustment {
+    fn apply(self, limit: Option<u32>) -> Result<Option<u32>, Disabled> {
+        match self {
+            Self::Decrease => limit.and_then(|n| n.checked_sub(1)).map(Some),
+            Self::Increase => limit.unwrap_or_default().checked_add(1).map(Some),
+            Self::Clear => limit.map(|_| None),
+        }
+        .ok_or(Disabled)
+    }
+}
+
 fn label(capacity: &Capacity) -> String {
     let count = |n: Option<usize>| n.map_or_else(|| "unknown".into(), |v| v.to_string());
     let running = count(capacity.running);
@@ -28,9 +48,9 @@ fn label(capacity: &Capacity) -> String {
         text = format!("{text} · repo {}/{limit}", count(capacity.repo_running));
     }
     if capacity.remaining == Some(0) {
-        text.push_str(" · Go waits: limit reached");
+        text.push_str(" · Approved work waits: limit reached");
     } else if capacity.running.is_none() {
-        text.push_str(" · Go waits for Herdr");
+        text.push_str(" · Approved work waits for Herdr");
     }
     text
 }
@@ -50,9 +70,13 @@ impl Shell {
         let text = label(&capacity);
         Some(
             t.button("builds", text, self.limits == State::Open)
+                .h(gpui::px(28.))
+                .when(self.limits == State::Closed, |b| b.bg(rgb(t.chrome)))
+                .border_0()
+                .text_size(gpui::px(11.8))
                 .when(
                     capacity.limit.is_none() && self.limits == State::Closed,
-                    |button| button.text_color(rgb(t.colors[0])),
+                    |button| button.text_color(rgb(t.needs_you)),
                 )
                 .min_w_0()
                 .truncate()
@@ -103,7 +127,7 @@ impl Shell {
                         .map(|limits| model.limits = limits)
                 };
                 match saved {
-                    Ok(()) => (),
+                    Ok(()) => self.last_write = Some(std::time::Instant::now()),
                     Err(e) => {
                         let reason = if e.kind() == std::io::ErrorKind::IsADirectory {
                             "the config path is a folder".into()
@@ -121,11 +145,17 @@ impl Shell {
         cx.notify();
     }
 
+    fn build_limit(&self, prefix: Option<&str>) -> Option<u32> {
+        match prefix {
+            Some(_) => self.repo()?.repo_limit,
+            None => self.model.as_ref()?.limits.global,
+        }
+    }
+
     pub(super) fn limit_controls(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         if self.limits == State::Closed {
             return None;
         }
-        let model = self.model.as_ref()?;
         let prefix = self.repo()?.prefix();
         let mut row = div()
             .flex()
@@ -137,19 +167,16 @@ impl Shell {
             .py_2();
         let mut feedback = None;
         for key in std::iter::once(None).chain(prefix.map(Some)) {
-            let limit = match key {
-                Some(_) => self.repo()?.repo_limit,
-                None => model.limits.global,
-            };
+            let limit = self.build_limit(key);
             let scope = key.map_or_else(|| "Global".into(), |p| format!("Repo ({p})"));
             let mut group = div().flex().items_center().gap_1().child(format!(
                 "{scope}: {}",
                 limit.map_or_else(|| "unset".into(), |n| n.to_string())
             ));
             for (title, change) in [
-                ("−", limit.and_then(|n| n.checked_sub(1)).map(Some)),
-                ("+", limit.unwrap_or_default().checked_add(1).map(Some)),
-                ("Clear", limit.map(|_| None)),
+                ("−", Adjustment::Decrease),
+                ("+", Adjustment::Increase),
+                ("Clear", Adjustment::Clear),
             ] {
                 let prefix = key.map(str::to_owned);
                 let button = t.button(
@@ -157,9 +184,13 @@ impl Shell {
                     title.into(),
                     false,
                 );
-                group = group.child(if let Some(value) = change {
+                group = group.child(if change.apply(limit).is_ok() {
                     button.on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.change_limit(Event::Change, prefix.as_deref(), value, cx);
+                        // Several clicks can use the same frame's listener.
+                        let prefix = prefix.as_deref();
+                        if let Ok(value) = change.apply(shell.build_limit(prefix)) {
+                            shell.change_limit(Event::Change, prefix, value, cx);
+                        }
                     }))
                 } else {
                     button.opacity(0.45).cursor_default()
@@ -216,7 +247,7 @@ mod tests {
         );
         assert_eq!(
             label(&full),
-            "Builds 2/3 · repo 1/1 · Go waits: limit reached"
+            "Builds 2/3 · repo 1/1 · Approved work waits: limit reached"
         );
     }
 }

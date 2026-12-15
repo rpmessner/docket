@@ -1,3 +1,4 @@
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
@@ -16,6 +17,10 @@ mod tests {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
         cmd.env_clear()
             .envs(support::sandbox(root))
+            .env(
+                "PATH",
+                std::env::join_paths([root, Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
+            )
             .env("HOME", root)
             .env("XDG_DATA_HOME", root)
             .current_dir(root);
@@ -209,7 +214,13 @@ mod tests {
             Args::Result { result } => assert_eq!(saved.result.as_ref(), Some(result)),
             Args::Reason { reason } => assert_eq!(saved.reason.as_ref(), Some(reason)),
             Args::Empty {} => assert!(saved.result.is_none()),
-            Args::Write { .. } | Args::Accept { .. } | Args::Pick { .. } => panic!("not a step"),
+            Args::Pull { .. }
+            | Args::Address { .. }
+            | Args::Write { .. }
+            | Args::Accept { .. }
+            | Args::Pick { .. } => {
+                panic!("not a step")
+            }
         }
         assert!(
             sections
@@ -421,6 +432,232 @@ mod tests {
         }
         assert_eq!(card(&read(root, &[])).question.history.len(), 4);
     }
+    #[cfg(unix)]
+    mod coordinators;
+
+    #[test]
+    fn far_pull_reads_only_the_selected_v1_store() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let checkout = root.join("demo");
+        assert!(
+            Command::new("git")
+                .arg("init")
+                .arg(&checkout)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .current_dir(&checkout)
+                .args([
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://github.com/demo/alpha.git"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::create_dir(root.join("docket")).unwrap();
+        let gh = root.join("gh");
+        let url = "https://github.com/demo/alpha/pull/7";
+        let head = "a".repeat(40);
+        let row = format!(
+            r#"{{"number":7,"url":"{url}","headRefOid":"{head}","headRefName":"topic","baseRefName":"main","title":"Example","body":"![Preview](https://github.com/user-attachments/assets/abc)","isDraft":false,"approved":true,"mergeable":"MERGEABLE","statusCheckRollup":[{{"name":"test","conclusion":"SUCCESS"}}],"files":[{{"path":"demo.rs","additions":1,"deletions":0}}]}}"#
+        );
+        let fixture_file =
+            |path: &Path, text: String| File::create(path).unwrap().write_all(text.as_bytes());
+        fixture_file(
+            &gh,
+            format!("#!/bin/sh\nif [ \"$1\" = api ]; then printf 'abcd'; exit; fi\n[ \"$1 $2\" = 'pr list' ] || exit 1\necho '[{row}]'\n"),
+        )
+        .unwrap();
+        fs::set_permissions(gh, fs::Permissions::from_mode(0o755)).unwrap();
+        let legacy = root.join("docket/pulls/demo/alpha/7");
+        fs::create_dir_all(&legacy).unwrap();
+        fixture_file(&legacy.join(format!("{head}.json")), format!(r#"{{"pull":"{url}","head":"{head}","kind":"confirm","status":"answered","answer":"accept","evidence":["{url}"],"by":"owner","source":"window","approved":true,"at":"2026-12-14T15:00:03Z"}}"#)).unwrap();
+        let approved = || {
+            read(root, &[])
+                .projects
+                .first()
+                .unwrap()
+                .sections
+                .pulls
+                .rows
+                .as_ref()
+                .unwrap()
+                .first()
+                .unwrap()
+                .approval()
+        };
+        for (kind, base) in [("repos", checkout.join(".git")), ("watch", root.to_owned())] {
+            fixture_file(
+                &root.join("docket/config.toml"),
+                format!("{kind} = [{checkout:?}]\n"),
+            )
+            .unwrap();
+            let data: Overview =
+                serde_json::from_slice(&run(root, "snapshot", br#"{"v":1,"read":"tickets"}"#))
+                    .unwrap();
+            let project = data.projects.first().unwrap();
+            assert_eq!(project.sections.tickets.is_some(), kind == "repos");
+            assert_eq!(approved(), Some(false));
+            let dir = base.join("docket/approvals/demo/alpha/7");
+            fs::create_dir_all(&dir).unwrap();
+            let fixture = |oid: &str, source: &str| {
+                let data = format!(
+                    r#"{{"version":1,"pull":"{url}","head":"{oid}","by":"owner","source":"{source}","at":"2026-12-14T15:00:03Z"}}"#
+                );
+                fixture_file(&dir.join(format!("{oid}.json")), data).unwrap();
+            };
+            fixture(&"b".repeat(40), "window");
+            assert_eq!(approved(), Some(false));
+            fixture(&head, "other");
+            assert_eq!(approved(), None);
+            fixture(&head, "window");
+            assert_eq!(approved(), Some(true));
+            check_detail(root);
+        }
+        check_send_back(root);
+    }
+
+    fn check_send_back(root: &Path) {
+        let gh = root.join("gh");
+        let listing = fs::read_to_string(&gh).unwrap();
+        File::create(gh)
+            .unwrap()
+            .write_all(
+                listing
+                    .replace("SUCCESS", "FAILURE")
+                    .replace(
+                        "\"name\":\"test\"",
+                        "\"status\":\"COMPLETED\",\"name\":\"test\"",
+                    )
+                    .as_bytes(),
+            )
+            .unwrap();
+        let request = |op: &str| {
+            let data = read(root, &[]);
+            let project = data.projects.first().unwrap();
+            let p = project
+                .sections
+                .pulls
+                .rows
+                .as_ref()
+                .unwrap()
+                .first()
+                .unwrap();
+            Request {
+                v: 1,
+                store: data.store,
+                project: project.key.clone(),
+                target: p.url.clone(),
+                id: remote::random_id().unwrap(),
+                version: p.details.fix_version.clone().unwrap(),
+                op: op.into(),
+                args: Args::Pull {
+                    url: p.url.clone(),
+                    head: p.oid.clone(),
+                },
+            }
+        };
+        let req = request("send_back");
+        let mut changed = req.clone();
+        changed.id = remote::random_id().unwrap();
+        changed.version = "old".into();
+        assert!(matches!(
+            act(root, &changed).outcome,
+            Outcome::Changed { .. }
+        ));
+        let mut moved = req.clone();
+        moved.id = remote::random_id().unwrap();
+        moved.args = Args::Pull {
+            url: moved.target.clone(),
+            head: "c".repeat(40),
+        };
+        assert!(matches!(act(root, &moved).outcome, Outcome::Changed { .. }));
+        let mut wrong = req.clone();
+        wrong.id = remote::random_id().unwrap();
+        wrong.op = "approve_pull".into();
+        assert!(matches!(act(root, &wrong).outcome, Outcome::Refused { .. }));
+        let receipt = act(root, &req);
+        assert!(matches!(
+            &receipt.outcome,
+            Outcome::Confirmed {
+                notice: Notice::None, version,
+                ..
+            } if version == &request("retry_send_back").version
+        ));
+        assert_eq!(
+            act(root, &req).outcome,
+            Outcome::Duplicate {
+                original: Box::new(receipt)
+            }
+        );
+        assert!(matches!(
+            act(root, &request("send_back")).outcome,
+            Outcome::Refused { .. }
+        ));
+        assert!(matches!(
+            act(root, &request("retry_send_back")).outcome,
+            Outcome::Confirmed { .. }
+        ));
+    }
+
+    fn check_detail(root: &Path) {
+        let overview = read(root, &[]);
+        let project = overview.projects.first().unwrap();
+        let p = project
+            .sections
+            .pulls
+            .rows
+            .as_ref()
+            .unwrap()
+            .first()
+            .unwrap();
+        assert_eq!(p.details.mergeable.as_deref(), Some("MERGEABLE"));
+        assert_eq!(
+            p.details.files.as_ref().unwrap().first().unwrap().path,
+            "demo.rs"
+        );
+        assert_eq!(
+            p.details
+                .checks
+                .as_ref()
+                .unwrap()
+                .first()
+                .unwrap()
+                .conclusion
+                .as_deref(),
+            Some("SUCCESS")
+        );
+        let image = "https://github.com/user-attachments/assets/abc";
+        let version = p.details.image_version.as_ref().unwrap();
+        let request = |url: &str, rev: &str| {
+            let req = remote::ImageRequest {
+                v: 1,
+                read: "detail".into(),
+                store: overview.store.clone(),
+                project: project.key.clone(),
+                target: p.url.clone(),
+                version: rev.into(),
+                image: url.into(),
+            };
+            let reply: remote::ImageReply =
+                serde_json::from_slice(&run(root, "snapshot", &serde_json::to_vec(&req).unwrap()))
+                    .unwrap();
+            reply.detail.bytes
+        };
+        assert_eq!(request(image, version).as_deref(), Some("YWJjZA=="));
+        assert!(request(image, "changed").is_none());
+        assert!(request("https://github.com/user-attachments/assets/other", version).is_none());
+        assert!(request("file:///tmp/image", version).is_none());
+    }
+
     #[test]
     fn overview_and_owner_actions() {
         let tmp = tempfile::tempdir().unwrap();
@@ -445,7 +682,11 @@ mod tests {
         );
         let ticket = checkout.join("tickets/app-1.md");
         let bytes=b"---\nid: app-1\ntitle: Review this\ntype: task\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-14\nclosed: null\nclose_reason: null\n---\n";
-        File::create_new(&ticket).unwrap().write_all(bytes).unwrap();
+        let bytes = [bytes.as_slice(), super::fixtures::proposal().as_bytes()].concat();
+        File::create_new(&ticket)
+            .unwrap()
+            .write_all(&bytes)
+            .unwrap();
         assert_eq!(
             run(root, "snapshot", br#"{"v":2}"#),
             br#"{"error":"unsupported","supported":[1]}"#
@@ -475,6 +716,7 @@ mod tests {
             "Review this"
         );
         assert!(project.sections.pulls.error.is_some());
+        far_ticket_reads(root, &checkout);
         assert_eq!(fs::read(ticket).unwrap(), bytes);
         assert!(
             docket(root)
@@ -507,6 +749,58 @@ mod tests {
         seed_hold(root, &checkout);
         step_actions(root);
     }
+    fn far_ticket_reads(root: &Path, checkout: &Path) {
+        let dir = checkout.join("builds/app-1/evidence");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("result.txt");
+        let mut output = File::create_new(&file).unwrap();
+        output.write_all(b"First run").unwrap();
+        let snapshot = run(root, "snapshot", br#"{"v":1,"read":"tickets"}"#);
+        let data: Overview = serde_json::from_slice(&snapshot).unwrap();
+        assert_eq!(data.ticket_version, Some(1));
+        let project = data.projects.first().unwrap();
+        let section = project.sections.tickets.as_ref().unwrap();
+        let ticket = section.rows.as_ref().unwrap().first().unwrap();
+        assert_eq!(ticket.title, "Review this");
+        assert_eq!(ticket.status, "open");
+        assert_eq!(
+            ticket.age_days,
+            docket_core::ages::days_ago(&ticket.today, &ticket.created).unwrap()
+        );
+        let document = ticket.documents.as_ref().unwrap().first().unwrap();
+        assert_eq!(document.name, "evidence/result.txt");
+        let mut request = remote::DocumentRequest {
+            v: 1,
+            read: "detail".into(),
+            store: data.store,
+            project: project.key.clone(),
+            target: ticket.id.clone(),
+            version: document.version.clone().unwrap(),
+            document: document.name.clone(),
+        };
+        let read_detail = |input: &remote::DocumentRequest| -> remote::DocumentReply {
+            serde_json::from_slice(&run(root, "snapshot", &serde_json::to_vec(input).unwrap()))
+                .unwrap()
+        };
+        assert_eq!(
+            read_detail(&request).detail.text.as_deref(),
+            Some("First run")
+        );
+        let store = std::mem::replace(&mut request.store, "b".repeat(32));
+        assert!(read_detail(&request).detail.error.is_some());
+        request.store = store;
+        let project = std::mem::replace(&mut request.project, "not configured".into());
+        assert!(read_detail(&request).detail.error.is_some());
+        request.project = project;
+        let name = std::mem::replace(&mut request.document, "../../docket.toml".into());
+        assert!(read_detail(&request).detail.error.is_some());
+        request.document = name;
+        output.write_all(b" changed").unwrap();
+        let changed = read_detail(&request);
+        assert!(changed.detail.text.is_none());
+        assert!(changed.detail.error.unwrap().contains("changed"));
+    }
+
     fn seed_hold(root: &Path, checkout: &Path) {
         for args in [
             &["go", "app-1", "--owner"][..],

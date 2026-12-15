@@ -3,16 +3,22 @@ use super::{
     action::State as Phase,
     decisions::{Click, Decision, Reviewed, Target},
 };
+use crate::theme::Icon;
 use crate::theme::Theme;
 use docket_core::remote::{Card, Notice, Outcome};
 use docket_core::{
     remote::{Config, Kind, Project, Section},
     steps,
 };
-use gpui::{Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
+use gpui::{Div, KeyDownEvent, Window, div, prelude::*, px, rgb};
 use std::time::SystemTime;
 
+mod coordinators;
+mod pull_cards;
 mod step_cards;
+mod tickets;
+pub(super) use pull_cards::Picture;
+pub(super) use tickets::Document;
 fn row() -> Div {
     div().flex().items_center().gap_2()
 }
@@ -43,7 +49,7 @@ fn counts(p: &Project) -> [Option<usize>; 4] {
             .map(|v| v.iter().filter(|r| r.state == steps::State::Open).count()),
         s.pulls.rows.as_ref().map(|v| {
             v.iter()
-                .filter(|r| !r.draft && r.approved == Some(false))
+                .filter(|r| !r.draft && r.approval() == Some(false))
                 .count()
         }),
         s.go.rows
@@ -131,7 +137,7 @@ impl Shell {
     pub(crate) fn machine_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
         let selected = &self.machines.selected;
         let local = self.model.as_ref().map(|m| {
-            tally(m.repos.iter().enumerate().flat_map(|(i, repo)| {
+            tally(m.active_projects().flat_map(|(i, repo)| {
                 [
                     (!m.unreadable_questions.contains(&repo.root)).then(|| self.waiting_count(i)),
                     (!m.unreadable_steps.contains(&repo.root)).then(|| self.step_badge(i)),
@@ -140,10 +146,30 @@ impl Shell {
                 ]
             }))
         });
-        let label = local.map_or_else(|| "Local".into(), |n| format!("Local  {n}"));
+
+        #[cfg(test)]
+        let local_label = local
+            .as_ref()
+            .map_or_else(|| "Local".to_owned(), |n| format!("Local  {n}"));
         let mut bar = row().flex_none().gap_1().child(
-            t.button("machine-local", label, selected.is_none())
+            t.button_frame("machine-local", false)
+                .items_center()
+                .gap(px(9.))
+                .bg(rgb(if selected.is_none() {
+                    t.border
+                } else {
+                    t.chrome
+                }))
+                .border_0()
+                .rounded(px(7.))
+                .h(px(28.))
+                .text_color(rgb(t.foreground))
+                .child(Icon::Monitor.draw(15., t.foreground))
+                .child("Local")
+                .child(Theme::spot(t.colors[1]))
+                .when_some(local.filter(|n| n != "0"), |b, n| b.child(t.dot(n)))
                 .map(crate::hit!("Local machine"))
+                .map(crate::hit!(local_label))
                 .px_2()
                 .on_click(cx.listener(|s, _, w, cx| s.switch(None, w, cx))),
         );
@@ -173,7 +199,18 @@ impl Shell {
                 .and_then(|m| self.machines.sessions.get(&m.key));
             let label = session.map_or_else(|| name.clone(), |s| format!("{name}  {}", total(s)));
             buttons = buttons.child(
-                t.button(("machine", i), label, selected.as_ref() == Some(&name))
+                t.button_frame(("machine", i), false)
+                    .gap_2()
+                    .h(px(28.))
+                    .border_0()
+                    .bg(rgb(if selected.as_ref() == Some(&name) {
+                        t.border
+                    } else {
+                        t.chrome
+                    }))
+                    .child(Icon::Server.draw(15., t.muted))
+                    .map(crate::hit!(label.clone()))
+                    .child(label)
                     .map(crate::hit!(name.clone()))
                     .px_2()
                     .flex_none()
@@ -181,39 +218,23 @@ impl Shell {
             );
         }
         bar = bar.child(buttons);
-        bar
+        self.add_button(bar, t, cx)
     }
     fn machine_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.machines.menu = false;
         if let Some(s) = self.machines.session_mut()
-            && s.prefs.page != page
+            && s.prefs.visit(page)
         {
-            s.prefs.forward.clear();
-            s.prefs
-                .back
-                .push(std::mem::replace(&mut s.prefs.page, page));
-            if s.prefs.back.len() > 100 {
-                s.prefs.back.remove(0);
-            }
-            s.scroll = ScrollHandle::default();
-            self.save_machine();
+            self.enter_machine_page(cx);
             self.click(Some("Change machine view"));
         }
         cx.notify();
     }
     fn history_move(&mut self, back: bool, cx: &mut Context<Self>) {
-        if let Some(s) = self.machines.session_mut() {
-            let p = &mut s.prefs;
-            let (from, to) = if back {
-                (&mut p.back, &mut p.forward)
-            } else {
-                (&mut p.forward, &mut p.back)
-            };
-            if let Some(page) = from.pop() {
-                to.push(std::mem::replace(&mut p.page, page));
-                s.scroll = ScrollHandle::default();
-                self.save_machine();
-            }
+        if let Some(s) = self.machines.session_mut()
+            && s.prefs.go(back)
+        {
+            self.enter_machine_page(cx);
         }
         cx.notify();
     }
@@ -246,6 +267,7 @@ impl Shell {
             return;
         }
         if !self.machines.menu {
+            self.ticket_key(e, cx);
             return;
         }
         cx.stop_propagation();
@@ -262,15 +284,10 @@ impl Shell {
             }
             "enter" => {
                 if let Some((_, project)) = choices.get(m.cursor)
-                    && let Some(tab) = m.session().map(|s| s.prefs.page.tab.clone())
+                    && let Some(s) = m.session()
                 {
-                    self.machine_page(
-                        Page {
-                            project: project.clone(),
-                            tab,
-                        },
-                        cx,
-                    );
+                    let page = s.prefs.page.in_project(project.clone());
+                    self.machine_page(page, cx);
                 }
             }
             _ => {
@@ -298,10 +315,7 @@ impl Shell {
             menu = menu.child("No matches. Clear filters.");
         }
         for (i, (label, key)) in choices.into_iter().enumerate() {
-            let page = Page {
-                project: key.clone(),
-                tab: s.prefs.page.tab.clone(),
-            };
+            let page = s.prefs.page.in_project(key.clone());
             let mut choice = row().child(
                 t.button_frame(("project", i), i == self.machines.cursor)
                     .map(crate::hit!(format!("Choose {label}")))
@@ -323,10 +337,8 @@ impl Shell {
                 };
                 choice = choice.child(t.button(("pin", i), pin.into(), false).on_click(
                     cx.listener(move |shell, _, _, cx| {
-                        if let Some(session) = shell.machines.session_mut()
-                            && !session.prefs.pins.remove(&key)
-                        {
-                            session.prefs.pins.insert(key.clone());
+                        if let Some(session) = shell.machines.session_mut() {
+                            session.prefs.toggle_pin(&key);
                         }
                         shell.save_machine();
                         cx.notify();
@@ -418,10 +430,7 @@ impl Shell {
             }
             remaining = remaining.saturating_sub(width);
             hidden.retain(|id| *id != p.key);
-            let page = Page {
-                project: Some(p.key.clone()),
-                tab: s.prefs.page.tab.clone(),
-            };
+            let page = s.prefs.page.in_project(Some(p.key.clone()));
             header = header.child(button().on_click(
                 cx.listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
             ));
@@ -439,6 +448,27 @@ impl Shell {
         }
         header
     }
+    fn machine_root(&mut self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.far_editors(t, cx);
+        let editing = self.machines.answers.editors.iter().any(|(k, (_, e))| {
+            Some(&k.machine) == self.machines.current() && e.read(cx).focus.is_focused(window)
+        });
+        let adding = self.machine_form_focused(window, cx);
+        let focus = self.desk_focus.get_or_insert_with(|| cx.focus_handle());
+        if !editing && !adding && !focus.is_focused(window) {
+            focus.focus(window, cx);
+        }
+        stack()
+            .track_focus(focus)
+            .when(!adding, |root| {
+                root.capture_key_down(cx.listener(Self::machine_key))
+            })
+            .size_full()
+            .bg(rgb(t.background))
+            .text_color(rgb(t.foreground))
+            .text_size(px(13.))
+    }
+
     pub(crate) fn machine_screen(
         &mut self,
         name: &str,
@@ -446,21 +476,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        self.far_editors(t, cx);
-        let editing = self.machines.answers.editors.iter().any(|(k, (_, e))| {
-            Some(&k.machine) == self.machines.current() && e.read(cx).focus.is_focused(window)
-        });
-        let focus = self.desk_focus.get_or_insert_with(|| cx.focus_handle());
-        if !editing && !focus.is_focused(window) {
-            focus.focus(window, cx);
-        }
-        let mut root = stack()
-            .track_focus(focus)
-            .capture_key_down(cx.listener(Self::machine_key))
-            .size_full()
-            .bg(rgb(t.background))
-            .text_color(rgb(t.foreground))
-            .text_size(px(13.));
+        let mut root = self.machine_root(t, window, cx);
         let mut header = row()
             .p_3()
             .border_b_1()
@@ -481,27 +497,61 @@ impl Shell {
                 cx.notify();
             })));
         }
+        root = root
+            .child(header)
+            .children(self.machine_form(t, window, cx))
+            .child(self.machine_strip(name, t, cx));
+        self.machine_body(root, name, t, window, cx)
+    }
+
+    fn machine_strip(&self, name: &str, t: Theme, cx: &Context<Self>) -> Div {
+        let session = self.machines.session();
         let state = session.map_or(State::Offline, |s| s.state);
-        let retry = if state == State::Connected {
+        let retry = if state == State::Connected && !session.is_some_and(Session::ticket_failure) {
             "Refresh"
         } else {
             "Retry"
         };
-        let status = self.machine_status(name);
-        root = root.child(header).child(
-            row()
-                .px_3()
-                .child(line(status).flex_1().text_color(rgb(t.muted)))
-                .when(state != State::Refreshing, |d| {
-                    d.child(t.button("retry", retry.into(), false).on_click(cx.listener(
-                        |shell, _, _, cx| {
-                            shell.machines.visit();
-                            shell.discover(cx);
-                            cx.notify();
-                        },
-                    )))
-                }),
-        );
+        let status = line(self.machine_status(name))
+            .flex_1()
+            .text_color(rgb(t.muted));
+        let status = match session {
+            Some(s) if s.prefs.page.tickets.active().is_some() => {
+                let source = tickets::source(s, name, t).flex_1();
+                if state == State::Connected {
+                    source
+                } else {
+                    stack().flex_1().child(source).child(status)
+                }
+            }
+            _ => status,
+        };
+        row()
+            .px_3()
+            .child(status)
+            .when(state != State::Refreshing, |d| {
+                d.child(t.button("retry", retry.into(), false).on_click(cx.listener(
+                    |shell, _, _, cx| {
+                        if let Some(s) = shell.machines.session_mut() {
+                            s.retry_document();
+                        }
+                        shell.machines.visit();
+                        shell.discover(cx);
+                        cx.notify();
+                    },
+                )))
+            })
+    }
+
+    fn machine_body(
+        &self,
+        mut root: Div,
+        name: &str,
+        t: Theme,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let session = self.machines.session();
         if self.machines.answers.warning {
             root = root.child(
                 line(
@@ -529,8 +579,14 @@ impl Shell {
                 Config::Ok => format!("No projects configured on {name}."),
             };
             return root
+                .children(self.machines.coordinator_line(s, None, name, t, cx))
                 .child(line(text).p_3())
                 .child(self.machines.unlisted(s, name, t, cx));
+        }
+        root = tickets::panes(root, s, t, cx);
+        if let Some(finder) = s.prefs.page.tickets.active() {
+            return tickets::View::new(s, name, t, finder, cx)
+                .render(root, window.viewport_size().width >= px(900.));
         }
         self.machine_list(root, s, name, t, cx)
     }
@@ -547,19 +603,20 @@ impl Shell {
         let project = projects.iter().find(|p| Some(&p.key) == selected);
         let [questions, steps, pulls, go] = project_counts(s, selected.map(String::as_str));
         let mut tabs = crate::view::panes::group(t);
-        for (tab, title, count, color) in [
-            (Tab::Questions, "Questions", questions, t.accent),
-            (Tab::Steps, "Your steps", steps, t.colors[2]),
-            (Tab::Pulls, "Pull requests", pulls, t.colors[0]),
-            (Tab::Go, "Go", go, t.colors[1]),
+        for (tab, title, count) in [
+            (Tab::Questions, "Questions", questions),
+            (Tab::Steps, "Your steps", steps),
+            (Tab::Pulls, "Pull requests", pulls),
+            (Tab::Go, "Work approvals", go),
         ] {
             let active = s.prefs.page.tab == tab;
             let page = Page {
                 project: selected.cloned(),
                 tab,
+                tickets: s.prefs.page.tickets.clone(),
             };
             tabs = tabs.child(
-                crate::view::panes::decision_tab(t, title, active, count, color).on_click(
+                crate::view::panes::decision_tab(t, title, active, count).on_click(
                     cx.listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
                 ),
             );
@@ -572,6 +629,12 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .p_3();
+        if let Some(control) = self
+            .machines
+            .coordinator_line(s, project.copied(), name, t, cx)
+        {
+            list = list.child(control);
+        }
         if matches!(s.prefs.page.tab, Tab::Questions | Tab::Steps) {
             list = list.child(self.machines.unlisted(s, name, t, cx));
         }
@@ -649,6 +712,12 @@ fn status(d: &Decision) -> String {
         (Phase::Draft, _) => "Draft kept here".into(),
         (Phase::Sent, _) => "Sent".into(),
         (Phase::Unknown | Phase::Retryable, _) => "Sent, not confirmed".into(),
+        (Phase::Retiring, _) if matches!(d.reviewed, Reviewed::Pull { .. }) => {
+            "Sent, not confirmed · Checking the previous request…".into()
+        }
+        (Phase::Changed, _) if matches!(d.reviewed, Reviewed::Pull { .. }) => {
+            "Pull changed. Review it again before sending.".into()
+        }
         (Phase::Retiring, _) if d.target.step => {
             "Sent, not confirmed · The step changed. Checking the previous response…".into()
         }
@@ -677,7 +746,25 @@ fn status(d: &Decision) -> String {
     }
 }
 fn feedback(mut card: Div, d: &Decision, t: Theme, cx: &Context<Shell>, editable: bool) -> Div {
-    card = card.child(line(status(d)));
+    let color = match d.phase {
+        Phase::Sent | Phase::Retiring => t.colors[0],
+        Phase::Confirmed
+            if matches!(
+                d.result,
+                Some(Outcome::Confirmed {
+                    notice: Notice::Failed | Notice::Unknown,
+                    ..
+                })
+            ) =>
+        {
+            t.needs_you
+        }
+        Phase::Confirmed => t.closed,
+        Phase::Refused => t.colors[2],
+        Phase::Draft => t.muted,
+        Phase::Changed | Phase::Retryable | Phase::Unknown => t.needs_you,
+    };
+    card = card.child(line(status(d)).text_color(rgb(color)));
     if !editable && !d.text.is_empty() {
         let text = d.text.clone();
         card =
@@ -730,6 +817,7 @@ impl Machines {
                 continue;
             }
             let card = match &d.reviewed {
+                Reviewed::Coordinator { .. } | Reviewed::Pull { .. } => continue,
                 Reviewed::Question(q) => Shell::far_question(&q.question, name, t)
                     .child("Last reviewed · Current question unavailable"),
                 Reviewed::Step { step, .. } => card(
@@ -835,7 +923,7 @@ fn card(t: Theme, source: &str, title: String) -> Div {
         .rounded_md()
         .bg(rgb(t.surface))
         .child(line(source.to_owned()).text_color(rgb(t.muted)))
-        .child(line(title).text_color(rgb(t.accent)))
+        .child(line(title).text_color(rgb(t.foreground)))
 }
 fn failure<T>(
     s: &Session,
@@ -909,17 +997,17 @@ fn section(
                 )));
             }
             for pull in data.rows.iter().flatten() {
-                list = list.child(Shell::read_only_pull(t, &source, name, pull));
+                list = list.child(m.pull_card(p, pull, name, t, cx));
             }
         }
         Tab::Go => {
             let data = &sections.go;
-            list = list.children(failure(s, p, name, "Go", data));
+            list = list.children(failure(s, p, name, "Work approvals", data));
             for approved in [false, true] {
                 list = list.child(Shell::go_heading(if approved {
                     "Approved"
                 } else {
-                    "Go decisions"
+                    "Awaiting approval"
                 }));
                 let mut empty = true;
                 for work in data
@@ -932,7 +1020,7 @@ fn section(
                     let mut item = card(t, &source, format!("{} · {}", work.id, work.title))
                         .child(format!("P{} · {}", work.priority, work.progress));
                     if let Some(id) = &work.approved_by {
-                        item = item.child(format!("Go from {id}"));
+                        item = item.child(format!("Approved via {id}"));
                     }
                     if let Some(reason) = &work.hold {
                         item = item.child(format!("Held: {reason}"));
@@ -944,10 +1032,10 @@ fn section(
                 }
                 if empty && data.error.is_none() {
                     let message = if approved {
-                        format!("No approved work on {name}. Go marks stay on each machine.")
+                        format!("No approved work on {name}. Approvals stay on each machine.")
                     } else {
                         format!(
-                            "No tickets need a Go decision on {name}. Questions are on the Questions tab."
+                            "No tickets need approval on {name}. Questions are on the Questions tab."
                         )
                     };
                     list = list.child(line(message).px_3().text_color(rgb(t.muted)));

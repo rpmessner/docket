@@ -203,6 +203,16 @@ pub fn window_snapshot() -> io::Result<Snapshot> {
     Ok(live)
 }
 
+/// Remote Start and Resume must distinguish empty history from an incomplete read.
+/// # Errors
+/// Fails closed if either coordinator history or live roles cannot be read.
+pub fn coordinator_snapshot() -> io::Result<Snapshot> {
+    let finished = coordinator_history()?;
+    let mut live = snapshot()?;
+    live.finished = finished;
+    Ok(live)
+}
+
 fn coordinator_history() -> io::Result<BTreeMap<String, Terminal>> {
     let deadline = Instant::now()
         .checked_add(Duration::from_millis(250))
@@ -298,6 +308,9 @@ pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Resul
 #[derive(Clone, Copy, Debug)]
 pub enum Far<'a> {
     Snapshot(&'a [String]),
+    Tickets(&'a [String]),
+    Document(&'a crate::remote::DocumentRequest),
+    Image(&'a crate::remote::ImageRequest),
     Act(&'a crate::remote::Request),
     Retire(&'a crate::remote::Key),
 }
@@ -327,6 +340,16 @@ fn far_command<T: DeserializeOwned>(
                 lookup: ids,
             })?,
         ),
+        Far::Tickets(ids) => (
+            &["snapshot"],
+            serde_json::to_vec(&crate::remote::Lookup {
+                v: 1,
+                read: "tickets",
+                lookup: ids,
+            })?,
+        ),
+        Far::Document(request) => (&["snapshot"], serde_json::to_vec(request)?),
+        Far::Image(request) => (&["snapshot"], serde_json::to_vec(request)?),
         Far::Act(request) => (&["act", "--owner"], serde_json::to_vec(request)?),
         Far::Retire(key) => (&["retire"], serde_json::to_vec(key)?),
     };
@@ -349,6 +372,75 @@ fn far_command<T: DeserializeOwned>(
         deadline,
         Some(&bytes),
     )
+}
+
+/// The only write docket makes to Herdr: register an SSH route, without login or install.
+/// The caller must re-read the directory even on error: registration is not connectivity.
+/// # Errors
+/// Invalid input, missing client, timeout, or refusal (with Herdr's message if supplied).
+pub fn add_machine(name: &str, target: &str) -> io::Result<()> {
+    // Allow DNS, SSH negotiation and a slow remote startup, not an unbounded prompt.
+    let end = Instant::now()
+        .checked_add(Duration::from_secs(20))
+        .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
+    add_with(client()?, name, target, end)
+}
+
+fn add_with(mut command: Command, name: &str, target: &str, deadline: Instant) -> io::Result<()> {
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        || [name, target].iter().any(|s| {
+            s.is_empty()
+                || s.starts_with('-')
+                || s.chars().any(|c| c.is_control() || c.is_whitespace())
+        })
+        || target
+            .split_once('@')
+            .is_some_and(|(user, _)| user.contains(':'))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Check the name and SSH address.",
+        ));
+    }
+    remaining(deadline)?;
+    let mut child = command
+        .args(["machine", "add", "--json", "--name", name, target])
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let result = add_reply(&mut child, deadline);
+    reap_failed(&mut child, result)
+}
+
+fn add_reply(child: &mut Child, deadline: Instant) -> io::Result<()> {
+    #[derive(Deserialize)]
+    struct Failure {
+        error: Detail,
+    }
+    #[derive(Deserialize)]
+    struct Detail {
+        message: String,
+    }
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| io::Error::other("missing hc stderr"))?;
+    let bytes = drain(stderr, deadline, 65_536)?;
+    let status = wait_status(child, deadline)?;
+    if let Ok(reply) = serde_json::from_slice::<Failure>(&bytes)
+        && !reply.error.message.trim().is_empty()
+    {
+        return Err(io::Error::other(reply.error.message));
+    }
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("Couldn’t connect. Check the address."))
+    }
 }
 
 fn run<T: DeserializeOwned>(
@@ -391,6 +483,10 @@ fn run<T: DeserializeOwned>(
         (None, _) => read_reply(&mut child, deadline, 1_048_576),
         (Some(_), None) => Err(io::Error::other("missing hc stdin")),
     };
+    reap_failed(&mut child, result)
+}
+
+fn reap_failed<T>(child: &mut Child, result: io::Result<T>) -> io::Result<T> {
     if result.is_err() {
         // Always reap the client, including after a timeout or reader failure.
         if child.try_wait()?.is_none() {
@@ -404,6 +500,56 @@ fn run<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::{Command, Duration, Far, Instant, far_command};
+    #[test]
+    fn machine_add_is_noninteractive_and_reports_refusals() {
+        let end = Instant::now().checked_add(Duration::from_secs(3)).unwrap();
+        let mut fake = Command::new("sh");
+        fake.args([
+            "-c",
+            r#"
+[ "$*" = "machine add --json --name studio studio.invalid" ] || exit 2
+[ ! -t 0 ] && [ ! -t 1 ] && [ ! -t 2 ] || exit 3
+if read -r line; then exit 4; fi
+echo '{"error":{"message":"Name already taken"}}' >&2
+exit 1"#,
+            "fake",
+        ]);
+        assert_eq!(
+            super::add_with(fake, "studio", "studio.invalid", end)
+                .unwrap_err()
+                .to_string(),
+            "Name already taken"
+        );
+        let mut slow = Command::new("sh");
+        slow.args(["-c", "exec sleep 5", "fake"]);
+        let end = Instant::now()
+            .checked_add(Duration::from_millis(100))
+            .unwrap();
+        assert_eq!(
+            super::add_with(slow, "studio", "studio.invalid", end)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::TimedOut
+        );
+    }
+
+    #[test]
+    fn machine_add_rejects_flags_and_credentials_before_spawn() {
+        let end = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
+        for (name, target) in [
+            ("studio", "--install"),
+            ("--via", "studio.invalid"),
+            ("studio", "demo:password@studio.invalid"),
+        ] {
+            let error =
+                super::add_with(Command::new("missing-fake-hc"), name, target, end).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        }
+        let mut success = Command::new("sh");
+        success.args(["-c", "printf 'not a directory'", "fake"]);
+        super::add_with(success, "studio", "studio.invalid", end).unwrap();
+    }
+
     #[test]
     fn far_client_enumerates_only_three_verbs() {
         use std::io::Write;
@@ -434,9 +580,34 @@ printf true
         };
         let key = request.key();
         let end = Instant::now().checked_add(Duration::from_secs(3)).unwrap();
-        for op in [Far::Snapshot(&[]), Far::Act(&request), Far::Retire(&key)] {
+        let image = crate::remote::ImageRequest {
+            v: 1,
+            read: "detail".into(),
+            store: "s".into(),
+            project: "p".into(),
+            target: "pull".into(),
+            version: "v".into(),
+            image: "not argv".into(),
+        };
+        let document = crate::remote::DocumentRequest {
+            v: 1,
+            read: "detail".into(),
+            store: "s".into(),
+            project: "p".into(),
+            target: "app-1".into(),
+            version: "v".into(),
+            document: "not argv".into(),
+        };
+        for op in [
+            Far::Snapshot(&[]),
+            Far::Tickets(&[]),
+            Far::Document(&document),
+            Far::Image(&image),
+            Far::Act(&request),
+            Far::Retire(&key),
+        ] {
             let verb = match op {
-                Far::Snapshot(_) => "snapshot",
+                Far::Snapshot(_) | Far::Image(_) | Far::Tickets(_) | Far::Document(_) => "snapshot",
                 Far::Act(_) => "act --owner",
                 Far::Retire(_) => "retire",
             };
@@ -471,12 +642,28 @@ fn read_reply<T: DeserializeOwned>(
         .stdout
         .take()
         .ok_or_else(|| io::Error::other("missing hc stdout"))?;
+    let bytes = drain(stdout, deadline, limit)?;
+    let status = wait_status(child, deadline)?;
+    if !status.success() {
+        return Err(io::Error::other(Refused(match status.code() {
+            Some(3) => "terminal not found",
+            Some(9) => "terminal blocked",
+            Some(10) => "terminal status changed",
+            Some(11) => "terminal finished",
+            _ => return Err(io::Error::other("hc failed")),
+        })));
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+fn drain(pipe: impl Read + Send + 'static, deadline: Instant, limit: u64) -> io::Result<Vec<u8>> {
     // Drain concurrently: waiting for exit first can deadlock on a full pipe.
     // A descendant holding the pipe open must not defeat the deadline either.
     let (sender, receiver) = mpsc::channel();
     thread::Builder::new().spawn(move || {
         let mut bytes = Vec::new();
-        let read = stdout.take(limit).read_to_end(&mut bytes).map(|_| bytes);
+        let read = pipe.take(limit).read_to_end(&mut bytes).map(|_| bytes);
         drop(sender.send(read));
     })?;
     let bytes = receiver
@@ -488,19 +675,13 @@ fn read_reply<T: DeserializeOwned>(
     if u64::try_from(bytes.len()).is_ok_and(|size| size >= limit) {
         return Err(io::Error::other("hc output too large"));
     }
+    Ok(bytes)
+}
+
+fn wait_status(child: &mut Child, deadline: Instant) -> io::Result<std::process::ExitStatus> {
     loop {
         if let Some(status) = child.try_wait()? {
-            if !status.success() {
-                return Err(io::Error::other(Refused(match status.code() {
-                    Some(3) => "terminal not found",
-                    Some(9) => "terminal blocked",
-                    Some(10) => "terminal status changed",
-                    Some(11) => "terminal finished",
-                    _ => return Err(io::Error::other("hc failed")),
-                })));
-            }
-            return serde_json::from_slice(&bytes)
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
+            return Ok(status);
         }
         thread::sleep(remaining(deadline)?.min(Duration::from_millis(1)));
     }

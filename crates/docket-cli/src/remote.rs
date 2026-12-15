@@ -1,22 +1,22 @@
+mod images;
 use docket_core::{
-    Repository, coordinator, forge, herdr,
-    pull::Approval,
-    question::{Question, Questions},
-    remote::{self, Config, Kind, Overview, Project, Pull, Section, Sections},
+    Repository, coordinator, herdr,
+    question::Questions,
+    remote::{self, Config, Kind, Overview, Project, Section, Sections, pulls},
     steps::Steps,
 };
-use docket_platform::{checkout, expand_home};
+use docket_platform::expand_home;
 use std::{
     collections::BTreeSet,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 pub(super) fn run(verb: &str) -> io::Result<()> {
     #[derive(serde::Deserialize)]
     struct Version {
         v: u32,
+        read: Option<String>,
     }
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -32,7 +32,8 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
     if bytes.len() > 1_048_576 {
         return Err(io::Error::other("Request too large"));
     }
-    if serde_json::from_slice::<Version>(&bytes)?.v != 1 {
+    let version = serde_json::from_slice::<Version>(&bytes)?;
+    if version.v != 1 {
         return io::stdout()
             .lock()
             .write_all(br#"{"error":"unsupported","supported":[1]}"#);
@@ -41,9 +42,23 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
     let bytes = match verb {
         "act" => serde_json::to_vec(&book.act(&serde_json::from_slice(&bytes)?)?)?,
         "retire" => serde_json::to_vec(&book.retire(&serde_json::from_slice(&bytes)?)?)?,
+        "snapshot" if version.read.as_deref() == Some("detail") => {
+            #[derive(serde::Deserialize)]
+            #[serde(untagged)]
+            enum Detail {
+                Document(remote::DocumentRequest),
+                Image(remote::ImageRequest),
+            }
+            let store = book.store.clone();
+            drop(book);
+            match serde_json::from_slice(&bytes)? {
+                Detail::Document(request) => document(store, &request)?,
+                Detail::Image(request) => images::reply(store, &request)?,
+            }
+        }
         "snapshot" => {
             let input: Request = serde_json::from_slice(&bytes)?;
-            if input.read != "overview" {
+            if !matches!(input.read.as_str(), "overview" | "tickets") {
                 return Err(io::ErrorKind::InvalidInput.into());
             }
             let receipts = input
@@ -53,7 +68,7 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
                 .collect::<io::Result<Vec<_>>>()?;
             let store = book.store.clone();
             drop(book);
-            serde_json::to_vec(&overview(store, receipts))?
+            serde_json::to_vec(&overview(store, receipts, input.read == "tickets"))?
         }
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     };
@@ -63,8 +78,21 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
     io::stdout().lock().write_all(&bytes)
 }
 
-fn overview(store: String, receipts: Vec<remote::Receipt>) -> Overview {
+fn document(store: String, request: &remote::DocumentRequest) -> io::Result<Vec<u8>> {
+    let config = coordinator::Config::read()?;
+    let roots: Vec<_> = config.repos.into_iter().map(expand_home).collect();
+    let repo = roots
+        .iter()
+        .find(|root| root.to_str() == Some(&request.project))
+        .map(|root| Repository::load_with(root, Some(&roots)))
+        .transpose()
+        .map_err(|_error| io::Error::other("Cannot read the ticket checkout"))?;
+    Ok(serde_json::to_vec(&request.reply(store, repo.as_ref()))?)
+}
+
+fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Overview {
     let mut result = Overview {
+        ticket_version: Some(1),
         store,
         receipts,
         v: 1,
@@ -72,6 +100,7 @@ fn overview(store: String, receipts: Vec<remote::Receipt>) -> Overview {
         config: Config::Ok,
         reason: None,
         projects: vec![],
+        global: None,
         next: (),
     };
     let config = docket_platform::window_config().and_then(|path| {
@@ -96,7 +125,7 @@ fn overview(store: String, receipts: Vec<remote::Receipt>) -> Overview {
         }
     };
     let watch = config.watched_roots();
-    let roots: Vec<_> = config.repos.into_iter().map(expand_home).collect();
+    let roots: Vec<_> = config.repos.iter().cloned().map(expand_home).collect();
     let live = herdr::live_tickets();
     let mut seen = BTreeSet::new();
     let projects: Vec<_> = roots
@@ -117,7 +146,7 @@ fn overview(store: String, receipts: Vec<remote::Receipt>) -> Overview {
                     };
                     let roots = &roots;
                     let live = &live;
-                    scope.spawn(move || project(root, kind, roots, live))
+                    scope.spawn(move || project(root, kind, roots, live, tickets))
                 })
                 .collect();
             for job in jobs {
@@ -128,6 +157,14 @@ fn overview(store: String, receipts: Vec<remote::Receipt>) -> Overview {
             }
         });
     }
+    // Observe last: a Focus check must not sit behind a slow GitHub read.
+    let snapshot = herdr::coordinator_snapshot();
+    result.global = remote::Coordinator::observe(&config, &snapshot, "");
+    for p in &mut result.projects {
+        if p.kind == Kind::Repos {
+            p.coordinator = remote::Coordinator::observe(&config, &snapshot, &p.key);
+        }
+    }
     result
 }
 
@@ -136,7 +173,10 @@ fn project(
     kind: Kind,
     roots: &[PathBuf],
     live: &io::Result<BTreeSet<String>>,
+    include_tickets: bool,
 ) -> Project {
+    let mut tickets = (include_tickets && kind == Kind::Repos)
+        .then(|| Section::new(Err("Check the checkout and ticket files")));
     let (questions, steps, go) = if kind == Kind::Watch {
         (
             Section::new(Ok(vec![])),
@@ -157,15 +197,18 @@ fn project(
             ),
             Section::new(
                 Repository::load_with(root, Some(roots))
-                    .map(|repo| match live {
-                        Ok(labels) => remote::work(&repo, roots, Some(labels)),
-                        Err(_) => remote::work(&repo, roots, None),
+                    .map(|repo| {
+                        let labels = live.iter().next();
+                        if include_tickets {
+                            tickets = Some(remote::tickets(&repo, labels));
+                        }
+                        remote::work(&repo, roots, labels)
                     })
                     .map_err(|_error| "Check the checkout and ticket files"),
             ),
         )
     };
-    let pulls = Section::new(pulls(root, kind, questions.rows.as_deref()));
+    let pulls = Section::new(pulls(root, kind));
     let questions = Section::new(
         questions
             .rows
@@ -191,6 +234,7 @@ fn project(
         ),
     };
     Project {
+        coordinator: None,
         key: root.to_string_lossy().into_owned(),
         name: root
             .file_name()
@@ -199,6 +243,7 @@ fn project(
             .into_owned(),
         kind,
         sections: Sections {
+            tickets,
             questions,
             step_versions: Some(step_versions),
             steps,
@@ -206,40 +251,4 @@ fn project(
             pulls,
         },
     }
-}
-
-fn pulls(
-    root: &Path,
-    kind: Kind,
-    questions: Option<&[Question]>,
-) -> Result<Vec<Pull>, &'static str> {
-    let url = checkout::remote_url(root).ok_or("No GitHub remote")?;
-    let remote = forge::Remote::parse(&url);
-    let repo = remote.repo().ok_or("Not a GitHub checkout")?;
-    let bytes = forge::response(checkout::run(
-        root,
-        None,
-        Duration::from_secs(8),
-        forge::LIST_LIMIT,
-        forge::open_pulls(repo),
-    ))?;
-    let mut rows: Vec<Pull> =
-        serde_json::from_slice(&bytes).map_err(|_error| "Invalid GitHub reply")?;
-    if rows.len() >= forge::MAX_ROWS {
-        return Err("Too many open pull requests");
-    }
-    for p in &mut rows {
-        if !repo.pull(p.number).eq_ignore_ascii_case(&p.url) {
-            return Err("Unexpected GitHub pull URL");
-        }
-        p.approved = match kind {
-            Kind::Repos => {
-                questions.map(|cards| cards.iter().any(|q| q.approves(&p.url, &p.oid, false)))
-            }
-            Kind::Watch => Approval::for_display(&p.url, &p.oid).map_or(None, |a| {
-                Some(a.is_some_and(|r| r.head.as_ref() == Some(&p.oid)))
-            }),
-        };
-    }
-    Ok(rows)
 }

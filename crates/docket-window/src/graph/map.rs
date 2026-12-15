@@ -72,7 +72,18 @@ impl Viewport {
         content
             .when_some(self.batch.root.as_ref(), InteractiveElement::track_focus)
             .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
-                if e.keystroke.key == "escape" && !s.divider.dragging() {
+                if s.screen.graph()
+                    && e.keystroke.modifiers == gpui::Modifiers::default()
+                    && let Some(event) = match e.keystroke.key.as_str() {
+                        "left" => Some(super::Nav::Previous),
+                        "right" => Some(super::Nav::Next),
+                        _ => None,
+                    }
+                    && s.graph.available(event, None)
+                {
+                    drop(s.transition(event, None));
+                    cx.notify();
+                } else if e.keystroke.key == "escape" && !s.divider.dragging() {
                     if s.screen.graph() {
                         drop(s.graph_back());
                     } else if !s.graph.on_map() {
@@ -291,7 +302,7 @@ fn graph_tile(summary: &docket_core::graph::Summary, title: String, light: u64, 
                 .text_color(rgb(t.muted))
                 .child(format!("{}/{} done", summary.closed, summary.total))
                 .child(format!("{} ready", summary.ready))
-                .child(format!("{} Go", summary.go)),
+                .child(format!("{} approved", summary.go)),
         )
     }
 }

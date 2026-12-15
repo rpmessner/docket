@@ -239,6 +239,22 @@ pub fn finished_notice(id: &str, count: usize) -> String {
     format!("epic {id}: {work} closed; close it or add work")
 }
 
+fn warn_waiting(repo: &Repository, warnings: &mut Vec<String>) {
+    for ticket in repo.list(None, None) {
+        if repo.waiting_for_approval(ticket)
+            && let Some(problem) = crate::work_approval::incomplete(ticket)
+        {
+            warnings.push(problem.to_string());
+        }
+        if ticket.unmarked() {
+            warnings.push(format!(
+                "ticket {} has no Go; run docket park-unmarked",
+                ticket.id
+            ));
+        }
+    }
+}
+
 fn warn_finished(repo: &Repository, warnings: &mut Vec<String>) {
     let mut finished = repo
         .list(None, Some("epic"))
@@ -345,14 +361,7 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
             }
             warn_unpublished(root, &mut warnings);
             warn_finished(&repo, &mut warnings);
-            for ticket in repo.list(None, None) {
-                if ticket.unmarked() {
-                    warnings.push(format!(
-                        "ticket {} has no Go; run docket park-unmarked",
-                        ticket.id
-                    ));
-                }
-            }
+            warn_waiting(&repo, &mut warnings);
             for (closed, blocker) in repo.review_edges() {
                 warnings.push(format!("closed ticket {closed} has open blocker {blocker}"));
             }
@@ -360,7 +369,7 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
                 warnings.push(format!("Backlog ticket {id} has a Go mark; owner can run docket go {id} --clear --owner"));
             }
             for id in repo.stale_go() {
-                warnings.push(format!("stale go mark on closed ticket {id}; once closed in the main checkout, run docket check --clean-closed {id} there"));
+                warnings.push(format!("stale go mark on closed ticket {id}. Coordinators only: once closed in the main checkout, run docket check --clean-closed {id} there to remove only this mark."));
             }
             Some(repo)
         }

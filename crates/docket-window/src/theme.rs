@@ -1,9 +1,48 @@
+mod widgets;
+pub(crate) use widgets::{Icon, font, mono};
+
+#[cfg(test)]
+const ROLES: &[(&str, &str, &str)] = &[
+    (
+        "Orange",
+        "Needs you",
+        "Counts, waiting decisions, warnings and idle time",
+    ),
+    ("Yellow", "Working", "Building, pending checks and retries"),
+    (
+        "Green",
+        "Ready",
+        "Ready, mergeable, connected and added lines",
+    ),
+    (
+        "Red",
+        "Stopped",
+        "Blocked, failed, conflicts, sent back, errors and removed lines",
+    ),
+    (
+        "Foreground blend",
+        "Finished",
+        "Closed, approved, delivered and completed progress",
+    ),
+    ("Muted", "Parked", "Backlog, draft and inactive work"),
+    (
+        "Accent",
+        "Action",
+        "Links, primary buttons, focus, selected filters and recommendations",
+    ),
+    ("Cyan", "Identity", "Project initial"),
+];
+
 #[derive(Clone, Copy)]
 pub(super) struct Theme {
     pub background: u32,
     pub foreground: u32,
     pub accent: u32,
     pub surface: u32,
+    pub chrome: u32,
+    pub well: u32,
+    pub needs_you: u32,
+    pub identity: u32,
     pub border: u32,
     pub muted: u32,
     pub closed: u32,
@@ -15,12 +54,17 @@ impl Default for Theme {
             background: 0x001e_1e2e,
             foreground: 0x00cd_d6f4,
             accent: 0x0089_b4fa,
-            surface: 0x0031_3244,
+            surface: blend(0x001e_1e2e, 0x00cd_d6f4, 5),
+            chrome: 0x0016_1622,
+            well: 0x0010_1019,
+            needs_you: 0x00f6_b6ab,
+            identity: 0x0094_e2d5,
             border: 0x0045_475a,
-            muted: 0x00ba_c2de,
-            closed: 0x0089_b4fa,
+            muted: 0,
+            closed: 0,
             colors: [0x00f9_e2af, 0x00a6_e3a1, 0x00f3_8ba8],
         }
+        .with_hierarchy()
     }
 }
 impl Theme {
@@ -30,19 +74,99 @@ impl Theme {
 
     fn resolve(self, appearance: Option<docket_platform::Appearance>) -> Self {
         use docket_platform::Appearance;
+        use std::sync::LazyLock;
+        static DARK: LazyLock<Theme> = LazyLock::new(Theme::default);
+        static LIGHT: LazyLock<Theme> = LazyLock::new(|| {
+            let background = 0x00ef_f1f5;
+            let foreground = 0x0030_3446;
+            Theme {
+                background,
+                foreground,
+                accent: 0x0014_48a8,
+                surface: blend(background, foreground, 5),
+                border: 0x00bc_c5d6,
+                chrome: 0x00e6_e9ef,
+                well: 0x00dc_e0e8,
+                needs_you: 0x00d8_4e2b,
+                identity: 0x0004_a5e5,
+                muted: 0,
+                closed: 0,
+                colors: [0x0083_4800, 0x0019_612d, 0x00ac_173c],
+            }
+            .with_hierarchy()
+        });
         match appearance {
             None => self,
-            Some(Appearance::Dark) => Self::default(),
-            Some(Appearance::Light) => Self {
-                background: 0x00ef_f1f5,
-                foreground: 0x0030_3446,
-                accent: 0x0014_48a8,
-                surface: 0x00e6_e9ef,
-                border: 0x00bc_c5d6,
-                muted: 0x004c_4f69,
-                closed: 0x0014_48a8,
-                colors: [0x0083_4800, 0x0019_612d, 0x00ac_173c],
-            },
+            Some(Appearance::Dark) => *DARK,
+            Some(Appearance::Light) => *LIGHT,
+        }
+    }
+
+    fn with_hierarchy(mut self) -> Self {
+        let ink = if contrast(self.foreground, self.background, 4.5) {
+            self.foreground
+        } else if contrast(0, self.background, 4.5) {
+            0
+        } else {
+            0x00ff_ffff
+        };
+        self.foreground = ink;
+        // A partial light palette can inherit the dark fallback card surface.
+        if !contrast(ink, self.surface, 4.5) {
+            self.surface = (0..=6)
+                .rev()
+                .map(|percent| blend(self.background, ink, percent))
+                .find(|&card| contrast(ink, card, 4.5))
+                .unwrap_or(self.background);
+        }
+        for base in [&mut self.chrome, &mut self.well, &mut self.border] {
+            if !contrast(ink, *base, 4.5) {
+                *base = self.background;
+            }
+        }
+        let surfaces = [self.background, self.surface, self.chrome, self.well];
+        let readable = |color| surfaces.iter().all(|&bg| contrast(color, bg, 4.5));
+        // Resolve coloured inks once, including their use inside a tinted pill.
+        let signal = |hue| {
+            (0..=100)
+                .map(|p| blend(hue, ink, p))
+                .find(|&c| readable(c) && contrast(c, blend(self.surface, c, 15), 4.5))
+                .unwrap_or(ink)
+        };
+        self.colors = self.colors.map(signal);
+        self.needs_you = signal(self.needs_you);
+        self.accent = signal(self.accent);
+        self.muted = (72..=100)
+            .map(|percent| blend(self.background, ink, percent))
+            .find(|&color| readable(color))
+            .unwrap_or(ink);
+        self.closed = (85..=100)
+            .map(|percent| blend(self.background, ink, percent))
+            .find(|&color| color != self.accent && readable(color))
+            .unwrap_or(self.muted);
+        if self.closed == self.accent {
+            // Only one readable ink: distinguish the status by one channel step.
+            self.closed ^= 1;
+        }
+        self
+    }
+
+    pub(super) fn wash(self, hue: u32, percent: u32) -> u32 {
+        let tint = blend(self.surface, hue, percent);
+        if contrast(hue, tint, 4.5) {
+            tint
+        } else {
+            self.surface
+        }
+    }
+
+    pub(super) fn on(self, fill: u32) -> u32 {
+        if contrast(self.background, fill, 4.5) {
+            self.background
+        } else if contrast(0, fill, 4.5) {
+            0
+        } else {
+            0x00ff_ffff
         }
     }
 
@@ -63,22 +187,64 @@ impl Theme {
             u32::from_str_radix(hex, 16).unwrap_or(default)
         };
         let [building, ready, blocked] = fallback.colors;
+        let background = color("background", fallback.background);
+        let foreground = color("foreground", fallback.foreground);
         Self {
-            background: color("background", fallback.background),
-            foreground: color("foreground", fallback.foreground),
+            background,
+            foreground,
             accent: color("accent", fallback.accent),
-            surface: color("lighter_background", fallback.surface),
+            surface: blend(background, foreground, 5),
+            chrome: color("dark_background", background),
+            well: color("darker_background", background),
+            needs_you: color("orange", fallback.needs_you),
+            identity: color("cyan", fallback.identity),
             border: color("selection", fallback.border),
-            muted: color("light_foreground", fallback.muted),
-            closed: color("blue", fallback.closed),
             colors: [
                 color("yellow", building),
                 color("green", ready),
                 color("red", blocked),
             ],
+            ..fallback
         }
+        .with_hierarchy()
     }
 }
+
+fn blend(background: u32, ink: u32, percent: u32) -> u32 {
+    let channel = |a: u8, b: u8| {
+        let base = u32::from(a).saturating_mul(100_u32.saturating_sub(percent));
+        let sum = base.saturating_add(u32::from(b).saturating_mul(percent));
+        u8::try_from(sum / 100).unwrap_or(u8::MAX)
+    };
+    let [_, r, g, b] = background.to_be_bytes();
+    let [_, red, green, blue] = ink.to_be_bytes();
+    u32::from_be_bytes([0, channel(r, red), channel(g, green), channel(b, blue)])
+}
+
+// WCAG relative luminance, offset by 0.05 for contrast comparisons.
+fn light(rgb: u32) -> f64 {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    let linear = |v: u8| {
+        let c = f64::from(v).mul_add(255_f64.recip(), 0.);
+        if c <= 0.04045 {
+            c.mul_add(12.92_f64.recip(), 0.)
+        } else {
+            c.mul_add(1., 0.055)
+                .mul_add(1.055_f64.recip(), 0.)
+                .powf(2.4)
+        }
+    };
+    linear(r).mul_add(
+        0.2126,
+        linear(g).mul_add(0.7152, linear(b).mul_add(0.0722, 0.05)),
+    )
+}
+
+fn contrast(a: u32, b: u32, minimum: f64) -> bool {
+    let (x, y) = (light(a), light(b));
+    x.max(y) >= minimum.mul_add(x.min(y), 0.)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,9 +265,90 @@ mod tests {
     }
 
     #[test]
+    fn secondary_text_is_readable_and_quieter_than_titles() {
+        for t in [
+            Theme::default(),
+            Theme::parse(
+                "background='#101820'\nforeground='#fafafa'\nlighter_background='#222830'\nlight_foreground='#fafafa'\nblue='#619ffe'\naccent='#619ffe'",
+            ),
+            Theme::parse(
+                "background='#eff1f5'\nforeground='#4c4f69'\nlighter_background='#e6e9ef'\nlight_foreground='#dddddd'\nblue='#1e66f5'\naccent='#1e66f5'",
+            ),
+        ] {
+            for bg in [t.background, t.surface] {
+                assert!(contrast(t.muted, bg, 4.5));
+                assert!(contrast(t.closed, bg, 4.5));
+            }
+            assert!(contrast(t.foreground, t.muted, 1.4));
+            assert_ne!(t.closed, t.accent);
+        }
+    }
+
+    #[test]
+    fn partial_light_theme_keeps_card_metadata_readable() {
+        let t = Theme::parse("background='#ffffff'\nforeground='#111111'");
+        assert!(contrast(t.muted, t.surface, 4.5));
+        assert!(contrast(t.muted, t.background, 4.5));
+    }
+
+    #[test]
+    fn narrow_contrast_budget_prioritizes_legibility() {
+        let t = Theme::parse("background='#777777'\nforeground='#888888'\naccent='#000000'");
+        assert!(contrast(t.muted, t.background, 4.5));
+        assert!(contrast(t.muted, t.surface, 4.5));
+        assert_ne!(t.closed, t.accent);
+    }
+
+    #[test]
     fn reads_omarchy_colors_and_falls_back_on_invalid_hex() {
         let t = Theme::parse("accent='#010203'\nred='oops'\ngreen='#bb0011'");
-        assert_eq!(t.accent, 0x0001_0203);
-        assert_eq!(t.colors, [0x00f9_e2af, 0x00bb_0011, 0x00f3_8ba8]);
+        let [building, ready, blocked] = t.colors;
+        assert_eq!(building, 0x00f9_e2af);
+        assert_eq!(blocked, Theme::default().colors[2]);
+        assert_ne!(ready, Theme::default().colors[1]);
+        assert!(contrast(t.accent, t.surface, 4.5));
+    }
+
+    #[test]
+    fn role_table_matches_the_spec() {
+        let table = ROLES
+            .iter()
+            .map(|(source, role, uses)| format!("    | {source} | {role} | {uses} |"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            include_str!("../../../docs/specs/docket.md")
+                .contains(&format!("| --- | --- | --- |\n{table}\n\n"))
+        );
+    }
+
+    #[test]
+    fn signal_ink_is_readable_on_system_appearance_and_file_palettes() {
+        for theme in [
+            Theme::default(),
+            Theme::default().resolve(Some(docket_platform::Appearance::Light)),
+            Theme::parse("background='#ffffff'\nforeground='#202030'"),
+            Theme::parse(
+                "background='#eff1f5'\nforeground='#4c4f69'\nyellow='#df8e1d'\norange='#d84e2b'\ngreen='#40a02b'\nred='#d20f39'\naccent='#1e66f5'",
+            ),
+        ] {
+            for hue in theme
+                .colors
+                .into_iter()
+                .chain([theme.accent, theme.needs_you, theme.closed])
+            {
+                for bg in [
+                    theme.background,
+                    theme.surface,
+                    theme.chrome,
+                    theme.wash(hue, 15),
+                ] {
+                    assert!(contrast(hue, bg, 4.5), "{hue:x} on {bg:x}");
+                }
+            }
+            for fill in [theme.accent, theme.identity] {
+                assert!(contrast(theme.on(fill), fill, 4.5));
+            }
+        }
     }
 }

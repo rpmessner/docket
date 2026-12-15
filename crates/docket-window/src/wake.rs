@@ -176,7 +176,17 @@ impl Shell {
         self.failed_wake(root).is_some() || self.failed_answers(root) > 0
     }
 
+    // Preserve the wording in WindowState.coordinator_warnings for control clients.
     pub(super) fn coordinator_warning(&self, root: &Path) -> Option<String> {
+        self.warning_text(root, false)
+    }
+
+    pub(super) fn window_warning(&self, root: &Path) -> Option<String> {
+        self.warning_text(root, true)
+    }
+
+    fn warning_text(&self, root: &Path, window: bool) -> Option<String> {
+        let tab = if window { "Work approvals" } else { "Go" };
         let model = self.model.as_ref()?;
         let link = model.routes.get(root)?;
         let route = &link.route;
@@ -186,12 +196,14 @@ impl Shell {
             if let Some(entry) = self.failed_wake(root) {
                 let reason = entry.reason.as_deref().unwrap_or("no reply");
                 return Some(if entry.state == Receipt::Uncertain {
+                    let subject = if window { "Approvals" } else { "Go marks" };
                     format!(
-                        "Go marks for {name} may not have reached the coordinator ({reason}). Check for an unsent draft, then run docket capacity."
+                        "{subject} for {name} may not have reached the coordinator ({reason}). Check for an unsent draft, then run docket capacity."
                     )
                 } else {
+                    let object = if window { "approvals" } else { "Go marks" };
                     format!(
-                        "Could not send Go marks for {name}: {reason}. Run docket capacity in the coordinator terminal."
+                        "Could not send {object} for {name}: {reason}. Run docket capacity in the coordinator terminal."
                     )
                 });
             }
@@ -200,7 +212,9 @@ impl Shell {
                     .keys()
                     .any(|id| self.pickup_warning(root, id).is_some())
             }) {
-                return Some(format!("Approved work in {name} is unclaimed. Check Go."));
+                return Some(format!(
+                    "Approved work in {name} is unclaimed. Check {tab}."
+                ));
             }
             return (answers > 0).then(|| {
                 format!("Answers waiting for {name}: {answers}. Choose Resend in Questions.")
@@ -217,8 +231,15 @@ impl Shell {
         });
         let waiting = docket_core::coordinator::Route::waiting(marks, answers)?;
         if link.state(false) == docket_core::coordinator::link::State::Choose {
-            return Some(crate::connection::choice(&name, link));
+            return Some(crate::connection::choice(&name, link, tab));
         }
+        let waiting = if window {
+            waiting
+                .replace("Go marks waiting:", "Approvals waiting:")
+                .replace(" Go mark", " approval")
+        } else {
+            waiting
+        };
         Some(format!("{route} for {name}. {waiting}."))
     }
 
@@ -236,6 +257,15 @@ impl Shell {
         self.collect_ready(startup, true, None, cx);
     }
 
+    /// No ready notice goes to a parked project or to a coordinator that is still starting.
+    fn silent(&self, model: &model::Model, root: &Path) -> bool {
+        model.parked.contains(root)
+            || model
+                .routes
+                .get(root)
+                .is_some_and(|link| self.starting(link))
+    }
+
     fn collect_ready(
         &mut self,
         startup: bool,
@@ -245,13 +275,9 @@ impl Shell {
     ) {
         let Some(model) = &self.model else { return };
         self.wakes
-            .retain(|root, _| model.repos.iter().any(|r| &r.root == root));
+            .retain(|root, _| model.active_projects().any(|(_, r)| &r.root == root));
         for (root, queue) in &model.queue {
-            if model
-                .routes
-                .get(root)
-                .is_some_and(|link| self.starting(link))
-            {
+            if self.silent(model, root) {
                 continue;
             }
             let address = model.coordinator(root);
@@ -354,6 +380,53 @@ impl Shell {
         Self::dispatch(root, address, notice, Arc::new(()), &[], cx);
     }
 
+    fn attempt_wake(
+        notice: &Wake,
+        address: Option<&str>,
+        live: &docket_core::coordinator::Route,
+    ) -> Option<Result<(), DeliveryError>> {
+        Some(match live.address() {
+            _ if *live == docket_core::coordinator::Route::Parked
+                && !matches!(notice, Wake::Proposal(_)) =>
+            {
+                // A parked route is quiet, not a confirmed advisory delivery.
+                if matches!(notice, Wake::Advisory { .. }) {
+                    return None;
+                }
+                Ok(())
+            }
+            // A replacement never received the approval and isn't owed an update.
+            current if matches!(notice, Wake::Merged(..)) && current != address => Ok(()),
+            // Ready receipts belong to a specific destination. A changed route
+            // gets its own catch-up batch on refresh, never this paste as well.
+            Some(a) if !matches!(notice, Wake::Ready(_)) || Some(a) == address => {
+                notice.attempt(live)
+            }
+            _ if address.is_some() => Err(DeliveryError::Refused(
+                "Coordinator changed or unavailable".into(),
+            )),
+            _ => Err(DeliveryError::Invalid("no reachable coordinator".into())),
+        })
+    }
+
+    fn live_route(
+        config: &docket_core::coordinator::Config,
+        checkout: &Path,
+        notice: &Wake,
+    ) -> docket_core::coordinator::Route {
+        let snapshot = docket_core::herdr::snapshot();
+        match notice {
+            Wake::Merged(..) | Wake::Closed(..) | Wake::Advisory { .. } => {
+                config.resolve_pull(checkout, &snapshot)
+            }
+            Wake::Ready(_)
+            | Wake::NewTickets(_)
+            | Wake::Triage(..)
+            | Wake::RemovedGo(_)
+            | Wake::Proposal(_) => config.resolve(checkout, &snapshot),
+        }
+    }
+
     fn dispatch(
         root: &Path,
         address: Option<&str>,
@@ -364,7 +437,9 @@ impl Shell {
     ) {
         let address = address.map(str::to_owned);
         let ids = match &notice {
-            Wake::Triage(id, _) => id.clone(),
+            Wake::Advisory { pull, .. } => pull.clone(),
+            Wake::Triage(id, _) | Wake::RemovedGo(id) => id.clone(),
+            Wake::Proposal(problem) => problem.id.clone(),
             Wake::Ready(ids) | Wake::NewTickets(ids) => ids.join(" "),
             Wake::Merged(_, n) | Wake::Closed(_, n) => format!("#{n}"),
         };
@@ -376,45 +451,31 @@ impl Shell {
                 return;
             };
             let checkout = root.clone();
-            let (notice, address, result) = cx
+            let Some((notice, address, result)) = cx
                 .background_spawn(async move {
-                    let snapshot = docket_core::herdr::snapshot();
-                    let live = match &notice {
-                        Wake::Merged(..) | Wake::Closed(..) => {
-                            config.resolve_pull(&checkout, &snapshot)
-                        }
-                        Wake::Ready(_) | Wake::NewTickets(_) | Wake::Triage(..) => {
-                            config.resolve(&checkout, &snapshot)
-                        }
-                    };
-                    // Ready receipts belong to a specific destination. A changed route
-                    // gets its own catch-up batch on refresh, never this paste as well.
-                    let result = match live.address() {
-                        // A replacement never received the approval. There is no
-                        // merge update due, and no delivery failure to report.
-                        current
-                            if matches!(notice, Wake::Merged(..))
-                                && current != address.as_deref() =>
-                        {
-                            Ok(())
-                        }
-                        Some(a)
-                            if !matches!(notice, Wake::Ready(_))
-                                || Some(a) == address.as_deref() =>
-                        {
-                            notice.attempt(&live)
-                        }
-                        _ if address.is_some() => Err(DeliveryError::Refused(
-                            "Coordinator changed or unavailable".into(),
-                        )),
-                        _ => Err(DeliveryError::Invalid("no reachable coordinator".into())),
-                    };
-                    (notice, address, result)
+                    let live = Self::live_route(&config, &checkout, &notice);
+                    let result = Self::attempt_wake(&notice, address.as_deref(), &live)?;
+                    Some((notice, address, result))
                 })
-                .await;
+                .await
+            else {
+                return;
+            };
             drop(this.update(cx, |shell, cx| {
+                if let Wake::Proposal(problem) = notice {
+                    shell.proposal_result(root, &problem, &result, cx);
+                    return;
+                }
                 let event = response(&result, !delays.is_empty());
                 let reason = result.err().map(DeliveryError::reason);
+                if let Wake::Advisory { pull, head, check } = &notice
+                    && reason.is_none()
+                {
+                    shell
+                        .pulls
+                        .advisory_sent((pull.clone(), head.clone(), check.clone()));
+                    cx.notify();
+                }
                 if let Wake::Ready(batch) = notice
                     && address.is_some()
                 {

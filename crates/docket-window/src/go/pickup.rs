@@ -3,7 +3,8 @@ use docket_core::{
     Repository, Ticket,
     capacity::SlotWait,
     graph,
-    pickup::{Pickup, classify_turn, open_question},
+    pickup::{Pickup, dispatch, open_question},
+    question::design_wait,
 };
 use std::{
     collections::BTreeMap,
@@ -38,6 +39,26 @@ impl Model {
         building: bool,
         build: Option<&docket_core::herdr::Build>,
     ) -> Approved<'a> {
+        let questions = self.questions.get(root).map_or(&[][..], Vec::as_slice);
+        let design = if self.unreadable_questions.contains(root)
+            && ticket.labels.iter().any(|l| l == "design")
+        {
+            Some("unknown")
+        } else {
+            design_wait(ticket, questions).unwrap_or(Some("unknown"))
+        };
+        self.pickup_with_design(pulls, root, ticket, building, build, design)
+    }
+
+    pub(crate) fn pickup_with_design<'a>(
+        &self,
+        pulls: &Feed,
+        root: &Path,
+        ticket: &'a Ticket,
+        building: bool,
+        build: Option<&docket_core::herdr::Build>,
+        design: Option<&str>,
+    ) -> Approved<'a> {
         let id = &ticket.id;
         let hold = self.holds.get(root).and_then(|map| map.get(id));
         let question = self
@@ -56,14 +77,20 @@ impl Model {
                 })
                 .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created))
         });
-        let state = classify_turn(
+        let mut state = dispatch(
             build.map(|b| b.turn),
             building,
             target,
+            design,
             question.is_some() || step.is_some(),
             pull.is_some(),
         );
-        let reason = if state == Pickup::Building {
+        if state == Pickup::InReview {
+            state = Pickup::WaitingOnYou;
+        }
+        let reason = if state == Pickup::NeedsDesign {
+            design.map(str::to_owned)
+        } else if state == Pickup::Building {
             None
         } else {
             hold.map(|h| h.instruction().to_owned())
@@ -110,11 +137,20 @@ impl Shell {
         waits
     }
 
+    // The live ID set and per-terminal turns come from the same observation. A
+    // missing turn must not turn an observed running ID into a stalled ticket.
+    pub(super) fn build_reading(&self, id: &str) -> Option<bool> {
+        self.live.as_ref().map(|ids| ids.contains(id))
+    }
+
     pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
         use docket_core::stalled::{Evidence, account};
         let Some(model) = &self.model else {
             return Vec::new();
         };
+        if model.parked.contains(&repo.root) {
+            return Vec::new();
+        }
         let evidence = Evidence {
             terminals: self.live.as_ref().map(|_| self.terminals.clone()),
             capacity: Some(model.limits.capacity(
@@ -131,6 +167,9 @@ impl Shell {
             .into_iter()
             .filter_map(|(id, value)| {
                 let (root, why) = value.problem(&id)?;
+                if self.build_reading(&id) == Some(true) || self.build_reading(root) == Some(true) {
+                    return None;
+                }
                 let root = root.to_owned();
                 let title = repo.get(&id)?.title.clone();
                 Some(docket_wire::StalledTicket {

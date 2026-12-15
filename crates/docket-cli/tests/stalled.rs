@@ -21,6 +21,8 @@ mod tests {
         kind: String,
         why: Option<String>,
         root: Option<String>,
+        ticket: Option<String>,
+        reason: Option<String>,
         id: Option<String>,
         terminal: Option<String>,
         pull: Option<u64>,
@@ -48,12 +50,20 @@ mod tests {
         for row in &report.tickets {
             let expected = if row.id == ROOT {
                 kind
-            } else if row.id == LONE || kind == "stalled" {
+            } else if row.id == LONE {
                 "stalled"
             } else {
                 "blocked_by"
             };
             assert_eq!(row.accounted.kind, expected);
+            if row.id == "docket-dnc.39" {
+                assert_eq!(row.accounted.ticket.as_deref(), Some(ROOT));
+                let reason = row.accounted.reason.as_deref().unwrap();
+                assert_ne!(reason, "");
+                if kind == "stalled" {
+                    assert!(reason.contains(ROOT));
+                }
+            }
             if expected == "stalled" {
                 assert_eq!(
                     row.accounted.root.as_deref(),
@@ -91,6 +101,11 @@ esac"#,
                 r#"#!/bin/sh
 [ "$1 $2" = 'pr list' ] || exit 1
 [ -f pull ] || exit 1
+read -r response < pull
+case "$response" in
+closed|merged) echo '[]'; exit 0;;
+invalid) echo 'not json'; exit 0;;
+esac
 body=docket-dnc.37.3
 branch=docket-dnc.380
 if [ -s pull ]; then body=docket-dnc.380; branch=docket-dnc.37.3; fi
@@ -127,7 +142,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             ("docket-dnc.42", "Publish"),
             ("docket-dnc.43", "Verify release"),
         ] {
-            let text = include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+            let text = include_str!("../../docket-core/tests/fixtures/complete.ticket")
                 .replace("test-1", id)
                 .replace("Read me", title)
                 .replace("blocked_by: []", &format!("blocked_by: [{blocker}]"));
@@ -141,6 +156,55 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             }
         }
     }
+    #[test]
+    fn parking_preserves_live_build_and_restores_queue() {
+        #[derive(Deserialize)]
+        struct Slots {
+            next: Vec<String>,
+            status: String,
+            running: usize,
+            limit: usize,
+            excluded: Option<serde::de::IgnoredAny>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        fs::create_dir_all(root.join("docket")).unwrap();
+        // The shared fixture already set a limit; this test also needs the checkout listed.
+        writeln!(
+            fs::File::create(root.join("docket/config.toml")).unwrap(),
+            "repos = ['{}']\n[builds]\nglobal = 3",
+            root.display()
+        )
+        .unwrap();
+        fs::File::create_new(root.join("live")).unwrap();
+        let slots = || serde_json::from_str::<Slots>(&run(root, &["capacity", "--json"])).unwrap();
+        let stalled =
+            || serde_json::from_str::<Report>(&run(root, &["stalled", "--json"])).unwrap();
+        for action in ["park", "unpark"] {
+            assert!(!cmd(root).arg(action).output().unwrap().status.success());
+            run(root, &[action, "--owner"]);
+            if action == "park" {
+                use std::collections::BTreeMap;
+                let routes: BTreeMap<String, BTreeMap<String, String>> =
+                    serde_json::from_str(&run(root, &["coordinator", "--json"])).unwrap();
+                assert_eq!(
+                    routes.get(root.to_str().unwrap()),
+                    Some(&BTreeMap::from([("source".into(), "parked".into())]))
+                );
+                assert_eq!(stalled().tickets.len(), 0);
+                let cap = slots();
+                assert_eq!(cap.status, "parked");
+                assert_eq!(cap.next.len(), 0);
+                assert!(cap.excluded.is_none());
+                assert_eq!(cap.running, 1);
+                assert_eq!(cap.limit, 3);
+            }
+        }
+        assert_eq!(stalled().tickets.len(), 7);
+        assert_eq!(slots().next, [LONE]);
+    }
+
     fn add_wait(root: &Path, wait: &str) {
         match wait {
             "question" => {
@@ -176,6 +240,50 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
     }
 
     #[test]
+    fn review_without_terminal_agrees_across_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        assert_turn(root, "", "stalled", Some("unclaimed"), 0);
+        for (response, reviewed, checked) in [
+            ("branch", true, true),
+            ("closed", false, true),
+            ("", true, true), // body only
+            ("merged", false, true),
+            ("branch", true, true),
+            ("invalid", false, false),
+        ] {
+            fs::File::create(root.join("pull"))
+                .unwrap()
+                .write_all(response.as_bytes())
+                .unwrap();
+            let (kind, pickup) = if reviewed {
+                ("in_review", "in_review")
+            } else {
+                ("stalled", "unclaimed")
+            };
+            assert_turn(root, "", kind, Some(pickup), 0);
+            let ready = run(root, &["ready", "--go", "--json"]);
+            assert!(ready.contains(&format!("\"pulls_checked\":{checked}")));
+            let free = run(root, &["ready", "--go", "--unclaimed", "--json"]);
+            assert_eq!(free.contains(ROOT), !reviewed);
+            assert!(run(root, &["ready", "--json"]).contains(ROOT));
+        }
+    }
+
+    #[test]
+    fn review_frees_the_first_slot_for_the_next_ticket() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        run(root, &["build-limit", "1", "--owner"]);
+        run(root, &["update", ROOT, "--priority", "0"]);
+        add_wait(root, "pull");
+        assert_turn(root, "", "in_review", Some("in_review"), 0);
+        assert!(run(root, &["capacity", "--json"]).contains(LONE));
+    }
+
+    #[test]
     fn build_turns_agree_across_commands() {
         for (wait, kind, pickup) in [
             ("question", "asked", Some("waiting_on_you")),
@@ -197,7 +305,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
                 ("blocked", "build_blocked"),
                 ("error", "build_error"),
             ] {
-                // Only stalled reads pull requests; ready and capacity stay offline.
+                // A stopped terminal still needs coordinator attention in the queue.
                 assert_turn(root, state, kind, pickup.or(Some(stopped)), 0);
             }
             assert_turn(root, "working", "building", None, 1);
@@ -265,12 +373,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
         for row in report.tickets {
             let expected = if row.id == ROOT {
                 kind
-            } else if row.id == LONE
-                || matches!(
-                    kind,
-                    "turn_ended" | "build_blocked" | "build_error" | "stalled"
-                )
-            {
+            } else if row.id == LONE {
                 "stalled"
             } else {
                 "blocked_by"
@@ -313,7 +416,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
     }
 
     #[test]
-    fn aged_rescope_reports_the_reason_and_stalls_dependants() {
+    fn aged_rescope_reports_the_reason_only_at_the_root() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
@@ -366,6 +469,12 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
         let root = dir.path();
         fixture(root);
         assert_eq!(report(root, "stalled").skipped.len(), 2);
+        // BSD script takes the command as argv after the transcript file;
+        // util-linux requires a shell command and -e to return its status.
+        #[cfg(target_os = "macos")]
+        let args = ["-q", "/dev/null", env!("CARGO_BIN_EXE_docket"), "stalled"];
+        #[cfg(not(target_os = "macos"))]
+        let args = ["-qec", "\"$DOCKET\" stalled", "/dev/null"];
         let out = Command::new("script")
             .current_dir(root)
             .env("SHELL", "/bin/sh")
@@ -374,7 +483,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             .env("XDG_RUNTIME_DIR", root)
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .env("DOCKET", env!("CARGO_BIN_EXE_docket"))
-            .args(["-qec", "\"$DOCKET\" stalled", "/dev/null"])
+            .args(args)
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
@@ -385,9 +494,9 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             text.lines()
                 .filter(|line| line.starts_with("  docket-"))
                 .count(),
-            5
+            0
         );
-        assert!(text.ends_with("7 stalled\n"));
+        assert!(text.ends_with("2 stalled\n"));
         assert_eq!(
             cmd(root)
                 .args(["stalled", "extra"])

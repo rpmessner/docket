@@ -1,17 +1,14 @@
 use super::*;
+
+mod advisory;
+mod screenshots;
 use crate::pulls::tests::{SAMPLE, stub};
 
 fn capture(s: &mut Session, width: u32, view: &str) {
     let Some(dir) = std::env::var_os("DOCKET_PANE_SHOTS") else {
         return;
     };
-    let png = s
-        .shell
-        .update(&mut s.app, |shell, _| shell.shot().expect("capture"));
-    fs::File::create_new(std::path::Path::new(&dir).join(format!("{width}-{view}.png")))
-        .expect("new capture")
-        .write_all(&png)
-        .expect("png");
+    s.save_offscreen_fixture(dir, &format!("{width}-{view}"));
 }
 
 #[test]
@@ -46,7 +43,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
                 "Check the index after a restart.\\n\\n".repeat(24)
             ),
         );
-        stub(s.dir.path(), &format!("echo '{sample}'"));
+        stub(s.dir.path(), &format!("printf '%s' '{sample}'"));
         s.hit("question badge");
         s.shell.update(&mut s.app, |shell, _| {
             shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
@@ -96,11 +93,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
         s.hit("Close");
         s.hit("Approve");
         s.draw();
-        assert!(store.list().expect("questions").iter().any(|q| q.approves(
-            "https://github.com/demo/alpha/pull/7",
-            HEAD,
-            false
-        )));
+        assert_approved(&store, ALPHA_PULL, HEAD);
         assert!(!s.visible("Approve"));
         capture(&mut s, width.into(), "receipt");
     }
@@ -113,16 +106,9 @@ fn assert_covered_approvals(recorded: &str) {
     assert_eq!(recorded.lines().count(), 3, "{recorded}");
     assert_eq!(
         recorded
-            .matches("] answered. This repo has no coordinator.")
+            .matches("[docket pull] Approved. Verify: docket pull show https://github.com/demo/alpha/pull/7 --json This repo has no coordinator.")
             .count(),
-        1,
-        "{recorded}"
-    );
-    assert_eq!(
-        recorded
-            .matches("] answered accept. This repo has no coordinator.")
-            .count(),
-        2,
+        3,
         "{recorded}"
     );
 }
@@ -212,6 +198,7 @@ fn timeline_rows() {
     for (width, window) in [(658, 658.), (830, 830.), (1198, 1843.)] {
         let mut s = mixed_timeline(window);
         assert_eq!(s.app.update(|cx| s.shell.read(cx).ticket_width()), width);
+        s.assert_ink("━ Idle", |t| t.needs_you);
         capture(&mut s, width, "timeline");
         for key in ["○ Created", "◆ Last note", "━ Idle"] {
             s.bounds(key);
@@ -298,10 +285,11 @@ fn selected_epic_survives_reload_while_another_tab_is_visible() {
     };
     reload(&mut s);
     s.graph();
-    let first = s.state().epic;
-    s.hit("→");
+    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+    s.hit("Epic map");
+    s.hit("tile-test-2");
     let selected = s.state().epic;
-    assert_ne!(selected, first);
+    assert_eq!(selected.as_deref(), Some("test-2"));
     s.hit("List");
     reload(&mut s);
     s.graph();

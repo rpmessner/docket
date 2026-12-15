@@ -1,6 +1,5 @@
 use super::{Model, Session};
 use docket_core::Repository;
-use std::io::Write;
 
 #[test]
 fn new_backlog_decisions() {
@@ -9,8 +8,11 @@ fn new_backlog_decisions() {
         let root = s.dir.path().join("beta");
         let load = || Repository::load(&root).unwrap();
         let ticket = Repository::write(&root, |repo| {
-            let mut t = repo.new_task("Remember the last folder".into(), None)?;
-            t.body = "## Why\nOpening the same folder every morning takes six clicks.\n".into();
+            let mut t = super::proposed_task(repo, "Remember the last folder".into(), None)?;
+            t.body = t.body.replace(
+                "Hello.",
+                "## Why\nOpening the same folder every morning takes six clicks.",
+            );
             Ok(t)
         })
         .unwrap();
@@ -22,18 +24,16 @@ fn new_backlog_decisions() {
             cx.notify();
         });
         s.draw();
-        s.hit("waiting go beta");
+        s.hit("needs you beta");
         if let Some(dir) = std::env::var_os("DOCKET_DECISION_SHOTS") {
-            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-            std::fs::File::create_new(
-                std::path::PathBuf::from(dir).join(format!("s2p-after-{width}.png")),
-            )
-            .unwrap()
-            .write_all(&png)
-            .unwrap();
+            s.save_offscreen_fixture(dir, &format!("s2p-after-{width}"));
         }
         assert!(s.visible("New, needs your decision"));
-        assert!(s.visible("repo 1 go 2"));
+        assert!(s.visible("Work approvals"));
+        assert!(s.visible("Awaiting approval"));
+        assert!(s.bounds("Keep in Backlog").bottom() < s.bounds("Approve all ready").top());
+        assert!(s.bounds("read go test-1.1").bottom() < s.bounds("Move to Backlog").top());
+        assert!(s.visible("repo 1 needs you 2"));
         assert_eq!(s.state().backlog_by_repo[&root], 0);
         assert_eq!(s.state().go_by_repo[&root], 2);
         let id = ticket.id;
@@ -44,7 +44,7 @@ fn new_backlog_decisions() {
         assert_eq!(s.state().backlog_by_repo[&root], 1);
         s.hit("Undo");
         assert_eq!(s.state().go_by_repo[&root], 2);
-        s.hit("Approve");
+        s.hit(&format!("Approve {id}"));
         assert!(load().ready_go(None, None).iter().any(|t| t.id == id));
         assert_eq!(s.state().go_by_repo[&root], 1);
         s.hit("Undo");

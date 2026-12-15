@@ -118,7 +118,7 @@ fn kind(q: &Question) -> Filter {
     match q.header.kind {
         Kind::Confirm => Filter::Confirm,
         Kind::Text => Filter::Text,
-        Kind::Choice | Kind::Multi => Filter::Choice,
+        Kind::Choice | Kind::Design | Kind::Multi => Filter::Choice,
     }
 }
 fn subject(q: &Question) -> String {
@@ -394,7 +394,7 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(rgb(t.accent))
+                    .text_color(rgb(t.foreground))
                     .child(cell(2, q.header.title.clone())),
             )
             .child(

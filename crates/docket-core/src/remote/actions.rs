@@ -20,7 +20,7 @@ pub fn random_id() -> io::Result<String> {
     Ok(format!("{bytes:032x}"))
 }
 
-fn digest(value: &impl Serialize) -> io::Result<String> {
+pub(super) fn digest(value: &impl Serialize) -> io::Result<String> {
     use sha2::{Digest as _, Sha256};
     use std::fmt::Write as _;
     let mut result = String::with_capacity(64);
@@ -71,6 +71,7 @@ pub struct Request {
     pub v: u32,
     pub store: String,
     pub id: String,
+    #[serde(with = "super::coordinators::scope")]
     pub project: String,
     pub target: String,
     pub version: String,
@@ -80,6 +81,8 @@ pub struct Request {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Args {
+    Pull { url: String, head: String },
+    Address { address: String },
     Accept { accept: bool },
     Write { write: String },
     Pick { pick: Vec<String> },
@@ -129,6 +132,8 @@ pub enum Notice {
 #[serde(tag = "status", rename_all = "lowercase")]
 pub enum Outcome {
     Confirmed {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
         at: String,
         version: String,
         notice: Notice,
@@ -260,6 +265,7 @@ fn execute_step(r: &Request, row: &mut Record, path: &Path) -> io::Result<Outcom
     };
     Ok(Outcome::Confirmed {
         at: proof.at.clone(),
+        address: None,
         version: proof.version.clone(),
         notice,
     })
@@ -328,6 +334,7 @@ impl Book {
         {
             row.outcome = Outcome::Confirmed {
                 at: p.at.clone(),
+                address: None,
                 version: p.version.clone(),
                 notice: if p.step || p.message.is_some() {
                     Notice::Unknown
@@ -421,6 +428,12 @@ impl Book {
         let Ok(config) = coordinator::Config::read() else {
             return Ok(refused("Cannot read the project list"));
         };
+        if matches!(r.op.as_str(), "send_back" | "retry_send_back") {
+            return Ok(super::pulls::execute(&config, r));
+        }
+        if r.target == "coordinator" {
+            return Ok(super::coordinators::execute(&config, r));
+        }
         if !root.is_absolute()
             || !config
                 .repos
@@ -502,6 +515,7 @@ impl Book {
             Notice::None
         };
         Ok(Outcome::Confirmed {
+            address: None,
             at,
             version,
             notice,

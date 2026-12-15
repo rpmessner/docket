@@ -7,6 +7,7 @@ mod doc;
 mod graph;
 mod help;
 mod output;
+mod pull;
 mod question;
 mod remote;
 mod stalled;
@@ -51,6 +52,17 @@ fn usage(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+fn require_config() -> io::Result<()> {
+    let path = docket_platform::window_config()?;
+    if !path.try_exists()? {
+        return Err(usage(&format!(
+            "No docket config at {}. As the owner, run docket repo add --owner in a checkout on this machine.",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 fn run() -> Result<ExitCode, CliError> {
     let input = env::args_os()
         .skip(1)
@@ -59,6 +71,9 @@ fn run() -> Result<ExitCode, CliError> {
                 .map_err(|_arg| help::error(None, &"arguments must be valid UTF-8"))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if input.is_empty() {
+        require_config()?;
+    }
     if let [_, verb, ..] = input.as_slice()
         && (input == ["remote", "snapshot", "--json"]
             || input == ["remote", "act", "--owner", "--json"]
@@ -85,6 +100,12 @@ fn run() -> Result<ExitCode, CliError> {
                     && args.options.contains_key("--repo")
                     && args.options.contains_key("--owner"));
             let result = dispatch(args, &input);
+            if let Err(CliError::Repository(error)) = &result
+                && let Some(problem) = error.incomplete()
+            {
+                output::repair(cmd.path, problem, &mut io::stderr().lock())?;
+                return Ok(ExitCode::from(2));
+            }
             if result.is_ok()
                 && needs_window
                 && let Ok(root) = Repository::discover(&env::current_dir()?)
@@ -142,6 +163,7 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             ages::triage(&checkout()?, &args)?;
         }
         Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
+        Job::Write if args.cmd.path == "repo add" => return check::run(&checkout()?, &args),
         Job::Write => write::run(&checkout()?, args)?,
         Job::Read if args.cmd.path == "pull sent-back" => {
             let records = docket_core::pull::sent_back::list(args.words.first().copied())?;
@@ -149,50 +171,17 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                 output::json(&records).map_err(CliError::Stdout)?;
             } else {
                 let mut out = io::stdout().lock();
-                for r in records {
-                    writeln!(out, "{} {} at {} · {:?}", r.at, r.pull, r.head, r.delivery)
-                        .map_err(CliError::Stdout)?;
-                    if let Some(base) = r.conflicts_with {
-                        writeln!(out, "  conflicts with {base:?}").map_err(CliError::Stdout)?;
-                    }
-                    for check in r.checks {
-                        writeln!(
-                            out,
-                            "  {:?}: {:?} {:?}",
-                            check.name,
-                            check.conclusion,
-                            check.link.unwrap_or_default()
-                        )
-                        .map_err(CliError::Stdout)?;
-                    }
+                for record in records {
+                    output::sent_back(&mut out, record).map_err(CliError::Stdout)?;
                 }
             }
         }
         Job::Read if args.cmd.path == "pull show" => {
-            #[derive(serde::Serialize)]
-            struct Missing<'a> {
-                pull: &'a str,
-                approved: bool,
-            }
             let url = args
                 .words
                 .first()
                 .ok_or_else(|| usage("missing pull URL"))?;
-            let record = docket_core::pull::Approval::read(url)?;
-            match (json, record) {
-                (true, Some(record)) => output::json(&record),
-                (true, None) => output::json(&Missing {
-                    pull: url,
-                    approved: false,
-                }),
-                (false, Some(record)) => writeln!(
-                    io::stdout().lock(),
-                    "{url}: approved by owner in window at {}",
-                    record.at
-                ),
-                (false, None) => writeln!(io::stdout().lock(), "{url}: not approved"),
-            }
-            .map_err(CliError::Stdout)?;
+            return pull::show(url, json);
         }
         Job::Read if args.cmd.path == "check" => {
             return check::run(&checkout()?, &args);
@@ -204,6 +193,7 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
 }
 
 fn coordinator(json: bool) -> Result<(), CliError> {
+    require_config()?;
     let config = docket_core::coordinator::Config::read()?;
     let snapshot = docket_core::herdr::window_snapshot();
     let routes = config.routes(&snapshot);
@@ -230,6 +220,15 @@ fn coordinator(json: bool) -> Result<(), CliError> {
 
 fn read(args: &Args<'_>) -> Result<(), CliError> {
     let root = Repository::discover(&env::current_dir()?)?;
+    if args.cmd.path == "branch" {
+        let branches = Repository::branches(&root)?;
+        return if args.json {
+            output::json(&branches)
+        } else {
+            writeln!(io::stdout().lock(), "{}", branches.work_branch)
+        }
+        .map_err(CliError::Stdout);
+    }
     if args.cmd.path == "repo status" {
         use docket_core::onboarding::{State, status};
         let state = status(&root)?;
@@ -249,7 +248,20 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             let ticket = id
                 .and_then(|id| repository.get(id))
                 .ok_or_else(|| usage("ticket not found"))?;
-            output::ticket(ticket, args.json)
+            if args.json {
+                #[derive(serde::Serialize)]
+                struct Shown<'a> {
+                    #[serde(flatten)]
+                    ticket: &'a docket_core::Ticket,
+                    proposal_complete: bool,
+                }
+                output::json(&Shown {
+                    ticket,
+                    proposal_complete: docket_core::work_approval::incomplete(ticket).is_none(),
+                })
+            } else {
+                output::ticket(ticket, false)
+            }
         }
         "ages" => return ages::run(&repository, args),
         "ls" if args.options.contains_key("--ages") => return ages::run(&repository, args),

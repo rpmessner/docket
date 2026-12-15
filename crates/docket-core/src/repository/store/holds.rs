@@ -21,15 +21,35 @@ fn line(text: &str) -> bool {
 mod asks;
 use asks::Asks;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WaitTarget {
+    Owner,
+    Rescope,
+    Ticket,
+    Ask,
+    Pull,
+}
+
+impl WaitTarget {
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "owner" => Some(Self::Owner),
+            "rescope" => Some(Self::Rescope),
+            id if valid_id(id) => Some(Self::Ticket),
+            id if ask_id(id) => Some(Self::Ask),
+            url if crate::forge::pull_identity(url).is_some() => Some(Self::Pull),
+            _ => None,
+        }
+    }
+}
+
 impl Hold {
     fn valid(&self, id: &str) -> bool {
         self.ask_text.is_none()
             && line(&self.reason)
             && line(&self.by)
             && self.waits_on != id
-            && (matches!(self.waits_on.as_str(), "owner" | "rescope")
-                || valid_id(&self.waits_on)
-                || ask_id(&self.waits_on))
+            && WaitTarget::parse(&self.waits_on).is_some()
             && [&self.at, &self.approved_at]
                 .iter()
                 .all(|s| s.ends_with('Z') && s.parse::<jiff::Timestamp>().is_ok())
@@ -112,11 +132,10 @@ impl Repository {
 
     fn resolve(&self, hold: &mut Hold, roots: &[PathBuf]) -> Option<(PathBuf, Status)> {
         let id = &hold.waits_on;
-        if valid_id(id) {
-            return self.target(id, roots);
-        }
-        if !ask_id(id) {
-            return None;
+        match WaitTarget::parse(id)? {
+            WaitTarget::Ticket => return self.target(id, roots),
+            WaitTarget::Owner | WaitTarget::Rescope | WaitTarget::Pull => return None,
+            WaitTarget::Ask => {}
         }
         let root = Self::configured_ask_root(id, roots)?;
         let Ok(repo) = Self::load(&root) else {
@@ -159,7 +178,9 @@ impl Repository {
         by: &str,
         roots: &[PathBuf],
     ) -> Result<Hold, RepositoryError> {
-        if valid_id(waits_on)
+        let target = WaitTarget::parse(waits_on)
+            .ok_or_else(|| invalid(&self.root, "expected a valid wait target"))?;
+        if target == WaitTarget::Ticket
             && !matches!(self.target(waits_on,roots),Some((_, status)) if status != Status::Closed)
         {
             return Err(invalid(
@@ -174,19 +195,19 @@ impl Repository {
             )
         };
         let mut external = None;
-        let asks = if waits_on == "owner" {
-            Some(Asks::open(&self.root)?)
-        } else if ask_id(waits_on) {
-            let root = Self::configured_ask_root(waits_on, roots).ok_or_else(ask_error)?;
-            let store = Asks::open(&root)?;
-            if root == Self::main_checkout(&self.root)? {
-                Some(store)
-            } else {
-                external = store.lookup(&Self::load(&root)?, waits_on);
-                None
+        let asks = match target {
+            WaitTarget::Owner => Some(Asks::open(&self.root)?),
+            WaitTarget::Ticket | WaitTarget::Rescope | WaitTarget::Pull => None,
+            WaitTarget::Ask => {
+                let root = Self::configured_ask_root(waits_on, roots).ok_or_else(ask_error)?;
+                let store = Asks::open(&root)?;
+                if root == Self::main_checkout(&self.root)? {
+                    Some(store)
+                } else {
+                    external = store.lookup(&Self::load(&root)?, waits_on);
+                    None
+                }
             }
-        } else {
-            None
         };
         Self::with_store(&self.root, |dir| {
             let current = Self::load_snapshot(&self.root, None, Some(dir))?;
@@ -194,13 +215,13 @@ impl Repository {
                 .ready_approval(id)
                 .ok_or_else(|| invalid(dir, "hold requires a ready approved ticket"))?;
             let mut ask_text = None;
-            if waits_on == "owner" {
+            if target == WaitTarget::Owner {
                 if let Some(store) = asks {
                     store.check_owner(&current, id, reason)?;
                 }
-            } else if ask_id(waits_on) {
+            } else if target == WaitTarget::Ask {
                 let Some((Status::Open, text)) = asks
-                    .and_then(|store| store.lookup(&current, waits_on))
+                    .and_then(|store| store.lookup_locked(&current, waits_on))
                     .or(external)
                 else {
                     return Err(ask_error());
@@ -305,11 +326,46 @@ impl Repository {
         &self,
         roots: &[PathBuf],
     ) -> Result<BTreeMap<String, Hold>, RepositoryError> {
+        self.refresh_holds(roots, None)
+    }
+
+    /// Use only a verified terminal response from the existing pull lookup.
+    /// Never apply a response to a hold written while the lookup was in flight.
+    /// # Errors
+    /// Returns checkout or store failures. Pull verdicts do not depend on cleanup.
+    pub fn retire_pull_holds(
+        root: &Path,
+        url: &str,
+        started: std::time::SystemTime,
+    ) -> Result<(), RepositoryError> {
+        if crate::forge::pull_identity(url).is_some() && Self::is_main_checkout(root)? {
+            Self::load(root)?.refresh_holds(&[], Some((url, started)))?;
+        }
+        Ok(())
+    }
+
+    fn refresh_holds(
+        &self,
+        roots: &[PathBuf],
+        closed: Option<(&str, std::time::SystemTime)>,
+    ) -> Result<BTreeMap<String, Hold>, RepositoryError> {
         let mut active = BTreeMap::new();
         let mut pending = Vec::new();
         for (id, hold) in &self.holds.records {
             let mut row = hold.clone();
-            let target = self.resolve(&mut row, roots);
+            let target = if let Some((url, started)) = closed {
+                if !hold.waits_on.eq_ignore_ascii_case(url)
+                    || !hold
+                        .at
+                        .parse::<jiff::Timestamp>()
+                        .is_ok_and(|at| std::time::SystemTime::from(at) < started)
+                {
+                    continue;
+                }
+                Some((self.root.clone(), Status::Closed))
+            } else {
+                self.resolve(&mut row, roots)
+            };
             if self.go_source(id).is_some() {
                 active.insert(id.clone(), row);
             }
@@ -355,9 +411,11 @@ impl Repository {
                     if current.holds.records.get(id) != Some(hold) {
                         continue;
                     }
-                    let local = if let Some(store) = asks {
+                    let local = if closed.is_some() {
+                        Some(Status::Closed)
+                    } else if let Some(store) = asks {
                         store
-                            .lookup(&current, &hold.waits_on)
+                            .lookup_locked(&current, &hold.waits_on)
                             .map(|(status, _)| status)
                     } else {
                         current.get(&hold.waits_on).map(crate::Ticket::status)

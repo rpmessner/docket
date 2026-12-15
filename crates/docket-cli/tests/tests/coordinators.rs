@@ -1,0 +1,191 @@
+use super::{Args, Command, File, Outcome, Path, Request, Write, act, fs, read, remote};
+use remote::Presence;
+use std::os::unix::fs::PermissionsExt;
+
+fn script(path: &Path, body: &str) {
+    let mut f = File::create_new(path).unwrap();
+    writeln!(f, "#!/bin/sh\nset -eu\n{body}").unwrap();
+    f.set_permissions(fs::Permissions::from_mode(0o700))
+        .unwrap();
+}
+fn fixture(root: &Path) {
+    let repo = root.join("sample project");
+    assert!(
+        Command::new("git")
+            .arg("init")
+            .arg(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::create_dir(root.join("docket")).unwrap();
+    writeln!(
+        File::create_new(root.join("docket/config.toml")).unwrap(),
+        "repos = [{repo:?}]"
+    )
+    .unwrap();
+    script(
+        &root.join("hc"),
+        r#"
+case "$1 $2" in
+ 'ls --all') test ! -f offline; if test -f ended && test "$4" = role=coordinator; then echo '{"terminals":[{"address":"t7","state":"finished"}]}'; else echo '{"terminals":[]}'; fi ;;
+ 'get t7') printf '{"state":"finished","address":"t7","exit_code":129,"finished_ms":123,"cwd":"%s/sample project","labels":{"role":"coordinator"}}' "$HOME" ;;
+ 'get t9') printf '{"state":"live","address":"t9","cwd":"%s/sample project","labels":{"role":"coordinator"}}' "$HOME" ;;
+ 'ls --json') if test -f blocked; then echo '{"terminals":[{"address":"t8","state":"live"},{"address":"t9","state":"live"}]}'; elif test -f live; then echo '{"terminals":[{"address":"t8","state":"live"}]}'; else echo '{"terminals":[]}'; fi ;;
+ 'get t8'|'label t8')
+    if test "$1" = label; then test "$3" = role=coordinator; echo label >> calls; touch chosen; fi
+    role=coordinator; dir="$HOME/sample project"
+    if test -f global; then role=global-coordinator; dir=$HOME; fi
+    if test -f candidate && ! test -f chosen; then role=''; fi
+    printf '{"state":"live","address":"t8","cwd":"%s","labels":{"role":"%s"},"status":{"app":"pi","state":"idle"},"foreground":{"name":"pi"}}' "$dir" "$role" ;;
+ *) exit 9 ;;
+esac"#,
+    );
+    let dir = root.join(".claude/skills/dispatch/scripts");
+    fs::create_dir_all(&dir).unwrap();
+    script(
+        &dir.join("coordinator-start"),
+        r#"
+test "$1" = --headless && test "$2" = --json || exit 2
+shift 2
+if test -f ended; then
+  if test "$1" = --fresh; then shift; else test "$1" = --resume-from; test "$2" = t7; shift 2; fi
+fi
+test "$#" = 1
+if test "$1" = --global; then touch global; else test "$1" = "$HOME/sample project"; fi
+echo start >> calls
+touch live
+if test -f mismatch; then echo '{"address":"t9"}'; else echo '{"address":"t8"}'; fi"#,
+    );
+}
+fn request(root: &Path, op: &str, global: bool) -> Request {
+    let data = read(root, &[]);
+    let project = if global {
+        String::new()
+    } else {
+        data.projects.first().unwrap().key.clone()
+    };
+    let c = data.coordinator(&project).unwrap();
+    Request {
+        v: 1,
+        store: data.store.clone(),
+        id: remote::random_id().unwrap(),
+        project,
+        target: "coordinator".into(),
+        op: op.into(),
+        args: Args::Empty {},
+        version: c.version.clone(),
+    }
+}
+fn verified(outcome: Outcome) {
+    let Outcome::Confirmed { address, .. } = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert_eq!(address.as_deref(), Some("t8"));
+}
+#[test]
+fn start_is_verified_and_never_replayed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(root);
+    let mut req = request(root, "start", false);
+    verified(act(root, &req).outcome);
+    assert!(matches!(act(root, &req).outcome, Outcome::Duplicate { .. }));
+    req.id = remote::random_id().unwrap();
+    assert!(matches!(act(root, &req).outcome, Outcome::Changed { .. }));
+    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "start\n");
+}
+#[test]
+fn mismatched_launch_is_not_confirmed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(root);
+    File::create_new(root.join("mismatch")).unwrap();
+    assert!(matches!(
+        act(root, &request(root, "start", false)).outcome,
+        Outcome::Refused { .. }
+    ));
+}
+#[test]
+fn ended_allows_only_explicit_resume_or_fresh() {
+    for op in ["resume", "fresh"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fixture(root);
+        File::create_new(root.join("ended")).unwrap();
+        assert!(matches!(
+            act(root, &request(root, "start", false)).outcome,
+            Outcome::Refused { .. }
+        ));
+        verified(act(root, &request(root, op, false)).outcome);
+    }
+}
+#[test]
+fn only_offered_candidates_can_be_labelled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(root);
+    for path in ["live", "candidate"] {
+        File::create_new(root.join(path)).unwrap();
+    }
+    let mut req = request(root, "choose_coordinator", false);
+    req.args = Args::Address {
+        address: "t9".into(),
+    };
+    assert!(matches!(act(root, &req).outcome, Outcome::Refused { .. }));
+    req.id = remote::random_id().unwrap();
+    req.args = Args::Address {
+        address: "t8".into(),
+    };
+    verified(act(root, &req).outcome);
+    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "label\n");
+}
+#[test]
+fn global_coverage_does_not_grant_project_focus() {
+    // The parked key and configured checkout must use the same physical path.
+    let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let root = tmp.path();
+    fixture(root);
+    verified(act(root, &request(root, "start", true)).outcome);
+    let data = read(root, &[]);
+    let c = data.projects.first().unwrap().coordinator.as_ref().unwrap();
+    assert_eq!(c.presence, Presence::Missing);
+    assert_eq!(c.covered.as_deref(), Some("t8"));
+    File::create_new(root.join("blocked")).unwrap();
+    let blocked = read(root, &[]);
+    let project = blocked.projects.first().unwrap();
+    let c = project.coordinator.as_ref().unwrap();
+    assert_eq!(c.covered.as_deref(), Some("t8"));
+    assert!(c.warning.as_ref().unwrap().contains("t9"));
+    writeln!(
+        File::options()
+            .append(true)
+            .open(root.join("docket/config.toml"))
+            .unwrap(),
+        "parked = [{:?}]",
+        project.key
+    )
+    .unwrap();
+    assert!(
+        read(root, &[])
+            .projects
+            .first()
+            .unwrap()
+            .coordinator
+            .is_none()
+    );
+}
+#[test]
+fn incomplete_history_is_not_absence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(root);
+    let req = request(root, "start", false);
+    File::create_new(root.join("offline")).unwrap();
+    assert_eq!(
+        read(root, &[]).coordinator(&req.project).unwrap().presence,
+        Presence::Offline
+    );
+    assert!(matches!(act(root, &req).outcome, Outcome::Changed { .. }));
+    assert!(!root.join("calls").exists());
+}

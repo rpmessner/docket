@@ -1,23 +1,43 @@
 use super::{
     Shell,
-    forge::{endpoint, fetch_image},
+    forge::{endpoint, fetch_image, immutable},
 };
 use crate::markdown::{self, Block, Kind};
 use gpui::{RenderImage, prelude::*};
 use std::{
+    collections::VecDeque,
     ffi::OsStr,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     io::{Cursor, Read, Write},
-    path::Path,
-    sync::Arc,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
 const LIMIT: u64 = 8 * 1024 * 1024;
-const COUNT: usize = 16;
+pub(crate) const COUNT: usize = 16;
 
-fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, &'static str> {
+// Derive the card state from the reader's pictures, never a second load queue.
+docket_fsm::machine! {
+    states { Idle, Loading, Ready, Failed }
+    events { Click, Loaded, Unavailable }
+    effects { Fetch, Show }
+    refusals { Busy, Stale }
+    transitions {
+        Idle | Failed + Click => Loading / [Fetch];
+        Ready + Click => Ready / [Show];
+        Loading + Loaded => Ready / [Show];
+        Loading + Unavailable => Failed / [];
+    }
+    refuse {
+        Loading + Click => Busy;
+        Idle | Ready | Failed + Loaded => Stale;
+        Idle | Ready | Failed + Unavailable => Stale;
+    }
+}
+
+pub(crate) fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, &'static str> {
     use image::ImageDecoder;
     let format = image::guess_format(bytes).map_err(|_error| "Unknown image")?;
     if !matches!(
@@ -50,7 +70,20 @@ fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, &'static str> {
     Ok(Arc::new(RenderImage::new([image::Frame::new(data)])))
 }
 
-fn load(dir: &Path, url: &str, path: Option<&OsStr>) -> Result<Arc<RenderImage>, &'static str> {
+pub(crate) fn load(
+    dir: &Path,
+    url: &str,
+    path: Option<&OsStr>,
+) -> Result<Arc<RenderImage>, &'static str> {
+    read_image(dir, url, path, &[])
+}
+
+fn read_image(
+    dir: &Path,
+    url: &str,
+    path: Option<&OsStr>,
+    roots: &[(String, PathBuf)],
+) -> Result<Arc<RenderImage>, &'static str> {
     let mut hash = DefaultHasher::new();
     url.hash(&mut hash);
     let key = format!("{:016x}", hash.finish());
@@ -59,8 +92,10 @@ fn load(dir: &Path, url: &str, path: Option<&OsStr>) -> Result<Arc<RenderImage>,
     if let Ok(file) = docket_platform::open_beneath(dir, Path::new(&key))
         && file.metadata().is_ok_and(|m| {
             m.is_file()
-                && m.modified()
-                    .is_ok_and(|t| t.elapsed().is_ok_and(|age| age < Duration::from_secs(3600)))
+                && (immutable(url)
+                    || m.modified().is_ok_and(|t| {
+                        t.elapsed().is_ok_and(|age| age < Duration::from_secs(3600))
+                    }))
         })
     {
         let mut buf = Vec::new();
@@ -69,13 +104,14 @@ fn load(dir: &Path, url: &str, path: Option<&OsStr>) -> Result<Arc<RenderImage>,
             .read_to_end(&mut buf)
             .is_ok()
             && let Some(data) = buf.strip_prefix(prefix.as_bytes())
+            && data.len() < 8 * 1024 * 1024
             && let Ok(image) = decode(data)
         {
             return Ok(image);
         }
     }
     fs::create_dir_all(dir).map_err(|_error| "Cache unavailable")?;
-    let bytes = fetch_image(dir, path, url, LIMIT)?;
+    let bytes = fetch_image(dir, path, url, LIMIT, roots)?;
     let image = decode(&bytes)?;
     if let Ok(mut file) = tempfile::NamedTempFile::new_in(dir)
         && file
@@ -83,19 +119,175 @@ fn load(dir: &Path, url: &str, path: Option<&OsStr>) -> Result<Arc<RenderImage>,
             .and_then(|()| file.write_all(&bytes))
             .is_ok()
     {
-        drop(file.persist(dir.join(key)));
+        static WRITER: Mutex<()> = Mutex::new(());
+        let _writer = WRITER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if file.persist(dir.join(key)).is_ok() {
+            prune(dir, 500_000_000);
+        }
     }
     Ok(image)
 }
+
+fn prune(dir: &Path, budget: u64) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut total = 0_u64;
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.len() == 16
+            && name.as_encoded_bytes().iter().all(u8::is_ascii_hexdigit)
+            && let Ok(meta) = entry.metadata()
+            && meta.is_file()
+            && let Ok(time) = meta.modified()
+        {
+            total = total.saturating_add(meta.len());
+            files.push((time, entry.path(), meta.len()));
+        }
+    }
+    if total > budget {
+        files.sort_unstable();
+        for (_, path, size) in files {
+            if fs::remove_file(path).is_ok() {
+                total = total.saturating_sub(size);
+            }
+            if total <= budget {
+                break;
+            }
+        }
+    }
+}
+
+mod queue;
+#[cfg(test)]
+use queue::{Queue, turn};
+pub(crate) use queue::{Visibility, prioritize};
 
 #[derive(Default, Clone)]
 pub(super) struct Description {
     source: Arc<str>,
     pub(super) blocks: Arc<[Block]>,
     pictures: Vec<(String, Option<Arc<RenderImage>>)>,
-    completed: usize,
+    pending: std::collections::BTreeMap<usize, Visibility>,
+    tasks: Vec<Arc<gpui::Task<()>>>,
+    // Only a resting-card request should open the viewer on completion.
+    card: Option<(String, String)>,
 }
+
+pub(crate) fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
+    let mut urls = Vec::new();
+    for block in blocks {
+        let mut collect = |span: &markdown::Span| {
+            if urls.len() < COUNT
+                && span.image
+                && let Some(url) = &span.style.link
+                && endpoint(url).is_some()
+                && !urls.contains(url)
+            {
+                urls.push(url.clone());
+            }
+        };
+        block.spans.iter().for_each(&mut collect);
+        if let Kind::Table(rows) = &block.kind {
+            rows.iter().flatten().flatten().for_each(collect);
+        }
+    }
+    urls
+}
+
+pub(super) fn includes_captures(source: &str, review: &docket_core::design_review::Review) -> bool {
+    let urls = screenshot_urls(&markdown::parse(source));
+    review
+        .images
+        .iter()
+        .all(|picture| urls.contains(&picture.url))
+}
+
+pub(super) fn screenshot_count(source: &str) -> usize {
+    screenshot_urls(&markdown::parse(source)).len()
+}
+
+impl Description {
+    fn matches_card(&self, p: &super::Pull) -> bool {
+        self.card.as_ref().is_some_and(|(url, head)| {
+            url == &p.url && head == &p.head_ref_oid && self.source == p.body
+        })
+    }
+
+    fn first_loaded(&self) -> Option<String> {
+        self.pictures
+            .iter()
+            .find(|(_, image)| image.is_some())
+            .map(|(url, _)| url.clone())
+    }
+
+    fn card_state(&self, p: &super::Pull) -> State {
+        if !self.matches_card(p) {
+            State::Idle
+        } else if !self.pending.is_empty() {
+            State::Loading
+        } else if self.pictures.iter().any(|(_, image)| image.is_some()) {
+            State::Ready
+        } else {
+            State::Failed
+        }
+    }
+
+    pub(super) fn card_label(&self, p: &super::Pull) -> (String, usize, bool) {
+        let state = self.card_state(p);
+        let loading = state == State::Loading;
+        let failed = if matches!(state, State::Ready | State::Failed) {
+            self.pictures
+                .iter()
+                .filter(|(_, image)| image.is_none())
+                .count()
+        } else {
+            0
+        };
+        let count = p.screenshots.saturating_sub(failed);
+        let noun = if count == 1 {
+            "screenshot"
+        } else {
+            "screenshots"
+        };
+        let label = if loading {
+            format!("Loading {count} {noun}…")
+        } else if state == State::Failed {
+            if failed == 1 {
+                "Retry screenshot"
+            } else {
+                "Retry screenshots"
+            }
+            .into()
+        } else {
+            format!("View {count} {noun}")
+        };
+        (label, failed, loading)
+    }
+}
+
 impl Shell {
+    fn open_screenshots(&mut self, name: &str) {
+        let loaded = self
+            .pulls
+            .description
+            .pictures
+            .iter()
+            .filter_map(|(u, p)| Some((u.clone(), Arc::clone(p.as_ref()?))))
+            .collect();
+        let entries = crate::paired::entries(&self.pulls.description.source);
+        match crate::viewer::Viewer::screenshots(loaded, name, entries) {
+            Ok(viewer) => {
+                self.desk.image_question = None;
+                self.viewer = Some(viewer);
+            }
+            Err(error) => self.evidence.error = Some(error),
+        }
+    }
+
     pub(crate) fn screenshot(
         &self,
         id: String,
@@ -130,26 +322,15 @@ impl Shell {
                                 .object_fit(gpui::ObjectFit::Contain),
                         )
                         .on_click(cx.listener(move |s, _, _, cx| {
-                            let loaded = s
-                                .pulls
-                                .description
-                                .pictures
-                                .iter()
-                                .filter_map(|(u, p)| Some((u.clone(), Arc::clone(p.as_ref()?))))
-                                .collect();
-                            match crate::viewer::Viewer::screenshots(loaded, &name) {
-                                Ok(viewer) => {
-                                    s.desk.image_question = None;
-                                    s.viewer = Some(viewer);
-                                }
-                                Err(error) => s.evidence.error = Some(error),
-                            }
+                            s.open_screenshots(&name);
                             cx.notify();
                         })),
                 );
             }
-            if i >= description.completed {
+            if let Some(flag) = description.pending.get(&i) {
                 return tile
+                    .relative()
+                    .child(prioritize(Arc::clone(flag)))
                     .p_2()
                     .text_color(rgb(t.muted))
                     .child(format!("Loading image… {alt}"));
@@ -179,7 +360,63 @@ impl Shell {
             .child(format!("Image unavailable · {alt}"))
             .child(link)
     }
+    fn resting_pull(&self, url: &str) -> Option<&super::Pull> {
+        if self.desk.decision == crate::State::Pulls
+            && self.decisions_visible()
+            && !self.all_projects()
+        {
+            self.pull(url)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn card_screenshots(&mut self, url: &str, cx: &mut Context<Self>) {
+        let Some(p) = self.resting_pull(url) else {
+            return;
+        };
+        let state = self.pulls.description.card_state(p);
+        self.card_event(url, state, Event::Click, cx);
+    }
+
+    fn card_event(&mut self, url: &str, state: State, event: Event, cx: &mut Context<Self>) {
+        let Ok(next) = step(state, event) else { return };
+        for effect in next.effects {
+            match effect {
+                Effect::Fetch => {
+                    if let Some(p) = self.resting_pull(url) {
+                        self.load_description(
+                            Arc::clone(&p.body),
+                            Some((p.url.clone(), p.head_ref_oid.clone())),
+                            cx,
+                        );
+                    }
+                }
+                Effect::Show => {
+                    if self.viewer.is_none()
+                        && self.current_card()
+                        && let Some(name) = self.pulls.description.first_loaded()
+                    {
+                        self.open_screenshots(&name);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn current_card(&self) -> bool {
+        let d = &self.pulls.description;
+        d.card
+            .as_ref()
+            .and_then(|(url, _)| self.resting_pull(url))
+            .is_some_and(|p| d.matches_card(p))
+    }
+
     pub(super) fn prepare_description(&mut self, cx: &Context<Self>) {
+        if self.current_card() {
+            return;
+        }
         let source = self
             .desk
             .pull
@@ -187,79 +424,219 @@ impl Shell {
             .and_then(|url| self.pull(url))
             .map_or_else(Arc::default, |p| Arc::clone(&p.body));
         if self.pulls.description.source == source {
+            self.pulls.description.card = None;
             return;
         }
-        let blocks = markdown::parse(&source);
-        let mut pictures = Vec::new();
-        for block in &blocks {
-            let mut collect = |span: &markdown::Span| {
-                if pictures.len() < COUNT
-                    && span.image
-                    && let Some(url) = &span.style.link
-                    && endpoint(url).is_some()
-                    && !pictures.iter().any(|(u, _)| u == url)
-                {
-                    pictures.push((url.clone(), None));
-                }
-            };
-            block.spans.iter().for_each(&mut collect);
-            if let Kind::Table(rows) = &block.kind {
-                rows.iter().flatten().flatten().for_each(collect);
-            }
-        }
-        let urls: Vec<_> = pictures.iter().map(|(u, _)| u.clone()).collect();
+        self.load_description(source, None, cx);
+    }
+
+    fn load_description(
+        &mut self,
+        source: Arc<str>,
+        card: Option<(String, String)>,
+        cx: &Context<Self>,
+    ) {
+        let blocks: Arc<[Block]> = markdown::parse(&source).into();
+        let urls = screenshot_urls(&blocks);
         self.pulls.description = Description {
-            source: Arc::clone(&source),
-            blocks: blocks.into(),
-            pictures,
-            completed: 0,
+            source,
+            blocks: Arc::clone(&blocks),
+            pictures: urls.iter().map(|url| (url.clone(), None)).collect(),
+            pending: std::collections::BTreeMap::new(),
+            tasks: Vec::new(),
+            card,
         };
         if urls.is_empty() {
             return;
         }
-        let path = self.pulls.path.clone();
-        let dir = self.journal.as_ref().map(|j| j.0.join("pull-images"));
-        cx.spawn(async move |this, cx| {
-            for (i, url) in urls.into_iter().enumerate() {
-                let dir = dir.clone();
-                let path = path.clone();
-                let image = cx
-                    .background_spawn(async move {
-                        load(
-                            dir.as_deref().ok_or("No state directory")?,
-                            &url,
-                            path.as_deref(),
-                        )
-                    })
+        let loader = self.picture_loader();
+        let clicked = self.pulls.description.card.is_some();
+        for (i, url) in urls.into_iter().enumerate() {
+            let loader = Arc::clone(&loader);
+            let blocks = Arc::clone(&blocks);
+            let flag = Visibility::default();
+            self.pulls.description.pending.insert(i, Arc::clone(&flag));
+            let task = cx.spawn(async move |this, cx| {
+                let image = loader
+                    .picture(&url, flag, clicked, cx.background_executor().clone())
                     .await;
-                if !this
-                    .update(cx, |s, cx| {
-                        let d = &mut s.pulls.description;
-                        if !Arc::ptr_eq(&d.source, &source) {
-                            return false;
-                        }
-                        if let Some((_, slot)) = d.pictures.get_mut(i)
-                            && let Ok(image) = image
-                        {
-                            *slot = Some(image);
-                        }
-                        d.completed = i.saturating_add(1);
+                drop(this.update(cx, |s, cx| {
+                    let d = &mut s.pulls.description;
+                    // A second click can start a new request for the same body.
+                    if !Arc::ptr_eq(&d.blocks, &blocks) || d.pending.remove(&i).is_none() {
+                        return;
+                    }
+                    if let Some((_, slot)) = d.pictures.get_mut(i)
+                        && let Ok(image) = image
+                    {
+                        *slot = Some(image);
+                    }
+                    if d.pending.is_empty()
+                        && let Some((url, _)) = &d.card
+                    {
+                        let url = url.clone();
+                        let event = if d.pictures.iter().any(|(_, image)| image.is_some()) {
+                            Event::Loaded
+                        } else {
+                            Event::Unavailable
+                        };
+                        s.card_event(&url, State::Loading, event, cx);
+                    } else {
                         cx.notify();
-                        true
-                    })
-                    .unwrap_or(false)
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+                    }
+                }));
+            });
+            self.pulls.description.tasks.push(Arc::new(task));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_available_pictures_open_the_slideshow() {
+        use super::{Effect, Event, State, TABLE, step};
+        for row in TABLE {
+            for &from in row.from {
+                let result = step(from, row.event);
+                assert_eq!(result, row.result);
+                assert_eq!(
+                    result.is_ok_and(|next| next.effects.contains(&Effect::Show)),
+                    matches!(
+                        (from, row.event),
+                        (State::Ready, Event::Click) | (State::Loading, Event::Loaded)
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_matching_commit_and_path_can_bypass_github() {
+        let tmp = tempfile::tempdir().expect("scratch");
+        let dir = tmp.path();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(dir)
+                .env("HOME", dir)
+                .args(["-c", "user.name=Demo", "-c", "user.email=demo@example.com"])
+                .args(args)
+                .output()
+                .expect("git");
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout)
+                .expect("git output")
+                .trim()
+                .to_owned()
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "--allow-empty", "-m", "initial"]);
+        git(&["worktree", "add", "--detach", "sibling"]);
+        let file = dir.join("sibling/test image.png");
+        image::RgbImage::new(20, 10).save(&file).expect("png");
+        git(&["-C", "sibling", "add", "test image.png"]);
+        git(&["-C", "sibling", "commit", "-m", "picture"]);
+        let sha = git(&["-C", "sibling", "rev-parse", "HEAD"]);
+        fs::File::create(&file).expect("truncate working file");
+        let url = format!("https://github.com/demo/app/blob/{sha}/test%20image.png?raw=true");
+        let cache = dir.join("cache");
+        crate::pulls::tests::stub(dir, "echo network >> calls.txt; exit 1");
+        let read = |url: &str| {
+            read_image(
+                &cache,
+                url,
+                Some(dir.as_os_str()),
+                &[("demo/app".into(), dir.to_owned())],
+            )
+        };
+        assert!(read(&url).is_ok());
+        assert!(!cache.join("calls.txt").exists());
+        for wrong in [
+            url.replace("app/", "other/"),
+            url.replace("test%20", "Test%20"),
+            url.replace(&sha, &git(&["rev-parse", "HEAD"])),
+            url.replace(&sha, "main"),
+        ] {
+            assert!(read(&wrong).is_err());
+        }
+        assert_eq!(
+            fs::read_to_string(cache.join("calls.txt"))
+                .expect("fallback")
+                .lines()
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn prune_oldest_cache_entries_not_temporary_files() {
+        let tmp = tempfile::tempdir().expect("scratch");
+        let old = tmp.path().join("bbbbbbbbbbbbbbbb");
+        let new = tmp.path().join("aaaaaaaaaaaaaaaa");
+        let temporary = tmp.path().join(".partial");
+        for path in [&old, &new, &temporary] {
+            fs::File::create(path)
+                .expect("file")
+                .set_len(10)
+                .expect("size");
+        }
+        fs::File::open(&old)
+            .expect("old")
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .expect("age");
+        prune(tmp.path(), 10);
+        assert!(!old.exists() && new.exists() && temporary.exists());
+    }
+
+    #[test]
+    fn sixteen_pictures() {
+        let tmp = tempfile::tempdir().expect("scratch");
+        let dir = tmp.path();
+        let png = dir.join("image.png");
+        image::RgbImage::new(20, 10).save(&png).expect("png");
+        crate::pulls::tests::stub(
+            dir,
+            &format!(
+                "echo fetch >> calls.txt; /bin/sleep 0.4; exec /bin/cat '{}'",
+                png.display()
+            ),
+        );
+        let cache = dir.join("cache");
+        for expected in [16, 0] {
+            let start = std::time::Instant::now();
+            std::thread::scope(|scope| {
+                for i in 0..COUNT {
+                    let url = format!(
+                        "https://github.com/demo/app/blob/{}/ticket/a/{i}.png?raw=true",
+                        "a".repeat(40)
+                    );
+                    let cache = &cache;
+                    scope.spawn(move || {
+                        static POOL: Mutex<Queue> = Queue::new();
+                        let _turn = gpui::block_on(turn(&POOL, Visibility::default(), false));
+                        assert!(load(cache, &url, Some(dir.as_os_str())).is_ok());
+                    });
+                }
+            });
+            let log = cache.join("calls.txt");
+            let calls = fs::read_to_string(&log).expect("calls").lines().count();
+            assert!(
+                start.elapsed() < Duration::from_secs(4),
+                "serial loading: {:?}",
+                start.elapsed()
+            );
+            assert_eq!(calls, expected);
+            for entry in fs::read_dir(&cache).expect("entries") {
+                fs::File::open(entry.expect("entry").path())
+                    .expect("file")
+                    .set_modified(std::time::SystemTime::UNIX_EPOCH)
+                    .expect("age");
+            }
+            fs::File::create(log).expect("clear");
+        }
+    }
+
     #[test]
     fn cache_uses_the_complete_url_and_does_not_store_errors() {
         let tmp = tempfile::tempdir().expect("scratch");
@@ -272,17 +649,40 @@ mod tests {
         crate::pulls::tests::stub(
             dir,
             &format!(
-                "test \"$1\" = api && test \"$4\" = 'repos/demo/app/contents/test.png?ref=main' && exec /usr/bin/dd if={} status=none",
+                "test \"$1\" = api && test \"$4\" = 'repos/demo/app/contents/test.png?ref=main' && exec /bin/cat '{}'",
                 png.display()
             ),
         );
         assert!(load(&cache, url, path).is_ok());
         crate::pulls::tests::stub(dir, "exit 1");
         assert!(load(&cache, url, path).is_ok());
+        let entry = fs::read_dir(&cache)
+            .expect("entries")
+            .next()
+            .expect("entry")
+            .expect("file");
+        fs::File::open(entry.path())
+            .expect("file")
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .expect("age");
+        assert!(load(&cache, url, path).is_err());
         assert!(load(&cache, &url.replace("main", "other"), path).is_err());
         assert_eq!(fs::read_dir(cache).expect("cache").count(), 1);
         assert!(decode(b"<svg></svg>").is_err());
     }
+    #[test]
+    fn only_full_commit_paths_are_immutable() {
+        let sha = "a".repeat(40);
+        let raw = "https://raw.githubusercontent.com/demo/app";
+        assert!(immutable(&format!("{raw}/{sha}/test.png?raw=true")));
+        assert!(!immutable(&format!(
+            "{raw}/main/test.png?ref=/{sha}/test.png"
+        )));
+        assert!(!immutable(&format!("{raw}?file=/{sha}/test.png")));
+        assert!(!immutable(&format!("{raw}/abcdef1/test.png")));
+        assert!(!immutable(&format!("{raw}/{}/test.png", "g".repeat(40))));
+    }
+
     #[test]
     fn only_github_images() {
         assert_eq!(

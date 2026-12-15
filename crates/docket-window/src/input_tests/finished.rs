@@ -32,7 +32,7 @@ fn open(width: f32, done: usize) -> Session {
             let mut ticket = if index == 0 {
                 repo.get("test-1.1").unwrap().clone()
             } else {
-                repo.new_task(title.into(), Some("test-1".into()))?
+                proposed_task(repo, title.into(), Some("test-1".into()))?
             };
             ticket.title = title.into();
             if index < done {
@@ -53,11 +53,7 @@ fn open(width: f32, done: usize) -> Session {
 
 fn capture(s: &mut Session, width: f32, view: &str) {
     if let Some(dir) = std::env::var_os("DOCKET_FINISHED_SHOTS") {
-        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-        fs::File::create_new(std::path::Path::new(&dir).join(format!("{width}-{view}.png")))
-            .unwrap()
-            .write_all(&png)
-            .unwrap();
+        s.save_offscreen_fixture(dir, &format!("{width}-{view}"));
     }
 }
 
@@ -80,8 +76,8 @@ fn finished_epic_views() {
             if done != 2 {
                 continue;
             }
-            for tab in ["Board", "Graph", "Go"] {
-                if tab == "Go" && width < 800. {
+            for tab in ["Board", "Graph", "Work approvals"] {
+                if tab == "Work approvals" && width < 800. {
                     s.hit("Decisions");
                 }
                 s.hit(tab);
@@ -98,7 +94,7 @@ fn finished_epic_views() {
 
 #[test]
 fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
-    for width in [658., 1198.] {
+    for width in [1198., 658.] {
         let mut s = Session::sized(width, 689.);
         let root = s.dir.path().join("alpha");
         for (id, title) in [
@@ -106,14 +102,14 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
             ("test-3", "Release the atlas"),
         ] {
             Repository::write(&root, |repo| {
-                let mut epic = repo.new_task(title.into(), None)?;
+                let mut epic = proposed_task(repo, title.into(), None)?;
                 epic.id = id.into();
                 epic.ticket_type = docket_core::TicketType::Epic;
                 Ok(epic)
             })
             .unwrap();
             Repository::write(&root, |repo| {
-                let mut ticket = repo.new_task("Check the index".into(), Some(id.into()))?;
+                let mut ticket = proposed_task(repo, "Check the index".into(), Some(id.into()))?;
                 ticket.transition(Event::Close, "2026-12-14");
                 ticket.close_reason = Some("Verified".into());
                 Ok(ticket)
@@ -142,18 +138,32 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
                         && p.summary.group != docket_core::graph::EpicGroup::Finished
                 })
         );
+        Repository::write(&root, |repo| {
+            let mut ticket = proposed_task(repo, "Archive the notes".into(), None)?;
+            ticket.transition(Event::Close, "2026-12-14");
+            ticket.close_reason = Some("Verified".into());
+            Ok(ticket)
+        })
+        .unwrap();
         reload(&mut s);
-        s.hit("waiting go alpha");
+        if width < 800. {
+            s.hit("Tickets");
+        }
+        s.draw();
+        capture(&mut s, width, "mixed-board");
+        assert!(s.visible("tile-@none"));
+        assert!(s.bounds("map group Outside epics").bottom() <= s.bounds("tile-@none").top());
+        s.hit("needs you alpha");
         s.draw();
         capture(&mut s, width, "mixed-Go");
         assert_eq!(s.state().go_by_repo[&root], 2);
-        assert!(s.visible("repo 0 go 2"));
+        assert!(s.visible("repo 0 needs you 2"));
         assert!(!s.visible("test-2 Close epic"));
         assert!(!s.visible("Approve test-3"));
         assert!(s.bounds("New, needs your decision").top() < s.bounds("Approve test-2").top());
         assert!(s.bounds("Approve test-2").top() < s.bounds("Finished epics").top());
         assert!(s.bounds("Finished epics").top() < s.bounds("test-3 Close epic").top());
-        assert!(s.bounds("test-3 Close epic").top() < s.bounds("Ready").top());
+        assert!(s.bounds("test-3 Close epic").top() < s.bounds("Awaiting approval").top());
     }
 }
 
@@ -163,7 +173,7 @@ fn finished_epic_confirmation_rechecks_children_under_lock() {
     let root = s.dir.path().join("alpha");
     s.hit("test-1 Close epic");
     Repository::write(&root, |repo| {
-        repo.new_task("Fix the scale".into(), Some("test-1".into()))
+        proposed_task(repo, "Fix the scale".into(), Some("test-1".into()))
     })
     .unwrap();
     s.hit("test-1 Confirm");

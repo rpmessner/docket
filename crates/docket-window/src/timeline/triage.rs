@@ -219,7 +219,7 @@ impl Shell {
                                 Triage::StillWanted => "Still wanted · Note saved",
                                 Triage::Park => "Parked in Backlog",
                                 Triage::BringBack => "Brought back",
-                                Triage::MarkGo => "Marked go",
+                                Triage::MarkGo => "Approved",
                                 Triage::CloseStale => "Closed as stale",
                                 Triage::CloseFinished => "Epic closed",
                             }
@@ -304,7 +304,6 @@ impl super::Row {
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(field);
         }
-        let [warm, ready, _] = t.colors;
         match state {
             State::Idle => bar
                 .when(
@@ -320,10 +319,10 @@ impl super::Row {
                         cx,
                     ))
                 })
-                .child(button("Close as stale", Event::Close, 110., warm)),
+                .child(button("Close as stale", Event::Close, 110., t.foreground)),
             State::Confirming => bar
                 .child(button("Cancel", Event::Cancel, 74., t.foreground))
-                .child(button("Confirm close", Event::Close, 110., warm)),
+                .child(button("Confirm close", Event::Close, 110., t.foreground)),
             State::Writing => bar.child("Saving…"),
             State::Done | State::Failed => {
                 let undo = d.is_some_and(|d| d.receipt.is_some());
@@ -333,7 +332,11 @@ impl super::Row {
                             .min_w_0()
                             .truncate()
                             .px_2()
-                            .text_color(rgb(if state == State::Done { ready } else { warm }))
+                            .text_color(rgb(if state == State::Done {
+                                t.closed
+                            } else {
+                                t.colors[2]
+                            }))
                             .child(d.map_or_else(String::new, |d| d.message.clone())),
                     )
                     .child(if undo {
