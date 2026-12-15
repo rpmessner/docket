@@ -176,9 +176,9 @@ mod tests {
 
     #[test]
     fn summary_prints_actions_once_and_reads_older_log_records() {
+        use std::os::unix::fs::DirBuilderExt;
         assert!(help(&["ui", "events", "--help"]).contains("--summary"));
         assert!(help(&["--skill"]).contains("--summary"));
-        use std::os::unix::fs::DirBuilderExt;
         let dir = private_runtime();
         let root = dir.path().join("docket");
         std::fs::DirBuilder::new()
