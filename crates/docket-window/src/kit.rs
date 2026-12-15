@@ -221,6 +221,45 @@ pub(crate) fn primary(t: Theme, id: impl Into<ElementId>, label: String, state: 
 pub(crate) fn secondary(t: Theme, id: impl Into<ElementId>, label: String, state: State) -> Button {
     control(t, id, label, Kind::Secondary, t.accent, state)
 }
+pub(crate) fn named_link(t: Theme, id: impl Into<ElementId>, label: String, icon: Icon) -> Button {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .max_w_full()
+        .h(px(32.))
+        .px_2()
+        .text_size(px(12.5))
+        .text_color(rgb(t.accent))
+        .underline()
+        .child(icon.draw(15., t.accent))
+        .child(div().min_w_0().truncate().child(label.clone()))
+        .id(id)
+        .role(Role::Link)
+        .map(crate::hit!(label.clone()))
+        .aria_label(label)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .hover(|s| hover(s, t, Kind::Link, t.accent))
+        .focus_visible(|s| ring(s, t))
+}
+
+pub(crate) fn preview(t: Theme, id: impl Into<ElementId>, name: String, content: Div) -> Button {
+    content
+        .min_w_0()
+        .rounded_md()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(name)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(t.surface)))
+        .focus_visible(|s| ring(s, t))
+}
+
 pub(crate) fn group(t: Theme) -> Div {
     div()
         .flex()

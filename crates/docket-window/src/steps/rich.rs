@@ -1,4 +1,5 @@
 use super::{OwnerStep, Shell, State, StepText, Theme};
+use crate::{kit, theme::Icon};
 use docket_core::steps::{Context as Notes, Details};
 use gpui::{Div, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
 use std::{collections::BTreeMap, sync::Arc};
@@ -103,27 +104,36 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let caption =
-            column().when_some(caption, |d, note| d.child(StepText.plain(cx, note.clone())));
-        let tile = row().flex_wrap();
+        let tile = div()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2();
         let key = url.to_owned();
         match self.steps.images.loaded.get(url) {
-            None => tile.child(caption).child("Loading image…"),
+            None => tile.children(caption.cloned()).child("Loading image…"),
             Some(Err(_)) => tile
-                .child(caption)
-                .child(format!(
+                .children(caption.cloned())
+                .text_color(rgb(t.needs_you))
+                .child(Icon::Error.draw(16., t.needs_you))
+                .child(div().min_w_0().truncate().child(format!(
                     "Cannot load {}.",
                     url.rsplit('/')
                         .next()
                         .unwrap_or("image")
                         .trim_end_matches("?raw=true")
-                ))
+                )))
                 .child(
-                    t.button(
+                    kit::secondary(
+                        t,
                         SharedString::from(format!("retry-{url}")),
                         "Retry".into(),
-                        false,
+                        kit::State::Rest,
                     )
+                    .flex_row_reverse()
+                    .child(Icon::Refresh.draw(14., t.foreground))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.steps.images.loaded.remove(&key);
                         cx.notify();
@@ -135,50 +145,62 @@ impl Shell {
                     .zip(&urls)
                     .find_map(|(n, u)| (u == url).then_some(n))
                     .unwrap_or(1);
+                let label = caption
+                    .cloned()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("View image {n} of {}", urls.len()));
+                let content = column()
+                    .w_full()
+                    .items_center()
+                    .p_2()
+                    .bg(rgb(t.chrome))
+                    .child(
+                        gpui::img(Arc::clone(image))
+                            .w(px(138.))
+                            .max_w_full()
+                            .h(px(78.))
+                            .rounded_sm()
+                            .object_fit(gpui::ObjectFit::Contain),
+                    )
+                    .child(
+                        row()
+                            .max_w_full()
+                            .text_color(rgb(t.accent))
+                            .child(Icon::ZoomIn.draw(15., t.accent))
+                            .child(div().min_w_0().child(StepText.plain(cx, label.clone()))),
+                    );
                 tile.child(
-                    row()
-                        .id(SharedString::from(format!("picture-{url}")))
-                        .map(crate::hit!("View image"))
-                        .map(crate::hit!(format!("View image {n}")))
-                        .cursor_pointer()
-                        .flex_wrap()
-                        .child(
-                            gpui::img(Arc::clone(image))
-                                .w(px(144.))
-                                .h(px(68.))
-                                .rounded_md()
-                                .object_fit(gpui::ObjectFit::Contain),
-                        )
-                        .child(
-                            caption.child(
-                                div()
-                                    .text_color(rgb(t.accent))
-                                    .child(format!("View image  ·  {n} of {}", urls.len())),
-                            ),
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            let loaded = urls
-                                .iter()
-                                .filter_map(|name| {
-                                    let Ok(picture) = s.steps.images.loaded.get(name)? else {
-                                        return None;
-                                    };
-                                    Some((name.clone(), Arc::clone(picture)))
-                                })
-                                .collect();
-                            let entries = urls
-                                .iter()
-                                .cloned()
-                                .map(crate::paired::Entry::Single)
-                                .collect();
-                            if let Ok(viewer) =
-                                crate::viewer::Viewer::screenshots(loaded, &key, entries)
-                            {
-                                s.desk.image_question = None;
-                                s.viewer = Some(viewer);
-                                cx.notify();
-                            }
-                        })),
+                    kit::preview(
+                        t,
+                        SharedString::from(format!("picture-{url}")),
+                        format!("View image {n}: {label}"),
+                        content,
+                    )
+                    .map(crate::hit!("View image"))
+                    .map(crate::hit!(format!("View image {n}")))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        let loaded = urls
+                            .iter()
+                            .filter_map(|name| {
+                                let Ok(picture) = s.steps.images.loaded.get(name)? else {
+                                    return None;
+                                };
+                                Some((name.clone(), Arc::clone(picture)))
+                            })
+                            .collect();
+                        let entries = urls
+                            .iter()
+                            .cloned()
+                            .map(crate::paired::Entry::Single)
+                            .collect();
+                        if let Ok(viewer) =
+                            crate::viewer::Viewer::screenshots(loaded, &key, entries)
+                        {
+                            s.desk.image_question = None;
+                            s.viewer = Some(viewer);
+                            cx.notify();
+                        }
+                    })),
                 )
             }
         }
@@ -200,6 +222,17 @@ impl Shell {
             );
         }
         body = Self::warnings(body, notes, t, cx);
+        if notes.images.len() == 2 {
+            return body.child(
+                kit::group(t).items_start().children(
+                    notes
+                        .images
+                        .iter()
+                        .enumerate()
+                        .map(|(i, url)| self.picture(details, url, notes.notes.get(i), t, cx)),
+                ),
+            );
+        }
         for (i, url) in notes.images.iter().enumerate() {
             body = body.child(self.picture(details, url, notes.notes.get(i), t, cx));
         }
@@ -245,7 +278,7 @@ impl Shell {
     fn disclosure(&self, r: &OwnerStep, button: Div, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let id = r.id.clone();
         let open = self.steps.opened.contains(&id);
-        crate::kit::disclosure(
+        kit::disclosure(
             button,
             SharedString::from(format!("expand-{id}")),
             if open { "Hide actions" } else { "Show actions" },
@@ -339,7 +372,7 @@ impl Shell {
                 .child(StepText.plain(cx, format!("{n}.  {}", a.action)));
             let mut group = self.annotate(column().mt_1().child(title), details, &a.context, t, cx);
             if let Some(cmd) = &a.run {
-                group = group.child(self.copy_block(&format!("{}-{n}", r.id), cmd, true, t, cx));
+                group = group.child(self.copy_line(&format!("{}-{n}", r.id), cmd, t, cx));
             }
             body = body.child(
                 group.child(

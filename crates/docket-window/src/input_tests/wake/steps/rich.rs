@@ -88,6 +88,7 @@ fn fixture(width: f32, height: f32, pictures: Vec<String>) -> (Session, Steps) {
         album,
     );
     let mut chart = Details::default();
+    let chart_missing = pictures.iter().any(|url| url.contains("retry.png"));
     chart.context.images = pictures;
     chart
         .context
@@ -109,6 +110,9 @@ fn fixture(width: f32, height: f32, pictures: Vec<String>) -> (Session, Steps) {
         },
     );
     chart_image(dir);
+    if chart_missing {
+        fs::rename(dir.join("chart.png"), dir.join("offline.png")).unwrap();
+    }
     show_steps(s, steps)
 }
 
@@ -259,6 +263,8 @@ fn step_checkbox() {
         let (mut s, store, [plain, report, rich, done, blocked]) = checkbox_fixture(width);
         s.hit(&format!("Show actions {}", rich.id));
         s.hit("Show done (2)");
+        // History now takes keyboard focus. Start the traversal from the pane.
+        s.hit(&format!("Instruction {}", plain.id));
         for step in [&plain, &report] {
             assert_eq!(
                 s.bounds(&format!("Follow-up {}", step.id)).left(),
@@ -356,6 +362,25 @@ fn chart_image(dir: &Path) {
     );
 }
 #[test]
+fn picture_retry() {
+    if !isolated("steps::rich::picture_retry") {
+        return;
+    }
+    let url = CHART.replace("chart.png", "retry.png");
+    let (mut s, _) = fixture(658., 1100., vec![url.clone()]);
+    s.draw();
+    assert!(!s.visible("View image"));
+    fs::rename(
+        s.dir.path().join("offline.png"),
+        s.dir.path().join("chart.png"),
+    )
+    .unwrap();
+    s.hit("Retry");
+    s.draw();
+    s.hit("View image");
+    assert_eq!(s.state().viewer.as_deref(), Some(url.as_str()));
+}
+#[test]
 fn picture_order() {
     if !isolated("steps::rich::picture_order") {
         return;
@@ -364,6 +389,10 @@ fn picture_order() {
     let (mut s, store) = fixture(658., 1000., vec![CHART.into(), second.clone()]);
     let rows = store.list().unwrap();
     s.draw();
+    let left = s.bounds("View image 1");
+    let right = s.bounds("View image 2");
+    assert_eq!(left.top(), right.top());
+    assert!(left.right() <= right.left());
     s.hit("View image 1");
     assert_eq!(s.state().viewer.as_deref(), Some(CHART));
     s.list_key("right");
