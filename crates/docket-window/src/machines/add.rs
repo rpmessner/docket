@@ -171,16 +171,7 @@ impl Shell {
     }
 
     fn machine_input(text: String, t: Theme, cx: &mut Context<Self>) -> Entity<Editor> {
-        let editor = cx.new(|cx| {
-            Editor::search(
-                Theme {
-                    background: t.well,
-                    ..t
-                },
-                text,
-                cx,
-            )
-        });
+        let editor = cx.new(|cx| Editor::machine(t, text, cx));
         cx.observe(&editor, |s, editor, cx| {
             let form = &mut s.machines.add;
             let Some(controls) = &form.controls else {

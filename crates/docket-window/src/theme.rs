@@ -72,7 +72,7 @@ impl Theme {
         self.resolve(docket_platform::THEME_SOURCE.appearance(window.appearance()))
     }
 
-    fn resolve(self, appearance: Option<docket_platform::Appearance>) -> Self {
+    pub(super) fn resolve(self, appearance: Option<docket_platform::Appearance>) -> Self {
         use docket_platform::Appearance;
         use std::sync::LazyLock;
         static DARK: LazyLock<Theme> = LazyLock::new(Theme::default);

@@ -411,12 +411,8 @@ fn mergeable_pull_uses_the_ready_colour() {
     s.hit("needs you alpha");
     s.draw();
     assert!(s.visible("Approve"));
-    let (png, colors) = s.shell.update(&mut s.app, |shell, _| {
-        (
-            shell.shot().unwrap(),
-            shell.model.as_ref().unwrap().theme.colors,
-        )
-    });
+    let colors = s.window_theme().colors;
+    let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
     let frame = image::load_from_memory(&png).unwrap().into_rgb8();
     let [_, ready, _] = colors;
     let [_, r, g, b] = ready.to_be_bytes();
