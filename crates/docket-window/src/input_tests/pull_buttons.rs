@@ -368,12 +368,11 @@ fn grouped_command() {
             s.hit("Copy album-1");
         }
         assert_eq!(s.bounds("Copied"), copy);
-        assert_eq!(
-            s.app
-                .update(|cx| docket_platform::paste_item(cx).and_then(|i| i.text()))
-                .as_deref(),
-            Some(command)
-        );
+        assert_eq!(s.clipboard().as_deref(), Some(command));
+        let start = s.text_at("album ", 0);
+        let end = s.text_at("--demos", "--demos".len());
+        s.select_text(start, end);
+        assert_eq!(s.copied().as_deref(), Some(command));
     }
 }
 #[test]

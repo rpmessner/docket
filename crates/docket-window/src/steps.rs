@@ -591,11 +591,14 @@ impl Shell {
                     .when(!fits, |d| {
                         d.children(text.split('\n').map(|line| {
                             div().flex().flex_wrap().min_h(px(19.)).children(
-                                line.split_inclusive(' ').map(|arg| {
-                                    div()
-                                        .flex_none()
-                                        .max_w_full()
-                                        .child(StepText.plain(cx, arg.to_owned()))
+                                line.split_inclusive(' ').enumerate().map(|(i, arg)| {
+                                    div().flex_none().max_w_full().child(
+                                        crate::selection::Pane::command_part(
+                                            cx,
+                                            arg.to_owned(),
+                                            i != 0,
+                                        ),
+                                    )
                                 }),
                             )
                         }))
