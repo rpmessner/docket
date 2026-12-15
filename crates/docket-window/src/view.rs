@@ -38,21 +38,8 @@ impl Theme {
             .map(crate::hit!("Read only for now"))
             .child("Read only for now")
     }
-    fn dot(self, label: String) -> Div {
-        div()
-            .flex_none()
-            .size(px(20.))
-            .rounded_full()
-            .border_2()
-            .border_color(rgb(self.background))
-            .bg(rgb(self.foreground))
-            .text_color(rgb(self.background))
-            .text_size(px(10.))
-            .line_height(px(12.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(label)
+    pub(crate) fn dot(self, label: String) -> Div {
+        self.pill(self.needs_you).px(px(5.)).child(label)
     }
     /// A count beside a tab's label, clear of the selection underline.
     fn counted_inline(self, tab: gpui::Stateful<Div>, count: usize) -> gpui::Stateful<Div> {
@@ -75,14 +62,25 @@ impl Theme {
     ) -> gpui::Stateful<Div> {
         div()
             .id(id)
-            .rounded_md()
-            .px_3()
-            .py_1()
+            .rounded(px(8.))
+            .h(px(32.))
+            .px(px(14.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(12.5))
+            .font_weight(gpui::FontWeight::MEDIUM)
             .cursor_pointer()
             .whitespace_nowrap()
-            .bg(rgb(if active { self.accent } else { self.surface }))
+            .bg(rgb(if active {
+                self.accent
+            } else {
+                self.wash(self.foreground, 6)
+            }))
+            .border_1()
+            .border_color(rgb(if active { self.accent } else { self.border }))
             .text_color(rgb(if active {
-                self.background
+                self.on(self.accent)
             } else {
                 self.foreground
             }))
@@ -208,6 +206,12 @@ impl Shell {
         let button = if repo.lists_pulls() {
             let button = t
                 .button_frame(("repo", index), active)
+                .bg(rgb(t.border))
+                .border_0()
+                .text_color(rgb(t.foreground))
+                .h(px(28.))
+                .rounded(px(7.))
+                .child(t.mark(&label))
                 .when(repo.watched() && !active, |b| {
                     b.bg(rgb(t.background))
                         .border_1()
@@ -231,7 +235,7 @@ impl Shell {
                 .items_center()
                 .flex_none()
                 .px_2()
-                .gap_0p5()
+                .gap(px(9.))
                 .when(
                     !repo.watched() && self.coordinator_warning(&repo.root).is_some(),
                     |button| {
@@ -242,7 +246,7 @@ impl Shell {
                                 .flex_none()
                                 .px_0p5()
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(rgb(if active { t.background } else { t.foreground }))
+                                .text_color(rgb(t.needs_you))
                                 .child("!"),
                         )
                     },
@@ -302,8 +306,11 @@ impl Shell {
     fn footer(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         let mut footer = row()
             .flex_none()
-            .px_4()
-            .py_2()
+            .bg(rgb(t.chrome))
+            .px(px(14.))
+            .h(px(32.))
+            .gap(px(16.))
+            .text_size(px(11.8))
             .border_t_1()
             .border_color(rgb(t.border));
         if !self.all_projects()
@@ -338,7 +345,7 @@ impl Shell {
                         div()
                             .flex_none()
                             .text_sm()
-                            .text_color(rgb(t.foreground))
+                            .text_color(rgb(t.needs_you))
                             .map(crate::hit!(label.clone()))
                             .child(label),
                     )
@@ -350,6 +357,7 @@ impl Shell {
 }
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ui_font = crate::theme::font(cx);
         let start = std::time::Instant::now();
         if self.size != window.viewport_size() {
             self.size = window.viewport_size();
@@ -362,7 +370,9 @@ impl Render for Shell {
         if let Some(name) = self.machines.selected.clone() {
             window.set_window_title(&format!("docket · {name}"));
             let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
-            return self.machine_screen(&name, t, window, cx);
+            return self
+                .machine_screen(&name, t, window, cx)
+                .font_family(ui_font);
         }
         window.set_window_title("docket");
         self.prepare();
@@ -377,10 +387,9 @@ impl Render for Shell {
         self.refresh_pulls(cx);
         self.check_start(cx);
         let mut header = row()
-            .px_3()
-            .py_1()
-            .border_b_1()
-            .border_color(rgb(t.border))
+            .h(px(46.))
+            .px(px(12.))
+            .bg(rgb(t.chrome))
             .child(self.machine_bar(t, cx));
         let mut body = self.panes(t, window, cx);
         let mut notices = div()
@@ -423,7 +432,8 @@ impl Render for Shell {
         self.root_keys(root, window, cx)
             .size_full()
             .gap_0()
-            .bg(rgb(t.background))
+            .bg(rgb(t.chrome))
+            .font_family(ui_font)
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
             .child(header)
