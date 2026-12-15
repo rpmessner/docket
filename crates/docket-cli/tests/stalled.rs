@@ -21,6 +21,8 @@ mod tests {
         kind: String,
         why: Option<String>,
         root: Option<String>,
+        ticket: Option<String>,
+        reason: Option<String>,
         id: Option<String>,
         terminal: Option<String>,
         pull: Option<u64>,
@@ -48,12 +50,16 @@ mod tests {
         for row in &report.tickets {
             let expected = if row.id == ROOT {
                 kind
-            } else if row.id == LONE || kind == "stalled" {
+            } else if row.id == LONE {
                 "stalled"
             } else {
                 "blocked_by"
             };
             assert_eq!(row.accounted.kind, expected);
+            if row.id == "docket-dnc.39" {
+                assert_eq!(row.accounted.ticket.as_deref(), Some(ROOT));
+                assert!(!row.accounted.reason.as_deref().unwrap().is_empty());
+            }
             if expected == "stalled" {
                 assert_eq!(
                     row.accounted.root.as_deref(),
@@ -363,12 +369,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
         for row in report.tickets {
             let expected = if row.id == ROOT {
                 kind
-            } else if row.id == LONE
-                || matches!(
-                    kind,
-                    "turn_ended" | "build_blocked" | "build_error" | "stalled"
-                )
-            {
+            } else if row.id == LONE {
                 "stalled"
             } else {
                 "blocked_by"
@@ -411,7 +412,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
     }
 
     #[test]
-    fn aged_rescope_reports_the_reason_and_stalls_dependants() {
+    fn aged_rescope_reports_the_reason_only_at_the_root() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
@@ -489,9 +490,9 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             text.lines()
                 .filter(|line| line.starts_with("  docket-"))
                 .count(),
-            5
+            0
         );
-        assert!(text.ends_with("7 stalled\n"));
+        assert!(text.ends_with("2 stalled\n"));
         assert_eq!(
             cmd(root)
                 .args(["stalled", "extra"])

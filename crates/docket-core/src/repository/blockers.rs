@@ -15,6 +15,8 @@ pub struct ForeignBlocker {
     #[serde(skip)]
     pub title: Option<String>,
     #[serde(skip)]
+    pub(crate) decision: Option<crate::Decision>,
+    #[serde(skip)]
     pub epic: Option<(String, String)>,
 }
 
@@ -114,6 +116,7 @@ impl Catalog {
                 .map(|t| (r, t))
                 .ok_or_else(|| format!("missing blocker: {id} in {}", r.root.display()))
         });
+        let decision = blocker.as_ref().ok().map(|(_, t)| t.decision().clone());
         let (status, title, epic, error) = match blocker {
             Ok((r, t)) => (
                 Some(t.status()),
@@ -129,6 +132,7 @@ impl Catalog {
             status,
             error,
             label,
+            decision,
             title,
             epic,
         }

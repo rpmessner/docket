@@ -38,6 +38,9 @@ CLI edits send nothing. Read `docket ready --go --json` at every wake.
 Before going quiet, run `docket stalled`. For automation use
 `docket stalled --json`: filter tickets by accounted.kind == "stalled" and inspect skipped for
 missing terminal or pull request reads. A successful read always exits 0.
+`accounted.kind == "blocked_by"` means the ticket is outside the ready queue waiting on approved work.
+Read `accounted.ticket` for the blocker ID and `accounted.reason` for context.
+Act on the stalled root, not each dependant. Backlog and unapproved blockers still cause stalls.
 
 A `parked` coordinator source or capacity status means the owner paused the project.
 Do not dispatch, warn, park or unpark. Leave existing builds running.
