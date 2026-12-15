@@ -5,6 +5,8 @@ use crate::{Ticket, parse, print};
 
 mod batch;
 mod decision;
+mod withdrawal;
+pub use withdrawal::Withdrawal;
 mod keep;
 mod triage;
 pub use batch::GoReceipt;

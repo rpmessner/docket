@@ -388,9 +388,11 @@ impl Shell {
         let snapshot = docket_core::herdr::snapshot();
         match notice {
             Wake::Merged(..) | Wake::Closed(..) => config.resolve_pull(checkout, &snapshot),
-            Wake::Ready(_) | Wake::NewTickets(_) | Wake::Triage(..) | Wake::Proposal(_) => {
-                config.resolve(checkout, &snapshot)
-            }
+            Wake::Ready(_)
+            | Wake::NewTickets(_)
+            | Wake::Triage(..)
+            | Wake::RemovedGo(_)
+            | Wake::Proposal(_) => config.resolve(checkout, &snapshot),
         }
     }
 
@@ -404,7 +406,7 @@ impl Shell {
     ) {
         let address = address.map(str::to_owned);
         let ids = match &notice {
-            Wake::Triage(id, _) => id.clone(),
+            Wake::Triage(id, _) | Wake::RemovedGo(id) => id.clone(),
             Wake::Proposal(problem) => problem.id.clone(),
             Wake::Ready(ids) | Wake::NewTickets(ids) => ids.join(" "),
             Wake::Merged(_, n) | Wake::Closed(_, n) => format!("#{n}"),

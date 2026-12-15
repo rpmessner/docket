@@ -148,13 +148,24 @@ impl Repository {
         ids: &[String],
         sources: &BTreeMap<PathBuf, String>,
     ) -> Result<Parking, RepositoryError> {
-        let mut staged = Vec::new();
+        let mut edits = BTreeMap::new();
         for id in ids {
             let path = self.root.join("tickets").join(format!("{id}.md"));
             let ticket = self
                 .get(id)
                 .ok_or_else(|| invalid(&path, "missing ticket"))?;
             let text = Self::checked_text(&path, ticket)?;
+            edits.insert(path, text);
+        }
+        Self::save_edits(edits, sources)
+    }
+
+    pub(super) fn save_edits(
+        edits: BTreeMap<PathBuf, String>,
+        sources: &BTreeMap<PathBuf, String>,
+    ) -> Result<Parking, RepositoryError> {
+        let mut staged = Vec::new();
+        for (path, text) in edits {
             let temp = Self::stage(&path, &text, true, "read-only ticket")?;
             staged.push((path, temp, text));
         }

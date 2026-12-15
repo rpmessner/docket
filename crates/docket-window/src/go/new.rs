@@ -5,6 +5,7 @@ use gpui::{Div, SharedString, div, prelude::*, rgb};
 
 pub(super) enum Receipt {
     Batch(GoReceipt),
+    Withdrawn(String, String, Box<docket_core::Withdrawal>),
     Approved(String, TriageReceipt),
     Kept(String, KeepReceipt),
 }
@@ -15,8 +16,13 @@ impl Receipt {
         Ok(Self::Approved(id.to_owned(), saved))
     }
 
-    pub(super) fn undo(&self, repo: &mut Repository) -> Result<(), RepositoryError> {
+    pub(super) fn undo(
+        &self,
+        repo: &mut Repository,
+        live: Option<&std::collections::BTreeSet<String>>,
+    ) -> Result<(), RepositoryError> {
         match self {
+            Self::Withdrawn(_, _, saved) => saved.restore_approval(repo, live, Role::Owner),
             Self::Batch(saved) => repo.undo_go(saved, Some(Role::Owner)),
             Self::Kept(_, saved) => repo.undo_keep(saved, Some(Role::Owner)),
             Self::Approved(_, saved) => {
@@ -29,6 +35,7 @@ impl Receipt {
 
     pub(super) fn message(&self) -> String {
         match self {
+            Self::Withdrawn(_, message, _) => message.clone(),
             Self::Kept(id, _) => format!("Kept {id} in Backlog"),
             Self::Approved(id, _) => format!("Approved {id}"),
             Self::Batch(saved) => {
