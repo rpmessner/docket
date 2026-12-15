@@ -53,7 +53,7 @@ fn picker_shortens_before_scrolling_projects() {
     let measure = |width, scrolls| {
         let mut s = Session::sized(width, 720.);
         s.shell.update(&mut s.app, |shell, _| {
-            shell.machines.strip_fixture(&["laptop", "workbench"])
+            shell.machines.strip_fixture(&["laptop", "workbench"]);
         });
         s.draw();
         let projects = s.bounds("Project scroller");
