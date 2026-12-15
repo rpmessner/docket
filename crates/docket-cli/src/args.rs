@@ -7,6 +7,9 @@ use std::{
     io::{self, IsTerminal, Write},
 };
 
+pub(super) const OWNER: &str = "--owner";
+pub(super) const OWNER_ALIAS: &str = "--ryan";
+
 pub(super) struct Args<'a> {
     pub cmd: &'static Command,
     pub json: bool,
@@ -157,9 +160,9 @@ fn options<'a>(
                 if cmd.path == "question new" && key == "--pull" {
                     return Err(help::error(current, &crate::question::PULL_REFUSAL));
                 }
-                let key = if arg == "--ryan"
+                let key = if arg == OWNER_ALIAS
                     && !cmd.path.starts_with("step ")
-                    && cmd.flags.iter().any(|f| f.0 == "--owner")
+                    && cmd.flags.iter().any(|f| f.0 == OWNER)
                 {
                     if !warned {
                         writeln!(
@@ -168,7 +171,7 @@ fn options<'a>(
                         )?;
                         warned = true;
                     }
-                    "--owner"
+                    OWNER
                 } else {
                     key
                 };

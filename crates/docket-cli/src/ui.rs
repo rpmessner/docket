@@ -7,6 +7,11 @@ use std::{
     time::Duration,
 };
 
+const ANSWER: &str = "answer";
+const GO: &str = "go";
+const UNGO: &str = "ungo";
+pub(super) const OWNER_ACTIONS: &[&str] = &[ANSWER, GO, UNGO];
+
 fn action(words: &[&str]) -> io::Result<Action> {
     use docket_wire::Response;
     let index = |s: &str| {
@@ -18,7 +23,7 @@ fn action(words: &[&str]) -> io::Result<Action> {
     Ok(match words {
         ["question", id] => Action::Question((*id).into()),
         ["evidence", id, n] => Action::Evidence((*id).into(), index(n)?),
-        ["answer", id, tail @ ..] => Action::Answer(
+        [ANSWER, id, tail @ ..] => Action::Answer(
             (*id).into(),
             match tail {
                 ["accept"] => Response::Accept,
@@ -64,8 +69,8 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["all-projects"] => Action::AllProjects,
         ["repo", name] => Action::Repo((*name).into()),
         ["select", id] => Action::Select((*id).into()),
-        ["go", id] => Action::Go((*id).into()),
-        ["ungo", id] => Action::Ungo((*id).into()),
+        [GO, id] => Action::Go((*id).into()),
+        [UNGO, id] => Action::Ungo((*id).into()),
         ["document", name] => Action::Document((*name).into()),
         ["back"] => Action::Back,
         ["close"] => Action::Close,

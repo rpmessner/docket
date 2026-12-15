@@ -108,7 +108,7 @@ impl<'a> Store<'a> {
         } else {
             Repository::common_dir(&checkout)
                 .map_err(|_error| Verdict::Unavailable)?
-                .join("docket")
+                .join(crate::store_paths::ROOT)
         };
         Ok(Self {
             checkout,
@@ -136,7 +136,7 @@ impl<'a> Store<'a> {
         let (owner, repo) = self.slug.split_once('/').ok_or(Verdict::WrongPull)?;
         for part in [
             &self.base,
-            Path::new("approvals"),
+            Path::new(crate::store_paths::APPROVALS),
             Path::new(owner),
             Path::new(repo),
             Path::new(&self.number.to_string()),
@@ -253,7 +253,8 @@ impl<'a> Store<'a> {
             return Err(io::Error::other("Cannot verify saved approval"));
         }
         check()?;
-        let mut temp = tempfile::NamedTempFile::new_in(self.base.join("approvals"))?;
+        let mut temp =
+            tempfile::NamedTempFile::new_in(self.base.join(crate::store_paths::APPROVALS))?;
         serde_json::to_writer(
             &mut temp,
             &super::Receipt {

@@ -35,7 +35,7 @@ fn path(url: &str) -> io::Result<PathBuf> {
     let (slug, number) = pull_identity(url)
         .ok_or_else(|| io::Error::other("Expected a canonical pull request URL"))?;
     Ok(docket_platform::data_dir()?
-        .join("pulls")
+        .join(crate::store_paths::PULLS)
         .join(slug)
         .join(format!("{number}.json")))
 }

@@ -124,7 +124,7 @@ impl Repository {
             {
                 return Err(invalid(&root, "Ready work changed. Review the graph"));
             }
-            let dir = store.join("go");
+            let dir = store.join(crate::store_paths::GO);
             let mut marks = BTreeMap::new();
             for id in ids {
                 let path = dir.join(id);

@@ -23,7 +23,7 @@ impl Repository {
                 by: Role::Owner,
                 at: jiff::Timestamp::now().to_string(),
             };
-            let path = dir.join("kept").join(id);
+            let path = dir.join(crate::store_paths::KEPT).join(id);
             store::save(&path, &store::encode(&path, &mark)?)?;
             self.kept.insert(id.to_owned(), mark.clone());
             Ok(KeepReceipt {
@@ -54,7 +54,7 @@ impl Repository {
             {
                 return Err(invalid(&root, "Decision changed. Review the ticket."));
             }
-            store::remove(&dir.join("kept").join(id))?;
+            store::remove(&dir.join(crate::store_paths::KEPT).join(id))?;
             self.kept.remove(id);
             Ok(())
         })
