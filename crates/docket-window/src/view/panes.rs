@@ -87,21 +87,47 @@ impl Shell {
                     crate::menu::Subject::Pane(label, event),
                 ))
             })
-            .when(decisions, |b| self.badges(t, b))
+            .when(decisions, |b| b.children(self.decision_badge(t)))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.pane(event).is_ok() {
                     cx.notify();
                 }
             }))
     }
-    fn badges(&self, t: Theme, b: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+    fn decision_badge(&self, t: Theme) -> Option<Div> {
         let n = if self.all_projects() {
             self.all_counts().into_iter().fold(0, usize::saturating_add)
         } else {
             self.needs_you(self.repo)
         };
-        t.counted_inline(b, n)
-            .map(crate::hit!(format!("decision total {n}")))
+        super::count_label(n)
+            .map(|label| t.dot(label).map(crate::hit!(format!("decision total {n}"))))
+    }
+    fn decisions_toggle(&self, t: Theme, cx: &Context<Self>) -> crate::kit::Tool {
+        let hidden = self.desk.layout == Layout::Focused;
+        let (name, icon, badge) = if hidden {
+            (
+                "Show decisions",
+                Icon::PanelRightOpen,
+                self.decision_badge(t),
+            )
+        } else {
+            ("Hide decisions", Icon::PanelRightClose, None)
+        };
+        crate::kit::icon_button(
+            t,
+            "focus",
+            name,
+            icon,
+            // Keep the old text button's hit area, including its widest (9+) badge.
+            152.,
+            (!hidden).into(),
+            cx.listener(|s, _, _, cx| {
+                drop(s.pane(Pane::Focus));
+                cx.notify();
+            }),
+        )
+        .trailing(20., badge)
     }
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = tab_row(t);
@@ -146,24 +172,9 @@ impl Shell {
             );
         }
         if !self.desk.layout.narrow() {
-            let focused = self.desk.layout == Layout::Focused;
-            tabs = tabs.child(div().flex_1()).child(
-                t.button(
-                    "focus",
-                    if focused {
-                        "Show decisions"
-                    } else {
-                        "Focus tickets"
-                    }
-                    .into(),
-                    false,
-                )
-                .when(focused, |b| self.badges(t, b.flex().items_center().gap_1()))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    drop(s.pane(Pane::Focus));
-                    cx.notify();
-                })),
-            );
+            tabs = tabs
+                .child(div().flex_1())
+                .child(self.decisions_toggle(t, cx));
         }
         tabs
     }
