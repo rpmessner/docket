@@ -1,15 +1,26 @@
 name: macOS build
 
+# Hosted Macs are costly, so this does only what Linux cannot (owner, 2026-12-14).
+# Everything else is checked locally with scripts/gate.sh.
+#   Batched: once per pull request into main, which carries many merged changes;
+#     builds docket on a Mac and runs the platform tests.
+#   By hand, for a Mac slice: the same, or every suite with
+#     gh workflow run macos.yml --ref <branch> -f full=true
 on:
   pull_request:
-  push:
-    branches: ['feat/docket-lqi.*']
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Also run the core, command-line and window suites
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  mac:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -37,34 +48,15 @@ jobs:
           target/cli/debug/docket show docket-lqi
       - name: Compile workspace tests without opening a window
         run: cargo test --workspace --locked --no-run
-
-  # Runs suites that need no screen. Not required yet: docket-lqi.20 makes failures block.
-  # Only on pushes to the Mac branches: on pull requests a red result here blocked
-  # unrelated work (owner, 2026-12-14). docket-lqi.20 turns it back on for pull requests.
-  tests:
-    if: github.event_name == 'push'
-    runs-on: macos-15
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - name: Check Rust and Metal
-        run: |
-          rustup update stable --no-self-update
-          rustup default stable
-          rustc -Vv
-          if ! xcrun --sdk macosx metal --version; then
-            xcodebuild -downloadComponent MetalToolchain
-          fi
-      - name: Core tests
-        run: cargo test --locked -p docket-core
       - name: Platform tests
-        if: always()
         run: cargo test --locked -p docket-platform --features window
+      # The suites below also run on Linux. Here only on request: docket-lqi.20.
+      - name: Core tests
+        if: ${{ always() && inputs.full }}
+        run: cargo test --locked -p docket-core
       - name: CLI tests without the window
-        if: always()
+        if: ${{ always() && inputs.full }}
         run: cargo test --locked -p docket-cli --no-default-features --target-dir target/cli
       - name: Window tests (offscreen; may not run without a display)
-        if: always()
+        if: ${{ always() && inputs.full }}
         run: cargo test --locked -p docket-window
