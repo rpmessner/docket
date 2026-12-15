@@ -74,6 +74,7 @@ fn linked_trial() {
             .collect::<Vec<_>>();
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
+        s.scroll_at(width - 100., -2000.);
         s.bounds("waiting on you test-6");
         capture(&mut s, width, "linked-go");
         let root = s.dir.path().join("alpha");
@@ -115,6 +116,7 @@ fn owner_trial() {
             .unwrap();
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
+        s.scroll_at(width - 100., -2000.);
         s.bounds("waiting on you test-6");
         capture(&mut s, width, "trial-go");
         s.text_at(&trial.instruction, 0);
@@ -333,6 +335,7 @@ fn clicks() {
         assert_eq!(store.list().unwrap()[0].state, State::Done);
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
+        s.scroll_at(width - 100., -2000.);
         s.bounds("waiting on you test-6");
         s.hit("View step test-6");
         let hold = &rows[5].id;

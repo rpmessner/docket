@@ -191,23 +191,16 @@ fn long_proposal_precedes_actions() {
         assert!(last < s.bounds("mark go atlas-51").top());
         s.hit("read go atlas-51");
         s.hit("Close");
-        let position = gpui::point(gpui::px(width - 100.), gpui::px(350.));
-        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-            position,
-            ..Default::default()
-        }));
-        s.dispatch(gpui::PlatformInput::Scroll(gpui::ScrollEvent {
-            position,
-            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-800.))),
-            ..Default::default()
-        }));
+        s.scroll_at(width - 100., -800.);
         assert!(s.bounds("mark go atlas-51").bottom() <= gpui::px(510.));
         s.hit("mark go atlas-51");
         assert!(load().go_source("atlas-51").is_some());
         s.hit("Undo Go");
         assert!(load().go_source("atlas-51").is_none());
-        let mut s = fixture(width, 900., &[51]);
+        let mut s = fixture(width, 510., &[51]);
+        s.scroll_at(width - 100., -800.);
         s.hit("park go atlas-51");
+        s.scroll_at(width - 100., -800.);
         s.hit("Park");
         let parked = Repository::load(&s.dir.path().join("alpha")).unwrap();
         assert_eq!(parked.backlog()[0].ticket.id, "atlas-51");
