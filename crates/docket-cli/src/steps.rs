@@ -1,12 +1,69 @@
 use crate::{Args, CliError, output, usage};
 use docket_core::{
     Role,
-    steps::{Action, OwnerStep, State, Steps},
+    steps::{Action, Context, Details, Extras, Instruction, OwnerStep, State, Steps},
 };
 use std::{
     env,
     io::{self, Write},
 };
+fn extras(args: &Args<'_>) -> io::Result<Extras> {
+    let mut details = Details {
+        report: args.options.get("--report").map(|s| (*s).to_owned()),
+        machine: args.options.get("--machine").map(|s| (*s).to_owned()),
+        ..Details::default()
+    };
+    for &(key, value) in &args.step_fields {
+        let n = details.actions.len();
+        match key {
+            "--action" => details.actions.push(Instruction {
+                action: value.into(),
+                ..Instruction::default()
+            }),
+            "--run" | "--expect" => {
+                let action=details.actions.last_mut().ok_or_else(||usage(&format!("{key} needs a preceding --action TEXT. Use --action TEXT [--run COMMAND] --expect RESULT.")))?;
+                if key == "--run" && action.run.is_none() {
+                    action.run = Some(value.into());
+                } else if key == "--expect" && action.expect.is_empty() && !value.trim().is_empty()
+                {
+                    action.expect = value.into();
+                } else {
+                    return Err(usage(&format!(
+                        "Action {n}: supply one nonempty {key} value. Start another --action for the next instruction."
+                    )));
+                }
+            }
+            _ => {
+                let context = details
+                    .actions
+                    .last_mut()
+                    .map_or(&mut details.context, |a| &mut a.context);
+                match key {
+                    "--note" => context.notes.push(value.into()),
+                    "--warning" => context.warnings.push(value.into()),
+                    "--image" => context.images.push(value.into()),
+                    _ => return Err(usage("unknown step field")),
+                }
+            }
+        }
+    }
+    Ok(Extras {
+        evidence: args.step_evidence.clone(),
+        details: Some(details),
+    })
+}
+fn show_context(out: &mut impl Write, context: &Context) -> io::Result<()> {
+    for (name, values) in [
+        ("Note", &context.notes),
+        ("Warning", &context.warnings),
+        ("Image", &context.images),
+    ] {
+        for value in values {
+            writeln!(out, "{name}: {value}")?;
+        }
+    }
+    Ok(())
+}
 fn show(row: &OwnerStep) -> io::Result<()> {
     let mut out = io::stdout().lock();
     writeln!(
@@ -19,6 +76,23 @@ fn show(row: &OwnerStep) -> io::Result<()> {
         row.created
     )?;
     writeln!(out, "{}\nThen: {}", row.instruction, row.then)?;
+    if let Some(details) = &row.details {
+        if let Some(name) = &details.machine {
+            writeln!(out, "On: {name}")?;
+        }
+        show_context(&mut out, &details.context)?;
+        for (n, a) in (1..).zip(&details.actions) {
+            writeln!(out, "{n}. {}", a.action)?;
+            show_context(&mut out, &a.context)?;
+            if let Some(cmd) = &a.run {
+                writeln!(out, "Run: {cmd}")?;
+            }
+            writeln!(out, "Expect: {}", a.expect)?;
+        }
+        if let Some(report) = &details.report {
+            writeln!(out, "Report: {report}")?;
+        }
+    }
     if let Some(text) = &row.copy {
         writeln!(out, "Copy: {text}")?;
     }
@@ -50,13 +124,13 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
         }
         ("step create", [instruction]) => {
             crate::pull::wording::check_instruction(instruction, option("--copy"))?;
-            store.create_with_evidence(
+            store.create_with_details(
                 option("--ticket"),
                 instruction,
                 option("--then").ok_or_else(|| usage("missing --then"))?,
                 option("--copy"),
                 &asker()?,
-                args.step_evidence.clone(),
+                extras(args)?,
             )?
         }
         ("step show", [id]) => store

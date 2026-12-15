@@ -8,6 +8,7 @@ mod forge;
 use forge::Pull;
 pub(crate) use forge::checkout;
 pub(super) mod images;
+pub(crate) use images::load as load_image;
 mod refresh;
 use refresh::{Cache, Trigger};
 #[cfg(test)]

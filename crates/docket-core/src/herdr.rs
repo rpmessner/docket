@@ -308,6 +308,7 @@ pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Resul
 #[derive(Clone, Copy, Debug)]
 pub enum Far<'a> {
     Snapshot(&'a [String]),
+    Image(&'a crate::remote::ImageRequest),
     Act(&'a crate::remote::Request),
     Retire(&'a crate::remote::Key),
 }
@@ -337,6 +338,7 @@ fn far_command<T: DeserializeOwned>(
                 lookup: ids,
             })?,
         ),
+        Far::Image(request) => (&["snapshot"], serde_json::to_vec(request)?),
         Far::Act(request) => (&["act", "--owner"], serde_json::to_vec(request)?),
         Far::Retire(key) => (&["retire"], serde_json::to_vec(key)?),
     };
@@ -444,9 +446,23 @@ printf true
         };
         let key = request.key();
         let end = Instant::now().checked_add(Duration::from_secs(3)).unwrap();
-        for op in [Far::Snapshot(&[]), Far::Act(&request), Far::Retire(&key)] {
+        let image = crate::remote::ImageRequest {
+            v: 1,
+            read: "detail".into(),
+            store: "s".into(),
+            project: "p".into(),
+            target: "pull".into(),
+            version: "v".into(),
+            image: "not argv".into(),
+        };
+        for op in [
+            Far::Snapshot(&[]),
+            Far::Image(&image),
+            Far::Act(&request),
+            Far::Retire(&key),
+        ] {
             let verb = match op {
-                Far::Snapshot(_) => "snapshot",
+                Far::Snapshot(_) | Far::Image(_) => "snapshot",
                 Far::Act(_) => "act --owner",
                 Far::Retire(_) => "retire",
             };

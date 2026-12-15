@@ -340,7 +340,7 @@ impl Shell {
         name: &str,
         p: &docket_core::remote::Pull,
     ) -> Div {
-        let (status, color) = match p.approved {
+        let (status, color) = match p.approval() {
             Some(true) => ("Approved", t.muted),
             Some(false) => ("Not approved", t.foreground),
             None => ("Approval unknown", t.foreground),
@@ -359,8 +359,6 @@ impl Shell {
             .flex_none()
             .child(pull_summary(title, meta))
             .child(p.url.clone())
-            .when(!p.body.is_empty(), |d| d.child(p.body.clone()))
-            .child(t.read_only_note())
     }
     fn pull_content(
         cx: &Context<Self>,
