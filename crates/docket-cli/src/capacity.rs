@@ -23,6 +23,7 @@ struct Report<'a> {
 #[derive(Default, Serialize)]
 struct Excluded {
     held: usize,
+    needs_design: usize,
     in_review: usize,
     waiting_on_you: usize,
     waiting_for_slot: usize,
@@ -58,6 +59,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
                     counts.stopped.entry(stopped.key()).or_default()
                 }
                 Pickup::Held => &mut counts.held,
+                Pickup::NeedsDesign => &mut counts.needs_design,
                 Pickup::InReview => &mut counts.in_review,
                 Pickup::WaitingOnYou => &mut counts.waiting_on_you,
                 Pickup::Building => &mut counts.building,

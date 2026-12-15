@@ -443,7 +443,7 @@ impl Shell {
         })
         .detach();
     }
-    fn click_question(&mut self, id: &str, cmd: Command, cx: &mut Context<Self>) {
+    pub(super) fn click_question(&mut self, id: &str, cmd: Command, cx: &mut Context<Self>) {
         self.flush_wheel();
         self.handled_release = true;
         self.source = "click";

@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use docket_core::pickup::{Pickup, classify};
+    use docket_core::pickup::{Pickup, classify, dispatch};
 
     #[test]
     fn pickup_precedence() {
@@ -16,6 +16,21 @@ mod tests {
             (false, None, false, false, Unclaimed),
         ] {
             assert_eq!(classify(live, wait, question, pull), expected);
+        }
+    }
+
+    #[test]
+    fn design_wait_precedes_review() {
+        use Pickup::{Held, InReview, NeedsDesign, WaitingOnYou};
+        for (wait, design, ask, expected) in [
+            (None, Some("pending"), false, NeedsDesign),
+            (None, Some("pending"), true, NeedsDesign),
+            (None, None, true, WaitingOnYou),
+            (None, None, false, InReview),
+            (Some("owner"), Some("pending"), false, WaitingOnYou),
+            (Some(""), Some("pending"), false, Held),
+        ] {
+            assert_eq!(dispatch(None, false, wait, design, ask, true), expected);
         }
     }
 }

@@ -87,6 +87,12 @@ impl Shell {
     ) -> gpui::Stateful<Div> {
         let decisions = event == Pane::Decisions;
         tab(t, label, self.desk.layout.decisions() == decisions)
+            .when(self.desk.layout.decisions() != decisions, |d| {
+                d.child(crate::menu::mark(
+                    cx,
+                    crate::menu::Subject::Pane(label, event),
+                ))
+            })
             .when(decisions, |b| self.badges(t, b))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.pane(event).is_ok() {
@@ -121,6 +127,12 @@ impl Shell {
         ] {
             tabs = tabs.child(
                 tab(t, label, active && !self.desk.step_preview.is_open())
+                    .when(!active || self.desk.step_preview.is_open(), |d| {
+                        d.child(crate::menu::mark(
+                            cx,
+                            crate::menu::Subject::Tab(label, Some(event)),
+                        ))
+                    })
                     .when(event == Event::ShowBacklog, |b| {
                         // A plain count: parked work is not asking for attention.
                         let parked = self

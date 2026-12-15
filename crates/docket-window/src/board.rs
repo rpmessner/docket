@@ -108,12 +108,14 @@ impl Shell {
                             || docket_core::pickup::Pickup::from(build.turn),
                             |model| {
                                 model
-                                    .pickup(
+                                    // Show the stopped turn, not its next dispatch requirement.
+                                    .pickup_with_design(
                                         &self.pulls,
                                         &repo.root,
                                         card.ticket,
                                         false,
                                         Some(build),
+                                        None,
                                     )
                                     .state
                             },
@@ -636,6 +638,10 @@ impl Theme {
         div()
             .id(SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
+            .child(crate::menu::mark(
+                cx,
+                crate::menu::Subject::Board(root.clone(), id.clone()),
+            ))
             .on_mouse_down(gpui::MouseButton::Left, Board.padding(cx))
             .rounded(px(7.))
             .text_size(px(13.))

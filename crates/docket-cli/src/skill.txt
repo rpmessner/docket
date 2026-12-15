@@ -24,6 +24,11 @@ for work the owner approved directly or via an epic. Agents must never grant or 
 Go on real repos. Never pass `--owner`. `docket ui send go ID` and
 `docket ui send ungo ID` act as the owner: scratch tests only, with that ticket open.
 
+Plain `ready` omits tickets labelled `design` without a current pictured owner pick.
+With `ready --go --json`, skip `pickup: needs_design`. Read `why`: `missing`
+needs a proposal, `incomplete` needs evidence, `pending` awaits the owner and
+`not_approved` needs revision or a change of scope. Never use a cached pick.
+
 Only an open window sends coordinator wakes. It notices new `ready --go`
 entries on reload (including CLI edits) and checks previously listed pull
 requests for merge or closure when they disappear. Startup sets a baseline,
