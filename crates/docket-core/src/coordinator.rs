@@ -38,6 +38,8 @@ pub enum Route {
     },
     Covered {
         global_address: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
     },
     Conflict {
         fix: String,
@@ -58,6 +60,7 @@ impl Route {
             | Self::Repo { address }
             | Self::Covered {
                 global_address: address,
+                ..
             } => Some(address),
             Self::Conflict { .. }
             | Self::Parked
@@ -65,6 +68,13 @@ impl Route {
             | Self::Ambiguous { .. }
             | Self::Unreachable { .. } => None,
         }
+    }
+    #[must_use]
+    pub fn label_warning(&self) -> Option<&str> {
+        let Self::Covered { warning, .. } = self else {
+            return None;
+        };
+        warning.as_deref()
     }
     #[must_use]
     pub fn own_address(&self) -> Option<&str> {
@@ -95,11 +105,8 @@ impl Route {
             }
             Self::Conflict { fix } => return Some(fix.clone()),
             Self::Unreachable { reason } => reason,
-            Self::Parked
-            | Self::NotConfigured
-            | Self::Label { .. }
-            | Self::Repo { .. }
-            | Self::Covered { .. } => {
+            Self::Covered { warning, .. } => return warning.clone(),
+            Self::Parked | Self::NotConfigured | Self::Label { .. } | Self::Repo { .. } => {
                 return None;
             }
         };
@@ -128,7 +135,10 @@ impl std::fmt::Display for Route {
             Self::Label { address } => write!(f, "{address} (role=coordinator)"),
             Self::Conflict {fix} => f.write_str(fix),
             Self::Repo { address } => write!(f, "{address} (repo config)"),
-            Self::Covered { global_address } => write!(f, "No repo coordinator · covered by global {global_address}"),
+            Self::Covered { global_address, warning } => match warning {
+                Some(message) => write!(f, "Covered by global {global_address} · {message}"),
+                None => write!(f, "No repo coordinator · covered by global {global_address}"),
+            },
             Self::Ambiguous { addresses, fix } => {
                 write!(f, "Ambiguous: {}. {fix}", addresses.join(", "))
             }
@@ -344,6 +354,14 @@ impl Config {
         };
         match candidates.as_slice() {
             [address] if !reachable(address) => {
+                if let Some(global_address) = global.address() {
+                    return Route::Covered {
+                        global_address: global_address.to_owned(),
+                        warning: Some(format!(
+                            "{address} cannot receive notices. Remove its role=coordinator label."
+                        )),
+                    };
+                }
                 return Route::Unreachable {
                     reason: "The coordinator cannot receive notices",
                 };
@@ -383,6 +401,7 @@ impl Config {
         if let Some(address) = global.address() {
             return Route::Covered {
                 global_address: address.to_owned(),
+                warning: None,
             };
         }
         Route::Unreachable {
@@ -417,6 +436,51 @@ mod tests {
             assert!(config.links(&snapshot).is_empty());
             assert_eq!(config.resolve(root, &snapshot), Route::NotConfigured);
         }
+    }
+
+    #[test]
+    fn blocked_coordinator_needs_live_global_and_unparked_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut config = Config {
+            repos: vec![root.clone()],
+            ..Config::default()
+        };
+        let mut snapshot = Snapshot::default();
+        let mut blocked: crate::herdr::Terminal = serde_json::from_str(
+            r#"{"state":"live","labels":{"role":"coordinator"},"foreground":{"name":"pi"},"status":{"app":"pi","state":"blocked"}}"#,
+        ).unwrap();
+        blocked.cwd = Some(root.clone());
+        snapshot.terminals.insert("t5".into(), blocked);
+        let mut live = Ok(snapshot);
+        assert!(matches!(
+            config.resolve(&root, &live),
+            Route::Unreachable {
+                reason: "The coordinator cannot receive notices"
+            }
+        ));
+        let global = serde_json::from_str(
+            r#"{"state":"live","cwd":"/","labels":{"role":"global-coordinator"},"foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"}}"#,
+        ).unwrap();
+        live.as_mut().unwrap().terminals.insert("t1".into(), global);
+        let route = config.resolve(&root, &live);
+        assert_eq!(route.address(), Some("t1"));
+        assert_eq!(route.own_address(), None);
+        assert!(route.to_string().contains("t5"));
+        assert_eq!(
+            route.warning("demo", 0, 0).as_deref(),
+            route.label_warning()
+        );
+        config.parked.insert(root.clone());
+        assert_eq!(config.resolve(&root, &live), Route::Parked);
     }
 
     #[test]
