@@ -17,6 +17,8 @@ pub(in crate::pulls) struct Pull {
     pub(in crate::pulls) sources: std::sync::Arc<Sources>,
     #[serde(skip)]
     pub(in crate::pulls) body: std::sync::Arc<str>,
+    #[serde(skip)]
+    pub(in crate::pulls) screenshots: usize,
     pub(in crate::pulls) created_at: String,
     pub(in crate::pulls) is_draft: bool,
     mergeable: String,
