@@ -1536,7 +1536,7 @@ fn scrolled_epic_links() {
         }));
         s.dispatch(PlatformInput::Scroll(ScrollEvent {
             position,
-            delta: ScrollDelta::Pixels(point(px(0.), px(-1200.))),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-960.))),
             ..Default::default()
         }));
         s.draw();
@@ -2105,8 +2105,8 @@ fn compact_board() {
         reload(&mut s, None);
         watch_shot(&mut s, &format!("board-{width}"));
         let card = s.bounds("test-1.1");
-        assert!(card.top() < gpui::px(230.), "{card:?}");
-        assert_eq!(card.left(), gpui::px(19.)); // 16px inset + 3px stripe
+        assert!(card.top() < gpui::px(243.), "{card:?}");
+        assert_eq!(card.left(), gpui::px(26.)); // 7px frame + 16px inset + 3px stripe
         assert!(card.size.width > gpui::px(600.));
         s.bounds("Blocked (0)");
         s.bounds("Building (0)");

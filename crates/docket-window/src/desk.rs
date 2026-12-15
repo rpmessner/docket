@@ -1,5 +1,5 @@
 //! Layout is orthogonal to navigation: shrinking never sends a view-change event.
-use crate::{Shell, navigation};
+use crate::{Shell, navigation, theme::Theme};
 use gpui::px;
 
 docket_fsm::machine! {
@@ -530,12 +530,30 @@ impl Shell {
             self.screen
         }
     }
+    /// Window-relative drag coordinate, independent of panel decoration.
+    pub(super) fn split_x(&self) -> u32 {
+        self.divider.width(u32::from(self.size.width))
+    }
+    pub(super) fn single_width(&self) -> u32 {
+        u32::from(self.size.width).saturating_sub(Theme::SINGLE_TRIM)
+    }
+    pub(super) fn ticket_frame_width(&self) -> u32 {
+        self.split_x().saturating_sub(Theme::SPLIT_TRIM)
+    }
     pub(super) fn ticket_width(&self) -> u32 {
-        let width = u32::from(self.size.width);
         if self.split_visible() {
-            self.divider.width(width)
+            self.ticket_frame_width().saturating_sub(Theme::BORDERS)
         } else {
-            width
+            self.single_width()
+        }
+    }
+    pub(super) fn decision_width(&self) -> u32 {
+        if self.split_visible() {
+            u32::from(self.size.width)
+                .saturating_sub(self.split_x())
+                .saturating_sub(Theme::SPLIT_TRIM + Theme::BORDERS)
+        } else {
+            self.single_width()
         }
     }
 }
