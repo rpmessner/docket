@@ -274,7 +274,16 @@ impl Shell {
                 s.open_repo_badge(index, cx);
             }))
     }
+    fn marked_name(name: &str, label: Div, t: Theme) -> Div {
+        let mark = t.mark(name).map(crate::hit!(format!(
+            "project mark {name} {}",
+            name.chars().next().unwrap_or_default()
+        )));
+        row().min_w_0().gap(px(9.)).child(mark).child(label)
+    }
+
     fn project_label(&self, choice: &Choice, t: Theme, cx: Option<&Context<Self>>) -> Div {
+        let name = choice.label();
         let mut target = None;
         let mut warning = false;
         let counts = match choice {
@@ -284,27 +293,26 @@ impl Shell {
                     counts[0] = counts[0].saturating_add(self.waiting_count(i));
                     counts[2] = counts[2].saturating_add(self.pull_count(i).unwrap_or_default());
                 }
-                counts
+                return Self::project_badges(&name, counts, false, t);
             }
             Choice::Project(root) if self.parked(root) => [0; 4],
             Choice::Project(root) => {
-                let Some((i, repo)) = self
+                if let Some((i, repo)) = self
                     .model
                     .as_ref()
                     .and_then(|m| m.repos.iter().enumerate().find(|(_, r)| &r.root == root))
-                else {
-                    return Self::project_badges(&choice.label(), [0; 4], false, t);
-                };
-                if !repo.lists_pulls()
-                    || (!repo.watched() && self.coordinator_warning(root).is_some())
                 {
-                    warning = true;
+                    warning = !repo.lists_pulls()
+                        || (!repo.watched() && self.coordinator_warning(root).is_some());
+                    target = cx.map(|cx| (i, cx));
+                    self.project_counts(i)
+                } else {
+                    [0; 4]
                 }
-                target = cx.map(|cx| (i, cx));
-                self.project_counts(i)
             }
         };
-        Self::project_count(&choice.label(), counts, warning, t, target)
+        let label = Self::project_count(&name, counts, warning, t, target);
+        Self::marked_name(&name, label, t)
     }
     pub(crate) fn project_badges(name: &str, counts: [usize; 4], warning: bool, t: Theme) -> Div {
         Self::project_count(name, counts, warning, t, None)
@@ -320,7 +328,13 @@ impl Shell {
         row()
             .min_w_0()
             .gap_1()
-            .child(div().min_w_0().truncate().child(name.to_owned()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .map(crate::hit!(format!("project text {name}")))
+                    .child(name.to_owned()),
+            )
             .when(warning, |d| {
                 d.child(div().text_color(rgb(t.needs_you)).child("!"))
             })
@@ -377,7 +391,9 @@ impl Shell {
                     if !self.all_projects() && model.parked.contains(&repo.root) {
                         div().child("Projects")
                     } else if !self.all_projects() && model.repos.len() <= 5 {
-                        div().min_w_0().truncate().child(current.label())
+                        let name = current.label();
+                        let label = div().min_w_0().truncate().child(name.clone());
+                        Self::marked_name(&name, label, t)
                     } else {
                         self.project_label(&current, t, None)
                     },
