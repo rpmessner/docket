@@ -3,6 +3,7 @@ use super::{
     action::State as Phase,
     decisions::{Click, Decision, Reviewed, Target},
 };
+use crate::theme::Icon;
 use crate::theme::Theme;
 use docket_core::remote::{Card, Notice, Outcome};
 use docket_core::{
@@ -141,10 +142,30 @@ impl Shell {
                 ]
             }))
         });
-        let label = local.map_or_else(|| "Local".into(), |n| format!("Local  {n}"));
+
+        #[cfg(test)]
+        let local_label = local
+            .as_ref()
+            .map_or_else(|| "Local".to_owned(), |n| format!("Local  {n}"));
         let mut bar = row().flex_none().gap_1().child(
-            t.button("machine-local", label, selected.is_none())
+            t.button_frame("machine-local", false)
+                .items_center()
+                .gap(px(9.))
+                .bg(rgb(if selected.is_none() {
+                    t.border
+                } else {
+                    t.chrome
+                }))
+                .border_0()
+                .rounded(px(7.))
+                .h(px(28.))
+                .text_color(rgb(t.foreground))
+                .child(Icon::Monitor.draw(15., t.foreground))
+                .child("Local")
+                .child(Theme::spot(t.colors[1]))
+                .when_some(local.filter(|n| n != "0"), |b, n| b.child(t.dot(n)))
                 .map(crate::hit!("Local machine"))
+                .map(crate::hit!(local_label))
                 .px_2()
                 .on_click(cx.listener(|s, _, w, cx| s.switch(None, w, cx))),
         );
@@ -174,7 +195,18 @@ impl Shell {
                 .and_then(|m| self.machines.sessions.get(&m.key));
             let label = session.map_or_else(|| name.clone(), |s| format!("{name}  {}", total(s)));
             buttons = buttons.child(
-                t.button(("machine", i), label, selected.as_ref() == Some(&name))
+                t.button_frame(("machine", i), false)
+                    .gap_2()
+                    .h(px(28.))
+                    .border_0()
+                    .bg(rgb(if selected.as_ref() == Some(&name) {
+                        t.border
+                    } else {
+                        t.chrome
+                    }))
+                    .child(Icon::Server.draw(15., t.muted))
+                    .map(crate::hit!(label.clone()))
+                    .child(label)
                     .map(crate::hit!(name.clone()))
                     .px_2()
                     .flex_none()
@@ -685,7 +717,25 @@ fn status(d: &Decision) -> String {
     }
 }
 fn feedback(mut card: Div, d: &Decision, t: Theme, cx: &Context<Shell>, editable: bool) -> Div {
-    card = card.child(line(status(d)));
+    let color = match d.phase {
+        Phase::Sent | Phase::Retiring => t.colors[0],
+        Phase::Confirmed
+            if matches!(
+                d.result,
+                Some(Outcome::Confirmed {
+                    notice: Notice::Failed | Notice::Unknown,
+                    ..
+                })
+            ) =>
+        {
+            t.needs_you
+        }
+        Phase::Confirmed => t.closed,
+        Phase::Refused => t.colors[2],
+        Phase::Draft => t.muted,
+        Phase::Changed | Phase::Retryable | Phase::Unknown => t.needs_you,
+    };
+    card = card.child(line(status(d)).text_color(rgb(color)));
     if !editable && !d.text.is_empty() {
         let text = d.text.clone();
         card =

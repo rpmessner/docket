@@ -1,5 +1,6 @@
 use super::{Action, Preview};
 use crate::backlog::Place::Go;
+use crate::theme::Icon;
 use crate::{Event, Shell, theme::Theme};
 use docket_core::{
     Repository, Ticket, TicketType,
@@ -102,9 +103,12 @@ fn column() -> Div {
 impl Shell {
     pub(crate) fn go_heading(name: &'static str) -> Div {
         div()
-            .px_3()
-            .pt_3()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .flex()
+            .items_center()
+            .h(px(30.))
+            .px(px(8.))
+            .text_size(px(11.5))
+            .font_weight(gpui::FontWeight::MEDIUM)
             .map(crate::hit!(name))
             .child(name)
     }
@@ -238,7 +242,7 @@ impl Shell {
             div()
                 .px_3()
                 .py_1()
-                .text_color(rgb(t.foreground))
+                .text_color(rgb(t.needs_you))
                 .map(crate::hit!(message))
                 .child(message)
         })
@@ -291,8 +295,8 @@ impl Shell {
                     .id(SharedString::from(format!("stalled-{id}")))
                     .map(crate::hit!(format!("unclaimed {id}")))
                     .cursor_pointer()
-                    .text_color(rgb(t.foreground))
-                    .hover(|d| d.underline().text_color(rgb(t.accent)))
+                    .text_color(rgb(t.accent))
+                    .hover(Styled::underline)
                     .child(GoText.plain(cx, format!("{id} · {}", row.title)))
                     .children(go)
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -310,7 +314,7 @@ impl Shell {
             .when_some(warning, |c, text| {
                 c.child(
                     div()
-                        .text_color(rgb(t.foreground))
+                        .text_color(rgb(t.needs_you))
                         .child(GoText.plain(cx, text)),
                 )
             })
@@ -340,8 +344,8 @@ impl Shell {
                                 .id(SharedString::from(format!("blocked-{id}")))
                                 .map(crate::hit!(format!("blocked go {id}")))
                                 .cursor_pointer()
-                                .text_color(rgb(t.foreground))
-                                .hover(|d| d.underline().text_color(rgb(t.accent)))
+                                .text_color(rgb(t.accent))
+                                .hover(Styled::underline)
                                 .child(GoText.plain(cx, format!("{id} · {}", ticket.title)))
                                 .children(super::wording(ticket).label)
                                 .on_click(cx.listener(move |s, _, _, cx| {
@@ -372,7 +376,7 @@ impl Shell {
             .map(crate::hit!(format!("{label} {id}")))
             .cursor_pointer()
             .text_color(rgb(t.foreground))
-            .hover(|d| d.underline().text_color(rgb(t.accent)))
+            .hover(Styled::underline)
             .child(GoText.plain(cx, row.ticket.title.clone()))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.decision_transition(Event::Pick, Some(id.clone())).is_ok() {
@@ -386,12 +390,21 @@ impl Shell {
                 div()
                     .text_xs()
                     .text_color(rgb(if row.warning.is_some() {
-                        t.foreground
+                        t.needs_you
                     } else {
                         t.muted
                     }))
                     .child(GoText.plain(cx, format!("{} · {label}", row.ticket.id)))
-                    .children(go),
+                    .when_some(go, |d, label| {
+                        d.child(
+                            line()
+                                .gap_1()
+                                .items_center()
+                                .text_color(rgb(t.closed))
+                                .child(Icon::Approved.draw(13., t.closed))
+                                .child(label),
+                        )
+                    }),
             )
             .child(title)
             .when_some(
@@ -416,7 +429,7 @@ impl Shell {
             .when_some(row.warning.clone(), |c, text| {
                 c.child(
                     div()
-                        .text_color(rgb(t.foreground))
+                        .text_color(rgb(t.needs_you))
                         .child(GoText.plain(cx, text)),
                 )
             })
@@ -490,12 +503,21 @@ impl Shell {
                 .px_3()
                 .pt_2()
                 .when_some(receipt, |bar, saved| {
-                    bar.child(line().child(saved.message()).child(Self::go_undo(t, cx)))
+                    bar.child(
+                        line()
+                            .text_color(rgb(t.closed))
+                            .child(saved.message())
+                            .child(Self::go_undo(t, cx)),
+                    )
                 })
                 .when_some(self.go.error.clone(), |bar, message| {
                     bar.child(
                         div()
-                            .text_color(rgb(t.foreground))
+                            .flex()
+                            .gap_1()
+                            .items_center()
+                            .text_color(rgb(t.colors[2]))
+                            .child(Icon::Error.draw(13., t.colors[2]))
                             .map(crate::hit!(message.clone()))
                             .child(message),
                     )
@@ -515,7 +537,9 @@ impl Shell {
             .map(crate::hit!(format!("read go {id}")))
             .cursor_pointer()
             .text_color(rgb(t.foreground))
-            .hover(|d| d.underline().text_color(rgb(t.accent)))
+            .text_size(px(13.))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .hover(Styled::underline)
             .child(GoText.plain(cx, ticket.title.clone()))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.decision_transition(Event::Pick, Some(target.clone()))
@@ -536,11 +560,15 @@ impl Shell {
     ) -> Div {
         let id = &ticket.id;
         let go = super::wording(ticket);
-        let done = go.label.is_some();
+
         let state = graph::state(repo, ticket, self.live.as_ref());
-        let mut actions = div().flex().flex_wrap().gap_2();
+        let needs_you = go.label.is_none();
+        let mut actions = div().flex().flex_wrap().items_center().gap_2();
         if let Some(label) = go.label {
-            actions = actions.child(label).child(Self::go_undo(t, cx));
+            actions = actions
+                .child(Icon::Approved.draw(13., t.closed))
+                .child(div().text_color(rgb(t.closed)).child(label))
+                .child(Self::go_undo(t, cx));
         } else {
             let mark = Action::Mark(index, id.clone());
             actions = actions
@@ -558,12 +586,14 @@ impl Shell {
         let title = Self::go_title(ticket, t, cx);
         let meta = line()
             .text_xs()
-            .text_color(rgb(t.muted))
+            .text_color(rgb(t.accent))
+            .font_family(crate::theme::mono(cx))
+            .text_size(px(11.5))
             .child(GoText.plain(cx, format!("{id} · {age}")))
             .when(stale_claim(ticket, self.live.as_ref()), |m| {
                 m.child(
                     div()
-                        .text_color(rgb(t.foreground))
+                        .text_color(rgb(t.needs_you))
                         .child(GoText.plain(cx, "Stale claim")),
                 )
             });
@@ -574,7 +604,12 @@ impl Shell {
                 c.child(
                     div()
                         .truncate()
-                        .text_color(rgb(t.muted))
+                        .text_color(rgb(if state == State::Building {
+                            t.colors[0]
+                        } else {
+                            t.colors[2]
+                        }))
+                        .text_size(px(11.5))
                         .child(GoText.plain(cx, wait)),
                 )
             })
@@ -591,19 +626,31 @@ impl Shell {
                 div()
                     .truncate()
                     .text_color(rgb(t.muted))
+                    .text_size(px(12.))
                     .child(GoText.plain(cx, why(&ticket.body))),
             );
         let row = column()
-            .p_3()
+            .px(px(8.))
+            .py(px(6.))
+            .rounded(px(7.))
             .when(
-                !done && state == State::Ready && !matches!(self.go.preview, Preview::Off),
-                |r| r.border_l_2().border_color(rgb(t.foreground)),
+                needs_you && state == State::Ready && !matches!(self.go.preview, Preview::Off),
+                |r| r.bg(rgb(t.wash(t.accent, 9))),
             )
-            .child(detail)
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(div().flex_1().child(detail))
+                    .when(needs_you, |d| {
+                        d.child(t.pill(t.needs_you).child("Needs you"))
+                    }),
+            )
             .child(actions);
         column()
-            .border_b_1()
-            .border_color(rgb(t.border))
+            .px_2()
+            .py_1()
             .child(row)
             .when_some(self.park_field(id, (&repo.root, Go), t, cx), |d, f| {
                 d.child(f.px_3().pb_2())

@@ -1,4 +1,5 @@
 //! Keep the column headings outside the single scrolling stack of project rows.
+use crate::theme::Icon;
 use crate::{Event, Shell, list::mode, overview::Item, theme::Theme};
 use docket_core::graph::{
     EpicGroup, State,
@@ -277,7 +278,7 @@ const COLUMN_GAP: f32 = 12.;
 const CARD_GAP: f32 = 8.;
 const LINE_HEIGHT: f32 = 19.;
 const STRIPE_WIDTH: f32 = 3.;
-const DOT_SIZE: f32 = 8.;
+
 const BAR_MAX_FRACTION: f32 = 0.3;
 const BAR_WIDTH: f32 = 160.;
 const BAR_HEIGHT: f32 = 6.;
@@ -306,14 +307,19 @@ impl Theme {
         div()
             .id(label)
             .map(crate::hit!(label))
-            .text_xs()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(if active { self.accent } else { self.border }))
-            .text_color(rgb(if active { self.accent } else { self.foreground }))
-            .when(active, |d| d.bg(rgb(self.surface)))
+            .flex()
+            .items_center()
+            .text_size(px(11.5))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .h(px(22.))
+            .px(px(7.))
+            .rounded(px(6.))
+            .text_color(rgb(if active { self.accent } else { self.muted }))
+            .bg(rgb(if active {
+                self.wash(self.accent, 14)
+            } else {
+                self.surface
+            }))
             .whitespace_nowrap()
             .cursor_pointer()
             .hover(|d| d.underline().border_color(rgb(self.accent)))
@@ -375,7 +381,7 @@ impl Theme {
         let cards = column().flex_col().gap(px(CARD_GAP)).children(
             cell.cards
                 .iter()
-                .map(|card| self.card(card, self.color(state), repo, shell, cx)),
+                .map(|card| self.card(card, state, repo, shell, cx)),
         );
         let hidden = cell.count.saturating_sub(cell.cards.len());
         if hidden == 0 {
@@ -411,21 +417,26 @@ impl Theme {
             if !mode.visible(header.state) {
                 continue;
             }
+            #[cfg(test)]
             let label = format!("{} ({})", header.title, header.count);
             headings = headings.child(
                 div()
                     .flex()
                     .map(crate::hit!(label.clone()))
                     .items_center()
-                    .gap_2()
+                    .gap(px(7.))
+                    .px(px(8.))
+                    .h(px(26.))
+                    .text_size(px(11.5))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(color))
+                    .child(self.state_mark(header.state))
+                    .child(header.title.to_string())
                     .child(
                         div()
-                            .size(px(DOT_SIZE))
-                            .flex_none()
-                            .rounded_full()
-                            .bg(rgb(color)),
-                    )
-                    .child(label),
+                            .text_color(rgb(self.muted))
+                            .child(header.count.to_string()),
+                    ),
             );
         }
         headings
@@ -572,6 +583,10 @@ impl Theme {
         let title = div()
             .min_w_0()
             .truncate()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(Icon::Layers.draw(13., self.muted))
             .child(Board.plain(cx, name.to_owned()));
         let mut heading = columns().py_1().items_center();
         if let Some(id) = row.epic_id {
@@ -604,11 +619,12 @@ impl Theme {
     fn card(
         self,
         card: &Card<'_>,
-        color: u32,
+        state: State,
         repo: &docket_core::Repository,
         shell: &Shell,
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
+        let color = self.color(state);
         let id = card.ticket.id.clone();
         let waiting = card.waiting;
         let stopped = card.ticket.status() != docket_core::Status::Closed
@@ -625,7 +641,8 @@ impl Theme {
                 crate::menu::Subject::Board(root.clone(), id.clone()),
             ))
             .on_mouse_down(gpui::MouseButton::Left, Board.padding(cx))
-            .rounded_md()
+            .rounded(px(7.))
+            .text_size(px(13.))
             .bg(rgb(self.surface))
             .when(
                 shell.ticket_id() == Some(&id) && !shell.selection.active(Board),
@@ -634,7 +651,7 @@ impl Theme {
             .border_l(px(STRIPE_WIDTH))
             .border_color(rgb(color))
             .px_2()
-            .py_2()
+            .py(px(6.))
             .cursor_pointer()
             .when(!shell.selection.active(Board), |card| {
                 card.hover(|s| s.bg(rgb(self.border)))
@@ -679,7 +696,8 @@ impl Theme {
                     .when(!waiting, |d| {
                         d.children(Shell::go_marker(repo, &card.ticket.id, self))
                     })
-                    .children(shell.badge(repo, &card.ticket.id, self, cx)),
+                    .children(shell.badge(repo, &card.ticket.id, self, cx))
+                    .child(self.state_mark(state)),
             )
     }
 
@@ -689,7 +707,8 @@ impl Theme {
         let full = card.detail.clone();
         let compact = card.compact.clone();
         div()
-            .text_xs()
+            .text_size(px(11.5))
+            .font_family(crate::theme::mono(cx))
             .line_height(px(LINE_HEIGHT))
             .text_color(rgb(self.muted))
             .child(

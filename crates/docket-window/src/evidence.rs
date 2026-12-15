@@ -341,7 +341,7 @@ impl Shell {
                     .min_h_0()
                     .overflow_y_scroll()
                     .when_some(preview.error.clone(), |d, error| {
-                        d.child(div().text_color(rgb(t.foreground)).child(error))
+                        d.child(div().text_color(rgb(t.colors[2])).child(error))
                     })
                     .children(self.render_page(preview, None, true, t, cx)),
             )
@@ -380,7 +380,7 @@ impl Shell {
     }
     pub(super) fn preview_view(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         if let Some(error) = &self.desk.preview.error {
-            return Some(div().text_color(rgb(t.foreground)).child(error.clone()));
+            return Some(div().text_color(rgb(t.colors[2])).child(error.clone()));
         }
         self.render_page(&self.desk.preview, self.desk.question.clone(), false, t, cx)
     }

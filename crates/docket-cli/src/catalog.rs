@@ -149,10 +149,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "pull show",
         "Check the live pull and show watched approval history.",
         "<url>",
-        "Local watch receipts do not report merge state. The live verdict is a preview,\nnot merge permission. For repos with tickets verify the answered question.",
+        "Only an owner receipt for the exact open URL and current head counts.\nQuestions and legacy watch receipts are history only.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
-        "Top-level approved is watched history. verdict checks the live head for repos and watch entries."
+        "version, pull, head, approved and reason. Require version 1, exact URL and head, approved true and reason owner_approved."
     ),
     command!(
         Read,
@@ -542,14 +542,14 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "hold",
         "Record why approved work is waiting.",
-        "<id> --reason <text> [--waits-on owner|<ticket-id>|<question-id>|<step-id>] | --list",
-        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
+        "<id> --reason <text> [--waits-on owner|<ticket-id>|<question-id>|<step-id>|<pull-request-url>] | --list",
+        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nFor approval, wait on the open pull request URL, not owner. After merge or close, run docket pull show <url> to clear the hold.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
         &[
             ("--reason", "TEXT", "What needs to happen."),
             (
                 "--waits-on",
                 "TARGET",
-                "owner or an open ticket, question or step in a configured repo."
+                "owner, a ticket, question or step ID, or a GitHub pull request URL."
             ),
             ("--list", "", "Show active holds.")
         ],
@@ -676,7 +676,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "step create",
         "Request an owner action.",
         "INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]...",
-        "Run from the asking Herdr terminal. Use one line per field.",
+        "Run from the asking Herdr terminal. Use one line per field.\nFor pull approval, use docket hold <id> --reason <text> --waits-on <pull-request-url> instead.",
         &[
             ("--then", "TEXT", "What you will do next."),
             ("--ticket", "ID", "Any non-closed ticket."),

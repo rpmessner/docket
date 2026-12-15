@@ -1,3 +1,4 @@
+pub(super) mod wording;
 use crate::{CliError, output};
 use docket_core::{
     coordinator::Config,
@@ -26,6 +27,7 @@ fn lookup(url: &str) -> Result<(String, Verdict), Verdict> {
     let config = Config::read().map_err(|_error| Verdict::Unavailable)?;
     let store = Store::resolve(url, &config)?;
     let command = forge::command(&["pr", "view", url, "--json", "url,state,headRefOid"]);
+    let started = std::time::SystemTime::now();
     let bytes = forge::response(docket_platform::checkout::run(
         store.checkout(),
         None,
@@ -43,7 +45,11 @@ fn lookup(url: &str) -> Result<(String, Verdict), Verdict> {
     }
     let reason = match live.state.as_str() {
         "OPEN" => store.check(&live.head_ref_oid),
-        "CLOSED" | "MERGED" => Verdict::Closed,
+        "CLOSED" | "MERGED" => {
+            let _cleanup =
+                docket_core::Repository::retire_pull_holds(store.checkout(), url, started);
+            Verdict::Closed
+        }
         _ => return Err(Verdict::Unavailable),
     };
     Ok((live.head_ref_oid, reason))
@@ -58,30 +64,7 @@ struct Report<'a> {
     reason: Verdict,
 }
 
-#[derive(Serialize)]
-#[serde(untagged)]
-enum History<'a> {
-    Found(&'a Approval),
-    Missing { pull: &'a str, approved: bool },
-}
-
-#[derive(Serialize)]
-struct Show<'a> {
-    approval_store: &'static str,
-    #[serde(flatten)]
-    history: History<'a>,
-    verdict: Report<'a>,
-}
-
 pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
-    let record = Approval::read(url)?;
-    let history = record.as_ref().map_or(
-        History::Missing {
-            pull: url,
-            approved: false,
-        },
-        History::Found,
-    );
     let (head, reason) = match lookup(url) {
         Ok((head, reason)) => (Some(head), reason),
         Err(reason) => (None, reason),
@@ -94,14 +77,10 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         reason,
     };
     if json {
-        output::json(&Show {
-            approval_store: "watch",
-            history,
-            verdict,
-        })
+        output::json(&verdict)
     } else {
         let mut out = io::stdout().lock();
-        if let History::Found(record) = history {
+        if let Some(record) = Approval::read(url)? {
             writeln!(out, "{url}: legacy window approval at {}", record.at)
                 .map_err(CliError::Stdout)?;
         }

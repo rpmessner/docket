@@ -401,7 +401,7 @@ fn one_needs_you_count_opens_the_breakdown() {
 }
 
 #[test]
-fn pull_decisions_do_not_use_ticket_status_colours() {
+fn mergeable_pull_uses_the_ready_colour() {
     let mut s = Session::sized(658., 689.);
     s.ask(None);
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
@@ -418,10 +418,16 @@ fn pull_decisions_do_not_use_ticket_status_colours() {
         )
     });
     let frame = image::load_from_memory(&png).unwrap().into_rgb8();
-    for color in colors {
-        let [_, r, g, b] = color.to_be_bytes();
-        assert!(!frame.pixels().any(|p| p.0 == [r, g, b]), "{color:x}");
-    }
+    let [_, ready, _] = colors;
+    let [_, r, g, b] = ready.to_be_bytes();
+    // Count the vertical card stripe, not a connection dot in the header.
+    assert!(
+        frame
+            .rows()
+            .filter(|row| row.clone().any(|p| p.0 == [r, g, b]))
+            .count()
+            > 80
+    );
 }
 
 #[test]
@@ -640,11 +646,7 @@ fn all_projects_keeps_ticket_project_and_routes_decisions() {
     s.hit("Approve");
     s.draw();
     let other = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
-    assert!(other.list().expect("cards").iter().any(|q| q.approves(
-        "https://github.com/demo/beta/pull/7",
-        HEAD,
-        false
-    )));
+    assert_approved(&other, "https://github.com/demo/beta/pull/7", HEAD);
     assert_eq!(store.list().expect("alpha").len(), 1);
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
 }

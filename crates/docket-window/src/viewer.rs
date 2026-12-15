@@ -179,14 +179,17 @@ impl Shell {
     fn viewer_toolbar(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         let v = self.viewer.as_ref()?;
         let button = |id: &'static str, label: &str, event| {
-            t.button(id, label.into(), false)
+            t.compact_button(id, label.into(), false)
+                .flex_none()
                 .on_click(cx.listener(move |s, _, _, cx| s.viewer_input(event, cx)))
         };
+        let path = v.path()?;
+        let (options, name) = self.design_toolbar(path, t, cx).unzip();
         let caption = format!(
             "{} of {}   ·   {}",
             v.index.saturating_add(1),
             v.paths.len(),
-            v.path()?
+            name.as_deref().unwrap_or(path)
         );
         let narrow = self.size.width < px(860.) || self.split_visible();
         let bar = div()
@@ -195,7 +198,10 @@ impl Shell {
             .flex_wrap()
             .gap_2()
             .p_2()
-            .bg(rgb(t.surface))
+            .bg(rgb(t.chrome))
+            .text_size(px(11.5))
+            .text_color(rgb(t.muted))
+            .children(options)
             .when(narrow, |bar| {
                 bar.gap_1()
                     .child(div().w_full().px_2().py_1().child(caption.clone()))
@@ -217,7 +223,7 @@ impl Shell {
             .child(button("fit", "Fit", Event::Reset))
             .child(button("larger", "+", Event::Enlarge))
             .child(
-                t.button(
+                t.compact_button(
                     "external",
                     match v.gallery {
                         Gallery::Files(..) => "Open in image viewer",
@@ -370,7 +376,9 @@ impl Shell {
                     }),
                 )
                 .child(bar)
-                .children(v.error.clone())
+                .when_some(v.error.clone(), |d, error| {
+                    d.child(div().px_2().text_color(rgb(t.colors[2])).child(error))
+                })
                 .child(
                     div()
                         .flex()

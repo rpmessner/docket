@@ -223,7 +223,7 @@ create a history entry. Typing or changing the filter does not. Keep the list po
 20. (user) Answering in the window writes the answer to the file first, then sends it to the asking
     session's terminal through Herdr. The file is the record; the message only wakes the asker. If the
     send fails, the answer is still recorded, the card says it was not delivered, and `wait` still returns.
-21. (agent call) A recorded approval of a merge question is what allows a merge. The global hook blocks
+21. (legacy; superseded by [single approval](pull-approval.md)) Before cutover the global hook blocks
     `gh pr merge` unless `docket question ls --json` reports an accepted `confirm` question with that
     exact pull request URL in evidence. The final `accept` history entry's optional `head` must equal
     the full current GitHub `headRefOid`. No earlier entry counts after reopening. Headless records
@@ -281,8 +281,8 @@ Rules, in the owner's terms:
     repeat an attempted send. Missing Herdr never undoes an answer. The interim tickets view inside
     Herdr is retired at cutover.
 22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
-    checkout. GitHub stays the source of truth. For `repos`, Approve records an accepted confirm question
-    about the pull request in one click, reusing an open, unambiguous confirmation for its URL.
+    checkout. GitHub stays the source of truth. Approve writes one [receipt](pull-approval.md)
+    for this URL and head. It does not answer or create a question.
     On both `repos` and `watch`, save the displayed head. Any change, even a clean base update,
     makes the pull wait again, including its badge and notices. Show “Approved at an earlier version”
     and the number of new commits (GitHub compare `ahead_by` from the last approved head). If the
@@ -328,19 +328,10 @@ Rules, in the owner's terms:
     Show only a resolved coordinator's name in the status line, never Start or Choose controls.
     Preserve the normal split preference.
 
-    Watched Approve publishes once per head (`pulls/<owner>/<repo>/<number>/<head>.json`), leaving
-    the old `<number>.json` readable, before sending the coordinator a pointer. Unlike decision 21,
-    this is never a question. Read `docket pull show <url> --json` before merging a watched
-    pull. Require `approved: true`, `by: "owner"`, `source: "window"`, a timestamp `at`,
-    `kind: "confirm"`, `status: "answered"`, `answer: "accept"`, exact `pull` and that URL
-    alone in `evidence`, and `head` equal to GitHub's current head. The top-level fields report
-    the latest local receipt. JSON always includes `approval_store: "watch"` on success.
-    A merge does not change that result: a receipt still gives `approved: true`; no receipt
-    gives `approved: false` even if a question approved the merged head. Neither value
-    reports merge state or authorizes another merge. The separate [`verdict`](pull-approval.md)
-    checks a v1 receipt against the live pull. Invalid records fail. Neither a
-    message nor a successful exit alone authorizes merging. This trusts local files, not
-    authenticated authorship. It does not change external merge hooks.
+    Watched Approve writes only to the local data directory, never the checkout.
+    Both stores use the same [live verdict](pull-approval.md#contract-for-the-guards).
+    Legacy history, a message or a successful exit alone never authorizes merging.
+    Refuse agent merges for watch-only targets until both guards pass identical tests.
 
 22d. While the window runs, new open questions and unapproved pull requests raise normal desktop
     notifications with the repo and title (plus the pull number). Startup sends at most one count
@@ -434,7 +425,7 @@ Screen states and their words:
     Open → Done or Cannot do (reason required) publishes before notifying the coordinator;
     Open → Withdrawn is for the asker and sends nothing. All three outcomes are final.
     Read each active `--waits-on owner` hold as a step keyed by ticket and hold timestamp.
-    A hold targeting a question or step ID never adds a step. On resolution of an owner hold,
+    A hold targeting a question, step or pull request never adds a step. On resolution of an owner hold,
     save its history before retiring that exact hold under the shared writer lock. Until
     then it follows the hold rules in 33a. Steps never add to the Work approvals badge.
 
@@ -497,7 +488,7 @@ Screen states and their words:
     show ready approvals and live builds for approved work. See decision 39 for the order
     shared with `stalled` and the evidence available to each reader.
 
-    `docket hold ID --reason TEXT [--waits-on owner|ID]` records a coordinator's statement,
+    `docket hold ID --reason TEXT [--waits-on owner|ID|PULL_URL]` records a coordinator's statement,
     never approval. The shared `hold/<ticket-id>` file stores the reason, target (`rescope`
     by default), session address, UTC time and effective approval timestamp. `release ID`
     removes it, not Go. `hold --list --json` shows active holds. (docket-lpu)
@@ -506,6 +497,15 @@ Screen states and their words:
     step. Name the ask. Also refuse instructions beginning with waits, waiting, blocked or
     pending (case insensitive). The owner needs what to do and what to expect. Use `step
     create --copy` without a hold for a command to copy.
+
+    (docket-axl) The open pull request is the only approval request. Refuse owner holds
+    and step instructions asking to approve or merge a pull request, including numbered
+    references. Keep existing steps. Accept a canonical GitHub pull URL as `waits_on`
+    without fetching it. Report the URL in both lists and `pickup: held` on the Go queue.
+    Only `pull show` sees explicit MERGED or CLOSED evidence. Apply that observation
+    across both local scans in the resolved main checkout, skipping replacement holds
+    and holds written during lookup. Cleanup never changes the pull verdict or output.
+    Without that read, do not infer closure from approval, absence or elapsed time.
 
     `waits_on` may instead name an open question or step in a configured repo. Keep `reason`
     as the coordinator's note. Join `ask_text` (question title or step instruction) on read,
@@ -516,6 +516,7 @@ Screen states and their words:
     | --- | --- |
     | Agent releases the hold | Remove immediately |
     | Held ticket closes | Remove after confirmation |
+    | `pull show` observes the awaited pull merged or closed | Remove after confirmation |
     | Awaited ticket closes in a configured repo | Remove after confirmation |
     | Awaited question answered or withdrawn, or step done, cannot do or withdrawn | Remove after confirmation |
     | Owner marks the hold’s step Done or Cannot do | Save outcome, then remove immediately in the main checkout |
@@ -664,6 +665,8 @@ Screen states and their words:
     `docket go ID --clear --owner` before editing. Never dispatch a parked ticket. Undo cannot
     park over a later mark or restore a revoked mark. Use owner triage, not `update --status
     deferred`, to park directly marked work.
+
+    See [Work approval](work-approval.md) for the proposed filing rules and cards that replace the reason preview.
 
     (docket-s2p) New is a subset of Backlog, not a third status. Filing without approval
     requests a decision. Lead Work approvals with **New, needs your decision**, including epics. Show
@@ -859,15 +862,20 @@ Screen states and their words:
     still switches projects normally. Decisions and Show decisions use one total;
     labelled tabs show the breakdown in plain numbers. Answered never adds to it.
 
-    Reserve ticket status colours for these meanings. Other messages, controls and
-    counts use text, neutral tones or the interface accent, not status colours.
+    The window uses Omarchy colours and Herdr-style status marks. Keep a word or
+    shape with each signal. Ticket and pull cards keep a 3 px stripe. The active
+    tab joins the sheet; decision tabs use a selected fill. Counts share one role.
 
-    | Theme role | Meaning | Uses |
+    | Omarchy source | Meaning | Uses |
     | --- | --- | --- |
-    | Red (pink) | Blocked | Blocked tickets and open blocking edges |
-    | Green | Ready | Ready tickets |
-    | Yellow | Building | Work in progress |
-    | Closed (blue) | Done | Closed tickets and the completed share of progress |
+    | Orange | Needs you | Counts, waiting decisions, warnings and idle time |
+    | Yellow | Working | Building, pending checks and retries |
+    | Green | Ready | Ready, mergeable, connected and added lines |
+    | Red | Stopped | Blocked, failed, conflicts, sent back, errors and removed lines |
+    | Foreground blend | Finished | Closed, approved, delivered and completed progress |
+    | Muted | Parked | Backlog, draft and inactive work |
+    | Accent | Action | Links, primary buttons, focus, selected filters and recommendations |
+    | Cyan | Identity | Project initial |
 
     (docket-dnc.37.25) Above five projects, show the same total on shortcuts.
     After pins, show other projects with work waiting, highest total first, then

@@ -1,0 +1,32 @@
+Geist.ttf — Geist variable, version 1.800, SIL OFL 1.1 (OFL.txt).
+https://github.com/google/fonts/blob/main/ofl/geist/Geist%5Bwght%5D.ttf
+https://github.com/google/fonts/blob/main/ofl/geist/OFL.txt
+
+github.svg — Simple Icons 13.21.0, CC0 1.0 (CC0.txt). GitHub retains its trademarks.
+https://registry.npmjs.org/simple-icons/-/simple-icons-13.21.0.tgz (package/icons/github.svg)
+
+Lucide Static 0.468.0, ISC (LUCIDE.txt), including Feather-derived work under MIT
+(FEATHER.txt, https://github.com/feathericons/feather/blob/v4.29.2/LICENSE).
+Source: https://registry.npmjs.org/lucide-static/-/lucide-static-0.468.0.tgz
+Files under package/icons/:
+archive.svg
+check.svg
+chevron-down.svg
+chevron-left.svg
+chevron-right.svg
+circle-check.svg
+clock.svg
+file-text.svg
+files.svg
+git-branch.svg
+git-compare.svg
+layers.svg
+loader-circle.svg
+messages-square.svg
+monitor.svg
+refresh-cw.svg
+server.svg
+square.svg
+square-pen.svg
+terminal.svg
+x.svg
