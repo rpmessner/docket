@@ -139,7 +139,8 @@ the registered apps. A rejected target launches nothing.
 
 M8. Keep Unix journal locking, 0600 creation, no-follow opens and inode-based
 rotation cursors. A journal failure must not block reading tickets. Preserve
-local note dates (`date +%F`) and system timezone semantics.
+local note dates (`date +%F`) and system timezone semantics. Both platforms
+use Jiff's `tz-system` and `tzdb-zoneinfo` features for note dates.
 
 Verify (Darwin): race appenders, rotate while following and check every event
 appears once. Refuse a symlink and exercise an unwritable directory. Compare
