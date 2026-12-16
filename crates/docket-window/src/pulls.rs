@@ -74,7 +74,8 @@ pub(super) struct Feed {
     sending: BTreeMap<(String, String), Receipt>,
     fix_errors: BTreeMap<(String, String), String>,
     fixes: BTreeMap<(String, String), docket_core::pull::sent_back::Record>,
-    merged: std::collections::BTreeSet<String>,
+    // Preserve the matching holder if the merge check beats the approval paste.
+    merged: BTreeMap<String, Option<String>>,
     // Reserve before dispatch; only a confirmed paste earns the card's receipt.
     advisory: BTreeMap<(String, String, String), bool>,
     pub(super) path: Option<OsString>,
@@ -280,6 +281,47 @@ impl Shell {
         }
         Ok(approvals)
     }
+    fn merge_holder(&self, root: &Path, url: &str, repo: &Repository) -> Option<String> {
+        let pull = self
+            .pulls
+            .listings
+            .get(root)?
+            .rows
+            .as_ref()?
+            .iter()
+            .find(|p| p.url == url)?;
+        let ticket = pull.ticket_hint(repo)?;
+        let holds = repo.observed_holds(&[]);
+        let mut linked = holds
+            .iter()
+            .filter(|(_, hold)| hold.waits_on.eq_ignore_ascii_case(url));
+        let (id, hold) = linked.next()?;
+        (id == ticket && linked.next().is_none()).then(|| hold.by.clone())
+    }
+
+    fn confirmed_merge(
+        &mut self,
+        root: &Path,
+        url: String,
+        repo: String,
+        number: u64,
+        tickets: Option<&Repository>,
+        cx: &Context<Self>,
+    ) {
+        // The approval paste and the forced listing race. The second
+        // completion sends; a repeated disappearance never does.
+        if !self.pulls.receipts.contains_key(&url) || self.pulls.merged.contains_key(&url) {
+            return;
+        }
+        let holder = tickets.and_then(|r| self.merge_holder(root, &url, r));
+        if let Some(Receipt::Sent(target)) = self.pulls.receipts.get(&url)
+            && holder.as_ref() != Some(target)
+        {
+            Self::wake(root, Some(target), delivery::Wake::Merged(repo, number), cx);
+        }
+        self.pulls.merged.insert(url, holder);
+    }
+
     fn previous_pulls(cache: &Cache) -> Vec<(String, u64)> {
         cache
             .rows
@@ -296,7 +338,7 @@ impl Shell {
         let previous = Self::previous_pulls(cache);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
-            let (repo, result, outcomes, approvals) = cx
+            let (repo, result, outcomes, approvals, tickets) = cx
                 .background_spawn(async move {
                     let mut approvals = None;
                     let result =
@@ -321,7 +363,17 @@ impl Shell {
                             }
                         }
                     }
-                    (repo, result, outcomes, approvals)
+                    let tickets = if !watched
+                        && outcomes
+                            .iter()
+                            .any(|(_, _, _, state)| matches!(state, Ok(forge::Outcome::Merged)))
+                        && let Ok(current) = Repository::load(&dir)
+                    {
+                        Some(current)
+                    } else {
+                        None
+                    };
+                    (repo, result, outcomes, approvals, tickets)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
@@ -351,19 +403,7 @@ impl Shell {
                     let notice = match state {
                         Ok(forge::Outcome::Open) => continue,
                         Ok(forge::Outcome::Merged) => {
-                            // The approval paste and the forced listing race. The second
-                            // completion sends; a repeated disappearance never does.
-                            if shell.pulls.receipts.contains_key(&url)
-                                && shell.pulls.merged.insert(url.clone())
-                                && let Some(Receipt::Sent(target)) = shell.pulls.receipts.get(&url)
-                            {
-                                Self::wake(
-                                    &root,
-                                    Some(target),
-                                    delivery::Wake::Merged(repo, n),
-                                    cx,
-                                );
-                            }
+                            shell.confirmed_merge(&root, url, repo, n, tickets.as_ref(), cx);
                             continue;
                         }
                         Ok(forge::Outcome::Closed) => delivery::Wake::Closed(repo, n),
@@ -606,7 +646,8 @@ impl Shell {
                     return;
                 }
                 if let Receipt::Sent(target) = &receipt
-                    && shell.pulls.merged.contains(&url)
+                    && let Some(holder) = shell.pulls.merged.get(&url)
+                    && holder.as_ref() != Some(target)
                     && let Some(repo) = forge::repository_name(&url)
                 {
                     Self::wake(

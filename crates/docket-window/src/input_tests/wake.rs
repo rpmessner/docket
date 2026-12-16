@@ -1066,6 +1066,51 @@ esac"#;
     );
 }
 #[test]
+fn held_merge() {
+    if !isolated("held_merge") {
+        return;
+    }
+    let url = "https://github.com/demo/alpha/pull/7";
+    for (by, waits_on, expected) in [
+        ("t42", url, 1),
+        ("t99", "https://github.com/demo/alpha/pull/8", 1),
+        ("t99", url, 0),
+    ] {
+        let mut s = Session::open();
+        let root = s.dir.path().join("alpha");
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+            .unwrap();
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .hold("test-1.1", "Await merge", waits_on, by, &[])
+            .unwrap();
+        stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+        reload_override(&mut s);
+        s.draw();
+        s.reveal("Pull requests", "›");
+        s.hit("Pull requests");
+        s.draw();
+        stub(
+            s.dir.path(),
+            "case \"$2\" in list) echo '[]' ;; view) echo '{\"state\":\"MERGED\"}' ;; esac",
+        );
+        let before = messages();
+        s.hit("Approve");
+        s.draw();
+        let all = messages();
+        let sent = all.strip_prefix(&before).unwrap();
+        assert_eq!(sent.matches("[docket pull] Approved.").count(), 1, "{sent}");
+        assert_eq!(
+            sent.matches("[docket] alpha #7 is merged.").count(),
+            expected,
+            "{sent}"
+        );
+    }
+}
+
+#[test]
 fn approved_merge() {
     if !isolated("approved_merge") {
         return;
