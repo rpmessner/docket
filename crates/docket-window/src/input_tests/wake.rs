@@ -707,7 +707,11 @@ fn filing_terminal_builds_before_retry() {
     let (mut s, id) = approve_while_idle();
     let refused = format!("refused send --json --if idle t99 [docket] ready: {id}\n");
     assert_eq!(messages(), refused);
-    fs::write(env::temp_dir().join("build"), &id).unwrap();
+    writeln!(
+        fs::File::create_new(env::temp_dir().join("build")).unwrap(),
+        "{id}"
+    )
+    .unwrap();
     fs::File::create_new(env::temp_dir().join("parallel")).unwrap();
     s.wait(1100);
     reload_override(&mut s);
