@@ -334,6 +334,7 @@ impl Shell {
             })
             .child(card::answers(proposal, t, cx));
         let row = column()
+            .map(crate::hit!(format!("approval row {id}")))
             .px(px(8.))
             .py(px(6.))
             .rounded(px(7.))

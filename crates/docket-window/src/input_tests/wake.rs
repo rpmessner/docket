@@ -7,6 +7,7 @@ mod backlog;
 mod chrome;
 mod marked_pull;
 mod onboarding;
+mod reflow;
 mod send_back;
 
 // Run against a recording hc without touching the parent test runner's PATH.

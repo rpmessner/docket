@@ -1,0 +1,148 @@
+use super::{Session, board_fixture, fs, isolated_case, reload_override};
+use crate::input_tests::{list_sign, pane_pulls::timeline};
+use gpui::{MouseMoveEvent, PlatformInput, px};
+use std::io::Write;
+
+fn add_ticket(path: std::path::PathBuf, text: &str) {
+    fs::File::create_new(path)
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+}
+
+fn active(width: f32) -> Session {
+    let mut s = board_fixture(width, 5);
+    s.hit("Active");
+    s
+}
+
+fn pair(width: f32, source: &str, tab: &str) -> Session {
+    let mut s = board_fixture(width, 4);
+    let tickets = s.dir.path().join("alpha/tickets");
+    for suffix in ["", ".1"] {
+        let text = fs::read_to_string(tickets.join(format!("{source}{suffix}.md"))).unwrap();
+        add_ticket(
+            tickets.join(format!("test-5{suffix}.md")),
+            &text.replace(source, "test-5"),
+        );
+    }
+    reload_override(&mut s);
+    s.hit(tab);
+    s
+}
+
+fn finished(width: f32) -> Session {
+    pair(width, "test-4", "Finished")
+}
+
+fn backlog(width: f32) -> Session {
+    pair(width, "test-3", "Backlog tab")
+}
+
+fn cards(width: f32) -> Session {
+    let mut s = board_fixture(width, 4);
+    let tickets = s.dir.path().join("alpha/tickets");
+    let task = fs::read_to_string(tickets.join("test-1.1.md")).unwrap();
+    for id in ["test-dnc.37.17.1", "test-dnc.37.17.2"] {
+        add_ticket(
+            tickets.join(format!("{id}.md")),
+            &task.replace("test-1.1", id),
+        );
+    }
+    // A closed dependent puts the measured card in review, with a copy control.
+    let closed = fs::read_to_string(tickets.join("test-4.1.md")).unwrap();
+    add_ticket(
+        tickets.join("test-4.2.md"),
+        &closed
+            .replace("test-4.1", "test-4.2")
+            .replace("blocked_by: []", "blocked_by: [test-dnc.37.17.1]"),
+    );
+    reload_override(&mut s);
+    s.hit("tile-test-1");
+    s
+}
+
+fn approvals(width: f32) -> Session {
+    let mut s = board_fixture(width, 5);
+    if s.visible("Decisions") {
+        s.hit("Decisions");
+    }
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
+    s
+}
+
+fn timeline(width: f32) -> Session {
+    let mut s = timeline::chart(width, 907., false);
+    // Timeline acquires its keyboard focus handle in the narrow desk.
+    let layout = s.shell.update(&mut s.app, |shell, _| {
+        std::mem::replace(&mut shell.desk.layout, crate::desk::State::NarrowTickets)
+    });
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| w.blur(cx))
+        .unwrap();
+    s.draw();
+    s.shell
+        .update(&mut s.app, |shell, _| shell.desk.layout = layout);
+    s.draw();
+    s
+}
+
+fn pointer(s: &mut Session, position: gpui::Point<gpui::Pixels>) {
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.draw();
+}
+
+#[test]
+fn row_reflow() {
+    if !isolated_case("row_reflow", "input_tests::wake::reflow::row_reflow") {
+        return;
+    }
+    let active: fn(f32) -> Session = active;
+    #[rustfmt::skip]
+    let cases = [
+        // Fixture, measured row, next row, hover target, revealed ticket number.
+        (active, "tile-test-1", "tile-test-5", "Reveal number test-1", "test-1"),
+        (finished, "tile-test-4", "tile-test-5", "Reveal number test-4", "test-4"),
+        (cards, "test-dnc.37.17.1", "test-dnc.37.17.2", "test-dnc.37.17.1", "test-dnc.37.17.1"),
+        (approvals, "approval row test-1.1", "approval row test-5.1", "rail test-1.1", "test-1"),
+        (backlog, "backlog row test-3.1", "backlog row test-5.1", "rail test-3.1", "test-3"),
+        (timeline, "docket-dnc.37", "docket-r8b", "docket-dnc.37", "docket-dnc.37"),
+        (list_sign::fixture, "docket-dnc.37.17", "docket-dnc.37", "Epic name docket-dnc.37", "docket-dnc.37"),
+    ];
+    for width in [1198., 658.] {
+        for (open, row, next, target, copy) in cases {
+            let mut s = open(width);
+            let measure = |s: &mut Session| (s.bounds(row), s.bounds(next).origin);
+            let area = format!("Number area {copy}");
+            let shown = |s: &mut Session| s.visible(&area) && s.bounds(&area).size.width > px(0.);
+            let rest = measure(&mut s);
+            assert!(rest.0.bottom() <= rest.1.y, "{rest:?}");
+            assert!(!shown(&mut s));
+            let position = s.bounds(target).center();
+            pointer(&mut s, position);
+            assert!(shown(&mut s), "hover {area}");
+            assert_eq!(rest, measure(&mut s), "hover {row} at {width}");
+            let button = s.bounds(&format!("Copy number {copy}"));
+            pointer(&mut s, button.center());
+            assert!(shown(&mut s), "copy {row} at {width}");
+            assert_eq!(rest, measure(&mut s), "copy {row} at {width}");
+            pointer(&mut s, gpui::point(px(1.), px(1.)));
+            assert!(!shown(&mut s));
+            for _ in 0..60 {
+                s.app
+                    .update_window(s.handle.into(), |_, w, cx| w.focus_next(cx))
+                    .unwrap();
+                s.draw();
+                if shown(&mut s) {
+                    break;
+                }
+            }
+            assert!(shown(&mut s), "focus {area}");
+            assert_eq!(rest, measure(&mut s), "focus {row} at {width}");
+        }
+    }
+}
