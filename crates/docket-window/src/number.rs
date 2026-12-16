@@ -39,6 +39,7 @@ pub(super) fn rail_reveal(row: Stateful<Div>, id: &str, theme: Theme) -> Statefu
 pub(super) fn rail_line(content: Div, source: &str, id: &str, t: Theme) -> Div {
     let row = div()
         .id(SharedString::from(format!("number-{source}-{id}")))
+        .map(crate::hit!(format!("rail {source}")))
         .flex()
         .items_center()
         .child(content.flex_1().min_w_0());
@@ -66,10 +67,12 @@ impl RenderOnce for RailNumber {
             .items_center()
             .flex_none()
             .gap_1()
+            // Center the 32 px target on the number without sizing the line to it.
+            .h(px(18.))
             .when(!focus.contains_focused(w, cx), |d| {
                 d.absolute()
                     .w_0()
-                    .overflow_hidden()
+                    .overflow_x_hidden()
                     .opacity(0.)
                     .group_hover(group, |s| s.relative().w_auto().opacity(1.))
             })
@@ -94,6 +97,7 @@ impl RenderOnce for RailNumber {
 pub(super) fn timeline_copy(id: &str, shown: bool, theme: Theme) -> Div {
     div()
         .flex_none()
+        .map(crate::hit!(format!("Number area {id}")))
         .when(!shown, |d| d.absolute().w_0().overflow_hidden().opacity(0.))
         .child(CopyIcon {
             id: id.to_owned(),

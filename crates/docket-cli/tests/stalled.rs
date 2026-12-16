@@ -164,6 +164,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             finished_epics: Vec<Epic>,
             go_outside_queue: Vec<Outside>,
             needs_design: Vec<Design>,
+            tickets: Vec<Row>,
         }
         #[derive(Deserialize)]
         struct Epic {
@@ -226,6 +227,8 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
         assert_eq!(result.board, "work");
         assert_eq!(result.needs_design[0].id, LONE);
         assert_eq!(result.needs_design[0].why, "missing");
+        let idle = result.tickets.iter().find(|row| row.id == LONE).unwrap();
+        assert_eq!(idle.accounted.kind, "stalled");
         assert_eq!(result.go_outside_queue.len(), 1);
         let hidden = &result.go_outside_queue[0];
         assert_eq!(hidden.id, ROOT);
