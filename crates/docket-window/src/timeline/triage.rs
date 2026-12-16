@@ -75,7 +75,7 @@ impl Shell {
             if self
                 .triage
                 .focus
-                .as_ref()
+                .take()
                 .is_some_and(|h| h.contains_focused(w, cx))
                 && let Some(root) = &self.desk_focus
             {
@@ -106,9 +106,11 @@ impl Shell {
                 .find(|(_, h)| h.contains_focused(w, cx))
                 .map(|(id, _)| id.clone());
         }
-        if w.focused(cx).is_none()
-            || (self.desk.layout.narrow()
-                && self.desk_focus.as_ref().is_some_and(|h| h.is_focused(w)))
+        // On entry the previous tab can still own focus. On later frames
+        // reclaim only the desk fallback, never a row or the divider.
+        if self.triage.focus.is_none()
+            || w.focused(cx).is_none()
+            || self.desk_focus.as_ref().is_some_and(|h| h.is_focused(w))
         {
             self.triage
                 .focus

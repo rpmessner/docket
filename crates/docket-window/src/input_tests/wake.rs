@@ -795,6 +795,69 @@ fn triage_stays_in_its_checkout_and_leaves_the_reader_alone() {
 }
 
 #[test]
+fn timeline_tab_order_at_both_widths() {
+    for width in [1198., 658.] {
+        let mut s = Session::sized(width, 897.);
+        s.hit("Timeline");
+        s.draw();
+        check_timeline_tabs(&mut s);
+    }
+}
+
+fn check_timeline_tabs(s: &mut Session) {
+    for id in ["test-1", "test-1.1"] {
+        let title = s.bounds(&format!("{id} title"));
+        for label in [
+            "Still wanted",
+            "Move to Backlog",
+            "Close as stale",
+            "Copy number",
+        ] {
+            s.list_key("tab");
+            s.draw();
+            s.bounds(&format!("Tooltip {label}"));
+            let shown = s.bounds(&format!("{id} title"));
+            assert!(shown.size.width < title.size.width);
+            for action in ["Still wanted", "Move to Backlog", "Close as stale"] {
+                assert!(s.bounds(&format!("{id} {action}")).left() > shown.right());
+            }
+        }
+    }
+}
+
+#[test]
+fn timeline_tab_after_switch() {
+    let mut s = Session::sized(1198., 897.);
+    for tab in ["List", "Graph", "Backlog tab"] {
+        s.hit(tab);
+        s.draw();
+        s.hit("Timeline");
+        s.draw();
+        check_timeline_tabs(&mut s);
+    }
+}
+
+#[test]
+fn timeline_tab_after_resize() {
+    let mut s = Session::sized(658., 897.);
+    s.hit("Timeline");
+    s.draw();
+    assert!(!s.visible("Divider"));
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            w.resize(gpui::size(gpui::px(1198.), gpui::px(897.)));
+            w.bounds_changed(cx);
+        })
+        .unwrap();
+    s.draw();
+    let x = s.bounds("Divider").center().x;
+    check_timeline_tabs(&mut s);
+    s.list_key("f6");
+    s.list_key("left");
+    assert_eq!(s.bounds("Divider").center().x, x - gpui::px(10.));
+}
+
+#[test]
 fn triage_tab_order() {
     let mut s = Session::sized(520., 620.);
     s.shell.update(&mut s.app, |shell, cx| {
