@@ -8,3 +8,4 @@ command /usr/sbin/mise exec -- cargo deny --locked check
 python3 scripts/lint_floor.py guard/lints.floor.toml Cargo.toml
 scripts/guard-text.sh
 python3 -m unittest discover -s scripts -p 'test_*.py'
+python3 -B -m unittest discover -s scripts/mac
