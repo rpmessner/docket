@@ -2,7 +2,7 @@
 id: docket-06e
 title: "Ready notice sometimes arrives late or not at all for a ticket approved minutes after filing"
 type: bug
-status: in_progress
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Merged as pull request 264 at ae1aa94; no fault found in docket; three pin tests; tests only, nothing to install."
 ---
 
 ## For you
