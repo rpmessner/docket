@@ -560,6 +560,7 @@ mod machines;
 mod new_decisions;
 mod pull_buttons;
 mod reader_park;
+mod requests;
 mod scope_card;
 
 const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");

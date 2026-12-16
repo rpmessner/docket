@@ -103,6 +103,7 @@ pub(super) struct Panel {
     serial: u64,
     pub(super) menu: Option<String>,
     reader_feedback: Option<String>,
+    undone_request: Option<(std::path::PathBuf, docket_core::owner_request::Request)>,
     error: Option<String>,
     backlog_root: Option<std::path::PathBuf>,
 }
@@ -130,6 +131,7 @@ enum Action {
     All(BTreeSet<String>),
     Remove(String),
     Park(String),
+    UndoRequest(docket_core::owner_request::Request),
     Undo(u64),
 }
 
@@ -188,9 +190,11 @@ impl Shell {
         self.go.reader_feedback = None;
         let notice = match (action, saved) {
             (Action::Remove(id), _) => Some(Wake::RemovedGo(id.clone())),
-            (Action::Park(id), _) => {
-                Some(Wake::Triage(id.clone(), Some(docket_core::Triage::Park)))
-            }
+            (
+                Action::UndoRequest(docket_core::owner_request::Request { id, .. })
+                | Action::Park(id),
+                _,
+            ) => Some(Wake::Triage(id.clone(), Some(docket_core::Triage::Park))),
             (Action::Undo(_), Some(Receipt::Withdrawn(id, _, _))) => {
                 Some(Wake::Triage(id.clone(), None))
             }
@@ -202,7 +206,8 @@ impl Shell {
                 .as_ref()
                 .and_then(|m| m.repos.get(index)?.readable()?.get(id))
                 .map_or(State::Locked, |ticket| self.withdrawal_state(ticket)),
-            Action::Approve(_)
+            Action::UndoRequest(_)
+            | Action::Approve(_)
             | Action::Epic(..)
             | Action::Keep(_)
             | Action::Mark(..)
@@ -250,6 +255,23 @@ impl Shell {
         }
         cx.notify();
     }
+    fn undo_request(
+        repo: &mut Repository,
+        request: &docket_core::owner_request::Request,
+        live: Option<&BTreeSet<String>>,
+    ) -> Result<(), String> {
+        if repo
+            .get(&request.id)
+            .and_then(docket_core::Ticket::owner_request)
+            != Some(request)
+        {
+            return Err("Approval changed. Review the ticket.".into());
+        }
+        repo.withdraw_approval(&request.id, true, live, Role::Owner)
+            .map_err(|e| approval_error(&e))?;
+        Ok(())
+    }
+
     fn persist_go(&mut self, index: usize, action: &Action) -> Result<Option<Receipt>, String> {
         let checkout = self
             .model
@@ -289,6 +311,11 @@ impl Shell {
                 }
                 batch::Effect::Write => {
                     let ids = match action {
+                        Action::UndoRequest(request) => {
+                            Self::undo_request(repo, request, self.live.as_ref())?;
+                            self.go.undone_request = Some((repo.root.clone(), request.clone()));
+                            return Ok(None);
+                        }
                         Action::Remove(id) | Action::Park(id) => {
                             let park = matches!(action, Action::Park(_));
                             let saved = repo

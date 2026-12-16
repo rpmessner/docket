@@ -180,6 +180,39 @@ fn row_reflow() {
         for (folder, index, presses) in inbox_rows {
             mail_reflow(width, folder, index, presses);
         }
+        // Message rows keep their number visible. Exercise both the short and
+        // wrapping rows, skipping the locked button in between in Tab order.
+        for (id, next, tabs) in [(14, 15, 1), (16, 17, 2)] {
+            let mut s = crate::input_tests::requests::open(width, true);
+            let row = format!("request row docket-dnc.37.{id}");
+            let below = format!("request row docket-dnc.37.{next}");
+            let measure = |s: &mut Session| (s.bounds(&row), s.bounds(&below).origin);
+            let rest = measure(&mut s);
+            let position = s.bounds(&format!("Undo docket-dnc.37.{id}")).center();
+            pointer(&mut s, position);
+            assert_eq!(rest, measure(&mut s), "hover {row}");
+            pointer(&mut s, gpui::point(px(1.), px(1.)));
+            for _ in 0..20 {
+                s.app
+                    .update_window(s.handle.into(), |_, w, cx| w.focus_next(cx))
+                    .unwrap();
+                s.draw();
+                if s.app
+                    .update_window(s.handle.into(), |_, w, _| {
+                        w.context_stack().iter().any(|c| c.contains("RequestUndo"))
+                    })
+                    .unwrap()
+                {
+                    break;
+                }
+            }
+            if tabs == 2 {
+                s.list_key("tab");
+            }
+            assert_eq!(rest, measure(&mut s), "focus {row}");
+            s.list_key("enter");
+            s.bounds(&format!("Moved docket-dnc.37.{id} to Backlog."));
+        }
         for (open, row, next, target, copy) in cases {
             let mut s = open(width);
             let measure = |s: &mut Session| (s.bounds(row), s.bounds(next).origin);

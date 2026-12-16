@@ -34,7 +34,10 @@ impl Shell {
         let mut waiting = BTreeMap::<_, Vec<_>>::new();
         for ticket in repo.list(None, None) {
             let id = &ticket.id;
-            if repo.go_source(id).is_none() || repo.finished_epic(id).is_some() {
+            if ticket.owner_request().is_some()
+                || repo.go_source(id).is_none()
+                || repo.finished_epic(id).is_some()
+            {
                 continue;
             }
             match evidence.ledger_row(ticket, accounts.get(id), self.live.as_ref(), unreadable) {
