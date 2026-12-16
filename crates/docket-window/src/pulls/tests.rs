@@ -230,6 +230,49 @@ fn advisory_rollup() {
 }
 
 #[test]
+fn rollup_uses_the_conclusion_even_when_status_lags() {
+    use super::decision::State;
+    let completed = r#"{"status":"COMPLETED","conclusion":"SUCCESS"}"#;
+    // SAMPLE already includes one successful check.
+    let others = [completed; 9].join(",");
+    for (check, expected) in [
+        (
+            r#"{"status":"IN_PROGRESS","conclusion":"SUCCESS","completedAt":"2026-12-16T12:00:00Z"}"#,
+            State::Mergeable,
+        ),
+        (
+            r#"{"status":"IN_PROGRESS","conclusion":"FAILURE"}"#,
+            State::Failing,
+        ),
+        (
+            r#"{"status":"IN_PROGRESS","conclusion":"NEUTRAL"}"#,
+            State::Mergeable,
+        ),
+        (
+            r#"{"status":"IN_PROGRESS","conclusion":"SKIPPED"}"#,
+            State::Mergeable,
+        ),
+        (
+            r#"{"status":"IN_PROGRESS","conclusion":null}"#,
+            State::Pending,
+        ),
+        (
+            r#"{"status":"IN_PROGRESS","conclusion":""}"#,
+            State::Pending,
+        ),
+        (r#"{"status":"QUEUED","conclusion":null}"#, State::Pending),
+        (r#"{"status":"QUEUED","conclusion":""}"#, State::Pending),
+        (r#"{"state":"SUCCESS"}"#, State::Mergeable),
+        (r#"{"state":"FAILURE"}"#, State::Failing),
+    ] {
+        let start = r#""statusCheckRollup":["#;
+        let json = SAMPLE.replace(start, &format!("{start}{check},{others},"));
+        let rows = parse(json.as_bytes()).unwrap();
+        assert_eq!(rows.first().unwrap().status().0, expected, "{check}");
+    }
+}
+
+#[test]
 fn rollup_and_identity() {
     use super::decision::State;
     for (merge, check, expected) in [

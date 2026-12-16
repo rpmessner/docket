@@ -31,57 +31,38 @@ pub(in crate::pulls) struct Pull {
     status_check_rollup: Option<Vec<Check>>,
 }
 #[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(in crate::pulls) struct Check {
     #[serde(skip)]
     pub(in crate::pulls) advisory: bool,
-    name: Option<String>,
-    context: Option<String>,
-    details_url: Option<String>,
-    target_url: Option<String>,
-    state: Option<String>,
-    status: Option<String>,
-    conclusion: Option<String>,
+    #[serde(flatten)]
+    run: docket_core::remote::PullCheck,
 }
 impl Check {
-    fn result(&self) -> Option<&str> {
-        if self.status.as_deref() == Some("COMPLETED") {
-            self.conclusion.as_deref()
-        } else {
-            self.state.as_deref()
-        }
-    }
     pub(in crate::pulls) fn label(&self) -> &str {
-        self.name
+        self.run
+            .name
             .as_deref()
-            .or(self.context.as_deref())
+            .or(self.run.context.as_deref())
             .unwrap_or("unnamed check")
     }
     pub(in crate::pulls) fn link(&self) -> Option<&str> {
-        self.details_url.as_deref().or(self.target_url.as_deref())
+        self.run
+            .details_url
+            .as_deref()
+            .or(self.run.target_url.as_deref())
     }
     pub(in crate::pulls) fn failure(&self) -> Option<&str> {
-        self.result().filter(|v| {
-            matches!(
-                *v,
-                "ERROR"
-                    | "FAILURE"
-                    | "TIMED_OUT"
-                    | "CANCELLED"
-                    | "ACTION_REQUIRED"
-                    | "STARTUP_FAILURE"
-                    | "STALE"
-            )
-        })
+        self.run.failure()
     }
 }
 impl Pull {
     pub(super) fn classify(&mut self, names: &std::collections::BTreeSet<String>) {
         for check in self.status_check_rollup.iter_mut().flatten() {
             check.advisory = check
+                .run
                 .name
                 .as_ref()
-                .or(check.context.as_ref())
+                .or(check.run.context.as_ref())
                 .is_some_and(|name| !name.is_empty() && names.contains(name));
         }
     }
@@ -89,7 +70,7 @@ impl Pull {
         self.status_check_rollup
             .iter()
             .flatten()
-            .filter(|c| !matches!(c.result(), Some("SUCCESS" | "NEUTRAL" | "SKIPPED")))
+            .filter(|c| !matches!(c.run.result(), Some("SUCCESS" | "NEUTRAL" | "SKIPPED")))
     }
     pub(in crate::pulls) fn request_fix(&self) -> Record {
         let checks = self
