@@ -153,6 +153,45 @@ pub(super) fn open(width: f32, messages: bool) -> Session {
 }
 
 #[test]
+fn request_wait_is_not_a_stall_with_a_free_slot() {
+    let mut s = Session::sized(658., 960.);
+    let root = s.dir.path().join("alpha");
+    let id = "test-1.1";
+    let go = root.join(".git/docket/go");
+    fs::create_dir_all(go.join("history")).unwrap();
+    let at = jiff::Timestamp::now().to_string();
+    let request = docket_core::owner_request::Request {
+        id: id.into(),
+        terminal: "t72".into(),
+        quote: "Restore search".into(),
+        at: at.clone(),
+    };
+    put(
+        &go.join("history").join(id),
+        &serde_json::to_string(&request).unwrap(),
+    );
+    put(
+        &go.join(id),
+        &format!(r#"{{"by":"owner_request","at":"{at}"}}"#),
+    );
+    let mut model = Model::default();
+    model.limits.global = Some(1);
+    model.add_repo(docket_core::Repository::load(&root).unwrap());
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model = Some(model);
+        shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
+    });
+    s.draw();
+    s.hit("Decisions");
+    s.reveal("Work approvals", "›");
+    s.hit("Work approvals");
+    s.bounds("Started from your message 1");
+    assert!(s.state().stalled[&root].is_empty());
+    assert!(!s.visible("stalled label"));
+    assert!(!s.visible("Stuck · nobody on it"));
+}
+
+#[test]
 fn request_undo_locks_when_herdr_disappears() {
     let mut s = open(658., true);
     s.bounds("Undo docket-dnc.37.14");

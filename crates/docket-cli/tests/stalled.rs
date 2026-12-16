@@ -453,6 +453,95 @@ esac"#).unwrap();
     }
 
     #[test]
+    fn request_wait_ready_building_and_undo() {
+        use docket_core::{Repository, Role::Owner};
+        #[derive(Deserialize)]
+        struct Filed {
+            id: String,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        let body = include_str!("../../docket-core/tests/fixtures/complete.ticket")
+            .split_once("\n---\n")
+            .unwrap()
+            .1;
+        let Filed { id } = serde_json::from_str(&run(
+            root,
+            &[
+                "new",
+                "Restore menu",
+                "--priority",
+                "0",
+                "--body",
+                body,
+                "--owner-request",
+                "Please restore the menu.",
+                "--json",
+            ],
+        ))
+        .unwrap();
+        let observe =
+            || -> Report { serde_json::from_str(&run(root, &["stalled", "--json"])).unwrap() };
+        let kind = |report: Report| {
+            report
+                .tickets
+                .into_iter()
+                .find(|r| r.id == id)
+                .map(|r| r.accounted.kind)
+        };
+        let mut repo = Repository::load(root).unwrap();
+        let idle = std::collections::BTreeSet::new();
+        assert_eq!(
+            kind(observe()).as_deref(),
+            Some("waiting_for_undo"),
+            "offline"
+        );
+        fs::File::create(root.join("hc"))
+            .unwrap()
+            .write_all(b"#!/bin/sh\necho '{\"terminals\":[]}'\n")
+            .unwrap();
+        let report = observe();
+        for row in &report.tickets {
+            if row.id == LONE || row.id == ROOT {
+                assert_eq!(
+                    row.accounted.kind, "stalled",
+                    "both free slots still available"
+                );
+            }
+        }
+        let waiting = kind(report);
+        repo.withdraw_approval(&id, true, Some(&idle), Owner)
+            .unwrap();
+        assert_eq!(kind(observe()), None, "Undo removes the row");
+        assert_eq!(waiting.as_deref(), Some("waiting_for_undo"));
+
+        // Separate, already elapsed fixture. Never rewrite the original history or sleep.
+        let go = root.join(".git/docket/go");
+        let record = docket_core::owner_request::Request {
+            id: ROOT.into(),
+            terminal: "t42".into(),
+            quote: "Restore search".into(),
+            at: "2020-01-01T00:00:00Z".into(),
+        };
+        fs::File::create_new(go.join("history").join(ROOT))
+            .unwrap()
+            .write_all(&serde_json::to_vec(&record).unwrap())
+            .unwrap();
+        fs::File::create(go.join(ROOT))
+            .unwrap()
+            .write_all(br#"{"by":"owner_request","at":"2020-01-01T00:00:00Z"}"#)
+            .unwrap();
+        assert_turn(root, "", "stalled", Some("unclaimed"), 0);
+        run(root, &["build-limit", "0", "--owner"]);
+        let full = observe();
+        let elapsed = full.tickets.iter().find(|r| r.id == ROOT).unwrap();
+        assert_eq!(elapsed.accounted.kind, "waiting_for_slot");
+        run(root, &["build-limit", "2", "--owner"]);
+        assert_turn(root, "working", "building", None, 1);
+    }
+
+    #[test]
     fn review_frees_the_first_slot_for_the_next_ticket() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
