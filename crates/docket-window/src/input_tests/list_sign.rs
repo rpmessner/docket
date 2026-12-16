@@ -8,7 +8,7 @@ const TITLE: &str = "Restore the previously selected ticket when reopening a pro
 const EPIC: &str =
     "Keep project settings in sync across laptops and shared workstations in different offices.";
 
-fn fixture(width: f32) -> Session {
+pub(super) fn fixture(width: f32) -> Session {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
     for (id, title, priority) in [

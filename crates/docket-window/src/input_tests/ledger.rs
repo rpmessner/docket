@@ -1,5 +1,6 @@
 mod data;
 mod fixture;
+mod stalled;
 use super::Session;
 use data::{ASKS, EPIC, NEW, STUCK, WORK};
 const SIZES: [(&str, f32, f32, u32); 3] = [
