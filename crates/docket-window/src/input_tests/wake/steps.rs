@@ -456,8 +456,13 @@ fn decision_strip() {
     s.release(1580., 350.);
     assert_eq!(s.bounds("Divider").center().x, gpui::px(1580.));
     capture(&mut s, 300., "strip");
-    s.bounds("› pending 4");
+    s.bounds("› pending 10");
     assert!(!s.visible("Answered"));
+    s.bounds("Inbox");
+    s.hit("›");
+    assert!(!s.visible("Inbox"));
+    s.bounds("› pending 4");
+    s.bounds("Questions");
     s.hit("›");
     assert_eq!(s.state().decisions, "Questions");
     assert!(!s.visible("Questions"));

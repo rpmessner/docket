@@ -93,6 +93,7 @@ pub(super) struct Desk {
     pub layout: State,
     pub decision: navigation::State,
     pub question: Option<String>,
+    pub mail: crate::view::messages::Panel,
     pub answers: crate::answered::State,
     pub engaged: Option<String>,
     pub preview: crate::evidence::Evidence,
@@ -108,6 +109,7 @@ impl Default for Desk {
             layout: State::SplitTickets,
             decision: navigation::State::Questions,
             question: None,
+            mail: crate::view::messages::Panel::default(),
             answers: crate::answered::State::Waiting,
             engaged: None,
             preview: crate::evidence::Evidence::default(),
@@ -412,6 +414,7 @@ impl Shell {
         }
         self.layout(Event::Decisions);
         self.desk.step_preview.clear();
+        self.desk.mail.active = false;
         self.desk.decision = next.to;
         if event == Nav::ShowSteps && !self.all_projects() {
             self.steps.focus(target.clone());

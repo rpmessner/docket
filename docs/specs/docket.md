@@ -268,6 +268,12 @@ Rules, in the owner's terms:
 - Changing an answer reopens the question and tells the asker; it does not silently replace the old one.
 - A withdrawn question cannot be answered.
 
+### Messages (docket-y88)
+
+- `docket message new --from NAME [--ticket ID] [--asked TEXT] --title TEXT (--body TEXT | --body-file PATH|-) [--evidence REF]...` files an answer, finding or optional preview. Include a ticket or the owner's words, or both. Leave progress in the terminal, decisions in Questions and required actions in Your steps. Messages never hold or approve work.
+- One `<git common dir>/docket/messages/m-<32 hex digits>.md` per message. JSON metadata between `---` lines records ID, creation time, author, title, optional ticket and question, evidence references, state and dismissal (time and prior state). The remaining bytes are the Markdown body. Linked checkouts share the same files and lock. `message ls` and `message show ID` support `--json`; neither marks a message read.
+- Inbox comes first in Decisions; Questions remains the default. Only opening an unread message in the window marks it read. The owner can mark it unread again, save it or dismiss it. Saved messages can move back as read or be dismissed. Restore returns a dismissed message to its previous list. A scan deletes records still dismissed after 30 days under the same lock as Restore. Corrupt records are reported, not deleted.
+
 ### Window
 
 22. (user) A native window on GPUI, opened by `docket ui`. Layout and behaviour follow the accepted

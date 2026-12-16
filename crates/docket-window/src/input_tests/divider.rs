@@ -120,7 +120,8 @@ fn decision_strip_keeps_font_and_height_during_resize() {
         let font = s.app.update(|cx| cx.global::<Targets>().1["Questions"]);
         assert_eq!(font, px(12.5));
         let size = (
-            s.bounds("Questions").size,
+            s.bounds("Inbox").size,
+            s.bounds("Questions").size.height,
             s.bounds("Decision strip").size.height,
         );
         assert_eq!(*baseline.get_or_insert(size), size);
@@ -131,7 +132,8 @@ fn decision_strip_keeps_font_and_height_during_resize() {
 #[test]
 fn decision_strip_scrolls_without_selecting_and_resize_reveals_selection() {
     let mut s = Session::open();
-    let position = s.bounds("Your steps").center();
+    s.hit("Inbox");
+    let position = s.bounds("Questions").center();
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
         position,
         ..Default::default()
@@ -142,11 +144,11 @@ fn decision_strip_scrolls_without_selecting_and_resize_reveals_selection() {
         ..Default::default()
     }));
     s.draw();
-    assert!(!s.visible("Questions"));
+    assert!(!s.visible("tab Inbox 0"));
     s.bounds("‹ active true");
     assert!(!s.visible("‹ pending 0"));
     s.hit("‹");
-    s.bounds("Questions");
+    s.bounds("tab Inbox 0");
     s.press(position.x.into(), position.y.into());
     let mut moved = position;
     moved.x -= px(35.);
@@ -157,12 +159,12 @@ fn decision_strip_scrolls_without_selecting_and_resize_reveals_selection() {
     }));
     s.draw();
     s.release(moved.x.into(), moved.y.into());
-    assert_eq!(s.state().decisions, "Questions");
-    assert!(!s.visible("Questions"));
+    assert_eq!(s.state().decisions, "Inbox");
+    assert!(!s.visible("tab Inbox 0"));
     s.press(650., 350.);
     s.drag_to(700.);
     s.release(700., 350.);
-    s.bounds("Questions");
+    s.bounds("tab Inbox 0");
     assert!(!s.visible("‹"));
 }
 

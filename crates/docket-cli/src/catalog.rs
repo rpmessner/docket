@@ -709,6 +709,68 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "message",
+        "Send an answer or finding to the owner's Inbox.",
+        "<command>",
+        GROUP,
+        &[],
+        ["message ls", "message ls --json"],
+        GROUP_OUT
+    ),
+    command!(
+        Write,
+        "message new",
+        "File an unread message.",
+        "--from NAME [--ticket ID] [--asked TEXT] --title TEXT (--body TEXT | --body-file PATH|-) [--evidence REF]...",
+        "Supply a ticket or the owner's question, or both. For decisions use question new; for required actions use step create.",
+        &[
+            ("--from", "NAME", "Agent name."),
+            ("--ticket", "ID", "Related ticket."),
+            ("--asked", "TEXT", "The owner's exact question."),
+            ("--title", "TEXT", "One-line subject."),
+            ("--body", "TEXT", "Markdown answer."),
+            (
+                "--body-file",
+                "PATH|-",
+                "Read Markdown from a file or stdin."
+            ),
+            (
+                "--evidence",
+                "REF",
+                "Path, ticket or URL. Repeat as needed."
+            )
+        ],
+        [
+            "message new --from Atlas --ticket app-1 --title 'Search is ready' --body 'Try the Search tab.'",
+            "message new --from Mira --asked 'Why?' --title 'Reason' --body-file -"
+        ],
+        "Filed message."
+    ),
+    command!(
+        Write,
+        "message ls",
+        "List messages without marking them read.",
+        "",
+        "Includes saved and dismissed messages.",
+        &[],
+        ["message ls", "message ls --json"],
+        "Messages newest first."
+    ),
+    command!(
+        Write,
+        "message show",
+        "Show a message without marking it read.",
+        "ID",
+        "Use the ID from message ls.",
+        &[],
+        [
+            "message show m-0123456789abcdef0123456789abcdef",
+            "message show m-0123456789abcdef0123456789abcdef --json"
+        ],
+        "One message."
+    ),
+    command!(
+        Write,
         "step",
         "Track work only the owner can do.",
         "<command>",

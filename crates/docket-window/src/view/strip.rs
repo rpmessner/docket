@@ -230,6 +230,7 @@ impl Shell {
             .filter(|(i, _)| visible.contains(i))
         {
             let event = item.event;
+            let mail = item.label == "Inbox";
             let button = item
                 .button(t, i == active && !self.desk.layout.reading())
                 .when(snug && i != 0, |d| {
@@ -243,7 +244,9 @@ impl Shell {
                     if s.strip.state == State::Dragging {
                         return;
                     }
-                    if let Some(event) = event {
+                    if mail {
+                        s.show_messages(cx);
+                    } else if let Some(event) = event {
                         s.navigate(event, cx);
                     } else {
                         s.show_answers(cx);

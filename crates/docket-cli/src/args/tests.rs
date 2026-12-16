@@ -66,6 +66,12 @@ fn cases() -> &'static [(Job, &'static str)] {
             Questions,
             "question new --ticket ID --kind design --title test --ask badge --option Blue --design-options {} --supersedes OLD",
         ),
+        (
+            Write,
+            "message new --from Atlas --asked Why --title Test --body Answer",
+        ),
+        (Write, "message ls --json"),
+        (Write, "message show ID"),
         (Questions, "question ls"),
         (Questions, "question show ID"),
         (Questions, "question answer ID --owner --text yes"),
@@ -102,7 +108,7 @@ fn catalog_routes_keep_their_jobs() {
         assert!(matches!(parse(&input), Ok(Request::Help(Some(c))) if std::ptr::eq(cmd, c)));
         if !matches!(
             cmd.path,
-            "pull" | "repo" | "dep" | "doc" | "step" | "question"
+            "pull" | "repo" | "dep" | "doc" | "step" | "question" | "message"
         ) {
             assert!(covered.contains(cmd.path), "{}", cmd.path);
         }

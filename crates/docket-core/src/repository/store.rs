@@ -5,6 +5,7 @@ use crate::{Role, Status, ticket::GoMark, valid_id};
 use std::{fs, io::ErrorKind, path::Path};
 
 mod holds;
+pub mod message;
 pub(crate) mod records;
 pub mod steps;
 use crate::store_paths as paths;

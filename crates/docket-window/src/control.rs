@@ -89,7 +89,10 @@ impl Shell {
             .readable()
     }
     fn screen_name(&self, state: State) -> String {
-        if state == State::Questions && self.desk.answers != crate::answered::State::Waiting {
+        if state == State::Questions && self.desk.mail.active {
+            "Inbox".into()
+        } else if state == State::Questions && self.desk.answers != crate::answered::State::Waiting
+        {
             "Answered".into()
         } else {
             format!("{state:?}")

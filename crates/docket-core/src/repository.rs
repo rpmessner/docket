@@ -1,7 +1,7 @@
 mod blockers;
 pub use blockers::ForeignBlocker;
 mod store;
-pub use store::steps;
+pub use store::{message, steps};
 pub(crate) use store::{read as read_record, records::Records};
 mod write;
 pub use write::{GoReceipt, Triage, TriageReceipt, Withdrawal};

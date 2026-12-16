@@ -174,6 +174,7 @@ pub(super) struct Model {
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
+    pub messages: BTreeMap<PathBuf, docket_core::message::Mailbox>,
     pub steps: BTreeMap<PathBuf, Vec<docket_core::steps::OwnerStep>>,
     pub question_notices: Vec<String>,
     pub unreadable_steps: std::collections::BTreeSet<PathBuf>,
@@ -243,6 +244,8 @@ impl Model {
                 return;
             }
         }
+        let messages = crate::view::messages::load(&repo.root);
+        self.messages.insert(repo.root.clone(), messages);
         let main = self.roots.get(&repo.root).unwrap_or(&repo.root);
         if docket_core::steps::Steps::may_have_records(main)
             || self
@@ -289,6 +292,7 @@ impl Model {
         // Watches are not recursive. Missing paths arm their nearest ancestor.
         let store = main.join(".git/docket");
         self.observe(&store);
+        self.observe(&store.join("messages"));
         self.observe(&store.join("go"));
         self.observe(&store.join("kept"));
         self.observe(&store.join("hold"));
