@@ -93,8 +93,16 @@ if test "$2" = t55; then
   echo '{"state":"live","labels":{"ticket":"'"$tickets"'"},"status":'"$status"'}'
   exit 0
 fi
+test ! -f "$TMPDIR/idle" || STATUS=idle
 echo '{"cwd":"'"$TMPDIR"'","labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
-send) if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
+send) if test -f "$TMPDIR/resume" && test -f "$TMPDIR/idle"; then
+  mv "$TMPDIR/idle" "$TMPDIR/resumed"
+  if test "$4" = idle; then
+    echo "refused $*" >> "$TMPDIR/messages"
+    exit 10
+  fi
+fi
+if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
 esac"#,
     );
     fs::rename(bin.join("gh"), bin.join("hc")).expect("hc");
@@ -124,7 +132,7 @@ fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
         runner.envs(super::scratch_homes(bin.path()));
     }
     runner.env_remove("HC_TERMINAL_ID");
-    if matches!(test, "filing_terminal" | "mixed_filing_terminal") {
+    if test.starts_with("filing_terminal") || test == "mixed_filing_terminal" {
         runner.env("HC_TERMINAL_ID", "t99");
     } else if test == "other_filing_terminal" {
         runner.env("HC_TERMINAL_ID", "t42");
@@ -626,6 +634,86 @@ fn filing_terminal() {
     }
     assert!(messages().contains(&format!("t99 [docket] ready: {}", own.id)));
     assert!(!root.join(".git/docket/filers").join(own.id).exists());
+}
+
+fn approve_while_idle() -> (Session, String) {
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    reload_override(&mut s);
+    let id = docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.new_task("Remember folder".into(), None)?;
+        ticket.ticket_type = docket_core::TicketType::Chore;
+        ticket.body =
+            "## For you\nRemember folder\n## How to check\nReopen it\n## Visual change\nNo\n"
+                .into();
+        Ok(ticket)
+    })
+    .unwrap()
+    .id;
+    let filer = root.join(".git/docket/filers").join(&id);
+    assert_eq!(fs::read_to_string(&filer).unwrap(), "t99");
+    reload_override(&mut s);
+    assert!(!filer.exists());
+    s.wait(180_000);
+    assert_eq!(messages(), "");
+    fs::File::create_new(env::temp_dir().join("idle")).unwrap();
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go(&id, true, Some(docket_core::Role::Owner))
+        .unwrap();
+    reload_override(&mut s);
+    assert_eq!(messages(), "");
+    reload_override(&mut s);
+    (s, id)
+}
+
+#[test]
+fn filing_terminal_idle() {
+    if !isolated("filing_terminal_idle") {
+        return;
+    }
+    let (mut s, id) = approve_while_idle();
+    let line = format!("send --json --if idle t99 [docket] ready: {id}\n");
+    assert_eq!(messages(), line);
+    fs::remove_file(env::temp_dir().join("idle")).unwrap();
+    reload_override(&mut s);
+    s.wait(8000);
+    assert_eq!(messages(), line);
+}
+
+#[test]
+fn filing_terminal_resumes_during_send() {
+    if !isolated("filing_terminal_resumes_during_send") {
+        return;
+    }
+    fs::File::create_new(env::temp_dir().join("resume")).unwrap();
+    let (mut s, id) = approve_while_idle();
+    let refused = format!("refused send --json --if idle t99 [docket] ready: {id}\n");
+    s.wait(900);
+    assert_eq!(messages(), refused);
+    s.wait(200);
+    let delivered = format!("{refused}send --json --if working t99 [docket] ready: {id}\n");
+    assert_eq!(messages(), delivered);
+    s.wait(8000);
+    assert_eq!(messages(), delivered);
+}
+
+#[test]
+fn filing_terminal_builds_before_retry() {
+    if !isolated("filing_terminal_builds_before_retry") {
+        return;
+    }
+    fs::File::create_new(env::temp_dir().join("resume")).unwrap();
+    let (mut s, id) = approve_while_idle();
+    let refused = format!("refused send --json --if idle t99 [docket] ready: {id}\n");
+    assert_eq!(messages(), refused);
+    fs::write(env::temp_dir().join("build"), &id).unwrap();
+    fs::File::create_new(env::temp_dir().join("parallel")).unwrap();
+    s.wait(1100);
+    reload_override(&mut s);
+    s.wait(8000);
+    assert_eq!(messages(), refused);
+    assert!(s.state().coordinator_warnings.is_empty());
 }
 
 #[test]
