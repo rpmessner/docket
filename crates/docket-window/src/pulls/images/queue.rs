@@ -1,5 +1,6 @@
 use super::*;
 use std::{
+    ops::Deref,
     sync::atomic::{AtomicBool, Ordering},
     task::{Poll, Waker},
 };
@@ -24,7 +25,21 @@ impl Queue {
         })
     }
 }
-static QUEUE: Mutex<Queue> = Queue::new();
+#[cfg(not(test))]
+fn picture_pool() -> &'static Mutex<Queue> {
+    static QUEUE: Mutex<Queue> = Queue::new();
+    &QUEUE
+}
+
+// Each headless test pumps only its own executor. A permit held by another
+// test can leave this one parked with unfinished pictures. Keep the pool
+// shared within the test, including when a permit moves to a background job.
+#[cfg(test)]
+fn picture_pool() -> Arc<Mutex<Queue>> {
+    thread_local! { static POOL: Arc<Mutex<Queue>> = Arc::new(Queue::new()); }
+    POOL.with(Arc::clone)
+}
+
 fn queue(pool: &Mutex<Queue>) -> std::sync::MutexGuard<'_, Queue> {
     pool.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -32,10 +47,10 @@ fn queue(pool: &Mutex<Queue>) -> std::sync::MutexGuard<'_, Queue> {
 
 // A sleeping waiter owns no executor thread. Removing it grants its slot;
 // cancellation returns the slot even if the woken future has not run yet.
-pub(super) struct Turn(Visibility, &'static Mutex<Queue>);
-impl Drop for Turn {
+pub(super) struct Turn<P: Deref<Target = Mutex<Queue>>>(Visibility, P);
+impl<P: Deref<Target = Mutex<Queue>>> Drop for Turn<P> {
     fn drop(&mut self) {
-        let mut q = queue(self.1);
+        let mut q = queue(&self.1);
         if let Some(i) = q
             .waiting
             .iter()
@@ -63,11 +78,15 @@ impl Drop for Turn {
     }
 }
 
-pub(super) async fn turn(pool: &'static Mutex<Queue>, visible: Visibility, clicked: bool) -> Turn {
+pub(super) async fn turn<P: Deref<Target = Mutex<Queue>>>(
+    pool: P,
+    visible: Visibility,
+    clicked: bool,
+) -> Turn<P> {
     let ticket = Turn(visible, pool);
     let mut queued = false;
     std::future::poll_fn(|cx| {
-        let mut q = queue(pool);
+        let mut q = queue(&ticket.1);
         if queued {
             let Some(w) = q
                 .waiting
@@ -159,7 +178,7 @@ impl Loader {
         if let Some(image) = cached() {
             return Ok(image);
         }
-        let permit = turn(&QUEUE, visible, clicked).await;
+        let permit = turn(picture_pool(), visible, clicked).await;
         if let Some(image) = cached() {
             return Ok(image);
         }
@@ -198,6 +217,25 @@ impl Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parked_test_executors_do_not_hold_each_others_picture_slots() {
+        let mut cx = std::task::Context::from_waker(Waker::noop());
+        let active: Vec<_> = (0..PARALLEL)
+            .map(|_| gpui::block_on(turn(picture_pool(), Visibility::default(), false)))
+            .collect();
+        let mut next = Box::pin(turn(picture_pool(), Visibility::default(), false));
+        assert!(next.as_mut().poll(&mut cx).is_pending());
+        std::thread::spawn(|| {
+            let mut cx = std::task::Context::from_waker(Waker::noop());
+            let mut other = Box::pin(turn(picture_pool(), Visibility::default(), false));
+            assert!(other.as_mut().poll(&mut cx).is_ready());
+        })
+        .join()
+        .unwrap();
+        drop(active);
+        assert!(next.as_mut().poll(&mut cx).is_ready());
+    }
+
     #[test]
     fn clicked_then_visible_then_fifo_and_cancelled_waiters_release_capacity() {
         static POOL: Mutex<Queue> = Queue::new();
