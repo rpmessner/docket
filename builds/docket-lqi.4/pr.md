@@ -1,39 +1,54 @@
 ## Summary
 
-On the Mac, `docket ui state`, `ui send` and `ui events` address exactly one running window (macOS slice C).
+Tickets: docket-lqi.4
+
+The two macOS owner checks become commands you type on the Mac. Both were filed as steps that said to paste a long block from a report on another machine; you answered "there's no way for me to copy from this machine and paste into the mac". Nothing can be pasted there and no file can come back, so each script judges its own result and ends with a short line you can read out.
 
 ```diff
- starting a window on the Mac
-+  takes a lock on its private runtime folder before looking for peers or opening its socket
-+  two windows starting at once cannot both claim the same address
-+  a claim left by a killed window is detected and replaced
- the CLI talking to a window
-+  refuses when the window's process is not the one it expected
-+  reports two live windows as ambiguous instead of picking one
-+  every read and write has a size limit and a deadline: a window that connects and says nothing cannot hang the command
- Linux
-   unchanged
+ scripts/
++  mac/check-control.sh    # two isolated windows A and B; a command sent to one must change only that one (docket-lqi.4)
++  mac/trace-swipes.sh     # prompts one two-finger swipe at a time and reads the gesture trace (docket-lqi.14)
++  mac/run.py              # builds, opens the windows in a temporary folder, prompts, cleans up
++  mac/checks.py           # the judging: states and trace lines in, verdict out
++  mac/test_checks.py      # judging tests with recorded samples; run on Linux
+ gate.sh
++  python3 -B -m unittest discover -s scripts/mac
 ```
+
+No product code changes. The scripts use only a temporary folder for config, state and a local clone; they never read your real config, records or windows, and they close their own windows and delete the folder on exit. They change no system setting: the swipe check asks you to switch "Swipe between pages" yourself and reminds you to restore it.
+
+You approved the gate line in question docket-q-ca82b57c709b9b08.
 
 ## Try it
 
-After this is merged, one step on the Mac: paste the block from the report. It opens two windows with separate settings; the first Graph command should change window A alone, the second B alone, and each events output should list only its own window.
+On the Mac, after pulling this branch's merge, from the checkout root:
+
+1. `scripts/mac/check-control.sh` — press Return when both windows have loaded; do not click them. It ends with `A ok`, `B ok`, `RESULT: PASS`, or `RESULT: FAIL` and a short code such as `A-peer`.
+2. `scripts/mac/trace-swipes.sh` — follow the numbered prompts (swipe, then press Return). It ends with one line per attempt (`back1 ok` … `cancel ok`) and `RESULT: PASS`, or `RESULT: FAIL back3-none`.
+
+Tell me the last lines of each.
 
 ## Evidence
 
-- **Before:** the first hosted Mac run failed one test: `ui events --summary` returned "Invalid argument". macOS refuses a socket timeout change after the other side has closed, even with data still queued. Fixed by reading what is queued without the timeout in that case.
-  **After:** hosted Mac run 49626880091 passed at the final commit: both builds, the claim race, the closed-peer case, the events summary and all five window-address tests.
-- Three faults found by tests written first and fixed: the CLI accepted a state from the wrong process; it accepted an oversized events reply; the writer accepted an oversized header.
-- `scripts/gate.sh` exited 0 on Linux.
 
-**Not verified:** two real windows on a Mac screen. That is the step above.
+Captured: 34672225a513a1627368135e02a238eb3e3cafe9 915c7efe3be983cac3eed5cdbbd1c6c2a4341a21
+
+No pictures: scripts only.
+
+- **Before:** both checks existed only as blocks to paste; both steps came back as not doable.
+- **After:** `python3 -B -m unittest discover -s scripts/mac`: 3 tests passed. Cases: wrong window answers, the other window moving, no change in the target, empty or mixed events; swipe direction, duplicates, skipped steps, ends of history, no gesture delivered, scroll only, cancelled swipe, setting off, Graph.
+- On Linux both commands build, then stop with `The window check requires macOS.` and `RESULT: FAIL macOS`.
+- The driver was run against stand-in programs: each window got its own temporary home, both prompt flows completed, and every started process was gone afterwards.
+- `shellcheck` passed on both wrappers. `scripts/gate.sh` exited 0.
+
+**Not verified:** neither script has run on a Mac. Real window behaviour, the trace format as macOS delivers it, and Python 3.9 on the Mac's default path are untested; the first run there is the test.
 
 ## Merge Danger
 
 **Door:** two-way
 
-**Blast Radius:** medium
+**Blast Radius:** scripts
 
-The control connection between the CLI and the window is used on Linux too: its reads and writes now have limits (10 s read, 5 s write, 256 MiB payload). A very slow reply that used to succeed would now fail with a clear error.
+One new gate line that runs three fast tests. If a script misbehaves on the Mac it affects only its own temporary folder and windows.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
