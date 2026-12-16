@@ -1159,14 +1159,23 @@ esac"#;
 }
 #[test]
 fn held_merge() {
+    enum Timing {
+        MergeFirst,
+        RetireFirst,
+        OpenAgain,
+    }
+    use Timing::{MergeFirst, OpenAgain, RetireFirst};
     if !isolated("held_merge") {
         return;
     }
     let url = "https://github.com/demo/alpha/pull/7";
-    for (by, waits_on, expected) in [
-        ("t42", url, 1),
-        ("t99", "https://github.com/demo/alpha/pull/8", 1),
-        ("t99", url, 0),
+    for (by, waits_on, timing, expected) in [
+        ("t42", url, MergeFirst, 1),
+        ("t99", "https://github.com/demo/alpha/pull/8", MergeFirst, 1),
+        ("t99", url, MergeFirst, 0),
+        ("t42", url, RetireFirst, 1),
+        ("t99", url, RetireFirst, 0),
+        ("t99", url, OpenAgain, 1),
     ] {
         let mut s = Session::open();
         let root = s.dir.path().join("alpha");
@@ -1184,13 +1193,34 @@ fn held_merge() {
         s.reveal("Pull requests", "›");
         s.hit("Pull requests");
         s.draw();
-        stub(
-            s.dir.path(),
-            "case \"$2\" in list) echo '[]' ;; view) echo '{\"state\":\"MERGED\"}' ;; esac",
-        );
+        let merged =
+            "case \"$2\" in list) echo '[]' ;; view) echo '{\"state\":\"MERGED\"}' ;; esac";
+        if matches!(timing, MergeFirst) {
+            stub(s.dir.path(), merged);
+        }
         let before = messages();
         s.hit("Approve");
         s.draw();
+        let refresh = |s: &mut Session| {
+            s.wait(120_000);
+            s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+            s.draw();
+        };
+        if matches!(timing, RetireFirst) {
+            stub(s.dir.path(), merged);
+        }
+
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .release("test-1.1")
+            .unwrap();
+        close(&root, "test-1.1");
+        if matches!(timing, OpenAgain) {
+            // A successful open listing without the hold replaces the snapshot.
+            refresh(&mut s);
+            stub(s.dir.path(), merged);
+        }
+        refresh(&mut s);
         let all = messages();
         let sent = all.strip_prefix(&before).unwrap();
         assert_eq!(sent.matches("[docket pull] Approved.").count(), 1, "{sent}");

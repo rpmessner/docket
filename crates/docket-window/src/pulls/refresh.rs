@@ -45,6 +45,7 @@ pub(super) struct Cache {
     delay: Duration,
     pub(super) error: Option<&'static str>,
     pub(super) rows: Option<Vec<Pull>>,
+    pub(super) holders: std::collections::BTreeMap<String, String>,
 }
 const PERIOD: Duration = Duration::from_secs(60);
 impl Cache {
@@ -59,6 +60,7 @@ impl Cache {
             delay: Duration::ZERO,
             error: None,
             rows: None,
+            holders: std::collections::BTreeMap::new(),
         }
     }
     // A checkout can change upstream while its old reader is still running.
