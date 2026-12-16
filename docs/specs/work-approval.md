@@ -62,9 +62,10 @@ prove the prose is true. If work expands beyond the stated scope, stop and ask t
 
 Every `docket new` requires the answers, including quick captures and children of approved
 epics (owner, docket-q-b86d360002a4a47e). There is no draft flag. Check the resulting ticket
-before committing any change that puts it in New or Awaiting approval, including an update
-or reopen. Also reject edits that strip required answers from a waiting ticket. Do not block
-parking, closing, revoking Go or recording a note because of an old gap.
+before saving an update or reopen that puts it among new Backlog tickets or legacy
+unmarked work in **Needs your decision**. Also reject edits that strip required answers
+from a waiting ticket. Do not block parking, closing, revoking Go or recording a note
+because of an old gap.
 After Go, body and label edits still need a valid quote and no `design` label if the
 result says `Specified`. Those edits do not require repairing unrelated legacy gaps.
 
@@ -113,20 +114,25 @@ change counts or send fresh arrival notices. `docket check` warns with each affe
 ID and its gaps. Old gaps alone do not make the repository unreadable or fail `check`.
 
 The owner asked to see wrapping before choosing (docket-q-ae8e4b0fc111d379).
-He chose **B, highlighted scope** (docket-q-ac12efa034767819). Use the Herdr look once
-docket-jei lands. Put the verdict opposite the metadata, then the linked title and the
-For you answer. Stack labels above answers across the full pane. Give Touches and Leaves
+He chose **B, highlighted scope** (docket-q-ac12efa034767819). Use the colours from docket-jei.
+On legacy rows, put the verdict opposite the metadata, then the linked title and
+the For you answer. Stack labels above answers across the full pane. Give Touches and Leaves
 alone separate shaded rows. Keep list items and paragraph breaks. Use the theme's ready
 and stopped colours alongside the verdict words. Long text scrolls with the list, without
 an inner scrollbar or a Show more link.
 
-Use the same answers on New and both legacy waiting lists. Keep the title link, ID, type,
-epic count and blocker context. Wrap answers in full before the actions. Never truncate scope.
+PR #236 (docket-4kb.10) grouped New, finished epics and legacy unmarked work under
+**Needs your decision**.
+The original design called for the same full proposal on every waiting ticket. Today only
+legacy rows show the verdict, type, blocker context and full answers before the actions.
+New rows show the linked title, ID, **New** and an epic's open descendant count.
+Open the title to read the proposal. If answers are missing, the row also shows the
+available answers and gaps below **Keep in Backlog**. Never truncate scope.
 Keep the current empty state, receipts, Undo, pickup rules and Approved rows.
 The window still shows a matching branch pull as `waiting_on_you`. The CLI dispatch
 queue uses `in_review` for otherwise unclaimed work with an open pull (docket §33a).
 
-| Current ticket | Card and action |
+| Legacy unmarked ticket | Card and action |
 | --- | --- |
 | Complete | `Ready for review`. Offer Approve and the existing Backlog action. For Yes show `Yes · Design approval required`. |
 | Incomplete | `Not ready`. Show available answers and every gap beside the actions, e.g. `Missing: Leaves alone, Risk or cost`. Keep the Backlog action only. |
