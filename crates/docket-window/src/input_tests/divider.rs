@@ -245,27 +245,110 @@ fn divider_remembers_share_and_double_click_resets_it() {
     assert_eq!(s.restart(1000.).divider_x(), px(650.));
 }
 
+impl Session {
+    fn rendered_split() -> Self {
+        let app = HeadlessAppContext::with_platform(
+            docket_platform::headless_text_system(),
+            std::sync::Arc::new(()),
+            docket_platform::current_headless_renderer,
+        );
+        let (shell, dir) = Session::fixture_shell();
+        Self::with_app(app, shell, dir, 1198., 674.)
+    }
+
+    fn assert_resize_cursor(&mut self) {
+        let state = self.app.update(|cx| cx.debug_state());
+        assert_eq!(state["windows"][0]["cursor_style"], "ResizeColumn");
+    }
+
+    fn assert_gap(&mut self, ring: bool) {
+        // The focus border insets the hit bounds, but the center stays put.
+        let left = self.divider_x() - px(4.);
+        let scale = self
+            .app
+            .update_window(self.handle.into(), |_, w, _| w.scale_factor())
+            .unwrap();
+        let frame = docket_platform::headless_frame(&mut self.app, self.handle.into()).unwrap();
+        let t = crate::theme::Theme::default();
+        let check = |x: gpui::Pixels, ink: u32| {
+            let [_, red, green, blue] = ink.to_be_bytes();
+            let pixel = frame.get_pixel(x.scale(scale).into(), px(350.).scale(scale).into());
+            assert_eq!(pixel.0, [red, green, blue, 255], "{x:?}");
+        };
+        check(px(6.), t.accent);
+        for offset in 0_u8..8 {
+            if !ring || matches!(offset, 0 | 7) {
+                check(
+                    left + px(f32::from(offset)),
+                    if ring { t.foreground } else { t.well },
+                );
+            }
+        }
+    }
+}
+
 #[test]
-fn divider_focus_ring_is_distinct_from_the_active_edge() {
-    let app = HeadlessAppContext::with_platform(
-        docket_platform::headless_text_system(),
-        std::sync::Arc::new(()),
-        docket_platform::current_headless_renderer,
-    );
-    let (shell, dir) = Session::fixture_shell();
-    let mut s = Session::with_app(app, shell, dir, 1000., 720.);
-    s.list_key("f6");
+fn divider_hover_only_changes_the_cursor() {
+    let mut s = Session::rendered_split();
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: point(px(779.), px(350.)),
+        ..Default::default()
+    }));
     s.draw();
-    let scale = s
-        .app
-        .update_window(s.handle.into(), |_, w, _| w.scale_factor())
-        .unwrap();
-    let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
-    let t = crate::theme::Theme::default();
-    for (x, ink) in [(6., t.accent), (646., t.foreground), (653., t.foreground)] {
-        let [_, red, green, blue] = ink.to_be_bytes();
-        let pixel = frame.get_pixel(px(x).scale(scale).into(), px(350.).scale(scale).into());
-        assert_eq!(pixel.0, [red, green, blue, 255], "{x}");
+    s.assert_resize_cursor();
+    s.assert_gap(false);
+}
+
+#[test]
+fn divider_click_leaves_no_ring() {
+    let mut s = Session::rendered_split();
+    s.click(779., 350.);
+    s.assert_gap(false);
+}
+
+#[test]
+fn divider_drag_only_changes_the_cursor_and_width() {
+    let mut s = Session::rendered_split();
+    s.press(779., 350.);
+    s.drag_to(716.);
+    assert_eq!(s.divider_x(), px(716.));
+    s.assert_resize_cursor();
+    s.assert_gap(false);
+}
+
+#[test]
+fn divider_release_saves_width_without_leaving_a_ring() {
+    let mut s = Session::rendered_split();
+    s.press(779., 350.);
+    s.drag_to(716.);
+    s.release(716., 350.);
+    s.assert_gap(false);
+    let mut s = s.restart(658.);
+    assert_eq!(s.state().layout, "NarrowTickets");
+    assert!(!s.visible("Divider"));
+    assert_eq!(s.restart(1198.).divider_x(), px(716.));
+}
+
+#[test]
+fn divider_keyboard_ring_is_distinct_from_the_active_edge() {
+    for key in ["f6", "tab"] {
+        let mut s = Session::rendered_split();
+        if key == "tab" {
+            s.list_key("f6");
+            s.list_key("shift-tab");
+            s.assert_gap(false);
+        }
+        s.list_key(key);
+        s.assert_gap(true);
+        s.list_key("left");
+        assert_eq!(s.divider_x(), px(769.));
+        s.list_key("right");
+        assert_eq!(s.divider_x(), px(779.));
+        s.press(779., 350.);
+        s.drag_to(716.);
+        s.list_key("escape");
+        s.release(716., 350.);
+        assert_eq!(s.divider_x(), px(779.));
     }
 }
 
