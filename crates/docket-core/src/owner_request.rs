@@ -47,17 +47,20 @@ impl Request {
         30_u64.saturating_sub(elapsed)
     }
 
+    pub(crate) fn phase(&self, now: Timestamp) -> State {
+        if self.seconds_left(now) > 0 {
+            return State::Waiting;
+        }
+        step(State::Waiting, Event::Elapse).map_or(State::Waiting, |next| next.to)
+    }
+
     #[must_use]
     pub fn state(&self, now: Timestamp, status: Status, live: Option<bool>) -> State {
-        let state = State::Waiting;
-        let event = if live != Some(false) || status == Status::InProgress {
-            Event::Lock
-        } else if self.seconds_left(now) == 0 {
-            Event::Elapse
-        } else {
-            return state;
-        };
-        step(state, event).map_or(state, |next| next.to)
+        let phase = self.phase(now);
+        if live == Some(false) && status != Status::InProgress {
+            return phase;
+        }
+        step(phase, Event::Lock).map_or(State::Locked, |next| next.to)
     }
 }
 

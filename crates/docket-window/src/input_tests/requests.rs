@@ -74,7 +74,6 @@ fn seed(root: &Path, messages: bool) {
     let go = root.join(".git/docket/go");
     fs::create_dir_all(go.join("history")).unwrap();
     put(&root.join("docket.toml"), "prefix='docket'\n");
-    put(&root.join(".git/docket/build-limit"), "1");
     let now = jiff::Zoned::now();
     let day = if now.hour() < 11 {
         now.date().yesterday().unwrap()
@@ -138,6 +137,7 @@ pub(super) fn open(width: f32, messages: bool) -> Session {
     model.limits.global = Some(1);
     model.add_repo(docket_core::Repository::load(&root).unwrap());
     s.shell.update(&mut s.app, |shell, _| {
+        shell.divider.share = 4700;
         shell.model = Some(model);
         let mut observation = docket_core::herdr::Snapshot::default();
         observation.builds = vec!["docket-dnc.37.15".into()];
@@ -150,6 +150,18 @@ pub(super) fn open(width: f32, messages: bool) -> Session {
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
     s
+}
+
+#[test]
+fn request_undo_locks_when_herdr_disappears() {
+    let mut s = open(658., true);
+    s.bounds("Undo docket-dnc.37.14");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.set_builds(Err(std::io::Error::other("Herdr unavailable")));
+    });
+    s.draw();
+    s.bounds("Build state unknown · Undo locked");
+    assert!(!s.visible("Undo docket-dnc.37.14"));
 }
 
 #[test]

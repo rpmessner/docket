@@ -8,10 +8,44 @@ use std::{
 };
 
 #[derive(Debug)]
+enum Restore {
+    Original(String),
+    // A reader's explicit Restore is a new owner decision. The message grant
+    // itself can never be replayed, even by the withdrawal receipt.
+    Reapprove(Box<Ticket>),
+}
+
+impl Restore {
+    fn encode(&self, path: &std::path::Path) -> Result<String, RepositoryError> {
+        match self {
+            Self::Original(text) => Ok(text.clone()),
+            Self::Reapprove(original) => {
+                use crate::owner_request::{Event, State, step};
+                step(State::Parked, Event::Approve)
+                    .map_err(|_refused| invalid(path, "Approval changed"))?;
+                let mut ticket = original.clone();
+                ticket
+                    .set_go(false, Some(Role::Owner))
+                    .map_err(|e| io(path, e))?;
+                ticket
+                    .set_go(true, Some(Role::Owner))
+                    .map_err(|e| io(path, e))?;
+                store::encode(
+                    path,
+                    ticket
+                        .own_go()
+                        .ok_or_else(|| invalid(path, "Missing approval"))?,
+                )
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
 pub struct Withdrawal {
     id: String,
     root: PathBuf,
-    mark: Option<String>,
+    mark: Option<Restore>,
     before: BTreeMap<PathBuf, String>,
     after: Vec<(Ticket, String, SystemTime)>,
     // Clearing a direct mark can leave the ticket bytes unchanged under an epic.
@@ -87,11 +121,14 @@ impl Repository {
                 return Err(invalid(&root, "Epic approval changed. Review the ticket."));
             }
             let path = dir.join(crate::store_paths::GO).join(id);
-            let mark = ticket
-                .own_go()
-                .filter(|mark| mark.request.is_none())
-                .map(|m| store::encode(&path, m))
-                .transpose()?;
+            let mark = if ticket.owner_request().is_some() {
+                Some(Restore::Reapprove(Box::new(ticket.clone())))
+            } else {
+                ticket
+                    .own_go()
+                    .map(|m| store::encode(&path, m).map(Restore::Original))
+                    .transpose()?
+            };
             let ticket = repo
                 .tickets
                 .get_mut(id)
@@ -207,10 +244,11 @@ impl Withdrawal {
                     ));
                 }
             }
+            let path = dir.join(crate::store_paths::GO).join(&self.id);
+            let mark = self.mark.as_ref().map(|m| m.encode(&path)).transpose()?;
             let saved = Repository::save_edits(self.before.clone(), &sources)?;
-            if let Some(mark) = &self.mark {
-                store::save(&dir.join(crate::store_paths::GO).join(&self.id), mark)
-                    .map_err(|e| saved.rollback(e))?;
+            if let Some(mark) = mark {
+                store::save(&path, &mark).map_err(|e| saved.rollback(e))?;
             }
             *repo = Repository::load_snapshot(root, None, Some(dir))?;
             Ok(())

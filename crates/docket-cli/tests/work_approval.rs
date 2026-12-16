@@ -289,6 +289,40 @@ mod tests {
         assert_eq!(fs::read(history).unwrap(), original);
     }
 
+    #[test]
+    fn reader_restore_after_a_request_is_a_separate_owner_grant() {
+        use docket_core::{Repository, Role::Owner};
+        let dir = scratch();
+        let root = dir.path();
+        let body = COMPLETE.split_once("\n---\n").unwrap().1;
+        let out = request(
+            root,
+            &[
+                "new",
+                "Fix",
+                "--body",
+                body,
+                "--owner-request",
+                "Fix search",
+                "--json",
+            ],
+            true,
+        );
+        let row: Approved = serde_json::from_slice(&out.stdout).unwrap();
+        let idle = std::collections::BTreeSet::new();
+        let mut repo = Repository::load(root).unwrap();
+        let receipt = repo
+            .withdraw_approval(&row.id, true, Some(&idle), Owner)
+            .unwrap();
+        receipt
+            .restore_approval(&mut repo, Some(&idle), Owner)
+            .unwrap();
+        let restored: Approved =
+            serde_json::from_str(&ok(root, &["show", &row.id, "--json"])).unwrap();
+        assert_eq!(restored.go.by, "owner");
+        assert_ne!(restored.go.at, row.go.at);
+    }
+
     fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         let mut result = BTreeMap::new();
         for entry in fs::read_dir(root).expect("dir") {

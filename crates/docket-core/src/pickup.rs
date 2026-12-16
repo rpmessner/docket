@@ -87,10 +87,9 @@ impl Pickup {
     #[must_use]
     pub fn at(self, ticket: &crate::Ticket, now: jiff::Timestamp) -> Self {
         if self == Self::Unclaimed
-            && ticket.owner_request().is_some_and(|r| {
-                r.state(now, crate::Status::Open, Some(false))
-                    == crate::owner_request::State::Waiting
-            })
+            && ticket
+                .owner_request()
+                .is_some_and(|r| r.phase(now) == crate::owner_request::State::Waiting)
         {
             Self::WaitingForUndo
         } else {

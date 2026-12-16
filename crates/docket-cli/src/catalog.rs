@@ -443,11 +443,11 @@ pub(crate) static COMMANDS: &[Command] = &[
         "new",
         "Create a ticket.",
         "<title> --body TEXT [options]",
-        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nInherits Go from an approved epic; otherwise starts in Backlog.\nUse the headings below in order before ## Notes. Bugs and chores need only\nFor you, How to check and Visual change. Other types need all seven.\nFor visual changes (including copy), answer Yes with design in --labels.\nIf the owner specified the look, write Specified followed by their words\non one or more lines starting with '> '. This skips mockups, not approval.\nFor no visible change, write No. Only Yes takes the design label.",
+        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nOrdinary filing inherits Go from an approved epic; otherwise starts in Backlog.\nFor one new non-epic ticket, --owner-request starts work approved from your\nmessage. Pickup waits 30 seconds. Requires HC_TERMINAL_ID. Dotfiles must allow\nonly a live role=owner-chat session in its own main checkout, never a coordinator\nor build. Docket cannot verify the quote.\nUse the headings below in order before ## Notes. Bugs and chores need only\nFor you, How to check and Visual change. Other types need all seven.\nFor visual changes (including copy), answer Yes with design in --labels.\nIf the owner specified the look, write Specified followed by their words\non one or more lines starting with '> '. This skips mockups, not approval.\nFor no visible change, write No. Only Yes takes the design label.",
         fields!((
             "--owner-request",
             "TEXT",
-            "Quote the owner's exact message to start one new work ticket approved from your message. Pickup waits 30 seconds. Requires HC_TERMINAL_ID. Dotfiles must restrict this to a live role=owner-chat session in its own main checkout, never a coordinator or build."
+            "Quote the owner's direct message exactly. Creation only."
         )),
         [
             "new 'Fix search' --type bug --body '## For you\nSearch finds archived notes.\n## Why now\nPast decisions are hard to find.\n## Touches\nSearch index.\n## Leaves alone\nSorting.\n## How to check\nArchive a note and find it by title.\n## Risk or cost\nMore disk space.\n## Visual change\nNo'",
