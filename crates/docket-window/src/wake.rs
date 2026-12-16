@@ -454,6 +454,17 @@ impl Shell {
             let Some((notice, address, result)) = cx
                 .background_spawn(async move {
                     let live = Self::live_route(&config, &checkout, &notice);
+                    let mut notice = notice;
+                    if let Wake::NewTickets(ids) = &mut notice {
+                        docket_core::Repository::filter_decision_notice(
+                            &checkout,
+                            ids,
+                            live.address(),
+                        );
+                        if ids.is_empty() {
+                            return None;
+                        }
+                    }
                     let result = Self::attempt_wake(&notice, address.as_deref(), &live)?;
                     Some((notice, address, result))
                 })

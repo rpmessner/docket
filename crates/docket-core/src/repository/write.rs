@@ -282,12 +282,16 @@ impl Repository {
             Ok(())
         })
         .map_err(|e| cascade.rollback(e))?;
+        if original.is_none() {
+            super::store::record_filer(store, &ticket.id);
+        }
         let receipt = sources
             .remove(&path)
             .map(|before| TriageReceipt::new(path, before, text));
         if closing {
             if Self::is_main_checkout(root)? {
                 super::store::remove(&mark)?;
+                super::store::forget_filer(store, &ticket.id);
             }
         } else if ticket.is_backlogged()
             && let Some(saved) = &receipt

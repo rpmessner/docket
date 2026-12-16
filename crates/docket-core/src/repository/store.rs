@@ -64,7 +64,49 @@ pub(super) fn encode(path: &Path, mark: &GoMark) -> Result<String, RepositoryErr
     serde_json::to_string(mark).map_err(|e| invalid(path, e.to_string()))
 }
 
+const FILERS: &str = "filers";
+
+// A local, one-use hint, never part of the ticket or a reason to fail a write.
+pub(super) fn record_filer(store: &Path, id: &str) {
+    let dir = store.join(FILERS);
+    if let Ok(address) = std::env::var("HC_TERMINAL_ID")
+        && !address.is_empty()
+        && directory(&dir).is_ok()
+    {
+        drop(save(&dir.join(id), &address));
+    }
+}
+
+// A ticket may close without ever entering a live window's decision batch.
+pub(super) fn forget_filer(store: &Path, id: &str) {
+    let dir = store.join(FILERS);
+    if matches!(directory(&dir), Ok(true)) {
+        drop(remove(&dir.join(id)));
+    }
+}
+
 impl Repository {
+    /// Consume filing hints only for the terminal decision batch, after resolving its live route.
+    pub fn filter_decision_notice(root: &Path, ids: &mut Vec<String>, address: Option<&str>) {
+        let Ok(common) = Self::common_dir(root) else {
+            return;
+        };
+        let store = common.join(paths::ROOT);
+        let dir = store.join(FILERS);
+        if !matches!(directory(&store), Ok(true)) || !matches!(directory(&dir), Ok(true)) {
+            return;
+        }
+        ids.retain(|id| {
+            if !valid_id(id) {
+                return true;
+            }
+            let path = dir.join(id);
+            let filer = read(&path);
+            drop(remove(&path));
+            !filer.is_ok_and(|by| Some(by.as_str()) == address)
+        });
+    }
+
     pub(super) fn with_store<T>(
         root: &Path,
         action: impl FnOnce(&Path) -> Result<T, RepositoryError>,

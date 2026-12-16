@@ -123,6 +123,12 @@ fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
     } else {
         runner.envs(super::scratch_homes(bin.path()));
     }
+    runner.env_remove("HC_TERMINAL_ID");
+    if matches!(test, "filing_terminal" | "mixed_filing_terminal") {
+        runner.env("HC_TERMINAL_ID", "t99");
+    } else if test == "other_filing_terminal" {
+        runner.env("HC_TERMINAL_ID", "t42");
+    }
     let output = runner
         .args(["--exact", case])
         .env("DOCKET_WAKE_TEST", "1")
@@ -598,6 +604,81 @@ fn approve_epic(root: &Path) {
 }
 
 #[test]
+fn filing_terminal() {
+    if !isolated("filing_terminal") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    reload_override(&mut s);
+    let own = docket_core::Repository::write(&root, |repo| {
+        super::proposed_task(repo, "Remember folder".into(), None)
+    })
+    .unwrap();
+    reload_override(&mut s);
+    assert_eq!(messages(), "");
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go(&own.id, true, Some(docket_core::Role::Owner))
+        .unwrap();
+    for _ in 0..3 {
+        reload_override(&mut s);
+    }
+    assert!(messages().contains(&format!("t99 [docket] ready: {}", own.id)));
+    assert!(!root.join(".git/docket/filers").join(own.id).exists());
+}
+
+#[test]
+fn mixed_filing_terminal() {
+    if !isolated("mixed_filing_terminal") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    reload_override(&mut s);
+    let file = |title: &str| {
+        docket_core::Repository::write(&root, |repo| super::proposed_task(repo, title.into(), None))
+            .unwrap()
+    };
+    let own = file("Remember folder");
+    let unknown = file("Remember tab");
+    let dir = root.join(".git/docket/filers");
+    let mut corrupt = tempfile::NamedTempFile::new_in(&dir).unwrap();
+    corrupt.write_all(&[0xff]).unwrap();
+    corrupt.persist(dir.join(&unknown.id)).unwrap();
+    reload_override(&mut s);
+    assert_eq!(
+        messages(),
+        format!(
+            "send --json --if working t99 [docket] needs your decision in Go: {}\n",
+            unknown.id
+        )
+    );
+    assert!(!dir.join(own.id).exists());
+    assert!(!dir.join(unknown.id).exists());
+}
+
+#[test]
+fn other_filing_terminal() {
+    if !isolated("other_filing_terminal") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    reload_override(&mut s);
+    let other = docket_core::Repository::write(&root, |repo| {
+        super::proposed_task(repo, "Remember tab".into(), None)
+    })
+    .unwrap();
+    reload_override(&mut s);
+    assert!(messages().contains(&format!(
+        "t99 [docket] needs your decision in Go: {}",
+        other.id
+    )));
+    assert!(!root.join(".git/docket/filers").join(other.id).exists());
+}
+
+#[test]
 fn new_decision_batch() {
     if !isolated("new_decision_batch") {
         return;
@@ -618,6 +699,7 @@ fn new_decision_batch() {
         })
         .unwrap();
     }
+    assert!(!root.join(".git/docket/filers").exists());
     reload_override(&mut s);
     reload_override(&mut s);
     assert_eq!(
@@ -983,6 +1065,51 @@ esac"#;
         2
     );
 }
+#[test]
+fn held_merge() {
+    if !isolated("held_merge") {
+        return;
+    }
+    let url = "https://github.com/demo/alpha/pull/7";
+    for (by, waits_on, expected) in [
+        ("t42", url, 1),
+        ("t99", "https://github.com/demo/alpha/pull/8", 1),
+        ("t99", url, 0),
+    ] {
+        let mut s = Session::open();
+        let root = s.dir.path().join("alpha");
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+            .unwrap();
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .hold("test-1.1", "Await merge", waits_on, by, &[])
+            .unwrap();
+        stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
+        reload_override(&mut s);
+        s.draw();
+        s.reveal("Pull requests", "›");
+        s.hit("Pull requests");
+        s.draw();
+        stub(
+            s.dir.path(),
+            "case \"$2\" in list) echo '[]' ;; view) echo '{\"state\":\"MERGED\"}' ;; esac",
+        );
+        let before = messages();
+        s.hit("Approve");
+        s.draw();
+        let all = messages();
+        let sent = all.strip_prefix(&before).unwrap();
+        assert_eq!(sent.matches("[docket pull] Approved.").count(), 1, "{sent}");
+        assert_eq!(
+            sent.matches("[docket] alpha #7 is merged.").count(),
+            expected,
+            "{sent}"
+        );
+    }
+}
+
 #[test]
 fn approved_merge() {
     if !isolated("approved_merge") {
