@@ -110,6 +110,7 @@ pub fn check(ticket: &crate::Ticket) -> Verdict {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Incomplete {
     pub id: String,
+    stale: bool,
     pub gaps: Vec<Gap>,
 }
 
@@ -117,6 +118,9 @@ impl std::error::Error for Incomplete {}
 
 impl fmt::Display for Incomplete {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.stale {
+            f.write_str("The list was out of date. ")?;
+        }
         write!(f, "{}: {}", self.id, self.diagnostics())
     }
 }
@@ -170,8 +174,16 @@ pub fn incomplete(ticket: &crate::Ticket) -> Option<Incomplete> {
     let gaps = check(ticket).gaps;
     (!gaps.is_empty()).then(|| Incomplete {
         id: ticket.id.clone(),
+        stale: false,
         gaps,
     })
+}
+
+/// Only replace a stale approval refusal when the locked ticket lacks answers.
+pub(crate) fn stale_form(ticket: &crate::Ticket) -> Option<Incomplete> {
+    let mut problem = incomplete(ticket)?;
+    problem.stale = true;
+    matches!(problem.gaps.first(), Some(Gap::Missing(_))).then_some(problem)
 }
 
 pub(crate) fn require(ticket: &crate::Ticket) -> std::io::Result<()> {

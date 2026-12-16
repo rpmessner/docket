@@ -280,6 +280,13 @@ impl Repository {
                             || self.get(key) != repo.get(key)
                     })
             {
+                if let Some(problem) = std::iter::once(id)
+                    .chain(children.iter().map(String::as_str))
+                    .filter_map(|key| repo.get(key))
+                    .find_map(crate::work_approval::stale_form)
+                {
+                    return Err(failure(&root, io::Error::other(problem)));
+                }
                 return Err(invalid(
                     &root,
                     "Epic or children changed. Review them before approving.",
@@ -392,6 +399,12 @@ impl Repository {
         Self::with_store(root, |store| {
             let (ticket, receipt) = Self::write_locked(root, store, |repo| {
                 if !matches_review(repo) {
+                    if action == Triage::MarkGo
+                        && let Some(problem) =
+                            repo.get(id).and_then(crate::work_approval::stale_form)
+                    {
+                        return Err(io::Error::other(problem));
+                    }
                     return Err(io::Error::other(
                         "Ticket changed. Review it before trying again.",
                     ));
