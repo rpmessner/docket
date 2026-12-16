@@ -248,7 +248,9 @@ impl Shell {
             .border_b_1()
             .border_color(rgb(t.border))
             .when(selected, |d| d.bg(rgb(t.wash(t.accent, 15))))
-            .when(cursor, |d| kit::ring(d, t))
+            .when(cursor, |d| {
+                kit::ring(d, t).map(crate::hit!("message cursor"))
+            })
             .cursor_pointer()
             .hover(|d| d.bg(rgb(t.wash(t.accent, 10))))
             .child(div().w(px(16.)).flex_none().child(if unread {

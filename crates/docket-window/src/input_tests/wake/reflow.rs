@@ -1,5 +1,6 @@
 use super::{Session, board_fixture, fs, isolated_case, reload_override};
-use crate::input_tests::{list_sign, pane_pulls::timeline};
+use crate::input_tests::{list_sign, messages, pane_pulls::timeline};
+use crate::view::messages::Folder;
 use gpui::{MouseMoveEvent, PlatformInput, px};
 use std::io::Write;
 
@@ -96,6 +97,61 @@ fn pointer(s: &mut Session, position: gpui::Point<gpui::Pixels>) {
     s.draw();
 }
 
+// Inbox uses an arrow-key cursor rather than a hover-revealed Copy number.
+fn mail_reflow(width: f32, folder: Folder, index: usize, down_presses: usize) {
+    let (mut shell, dir) = messages::fixture();
+    shell.desk.layout = if width < 800. {
+        crate::desk::State::NarrowDecisions
+    } else {
+        crate::desk::State::SplitDecisions
+    };
+    let rows = &shell
+        .model
+        .as_ref()
+        .unwrap()
+        .messages
+        .values()
+        .next()
+        .unwrap()
+        .rows;
+    let id = rows[index].id.clone();
+    let row = format!("mail {}", rows[index].content.title);
+    let below = format!("mail {}", rows[index.saturating_add(1)].content.title);
+    let mut s = Session::with_shell(shell, dir, width, 960.);
+    s.hit("Inbox");
+    if folder != Folder::Inbox {
+        s.hit("Saved");
+    }
+    if folder == Folder::Dismissed {
+        for name in [&row, &below] {
+            s.hit(name);
+            s.hit("Dismiss");
+        }
+        s.hit("Dismissed");
+    }
+    let measure = |s: &mut Session| {
+        (
+            s.bounds(&row),
+            s.bounds(&below).origin,
+            ["sender", "subject", "time"].map(|cell| s.bounds(&format!("{cell} {id}"))),
+        )
+    };
+    let rest = measure(&mut s);
+    assert!(rest.0.bottom() <= rest.1.y);
+    for cell in rest.2 {
+        pointer(&mut s, cell.center());
+        assert_eq!(rest, measure(&mut s), "hover {row} at {width}");
+    }
+    s.hit(&row);
+    assert_eq!(rest, measure(&mut s), "open {row} at {width}");
+    pointer(&mut s, gpui::point(px(1.), px(1.)));
+    for _ in 0..down_presses {
+        s.list_key("down");
+    }
+    assert_eq!(s.bounds("message cursor"), rest.0);
+    assert_eq!(rest, measure(&mut s), "focus {row} at {width}");
+}
+
 #[test]
 fn row_reflow() {
     if !isolated_case("row_reflow", "input_tests::wake::reflow::row_reflow") {
@@ -113,7 +169,17 @@ fn row_reflow() {
         (timeline, "docket-dnc.37", "docket-r8b", "docket-dnc.37", "docket-dnc.37"),
         (list_sign::fixture, "docket-dnc.37.17", "docket-dnc.37", "Epic name docket-dnc.37", "docket-dnc.37"),
     ];
+    // Folder, fixture message index, Down presses to focus that row.
+    let inbox_rows = [
+        (Folder::Inbox, 0, 1), // unread
+        (Folder::Inbox, 1, 2), // read
+        (Folder::Saved, 6, 1),
+        (Folder::Dismissed, 6, 1),
+    ];
     for width in [1198., 658.] {
+        for (folder, index, presses) in inbox_rows {
+            mail_reflow(width, folder, index, presses);
+        }
         for (open, row, next, target, copy) in cases {
             let mut s = open(width);
             let measure = |s: &mut Session| (s.bounds(row), s.bounds(next).origin);

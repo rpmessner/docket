@@ -58,7 +58,7 @@ fn project() -> (std::path::PathBuf, tempfile::TempDir) {
     }
     (root, dir)
 }
-fn fixture() -> (Shell, tempfile::TempDir) {
+pub(super) fn fixture() -> (Shell, tempfile::TempDir) {
     use docket_core::{question as q, steps};
     let (root, dir) = project();
     let messages = docket_core::message::Messages::open(&root).unwrap();
@@ -150,6 +150,7 @@ fn message_actions() {
     let (mut shell, dir) = fixture();
     shell.desk.layout = crate::desk::State::NarrowDecisions;
     let mut s = Session::with_shell(shell, dir, 658., 960.);
+    let stalled = s.state().stalled_by_repo;
     s.bounds("tab Inbox 5");
     s.hit("Inbox");
     s.bounds("tab Inbox 5");
@@ -172,6 +173,7 @@ fn message_actions() {
     s.hit("Saved");
     s.hit("mail Where the draft goes on restart");
     s.hit("Move to inbox");
+    assert_eq!(s.state().stalled_by_repo, stalled);
 }
 #[test]
 fn message_keyboard_and_scroll() {
