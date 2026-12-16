@@ -8,6 +8,8 @@ use docket_core::Repository;
 use gpui::{Div, Window, div, prelude::*, px, rgb};
 pub(super) use strip::Strip;
 
+pub(super) const STALLED_TIP: &str = "See Decisions → Work approvals → Stuck.";
+
 fn row() -> Div {
     div().flex().items_center().gap_2()
 }
@@ -393,7 +395,8 @@ impl Shell {
             footer = footer
                 .when(count > 0, |bar| {
                     let label = format!("{count} stalled");
-                    let chip = t.pill(t.colors[2])
+                    let chip = t
+                        .pill(t.colors[2])
                         .id("stalled")
                         .flex_none()
                         .h(px(26.))
@@ -403,14 +406,14 @@ impl Shell {
                     #[cfg(test)]
                     let (chip, label) = {
                         let text = gpui::StyledText::new(label);
-                        let probe = crate::input_tests::text_target("stalled label", text.layout().clone());
+                        let probe =
+                            crate::input_tests::text_target("stalled label", text.layout().clone());
                         (chip.child(probe), text)
                     };
-                    bar.child(
-                        chip.child(label)
-                            .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(
-                                "See Decisions → Work approvals → Stuck. Idle design tickets may also count here.".into(), t)).into()),
-                    )
+                    bar.child(chip.child(label).tooltip(move |_, cx| {
+                        cx.new(|_| crate::connection::Tip(STALLED_TIP.into(), t))
+                            .into()
+                    }))
                 })
                 .child(div().flex_grow(1.))
                 .child(indicator);

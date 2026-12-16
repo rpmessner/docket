@@ -28,7 +28,7 @@ impl Evidence<'_> {
         &self,
         ticket: &Ticket,
         account: Option<&Accounted>,
-        live: Option<bool>,
+        live: Option<&std::collections::BTreeSet<String>>,
         unreadable: bool,
     ) -> Row {
         let id = &ticket.id;
@@ -37,7 +37,15 @@ impl Evidence<'_> {
         } else {
             design_wait(ticket, self.questions).unwrap_or(Some("unknown"))
         };
-        let building = live == Some(true) || matches!(account, Some(Accounted::Building { .. }));
+        if let Some((_, why)) = account.and_then(|state| state.problem_with_live(id, live)) {
+            return Row::Stuck(match design {
+                Some(_) if why == super::IDLE => "No mockup round is running.".into(),
+                Some(_) => format!("No mockup round is running. {why}"),
+                None => why,
+            });
+        }
+        let building = live.is_some_and(|ids| ids.contains(id))
+            || matches!(account, Some(Accounted::Building { .. }));
         if building {
             return Row::InHand(
                 if design.is_some() {
@@ -117,9 +125,7 @@ impl Evidence<'_> {
             Some(Accounted::BlockedBy { ticket, reason }) => {
                 Row::Waiting(ticket.clone(), reason.clone())
             }
-            Some(state) => state
-                .problem(id)
-                .map_or(Row::InHand("Building", None), |(_, why)| Row::Stuck(why)),
+            Some(_) => Row::InHand("Building", None),
             None => Row::InHand("Epic", None),
         }
     }
@@ -129,7 +135,7 @@ impl Evidence<'_> {
 mod tests {
     use super::*;
     #[test]
-    fn idle_design_is_quiet_without_rewriting_the_account() {
+    fn idle_design_is_stuck_without_rewriting_the_account() {
         let mut ticket =
             crate::parse(include_str!("../../tests/fixtures/complete.ticket")).unwrap();
         ticket.labels.push("design".into());
@@ -138,12 +144,13 @@ mod tests {
             why: "Nothing is working on this".into(),
         };
         let evidence = Evidence::default();
+        assert_eq!(
+            evidence.ledger_row(&ticket, Some(&state), None, false),
+            Row::Stuck("No mockup round is running.".into())
+        );
+        let live = std::collections::BTreeSet::from([ticket.id.clone()]);
         assert!(matches!(
-            evidence.ledger_row(&ticket, Some(&state), Some(false), false),
-            Row::InHand("Mockups not started", _)
-        ));
-        assert!(matches!(
-            evidence.ledger_row(&ticket, Some(&state), Some(true), false),
+            evidence.ledger_row(&ticket, Some(&state), Some(&live), false),
             Row::InHand("Mockups being prepared", _)
         ));
         assert_eq!(serde_json::to_value(state).unwrap()["kind"], "stalled");
