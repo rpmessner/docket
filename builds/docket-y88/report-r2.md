@@ -1,6 +1,6 @@
 # docket-y88 — Inbox
 
-Built on `feat/docket-y88-inbox`. Merged the coordinator’s updated integration tip `289473d` (footer #245, step cards #248, Graph menu #249) without conflicts. Clean worktree, no push, PR, installation or ticket close. No Herdr test terminals or live windows opened.
+Built on `feat/docket-y88-inbox`. Merged `8533c85` (stalled grouping #250, hover reflow #251, picture-queue isolation #252). Head `016d347731882671f74854786d634e1b8e42a319`. Clean worktree, no push, PR, installation or ticket close. No Herdr test terminals or live windows opened.
 
 - `ffd6faae65c3205461eb2b977fb1871552515688` — shared Markdown records, lifecycle, CLI, help and spec.
 - `09703f7ea8ed4831c02ac2a3ac3a7993aa0b5a21` — Decisions Inbox, reader, actions, captures and tests.
@@ -8,13 +8,15 @@ Built on `feat/docket-y88-inbox`. Merged the coordinator’s updated integration
 
 Messages do not add work, holds, Go marks or approval counts. Questions stays the default. `message ls` and `show` do not mark anything read. The window offers Inbox, Saved and Dismissed, quotes the question, renders Markdown and links evidence, and uses the shared Undo receipt. Expiry is on scan, not a background timer.
 
-- `aec35a87b3b7cc618fb759d23e690c71455043fb` — merge integration tip; no further source changes required.
+- `aec35a87b3b7cc618fb759d23e690c71455043fb` — earlier merge of footer #245, step cards #248 and Graph menu #249.
+- `21bcbc56cb89da5435f0cfb37a0ab7e1c526e9b7` — merge 8533c85 after the coordinator’s records commit.
+- `016d347731882671f74854786d634e1b8e42a319` — Inbox coverage in `row_reflow` and a stalled-count assertion across owner actions. No production layout change.
 
 ## Evidence
 
-Captured: 289473d5d06b29f04be24cf1aa9b6b5695aa513b aec35a87b3b7cc618fb759d23e690c71455043fb
+Captured: 8533c851024786a8c970c81e136193712d4df854 016d347731882671f74854786d634e1b8e42a319
 
-`builds/docket-y88/evidence/<change>/{before,after}.png` in the main checkout. Native offscreen GPUI, `Request::Shot` with capture motion set, 960 px tall. Same synthetic project with 37 tickets, one question, one step and 30 messages from four agents, five unread and three saved. Retook all eight images. Before uses the window from 289473d with the fixture and message core for seeding only; After uses the merged HEAD with fixed example times in the capture model. Cargo initially reused the baseline test binary from the shared target; cleared the workspace package artifacts and confirmed a fresh build from the merged checkout. All eight evidence files match their new captures byte-for-byte.
+`builds/docket-y88/evidence/<change>/{before,after}.png` in the main checkout. Native offscreen GPUI, `Request::Shot` with capture motion set, 960 px tall. Same synthetic project with 37 tickets, one question, one step and 30 messages from four agents, five unread and three saved. Retook all eight images. Before uses the window from 8533c85 in a separate target with the fixture and message core for seeding only; After uses the merged build with fixed example times in the capture model. Compared to the prior After images, narrow PNGs match exactly; wide images changed only in the List age column (3d → 4d, x430–465). Both wide List panes match their new Before images. All eight evidence files match their new captures byte-for-byte.
 
 | Change | Before | After |
 | --- | --- | --- |
@@ -34,9 +36,13 @@ Captured: 289473d5d06b29f04be24cf1aa9b6b5695aa513b aec35a87b3b7cc618fb759d23e690
 
 Composition: balance and rhythm pass (six equal rows or three saved rows, separated reader, stable action group). Whitespace/recognition: first 658 capture clipped the evidence and disclosure (severity 3); compacted links to 20 px and table/code to 14/20. Final captures show both controls and full action rows. Grouping and control/recovery pass: quoted question distinct from answer; Save and Dismiss differentiated; Undo, Restore and Escape exercised. No further major issue observed. Brand lens skipped (no brand brief).
 
-## Review against 289473d
+## Review against 8533c85
 
-Rechecked after the merge: 17 focused tests passed, including Decisions strip order, resizing and edge counts, footer traversal, Inbox Tab → arrows → Enter → Escape, step disclosure and checkbox traversal, and the image Retry button (Refresh icon). Footer is a separate tab group. Refresh appears only on failed step images, not in Inbox. No edits needed to the merged Rail kit or step controls.
+30 focused tests passed with three test threads. The merged `row_reflow` covers Unread, Read, Saved and Dismissed at 658 and 1198. Sender, subject, time, row bounds and next-row origin stayed fixed through pointer hover, opening and keyboard focus. No reflow fix needed. #250’s pickup-state test matches seven stalled tickets to Work approvals → Stuck; message actions leave `stalled_by_repo` unchanged. No unused helpers or redundant kit qualifiers flagged by Clippy.
+
+The previous publish failures were consistent with independent headless executors sharing six picture slots. A temporary contention probe reproduced disabled picks at (active, waiting) = (6, 4); releasing permits and pumping the same app completed all four. No Inbox queue caller or local queue fix. The merged #252 isolation regression and all 19 design/screenshot cases passed at three threads.
+
+Earlier footer integration: 17 focused tests passed, including Decisions strip order, resizing and edge counts, footer traversal, Inbox Tab → arrows → Enter → Escape, step disclosure and checkbox traversal, and the image Retry button (Refresh icon). Footer is a separate tab group. Refresh appears only on failed step images, not in Inbox. No edits needed to the merged Rail kit or step controls.
 
 - **Standards:** fixed Clippy findings, split reader rendering and added missing catalog cases in `docket-cli/src/args/tests.rs`. Core uses `docket_fsm::machine!`, tests compare all 50 pairs to an independent allowlist. Rail controls, shared prose and receipt; no lint exceptions or protected changes. No open Important or Critical finding.
 - **Spec:** additional tab moved later tabs behind existing whole-tab edges. Fixed input navigation to use the actual chevron and revised strip order/hidden-badge tests. Tested scan vs open, unread count, Mark unread, Save/Dismiss/Undo, Saved, Dismissed, Restore and Move to inbox. Tab, down, Enter, Escape and scrolling a 30-line Markdown answer keep list and actions in place. Measured separate sender/title/time cells, heading, ticket and action bounds at 658, 1198 and minimum split with 120/160-character titles and `docket-dnc.37.17`. No open Important or Critical finding.
@@ -44,14 +50,14 @@ Rechecked after the merge: 17 focused tests passed, including Decisions strip or
 
 ## Final gate
 
-`CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 nice -n 19 scripts/gate.sh` exited **0** at merged HEAD. Window: 565 passed, 0 failed, 0 ignored. Final output included:
+`CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=3 nice -n 19 scripts/gate.sh` exited **0** at `016d347`. Window: 569 passed, 0 failed, 0 ignored. Log: `.pi/y88-gate-8533c85.log` in the build worktree. Final output included:
 
 ```text
 advisories ok, bans ok, licenses ok, sources ok
 lint floor ok (68 entries, 6 crates)
 crates/docket-platform/tests/boundary.rs: OK
-text guard ok (946 tests, 0 expectations)
-Ran 10 tests in 0.262s
+text guard ok (950 tests, 0 expectations)
+Ran 10 tests in 0.247s
 OK
 ```
 
