@@ -1,0 +1,45 @@
+---
+id: docket-vbl
+title: "Approve far pull requests from a paired window with a signed click (option B)"
+type: feature
+status: open
+priority: 2
+parent: null
+blocked_by: []
+related: ["docket-4bo.12"]
+supersedes: []
+discovered_from: null
+labels: ["design"]
+created: 2026-12-14
+closed: null
+close_reason: null
+---
+
+## For you
+Approve a work_mac pull request from this desktop with one click, without giving agents a way to do the same: the two docket windows are paired once, each click is signed, and work_mac verifies the signature before writing its own approval record.
+
+## Why now
+Owner, 2026-12-14 (docket-q-1b583f2a2b3d15ba): "C now, build B later". C (Approve stays on work_mac; this desktop reads and sends back) is being built in docket-4bo.12. This ticket is B. It should start only after the far views have been used for real.
+
+## Touches
+- A spec first: pairing ceremony confirmed on both machines, where the key lives so agents cannot read it, what is signed (store, project, pull request URL, exact version, action id), replay and expiry, unpairing, what the far side re-checks before writing
+- Then: the far `act` request for approve, verification on the far machine, a record marked as coming from a named remote window, the card and receipt wording
+- The merge checks in dotfiles and skills if the record or verdict gains a field (coordinated release, as the cutover was)
+
+## Leaves alone
+- Local Approve and the single approval record as they are today
+- Option A (trusting an unsigned message): not built
+- Any copying of approvals between machines
+
+## How to check
+Spec: a threat list showing, for each way an agent on either machine could try to forge an approval, why it fails. Build: a far approval is accepted only with a valid proof for the open pull request at its current version; a replayed, altered, expired or unpaired request is refused and writes nothing; the far merge check allows the merge afterwards. An owner trial between two real machines closes it.
+
+## Risk or cost
+A new way for an approval to come into being is the most sensitive change docket can make. A program running as the owner on this desktop that could read the pairing key could approve; the design must keep the key out of reach of agents and say honestly what remains. Touches three repos.
+
+## Visual change
+Yes
+
+## Notes
+- 2026-12-14 docket: Backlog: Deferred by request
+- 2026-12-15 user: From docket-4kb.13 (2026-12-15): the local pull request card's Approve and Send back now keep their place and show busy states inside the button (owner pick Progress, docket-q-f28e13346aaa8254). The remote card's action row in machines/view/pull_cards.rs was left as it is; when this ticket builds far approval it should use the same kit busy button so both cards behave alike. See builds/docket-4kb.13 report, Not converted.
