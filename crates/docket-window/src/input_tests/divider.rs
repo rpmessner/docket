@@ -263,7 +263,7 @@ impl Session {
 
     fn assert_gap(&mut self, ring: bool) {
         // The focus border insets the hit bounds, but the center stays put.
-        let left = self.divider_x() - px(4.);
+        let left = u32::from(self.divider_x()).saturating_sub(crate::theme::Theme::HALF_GAP);
         let scale = self
             .app
             .update_window(self.handle.into(), |_, w, _| w.scale_factor())
@@ -276,10 +276,10 @@ impl Session {
             assert_eq!(pixel.0, [red, green, blue, 255], "{x:?}");
         };
         check(px(6.), t.accent);
-        for offset in 0_u8..8 {
+        for offset in 0..8 {
             if !ring || matches!(offset, 0 | 7) {
                 check(
-                    left + px(f32::from(offset)),
+                    gpui::Pixels::from(f64::from(left.saturating_add(offset))),
                     if ring { t.foreground } else { t.well },
                 );
             }
