@@ -25,19 +25,9 @@ impl Queue {
         })
     }
 }
-#[cfg(not(test))]
 fn picture_pool() -> &'static Mutex<Queue> {
     static QUEUE: Mutex<Queue> = Queue::new();
     &QUEUE
-}
-
-// Each headless test pumps only its own executor. A permit held by another
-// test can leave this one parked with unfinished pictures. Keep the pool
-// shared within the test, including when a permit moves to a background job.
-#[cfg(test)]
-fn picture_pool() -> Arc<Mutex<Queue>> {
-    thread_local! { static POOL: Arc<Mutex<Queue>> = Arc::new(Queue::new()); }
-    POOL.with(Arc::clone)
 }
 
 fn queue(pool: &Mutex<Queue>) -> std::sync::MutexGuard<'_, Queue> {
@@ -166,6 +156,9 @@ impl Loader {
         clicked: bool,
         executor: gpui::BackgroundExecutor,
     ) -> Result<Arc<RenderImage>, &'static str> {
+        #[cfg(test)]
+        use tests::picture_pool;
+
         let dir = self.dir.as_ref().ok_or("No state directory")?;
         let cached = || {
             let mut entries = recent();
@@ -217,6 +210,15 @@ impl Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Each headless test pumps only its own executor. A permit held by another
+    // test can leave this one parked with unfinished pictures. Keep the pool
+    // shared within the test, even when a permit moves to a background job.
+    pub(super) fn picture_pool() -> Arc<Mutex<Queue>> {
+        thread_local! { static POOL: Arc<Mutex<Queue>> = Arc::new(Queue::new()); }
+        POOL.with(Arc::clone)
+    }
+
     #[test]
     fn parked_test_executors_do_not_hold_each_others_picture_slots() {
         let mut cx = std::task::Context::from_waker(Waker::noop());
@@ -238,16 +240,16 @@ mod tests {
 
     #[test]
     fn clicked_then_visible_then_fifo_and_cancelled_waiters_release_capacity() {
-        static POOL: Mutex<Queue> = Queue::new();
+        let pool = super::picture_pool();
         let mut cx = std::task::Context::from_waker(Waker::noop());
         let mut active: Vec<_> = (0..6)
-            .map(|_| gpui::block_on(turn(&POOL, Visibility::default(), false)))
+            .map(|_| gpui::block_on(turn(pool, Visibility::default(), false)))
             .collect();
         let flag = Visibility::default();
-        let mut first = Box::pin(turn(&POOL, Visibility::default(), false));
-        let mut visible = Box::pin(turn(&POOL, Arc::clone(&flag), false));
-        let mut cancel = Box::pin(turn(&POOL, Visibility::default(), true));
-        let mut clicked = Box::pin(turn(&POOL, Visibility::default(), true));
+        let mut first = Box::pin(turn(pool, Visibility::default(), false));
+        let mut visible = Box::pin(turn(pool, Arc::clone(&flag), false));
+        let mut cancel = Box::pin(turn(pool, Visibility::default(), true));
+        let mut clicked = Box::pin(turn(pool, Visibility::default(), true));
         for waiter in [&mut first, &mut visible, &mut cancel, &mut clicked] {
             assert!(waiter.as_mut().poll(&mut cx).is_pending());
         }
@@ -261,6 +263,6 @@ mod tests {
         assert!(visible.as_mut().poll(&mut cx).is_ready());
         assert!(first.as_mut().poll(&mut cx).is_ready());
         drop(active);
-        assert_eq!(queue(&POOL).active, 0);
+        assert_eq!(queue(pool).active, 0);
     }
 }
