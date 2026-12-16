@@ -2,7 +2,7 @@
 id: docket-79v.2
 title: "Your own requests start approved: a ticket filed from your message, with your words quoted"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-79v
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Merged as pull request 262 at 078c0b9 and installed; gate exited 0; every other write path refused in scratch tests; guard dot-hew live on this machine."
 ---
 
 ## For you
