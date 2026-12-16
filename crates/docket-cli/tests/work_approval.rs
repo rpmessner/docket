@@ -106,6 +106,108 @@ mod tests {
     }
 
     #[test]
+    fn short_form_repair_and_visual_pickup() {
+        #[derive(serde::Deserialize)]
+        struct Created {
+            id: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Shown {
+            proposal_complete: bool,
+            visual: String,
+            visual_quote: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Ready {
+            pickup: String,
+        }
+        for (answer, visual, quote, pickup) in [
+            ("No", "no", None, "unclaimed"),
+            ("Yes", "yes", None, "needs_design"),
+            (
+                "Specified\n> Move it left.\n> Keep the colour.",
+                "specified",
+                Some("Move it left.\nKeep the colour."),
+                "unclaimed",
+            ),
+        ] {
+            let dir = scratch();
+            let root = dir.path();
+            let body = format!(
+                "## For you\nFix alignment\n## How to check\nOpen it\n## Visual change\n{answer}"
+            );
+            let mut args = vec!["new", "Align", "--type", "bug", "--body", &body];
+            if visual == "yes" {
+                args.extend(["--labels", "design"]);
+            }
+            let created: Created = serde_json::from_str(&ok(root, &args)).unwrap();
+            let id = created.id.as_str();
+            let shown: Shown = serde_json::from_str(&ok(root, &["show", id, "--json"])).unwrap();
+            assert!(shown.proposal_complete);
+            assert_eq!(shown.visual, visual);
+            assert_eq!(shown.visual_quote.as_deref(), quote);
+            if visual == "specified" {
+                for args in [
+                    ["update", id, "--labels", "design"],
+                    ["update", id, "--type", "feature"],
+                ] {
+                    assert!(!run(root, &args).status.success());
+                }
+            }
+            ok(root, &["go", id, "--owner"]);
+            let ready = ok(root, &["ready", "--go", "--json"]);
+            assert!(!ready.contains("\"visual\":") && !ready.contains("\"visual_quote\":"));
+            let [row]: [Ready; 1] = serde_json::from_str(&ready).unwrap();
+            assert_eq!(row.pickup, pickup);
+        }
+    }
+
+    #[test]
+    fn approved_visual_edits_guard_only_the_specified_contract() {
+        let specified = "## Visual change\nSpecified\n> Move it left.";
+        for (answer, edit, value, accepted) in [
+            ("Specified\n> Move it left.", "--labels", "design", false),
+            (
+                "Specified\n> Move it left.",
+                "--body",
+                "## Visual change\nSpecified",
+                false,
+            ),
+            ("Yes", "--body", specified, false),
+            ("No", "--body", "## Visual change\nSpecified\n> ", false),
+            ("No", "--body", specified, true),
+            ("Specified\n> Move it left.", "--labels", "urgent", true),
+        ] {
+            let dir = scratch();
+            let root = dir.path();
+            let mut ticket = COMPLETE.replace(
+                "## Visual change\nNo",
+                &format!("## Visual change\n{answer}"),
+            );
+            if answer == "Yes" {
+                ticket = ticket.replace("labels: []", "labels: [design]");
+            }
+            seed(root, &ticket);
+            ok(root, &["go", "test-1", "--owner"]);
+            let before = snapshot(root);
+            let result = run(root, &["update", "test-1", edit, value]);
+            assert_eq!(
+                result.status.success(),
+                accepted,
+                "{answer} {edit} {value}: {result:?}"
+            );
+            if !accepted {
+                assert_eq!(snapshot(root), before);
+                assert!(
+                    String::from_utf8(result.stderr)
+                        .unwrap()
+                        .contains("Visual change")
+                );
+            }
+        }
+    }
+
+    #[test]
     fn title_only_and_multiple_gaps_refuse_before_any_write() {
         let dir = scratch();
         let root = dir.path();
@@ -177,7 +279,7 @@ mod tests {
         ok(root, &["note", "test-1", "Keep this note"]);
         assert!(ok(root, &["check", "--json"]).contains(&warning));
         for args in [
-            &["update", "test-1", "--type", "chore"][..],
+            &["update", "test-1", "--type", "feature"][..],
             &["go", "test-1", "--owner"],
             &["triage", "test-1", "bring-back", "--owner"],
         ] {
@@ -230,9 +332,18 @@ mod tests {
         let mut args = vec![
             "new", "Search", "--type", "chore", "--parent", "test-1", "--body",
         ];
-        let text = incomplete();
-        args.push(text.split_once("Hello.").expect("body").1);
-        let stderr = refuse(root, &args, GAPS);
+        args.push("## For you\nSearch");
+        let out = run(root, &args);
+        assert!(!out.status.success());
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains("Missing: ## How to check, ## Visual change."));
+        assert_eq!(
+            stderr
+                .lines()
+                .filter(|line| line.starts_with("## "))
+                .collect::<Vec<_>>(),
+            ["## For you", "## How to check", "## Visual change"]
+        );
         let body = stderr
             .split_once("not the headings.\n")
             .expect("instructions")
@@ -241,7 +352,7 @@ mod tests {
             .map(|line| {
                 if line.starts_with("## ") {
                     line
-                } else if line == "Yes or No" {
+                } else if line == "Yes, No or Specified" {
                     "No"
                 } else {
                     "Search archived notes."

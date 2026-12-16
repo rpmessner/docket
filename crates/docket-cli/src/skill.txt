@@ -78,10 +78,13 @@ No `--owner` flag is needed.
 Pick an open non-epic from ready (priority 0 first). If none qualify, inspect
 `docket ls --status in_progress` and `docket tree`. Verify the work before
 closing. File with `docket new 'Fix search' --body "$proposal"` and keep the returned id.
-For every ticket, even chores and children, follow `docket new --help`. Put prose
-below each exact ## heading in order: For you, Why now, Touches, Leaves alone,
-How to check, Risk or cost, Visual change. Use Yes with design in --labels for
-visual work (including copy), otherwise No without design. On refusal correct
+Follow `docket new --help`. Put prose below each exact ## heading in order:
+For you, Why now, Touches, Leaves alone, How to check, Risk or cost, Visual change.
+Bugs and chores need only For you, How to check and Visual change. Keep optional
+answers in order. Use Yes with design in --labels for visual work (including copy),
+No for no visible change. If the owner specified the look, write Specified, then
+quote their words on one or more lines starting with `> `. This skips mockups,
+not approval. Only Yes takes the design label. On refusal correct
 all gaps and retry. Read `docket show ID` before repair: --body and --labels
 replace their contents. Keep Notes after the answers and preserve other labels.
 

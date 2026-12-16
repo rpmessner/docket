@@ -241,14 +241,27 @@ fn unseen_changes_refuse_new_and_legacy_approval() {
                 .keys()
                 .any(|label| label.starts_with("Not saved.") && label.contains("Review"))
         }));
-        replace(
-            &original
-                .replace("## Leaves alone", "## Other")
-                .replace("## Risk or cost", "## Cost"),
+        replace(&original.replace("## How to check", "## Other"));
+        s.hit(button);
+        assert!(
+            s.app.update(|cx| {
+                cx.global::<super::Targets>().0.keys().any(|label| {
+                    label.starts_with("Not saved.")
+                        && label.contains("out of date")
+                        && label.contains("How to check")
+                })
+            }),
+            "{button}"
+        );
+        assert!(
+            Repository::load(&root)
+                .unwrap()
+                .go_source(&format!("atlas-{id}"))
+                .is_none()
         );
         reload(&mut s);
         assert!(!s.visible(button));
-        assert!(s.visible("Missing: Leaves alone, Risk or cost."));
+        assert!(s.visible("Missing: How to check."));
         if id == 54 {
             assert!(s.visible("Keep in Backlog"));
         } else {

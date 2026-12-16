@@ -311,7 +311,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "show",
         "Read one ticket and its notes.",
         "<id>",
-        "Use a ticket ID from docket ls. JSON includes proposal_complete, not an approval decision.",
+        "Use a ticket ID from docket ls. JSON includes proposal_complete, visual (no, yes or specified) and\nvisual_quote (the quoted words or null). These are not approval decisions.",
         &[],
         ["show app-1", "show app-1.2 --json"],
         TICKET
@@ -439,7 +439,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "new",
         "Create a ticket.",
         "<title> --body TEXT [options]",
-        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nInherits Go from an approved epic; otherwise starts in Backlog.\nUse the headings below in order, even for chores and children. Answer each\nbefore ## Notes. For visual changes (including copy), answer Yes and include\ndesign in --labels. Otherwise answer No without design.",
+        "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nInherits Go from an approved epic; otherwise starts in Backlog.\nUse the headings below in order before ## Notes. Bugs and chores need only\nFor you, How to check and Visual change. Other types need all seven.\nFor visual changes (including copy), answer Yes with design in --labels.\nIf the owner specified the look, write Specified followed by their words\non one or more lines starting with '> '. This skips mockups, not approval.\nFor no visible change, write No. Only Yes takes the design label.",
         FIELDS,
         [
             "new 'Fix search' --type bug --body '## For you\nSearch finds archived notes.\n## Why now\nPast decisions are hard to find.\n## Touches\nSearch index.\n## Leaves alone\nSorting.\n## How to check\nArchive a note and find it by title.\n## Risk or cost\nMore disk space.\n## Visual change\nNo'",
@@ -452,7 +452,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "update",
         "Change ticket fields or start work.",
         "<id> [options]",
-        "Give a ticket ID. Omitted fields stay unchanged. Lists replace the old\nlist; pass '' to clear one. Use close to record a reason.",
+        "Give a ticket ID. Omitted fields stay unchanged. Lists replace the old\nlist; pass '' to clear one. Use close to record a reason.\nFor required headings and Visual change answers, see docket new --help.",
         FIELDS,
         [
             "update app-1 --status in_progress",

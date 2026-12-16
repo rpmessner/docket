@@ -273,10 +273,22 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
                     #[serde(flatten)]
                     ticket: &'a docket_core::Ticket,
                     proposal_complete: bool,
+                    visual: Option<&'static str>,
+                    visual_quote: Option<String>,
                 }
+                use docket_core::work_approval::{Visual, check};
+                let proposal = check(ticket);
+                let (visual, visual_quote) = match proposal.visual {
+                    Some(Visual::Yes) => (Some("yes"), None),
+                    Some(Visual::No) => (Some("no"), None),
+                    Some(Visual::Specified(quote)) => (Some("specified"), Some(quote)),
+                    None => (None, None),
+                };
                 output::json(&Shown {
                     ticket,
-                    proposal_complete: docket_core::work_approval::incomplete(ticket).is_none(),
+                    proposal_complete: proposal.gaps.is_empty(),
+                    visual,
+                    visual_quote,
                 })
             } else {
                 output::ticket(ticket, false)

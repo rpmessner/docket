@@ -95,6 +95,13 @@ impl Repository {
             || !ids.is_subset(&eligible)
             || ids.iter().any(|id| !self.unchanged_row(repo, id, live))
         {
+            if let Some(problem) = ids
+                .iter()
+                .filter_map(|id| repo.get(id))
+                .find_map(crate::work_approval::stale_form)
+            {
+                return Err(io(&self.root, std::io::Error::other(problem)));
+            }
             return Err(invalid(
                 &self.root,
                 "Ready work changed. Review the Go list",
