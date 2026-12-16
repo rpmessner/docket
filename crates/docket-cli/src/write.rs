@@ -56,7 +56,15 @@ fn shell_word(arg: &str) -> String {
     }
 }
 
-pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
+pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
+    if args.cmd.path == "new"
+        && let Some(quote) = args.options.remove("--owner-request")
+    {
+        let ticket = Repository::file_request(root, quote, |repo| {
+            new::create(repo, &args.words, args.options)
+        })?;
+        return output::ticket(&ticket, args.json).map_err(CliError::Stdout);
+    }
     if matches!(args.cmd.path, "park" | "unpark") {
         use docket_core::coordinator::parking::{self, Event};
         if !args.options.contains_key("--owner") {

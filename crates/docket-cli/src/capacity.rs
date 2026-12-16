@@ -58,7 +58,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
                 stopped @ (Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError) => {
                     counts.stopped.entry(stopped.key()).or_default()
                 }
-                Pickup::Held => &mut counts.held,
+                Pickup::Held | Pickup::WaitingForUndo => &mut counts.held,
                 Pickup::NeedsDesign => &mut counts.needs_design,
                 Pickup::InReview => &mut counts.in_review,
                 Pickup::WaitingOnYou => &mut counts.waiting_on_you,

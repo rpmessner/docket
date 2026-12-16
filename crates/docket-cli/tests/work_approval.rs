@@ -56,6 +56,239 @@ mod tests {
         dir
     }
 
+    #[derive(serde::Deserialize, Debug, Eq, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Mark {
+        by: String,
+        at: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Approved {
+        id: String,
+        go: Mark,
+        pickup: Option<String>,
+    }
+
+    #[test]
+    fn owner_request_is_a_source_not_a_role() {
+        let dir = scratch();
+        let root = dir.path();
+        let quote = "  restore the menu\nplease  ";
+        let body = COMPLETE.split_once("\n---\n").unwrap().1;
+        let args = [
+            "new",
+            "Restore",
+            "--body",
+            body,
+            "--owner-request",
+            quote,
+            "--json",
+        ];
+        let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env("HC_TERMINAL_ID", "t84")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let row: Approved = serde_json::from_slice(&out.stdout).unwrap();
+        let id = &row.id;
+        assert_eq!(row.go.by, "owner_request");
+        let [ready]: [Approved; 1] =
+            serde_json::from_str(&ok(root, &["ready", "--go", "--json"])).unwrap();
+        assert_eq!(ready.go, row.go);
+        assert_eq!(ready.pickup.as_deref(), Some("waiting_for_undo"));
+        assert_eq!(
+            ok(root, &["ready", "--go", "--unclaimed", "--json"]).trim(),
+            "[]"
+        );
+        let history = root.join(".git/docket/go/history").join(id);
+        let record: docket_core::owner_request::Request =
+            serde_json::from_slice(&fs::read(&history).unwrap()).unwrap();
+        assert_eq!(record.quote, quote);
+        assert_eq!(record.terminal, "t84");
+        assert_eq!(record.at, row.go.at);
+        assert!(
+            !fs::read_to_string(root.join(format!("tickets/{id}.md")))
+                .unwrap()
+                .contains("restore the menu")
+        );
+        fs::remove_file(history).unwrap();
+        assert!(!run(root, &["ready", "--go", "--json"]).status.success());
+    }
+
+    fn request(root: &Path, args: &[&str], herdr: bool) -> Output {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
+        cmd.current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env_remove("HC_TERMINAL_ID");
+        if herdr {
+            cmd.env("HC_TERMINAL_ID", "t72");
+        }
+        cmd.args(args).output().unwrap()
+    }
+
+    #[test]
+    fn request_refusals_and_other_writers() {
+        let dir = scratch();
+        let root = dir.path();
+        let body = COMPLETE.split_once("\n---\n").unwrap().1;
+        let quote = "Fix search";
+        for (proposal, text, kind, live) in [
+            (body, " \n", "bug", true),
+            ("missing", quote, "task", true),
+            (body, quote, "epic", true),
+            (body, quote, "task", false),
+        ] {
+            let out = request(
+                root,
+                &[
+                    "new",
+                    "Fix",
+                    "--type",
+                    kind,
+                    "--body",
+                    proposal,
+                    "--owner-request",
+                    text,
+                ],
+                live,
+            );
+            assert!(!out.status.success(), "{out:?}");
+        }
+        assert!(
+            request(root, &["new", "Ordinary", "--body", body], false)
+                .status
+                .success()
+        );
+        seed(root, COMPLETE);
+        for args in [
+            vec!["update", "test-1", "--owner-request", quote],
+            vec!["go", "test-1"],
+            vec!["triage", "test-1", "mark-go"],
+            vec![
+                "new",
+                "Fix",
+                "--body",
+                body,
+                "--owner-request",
+                quote,
+                "--owner-request",
+                quote,
+            ],
+        ] {
+            assert!(!request(root, &args, true).status.success(), "{args:?}");
+        }
+        ok(
+            root,
+            &[
+                "update",
+                "test-1",
+                "--body",
+                &format!("{quote}\n{body}"),
+                "--labels",
+                "owner_request",
+            ],
+        );
+        assert_eq!(ok(root, &["ready", "--go", "--json"]).trim(), "[]");
+        let path = root.join("tickets/test-1.md");
+        fs::remove_file(&path).unwrap();
+        seed(root, &format!("{COMPLETE}\n--owner-request {quote}\n"));
+        assert_eq!(ok(root, &["ready", "--go", "--json"]).trim(), "[]");
+        fs::remove_file(path).unwrap();
+        seed(
+            root,
+            &COMPLETE.replace(
+                "priority: 2",
+                "priority: 2\ngo: {by: owner_request, at: 2026-12-16T15:42:00Z}",
+            ),
+        );
+        assert!(!run(root, &["ready", "--go", "--json"]).status.success());
+        assert!(!root.join(".git/docket/go/history").exists());
+    }
+
+    #[test]
+    fn request_undo_rechecks_and_keeps_history_under_an_epic() {
+        use docket_core::{Repository, Role::Owner, Triage};
+        let dir = scratch();
+        let root = dir.path();
+        seed(root, &COMPLETE.replace("type: task", "type: epic"));
+        ok(root, &["go", "test-1", "--owner"]);
+        let body = COMPLETE.split_once("\n---\n").unwrap().1;
+        let out = request(
+            root,
+            &[
+                "new",
+                "Fix",
+                "--body",
+                body,
+                "--parent",
+                "test-1",
+                "--owner-request",
+                "Fix search",
+            ],
+            true,
+        );
+        assert!(out.status.success(), "{out:?}");
+        let id = "test-1.1";
+        let history = root.join(".git/docket/go/history").join(id);
+        let original = fs::read(&history).unwrap();
+        assert!(
+            !run(root, &["update", id, "--type", "epic"])
+                .status
+                .success()
+        );
+        ok(
+            root,
+            &[
+                "update",
+                id,
+                "--title",
+                "Edited",
+                "--labels",
+                "edited",
+                "--body",
+                &body.replace("archived", "past"),
+            ],
+        );
+        let load = || Repository::load(root).unwrap();
+        let mut stale = load();
+        let idle = std::collections::BTreeSet::new();
+        let live = std::collections::BTreeSet::from([id.to_owned()]);
+        for reading in [None, Some(&live)] {
+            assert!(load().withdraw_approval(id, true, reading, Owner).is_err());
+        }
+        ok(root, &["update", id, "--status", "in_progress"]);
+        assert!(
+            stale
+                .withdraw_approval(id, true, Some(&idle), Owner)
+                .is_err()
+        );
+        assert!(
+            load()
+                .withdraw_approval(id, true, Some(&idle), Owner)
+                .is_err()
+        );
+        ok(root, &["update", id, "--status", "open"]);
+        let mut stale = load();
+        load()
+            .withdraw_approval(id, true, Some(&idle), Owner)
+            .unwrap();
+        assert!(load().get(id).unwrap().is_backlogged());
+        assert!(load().go_source(id).is_none());
+        assert!(!ok(root, &["ready", "--go", "--json"]).contains(id));
+        Repository::triage(root, id, Triage::MarkGo, Owner).unwrap();
+        assert!(
+            stale
+                .withdraw_approval(id, true, Some(&idle), Owner)
+                .is_err()
+        );
+        let row: Approved = serde_json::from_str(&ok(root, &["show", id, "--json"])).unwrap();
+        assert_eq!(row.go.by, "owner");
+        assert_eq!(fs::read(history).unwrap(), original);
+    }
+
     fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         let mut result = BTreeMap::new();
         for entry in fs::read_dir(root).expect("dir") {

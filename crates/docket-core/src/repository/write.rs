@@ -132,6 +132,100 @@ impl Repository {
         })
     }
 
+    /// File one fresh ticket and publish a message grant last under the same lock.
+    /// # Errors
+    /// Rejects missing provenance, existing or non-open work and incomplete proposals.
+    pub fn file_request(
+        root: &Path,
+        quote: &str,
+        create: impl FnOnce(&Self) -> std::io::Result<Ticket>,
+    ) -> Result<Ticket, RepositoryError> {
+        use crate::owner_request::{Event, Request, State, step};
+        use crate::ticket::{GoMark, Source};
+        let terminal = match std::env::var("HC_TERMINAL_ID") {
+            Ok(id) if !id.trim().is_empty() => id,
+            _ => {
+                return Err(invalid(
+                    root,
+                    "--owner-request requires HC_TERMINAL_ID; file normally instead",
+                ));
+            }
+        };
+        if quote.trim().is_empty() {
+            return Err(invalid(root, "--owner-request requires a nonblank quote"));
+        }
+        Self::with_store(root, |dir| {
+            let go = dir.join(crate::store_paths::GO);
+            let history = go.join("history");
+            let (ticket, _) = Self::write_locked(root, dir, |repo| {
+                let mut t = create(repo)?;
+                let state = if repo.get(&t.id).is_some()
+                    || go.join(&t.id).try_exists()?
+                    || history.join(&t.id).try_exists()?
+                {
+                    State::OwnerApproved
+                } else {
+                    State::NotFiled
+                };
+                step(state, Event::File)
+                    .map_err(|_existing| std::io::Error::other("request requires a new ticket"))?;
+                if t.ticket_type == crate::TicketType::Epic || t.status() != crate::Status::Open {
+                    return Err(std::io::Error::other(
+                        "request requires one open non-epic ticket",
+                    ));
+                }
+                let record = Request {
+                    id: t.id.clone(),
+                    terminal,
+                    quote: quote.to_owned(),
+                    at: jiff::Timestamp::now().to_string(),
+                };
+                t.load_mark(GoMark {
+                    by: Source::OwnerRequest,
+                    at: record.at.clone(),
+                    request: Some(record),
+                });
+                Ok((t, Proposal::Required))
+            })?;
+            let publish = || {
+                for folder in [&go, &history] {
+                    if folder.is_symlink() {
+                        return Err(invalid(folder, "expected a directory"));
+                    }
+                    if !folder.is_dir() {
+                        fs::create_dir(folder).map_err(|e| io(folder, e))?;
+                    }
+                }
+                let record = ticket
+                    .owner_request()
+                    .ok_or_else(|| invalid(root, "missing request"))?;
+                let text =
+                    serde_json::to_string(record).map_err(|e| invalid(root, e.to_string()))?;
+                let mark = ticket
+                    .own_go()
+                    .ok_or_else(|| invalid(root, "missing approval"))?;
+                let path = go.join(&ticket.id);
+                let data = super::store::encode(&path, mark)?;
+                Self::publish(
+                    &history.join(&ticket.id),
+                    &text,
+                    false,
+                    "request history",
+                    || Ok(()),
+                )?;
+                Self::publish(&path, &data, false, "request approval", || Ok(()))?;
+                Ok(())
+            };
+            publish().map_err(|error| {
+                super::store::forget_filer(dir, &ticket.id);
+                super::store::remove(&root.join("tickets").join(format!("{}.md", ticket.id)))
+                    .err()
+                    .unwrap_or(error)
+            })?;
+            Ok(ticket)
+        })
+    }
+
     // Check both sides: replacing Notes can hide a waiting row, and reconciliation
     // can move a previously approved ticket back to New.
     fn proposal_policy(&self, previous: Option<&Ticket>, ticket: &Ticket) -> Proposal {
@@ -204,6 +298,14 @@ impl Repository {
     }
 
     fn check_mark(&self, ticket: &Ticket, mark: &Path) -> Result<(), RepositoryError> {
+        if ticket.ticket_type == crate::TicketType::Epic
+            && self
+                .get(&ticket.id)
+                .and_then(Ticket::owner_request)
+                .is_some()
+        {
+            return Err(invalid(mark, "a message approval cannot cover an epic"));
+        }
         if self.conflicts.contains(&ticket.id) {
             return Err(invalid(
                 &self.root,

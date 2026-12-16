@@ -83,7 +83,8 @@ impl Model {
             design,
             question.is_some() || step.is_some(),
             pull.is_some(),
-        );
+        )
+        .for_ticket(ticket);
         if state == Pickup::InReview {
             state = Pickup::WaitingOnYou;
         }

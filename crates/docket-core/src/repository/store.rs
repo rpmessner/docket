@@ -161,7 +161,12 @@ impl Repository {
         Self::read_marks(&dir.join(paths::KEPT), |id, mark| {
             self.kept.insert(id.to_owned(), mark);
         })?;
+        let mut invalid_epic = false;
         Self::read_marks(&dir.join(paths::GO), |id, mark| {
+            invalid_epic |= mark.request.is_some()
+                && self
+                    .get(id)
+                    .is_some_and(|t| t.ticket_type == crate::TicketType::Epic);
             if !self.holds.records.is_empty() {
                 self.holds.approvals.insert(mark.at.clone());
             }
@@ -172,7 +177,11 @@ impl Repository {
                     marks.insert(id.to_owned(), mark);
                 }
             }
-        })
+        })?;
+        if invalid_epic {
+            return Err(invalid(dir, "an epic cannot have message approval"));
+        }
+        Ok(())
     }
 
     fn read_marks(dir: &Path, mut accept: impl FnMut(&str, GoMark)) -> Result<(), RepositoryError> {
@@ -185,6 +194,9 @@ impl Repository {
                 .file_name()
                 .and_then(|s| s.to_str())
                 .ok_or_else(|| invalid(&path, "invalid go filename"))?;
+            if id == "history" && dir.ends_with(paths::GO) && directory(&path)? {
+                continue;
+            }
             // NamedTempFile remnants from an interrupted staging pass are not marks.
             if id.starts_with(".tmp") {
                 continue;
@@ -192,10 +204,27 @@ impl Repository {
             if !valid_id(id) {
                 return Err(invalid(&path, "invalid go ticket id"));
             }
-            let mark: GoMark =
+            let mut mark: GoMark =
                 serde_json::from_str(&read(&path)?).map_err(|e| invalid(&path, e.to_string()))?;
             if !mark.at.ends_with('Z') || mark.at.parse::<jiff::Timestamp>().is_err() {
                 return Err(invalid(&path, "expected a UTC go timestamp"));
+            }
+            if mark.by == crate::ticket::Source::OwnerRequest {
+                let history = dir.join("history");
+                if !dir.ends_with(paths::GO) || !directory(&history)? {
+                    return Err(invalid(&path, "missing request history"));
+                }
+                let record: crate::owner_request::Request =
+                    serde_json::from_str(&read(&history.join(id))?)
+                        .map_err(|e| invalid(&path, e.to_string()))?;
+                if record.id != id
+                    || record.at != mark.at
+                    || record.quote.trim().is_empty()
+                    || record.terminal.trim().is_empty()
+                {
+                    return Err(invalid(&path, "request history does not match approval"));
+                }
+                mark.request = Some(record);
             }
             accept(id, mark);
         }

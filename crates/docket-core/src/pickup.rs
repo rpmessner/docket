@@ -62,6 +62,7 @@ pub enum Pickup {
     InReview,
     WaitingOnYou,
     WaitingForSlot,
+    WaitingForUndo,
     Unclaimed,
 }
 
@@ -79,6 +80,25 @@ impl From<crate::herdr::Turn> for Pickup {
 
 impl Pickup {
     #[must_use]
+    pub fn for_ticket(self, ticket: &crate::Ticket) -> Self {
+        self.at(ticket, jiff::Timestamp::now())
+    }
+
+    #[must_use]
+    pub fn at(self, ticket: &crate::Ticket, now: jiff::Timestamp) -> Self {
+        if self == Self::Unclaimed
+            && ticket.owner_request().is_some_and(|r| {
+                r.state(now, crate::Status::Open, Some(false))
+                    == crate::owner_request::State::Waiting
+            })
+        {
+            Self::WaitingForUndo
+        } else {
+            self
+        }
+    }
+
+    #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
             Self::TurnEnded => "turn_ended",
@@ -88,6 +108,7 @@ impl Pickup {
             Self::InReview => "in_review",
             Self::WaitingOnYou => "waiting_on_you",
             Self::WaitingForSlot => "waiting_for_slot",
+            Self::WaitingForUndo => "waiting_for_undo",
             Self::Building | Self::Held | Self::Unclaimed => self.label(),
         }
     }
@@ -103,6 +124,7 @@ impl Pickup {
             Self::InReview => "in review",
             Self::WaitingOnYou => "waiting on you",
             Self::WaitingForSlot => "waiting for a slot",
+            Self::WaitingForUndo => "waiting for Undo",
             Self::Unclaimed => "unclaimed",
         }
     }

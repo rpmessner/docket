@@ -29,6 +29,20 @@ fn mark_revision(dir: &std::path::Path) -> Result<Option<SystemTime>, Repository
 }
 
 fn available(ticket: &Ticket, live: Option<&BTreeSet<String>>) -> Result<(), RepositoryError> {
+    if let Some(request) = ticket.owner_request() {
+        use crate::owner_request::{Event, step};
+        let state = request.state(
+            jiff::Timestamp::now(),
+            ticket.status(),
+            live.map(|ids| ids.contains(&ticket.id)),
+        );
+        if step(state, Event::Undo).is_err() {
+            return Err(invalid(
+                std::path::Path::new(&ticket.id),
+                "Undo locked. Check the build state before parking.",
+            ));
+        }
+    }
     if graph::building(ticket, live) {
         return Err(invalid(
             std::path::Path::new(&ticket.id),
@@ -64,6 +78,7 @@ impl Repository {
             {
                 return Err(invalid(&root, "Approval changed. Review the ticket."));
             }
+            let park = park || ticket.owner_request().is_some();
             let inherited = repo.go_source(id).filter(|source| source.id != id).cloned();
             if inherited
                 .as_ref()
@@ -74,6 +89,7 @@ impl Repository {
             let path = dir.join(crate::store_paths::GO).join(id);
             let mark = ticket
                 .own_go()
+                .filter(|mark| mark.request.is_none())
                 .map(|m| store::encode(&path, m))
                 .transpose()?;
             let ticket = repo

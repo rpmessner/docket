@@ -414,6 +414,22 @@ impl Repository {
                     return Ok((ticket, super::Proposal::Required));
                 }
                 if action == Triage::MarkGo {
+                    if store
+                        .join(crate::store_paths::GO)
+                        .join("history")
+                        .join(id)
+                        .try_exists()?
+                    {
+                        use crate::owner_request::{Event, State, step};
+                        let state = if repo.get(id).is_some_and(Ticket::is_backlogged) {
+                            State::Parked
+                        } else {
+                            State::OwnerApproved
+                        };
+                        step(state, Event::Approve).map_err(|_stale| {
+                            io::Error::other("Approval changed. Review the ticket.")
+                        })?;
+                    }
                     ticket.set_go(true, Some(owner))?;
                 }
                 Ok((ticket, super::Proposal::Exempt))

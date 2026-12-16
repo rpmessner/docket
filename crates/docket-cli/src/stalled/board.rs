@@ -188,6 +188,7 @@ pub(super) fn observe<'a>(
             | Pickup::Held
             | Pickup::InReview
             | Pickup::WaitingOnYou
+            | Pickup::WaitingForUndo
             | Pickup::WaitingForSlot => {}
         }
     }
