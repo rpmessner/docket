@@ -2,7 +2,7 @@
 use crate::{Shell, journal::Journal, theme::Theme};
 use gpui::{
     CursorStyle, DispatchPhase, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Window, canvas, div, prelude::*, px, rgb,
+    MouseMoveEvent, MouseUpEvent, Pixels, Window, canvas, div, prelude::*, px,
 };
 use std::io::{Read, Write};
 
@@ -15,23 +15,21 @@ const DEFAULT: u32 = 6500;
 const FILE: &str = "window-split";
 
 docket_fsm::machine! {
-    states { Idle, Hover, Dragging }
-    events { Press, Move, Leave, Release, Cancel, DoubleClick }
+    states { Idle, Dragging }
+    events { Press, Move, Release, Cancel, DoubleClick }
     effects { Remember, Preview, Commit, Restore, Reset }
     refusals { NoPress, Busy }
     transitions {
-        Idle | Hover + Move => Hover;
-        Idle | Hover + Leave => Idle;
-        Idle | Hover + Press => Dragging / [Remember];
+        Idle + Press => Dragging / [Remember];
         Dragging + Move => Dragging / [Preview];
-        Dragging + Leave => Dragging;
         Dragging + Release => Idle / [Preview, Commit];
         Dragging + Cancel => Idle / [Restore];
-        Idle | Hover + Cancel => Idle;
-        Idle | Hover + DoubleClick => Idle / [Reset, Commit];
+        Idle + Cancel => Idle;
+        Idle + DoubleClick => Idle / [Reset, Commit];
     }
     refuse {
-        Idle | Hover + Release => NoPress;
+        Idle + Move => NoPress;
+        Idle + Release => NoPress;
         Dragging + Press => Busy;
         Dragging + DoubleClick => Busy;
     }
@@ -192,13 +190,6 @@ impl Shell {
         cx.stop_propagation();
         cx.notify();
     }
-    fn divider_ink(&self, t: Theme) -> Option<u32> {
-        match self.divider.state {
-            State::Idle => None,
-            State::Hover => Some(t.accent),
-            State::Dragging => Some(t.foreground),
-        }
-    }
     pub(super) fn divider_view(&self, t: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
         let shell = cx.entity();
         // Observe the entire window: the pointer can outrun the moving hitbox.
@@ -261,14 +252,8 @@ impl Shell {
             .occlude()
             .cursor(CursorStyle::ResizeColumn)
             .when_some(self.divider_focus.as_ref(), InteractiveElement::track_focus)
-            .focus(|style| crate::kit::ring(style.border_1(), t))
+            .focus_visible(|style| crate::kit::ring(style.border_1(), t))
             .map(crate::hit!("Divider"))
-            .on_hover(cx.listener(|s, over: &bool, _, cx| {
-                if !s.divider.dragging() {
-                    s.divider_event(if *over { Event::Move } else { Event::Leave }, px(0.));
-                    cx.notify();
-                }
-            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, w, cx| {
@@ -286,15 +271,6 @@ impl Shell {
                     cx.stop_propagation();
                     cx.notify();
                 }),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(Pixels::from(f64::from(Theme::HALF_GAP)))
-                    .top_0()
-                    .bottom_0()
-                    .w_px()
-                    .when_some(self.divider_ink(t), |d, ink| d.bg(rgb(ink))),
             )
             .child(monitor)
     }
