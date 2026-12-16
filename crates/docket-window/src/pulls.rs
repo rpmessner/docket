@@ -281,22 +281,50 @@ impl Shell {
         }
         Ok(approvals)
     }
-    fn merge_holder(&self, root: &Path, url: &str, repo: &Repository) -> Option<String> {
-        let pull = self
-            .pulls
-            .listings
-            .get(root)?
-            .rows
-            .as_ref()?
-            .iter()
-            .find(|p| p.url == url)?;
-        let ticket = pull.ticket_hint(repo)?;
-        let holds = repo.observed_holds(&[]);
+    fn merge_holder(
+        pull: &Pull,
+        repo: &Repository,
+        holds: &BTreeMap<String, docket_core::pickup::Hold>,
+        previous: Option<&String>,
+    ) -> Option<String> {
         let mut linked = holds
             .iter()
-            .filter(|(_, hold)| hold.waits_on.eq_ignore_ascii_case(url));
-        let (id, hold) = linked.next()?;
-        (id == ticket && linked.next().is_none()).then(|| hold.by.clone())
+            .filter(|(_, hold)| hold.waits_on.eq_ignore_ascii_case(&pull.url));
+        // Close-out can remove both the hold and the open ticket before the
+        // merge is visible. Never override a current link, even an ambiguous one.
+        let Some((id, hold)) = linked.next() else {
+            return previous.cloned();
+        };
+        (id == pull.ticket_hint(repo)? && linked.next().is_none()).then(|| hold.by.clone())
+    }
+
+    fn notice_tickets(
+        dir: &Path,
+        watched: bool,
+        result: &forge::Listing,
+        merged: bool,
+    ) -> Option<Repository> {
+        if !watched
+            && (merged || result.as_ref().is_ok_and(|rows| !rows.is_empty()))
+            && let Ok(repo) = Repository::load(dir)
+        {
+            Some(repo)
+        } else {
+            None
+        }
+    }
+
+    fn listing_holders(rows: &[Pull], tickets: Option<&Repository>) -> BTreeMap<String, String> {
+        let Some(repo) = tickets else {
+            return BTreeMap::new();
+        };
+        let holds = repo.observed_holds(&[]);
+        rows.iter()
+            .filter_map(|pull| {
+                let by = Self::merge_holder(pull, repo, &holds, None)?;
+                Some((pull.url.clone(), by))
+            })
+            .collect()
     }
 
     fn confirmed_merge(
@@ -313,7 +341,16 @@ impl Shell {
         if !self.pulls.receipts.contains_key(&url) || self.pulls.merged.contains_key(&url) {
             return;
         }
-        let holder = tickets.and_then(|r| self.merge_holder(root, &url, r));
+        let holder = tickets.and_then(|repo| {
+            let cache = self.pulls.listings.get(root)?;
+            let pull = cache.rows.as_ref()?.iter().find(|p| p.url == url)?;
+            Self::merge_holder(
+                pull,
+                repo,
+                &repo.observed_holds(&[]),
+                cache.holders.get(&url),
+            )
+        });
         if let Some(Receipt::Sent(target)) = self.pulls.receipts.get(&url)
             && holder.as_ref() != Some(target)
         {
@@ -363,16 +400,10 @@ impl Shell {
                             }
                         }
                     }
-                    let tickets = if !watched
-                        && outcomes
-                            .iter()
-                            .any(|(_, _, _, state)| matches!(state, Ok(forge::Outcome::Merged)))
-                        && let Ok(current) = Repository::load(&dir)
-                    {
-                        Some(current)
-                    } else {
-                        None
-                    };
+                    let merged = outcomes
+                        .iter()
+                        .any(|(_, _, _, state)| matches!(state, Ok(forge::Outcome::Merged)));
+                    let tickets = Self::notice_tickets(&dir, watched, &result, merged);
                     (repo, result, outcomes, approvals, tickets)
                 })
                 .await;
@@ -416,6 +447,9 @@ impl Shell {
                     Self::wake(&root, address, notice, cx);
                 }
                 if let Some(cache) = shell.pulls.listings.get_mut(&root) {
+                    if let Ok(rows) = &result {
+                        cache.holders = Self::listing_holders(rows, tickets.as_ref());
+                    }
                     if cache.finish(result, cx.background_executor().now()) {
                         // An approval landed during this read. Keep it until the follow-up.
                         Self::read_pulls(root.clone(), cache, shell.pulls.path.clone(), cx);
