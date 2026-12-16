@@ -73,10 +73,20 @@ impl Block {
 
 pub(super) fn collect(body: &str, parts: &mut [Part]) {
     let mut block = Block::default();
-    let mut current = None;
+    let mut current: Option<&mut String> = None;
+    let mut visual = false;
     let mut lines = body.lines().enumerate().peekable();
     while let Some((position, raw)) = lines.next() {
+        // Preserve explicit quote markers only after the visual marker. Do not
+        // silently discard an unquoted continuation or an example in that answer.
         let Some(text) = block.visible(raw) else {
+            if visual
+                && let Some(answer) = &mut current
+                && answer.trim_start().starts_with("Specified\n")
+            {
+                answer.push_str(Block::default().without_comments(raw).trim_end());
+                answer.push('\n');
+            }
             continue;
         };
         // Only literal, flush-left template headings can start an answer.
@@ -86,12 +96,13 @@ pub(super) fn collect(body: &str, parts: &mut [Part]) {
             break;
         }
         if line == line.trim_start() && matches!(line.split_whitespace().next(), Some("#" | "##")) {
+            visual = line == super::VISUAL;
             current = parts
                 .iter_mut()
                 .find(|part| part.heading == line)
                 .and_then(|part| {
                     part.entries.push((position, String::new()));
-                    part.entries.last_mut()
+                    part.entries.last_mut().map(|(_, answer)| answer)
                 });
         } else if !text.trim().is_empty()
             && !["- ", "* ", "+ "]
@@ -100,7 +111,7 @@ pub(super) fn collect(body: &str, parts: &mut [Part]) {
             && lines.peek().is_some_and(|(_, next)| is_underline(next))
         {
             current = None;
-        } else if let Some((_, answer)) = &mut current {
+        } else if let Some(answer) = &mut current {
             answer.push_str(text.trim_end());
             answer.push('\n');
         }

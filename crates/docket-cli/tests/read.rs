@@ -49,7 +49,7 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         assert_eq!(
             String::from_utf8(output.stdout).expect("UTF-8"),
-            "{\"blocked_by\":[],\"body\":\"Hello.\\n\",\"close_reason\":null,\"closed\":null,\"created\":\"2026-12-12\",\"discovered_from\":null,\"id\":\"test-1\",\"labels\":[],\"parent\":null,\"priority\":2,\"related\":[],\"status\":\"open\",\"supersedes\":[],\"title\":\"Read me\",\"type\":\"task\",\"proposal_complete\":false}\n"
+            "{\"blocked_by\":[],\"body\":\"Hello.\\n\",\"close_reason\":null,\"closed\":null,\"created\":\"2026-12-12\",\"discovered_from\":null,\"id\":\"test-1\",\"labels\":[],\"parent\":null,\"priority\":2,\"related\":[],\"status\":\"open\",\"supersedes\":[],\"title\":\"Read me\",\"type\":\"task\",\"proposal_complete\":false,\"visual\":null,\"visual_quote\":null}\n"
         );
     }
 }

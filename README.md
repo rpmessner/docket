@@ -293,16 +293,21 @@ docket build-limit 3 --owner     # how many builds may run at once (--repo for o
 docket capacity --json           # limit, running builds, and the approved tickets that fit
 ```
 
-Every ticket needs a proposal, even chores and children of approved epics. Use the
-[work approval headings](docs/specs/work-approval.md#what-the-agent-writes) in order.
+Every ticket needs a proposal. Bugs and chores need only `## For you`, `## How to check`
+and `## Visual change`. Other types need all seven [work approval headings](docs/specs/work-approval.md#what-the-agent-writes).
+Keep the headings in order, including any optional ones.
 `docket new --help` shows a complete example. If you saved the answers in `proposal.md`, run:
 
 ```sh
 docket new 'Fix search' --type bug --body "$(cat proposal.md)"
 ```
 
-For a visual change (including copy), answer Yes and include `design` in `--labels`.
-Otherwise answer No without `design`. `docket check` warns about incomplete waiting tickets.
+Under `## Visual change`, write `No` for no visible change, or `Yes` with `design` in
+`--labels` for a visible change (including copy). If the owner already specified the look,
+write `Specified` and quote their words on the next line, starting each quote line with
+`> `. This skips mockups, not work approval. Neither `No` nor `Specified` takes `design`.
+
+`docket check` warns about incomplete waiting tickets.
 Before retrying approval, read `docket show ID` and repair with `docket update ID --body TEXT`.
 Keep Notes after the answers and preserve labels: `--body` and `--labels` replace their contents.
 

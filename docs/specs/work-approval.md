@@ -8,8 +8,9 @@ errors across the window. The New card showed only the first line of the reason.
 
 ## What the agent writes
 
-Require all six parts (owner, docket-q-4f47406200e090e5), even for chores
-(docket-q-8e9d01fa73dfe91e). A chore can use short answers. Give scope two separate lines.
+Bugs and chores require only `## For you`, `## How to check` and `## Visual change`
+(owner, docket-q-b7a29bbe65677737). Keep any optional answers in their usual positions.
+Other types require all seven headings. Give scope two separate lines.
 Use the existing `--body` option, not seven new flags. The ticket stays readable in Git.
 
 ```markdown
@@ -35,7 +36,9 @@ Yes
 Use these exact top-level `##` headings in this order, once each before `## Notes`.
 A section ends at the next heading of the same or higher level. Other sections stay in
 the reader. Require visible prose. Ignore bare links, comments, quotations and code blocks.
-Ignore headings in those examples too. An answer consisting only of `TBD`, `TODO` or its
+Ignore headings in those examples too. The exception for quotations is `## Visual change`:
+if the owner already specified the look, write `Specified` followed immediately by one
+or more nonempty `> ` lines quoting their words. This skips mockups, not work approval. An answer consisting only of `TBD`, `TODO` or its
 printed prompt counts as missing. Core returns ordered answers and all gaps from one parse.
 
 | Refusal | Exact diagnostic (`H` includes `## `) |
@@ -43,9 +46,9 @@ printed prompt counts as missing. Core returns ordered answers and all gaps from
 | Absent, empty or placeholder answer | `Missing: H.` |
 | Repeated heading | `Duplicate: H. Keep one answer.` |
 | Present headings out of order | `Out of order: H. Use the order below.` |
-| Visual answer other than `Yes` or `No` after trimming | `Invalid ## Visual change. Write Yes or No.` |
+| Invalid visual answer or missing quote after `Specified` | `Invalid ## Visual change. Write Yes, No or Specified followed by a quote.` |
 | `Yes` without the exact `design` label | `Add design to --labels. Keep the other labels.` |
-| `No` with `design` | `Visual change conflicts with design. Confirm scope with the coordinator before retrying.` |
+| `No` or `Specified` with `design` | `Visual change conflicts with design. Confirm scope with the coordinator before retrying.` |
 
 Report each applicable row once, in table order. Join heading names with `, ` in template
 order. Check order among unique headings only. Check the visual value only for a single
@@ -70,7 +73,8 @@ on stderr. This is the exact error for two missing answers:
 ```text
 docket new: nothing saved. Missing: ## Leaves alone, ## Risk or cost.
 Retry the same command with --body containing these headings in order.
-For Yes, include design in --labels. For No, the ticket must not be marked design.
+For Yes, include design in --labels. For No or Specified, the ticket must not be marked design.
+After Specified, quote the owner's words on the next lines, each starting with > and a space.
 Put your answer below each heading. Replace the prompts, not the headings.
 ## For you
 What will you see or be able to do?
@@ -85,7 +89,7 @@ What action gives what result?
 ## Risk or cost
 What could go wrong or what will it cost?
 ## Visual change
-Yes or No
+Yes, No or Specified
 ```
 
 After `nothing saved.` insert the applicable diagnostics separated by spaces. For an existing

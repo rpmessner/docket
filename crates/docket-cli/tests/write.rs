@@ -368,7 +368,10 @@ mod tests {
             assert!(!mark.contains("proposal_complete"));
             assert_eq!(
                 repo.ok(&["show", "test-1"]),
-                mark.replace("}\n", ",\"proposal_complete\":true}\n")
+                mark.replace(
+                    "}\n",
+                    ",\"proposal_complete\":true,\"visual\":\"no\",\"visual_quote\":null}\n"
+                )
             );
             assert_eq!(
                 repo.ok(&["ready", "--go", "--json"]),

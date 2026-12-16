@@ -1,5 +1,11 @@
 //! Work approval answers, independent of ticket lifecycle and write policy.
+use crate::TicketType;
 use std::fmt;
+
+fn required(kind: TicketType, heading: &str) -> bool {
+    !matches!(kind, TicketType::Bug | TicketType::Chore)
+        || matches!(heading, "## For you" | "## How to check" | VISUAL)
+}
 
 const VISUAL: &str = "## Visual change";
 pub const PARTS: [(&str, &str); 7] = [
@@ -12,7 +18,7 @@ pub const PARTS: [(&str, &str); 7] = [
         "## Risk or cost",
         "What could go wrong or what will it cost?",
     ),
-    (VISUAL, "Yes or No"),
+    (VISUAL, "Yes, No or Specified"),
 ];
 
 #[derive(Debug, Eq, PartialEq)]
@@ -31,7 +37,7 @@ impl fmt::Display for Gap {
             Self::Missing(names) => write!(f, "Missing: {}.", names.join(", ")),
             Self::Duplicate(names) => write!(f, "Duplicate: {}. Keep one answer.", names.join(", ")),
             Self::OutOfOrder(names) => write!(f, "Out of order: {}. Use the order below.", names.join(", ")),
-            Self::InvalidVisual => write!(f, "Invalid {VISUAL}. Write Yes or No."),
+            Self::InvalidVisual => write!(f, "Invalid {VISUAL}. Write Yes, No or Specified followed by a quote."),
             Self::AddDesign => f.write_str("Add design to --labels. Keep the other labels."),
             Self::DesignConflict => f.write_str("Visual change conflicts with design. Confirm scope with the coordinator before retrying."),
         }
@@ -40,6 +46,7 @@ impl fmt::Display for Gap {
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct Verdict {
+    pub visual: Option<Visual>,
     /// Available answers in template order, including the `## ` heading.
     pub answers: Vec<(&'static str, String)>,
     /// Empty exactly when the proposal is complete.
@@ -59,6 +66,7 @@ pub fn check(ticket: &crate::Ticket) -> Verdict {
     let mut unique = Vec::new();
     let mut answers = Vec::new();
     let mut visual = None;
+    let mut visual_gap = None;
     for part in parts {
         if let [(position, _)] = part.entries.as_slice() {
             unique.push((part.heading, *position));
@@ -68,16 +76,25 @@ pub fn check(ticket: &crate::Ticket) -> Verdict {
         let mut present = false;
         for (_, text) in &part.entries {
             let answer = text.trim();
-            if !markdown::has_prose(answer, part.prompt) {
+            if !markdown::has_prose(answer, part.prompt)
+                || (part.heading == VISUAL && answer == "Yes or No")
+            {
                 continue;
             }
             present = true;
             answers.push((part.heading, answer.to_owned()));
             if part.heading == VISUAL && part.entries.len() == 1 {
-                visual = visual_gap(answer, ticket.labels.iter().any(|label| label == "design"));
+                visual = Visual::parse(answer);
+                let design = ticket.labels.iter().any(|label| label == "design");
+                visual_gap = match (&visual, design) {
+                    (Some(Visual::Yes), false) => Some(Gap::AddDesign),
+                    (Some(Visual::No | Visual::Specified(_)), true) => Some(Gap::DesignConflict),
+                    (None, _) => Some(Gap::InvalidVisual),
+                    _ => None,
+                };
             }
         }
-        if !present {
+        if !present && (!part.entries.is_empty() || required(ticket.ticket_type, part.heading)) {
             missing.push(part.heading);
         }
     }
@@ -102,8 +119,12 @@ pub fn check(ticket: &crate::Ticket) -> Verdict {
     if !order.is_empty() {
         gaps.push(Gap::OutOfOrder(order));
     }
-    gaps.extend(visual);
-    Verdict { answers, gaps }
+    gaps.extend(visual_gap);
+    Verdict {
+        visual,
+        answers,
+        gaps,
+    }
 }
 
 /// A failed proposal check, kept typed so the CLI can supply command-specific repair steps.
@@ -111,6 +132,7 @@ pub fn check(ticket: &crate::Ticket) -> Verdict {
 pub struct Incomplete {
     pub id: String,
     stale: bool,
+    kind: TicketType,
     pub gaps: Vec<Gap>,
 }
 
@@ -137,6 +159,12 @@ impl crate::RepositoryError {
 }
 
 impl Incomplete {
+    pub fn required_parts(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        PARTS
+            .into_iter()
+            .filter(|(heading, _)| required(self.kind, heading))
+    }
+
     #[must_use]
     pub fn owner_reason(&self) -> &'static str {
         match self.gaps.first() {
@@ -150,7 +178,7 @@ impl Incomplete {
                 "The proposal sections are out of order. Its coordinator must put them in order before you can approve it."
             }
             Some(Gap::InvalidVisual) => {
-                "The coordinator must say Yes or No to whether this changes what you see before you can approve it."
+                "The coordinator must answer Visual change with Yes, No or Specified followed by a quote before you can approve it."
             }
             Some(Gap::AddDesign | Gap::DesignConflict) => {
                 "The proposal and the design label disagree about whether this changes what you see. The coordinator must resolve that before you can approve it."
@@ -175,6 +203,7 @@ pub fn incomplete(ticket: &crate::Ticket) -> Option<Incomplete> {
     (!gaps.is_empty()).then(|| Incomplete {
         id: ticket.id.clone(),
         stale: false,
+        kind: ticket.ticket_type,
         gaps,
     })
 }
@@ -199,12 +228,31 @@ struct Part {
     entries: Vec<(usize, String)>,
 }
 
-fn visual_gap(answer: &str, design: bool) -> Option<Gap> {
-    match (answer, design) {
-        ("Yes", false) => Some(Gap::AddDesign),
-        ("No", true) => Some(Gap::DesignConflict),
-        ("Yes" | "No", _) => None,
-        _ => Some(Gap::InvalidVisual),
+#[derive(Debug, Eq, PartialEq)]
+pub enum Visual {
+    No,
+    Yes,
+    Specified(String),
+}
+
+impl Visual {
+    fn parse(answer: &str) -> Option<Self> {
+        match answer {
+            "Yes" => Some(Self::Yes),
+            "No" => Some(Self::No),
+            _ => {
+                let lines = answer.strip_prefix("Specified\n")?;
+                let mut quote = Vec::new();
+                for line in lines.lines() {
+                    let text = line.strip_prefix("> ")?;
+                    if text.trim().is_empty() {
+                        return None;
+                    }
+                    quote.push(text);
+                }
+                Some(Self::Specified(quote.join("\n")))
+            }
+        }
     }
 }
 

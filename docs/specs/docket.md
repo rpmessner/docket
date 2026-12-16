@@ -655,7 +655,10 @@ Screen states and their words:
     approved ancestor epic. For an incomplete proposal, show the reason above the locked approval
     buttons. Either button asks the coordinator once per row and proposal gap set in the window.
     Report delivery only after confirmation. `show --json` exposes `proposal_complete` (boolean),
-    independent of whether the owner has approved the work. Approve grants
+    independent of whether the owner has approved the work. For the [ticket form](work-approval.md),
+    `show --json` also returns `visual` (`no`, `yes`, `specified`, or null for missing or malformed
+    answers) and `visual_quote` (the `Specified` lines without `> `, joined by newlines, otherwise null).
+    These fields do not change `ready --go --json`. Approve grants
     approval under the same store lock. One Undo checks the ticket bytes and any new mark’s
     timestamp before reversing both. Close as stale uses the same confirmation and guards
     as Timeline. CLI: `triage ID park --owner [--reason TEXT]`, `triage ID bring-back --owner`,

@@ -693,13 +693,13 @@ pub(crate) fn repair(
     }
     writeln!(
         out,
-        "For Yes, include design in --labels. For No, the ticket must not be marked design."
+        "For Yes, include design in --labels. For No or Specified, the ticket must not be marked design.\nAfter Specified, quote the owner's words on the next lines, each starting with > and a space."
     )?;
     writeln!(
         out,
         "Put your answer below each heading. Replace the prompts, not the headings."
     )?;
-    for (heading, prompt) in docket_core::work_approval::PARTS {
+    for (heading, prompt) in problem.required_parts() {
         writeln!(out, "{heading}\n{prompt}")?;
     }
     Ok(())
