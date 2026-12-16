@@ -1,8 +1,45 @@
+use super::approved::invoke;
 use super::view::card;
 use super::{Action, GoReceipt, Repository, Role, Shell};
-use crate::{kit, theme::Theme};
+use crate::{
+    kit,
+    theme::{Icon, Theme},
+};
 use docket_core::{RepositoryError, Ticket, TicketType, TriageReceipt, backlog::KeepReceipt};
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
+
+docket_fsm::machine! {
+    states { Collapsed, Expanded }
+    events { Toggle, Removed }
+    effects {}
+    refusals {}
+    transitions {
+        Collapsed + Toggle => Expanded / [];
+        Expanded + Toggle => Collapsed / [];
+        Collapsed + Removed => Collapsed / [];
+        Expanded + Removed => Collapsed / [];
+    }
+    refuse {}
+}
+
+fn proposal_after(from: State, event: Event, id: &str) -> Option<String> {
+    let Ok(next) = step(from, event);
+    (next.to == State::Expanded).then(|| id.to_owned())
+}
+
+impl super::Panel {
+    pub(super) fn reconcile_proposal(&mut self, repo: Option<&Repository>) {
+        if let Some(id) = &self.proposal
+            && !repo.is_some_and(|repo| {
+                repo.new_tickets().into_iter().any(|ticket| {
+                    ticket.id == *id && docket_core::work_approval::incomplete(ticket).is_none()
+                })
+            })
+        {
+            self.proposal = proposal_after(State::Expanded, Event::Removed, id);
+        }
+    }
+}
 
 pub(super) enum Receipt {
     Batch(GoReceipt),
@@ -182,14 +219,16 @@ impl Shell {
                         .when(!backlog, |button| {
                             let keyboard = action.clone();
                             let path = root.clone();
-                            button.on_key_down(cx.listener(
-                                move |s, e: &gpui::KeyDownEvent, _, cx| {
-                                    if super::approved::activate(e) {
-                                        s.new_action_at(&path, &keyboard, false, cx);
-                                        cx.stop_propagation();
-                                    }
-                                },
-                            ))
+                            button
+                                .key_context(if primary { "NewApprove" } else { "NewKeep" })
+                                .on_key_down(cx.listener(
+                                    move |s, e: &gpui::KeyDownEvent, _, cx| {
+                                        if super::approved::activate(e) {
+                                            s.new_action_at(&path, &keyboard, false, cx);
+                                            cx.stop_propagation();
+                                        }
+                                    },
+                                ))
                         })
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.new_action_at(&root, &action, backlog, cx);
@@ -197,6 +236,59 @@ impl Shell {
                 }),
             );
         (actions, note, included)
+    }
+
+    pub(super) fn proposal_title(ticket: &Ticket, open: bool, t: Theme, cx: &Context<Self>) -> Div {
+        let id = ticket.id.clone();
+        let label = if open {
+            "Hide proposal"
+        } else {
+            "Show proposal"
+        };
+        let name = format!("{label} {id}");
+        let icon = if open { Icon::Down } else { Icon::Right };
+        let face = div()
+            .flex_none()
+            .size(px(26.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_sm()
+            .child(icon.draw(16., t.accent));
+        let toggle = face
+            .id(SharedString::from(format!("proposal-{id}")))
+            .role(gpui::Role::Button)
+            .aria_expanded(open)
+            .focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .map(crate::hit!(name.clone()))
+            .aria_label(name)
+            .key_context("ProposalToggle")
+            .hover(|d| d.bg(rgb(t.wash(t.accent, 15))))
+            .focus_visible(|d| d.bg(rgb(t.wash(t.accent, 15))));
+        let title = Self::go_title(ticket, t, cx)
+            .flex_1()
+            .focusable()
+            .tab_stop(true)
+            .key_context("ProposalTitle")
+            .focus_visible(Styled::underline);
+        // Keep the title first in Tab order, with the chevron on its left.
+        div()
+            .min_w_0()
+            .flex()
+            .flex_row_reverse()
+            .items_center()
+            .child(title)
+            .child(invoke(toggle, cx, move |s, cx| {
+                let from = if s.go.proposal.as_ref() == Some(&id) {
+                    State::Expanded
+                } else {
+                    State::Collapsed
+                };
+                s.go.proposal = proposal_after(from, Event::Toggle, &id);
+                cx.notify();
+            }))
     }
 
     pub(super) fn new_row(
@@ -217,10 +309,13 @@ impl Shell {
         }
         let proposal = docket_core::work_approval::check(ticket);
         let (actions, note, _) = Self::new_actions(repo, ticket, false, t, cx);
-        self.decision_row(ticket, meta, actions, t, cx)
+        let complete = proposal.gaps.is_empty();
+        let open = complete && self.go.proposal.as_ref() == Some(id);
+        self.decision_row((ticket, complete.then_some(open)), meta, actions, t, cx)
             .children(note)
-            .when(!proposal.gaps.is_empty(), |d| {
-                d.child(card::answers(proposal, t, cx))
+            .when(open, |d| d.bg(rgb(t.wash(t.accent, 7))))
+            .when(open || !complete, |d| {
+                d.child(card::answers(proposal, open, t, cx).when(open, |a| a.mt(px(4.))))
             })
     }
 }

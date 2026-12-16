@@ -58,7 +58,7 @@ impl Shell {
     }
     pub(super) fn decision_row(
         &self,
-        ticket: &Ticket,
+        (ticket, disclosure): (&Ticket, Option<bool>),
         label: String,
         actions: Div,
         t: Theme,
@@ -79,7 +79,10 @@ impl Shell {
                     .map(crate::hit!(label.clone()))
                     .child(label),
             );
-        let title = Self::go_title(ticket, t, cx);
+        let title = match disclosure {
+            Some(open) => Self::proposal_title(ticket, open, t, cx),
+            None => div().min_w_0().child(Self::go_title(ticket, t, cx)),
+        };
         let body = if small {
             column()
                 .child(title)
@@ -108,7 +111,13 @@ impl Shell {
                 .filter_map(|ticket| {
                     let count = repo.finished_epic(&ticket.id)?;
                     let actions = self.finished_controls(repo, &ticket.id, false, t, cx)?;
-                    Some(self.decision_row(ticket, format!("{count} closed"), actions, t, cx))
+                    Some(self.decision_row(
+                        (ticket, None),
+                        format!("{count} closed"),
+                        actions,
+                        t,
+                        cx,
+                    ))
                 }),
         );
         let waiting = repo.waiting_go(self.live.as_ref());

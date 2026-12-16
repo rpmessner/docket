@@ -226,7 +226,7 @@ impl Shell {
     ) -> gpui::Stateful<Div> {
         let id = &ticket.id;
         let target = id.clone();
-        div()
+        let title = div()
             .min_w_0()
             .line_height(px(19.))
             .id(SharedString::from(format!("go-read-{id}")))
@@ -236,14 +236,14 @@ impl Shell {
             .text_size(px(13.))
             .font_weight(gpui::FontWeight::MEDIUM)
             .hover(Styled::underline)
-            .child(GoText.plain(cx, ticket.title.clone()))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if s.decision_transition(Event::Pick, Some(target.clone()))
-                    .is_ok()
-                {
-                    cx.notify();
-                }
-            }))
+            .child(GoText.plain(cx, ticket.title.clone()));
+        invoke(title, cx, move |s, cx| {
+            if s.decision_transition(Event::Pick, Some(target.clone()))
+                .is_ok()
+            {
+                cx.notify();
+            }
+        })
     }
     pub(super) fn go_row(
         &self,
@@ -332,7 +332,7 @@ impl Shell {
                         .map(|line| crate::number::rail_line(line, id, &parent.id, t)),
                 )
             })
-            .child(card::answers(proposal, t, cx));
+            .child(card::answers(proposal, false, t, cx));
         let row = column()
             .map(crate::hit!(format!("approval row {id}")))
             .px(px(8.))

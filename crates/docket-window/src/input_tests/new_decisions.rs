@@ -2,6 +2,7 @@ use super::{Model, Session};
 use docket_core::Repository;
 
 mod grouped;
+pub(super) mod proposal;
 
 #[test]
 fn new_backlog_decisions() {
@@ -40,20 +41,28 @@ fn new_backlog_decisions() {
         assert_eq!(s.state().backlog_by_repo[&root], 1);
         assert_eq!(s.state().go_by_repo[&root], 2);
         let id = ticket.id;
+        let expand = format!("Show proposal {id}");
+        let collapse = format!("Hide proposal {id}");
+        s.hit(&expand);
+        s.bounds(&collapse);
         s.hit(&format!("read go {id}"));
         s.reader_action("Approve");
         assert!(load().ready_go(None, None).iter().any(|t| t.id == id));
         s.hit("Undo Go");
         s.hit("Close");
+        s.bounds(&expand);
+        s.hit(&expand);
         s.hit("Keep in Backlog");
         assert_eq!(s.state().go_by_repo[&root], 1);
         assert_eq!(s.state().backlog_by_repo[&root], 1);
         s.hit("Undo");
         assert_eq!(s.state().go_by_repo[&root], 2);
+        s.hit(&expand);
         s.hit(&format!("Approve {id}"));
         assert!(load().ready_go(None, None).iter().any(|t| t.id == id));
         assert_eq!(s.state().go_by_repo[&root], 1);
         s.hit("Undo");
         assert_eq!(s.state().go_by_repo[&root], 2);
+        s.bounds(&expand);
     }
 }
