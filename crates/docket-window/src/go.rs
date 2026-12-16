@@ -99,6 +99,7 @@ pub(super) struct Panel {
     pub(super) scroll: gpui::ScrollHandle,
     preview: Preview,
     disclosure: approved::Disclosure,
+    proposal: Option<String>,
     receipts: std::collections::VecDeque<receipts::Saved>,
     serial: u64,
     pub(super) menu: Option<String>,
@@ -108,8 +109,11 @@ pub(super) struct Panel {
     backlog_root: Option<std::path::PathBuf>,
 }
 impl Panel {
-    pub(super) fn reload(&mut self) {
+    pub(super) fn reload<'a>(&mut self, repo: impl FnOnce() -> Option<&'a Repository>) {
         self.preview = Preview::Off;
+        if self.proposal.is_some() {
+            self.reconcile_proposal(repo());
+        }
     }
     fn state(&self) -> State {
         if self.error.is_some() {
@@ -241,6 +245,13 @@ impl Shell {
                         && let Some(checkout) = model.repos.get(index)
                     {
                         Self::wake(&checkout.root, model.coordinator(&checkout.root), wake, cx);
+                    }
+                    if index == self.repo {
+                        self.go.reconcile_proposal(
+                            self.model
+                                .as_ref()
+                                .and_then(|m| m.repos.get(index)?.readable()),
+                        );
                     }
                     self.last_batch = Some(Instant::now());
                     if let Ok(Some(receipt)) = result {

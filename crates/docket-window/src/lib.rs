@@ -323,9 +323,10 @@ impl Shell {
         self.update_health(&mut model, cx);
         let startup = self.model.is_none();
         self.installed = Some(Instant::now());
-        self.go.reload();
-        for view in self.views.values_mut() {
-            view.go.reload();
+        self.go.reload(|| model.repos.get(current?)?.readable());
+        for (root, view) in &mut self.views {
+            view.go
+                .reload(|| model.repos.iter().find(|r| &r.root == root)?.readable());
         }
         self.pulls.configure(&model);
         if current.is_none() {

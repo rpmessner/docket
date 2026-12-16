@@ -73,7 +73,12 @@ fn prose(text: &str, scope: bool, cx: &Context<Shell>) -> Div {
     body
 }
 
-pub(in crate::go) fn answers(proposal: Verdict, t: Theme, cx: &Context<Shell>) -> Div {
+pub(in crate::go) fn answers(
+    proposal: Verdict,
+    expanded: bool,
+    t: Theme,
+    cx: &Context<Shell>,
+) -> Div {
     let mut body = column().gap(px(6.)).text_size(px(12.)).line_height(px(18.));
     for (heading, text) in proposal.answers {
         let label = heading.trim_start_matches("## ");
@@ -103,7 +108,26 @@ pub(in crate::go) fn answers(proposal: Verdict, t: Theme, cx: &Context<Shell>) -
                             .child(GoText.plain(cx, label)),
                     )
                 })
-                .child(prose(&text, scope.is_some(), cx))
+                .child(
+                    if expanded
+                        && label == "Visual change"
+                        && let Some(docket_core::work_approval::Visual::Specified(text)) =
+                            &proposal.visual
+                    {
+                        column().gap_0().child(GoText.plain(cx, "Specified")).child(
+                            div()
+                                .text_size(px(12.5))
+                                .border_l_2()
+                                .border_color(rgb(t.muted))
+                                .pl_3()
+                                .py_1()
+                                .map(crate::hit!(text.clone()))
+                                .child(GoText.plain(cx, text.clone())),
+                        )
+                    } else {
+                        prose(&text, scope.is_some(), cx)
+                    },
+                )
         };
         body = body.child(answer.map(crate::hit!(format!("proposal {label}"))));
     }

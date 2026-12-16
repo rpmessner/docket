@@ -152,6 +152,50 @@ fn mail_reflow(width: f32, folder: Folder, index: usize, down_presses: usize) {
     assert_eq!(rest, measure(&mut s), "focus {row} at {width}");
 }
 
+fn proposal_reflow(width: f32) {
+    let mut s = crate::input_tests::new_decisions::proposal::morning(width);
+    let focused = |s: &mut Session, key: &str| {
+        s.app
+            .update_window(s.handle.into(), |_, w, _| {
+                w.context_stack().iter().any(|c| c.contains(key))
+            })
+            .unwrap()
+    };
+    for _ in 0..40 {
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| w.focus_next(cx))
+            .unwrap();
+        s.draw();
+        if focused(&mut s, "ProposalTitle") {
+            break;
+        }
+    }
+    assert!(focused(&mut s, "ProposalTitle"));
+    for (label, key) in [("Show", "enter"), ("Hide", "space")] {
+        let measure = |s: &mut Session| {
+            ["ledger row docket-dnc.37.17", "ledger row docket-dnc.37.18"].map(|id| s.bounds(id))
+        };
+        let rest = measure(&mut s);
+        let target = s
+            .bounds(&format!("{label} proposal docket-dnc.37.17"))
+            .center();
+        pointer(&mut s, target);
+        assert_eq!(rest, measure(&mut s));
+        pointer(&mut s, gpui::point(px(1.), px(1.)));
+        if label == "Show" {
+            s.list_key("tab");
+        }
+        assert!(focused(&mut s, "ProposalToggle"));
+        assert_eq!(rest, measure(&mut s));
+        s.list_key(key);
+        assert_eq!(s.visible("Hide proposal docket-dnc.37.17"), label == "Show");
+    }
+    s.list_key("tab");
+    assert!(focused(&mut s, "NewApprove"));
+    s.list_key("tab");
+    assert!(focused(&mut s, "NewKeep"));
+}
+
 #[test]
 fn row_reflow() {
     if !isolated_case("row_reflow", "input_tests::wake::reflow::row_reflow") {
@@ -177,6 +221,7 @@ fn row_reflow() {
         (Folder::Dismissed, 6, 1),
     ];
     for width in [1198., 658.] {
+        proposal_reflow(width);
         for (folder, index, presses) in inbox_rows {
             mail_reflow(width, folder, index, presses);
         }

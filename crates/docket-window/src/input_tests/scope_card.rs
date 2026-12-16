@@ -263,6 +263,7 @@ fn unseen_changes_refuse_new_and_legacy_approval() {
         assert!(!s.visible(button));
         assert!(s.visible("Missing: How to check."));
         if id == 54 {
+            assert!(!s.visible("Show proposal atlas-54"));
             assert!(s.visible("Keep in Backlog"));
         } else {
             assert!(!s.visible("Approve all ready"));
