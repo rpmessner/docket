@@ -163,6 +163,51 @@ mod tests {
     }
 
     #[test]
+    fn approved_visual_edits_guard_only_the_specified_contract() {
+        let specified = "## Visual change\nSpecified\n> Move it left.";
+        for (answer, edit, value, accepted) in [
+            ("Specified\n> Move it left.", "--labels", "design", false),
+            (
+                "Specified\n> Move it left.",
+                "--body",
+                "## Visual change\nSpecified",
+                false,
+            ),
+            ("Yes", "--body", specified, false),
+            ("No", "--body", "## Visual change\nSpecified\n> ", false),
+            ("No", "--body", specified, true),
+            ("Specified\n> Move it left.", "--labels", "urgent", true),
+        ] {
+            let dir = scratch();
+            let root = dir.path();
+            let mut ticket = COMPLETE.replace(
+                "## Visual change\nNo",
+                &format!("## Visual change\n{answer}"),
+            );
+            if answer == "Yes" {
+                ticket = ticket.replace("labels: []", "labels: [design]");
+            }
+            seed(root, &ticket);
+            ok(root, &["go", "test-1", "--owner"]);
+            let before = snapshot(root);
+            let result = run(root, &["update", "test-1", edit, value]);
+            assert_eq!(
+                result.status.success(),
+                accepted,
+                "{answer} {edit} {value}: {result:?}"
+            );
+            if !accepted {
+                assert_eq!(snapshot(root), before);
+                assert!(
+                    String::from_utf8(result.stderr)
+                        .unwrap()
+                        .contains("Visual change")
+                );
+            }
+        }
+    }
+
+    #[test]
     fn title_only_and_multiple_gaps_refuse_before_any_write() {
         let dir = scratch();
         let root = dir.path();

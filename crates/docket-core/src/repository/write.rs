@@ -115,6 +115,14 @@ impl Repository {
                     )));
                 }
                 let proposal = repo.proposal_policy(previous, &ticket);
+                if !matches!(proposal, Proposal::Required)
+                    && let Some(old) = previous
+                    && (old.body != ticket.body || old.labels != ticket.labels)
+                    && (ticket.status() != crate::Status::Closed
+                        || old.status() == crate::Status::Closed)
+                {
+                    crate::work_approval::require_specified(&ticket)?;
+                }
                 if ticket.is_backlogged() && !previous.is_some_and(Ticket::is_backlogged) {
                     ticket.park("Deferred by request");
                 }

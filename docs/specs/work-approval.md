@@ -65,6 +65,8 @@ epics (owner, docket-q-b86d360002a4a47e). There is no draft flag. Check the resu
 before committing any change that puts it in New or Awaiting approval, including an update
 or reopen. Also reject edits that strip required answers from a waiting ticket. Do not block
 parking, closing, revoking Go or recording a note because of an old gap.
+After Go, body and label edits still need a valid quote and no `design` label if the
+result says `Specified`. Those edits do not require repairing unrelated legacy gaps.
 
 On failure (owner, docket-q-752f9b7fee7b270c), exit nonzero with no success output, ticket,
 notes, Go writes or notifications. Print all problems and the complete repair instructions

@@ -215,6 +215,33 @@ pub(crate) fn stale_form(ticket: &crate::Ticket) -> Option<Incomplete> {
     matches!(problem.gaps.first(), Some(Gap::Missing(_))).then_some(problem)
 }
 
+/// Approved work may have legacy gaps. A Specified edit must still be
+/// unambiguous and cannot put the ticket back in the design queue.
+pub(crate) fn require_specified(ticket: &crate::Ticket) -> std::io::Result<()> {
+    let verdict = check(ticket);
+    if !verdict
+        .answers
+        .iter()
+        .any(|(heading, answer)| *heading == VISUAL && answer.lines().next() == Some("Specified"))
+    {
+        return Ok(());
+    }
+    for gap in verdict.gaps {
+        let problem = match gap {
+            Gap::Duplicate(names) if names.contains(&VISUAL) => Gap::Duplicate(vec![VISUAL]),
+            Gap::InvalidVisual | Gap::DesignConflict => gap,
+            Gap::Missing(_) | Gap::Duplicate(_) | Gap::OutOfOrder(_) | Gap::AddDesign => continue,
+        };
+        return Err(std::io::Error::other(Incomplete {
+            id: ticket.id.clone(),
+            stale: false,
+            kind: ticket.ticket_type,
+            gaps: vec![problem],
+        }));
+    }
+    Ok(())
+}
+
 pub(crate) fn require(ticket: &crate::Ticket) -> std::io::Result<()> {
     match incomplete(ticket) {
         Some(error) => Err(std::io::Error::other(error)),
