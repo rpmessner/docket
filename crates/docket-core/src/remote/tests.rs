@@ -11,10 +11,9 @@ fn remote_check_uses_the_conclusion_even_when_status_lags() {
             (Some("NEUTRAL"), Some("NEUTRAL"), None),
             (Some("SKIPPED"), Some("SKIPPED"), None),
         ] {
-            let check: PullCheck = serde_json::from_value(serde_json::json!({
-                "status": status, "conclusion": conclusion
-            }))
-            .unwrap();
+            let value = serde_json::to_string(&conclusion).unwrap();
+            let json = format!(r#"{{"status":"{status}","conclusion":{value}}}"#);
+            let check: PullCheck = serde_json::from_str(&json).unwrap();
             assert_eq!(check.result(), result, "{check:?}");
             assert_eq!(check.failure(), failure, "{check:?}");
         }
