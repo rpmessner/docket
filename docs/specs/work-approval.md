@@ -58,6 +58,30 @@ Colour, copy and layout count as visual changes. Go does not pick a design or ap
 request. Follow [design approval](design-approval.md) for each marked ticket. Docket cannot
 prove the prose is true. If work expands beyond the stated scope, stop and ask the owner.
 
+## Started from your message
+
+Only `docket new TITLE --body TEXT --owner-request TEXT` can start one new work ticket
+approved **from your message**. Require the exact nonblank quote, a complete proposal,
+an open non-epic ticket and `HC_TERMINAL_ID`. Without Herdr, file normally. The ordinary
+form still inherits epic approval. Neither a ticket edit nor an import grants this source.
+
+Dotfiles must allow the special form only for a live `role=owner-chat` session in its own
+main checkout. Refuse coordinators, builds, other checkouts and unknown identities. Keep
+direct Go and owner commands blocked. Docket cannot prove who typed a quote. A terminal
+ID or `--owner` asserts identity; neither authenticates it. Pull approval remains separate.
+
+Under the shared writer lock, save the exact quote, terminal, ticket ID and UTC filing time
+once in `go/history/<id>` under the local Docket store. Publish `go/<id>` last. Read a
+message grant only with matching history. `ready --go --json` reports `go.by` as
+`owner_request`, not `owner`. For 30 seconds after filing, otherwise unclaimed work has
+`pickup` set to `waiting_for_undo`. Neither pickup nor a ready notice may start it early.
+Dependencies, design review, holds and build limits still apply.
+
+Work approvals groups these tickets above Approved and excludes them from its count.
+Undo rechecks the grant and claim before parking even a child of an approved epic. Show a
+receipt and retain the quote. Lock Undo during a build or when build state is unknown.
+Approving the parked ticket later creates a separate owner grant.
+
 ## Refuse the write first
 
 Every `docket new` requires the answers, including quick captures and children of approved

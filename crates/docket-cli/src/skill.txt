@@ -20,7 +20,8 @@ Use `docket repo withdraw` to retract a pending request.
 ## Pick and finish work
 
 `docket ready` means unblocked, not approved. Use `docket ready --go --json`
-for work the owner approved directly or via an epic. Agents must never grant or revoke
+for work approved directly, via an epic or from the owner's message. Never start
+`pickup: waiting_for_undo`. Agents must never grant or revoke
 Go on real repos. Never pass `--owner`. `docket ui send go ID` and
 `docket ui send ungo ID` act as the owner: scratch tests only, with that ticket open.
 
@@ -78,6 +79,11 @@ No `--owner` flag is needed.
 Pick an open non-epic from ready (priority 0 first). If none qualify, inspect
 `docket ls --status in_progress` and `docket tree`. Verify the work before
 closing. File with `docket new 'Fix search' --body "$proposal"` and keep the returned id.
+Only a live role=owner-chat session in its own main checkout may add --owner-request TEXT
+for one new non-epic ticket. Quote the owner's direct message exactly. Never use this for
+forwarded or discovered work, as a coordinator or build, or without Herdr. Dotfiles must
+enforce the session restriction. Work approvals shows the quote and Undo. A message grant
+has go.by=owner_request. Wait for pickup=unclaimed, never start during waiting_for_undo.
 Follow `docket new --help`. Put prose below each exact ## heading in order:
 For you, Why now, Touches, Leaves alone, How to check, Risk or cost, Visual change.
 Bugs and chores need only For you, How to check and Visual change. Keep optional

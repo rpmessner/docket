@@ -8,10 +8,44 @@ use std::{
 };
 
 #[derive(Debug)]
+enum Restore {
+    Original(String),
+    // A reader's explicit Restore is a new owner decision. The message grant
+    // itself can never be replayed, even by the withdrawal receipt.
+    Reapprove(Box<Ticket>),
+}
+
+impl Restore {
+    fn encode(&self, path: &std::path::Path) -> Result<String, RepositoryError> {
+        match self {
+            Self::Original(text) => Ok(text.clone()),
+            Self::Reapprove(original) => {
+                use crate::owner_request::{Event, State, step};
+                step(State::Parked, Event::Approve)
+                    .map_err(|_refused| invalid(path, "Approval changed"))?;
+                let mut ticket = original.clone();
+                ticket
+                    .set_go(false, Some(Role::Owner))
+                    .map_err(|e| io(path, e))?;
+                ticket
+                    .set_go(true, Some(Role::Owner))
+                    .map_err(|e| io(path, e))?;
+                store::encode(
+                    path,
+                    ticket
+                        .own_go()
+                        .ok_or_else(|| invalid(path, "Missing approval"))?,
+                )
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
 pub struct Withdrawal {
     id: String,
     root: PathBuf,
-    mark: Option<String>,
+    mark: Option<Restore>,
     before: BTreeMap<PathBuf, String>,
     after: Vec<(Ticket, String, SystemTime)>,
     // Clearing a direct mark can leave the ticket bytes unchanged under an epic.
@@ -29,6 +63,20 @@ fn mark_revision(dir: &std::path::Path) -> Result<Option<SystemTime>, Repository
 }
 
 fn available(ticket: &Ticket, live: Option<&BTreeSet<String>>) -> Result<(), RepositoryError> {
+    if let Some(request) = ticket.owner_request() {
+        use crate::owner_request::{Event, step};
+        let state = request.state(
+            jiff::Timestamp::now(),
+            ticket.status(),
+            live.map(|ids| ids.contains(&ticket.id)),
+        );
+        if step(state, Event::Undo).is_err() {
+            return Err(invalid(
+                std::path::Path::new(&ticket.id),
+                "Undo locked. Check the build state before parking.",
+            ));
+        }
+    }
     if graph::building(ticket, live) {
         return Err(invalid(
             std::path::Path::new(&ticket.id),
@@ -64,6 +112,7 @@ impl Repository {
             {
                 return Err(invalid(&root, "Approval changed. Review the ticket."));
             }
+            let park = park || ticket.owner_request().is_some();
             let inherited = repo.go_source(id).filter(|source| source.id != id).cloned();
             if inherited
                 .as_ref()
@@ -72,10 +121,14 @@ impl Repository {
                 return Err(invalid(&root, "Epic approval changed. Review the ticket."));
             }
             let path = dir.join(crate::store_paths::GO).join(id);
-            let mark = ticket
-                .own_go()
-                .map(|m| store::encode(&path, m))
-                .transpose()?;
+            let mark = if ticket.owner_request().is_some() {
+                Some(Restore::Reapprove(Box::new(ticket.clone())))
+            } else {
+                ticket
+                    .own_go()
+                    .map(|m| store::encode(&path, m).map(Restore::Original))
+                    .transpose()?
+            };
             let ticket = repo
                 .tickets
                 .get_mut(id)
@@ -191,10 +244,11 @@ impl Withdrawal {
                     ));
                 }
             }
+            let path = dir.join(crate::store_paths::GO).join(&self.id);
+            let mark = self.mark.as_ref().map(|m| m.encode(&path)).transpose()?;
             let saved = Repository::save_edits(self.before.clone(), &sources)?;
-            if let Some(mark) = &self.mark {
-                store::save(&dir.join(crate::store_paths::GO).join(&self.id), mark)
-                    .map_err(|e| saved.rollback(e))?;
+            if let Some(mark) = mark {
+                store::save(&path, &mark).map_err(|e| saved.rollback(e))?;
             }
             *repo = Repository::load_snapshot(root, None, Some(dir))?;
             Ok(())

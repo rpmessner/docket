@@ -63,9 +63,18 @@ pub enum Role {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Source {
+    Owner,
+    OwnerRequest,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GoMark {
-    pub(crate) by: Role,
+    pub(crate) by: Source,
+    #[serde(skip)]
+    pub(crate) request: Option<crate::owner_request::Request>,
     pub at: String,
 }
 
@@ -194,7 +203,8 @@ impl Ticket {
         if enabled && self.own_go().is_none() {
             crate::work_approval::require(self)?;
             self.load_mark(GoMark {
-                by: Role::Owner,
+                by: Source::Owner,
+                request: None,
                 at: jiff::Timestamp::now().to_string(),
             });
         } else if !enabled && self.own_go().is_some() {

@@ -196,7 +196,14 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
     )?;
     if let docket_core::Decision::Go(approval) = ticket.decision() {
         match approval {
-            docket_core::Approval::Own { go } => writeln!(out, "Go: Owner at {}", go.at)?,
+            docket_core::Approval::Own { go } => {
+                let source = if ticket.owner_request().is_some() {
+                    "from your message"
+                } else {
+                    "Owner"
+                };
+                writeln!(out, "Go: {source} at {}", go.at)?;
+            }
             docket_core::Approval::Inherited { go_from } => writeln!(out, "Go: via {go_from}")?,
         }
     }
@@ -417,6 +424,7 @@ impl Facts {
                 || docket_core::pickup::open_question(&self.questions, &ticket.id).is_some(),
             turn.is_none() && reviewed,
         )
+        .for_ticket(ticket)
     }
 }
 fn questions(repo: &Repository) -> io::Result<Vec<docket_core::question::Question>> {

@@ -348,6 +348,11 @@ Under `## Visual change`, write `No` for no visible change, or `Yes` with `desig
 write `Specified` and quote their words on the next line, starting each quote line with
 `> `. This skips mockups, not work approval. Neither `No` nor `Specified` takes `design`.
 
+When you ask for work directly, your chat can add `--owner-request 'your exact words'` to
+`docket new`. Look under **Work approvals → Started from your message** to check the quote.
+Pickup waits 30 seconds. **Undo** moves the ticket to Backlog until you approve it separately.
+Undo locks when a build starts or its state is unknown. Pull requests still need your approval.
+
 `docket check` warns about incomplete waiting tickets.
 Before retrying approval, read `docket show ID` and repair with `docket update ID --body TEXT`.
 Keep Notes after the answers and preserve labels: `--body` and `--labels` replace their contents.

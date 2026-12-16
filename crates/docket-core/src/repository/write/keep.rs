@@ -20,7 +20,8 @@ impl Repository {
                 return Err(invalid(&root, "Decision changed. Review the ticket."));
             }
             let mark = GoMark {
-                by: Role::Owner,
+                by: crate::ticket::Source::Owner,
+                request: None,
                 at: jiff::Timestamp::now().to_string(),
             };
             let path = dir.join(crate::store_paths::KEPT).join(id);

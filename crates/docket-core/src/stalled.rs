@@ -17,6 +17,7 @@ pub enum Accounted {
     Held { reason: String },
     InReview { pull: u64 },
     WaitingForSlot { why: crate::capacity::SlotWait },
+    WaitingForUndo,
     BlockedBy { ticket: String, reason: String },
     Stalled { root: String, why: String },
 }
@@ -35,6 +36,7 @@ impl Accounted {
             | Self::Held { .. }
             | Self::InReview { .. }
             | Self::WaitingForSlot { .. }
+            | Self::WaitingForUndo
             | Self::BlockedBy { .. } => return None,
         };
         Some((id, why))
@@ -228,6 +230,7 @@ fn waiting(
             Some(Held { reason }) => format!("held: {reason}"),
             Some(InReview { pull }) => format!("pull request #{pull}"),
             Some(Accounted::WaitingForSlot { .. }) => "waiting for a slot".into(),
+            Some(Accounted::WaitingForUndo) => "waiting for Undo".into(),
             Some(BlockedBy { ticket, .. }) => format!("blocked by {ticket}"),
             None => match repo
                 .get(id)
@@ -293,9 +296,17 @@ pub fn account_at(
     evidence: &Evidence<'_>,
     now: jiff::Timestamp,
 ) -> BTreeMap<String, Accounted> {
+    // The Undo interval accounts for otherwise idle work before slot ranking.
+    let direct = |ticket: &Ticket| {
+        evidence.direct(&ticket.id, now).or_else(|| {
+            use crate::pickup::Pickup;
+            (Pickup::Unclaimed.at(ticket, now) == Pickup::WaitingForUndo)
+                .then_some(Accounted::WaitingForUndo)
+        })
+    };
     let waits = evidence.capacity.as_ref().map(|capacity| {
         capacity.slot_waits(repo, |ticket| {
-            evidence.direct(&ticket.id, now).is_none()
+            direct(ticket).is_none()
                 && matches!(
                     crate::question::design_wait(ticket, evidence.questions),
                     Ok(None)
@@ -318,7 +329,7 @@ pub fn account_at(
                 id.clone(),
                 waiting(repo, ticket, &known, evidence.terminals.is_none()),
             );
-        } else if let Some(value) = evidence.direct(id, now) {
+        } else if let Some(value) = direct(ticket) {
             known.insert(id.clone(), value);
         } else if let Some(&why) = waits.as_ref().and_then(|map| map.get(id)) {
             known.insert(id.clone(), Accounted::WaitingForSlot { why });

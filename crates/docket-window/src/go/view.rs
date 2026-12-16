@@ -1,6 +1,7 @@
 mod awaiting;
 pub(super) mod card;
 mod ledger;
+mod requests;
 use crate::{
     Shell,
     backlog::Place::Go,
@@ -147,6 +148,7 @@ impl Shell {
     }
     pub(crate) fn go_panel(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
         let mut sections = self.decisions(repo, t, cx);
+        sections.extend(self.requests(repo, t, cx));
         sections.extend(self.ledger(repo, t, cx));
         if sections.is_empty() {
             sections.push(Self::empty_go(repo, t));
@@ -164,6 +166,7 @@ impl Shell {
                     .filter(|r| r.root == repo.root)
                     .map(|r| r.row(false, t, cx)),
             )
+            .children(self.request_receipt(repo, t, cx))
             .children(self.epic_message(repo, t, cx))
             .children(self.park_message((&repo.root, Go), t, cx))
             .when_some(self.go.error.clone(), |d, message| {
