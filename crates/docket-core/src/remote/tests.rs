@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn remote_check_uses_the_conclusion_even_when_status_lags() {
+    for status in ["IN_PROGRESS", "QUEUED", "COMPLETED"] {
+        for (conclusion, result, failure) in [
+            (None, None, None),
+            (Some(""), None, None),
+            (Some("SUCCESS"), Some("SUCCESS"), None),
+            (Some("FAILURE"), Some("FAILURE"), Some("FAILURE")),
+            (Some("NEUTRAL"), Some("NEUTRAL"), None),
+            (Some("SKIPPED"), Some("SKIPPED"), None),
+        ] {
+            let check: PullCheck = serde_json::from_value(serde_json::json!({
+                "status": status, "conclusion": conclusion
+            }))
+            .unwrap();
+            assert_eq!(check.result(), result, "{check:?}");
+            assert_eq!(check.failure(), failure, "{check:?}");
+        }
+    }
+    let commit: PullCheck = serde_json::from_str(r#"{"state":"ERROR"}"#).unwrap();
+    assert_eq!(commit.failure(), Some("ERROR"));
+}
+
+#[test]
 fn lost_reply_and_retirement_survive_reopening() {
     let dir = tempfile::tempdir().unwrap();
     let book = Book::open(dir.path()).unwrap();

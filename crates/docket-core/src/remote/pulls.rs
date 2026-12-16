@@ -66,11 +66,11 @@ pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
 impl PullCheck {
     #[must_use]
     pub fn result(&self) -> Option<&str> {
-        if self.status.as_deref() == Some("COMPLETED") {
-            self.conclusion.as_deref()
-        } else {
-            self.state.as_deref()
-        }
+        // GitHub can publish a conclusion before the check status catches up.
+        self.conclusion
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .or(self.state.as_deref())
     }
     #[must_use]
     pub fn failure(&self) -> Option<&str> {
