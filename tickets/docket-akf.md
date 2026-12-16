@@ -2,7 +2,7 @@
 id: docket-akf
 title: "The four basic questions: what needs me, what is approved and moving, what is stuck, what is finished"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "All five children closed and merged; the README was updated in docket-akf.1 (the four questions the window answers, action names, Building versus live turns). The colour changes made under this epic are being revisited in docket-jei at the owner request."
 ---
 
 ## Why
