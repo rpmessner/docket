@@ -1,3 +1,4 @@
+pub(crate) mod link;
 use crate::{
     Repository, RepositoryError,
     repository::{invalid, io},
@@ -110,7 +111,9 @@ impl Repository {
                 git.env_remove(key);
             }
         }
-        git.current_dir(root);
+        git.current_dir(root)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_NO_LAZY_FETCH", "1");
         git
     }
 
@@ -167,6 +170,8 @@ impl Repository {
 pub struct Branches {
     pub work_branch: String,
     pub default_branch: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code_repo: Option<PathBuf>,
 }
 
 impl Repository {
@@ -174,6 +179,11 @@ impl Repository {
     /// # Errors
     /// Fails on invalid settings, missing origin or unresolved cached branches.
     pub fn branches(root: &Path) -> Result<Branches, RepositoryError> {
+        let link = Self::code_link(root);
+        let root = match &link {
+            Some(link) => link.root()?,
+            None => root,
+        };
         let origin = Self::checkout_git(root)
             .args(["remote", "get-url", "origin"])
             .output()
@@ -203,9 +213,14 @@ impl Repository {
         if !cached_branch(root, &default_branch)? {
             return Err(unresolved());
         }
-        let path = PathBuf::from(format!("origin/{default_branch}:docket.toml"));
-        let work_branch = cached_work_branch(root, &default_branch, &path)?
-            .unwrap_or_else(|| default_branch.clone());
+        let (path, work_branch) = if let Some(link) = &link {
+            (PathBuf::from("HEAD:docket.toml"), link.branch.clone())
+        } else {
+            let path = PathBuf::from(format!("origin/{default_branch}:docket.toml"));
+            let branch = cached_work_branch(root, &default_branch, &path)?
+                .unwrap_or_else(|| default_branch.clone());
+            (path, branch)
+        };
         if work_branch != default_branch && !cached_branch(root, &work_branch)? {
             return Err(invalid(
                 &path,
@@ -217,6 +232,7 @@ impl Repository {
         Ok(Branches {
             work_branch,
             default_branch,
+            code_repo: link.as_ref().map(|_| root.to_owned()),
         })
     }
 }

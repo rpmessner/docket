@@ -15,8 +15,7 @@ use std::{path::Path, time::Duration};
 /// # Errors
 /// Returns a display-safe error on an incomplete or inconsistent listing.
 pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
-    let url = checkout::remote_url(root).ok_or("No GitHub remote")?;
-    let remote = forge::Remote::parse(&url);
+    let remote = crate::Repository::code_remote(root).ok_or("No GitHub remote")?;
     let repo = remote.repo().ok_or("Not a GitHub checkout")?;
     let bytes = forge::response(checkout::run(
         root,

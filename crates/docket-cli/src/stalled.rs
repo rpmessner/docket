@@ -4,7 +4,7 @@ use board::Board;
 use docket_core::{
     Repository,
     coordinator::Config,
-    forge::{self, Remote, mentions, pull_identity},
+    forge::{self, mentions, pull_identity},
     herdr,
     question::Questions,
     stalled::{Accounted, Evidence, account},
@@ -39,7 +39,7 @@ struct PullIndex {
 }
 
 fn pull_index(root: &Path) -> Option<PullIndex> {
-    let remote = Remote::parse(&checkout::remote_url(root)?);
+    let remote = Repository::code_remote(root)?;
     let request = forge::open_pulls(remote.repo()?);
     let Ok(bytes) = forge::response(checkout::run(
         root,
