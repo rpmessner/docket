@@ -72,13 +72,10 @@ pub(super) fn source(s: &Session, t: Theme, now: std::time::SystemTime) -> Div {
         )
         .when_some(oldest, |bar, time| {
             let text = format!("Tickets {}", age(now, Some(time)));
-            bar.child(
-                t.pill(ink)
-                    .map(crate::hit!(text.clone()))
-                    .min_w(px(168.))
-                    .whitespace_nowrap()
-                    .child(text),
-            )
+            bar.child(super::read_slot(
+                168.,
+                t.pill(ink).map(crate::hit!(text.clone())).child(text),
+            ))
         })
 }
 

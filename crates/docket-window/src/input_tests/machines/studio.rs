@@ -249,7 +249,8 @@ fn capture(s: &mut Session, path: &std::path::Path) {
 #[test]
 fn connected_timer_bounds() {
     let folder = std::env::var_os("DOCKET_CONNECTED_SHOTS").map(PathBuf::from);
-    for width in [658_u16, 820, 880, 1198, 1440, 1728] {
+    let mut running_width = None;
+    for width in [1728_u16, 658, 820, 880, 1198, 1440] {
         for page in ["board", "go"] {
             let mut s = Session::sized(f32::from(width), 900.);
             fixture(&mut s, page);
@@ -257,6 +258,7 @@ fn connected_timer_bounds() {
                 shell.machines.studio_footer(page == "go");
             });
             let mut baseline = None;
+            let mut short_width = None;
             for seconds in [1, 9, 10, 59, 60, 600, 3600, 36_000] {
                 s.shell.update(&mut s.app, |shell, _| {
                     shell.machines.studio_elapsed(seconds, false);
@@ -271,11 +273,28 @@ fn connected_timer_bounds() {
                     "coordinator group",
                     "build indicator",
                     "Project shortcut docket",
+                    "read slot",
+                    "running status",
                 ];
-                if s.visible("read pill") {
-                    labels.push("read pill");
+                let running = s.bounds("running status").size.width;
+                assert_eq!(
+                    *running_width.get_or_insert(running),
+                    running,
+                    "{page} {width}"
+                );
+                let pill = if s.visible("read pill") {
+                    s.bounds("read pill")
                 } else {
-                    labels.extend([ticket.as_str(), "Ticket scope docket"]);
+                    labels.push("Ticket scope docket");
+                    s.bounds(&ticket)
+                };
+                assert_eq!(pill.right(), s.bounds("read slot").right());
+                let short = *short_width.get_or_insert(pill.size.width);
+                if seconds == 3600 {
+                    assert!(
+                        pill.size.width > short,
+                        "{page} {width}: pill should hug the text"
+                    );
                 }
                 labels.extend(if page == "board" {
                     ["Resume coordinator", "Start a new one"]

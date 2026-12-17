@@ -126,6 +126,7 @@ impl Shell {
                 .items_center()
                 .justify_end()
                 .min_w(px(if compact { 80. } else { 226. }))
+                .when(far && !compact && !waiting, Styled::flex_none)
                 .gap(px(if compact { 3. } else { 10. }))
                 .when(!waiting && !compact, |row| {
                     row.child(Icon::Layers.draw(16., t.muted))

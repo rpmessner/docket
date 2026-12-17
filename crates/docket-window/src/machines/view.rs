@@ -29,6 +29,16 @@ fn stack() -> Div {
 fn line(text: String) -> Div {
     div().map(crate::hit!(text.clone())).child(text)
 }
+fn read_slot(width: f32, pill: Div) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .w(px(width))
+        .justify_end()
+        .whitespace_nowrap()
+        .map(crate::hit!("read slot"))
+        .child(pill)
+}
 fn age(now: SystemTime, time: Option<SystemTime>) -> String {
     time.map(|t| now.duration_since(t).unwrap_or(std::time::Duration::ZERO))
         .map_or_else(
@@ -822,13 +832,12 @@ impl Shell {
                     stack().flex_1().child(source).child(status)
                 }
             }
-            Some(s) if state == State::Connected => row().flex_1().child(
+            Some(s) if state == State::Connected => row().flex_1().child(read_slot(
+                128.,
                 t.pill(t.identity)
                     .map(crate::hit!("read pill"))
-                    .min_w(px(128.))
-                    .whitespace_nowrap()
                     .child(age(now, s.received)),
-            ),
+            )),
             _ => status,
         };
         row()
