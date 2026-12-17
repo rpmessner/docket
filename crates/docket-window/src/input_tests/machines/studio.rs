@@ -247,6 +247,39 @@ fn capture(s: &mut Session, path: &std::path::Path) {
 }
 
 #[test]
+fn machine_strip_stays_put_as_timers_tick() {
+    for width in [658_u16, 1198] {
+        for offline in [false, true] {
+            let mut s = Session::sized(f32::from(width), 1100.);
+            fixture(&mut s, "board");
+            let mut baseline = None;
+            for seconds in [0, 9, 10, 59, 60, 600, 3600, 604_800] {
+                s.shell.update(&mut s.app, |shell, _| {
+                    shell.machines.studio_elapsed(seconds, offline);
+                });
+                s.draw();
+                let elapsed = crate::view::elapsed_label(seconds);
+                assert!(s.visible(&format!("Tickets read {elapsed} ago")));
+                let bounds = [s.bounds("machine strip"), s.bounds("machine desk")];
+                assert_eq!(
+                    *baseline.get_or_insert(bounds),
+                    bounds,
+                    "{width} offline={offline} at {seconds}s"
+                );
+                if let Some(folder) = std::env::var_os("DOCKET_STRIP_SHOTS")
+                    && matches!(seconds, 9 | 3600)
+                {
+                    capture(
+                        &mut s,
+                        &PathBuf::from(folder).join(format!("{width}-{offline}-{seconds}.png")),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn studio_board_uses_the_local_map_and_footer() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 1100.);

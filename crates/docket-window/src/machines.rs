@@ -153,6 +153,8 @@ struct Session {
     focus_observed: Option<Overview>,
     #[cfg(test)]
     focus_failure: bool,
+    #[cfg(test)]
+    strip_clock: Option<SystemTime>,
     prefs: Preferences,
     scroll: ScrollHandle,
     state: State,
@@ -193,6 +195,8 @@ impl Session {
             focus_observed: None,
             #[cfg(test)]
             focus_failure: false,
+            #[cfg(test)]
+            strip_clock: None,
             prefs,
             scroll: ScrollHandle::default(),
             state: State::Offline,

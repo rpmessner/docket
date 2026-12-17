@@ -320,6 +320,22 @@ fn examples(
 }
 
 impl Machines {
+    pub(crate) fn studio_elapsed(&mut self, seconds: u64, offline: bool) {
+        self.routes.first_mut().unwrap().name = "desktop".into();
+        self.selected = Some("desktop".into());
+        let s = self.session_mut().unwrap();
+        let then = SystemTime::UNIX_EPOCH;
+        s.strip_clock = Some(then.checked_add(Duration::from_secs(seconds)).unwrap());
+        s.received = Some(then);
+        for time in s.ages.values_mut() {
+            *time = then;
+        }
+        if offline {
+            s.state = State::Offline;
+            s.lost = Some(then);
+        }
+    }
+
     pub(crate) fn studio_groups(&mut self) {
         let session = self.session_mut().unwrap();
         let project = session.data.as_mut().unwrap().projects.first_mut().unwrap();

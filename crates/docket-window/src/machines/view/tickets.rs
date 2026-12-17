@@ -35,7 +35,7 @@ pub(super) fn scoped(s: &Session) -> Vec<&Project> {
         .collect()
 }
 
-pub(super) fn source(s: &Session, t: Theme) -> Div {
+pub(super) fn source(s: &Session, t: Theme, now: std::time::SystemTime) -> Div {
     let projects = scoped(s);
     let selected = s.prefs.page.tickets.selection.as_ref();
     let focus = projects.iter().find(|p| {
@@ -71,7 +71,15 @@ pub(super) fn source(s: &Session, t: Theme) -> Div {
             |bar| bar.child(t.pill(t.accent).child(line("Read only".into()))),
         )
         .when_some(oldest, |bar, time| {
-            bar.child(t.pill(ink).child(format!("Tickets {}", age(Some(time)))))
+            let text = format!("Tickets {}", age(now, Some(time)));
+            bar.child(
+                t.pill(ink)
+                    .map(crate::hit!(text.clone()))
+                    .min_w(px(168.))
+                    .justify_center()
+                    .whitespace_nowrap()
+                    .child(text),
+            )
         })
 }
 
