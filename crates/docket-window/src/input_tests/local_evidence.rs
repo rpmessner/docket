@@ -452,7 +452,7 @@ fn capture_pull(out: &Path, filename: &str, width: u16, light: bool, linked: boo
         (true, true) => "Not ready · 1 local picture missing",
         (true, false) => "Design evidence ready · 2 local pictures",
         (false, true) => "Not ready · 1 of 1 change needs fixes",
-        (false, false) => "Design evidence ready · 2 pictures",
+        (false, false) => "Design evidence ready · 1 change · 2 pictures",
     };
     wait_visible(&mut s, expected);
     save_shot(&mut s, out, filename);
