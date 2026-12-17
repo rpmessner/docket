@@ -104,6 +104,23 @@ impl Alerts {
         }
     }
 
+    pub(super) fn far_ready(
+        &self,
+        machine: &str,
+        req: &docket_core::remote::Request,
+        cx: &Context<Shell>,
+    ) {
+        if let docket_core::remote::Args::Ready { ids } = &req.args {
+            self.dispatch(
+                Notification {
+                    key: format!("far-ready:{}:{}", req.store, req.id),
+                    title: format!("docket · {machine}"),
+                    body: format!("Ready: {}", ids.join(" ")),
+                },
+                cx,
+            );
+        }
+    }
     pub(super) fn far_ended(
         &mut self,
         machine: &str,

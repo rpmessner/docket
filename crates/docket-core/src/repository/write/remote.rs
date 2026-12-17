@@ -117,6 +117,8 @@ impl Repository {
             counts
         });
         Ok(Approvals {
+            pickup: None,
+            notifications: None,
             capacity,
             prefix: self.prefix().map(str::to_owned),
             version: self.work_version(live)?,

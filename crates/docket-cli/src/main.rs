@@ -93,6 +93,7 @@ fn run() -> Result<ExitCode, CliError> {
     if let [_, verb, ..] = input.as_slice()
         && (input == ["remote", "snapshot", "--json"]
             || input == [remote::GROUP, remote::ACT, args::OWNER, "--json"]
+            || input == ["remote", "notify", "--json"]
             || input == ["remote", "retire", "--json"])
     {
         remote::run(verb)?;

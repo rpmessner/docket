@@ -104,6 +104,9 @@ pub enum Args {
         reason: String,
     },
     Empty {},
+    Ready {
+        ids: Vec<String>,
+    },
     Batch {
         scope: String,
         ids: Vec<String>,
@@ -406,10 +409,25 @@ impl Book {
     /// # Errors
     /// Failure to establish durable publication is not a refusal. Look up the ID.
     pub fn act(&mut self, r: &Request) -> io::Result<Receipt> {
+        self.reserve(r, None)
+    }
+
+    /// Non-owner requests share the durable reservation, never the owner executor.
+    /// # Errors
+    /// Rejects invalid envelopes and failures writing the receipt book.
+    pub fn notify(&mut self, r: &Request) -> io::Result<Receipt> {
+        self.reserve(r, Some(super::notify::execute))
+    }
+
+    fn reserve(&self, r: &Request, notify: Option<fn(&Request) -> Outcome>) -> io::Result<Receipt> {
         if r.v != 1 || r.store != self.store {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let hash = digest(r)?;
+        let hash = if notify.is_some() {
+            digest(&("notify", r))?
+        } else {
+            digest(r)?
+        };
         if let Some(old) = self.record(&r.id)? {
             let outcome = if old.digest.is_some_and(|d| d != hash) {
                 refused("This ID belongs to another request")
@@ -428,7 +446,11 @@ impl Book {
         };
         let path = self.path(&r.id)?;
         save_private(&path, &row)?;
-        row.outcome = self.execute(r, &mut row, &path)?;
+        row.outcome = if let Some(send) = notify {
+            send(r)
+        } else {
+            self.execute(r, &mut row, &path)?
+        };
         save_private(&path, &row)?;
         Ok(self.receipt(&r.id, row.outcome))
     }

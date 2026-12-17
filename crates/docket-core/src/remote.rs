@@ -4,7 +4,9 @@ mod coordinators;
 mod pulls;
 mod tickets;
 pub use actions::*;
+mod notify;
 pub use coordinators::*;
+pub use notify::{notifications, pickup};
 pub use pulls::pulls;
 pub use tickets::{Document, DocumentReply, DocumentRequest, TicketRow, tickets};
 #[cfg(test)]
@@ -66,6 +68,8 @@ pub struct Sections {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Approvals {
+    pub pickup: Option<BTreeSet<String>>,
+    pub notifications: Option<bool>,
     pub version: String,
     pub prefix: Option<String>,
     pub capacity: Option<crate::capacity::Capacity>,

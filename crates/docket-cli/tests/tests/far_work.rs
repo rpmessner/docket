@@ -304,6 +304,105 @@ fn incomplete_proposal_is_refused_not_pending() {
 }
 
 #[test]
+fn ready_delivery_rechecks_route_and_membership_and_pastes_once() {
+    let tmp = machine();
+    let root = tmp.path();
+    let checkout = root.join("sample project");
+    assert!(
+        std::process::Command::new("git")
+            .args(["remote", "add", "origin", "git@github.com:demo/sample.git"])
+            .current_dir(&checkout)
+            .status()
+            .unwrap()
+            .success()
+    );
+    seed(
+        root.join("docket/config.toml"),
+        format!("repos = [{checkout:?}]\n[builds]\nglobal = 3\n"),
+    )
+    .unwrap();
+    for (name, script) in [
+        ("gh", "#!/bin/sh\necho '[]'\n"),
+        (
+            "hc",
+            r#"#!/bin/sh
+case "$1 $2" in
+'ls --all') echo '{"terminals":[]}' ;;
+'ls --json') echo '{"terminals":[{"address":"t9","state":"live"}]}' ;;
+'get t9') printf '{"address":"t9","name":"desk","state":"live","cwd":"%s/sample project","labels":{"role":"coordinator"},"status":{"app":"pi","state":"idle"},"foreground":{"name":"pi"}}' "$HOME" ;;
+'send --json') echo "$*" >> "$HOME/pastes"; echo '{}' ;;
+*) exit 1 ;;
+esac
+"#,
+        ),
+    ] {
+        let path = root.join(name);
+        seed(&path, script).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    save(root, "mark_go", "app-1", Args::Empty {});
+    let data = read(root, &[]);
+    let p = data.projects.first().unwrap();
+    let a = p.sections.approvals.as_ref().unwrap();
+    assert!(a.pickup.as_ref().unwrap().contains("app-1"));
+    let mut req = request(
+        root,
+        "ready",
+        "ready",
+        Args::Ready {
+            ids: vec!["app-1".into()],
+        },
+    );
+    req.version = p.coordinator.as_ref().unwrap().ready_version(a).unwrap();
+    let send = |r: &Request| -> remote::Receipt {
+        serde_json::from_slice(&super::run(root, "notify", &serde_json::to_vec(r).unwrap()))
+            .unwrap()
+    };
+    let result = send(&req);
+    assert!(
+        matches!(
+            result.outcome,
+            Outcome::Confirmed {
+                notice: remote::Notice::Delivered,
+                ..
+            }
+        ),
+        "{result:?}"
+    );
+    assert!(matches!(send(&req).outcome, Outcome::Duplicate { .. }));
+    save(root, "clear_go", "app-1", Args::Empty {});
+    req.id = remote::random_id().unwrap();
+    assert!(matches!(send(&req).outcome, Outcome::Changed { .. }));
+    assert_eq!(
+        fs::read_to_string(root.join("pastes")).unwrap(),
+        "send --json --if idle t9 [docket] ready: app-1\n"
+    );
+}
+
+#[test]
+fn notify_never_executes_owner_actions_and_shares_the_id_book() {
+    let tmp = machine();
+    let root = tmp.path();
+    let r = request(root, "mark_go", "app-1", Args::Empty {});
+    let notify = |r: &Request| -> remote::Receipt {
+        serde_json::from_slice(&super::run(root, "notify", &serde_json::to_vec(r).unwrap()))
+            .unwrap()
+    };
+    assert!(matches!(notify(&r).outcome, Outcome::Refused { .. }));
+    assert!(matches!(act(root, &r).outcome, Outcome::Refused { .. }));
+    assert!(!root.join("sample project/.git/docket/go/app-1").exists());
+    let mut r = request(root, "ready", "ready", Args::Empty {});
+    r.args = serde_json::from_str(r#"{"ids":["app-1"]}"#).unwrap();
+    let reply = notify(&r);
+    assert!(matches!(
+        reply.outcome,
+        Outcome::Changed { .. } | Outcome::Refused { .. }
+    ));
+    assert!(matches!(notify(&r).outcome, Outcome::Duplicate { .. }));
+    assert_eq!(read(root, &[r.id]).receipts.first(), Some(&reply));
+}
+
+#[test]
 fn limits_allow_pause_and_clear_even_without_build_counts() {
     let tmp = machine();
     let root = tmp.path();

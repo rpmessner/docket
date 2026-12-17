@@ -45,6 +45,7 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
         remote::Book::open(&docket_platform::data_dir()?.join(docket_core::store_paths::REMOTE))?;
     let bytes = match verb {
         ACT => serde_json::to_vec(&book.act(&serde_json::from_slice(&bytes)?)?)?,
+        "notify" => serde_json::to_vec(&book.notify(&serde_json::from_slice(&bytes)?)?)?,
         "retire" => serde_json::to_vec(&book.retire(&serde_json::from_slice(&bytes)?)?)?,
         "snapshot" if version.read.as_deref() == Some("detail") => {
             #[derive(serde::Deserialize)]
@@ -134,6 +135,7 @@ fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Ove
     let limits = docket_platform::window_config()
         .and_then(|path| docket_core::capacity::Limits::read(&path));
     let live = Builds {
+        notifications: remote::notifications(),
         ids: builds
             .as_ref()
             .map(|labels| herdr::building_ids(labels))
@@ -184,6 +186,7 @@ fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Ove
 }
 
 struct Builds<'a> {
+    notifications: bool,
     ids: Option<BTreeSet<String>>,
     labels: Option<&'a [String]>,
     limits: Option<&'a docket_core::capacity::Limits>,
@@ -197,6 +200,7 @@ fn project(
     include_tickets: bool,
 ) -> Project {
     let mut approvals = None;
+    let mut checkout = None;
     let mut tickets = (include_tickets && kind == Kind::Repos)
         .then(|| Section::new(Err("Check the checkout and ticket files")));
     let (questions, steps, go) = if kind == Kind::Watch {
@@ -228,13 +232,25 @@ fn project(
                         if include_tickets {
                             tickets = Some(remote::tickets(&repo, labels));
                         }
-                        remote::work(&repo, roots, labels)
+                        let rows = remote::work(&repo, roots, labels);
+                        checkout = Some(repo);
+                        rows
                     })
                     .map_err(|_error| "Check the checkout and ticket files"),
             ),
         )
     };
     let pulls = Section::new(pulls(root, kind));
+    if let (Some(repo), Some(a), Some(q), Some(s), Some(p)) = (
+        checkout,
+        approvals.as_mut(),
+        questions.rows.as_ref(),
+        steps.rows.as_ref(),
+        pulls.rows.as_ref(),
+    ) {
+        a.notifications = Some(live.notifications);
+        a.pickup = remote::pickup(&repo, roots, a, q, s, p);
+    }
     let questions = Section::new(
         questions
             .rows

@@ -133,6 +133,7 @@ struct Session {
     proposal: Option<String>,
     expanded: BTreeSet<String>,
     tools: work::Tools,
+    wakes: crate::wake::far::Track,
     filtering: bool,
     document: Option<view::Document>,
     reader_scroll: ScrollHandle,
@@ -165,6 +166,7 @@ impl Session {
             proposal: None,
             expanded: BTreeSet::new(),
             tools: work::Tools::default(),
+            wakes: crate::wake::far::Track::default(),
             filtering: false,
             document: None,
             reader_scroll: ScrollHandle::default(),
@@ -550,9 +552,39 @@ impl Shell {
         .detach();
     }
 
+    fn notify_ready(machine: Machine, req: docket_core::remote::Request, cx: &Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let key = machine.key.clone();
+            let id = req.id.clone();
+            let store = req.store.clone();
+            let result = cx
+                .background_spawn(async move {
+                    transport::send(&machine, docket_core::herdr::Far::Notify(&req))
+                })
+                .await;
+            if let Some(receipt) = result
+                && receipt.v == 1
+                && receipt.id == id
+                && receipt.store == store
+            {
+                drop(this.update(cx, |shell, _| {
+                    if let Some(session) = shell.machines.sessions.get_mut(&key) {
+                        session.wakes.finish(&receipt);
+                    }
+                }));
+            }
+        })
+        .detach();
+    }
     fn install_directory(&mut self, routes: Option<Vec<Machine>>, cx: &mut Context<Self>) {
         for (route, generation) in self.machines.observe(routes) {
-            let lookup = self.machines.answers.lookup(&route.key);
+            let mut lookup = self.machines.answers.lookup(&route.key);
+            if let Some(session) = self.machines.sessions.get(&route.key) {
+                lookup.extend(session.wakes.lookup());
+            }
             let tickets = self
                 .machines
                 .sessions
@@ -592,6 +624,25 @@ impl Shell {
                                     data,
                                     cx,
                                 );
+                            }
+                            if session.state == State::Connected
+                                && let Some(data) = &session.data
+                            {
+                                for req in session.wakes.observe(data) {
+                                    if s.model
+                                        .as_ref()
+                                        .is_none_or(|m| m.notifications != Some(false))
+                                        && data
+                                            .projects
+                                            .iter()
+                                            .find(|p| p.key == req.project)
+                                            .and_then(|p| p.sections.approvals.as_ref())
+                                            .is_some_and(|a| a.notifications == Some(true))
+                                    {
+                                        s.alerts.far_ready(&machine.name, &req, cx);
+                                    }
+                                    Self::notify_ready(machine.clone(), req, cx);
+                                }
                             }
                             if s.machines.current() == Some(&key) {
                                 s.load_document(cx);

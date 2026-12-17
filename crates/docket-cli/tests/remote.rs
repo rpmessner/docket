@@ -215,6 +215,7 @@ mod tests {
             Args::Reason { reason } => assert_eq!(saved.reason.as_ref(), Some(reason)),
             Args::Empty {} => assert!(saved.result.is_none()),
             Args::Batch { .. }
+            | Args::Ready { .. }
             | Args::Undo { .. }
             | Args::Limit { .. }
             | Args::Pull { .. }

@@ -31,6 +31,7 @@ impl Receipts {
         catch_up
     }
 }
+pub(crate) mod far;
 mod pending;
 pub(super) mod receipt;
 use pending::{Event as Notice, State as Pending};
