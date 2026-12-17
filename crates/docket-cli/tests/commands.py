@@ -69,13 +69,14 @@ fi
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def branch_remote(self, config=None):
+    def branch_remote(self, config=None, root=None):
+        root = root or self.root
         def git(*args):
-            subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True)
+            subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
 
         git('init', '--bare', '-b', 'trunk', 'remote.git')
         if config is not None:
-            (self.root / 'docket.toml').write_text(config)
+            (root / 'docket.toml').write_text(config)
             git('add', 'docket.toml')
         git('config', 'user.name', 'Test')
         git('config', 'user.email', 'test@example.org')
@@ -90,14 +91,16 @@ fi
         code = tickets / 'darkroom'
         code.mkdir()
         subprocess.run(['git', 'init', '-q', code], check=True)
-        self.root = code
-        git = self.branch_remote('work_branch = "trunk"\n')
-        self.root = tickets
+        code_git = self.branch_remote('work_branch = "trunk"\n', root=code)
+        code_git('worktree', 'add', '-b', 'camera', 'studio')
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                            *args], cwd=tickets, check=True, capture_output=True)
         (tickets / '.gitignore').write_text('/darkroom/\n')
         config = tickets / 'docket.toml'
         config.write_text('prefix = "test"\ncode_repo = "./darkroom"\nwork_branch = "team/next"\n')
         git('add', '.gitignore', 'docket.toml')
-        git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-m', 'link')
+        git('commit', '-m', 'link')
         git('worktree', 'add', '-b', 'reader', 'other')
         config.write_text('prefix = "test"\ncode_repo = "./wrong"\n')
         def snapshot():
@@ -105,8 +108,16 @@ fi
                     for p in code.rglob('*')}
         before = snapshot()
         for cwd in [tickets, tickets / 'other']:
-            self.assertEqual(self.read('branch', '--json', cwd=cwd),
-                             dict(work_branch='team/next', default_branch='trunk', code_repo=str(code.resolve())))
+            result = self.read('branch', '--json', cwd=cwd)
+            self.assertEqual(result, dict(work_branch='team/next', default_branch='trunk',
+                                          code_repo=str(code.resolve())))
+            trees = subprocess.check_output(['git', 'worktree', 'list', '--porcelain'],
+                                             cwd=result['code_repo'], text=True)
+            self.assertIn('branch refs/heads/camera\n', trees)
+            self.assertNotIn('branch refs/heads/reader\n', trees)
+        config.write_text('prefix = "test"\ncode_repo = "./darkroom"\n')
+        git('commit', '-am', 'remove required work branch')
+        self.assert_branch_refusal('work_branch')
         self.assertEqual(before, snapshot())
 
     def test_branch_defaults_to_cached_origin_head(self):

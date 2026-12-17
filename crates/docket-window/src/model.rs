@@ -336,9 +336,7 @@ impl Model {
 
     fn read_remote(&mut self, root: &Path) {
         let remote = if let Some(link) = docket_core::Repository::code_link(root) {
-            let remote = link
-                .root()
-                .map_or(docket_core::forge::Remote::Missing, crate::pulls::checkout);
+            let remote = link.remote.clone().unwrap_or_default();
             self.links.insert(root.to_owned(), link);
             remote
         } else {

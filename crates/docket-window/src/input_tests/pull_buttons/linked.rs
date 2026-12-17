@@ -80,6 +80,33 @@ fn linked(width: u16, state: &str) -> Session {
 }
 
 #[test]
+fn losing_and_restoring_code_keeps_the_ticket_project() {
+    let mut s = linked(1198, "working");
+    let root = s.dir.path().join("alpha");
+    let reload = |s: &mut Session| {
+        let mut model = super::Model::default();
+        model.add_repo(docket_core::Repository::load(&root).unwrap());
+        s.shell.update(&mut s.app, |shell, cx| {
+            assert!(shell.install(model, std::time::Instant::now(), cx));
+            assert_eq!(shell.repo().unwrap().root, root);
+            assert!(shell.pulls.numbers().get(&root).is_none_or(Vec::is_empty));
+        });
+        s.draw();
+    };
+    assert!(s.visible("pull row"));
+    let code = root.join("darkroom");
+    let offline = root.join("offline");
+    fs::rename(&code, &offline).unwrap();
+    reload(&mut s);
+    assert!(s.visible("Code repo not found: ./darkroom"));
+    assert!(!s.visible("pull row"));
+    fs::rename(&offline, &code).unwrap();
+    reload(&mut s);
+    assert!(s.visible("Code repo ./darkroom · Work branch develop"));
+    assert!(!s.visible("Pull requests are unavailable. You can still read tickets."));
+}
+
+#[test]
 fn linked_header() {
     let out = std::env::var_os("LINKED_SHOTS");
     for state in ["working", "missing", "unreadable"] {

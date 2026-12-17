@@ -35,8 +35,8 @@ fn github(root: &Path, command: std::process::Command) -> Result<Vec<u8>, &'stat
 }
 
 fn origin(root: &Path) -> Result<forge::Repo, &'static str> {
-    let url = crate::Repository::code_remote(root).ok_or("No GitHub remote")?;
-    forge::Remote::parse(&url)
+    crate::Repository::code_remote(root)
+        .ok_or("No GitHub remote")?
         .repo()
         .cloned()
         .ok_or("Not a GitHub checkout")

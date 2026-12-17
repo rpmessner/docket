@@ -1,4 +1,4 @@
-use crate::{Repository, RepositoryError, repository::invalid};
+use crate::{Repository, RepositoryError, forge::Remote, repository::invalid};
 use std::{
     fs,
     io::ErrorKind,
@@ -12,6 +12,7 @@ pub struct CodeLink {
     pub configured: String,
     pub branch: String,
     pub checkout: Result<PathBuf, LinkError>,
+    pub remote: Option<Remote>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,13 +68,10 @@ fn verify(path: &Path) -> Result<PathBuf, LinkError> {
 impl Repository {
     /// Remote discovery only. Records and explicit `gh --repo` calls stay in the ticket checkout.
     #[must_use]
-    pub fn code_remote(root: &Path) -> Option<String> {
+    pub fn code_remote(root: &Path) -> Option<Remote> {
         match Self::code_link(root) {
-            Some(link) => match link.checkout {
-                Ok(code) => docket_platform::checkout::remote_url(&code),
-                Err(_) => None,
-            },
-            None => docket_platform::checkout::remote_url(root),
+            Some(link) => link.remote,
+            None => docket_platform::checkout::remote_url(root).map(|url| Remote::parse(&url)),
         }
     }
 
@@ -109,7 +107,15 @@ impl Repository {
         } else {
             verify(&main.join(configured))
         };
+        let remote = match &checkout {
+            Ok(code) => {
+                docket_platform::checkout::remote_url_using(code, || Self::checkout_git(code))
+                    .map(|url| Remote::parse(&url))
+            }
+            Err(_) => None,
+        };
         Some(CodeLink {
+            remote,
             configured: configured.into(),
             branch: branch.into(),
             checkout,

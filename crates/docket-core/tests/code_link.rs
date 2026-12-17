@@ -64,12 +64,30 @@ mod tests {
             "origin",
             "https://github.com/demo/darkroom.git",
         ]);
+        let original = Repository::code_link(root).unwrap();
+        git(&[
+            "-C",
+            "darkroom",
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/demo/changed.git",
+        ]);
+        assert_ne!(
+            Repository::code_link(root).unwrap(),
+            original,
+            "refresh must detect a new remote at the same path"
+        );
         fs::set_permissions(&code, fs::Permissions::from_mode(0o000)).unwrap();
         check("read code repo");
         fs::set_permissions(&code, fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(
-            Repository::code_remote(root).as_deref(),
-            Some("https://github.com/demo/darkroom.git")
+            Repository::code_remote(root)
+                .unwrap()
+                .repo()
+                .unwrap()
+                .slug(),
+            "demo/changed"
         );
     }
 }
