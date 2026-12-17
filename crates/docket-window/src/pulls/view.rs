@@ -492,26 +492,34 @@ impl Shell {
         source: &str,
         name: &str,
         p: &docket_core::remote::Pull,
+        cx: &Context<Self>,
     ) -> Div {
+        use crate::selection::Pane::Pulls;
         let (status, color) = match p.approval() {
             Some(true) => ("Approved", t.closed),
             Some(false) => ("Not approved", t.needs_you),
             None => ("Approval unknown", t.needs_you),
         };
         let title = format!("#{}   {}", p.number, p.title);
-        let title = pull_title_line(t, true, div().map(crate::hit!(title.clone())).child(title));
+        let title = pull_title_line(
+            t,
+            true,
+            div()
+                .map(crate::hit!(title.clone()))
+                .child(Pulls.plain(cx, title)),
+        );
         let meta = pull_metadata(t)
             .child(
                 div()
                     .text_color(rgb(color))
-                    .child(format!("{status} on {name}")),
+                    .child(Pulls.plain(cx, format!("{status} on {name}"))),
             )
-            .child(if p.draft { "Draft" } else { "Open" })
-            .child(format!("{} → {}", p.head, p.base));
+            .child(Pulls.plain(cx, if p.draft { "Draft" } else { "Open" }))
+            .child(Pulls.plain(cx, format!("{} → {}", p.head, p.base)));
         pull_block(t, color, source.to_owned(), None)
             .flex_none()
             .child(pull_summary(title, meta))
-            .child(p.url.clone())
+            .child(Pulls.plain(cx, p.url.clone()))
     }
     fn pull_content(
         cx: &Context<Self>,

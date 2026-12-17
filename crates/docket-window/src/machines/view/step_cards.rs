@@ -130,14 +130,11 @@ impl Controls {
     }
 }
 fn description(step: &OwnerStep, source: &str, t: Theme, cx: &Context<Shell>) -> Div {
-    let mut body = card(t, source, step.instruction.clone()).child(Shell::next_action(
-        step,
-        crate::selection::Pane::Steps,
-        t,
-        cx,
-    ));
+    use crate::selection::Pane::Steps;
+    let mut body = card(t, source, step.instruction.clone(), Steps, cx)
+        .child(Shell::next_action(step, Steps, t, cx));
     for item in step.ticket.iter().chain(&step.evidence) {
-        body = body.child(line(item.clone()));
+        body = body.child(super::text_line(Steps, cx, item.clone()));
     }
     body
 }

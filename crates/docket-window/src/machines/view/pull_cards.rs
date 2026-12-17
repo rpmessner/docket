@@ -29,7 +29,8 @@ impl Picture {
         }
     }
 }
-fn summary(p: &Pull, urls: &[String]) -> Div {
+fn summary(p: &Pull, urls: &[String], cx: &Context<Shell>) -> Div {
+    let line = |text| super::text_line(super::Pane::Pulls, cx, text);
     let mut card = stack();
     let body = p
         .body
@@ -90,7 +91,7 @@ impl Machines {
         cx: &Context<Shell>,
     ) -> Div {
         let source = format!("{name} · {}", project.name);
-        Shell::read_only_pull(t, &source, name, p)
+        Shell::read_only_pull(t, &source, name, p, cx)
             .child(self.pull_details(project, p, t, cx))
             .child(
                 row().flex_wrap().child(
@@ -124,7 +125,7 @@ impl Machines {
                     && docket_core::forge::image_endpoint(&p.url, &p.body, url).is_some()
             })
             .collect();
-        let mut card = summary(p, &urls);
+        let mut card = summary(p, &urls, cx);
         let (Some(s), Some(machine)) = (self.session(), self.current()) else {
             return card;
         };

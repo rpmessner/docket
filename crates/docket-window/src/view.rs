@@ -482,11 +482,13 @@ impl Render for Shell {
             .map_or_else(Theme::default, |m| m.theme)
             .for_window(window);
         self.picker.wrapped = self.wrap_bar(t, window, cx);
+        self.selection.frame(t.border);
         if let Some(name) = self.machines.selected.clone() {
             self.popup.dismiss();
             window.set_window_title(&format!("docket · {name}"));
             return self
                 .machine_screen(&name, t, window, cx)
+                .child(Self::monitor(cx.entity(), start))
                 .on_scroll(cx.listener(Self::history_swipe))
                 .font_family(ui_font);
         }
@@ -494,7 +496,6 @@ impl Render for Shell {
         self.prepare();
         self.finish_visit();
         self.prepare_graph(start, window, cx);
-        self.selection.frame(t.border);
         self.prepare_editors(t, cx);
         self.prepare_search(t, window, cx);
         self.prepare_divider(window, cx);
@@ -564,19 +565,22 @@ impl Shell {
             move |_, (), window, cx| {
                 this.read(cx).slow("frame", start);
                 this.read(cx).scroll_selection(window, this.downgrade());
-                this.update(cx, Self::validate_menu);
-                docket_platform::trace_gestures(window);
+                let local = this.read(cx).machines.selected.is_none();
+                if local {
+                    this.update(cx, Self::validate_menu);
+                    docket_platform::trace_gestures(window);
+                }
                 // A drag can finish over an occluding divider or outside the
                 // root hitbox. Observe both ends at window scope.
                 let pressing = this.clone();
                 window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, w, cx| {
                     if phase == gpui::DispatchPhase::Capture {
                         pressing.update(cx, |s, cx| {
-                            if s.menu_press(e, w, cx) {
+                            if local && s.menu_press(e, w, cx) {
                                 return;
                             }
                             // The picker and divider can occlude the root hitbox.
-                            if let gpui::MouseButton::Navigate(direction) = e.button {
+                            if local && let gpui::MouseButton::Navigate(direction) = e.button {
                                 cx.stop_propagation();
                                 s.travel(direction, cx);
                             } else {
@@ -602,6 +606,9 @@ impl Shell {
                         moving.update(cx, |s, cx| s.text_move(e, cx));
                     }
                 });
+                if !local {
+                    return;
+                }
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
                         if this.update(cx, |s, cx| s.menu_scroll(e, cx)) {

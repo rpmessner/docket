@@ -233,7 +233,7 @@ pub(in crate::input_tests) fn row_reflow(width: f32) {
     }
 }
 
-fn capture(s: &mut Session, path: &std::path::Path) {
+pub(super) fn capture(s: &mut Session, path: &std::path::Path) {
     s.draw();
     let bytes = s.shell.update(&mut s.app, |shell, cx| {
         shell.scale = 1.;

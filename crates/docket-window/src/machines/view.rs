@@ -4,6 +4,7 @@ use super::{
     decisions::{Click, Decision, Reviewed, Target},
 };
 use crate::navigation::Event as Nav;
+use crate::selection::Pane;
 use crate::theme::Theme;
 use crate::{kit, theme::Icon};
 use docket_core::remote::{Card, Notice, Outcome};
@@ -28,6 +29,11 @@ fn stack() -> Div {
 }
 fn line(text: String) -> Div {
     div().map(crate::hit!(text.clone())).child(text)
+}
+fn text_line(pane: Pane, cx: &Context<Shell>, text: String) -> Div {
+    div()
+        .map(crate::hit!(text.clone()))
+        .child(pane.plain(cx, text))
 }
 fn age(time: Option<SystemTime>) -> String {
     time.map(|t| t.elapsed().unwrap_or(std::time::Duration::ZERO))
@@ -173,6 +179,7 @@ impl Shell {
         }
         self.picker.dismiss();
         self.machines.menu = false;
+        self.selection.clear();
         self.machines.selected = name;
         self.machines.visit();
         self.click(Some("Switch machine"));
@@ -725,7 +732,8 @@ impl Shell {
             .track_focus(focus)
             .capture_key_down(Self::window_key)
             .when(!adding, |root| {
-                root.capture_key_down(cx.listener(Self::divider_key))
+                root.capture_key_down(cx.listener(Self::text_key))
+                    .capture_key_down(cx.listener(Self::divider_key))
                     .capture_key_down(cx.listener(Self::machine_key))
                     .on_key_down(kit::tab_key)
             })
@@ -1144,12 +1152,14 @@ impl Machines {
                 Reviewed::Work { .. } | Reviewed::Coordinator { .. } | Reviewed::Pull { .. } => {
                     continue;
                 }
-                Reviewed::Question(q) => Shell::far_question(&q.question, name, t, false)
+                Reviewed::Question(q) => Shell::far_question(&q.question, name, t, false, cx)
                     .child("Last reviewed · Current question unavailable"),
                 Reviewed::Step { step, .. } => card(
                     t,
                     &format!("{name} · {}", d.target.project),
                     step.instruction.clone(),
+                    Pane::Steps,
+                    cx,
                 )
                 .child("Last reviewed · Current step unavailable"),
             };
@@ -1173,7 +1183,7 @@ impl Machines {
                 matches!(draft.phase, Phase::Draft | Phase::Confirmed)
                     && s.data.as_ref().is_some_and(|x| x.store == draft.store)
             });
-        let mut card = Shell::far_question(&q.question, source, t, interactive);
+        let mut card = Shell::far_question(&q.question, source, t, interactive, cx);
         let mut resend = false;
         if let Some(d) = d {
             let same_store = s.data.as_ref().is_some_and(|x| x.store == d.store);
@@ -1197,6 +1207,7 @@ impl Machines {
                     "Previously reviewed",
                     t,
                     false,
+                    cx,
                 ));
             }
             let action = match d.phase {
@@ -1250,14 +1261,14 @@ impl Machines {
     }
 }
 
-fn card(t: Theme, source: &str, title: String) -> Div {
+fn card(t: Theme, source: &str, title: String, pane: Pane, cx: &Context<Shell>) -> Div {
     stack()
         .p_3()
         .flex_none()
         .rounded_md()
         .bg(rgb(t.surface))
-        .child(line(source.to_owned()).text_color(rgb(t.muted)))
-        .child(line(title).text_color(rgb(t.foreground)))
+        .child(text_line(pane, cx, source.to_owned()).text_color(rgb(t.muted)))
+        .child(text_line(pane, cx, title).text_color(rgb(t.foreground)))
 }
 fn failure<T>(
     s: &Session,
@@ -1348,7 +1359,7 @@ fn section(
             {
                 return list.children(shell.far_go_rows(a, rows, t, cx));
             }
-            return read_only_work(list, data, name, &source, t);
+            return read_only_work(list, data, name, &source, t, cx);
         }
     }
     list
@@ -1359,6 +1370,7 @@ fn read_only_work(
     name: &str,
     source: &str,
     t: Theme,
+    cx: &Context<Shell>,
 ) -> Div {
     for approved in [false, true] {
         list = list.child(Shell::go_heading(if approved {
@@ -1374,8 +1386,14 @@ fn read_only_work(
             .filter(|r| r.approved_by.is_some() == approved)
         {
             empty = false;
-            let mut item = card(t, source, format!("{} · {}", work.id, work.title))
-                .child(format!("P{} · {}", work.priority, work.progress));
+            let mut item = card(
+                t,
+                source,
+                format!("{} · {}", work.id, work.title),
+                Pane::Go,
+                cx,
+            )
+            .child(format!("P{} · {}", work.priority, work.progress));
             if let Some(id) = &work.approved_by {
                 item = item.child(format!("Approved via {id}"));
             }
