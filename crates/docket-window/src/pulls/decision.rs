@@ -23,7 +23,15 @@ impl Pull {
     pub(super) fn decision(&self, approved: bool) -> State {
         let mut status = self.status().0;
         if !approved && !matches!(status, State::Failing | State::Conflicts) {
-            if !self.review.gaps.is_empty() {
+            let local_blocked = self.review.source.is_local()
+                && self.evidence.pictures().iter().any(|p| {
+                    matches!(
+                        p.state,
+                        super::design::picture::State::Missing
+                            | super::design::picture::State::Replace
+                    )
+                });
+            if !self.review.gaps.is_empty() || local_blocked {
                 status = State::MissingEvidence;
             } else if !self.evidence.available() {
                 status = State::Checking;

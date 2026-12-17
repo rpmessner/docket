@@ -29,6 +29,14 @@ mod graph;
 mod history;
 #[cfg(test)]
 mod input_tests;
+
+pub(crate) fn local_evidence_pill(t: theme::Theme) -> gpui::Div {
+    t.pill(t.accent)
+        .gap_1()
+        .map(crate::hit!("On this machine"))
+        .child(theme::Icon::Monitor.draw(11., t.accent))
+        .child("On this machine")
+}
 mod journal;
 mod kit;
 mod list;

@@ -80,7 +80,7 @@ impl Shell {
             .is_some_and(|v| v.mode(self.screenshot_mode) == State::Paired)
     }
     pub(super) fn mode_switch(&self, v: &Viewer, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        if !matches!(v.gallery, Gallery::Screenshots(_)) {
+        if !matches!(v.gallery, Gallery::Screenshots { .. }) {
             return None;
         }
         let active = v.mode(self.screenshot_mode);
@@ -177,7 +177,7 @@ impl Shell {
                         .child(text),
                 )
                 .when(v.grid_option.is_some(), |line| {
-                    if let Gallery::Screenshots(images) = &v.gallery
+                    if let Gallery::Screenshots { images, .. } = &v.gallery
                         && let Some(image) = images.get(index)
                     {
                         let size = image.size(0);

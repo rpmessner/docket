@@ -129,29 +129,68 @@ fn title(p: &Pull, problems: usize) -> String {
     }
 }
 
+fn heading(p: &Pull, problems: usize, ready: bool) -> String {
+    let r = &p.review;
+    let local = r.source.is_local();
+    let missing_local = p
+        .evidence
+        .pictures()
+        .iter()
+        .filter(|pic| pic.state == super::PictureState::Missing)
+        .count();
+    if ready {
+        if local {
+            let n = r.images.len();
+            let noun = if n == 1 { "picture" } else { "pictures" };
+            format!("Design evidence ready · {n} local {noun}")
+        } else {
+            format!("Design evidence ready · {} pictures", r.images.len())
+        }
+    } else if local
+        && r.gaps.is_empty()
+        && missing_local > 0
+        && missing_local == p.evidence.pictures().len()
+    {
+        if missing_local == 1 {
+            "Not ready · 1 local picture missing".into()
+        } else {
+            format!("Not ready · {missing_local} local pictures missing")
+        }
+    } else {
+        title(p, problems)
+    }
+}
+
 pub(super) fn render(shell: &Shell, p: &Pull, t: Theme, cx: &Context<Shell>, panel: Div) -> Div {
     let r = &p.review;
     let (problems, passed): (Vec<_>, Vec<_>) = r.changes.iter().partition(|c| failed(p, c));
     let open = shell.pulls.disclosures.get(&p.url) == Some(&State::Open);
     let ready = r.gaps.is_empty() && p.evidence == Evidence::Checked;
     let [missing, good, bad] = t.colors;
-    let text = title(p, problems.len());
+    let local = r.source.is_local();
+    let heading = heading(p, problems.len(), ready);
     let mut top = div()
         .flex()
         .items_center()
         .justify_between()
+        .gap_2()
         .text_size(px(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(if ready { good } else { bad }))
         .child(
             div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap_2()
                 .min_w_0()
-                .map(crate::hit!(text.clone()))
-                .child(if ready {
-                    format!("Design evidence ready · {} pictures", r.images.len())
-                } else {
-                    text
-                }),
+                .child(
+                    div()
+                        .min_w_0()
+                        .map(crate::hit!(heading.clone()))
+                        .child(heading),
+                )
+                .when(local, |d| d.child(crate::local_evidence_pill(t))),
         );
     if ready {
         top = top.flex_wrap().child(disclosure(p, t, open, None, cx));

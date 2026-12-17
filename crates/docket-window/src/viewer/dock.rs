@@ -22,7 +22,7 @@ pub(crate) fn segment(
 }
 impl Viewer {
     pub(super) fn pair_reason(&self) -> Option<&'static str> {
-        if !matches!(self.gallery, Gallery::Screenshots(_)) {
+        if !matches!(self.gallery, Gallery::Screenshots { .. }) {
             None
         } else if self.changes.is_empty() {
             Some("No complete Before / After rows. Showing single screenshots.")
@@ -34,8 +34,14 @@ impl Viewer {
     }
     pub(super) fn external_button(&self, index: usize, t: Theme, cx: &Context<Shell>) -> kit::Tool {
         let name = match self.gallery {
-            Gallery::Files(..) => "Open in image viewer",
-            Gallery::Screenshots(_) => "Open in browser",
+            Gallery::Files(..)
+            | Gallery::Screenshots {
+                local_root: Some(_),
+                ..
+            } => "Open in image viewer",
+            Gallery::Screenshots {
+                local_root: None, ..
+            } => "Open in browser",
         };
         kit::icon_button(
             t,
@@ -50,8 +56,14 @@ impl Viewer {
                     return;
                 };
                 let target = match &v.gallery {
-                    Gallery::Files(root, _) => crate::evidence::desktop_image(root, path),
-                    Gallery::Screenshots(_) => Ok(path.into()),
+                    Gallery::Files(root, _)
+                    | Gallery::Screenshots {
+                        local_root: Some(root),
+                        ..
+                    } => crate::evidence::desktop_image(root, path),
+                    Gallery::Screenshots {
+                        local_root: None, ..
+                    } => Ok(path.into()),
                 };
                 match target {
                     Ok(path) => {
@@ -66,14 +78,18 @@ impl Viewer {
     }
     fn page(&self, comparisons: bool, name: Option<String>) -> Option<(usize, usize, String)> {
         if !comparisons {
-            return Some((
-                self.index,
-                self.paths.len(),
-                name.unwrap_or(self.path()?.to_owned()),
-            ));
+            let path = self.path()?;
+            let caption = match name {
+                Some(name) if self.is_local() && !name.is_empty() && name != path => {
+                    format!("{name} · {path}")
+                }
+                Some(name) => name,
+                None => path.to_owned(),
+            };
+            return Some((self.index, self.paths.len(), caption));
         }
         let (i, c) = self.current()?;
-        let caption = if c.after.is_none() {
+        let mut caption = if c.after.is_none() {
             "No matching screenshot. Showing this image alone.".into()
         } else if let Some(name) = name {
             name
@@ -86,6 +102,19 @@ impl Viewer {
         } else {
             c.caption.clone()
         };
+        if self.is_local()
+            && let Some(path) = c
+                .after
+                .and_then(|idx| self.paths.get(idx))
+                .or_else(|| self.paths.get(c.first))
+            && !caption.contains(path.as_str())
+        {
+            caption = if caption.is_empty() {
+                path.clone()
+            } else {
+                format!("{caption} · {path}")
+            };
+        }
         Some((i, self.changes.len(), caption))
     }
     fn tools(&self, count: String, comparisons: bool, t: Theme, cx: &Context<Shell>) -> Div {
@@ -190,15 +219,36 @@ impl Shell {
                 .p_2()
                 .children(options)
                 .when(!caption.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .map(crate::hit!("viewer caption"))
-                            .w_full()
-                            .truncate()
-                            .text_center()
-                            .text_color(rgb(t.muted))
-                            .child(caption),
-                    )
+                    if v.is_local() {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .max_w_full()
+                                .child(crate::local_evidence_pill(t))
+                                .child(
+                                    div()
+                                        .map(crate::hit!("viewer caption"))
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(rgb(t.muted))
+                                        .child(caption),
+                                ),
+                        )
+                    } else {
+                        d.child(
+                            div()
+                                .map(crate::hit!("viewer caption"))
+                                .w_full()
+                                .truncate()
+                                .text_center()
+                                .text_color(rgb(t.muted))
+                                .child(caption),
+                        )
+                    }
                 })
                 .child(controls)
                 .when_some(v.pair_reason(), |d, reason| {
