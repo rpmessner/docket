@@ -21,7 +21,6 @@ fn body() -> String {
 fn fixture() -> Designs {
     Designs {
         known: BTreeSet::from([ID.into()]),
-        unreadable: false,
         marked: BTreeMap::from([(
             ID.into(),
             Some(Pick {
@@ -31,6 +30,64 @@ fn fixture() -> Designs {
                 proposal_images: vec![image("proposal")],
             }),
         )]),
+        ..Designs::default()
+    }
+}
+
+#[test]
+fn specified_requires_the_same_named_pairs_for_publication_and_screen() {
+    let source = body().replace(
+        &format!("{ID} {PICK}"),
+        "Specified: the owner described the look",
+    );
+    let designs = Designs {
+        known: BTreeSet::from([ID.into()]),
+        specified: BTreeMap::from([(ID.into(), "Change the badge".into())]),
+        origin: forge::design_origin("https://github.com/demo/alpha"),
+        ..Designs::default()
+    };
+    let check = |text: &str| {
+        let result = designs.check_body(text, BASE, HEAD, &[ID]);
+        let screen = designs.check(text, ID, "demo/alpha", BASE, HEAD);
+        assert_eq!(result.gaps.is_empty(), screen.gaps.is_empty(), "{text}");
+        assert_eq!(result.images, screen.images);
+        result
+    };
+    let result = check(&source);
+    assert_eq!(result.gaps, []);
+    assert_eq!(result.images.len(), 2);
+    for bad in [
+        source.replace("Visual change:", "Example:"),
+        source.replace("/badge |", "/extra |"),
+        source.replace("Design:", "Example:"),
+        source.replace(
+            "Design:",
+            "Design: Specified: the owner described the look\nDesign:",
+        ),
+        source.replace("the owner described the look", "other"),
+        source.replace("/badge:", "/badge: first\nVisual change: docket-av0/badge:"),
+    ] {
+        assert!(!check(&bad).gaps.is_empty(), "{bad}");
+    }
+    for invalid in [
+        fixture(),
+        Designs {
+            known: designs.known.clone(),
+            ..Designs::default()
+        },
+    ] {
+        assert!(
+            !invalid
+                .check_body(&source, BASE, HEAD, &[ID])
+                .gaps
+                .is_empty()
+        );
+        assert!(
+            !invalid
+                .check(&source, ID, "demo/alpha", BASE, HEAD)
+                .gaps
+                .is_empty()
+        );
     }
 }
 fn review(text: &str) -> Review {

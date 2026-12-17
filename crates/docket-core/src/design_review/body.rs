@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 pub(super) struct Body {
     pub tickets: Vec<Vec<String>>,
     pub designs: BTreeMap<String, Vec<String>>,
+    pub specified: usize,
     pub changes: BTreeMap<String, Vec<String>>,
     pub captures: Vec<String>,
     pub rows: BTreeMap<String, Vec<[Cell; 2]>>,
@@ -30,6 +31,9 @@ impl Body {
                     .map(str::to_owned)
                     .collect(),
             ),
+            ("Summary", "Design") if value == "Specified: the owner described the look" => {
+                self.specified = self.specified.saturating_add(1);
+            }
             ("Summary", "Design") => {
                 let (id, pick) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
                 self.designs
