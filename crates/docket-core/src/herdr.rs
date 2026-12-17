@@ -238,8 +238,9 @@ pub fn live_builds() -> io::Result<Vec<String>> {
 /// # Errors
 /// Returns the live snapshot error if Herdr is unavailable.
 pub fn window_snapshot() -> io::Result<Snapshot> {
-    let history = coordinator_history();
-    let mut live = snapshot()?;
+    let hc = snapshot_client()?;
+    let history = coordinator_history(&hc);
+    let mut live = live_snapshot(&hc)?;
     // Never surface an older hang-up from a partial scan.
     if let Ok(finished) = history {
         live.finished = finished;
@@ -251,22 +252,25 @@ pub fn window_snapshot() -> io::Result<Snapshot> {
 /// # Errors
 /// Fails closed if either coordinator history or live roles cannot be read.
 pub fn coordinator_snapshot() -> io::Result<Snapshot> {
-    let finished = coordinator_history()?;
-    let mut live = snapshot()?;
+    let hc = snapshot_client()?;
+    let finished = coordinator_history(&hc)?;
+    let mut live = live_snapshot(&hc)?;
     live.finished = finished;
     Ok(live)
 }
 
-fn coordinator_history() -> io::Result<BTreeMap<String, Terminal>> {
+fn coordinator_history(hc: &Client) -> io::Result<BTreeMap<String, Terminal>> {
+    // History must never spend the live listing's budget.
     let deadline = Instant::now()
-        .checked_add(Duration::from_millis(250))
+        .checked_add(Duration::from_secs(2))
         .ok_or(io::ErrorKind::TimedOut)?;
     let mut finished = BTreeMap::new();
     for label in ["role=coordinator", "role=global-coordinator"] {
-        let listing: Listing = query(&["ls", "--all", "--label", label, "--json"], deadline)?;
+        let listing: Listing =
+            snapshot_query(hc, &["ls", "--all", "--label", label, "--json"], deadline)?;
         for entry in listing.local_terminals() {
             if matches!(entry.state, State::Finished) {
-                let t: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
+                let t: Terminal = snapshot_query(hc, &["get", &entry.address, "--json"], deadline)?;
                 if !t.live() && t.address.as_ref() == Some(&entry.address) {
                     finished.insert(entry.address, t);
                 }
@@ -290,10 +294,11 @@ pub fn stopped_addresses() -> io::Result<BTreeSet<String>> {
         state: State,
         status: Option<String>,
     }
+    let hc = snapshot_client()?;
     let deadline = Instant::now()
-        .checked_add(Duration::from_millis(250))
+        .checked_add(Duration::from_secs(2))
         .ok_or(io::ErrorKind::TimedOut)?;
-    let history: History = query(&["ls", "--all", "--json"], deadline)?;
+    let history: History = snapshot_query(&hc, &["ls", "--all", "--json"], deadline)?;
     Ok(history
         .terminals
         .into_iter()
@@ -309,27 +314,48 @@ pub fn stopped_addresses() -> io::Result<BTreeSet<String>> {
         .collect())
 }
 
+// A single healthy macOS call can take 240 ms. Give each read room to finish,
+// retry one timeout, and cap each scan independently of the number of terminals.
+fn snapshot_query<T: DeserializeOwned>(hc: &Client, args: &[&str], end: Instant) -> io::Result<T> {
+    let read = |millis| {
+        let deadline = Instant::now()
+            .checked_add(Duration::from_millis(millis))
+            .ok_or(io::ErrorKind::TimedOut)?;
+        run(hc.command().args(args), end.min(deadline), None)
+    };
+    match read(500) {
+        Err(err) if err.kind() == io::ErrorKind::TimedOut => read(750),
+        result => result,
+    }
+}
+
+fn snapshot_client() -> io::Result<Client> {
+    checked_client(
+        Instant::now()
+            .checked_add(Duration::from_secs(1))
+            .ok_or(io::ErrorKind::TimedOut)?,
+    )
+}
+
 /// Read local build labels and coordinator candidates under one deadline.
 /// # Errors
 /// Reject incomplete listings rather than guessing which agent is unique.
 pub fn snapshot() -> io::Result<Snapshot> {
-    // A pinned recorder spawns a shell for ls and every get. Scheduling those
-    // under parallel test load is not a measurement of the live client.
-    let budget = if matches!(FIXTURE.get(), Some(Some(_))) {
-        Duration::from_secs(5)
-    } else {
-        Duration::from_millis(250)
-    };
+    live_snapshot(&snapshot_client()?)
+}
+
+fn live_snapshot(hc: &Client) -> io::Result<Snapshot> {
     let deadline = Instant::now()
-        .checked_add(budget)
-        .ok_or_else(|| io::Error::other("invalid deadline"))?;
-    let listing: Listing = query(&["ls", "--json"], deadline)?;
+        .checked_add(Duration::from_secs(5))
+        .ok_or(io::ErrorKind::TimedOut)?;
+    let listing: Listing = snapshot_query(hc, &["ls", "--json"], deadline)?;
     let mut result = Snapshot::default();
     // `ls` omits labels. Query per live terminal, not per ticket; recheck
     // state because a build may have finished since listing.
     for entry in listing.local_terminals() {
         if matches!(entry.state, State::Live) {
-            let terminal: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
+            let terminal: Terminal =
+                snapshot_query(hc, &["get", &entry.address, "--json"], deadline)?;
             if terminal.live() {
                 terminal.labels.as_ref().ok_or(io::ErrorKind::InvalidData)?;
                 if let Some((label, Turn::Building)) = terminal.build() {
@@ -399,23 +425,44 @@ pub fn missing_client(snapshot: &io::Result<Snapshot>) -> Option<&'static str> {
         .map(|_| "Herdr's hc not found at ~/.local/bin/hc or on PATH")
 }
 
+// Reuse a successful passive check within one operation, never across refreshes.
+#[derive(Debug)]
+enum Client {
+    Direct(PathBuf),
+    Desktop(std::ffi::OsString),
+}
+
+impl Client {
+    fn command(&self) -> Command {
+        match self {
+            Self::Direct(program) => Command::new(program),
+            Self::Desktop(path) => {
+                let mut hc = Command::new("hc");
+                hc.env("PATH", path);
+                hc
+            }
+        }
+    }
+}
+
 fn client(deadline: Instant) -> io::Result<Command> {
+    Ok(checked_client(deadline)?.command())
+}
+
+fn checked_client(deadline: Instant) -> io::Result<Client> {
     remaining(deadline)?;
     match FIXTURE.get() {
-        Some(Some(Recording::Direct(path))) if path.is_absolute() => Ok(Command::new(path)),
+        Some(Some(Recording::Direct(path))) if path.is_absolute() => {
+            Ok(Client::Direct(path.clone()))
+        }
         Some(Some(Recording::Mac(path))) if path.is_absolute() => {
-            mac::checked_client(|| Command::new(path), deadline)
+            mac::checked_client(Client::Direct(path.clone()), deadline)
         }
-        None if !cfg!(test) => {
-            if let Some(path) = docket_platform::herdr::desktop_path()? {
-                return mac::client(&path, deadline);
-            }
-            let mut hc = Command::new("hc");
-            if let Some(path) = docket_platform::herdr::client_path()? {
-                hc.env("PATH", path);
-            }
-            Ok(hc)
-        }
+        None if !cfg!(test) => match docket_platform::herdr::desktop_path()? {
+            Some(path) => mac::checked_client(Client::Desktop(path), deadline),
+            None => Ok(docket_platform::herdr::client_path()?
+                .map_or_else(|| Client::Direct("hc".into()), Client::Desktop)),
+        },
         _ => Err(io::ErrorKind::PermissionDenied.into()),
     }
 }
