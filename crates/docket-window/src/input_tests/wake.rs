@@ -96,7 +96,7 @@ fi
 test ! -f "$TMPDIR/idle" || STATUS=idle
 echo '{"cwd":"'"$TMPDIR"'","labels":{},"address":"t99","name":"lead","status":{"app":"pi","state":"'"${STATUS:-working}"'"},"foreground":{"name":"pi"},"state":"live"}' ;;
 send) if test -f "$TMPDIR/resume" && test -f "$TMPDIR/idle"; then
-  mv "$TMPDIR/idle" "$TMPDIR/resumed"
+  /bin/mv "$TMPDIR/idle" "$TMPDIR/resumed" || exit 1
   if test "$4" = idle; then
     echo "refused $*" >> "$TMPDIR/messages"
     exit 10
