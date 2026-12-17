@@ -2,8 +2,6 @@
 mod center;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac;
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub use crate::unavailable::notify;
 use std::io;
 
 /// A normal-urgency desktop notice. The caller deduplicates by key; it is
@@ -25,6 +23,13 @@ impl Notification {
         #[cfg(not(target_os = "macos"))]
         std::future::ready(notify(self))
     }
+}
+
+/// # Errors
+/// Returns `Unsupported` when there is no desktop delivery backend.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn notify(notice: &Notification) -> io::Result<()> {
+    crate::unavailable::notify(notice)
 }
 
 /// Send from a blocking worker.

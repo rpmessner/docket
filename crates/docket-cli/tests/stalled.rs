@@ -177,7 +177,9 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
         for id in ["docket-y", "docket-z"] {
             run(root, &["go", id, "--owner"]);
         }
-        fs::File::create(root.join("hc")).unwrap().write_all(br#"#!/bin/sh
+        crate::executable::install(
+            &root.join("hc"),
+            r#"#!/bin/sh
 if [ "$2" = --all ]; then echo '{"terminals":[{"address":"t8","state":"finished"}]}'; exit 0; fi
 case "$1" in
 ls) echo ls >> calls; echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"},{"address":"t3","state":"live"}]}' ;;
@@ -188,7 +190,9 @@ t3) scope=',"scope":"docket-b"' ;;
 esac
 echo '{"address":"'"$2"'","state":"live","cwd":"'"$PWD"'","labels":{"role":"coordinator"'"$scope"'},"foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"}}' ;;
 *) exit 1;;
-esac"#).unwrap();
+esac"#,
+            0o700,
+        );
     }
 
     #[test]
@@ -504,6 +508,33 @@ esac"#,
         }
         assert_eq!(run(root, &["ready", "--go", "--json"]).trim(), "[]");
         assert!(run(root, &["stalled", "--json"]).contains(r#""board":"empty""#));
+        fs::remove_file(root.join("hc")).unwrap();
+        let capacity = run(root, &["capacity", "--json"]);
+        for field in ["running", "repo_running", "remaining"] {
+            assert!(
+                capacity.contains(&format!(r#""{field}":null"#)),
+                "{capacity}"
+            );
+        }
+        assert!(capacity.contains("running count unknown"), "{capacity}");
+    }
+
+    #[test]
+    fn dock_finds_the_user_client_only_on_mac() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        let bin = root.join(".local/bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::rename(root.join("hc"), bin.join("hc")).unwrap();
+        fs::File::create(root.join("live")).unwrap();
+        let capacity = run(root, &["capacity", "--json"]);
+        if cfg!(target_os = "macos") {
+            assert!(capacity.contains(r#""running":1"#), "{capacity}");
+            assert!(capacity.contains("docket-dnc.37.3"), "{capacity}");
+        } else {
+            assert!(capacity.contains("running count unknown"), "{capacity}");
+        }
     }
 
     #[test]

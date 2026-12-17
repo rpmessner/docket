@@ -16,7 +16,7 @@ fn isolated(test: &str) -> bool {
     isolated_case(test, &format!("input_tests::wake::{test}"))
 }
 
-pub(super) fn isolated_case(test: &str, case: &str) -> bool {
+pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
     if env::var_os("DOCKET_WAKE_TEST").is_some() {
         super::isolate_herdr();
         let first = env::split_paths(&env::var_os("PATH").expect("path"))
@@ -35,13 +35,23 @@ pub(super) fn isolated_case(test: &str, case: &str) -> bool {
     }
     .expect("bin");
     recording_herdr(bin.path());
+    recording_desktop(bin.path());
     run_isolated(test, case, &bin)
 }
 
 fn recording_herdr(bin: &Path) {
     stub(
         bin,
-        r#"if test -f "$TMPDIR/scoped"; then
+        r#"if test "$*" = 'server status --json'; then
+  : > "$TMPDIR/preflight"
+  echo '{"pid":123}'
+  exit 0
+fi
+if test -f "$TMPDIR/scoped"; then
+  if test "$1" = ls && test -f "$TMPDIR/slow-list"; then
+    /bin/mv "$TMPDIR/slow-list" "$TMPDIR/delayed" || exit 1
+    /bin/sleep 0.30 || exit 1
+  fi
   read -r repo < "$TMPDIR/scoped"
   case "$1" in
     ls) echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t41","state":"live"},{"address":"t42","state":"live"},{"address":"t55","state":"live"}]}'; exit 0 ;;
@@ -127,6 +137,16 @@ esac"#,
     fs::rename(bin.join("gh"), bin.join("hc")).expect("hc");
 }
 
+fn recording_desktop(bin: &Path) {
+    stub(
+        bin,
+        r#"test "$*" = status || exit 1
+: > "$TMPDIR/app-status"
+test ! -f "$TMPDIR/app-down""#,
+    );
+    fs::rename(bin.join("gh"), bin.join("herdr-app")).expect("app");
+}
+
 fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
     let mut executable = env::current_exe().expect("runner");
     if test == "coordinator_controls" {
@@ -158,7 +178,14 @@ fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
     }
     let output = runner
         .args(["--exact", case])
-        .env("DOCKET_WAKE_TEST", "1")
+        .env(
+            "DOCKET_WAKE_TEST",
+            if test.starts_with("scoped::mac_") {
+                "mac"
+            } else {
+                "1"
+            },
+        )
         .env(
             "STATUS",
             if matches!(test, "pulls" | "approved_merge" | "send_back::watched") {
@@ -2688,6 +2715,21 @@ fi"#,
         s.hit("Start coordinator");
         watch_shot(&mut s, &format!("connected-{width}"));
         fs::remove_file(bin.join("chat")).expect("chat started");
+        let mut expected_path = env::var("PATH").unwrap();
+        if docket_platform::herdr::desktop_path().unwrap().is_some() {
+            use std::fmt::Write as _;
+            write!(
+                expected_path,
+                ":{}/.local/bin:/opt/homebrew/bin:/usr/local/bin",
+                bin.display()
+            )
+            .unwrap();
+            fs::File::create(bin.join("app-down")).unwrap();
+            s.hit("Focus");
+            s.bounds("Herdr app unavailable. Check the terminal in Herdr.");
+            assert!(!bin.join("chat").exists());
+            fs::remove_file(bin.join("app-down")).unwrap();
+        }
         s.hit("Focus");
         assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
         let exe = env::current_exe().unwrap();
@@ -2696,7 +2738,7 @@ fi"#,
             format!(
                 "{}:{}\n{}\n",
                 exe.parent().unwrap().display(),
-                env::var("PATH").unwrap(),
+                expected_path,
                 exe.display()
             )
         );
