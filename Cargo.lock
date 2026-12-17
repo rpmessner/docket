@@ -1285,6 +1285,7 @@ name = "docket-platform"
 version = "0.1.0"
 dependencies = [
  "async-io",
+ "block2 0.6.2",
  "docket-fsm",
  "gpui",
  "gpui_platform",
