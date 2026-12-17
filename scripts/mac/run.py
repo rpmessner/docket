@@ -12,6 +12,7 @@ import time
 
 from checks import TRAVEL, control_result, gesture, swipe_result
 from swipe_detail import judge
+from swipe_pair import summarize
 
 
 class Failed(Exception):
@@ -30,6 +31,8 @@ def window(root, name, trace=False):
                XDG_STATE_HOME=str(home / 'state'), XDG_CACHE_HOME=str(home / 'cache'))
     if trace:
         env['DOCKET_TRACE_GESTURES'] = '1'
+    if trace == 'pair':
+        env['DOCKET_TRACE_PAIR'] = '1'
     command = [str(Path('target/debug/docket').resolve()), 'ui']
     log = home / 'window.log'
     with log.open('wb') as output:
@@ -131,6 +134,43 @@ def swipes(root):
                 raise Failed(f'{name}-{result}')
 
 
+def capture(ui, log, instruction):
+    before = ui('state')
+    with log.open('rb') as stream:
+        stream.seek(0, os.SEEK_END)
+        input(f'{instruction}. Wait, then press Return here. ')
+        after = ui('state')
+        lines = stream.read().decode(errors='replace').splitlines()
+    return lines, before, after
+
+
+def swipe_pair(root):
+    rows = []
+    failures = []
+    input('Note Swipe between pages in System Settings > Trackpad > More Gestures. '
+          'Set it to two fingers, then press Return here. ')
+    try:
+        with window(root, 'A', trace='pair') as (_, ui, log):
+            input('Select demo, click Board then List. Wait for it to load. Press Return here. ')
+            if 'docket gesture: enabled' not in log.read_text(errors='replace'):
+                raise Failed('trace')
+            print('Focus the window for each attempt. Use two fingers over empty space beside '
+                  'the tabs. Do this once per prompt. Wait two seconds after lifting. '
+                  'No navigation expected.')
+            for name, instruction in [('back', 'Swipe Back briskly once'),
+                                      ('reverse', 'In the same spot start Back, reverse before lifting')]:
+                row, error = summarize(*capture(ui, log, instruction))
+                rows.append(f'{name} {row}')
+                if error:
+                    failures.append(f'{name}-{error}')
+    finally:
+        print('Restore the original Swipe between pages setting.')
+    print('Send the next two lines even on FAIL. PASS means both traces completed.')
+    print(' | '.join(rows))
+    if failures:
+        raise Failed(failures[0])
+
+
 def swipe_detail(root):
     rows = []
     failures = []
@@ -145,13 +185,7 @@ def swipe_detail(root):
                   'Wait for motion to stop before returning here. No navigation expected.')
 
             def sample(name, instruction, back_sign=None):
-                before = ui('state')
-                with log.open('rb') as stream:
-                    stream.seek(0, os.SEEK_END)
-                    input(f'{instruction}. Wait, then press Return here. ')
-                    after = ui('state')
-                    lines = stream.read().decode(errors='replace').splitlines()
-                row, error, sign = judge(name, lines, before, after, back_sign)
+                row, error, sign = judge(name, *capture(ui, log, instruction), back_sign)
                 rows.append(row)
                 if error:
                     failures.append(f'{name}-{error}')
@@ -195,6 +229,8 @@ def main():
             stage = 'window'
             if sys.argv[1] == 'control':
                 control(root)
+            elif sys.argv[1] == 'pair':
+                swipe_pair(root)
             elif sys.argv[1] == 'detail':
                 swipe_detail(root)
             else:
