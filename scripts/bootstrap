@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from enrollment import SOURCE, enroll, grant, revoke, update_root
+from enrollment import SOURCE, enroll, grant, review_cli, revoke, update_root
 
 
 DISABLED = 'Automatic updates not enabled'
@@ -38,8 +38,13 @@ def main():
               'No desktop writes here, package installs, fork edits, shared skill changes or new SSH trust.\n'
               'Review existing entry points before consenting. Matching installs will be backed up\n'
               'before replacement. Revoke locally with scripts/bootstrap --revoke.')
+        reviewed = review_cli()
+        if reviewed:
+            print(f'Confirm you trust ~/.cargo/bin/docket for the identity check (SHA256 {reviewed[1]}).')
+            if sys.platform == 'darwin':
+                print('Also review ~/Applications/Docket.app before switching the pair.')
         if confirm('enroll'):
-            enroll(root)
+            enroll(root, reviewed)
     if grant(root):
         print('Enrolled for automatic updates')
         return 0

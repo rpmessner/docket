@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from enrollment import enroll, revoke, update_root
+from enrollment import enroll, review_cli, revoke, update_root
 from mac.install import install_lock
 from updater import RollbackFailed, Target, Updater, Waiting
 
@@ -27,7 +27,7 @@ class Rollout(unittest.TestCase):
         self.active = self.home / '.local/share/docket/updater/current'
         self.cli = self.home / '.cargo/bin/docket'
         self.cli.parent.mkdir(parents=True)
-        self.cli.symlink_to(self.active / 'bin/docket')
+        self.menu = self.home / 'data/applications/docket.desktop'
         self.tools = self.home / 'tools'
         self.tools.mkdir()
         cargo = self.tools / 'cargo'
@@ -38,12 +38,17 @@ test "$(git rev-parse HEAD)" = "$DOCKET_SOURCE_SHA"
 test "$(cat source)" != dirty
 cat > "$6/bin/docket" <<EOF
 #!/bin/sh
+if [ "\\$1" = ui ]; then
+    mkdir -p "\\$XDG_DATA_HOME/applications"
+    echo "Exec=\\$HOME/.cargo/bin/docket ui" > "\\$XDG_DATA_HOME/applications/docket.desktop"
+    exit
+fi
 echo '{"version":1,"window":true,"revision":"$DOCKET_SOURCE_SHA","build":"$DOCKET_UPDATE_BUILD"}'
 EOF
 chmod +x "$6/bin/docket"
 ''')
         cargo.chmod(0o755)
-        env = patch.dict(os.environ, HOME=str(self.home), PATH=f'{self.tools}:{os.environ["PATH"]}')
+        env = patch.dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.home / 'data'), PATH=f'{self.tools}:{os.environ["PATH"]}')
         env.start()
         self.addCleanup(env.stop)
         self.window = 'Closed'
@@ -86,6 +91,37 @@ chmod +x "$6/bin/docket"
 
     def running(self, folder):
         self.assertEqual(folder, self.active.resolve())
+
+    def test_first_verified_activation_and_legacy_rollback(self):
+        legacy = '''#!/bin/sh
+echo '{"version":1,"window":true,"revision":null,"build":null}'
+'''
+        self.cli.write_text(legacy)
+        self.cli.chmod(0o755)
+        revoke(self.up.root)
+        enroll(self.up.root, review_cli())
+        self.up = self.updater()
+        self.window = 'Open'
+        self.assertEqual(self.up.poll(), 'Ready')
+        self.assertEqual(self.cli.read_text(), legacy)
+        self.assertFalse(self.menu.exists())
+        self.window = 'Closed'
+        self.assertEqual(self.up.poll(), 'Current')
+        self.assertEqual(self.cli.readlink(), self.active / 'bin/docket')
+        self.assertIn(str(self.cli), self.menu.read_text())
+        with patch.object(self, 'running', side_effect=ValueError('wrong launch')):
+            with self.assertRaisesRegex(ValueError, 'wrong launch'):
+                self.updater().launched()
+        self.assertFalse(self.cli.is_symlink())
+        self.assertEqual(self.cli.read_text(), legacy)
+        self.assertFalse(self.menu.exists())
+
+    def test_unmanaged_collision(self):
+        self.cli.write_text('other')
+        self.assertEqual(self.up.poll(), 'Retry')
+        self.assertIn(f'Unmanaged install at {self.cli}', str(self.up.failure[1]))
+        self.assertEqual(self.cli.read_text(), 'other')
+        self.assertFalse(self.active.is_symlink())
 
     def test_failed_build_and_failed_relaunch(self):
         self.assertEqual(self.up.poll(), 'Current')
@@ -211,7 +247,6 @@ chmod +x "$6/bin/docket"
         (self.up.candidate / 'skills').write_text('changed')
         self.assertEqual(self.up.click(), 'Retry')
         self.assertEqual(self.up.poll(), 'Ready')
-        self.cli.unlink()
         self.cli.write_text('unmanaged')
         self.assertEqual(self.up.click(), 'Retry')
         self.assertFalse(self.active.exists())

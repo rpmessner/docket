@@ -5,6 +5,7 @@ revocation invalidates even work overtaken by an immediate re-enrollment.
 """
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,23 @@ SOURCE = 'github.com/rpmessner/docket'
 
 def update_root():
     return Path.home() / '.local/share/docket/updater'
+
+
+def identity(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f'Unmanaged install at {path}')
+    digest = hashlib.sha256()
+    with path.open('rb') as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return [path.stat().st_mode, digest.hexdigest()]
+
+
+def review_cli():
+    cli = Path.home() / '.cargo/bin/docket'
+    if cli.parent.resolve() == cli.parent and not cli.is_symlink() and cli.is_file():
+        return identity(cli)
+    return None
 
 
 def read(path):
@@ -83,7 +101,7 @@ def grant(root):
             return None
         data = read(path)
         token = data['token']
-        if (type(data['version']) is int and data == dict(version=1, source=SOURCE, token=token)
+        if (type(data['version']) is int and data == dict(version=1, source=SOURCE, token=token, cli=data['cli'])
                 and re.fullmatch('[0-9a-f]{32}', token)):
             return token
     except (FileNotFoundError, KeyError, TypeError, json.JSONDecodeError, UnicodeError):
@@ -91,13 +109,13 @@ def grant(root):
     return None
 
 
-def enroll(root):
+def enroll(root, reviewed=None):
     with consent_lock(root):
         path = root / 'enrollment.json'
         if not grant(root):
             if path.exists() or path.is_symlink():
                 raise ValueError('invalid enrollment; revoke first')
-            write(path, dict(version=1, source=SOURCE, token=uuid.uuid4().hex))
+            write(path, dict(version=1, source=SOURCE, token=uuid.uuid4().hex, cli=reviewed))
 
 
 def revoke(root):
