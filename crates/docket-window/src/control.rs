@@ -785,6 +785,10 @@ impl Shell {
     pub(super) fn request(&mut self, request: Request) -> (Reply, Vec<u8>) {
         let result = match request {
             Request::State => Ok((Reply::State(Box::new(self.state())), Vec::new())),
+            Request::PullFinished(url) => {
+                self.pulls.finished(&url);
+                Ok((Reply::State(Box::new(self.state())), Vec::new()))
+            }
             Request::Send(_) if self.machines.selected.is_some() => {
                 Err("Remote sessions are read only. Switch to Local first.".into())
             }
