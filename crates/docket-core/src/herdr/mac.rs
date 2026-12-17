@@ -1,17 +1,26 @@
 use std::{ffi::OsStr, io, process::Command, time::Instant};
 
 pub(super) fn client(path: &OsStr, deadline: Instant) -> io::Result<Command> {
+    checked_client(
+        || {
+            let mut hc = Command::new("hc");
+            hc.env("PATH", path);
+            hc
+        },
+        deadline,
+    )
+}
+
+pub(super) fn checked_client(
+    command: impl Fn() -> Command,
+    deadline: Instant,
+) -> io::Result<Command> {
     // Normal hc commands can start a stopped core. Only status is a passive probe.
     #[derive(serde::Deserialize)]
     struct Status {
         #[serde(rename = "pid")]
         _pid: std::num::NonZeroU32,
     }
-    let command = || {
-        let mut hc = Command::new("hc");
-        hc.env("PATH", path);
-        hc
-    };
     let _: Status = super::run(
         command().args(["server", "status", "--json"]),
         deadline,

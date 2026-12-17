@@ -320,10 +320,25 @@ fn answers() {
 
 #[test]
 fn step_after_move() {
-    use docket_core::steps::{Action, Steps};
-    if !isolated("scoped::step_after_move") {
+    if isolated("scoped::step_after_move") {
+        moved_step();
+    }
+}
+
+#[test]
+fn mac_step_after_move_with_slow_client() {
+    if !isolated("scoped::mac_step_after_move_with_slow_client") {
         return;
     }
+    let bin = env::temp_dir();
+    fs::File::create(bin.join("slow-list")).unwrap();
+    moved_step();
+    assert!(bin.join("delayed").exists());
+    assert!(bin.join("preflight").exists());
+}
+
+fn moved_step() {
+    use docket_core::steps::{Action, Steps};
     let mut s = Session::open();
     scoped(&s);
     let _question = s.ask(None);

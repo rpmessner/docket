@@ -46,7 +46,12 @@ pub(super) fn isolate_herdr() {
         );
         hc
     });
-    docket_core::herdr::isolate_client(client.as_deref()).expect("fixed Herdr fixture");
+    if env::var("DOCKET_WAKE_TEST").as_deref() == Ok("mac") {
+        docket_core::herdr::isolate_mac_client(client.as_deref().expect("recording hc"))
+            .expect("fixed Mac Herdr fixture");
+    } else {
+        docket_core::herdr::isolate_client(client.as_deref()).expect("fixed Herdr fixture");
+    }
 }
 
 #[test]

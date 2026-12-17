@@ -41,7 +41,16 @@ pub(super) fn isolated_case(test: &str, case: &str) -> bool {
 fn recording_herdr(bin: &Path) {
     stub(
         bin,
-        r#"if test -f "$TMPDIR/scoped"; then
+        r#"if test "$*" = 'server status --json'; then
+  : > "$TMPDIR/preflight"
+  echo '{"pid":123}'
+  exit 0
+fi
+if test -f "$TMPDIR/scoped"; then
+  if test "$1" = ls && test -f "$TMPDIR/slow-list"; then
+    /bin/mv "$TMPDIR/slow-list" "$TMPDIR/delayed" || exit 1
+    /bin/sleep 0.30 || exit 1
+  fi
   read -r repo < "$TMPDIR/scoped"
   case "$1" in
     ls) echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t41","state":"live"},{"address":"t42","state":"live"},{"address":"t55","state":"live"}]}'; exit 0 ;;
@@ -160,7 +169,14 @@ fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
     }
     let output = runner
         .args(["--exact", case])
-        .env("DOCKET_WAKE_TEST", "1")
+        .env(
+            "DOCKET_WAKE_TEST",
+            if test.starts_with("scoped::mac_") {
+                "mac"
+            } else {
+                "1"
+            },
+        )
         .env(
             "STATUS",
             if matches!(test, "pulls" | "approved_merge" | "send_back::watched") {
