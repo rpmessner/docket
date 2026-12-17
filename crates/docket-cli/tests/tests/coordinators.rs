@@ -20,15 +20,7 @@ fn project(root: &Path, client: &str) {
         "repos = [{repo:?}]"
     )
     .unwrap();
-    let hc = root.join("hc");
-    script(&hc, client);
-    // The first launch of a new executable can exceed the snapshot deadline.
-    let listing = Command::new(hc)
-        .current_dir(root)
-        .args(["ls", "--json"])
-        .output()
-        .unwrap();
-    assert!(listing.status.success());
+    script(&root.join("hc"), client);
 }
 fn fixture(root: &Path) {
     project(
