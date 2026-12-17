@@ -1,17 +1,13 @@
 #[cfg(unix)]
+mod executable;
+#[cfg(unix)]
 mod support;
 #[cfg(test)]
 #[cfg(unix)]
 mod routing {
     use serde::Deserialize;
     use std::io::Write;
-    use std::{
-        collections::BTreeMap,
-        fs,
-        os::unix::fs::{PermissionsExt, symlink},
-        path::PathBuf,
-        process::Command,
-    };
+    use std::{collections::BTreeMap, fs, os::unix::fs::symlink, path::PathBuf, process::Command};
 
     #[derive(Deserialize, Debug)]
     struct Route {
@@ -45,15 +41,18 @@ mod routing {
         )
         .unwrap();
         let hc = root.join("hc");
-        fs::File::create_new(&hc).unwrap().write_all(br#"#!/bin/sh
+        crate::executable::install(
+            &hc,
+            r#"#!/bin/sh
 case "$1:$2" in
  ls:*) echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t5","state":"live"}]}' ;;
  get:t1) echo '{"address":"t1","state":"live","cwd":"/","labels":{"role":"global-coordinator"},"status":{"app":"pi","state":"idle"},"foreground":{"name":"pi","cwd":"/"}}' ;;
  get:t5) echo '{"address":"t5","state":"live","cwd":"'"$PWD"'","labels":{"role":"coordinator"},"status":{"app":"pi","state":"blocked"},"foreground":{"name":"pi","cwd":"'"$PWD"'"}}' ;;
  *) exit 1 ;;
 esac
-"#).unwrap();
-        fs::set_permissions(&hc, fs::Permissions::from_mode(0o700)).unwrap();
+"#,
+            0o700,
+        );
         let run = |args: &[&str]| {
             let output = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(&root)
@@ -146,7 +145,9 @@ esac
         )
         .expect("config");
         let hc = root.join("hc");
-        fs::File::create_new(&hc).expect("stub").write_all(br#"#!/bin/sh
+        crate::executable::install(
+            &hc,
+            r#"#!/bin/sh
 if test "$1" = ls; then
  echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"},{"address":"t3","state":"live"},{"address":"t4","state":"live"},{"address":"t5","state":"live"},{"address":"t6","state":"live"}]}'
  exit 0
@@ -166,8 +167,9 @@ case "$2" in
  t5) case "$MODE" in blocked) status=blocked ;; moved) cwd=$PWD/docket; labels='{"role":"coordinator"}' ;; label|two) labels='{"role":"coordinator"}' ;; repo|global) program=sh ;; esac ;;
 esac
 echo '{"address":"'"$2"'","state":"live","parent":'"$parent"',"cwd":"'"$PWD"'","labels":'"$labels"',"status":{"app":"pi","state":"'"$status"'"},"foreground":{"name":"'"$program"'","cwd":"'"$cwd"'"}}'
-"#).expect("stub");
-        fs::set_permissions(&hc, fs::Permissions::from_mode(0o700)).expect("chmod");
+"#,
+            0o700,
+        );
         let resolve = |mode: &str| {
             let output = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(root)
