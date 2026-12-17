@@ -352,10 +352,10 @@ impl Shell {
         self.single_width() < 570
     }
 
-    fn footer(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+    pub(crate) fn footer_panel(&self, t: Theme) -> Div {
         let compact = self.compact_footer();
         // Follow the top bar (group 2), then the open limit menu (group 4).
-        let mut footer = row()
+        row()
             .tab_group()
             .tab_index(3)
             .tab_stop(false)
@@ -368,7 +368,10 @@ impl Shell {
             .whitespace_nowrap()
             .mx(Theme::inset())
             .on_key_down(crate::kit::tab_key)
-            .map(crate::hit!("footer panel"));
+            .map(crate::hit!("footer panel"))
+    }
+    fn footer(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        let footer = self.footer_panel(t);
         if !self.all_projects()
             && let Some(root) = self.checkout_root().filter(|r| self.parked(r))
         {
@@ -390,14 +393,26 @@ impl Shell {
         } else {
             self.connection_controls(self.checkout_root()?, t, cx)
         };
-        footer = footer.children(status);
+        Some(self.finish_footer(
+            footer.children(status),
+            || self.repo().map_or(0, |repo| self.stalled(repo).len()),
+            t,
+            cx,
+        ))
+    }
+    pub(crate) fn finish_footer(
+        &self,
+        mut footer: Div,
+        stalled: impl FnOnce() -> usize,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         if let Some(indicator) = self.build_indicator(t, cx) {
-            let count = self.repo().map_or(0, |repo| self.stalled(repo).len());
-            footer = Self::stalled_chip(footer, count, compact, t)
+            footer = Self::stalled_chip(footer, stalled(), self.compact_footer(), t)
                 .child(div().flex_grow(1.))
                 .child(indicator);
         }
-        Some(t.frame(footer, false))
+        t.frame(footer, false)
     }
     pub(crate) fn stalled_chip(footer: Div, count: usize, compact: bool, t: Theme) -> Div {
         footer.when(count > 0, |bar| {

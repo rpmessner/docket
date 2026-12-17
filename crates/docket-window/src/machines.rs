@@ -138,6 +138,8 @@ struct Session {
     filtering: bool,
     document: Option<view::Document>,
     layout: crate::desk::State,
+    map: crate::overview::Overview,
+    map_project: Option<String>,
     filters: crate::list::Filters,
     decision_scroll: ScrollHandle,
     reader_scroll: ScrollHandle,
@@ -175,6 +177,8 @@ impl Session {
             filtering: false,
             document: None,
             layout: crate::desk::State::NarrowTickets,
+            map: crate::overview::Overview::at_map(),
+            map_project: None,
             filters: crate::list::Filters::default(),
             decision_scroll: ScrollHandle::default(),
             reader_scroll: ScrollHandle::default(),
@@ -378,6 +382,7 @@ impl Machines {
         copy.answers.editors.clear();
         for session in copy.sessions.values_mut() {
             session.tools.detach();
+            session.map = session.map.snapshot();
         }
         copy.add.controls = None;
         copy

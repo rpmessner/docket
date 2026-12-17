@@ -358,9 +358,9 @@ fn far_ticket_views() {
                     assert!(s.visible(tab), "{tab}");
                 }
                 assert!(s.visible(if state == "board" {
-                    "work_mac · All projects"
+                    "Ticket scope All projects"
                 } else {
-                    "work_mac · alpha"
+                    "Ticket scope alpha"
                 }));
                 if state == "board" && width == 1198 {
                     assert!(!s.visible("test-4"));
@@ -396,13 +396,13 @@ fn far_ticket_views() {
             s.assert_menu_stays_open("Choose beta");
             s.hit("Choose beta");
             s.draw();
-            assert!(!s.visible("work_mac · alpha"));
-            assert!(s.visible("work_mac · beta") && s.visible("docs-1"));
+            assert!(!s.visible("Ticket scope alpha"));
+            assert!(s.visible("Ticket scope beta") && s.visible("docs-1"));
             assert!(!s.visible("test-1"));
             s.hit("Project picker");
             s.hit("Choose All projects");
             s.draw();
-            assert!(s.visible("work_mac · All projects") && s.visible("test-1"));
+            assert!(s.visible("Ticket scope All projects") && s.visible("test-1"));
             s.hit("Search tickets");
             s.list_key("p");
             s.list_key("u");
@@ -475,7 +475,8 @@ fn far_coordinators() {
         capture(&mut s, width, "start-failure");
         s.hit("Start");
         coordinator_reply(&mut s, "start", true);
-        assert!(s.visible("Coordinator: work_mac/t7"));
+        assert!(s.visible("Coordinator: alpha"));
+        assert!(!s.visible("Coordinator: work_mac/t7"));
         capture(&mut s, width, "started");
         for (outcome, label) in [
             ("Focused in Herdr", "focused"),

@@ -93,19 +93,23 @@ impl Machines {
         Shell::read_only_pull(t, &source, name, p)
             .child(self.pull_details(project, p, t, cx))
             .child(
-                row()
-                    .flex_wrap()
-                    .child(crate::kit::primary(
+                row().flex_wrap().child(
+                    crate::kit::primary(
                         t,
                         SharedString::from(format!("far-approve-{}-{}", project.key, p.number)),
                         "Approve".into(),
                         crate::kit::State::Disabled,
-                    ))
-                    .child(
-                        line("Pull approval is unavailable on another machine.".into())
-                            .text_sm()
-                            .text_color(gpui::rgb(t.muted)),
-                    ),
+                    )
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| {
+                            crate::connection::Tip(
+                                "Pull approval is unavailable on another machine.".into(),
+                                t,
+                            )
+                        })
+                        .into()
+                    }),
+                ),
             )
             .when(p.fix_op().is_none(), |card| {
                 card.child(t.read_only_note(name))

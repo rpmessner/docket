@@ -474,35 +474,43 @@ impl Machines {
 }
 impl Shell {
     pub(super) fn work_footer(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        self.machines.far_approvals()?.capacity.as_ref()?;
         let s = self.machines.session()?;
-        let section = &s
+        let project = s
             .data
             .as_ref()?
             .projects
             .iter()
-            .find(|p| Some(&p.key) == s.prefs.page.project.as_ref())?
-            .sections
-            .go;
-        let stalled = section
-            .rows
-            .iter()
-            .flatten()
-            .filter(|r| matches!(r.ledger, Some(docket_core::remote::Ledger::Stuck(_))))
-            .count();
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_end()
-                .h(px(44.))
-                .px_3()
-                .border_t_1()
-                .border_color(rgb(t.border))
-                .map(|bar| Self::stalled_chip(bar, stalled, self.compact_footer(), t))
-                .child(div().flex_grow(1.))
-                .children(self.build_indicator(t, cx)),
-        )
+            .find(|p| Some(&p.key) == s.prefs.page.project.as_ref());
+        let status = self.machines.coordinator_line(
+            s,
+            project,
+            self.machines.selected.as_deref()?,
+            self.compact_footer(),
+            t,
+            cx,
+        );
+        if status.is_none()
+            && self
+                .machines
+                .far_approvals()
+                .and_then(|a| a.capacity.as_ref())
+                .is_none()
+        {
+            return None;
+        }
+        let stalled = || {
+            project
+                .and_then(|p| p.sections.go.rows.as_ref())
+                .into_iter()
+                .flatten()
+                .filter(|r| matches!(r.ledger, Some(docket_core::remote::Ledger::Stuck(_))))
+                .count()
+        };
+        let panel = self
+            .footer_panel(t)
+            .h_auto()
+            .min_h(px(44.))
+            .children(status);
+        Some(self.finish_footer(panel, stalled, t, cx))
     }
 }

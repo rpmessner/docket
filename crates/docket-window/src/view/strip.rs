@@ -258,7 +258,10 @@ impl Shell {
                 })
                 .map(crate::hit!(format!("tab {} {}", item.label, item.count)));
             if disabled {
-                tabs = tabs.child(button.cursor_default().opacity(0.5));
+                let reason = format!("{} is not available from another machine yet.", item.label);
+                tabs = tabs.child(button.cursor_default().opacity(0.5).tooltip(move |_, cx| {
+                    cx.new(|_| crate::connection::Tip(reason.clone(), t)).into()
+                }));
                 continue;
             }
             let button = button.on_click(cx.listener(move |s, _, _, cx| {

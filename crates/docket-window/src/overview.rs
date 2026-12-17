@@ -41,7 +41,7 @@ pub(crate) struct Origin {
     pub camera: Option<crate::graph::Camera>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Overview {
     mode: Option<State>,
     board_mode: Option<State>,
@@ -54,6 +54,12 @@ pub(crate) struct Overview {
     pub history: Vec<Origin>,
     requested: gpui::Pixels,
     tiles: BTreeMap<String, FocusHandle>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum TileSource<'a> {
+    Local(Option<&'a std::path::Path>),
+    Far(&'a str),
 }
 
 pub(crate) trait Item {
@@ -296,7 +302,11 @@ impl Overview {
         for (label, group) in FILTERS {
             row = row.child(t.filter(label, self.filter == group).on_click(cx.listener(
                 move |s, _, _, cx| {
-                    drop(s.epic_map(Some(label), None));
+                    if s.machines.selected.is_some() {
+                        s.machines.far_map(Some(label));
+                    } else {
+                        drop(s.epic_map(Some(label), None));
+                    }
                     cx.notify();
                 },
             )));
@@ -306,6 +316,7 @@ impl Overview {
     pub(crate) fn tiles<I: Item>(
         &self,
         items: &[I],
+        source: TileSource<'_>,
         width: u32,
         t: Theme,
         cx: &Context<Shell>,
@@ -347,7 +358,7 @@ impl Overview {
                     .flex_none();
                 for d in chunk {
                     line = line.child(
-                        self.tile(*d, None, d.content(t), I::BOARD, t, cx)
+                        self.tile(*d, source, d.content(t), I::BOARD, t, cx)
                             .when_some(links(d), |tile, needs| tile.gap_1().child(needs)),
                     );
                 }
@@ -365,14 +376,21 @@ impl Overview {
         t: Theme,
         cx: &Context<Shell>,
     ) -> Div {
-        self.group_rows(items, content, root, Some(width), t, cx)
+        self.group_rows(
+            items,
+            content,
+            TileSource::Local(Some(root)),
+            Some(width),
+            t,
+            cx,
+        )
     }
     // All projects uses Project summaries for both Graph's grid and Board's rows.
     pub(crate) fn group_rows(
         &self,
         items: &[crate::board::Project],
         content: impl Fn(&crate::board::Project) -> Div,
-        root: &std::path::Path,
+        source: TileSource<'_>,
         graph_width: Option<u32>,
         t: Theme,
         cx: &Context<Shell>,
@@ -394,7 +412,7 @@ impl Overview {
                         .grid_cols(u16::try_from(columns).unwrap_or(1))
                         .gap_2()
                         .children(chunk.iter().map(|d| {
-                            let mut tile = self.tile(*d, Some(root), content(d), board, t, cx);
+                            let mut tile = self.tile(*d, source, content(d), board, t, cx);
                             for blocker in &d.summary.blockers {
                                 let prefix = blocker
                                     .repo
@@ -417,17 +435,29 @@ impl Overview {
     fn tile<I: Item>(
         &self,
         d: &I,
-        root: Option<&std::path::Path>,
+        source: TileSource<'_>,
         content: Div,
         board: bool,
         t: Theme,
         cx: &Context<Shell>,
     ) -> gpui::Stateful<Div> {
         let id = d.id().to_owned();
-        let key = id.clone();
+        let target = id.clone();
+        let tracked = matches!(source, TileSource::Local(None));
+        let (path, project) = match source {
+            TileSource::Local(root) => (root.map(std::path::Path::to_owned), None),
+            TileSource::Far(key) => (None, Some(key.to_owned())),
+        };
+        let far = project.is_some();
+        let open = move |s: &mut Shell| {
+            if let Some(key) = &project {
+                s.machines.open_far_epic(key, &target);
+            } else {
+                s.open_tile(path.as_deref(), &target);
+            }
+        };
+        let press = open.clone();
         let hover = id.clone();
-        let path = root.map(std::path::Path::to_owned);
-        let click = path.clone();
         div()
             .id(gpui::SharedString::from(id.clone()))
             .flex()
@@ -466,25 +496,28 @@ impl Overview {
             })
             .map(crate::hit!(format!("tile-{id}")))
             .hover(|s| s.border_color(rgb(t.accent)))
-            .when(root.is_some(), |d| d.focusable().tab_stop(true))
+            .when(!tracked, |d| d.focusable().tab_stop(true))
             .when_some(
-                self.tiles.get(&id).filter(|_| root.is_none()),
+                self.tiles.get(&id).filter(|_| tracked),
                 InteractiveElement::track_focus,
             )
             .focus(|s| s.border_color(rgb(t.accent)))
             .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
                 if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.is_held {
-                    s.open_tile(path.as_deref(), &key);
+                    press(s);
                     cx.stop_propagation();
                     cx.notify();
                 }
             }))
             .on_click(cx.listener(move |s, _, _, cx| {
-                s.open_tile(click.as_deref(), &id);
+                open(s);
                 cx.notify();
             }))
             .child(content)
             .on_hover(cx.listener(move |s, over, _, cx| {
+                if far {
+                    return;
+                }
                 let current = &mut s.graph.map.hovered;
                 if *over {
                     *current = Some(hover.clone());
@@ -510,7 +543,11 @@ impl Theme {
     pub(crate) fn map_return(self, cx: &Context<Shell>) -> gpui::Stateful<Div> {
         self.button("epic-map-return", "Epic map".into(), false)
             .on_click(cx.listener(|s, _, _, cx| {
-                drop(s.epic_map(None, None));
+                if s.machines.selected.is_some() {
+                    s.machines.far_map(None);
+                } else {
+                    drop(s.epic_map(None, None));
+                }
                 cx.notify();
             }))
     }

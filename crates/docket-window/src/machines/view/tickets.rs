@@ -1,4 +1,5 @@
 //! The checkout key is opaque. All ticket rendering works on remote rows only.
+mod board;
 mod navigation;
 mod reader;
 use super::super::{Finder, Selection, State};
@@ -34,7 +35,7 @@ pub(super) fn scoped(s: &Session) -> Vec<&Project> {
         .collect()
 }
 
-pub(super) fn source(s: &Session, machine: &str, t: Theme) -> Div {
+pub(super) fn source(s: &Session, t: Theme) -> Div {
     let projects = scoped(s);
     let selected = s.prefs.page.tickets.selection.as_ref();
     let focus = projects.iter().find(|p| {
@@ -58,7 +59,13 @@ pub(super) fn source(s: &Session, machine: &str, t: Theme) -> Div {
     }
     let ink = if failed { t.needs_you } else { t.identity };
     row()
-        .child(line(format!("{machine} · {scope}")).text_color(rgb(ink)))
+        .child(
+            line(scope.to_owned())
+                .map(crate::hit!(format!("Ticket scope {scope}")))
+                .min_w_0()
+                .truncate()
+                .text_color(rgb(ink)),
+        )
         .when(
             focus.is_none_or(|p| p.sections.approvals.is_none()) || s.prefs.page.project.is_none(),
             |bar| bar.child(t.pill(t.accent).child(line("Read only".into()))),
@@ -98,6 +105,7 @@ pub(super) struct View<'a> {
     machine: &'a str,
     t: Theme,
     finder: Finder,
+    slot_waits: std::collections::BTreeSet<(&'a str, &'a str)>,
     cx: &'a Context<'a, Shell>,
 }
 
@@ -110,13 +118,42 @@ impl<'a> View<'a> {
         finder: Finder,
         cx: &'a Context<'a, Shell>,
     ) -> Self {
+        let mut slot_waits = std::collections::BTreeSet::new();
+        if finder == Finder::Board {
+            for p in scoped(s) {
+                // Only a confirmed wait from the far ledger overrides the ticket state.
+                // Absence from the pickup queue can have several unrelated causes.
+                if p.sections.go.error.is_some() {
+                    continue;
+                }
+                for work in p.sections.go.rows.iter().flatten() {
+                    if matches!(&work.ledger,Some(docket_core::remote::Ledger::InHand(label,_)) if label=="Waiting for a slot")
+                    {
+                        slot_waits.insert((p.key.as_str(), work.id.as_str()));
+                    }
+                }
+            }
+        }
         Self {
             shell,
             s,
             machine,
             t,
             finder,
+            slot_waits,
             cx,
+        }
+    }
+
+    fn row_status(&self, project: &Project, item: &TicketRow) -> (&'static str, Work) {
+        if item.state == "ready"
+            && self
+                .slot_waits
+                .contains(&(project.key.as_str(), item.id.as_str()))
+        {
+            ("Blocked", Work::Blocked)
+        } else {
+            status(item)
         }
     }
 
@@ -202,6 +239,12 @@ impl<'a> View<'a> {
                     "Couldn't read tickets on {machine}: {reason}. Retry."
                 )));
             }
+        }
+        if self.finder == Finder::Board
+            && (split || selected.is_none())
+            && let Some(board) = self.epic_board(&projects)
+        {
+            return page.child(board);
         }
         if self.finder == Finder::Timeline
             && (split || selected.is_none())
@@ -325,38 +368,28 @@ impl<'a> View<'a> {
                 let bar = self
                     .t
                     .board_heading(self.s.filters.board, done, false, self.cx);
-                list = list.child(
-                    row()
-                        .flex_wrap()
-                        .child(kit::secondary(
-                            self.t,
-                            "far-epics",
-                            "Epic map".into(),
-                            kit::State::Disabled,
-                        ))
-                        .child(
-                            line("Epic map is local only.".into())
-                                .text_sm()
-                                .text_color(rgb(self.t.muted)),
-                        )
-                        .child(bar.flex_1()),
-                );
+                list = list.child(bar);
             }
             Finder::Graph => {
                 let mut bar = row().flex_wrap();
                 for label in ["Epic map", "Previous", "Next", "Zoom out", "Fit", "Zoom in"] {
-                    bar = bar.child(kit::secondary(
-                        self.t,
-                        label,
-                        label.into(),
-                        kit::State::Disabled,
-                    ));
+                    let t = self.t;
+                    bar = bar.child(
+                        kit::secondary(t, label, label.into(), kit::State::Disabled).tooltip(
+                            move |_, cx| {
+                                cx.new(|_| {
+                                    crate::connection::Tip(
+                                        "Graph navigation is unavailable on another machine."
+                                            .into(),
+                                        t,
+                                    )
+                                })
+                                .into()
+                            },
+                        ),
+                    );
                 }
-                list = list.child(bar).child(
-                    line("Graph navigation is unavailable on another machine.".into())
-                        .text_sm()
-                        .text_color(rgb(self.t.muted)),
-                );
+                list = list.child(bar);
             }
             Finder::Timeline | Finder::Backlog => {}
         }
@@ -376,7 +409,7 @@ impl<'a> View<'a> {
                 self.s.filters.select_remote(&mut items, |r| status(r).1);
             }
             if self.finder == Finder::Board {
-                items.retain(|r| self.s.filters.board.visible(status(r).1));
+                items.retain(|r| self.s.filters.board.visible(self.row_status(p, r).1));
             }
             if projects.len() > 1 {
                 list = list.child(row().child(self.t.mark(&p.name)).child(p.name.clone()));
@@ -428,13 +461,13 @@ impl<'a> View<'a> {
             let lane: Vec<_> = items
                 .iter()
                 .copied()
-                .filter(|item| status(item).1 == state)
+                .filter(|item| self.row_status(p, item).1 == state)
                 .collect();
             if let Some(first) = lane.first() {
                 let ink = self.t.color(state);
                 let heading = self
                     .t
-                    .lane_title(status(first).0, lane.len(), ink)
+                    .lane_title(self.row_status(p, first).0, lane.len(), ink)
                     .flex_none();
                 lanes = lanes.child(
                     stack()
@@ -502,7 +535,7 @@ impl<'a> View<'a> {
             });
             let label = format!("Open {} {}", p.key, item.id);
             cards = cards.child(
-                self.card(item)
+                self.card(p, item)
                     .when(self.finder == Finder::Timeline, |d| {
                         d.child(crate::timeline::Timeline::far_track(item, span, self.t))
                     })
@@ -530,9 +563,9 @@ impl<'a> View<'a> {
         cards
     }
 
-    fn card(&self, item: &TicketRow) -> Div {
+    fn card(&self, project: &Project, item: &TicketRow) -> Div {
         let t = self.t;
-        let (label, state) = status(item);
+        let (label, state) = self.row_status(project, item);
         let ink = t.color(state);
         if self.finder == Finder::List {
             return row()

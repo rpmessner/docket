@@ -744,14 +744,7 @@ impl Shell {
         root = root
             .child(t.frame(header.mx(Theme::inset()), false))
             .children(self.machine_form(t, window, cx))
-            .child(self.machine_strip(name, t, cx))
-            .child(
-                line(format!("Actions apply to {name} only."))
-                    .px_3()
-                    .py_1()
-                    .bg(rgb(t.wash(t.identity, 12)))
-                    .text_color(rgb(t.identity)),
-            );
+            .child(self.machine_strip(name, t, cx));
         let body = self.machine_body(root, name, t, window, cx);
         if self.machines.menu {
             return body;
@@ -780,18 +773,31 @@ impl Shell {
             .text_color(rgb(t.muted));
         let status = match session {
             Some(s) if s.showing_tickets() && !tickets::scoped(s).is_empty() => {
-                let source = tickets::source(s, name, t).flex_1();
+                let source = tickets::source(s, t).flex_1();
                 if state == State::Connected {
                     source
                 } else {
                     stack().flex_1().child(source).child(status)
                 }
             }
+            Some(s) if state == State::Connected => row()
+                .flex_1()
+                .child(t.pill(t.identity).child(age(s.received))),
             _ => status,
         };
         row()
-            .px_3()
-            .child(status)
+            .mx(Theme::inset())
+            .px_2()
+            .flex_none()
+            .text_size(px(12.5))
+            .bg(rgb(t.wash(t.identity, 12)))
+            .child(
+                line(format!("Actions apply to {name} only."))
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(t.identity)),
+            )
+            .child(status.min_w_0().justify_end())
             .when(state != State::Refreshing, |d| {
                 d.child(
                     kit::secondary(t, "retry", retry.into(), kit::State::Rest)
@@ -857,7 +863,6 @@ impl Shell {
                 Config::Ok => format!("No projects configured on {name}."),
             };
             return root
-                .children(self.machines.coordinator_line(s, None, name, t, cx))
                 .child(line(text).p_3())
                 .child(self.machines.unlisted(s, name, t, cx));
         }
@@ -898,7 +903,7 @@ impl Shell {
     }
     fn machine_list(
         &self,
-        mut root: Div,
+        root: Div,
         s: &Session,
         name: &str,
         t: Theme,
@@ -907,12 +912,6 @@ impl Shell {
         let selected = s.prefs.page.project.as_ref();
         let projects = s.projects();
         let project = projects.iter().find(|p| Some(&p.key) == selected);
-        root = root.child(
-            line("Inbox and Answered are local only.".into())
-                .text_sm()
-                .px_3()
-                .text_color(rgb(t.muted)),
-        );
         let mut list = stack()
             .id("overview")
             .track_scroll(&s.decision_scroll)
@@ -920,12 +919,6 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .p_3();
-        if let Some(control) = self
-            .machines
-            .coordinator_line(s, project.copied(), name, t, cx)
-        {
-            list = list.child(control);
-        }
         if s.prefs.page.tab == Tab::Go {
             list = list.children(self.machines.work_feedback(name, t, cx));
         }

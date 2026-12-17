@@ -238,9 +238,14 @@ impl Shell {
                 .size_full()
                 .child(map.map_bar(t, cx))
                 .children(self.epic_message(repo, t, cx))
-                .child(map.tiles(&projects, self.ticket_width(), t, cx, |p| {
-                    self.finished_action(repo, p.id(), t, cx)
-                }))
+                .child(map.tiles(
+                    &projects,
+                    crate::overview::TileSource::Local(None),
+                    self.ticket_width(),
+                    t,
+                    cx,
+                    |p| self.finished_action(repo, p.id(), t, cx),
+                ))
         } else {
             t.board(&self.dashboard(repo), repo, self, false, cx)
         };
@@ -285,7 +290,7 @@ impl Shell {
                                     cx,
                                 ))
                             },
-                            &repo.root,
+                            crate::overview::TileSource::Local(Some(&repo.root)),
                             None,
                             t,
                             cx,

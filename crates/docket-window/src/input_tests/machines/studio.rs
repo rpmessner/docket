@@ -38,7 +38,7 @@ const TITLES: [&str; 25] = [
     "Retire old platform announcements",
 ];
 
-fn fixture(s: &mut Session, page: &str) {
+fn seed(s: &Session, page: &str) -> (Repository, Vec<String>) {
     let root = s.dir.path().join("docket");
     fs::create_dir_all(root.join("tickets")).unwrap();
     assert!(
@@ -131,9 +131,16 @@ fn fixture(s: &mut Session, page: &str) {
     }
     repo.repo_limit = Some(6);
     approved.truncate(3);
+    (repo, approved)
+}
+
+fn fixture(s: &mut Session, page: &str) {
+    let (repo, approved) = seed(s, page);
     s.shell.update(&mut s.app, |shell, cx| {
         shell.machines.restart_answers(s.dir.path());
         shell.machines.studio(&repo, &approved, page);
+        shell.live = Some(docket_core::herdr::building_ids(&approved));
+        shell.builds = Some(approved);
         if matches!(page, "go" | "limits") {
             shell.studio_receipt(cx);
         }
@@ -240,11 +247,61 @@ fn capture(s: &mut Session, path: &std::path::Path) {
 }
 
 #[test]
+fn studio_board_uses_the_local_map_and_footer() {
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 1100.);
+        fixture(&mut s, "board");
+        s.draw();
+        assert!(s.visible("map group Active"));
+        assert!(!s.visible("Search tickets"));
+        assert!(
+            s.bounds("Actions apply to studio_mac only.").center().y >= s.bounds("Refresh").top()
+        );
+        assert!(
+            s.bounds("footer panel")
+                .contains(&s.bounds("Coordinator: docket").center())
+        );
+        assert!(
+            s.bounds("footer panel")
+                .contains(&s.bounds("Focus").center())
+        );
+        assert!(!s.visible("Coordinator: studio_mac/t42"));
+        s.hit("Finished");
+        assert!(!s.visible("tile-docket-dnc.37"));
+        s.hit("All");
+        s.hit("tile-docket-dnc.37");
+        assert!(s.visible("Open project-a docket-dnc.37.17"));
+        assert!(!s.visible("Open project-a docket-dnc.38.17"));
+        s.hit("Epic map");
+        assert!(s.visible("tile-docket-dnc.38"));
+        s.shell
+            .update(&mut s.app, |shell, _| shell.machines.studio_groups());
+        s.draw();
+        let mut bottom = s.bounds("map group Active").bottom();
+        for (group, id) in [("Cross-blocked", 40), ("Idle", 41), ("Finished", 42)] {
+            let heading = s.bounds(&format!("map group {group}"));
+            assert!(heading.top() >= bottom);
+            let tile = s.bounds(&format!("tile-docket-dnc.{id}"));
+            assert!(tile.top() >= heading.bottom());
+            bottom = tile.bottom();
+        }
+        s.hit("Cross-blocked");
+        assert!(s.visible("tile-docket-dnc.40") && !s.visible("tile-docket-dnc.41"));
+    }
+}
+
+#[test]
 fn studio_layout() {
     use crate::navigation::Event;
     let Some(dir) = std::env::var_os("DOCKET_LAYOUT_SHOTS").map(PathBuf::from) else {
         return;
     };
+    if !crate::input_tests::wake::isolated_case(
+        "studio_layout",
+        "input_tests::machines::studio::studio_layout",
+    ) {
+        return;
+    }
     for width in [658_u16, 1198] {
         for (page, event) in [
             ("board", Event::Home),
@@ -276,8 +333,19 @@ fn studio_layout() {
                     .success()
             );
             let mut model = crate::model::Model::default();
-            model.add_repo(Repository::load(&s.dir.path().join("docket")).unwrap());
+            let docket = s.dir.path().join("docket");
+            let mut repo = Repository::load(&docket).unwrap();
+            repo.repo_limit = Some(6);
+            model.add_repo(repo);
             model.add_repo(Repository::load(&root).unwrap());
+            model.limits.global = Some(10);
+            model.routing.repos = vec![docket.clone(), root];
+            model.routing.coordinator_start = Some("launcher".into());
+            let file = std::env::temp_dir().join("root");
+            writeln!(fs::File::create_new(&file).unwrap(), "{}", docket.display()).unwrap();
+            model.routes = model.routing.links(&docket_core::herdr::snapshot());
+            fs::remove_file(file).unwrap();
+            model.routes.get_mut(&docket).unwrap().name = Some("docket".into());
             s.shell.update(&mut s.app, |shell, _| {
                 shell.model = Some(model);
             });
@@ -293,6 +361,10 @@ fn studio_layout() {
                 shell.machines.selected = None;
                 shell.desk.layout = crate::desk::State::SplitTickets;
                 shell.resize_desk();
+                shell.navigate(Event::Home, cx);
+            });
+            s.draw();
+            s.shell.update(&mut s.app, |shell, cx| {
                 shell.navigate(Event::ShowGo, cx);
                 shell.navigate(event, cx);
             });
@@ -302,6 +374,15 @@ fn studio_layout() {
             }
             if page == "limits" {
                 s.hit("build indicator");
+            }
+            assert!(s.visible("Coordinator: docket"));
+            if width == 1198
+                && matches!(
+                    page,
+                    "questions" | "steps" | "pulls" | "go" | "limits" | "board"
+                )
+            {
+                assert!(s.visible("map group Active"), "{page}");
             }
             capture(&mut s, &dir.join(format!("local-{page}-{width}.png")));
         }

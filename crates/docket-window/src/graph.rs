@@ -529,15 +529,19 @@ impl Viewport {
             .child(self.batch_bar(t, diagram, cx))
             .map(|el| {
                 if self.on_map() {
-                    el.child(
-                        self.map
-                            .tiles(self.diagrams(), shell.ticket_width(), t, cx, |d| {
-                                shell
-                                    .repo()
-                                    .and_then(|repo| shell.finished_action(repo, &d.id, t, cx))
-                                    .or_else(|| self.needs(d, t, cx))
-                            }),
-                    )
+                    el.child(self.map.tiles(
+                        self.diagrams(),
+                        crate::overview::TileSource::Local(None),
+                        shell.ticket_width(),
+                        t,
+                        cx,
+                        |d| {
+                            shell
+                                .repo()
+                                .and_then(|repo| shell.finished_action(repo, &d.id, t, cx))
+                                .or_else(|| self.needs(d, t, cx))
+                        },
+                    ))
                 } else {
                     el.children(
                         shell
