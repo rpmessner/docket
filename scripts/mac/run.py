@@ -11,6 +11,7 @@ import tempfile
 import time
 
 from checks import TRAVEL, control_result, gesture, swipe_result
+from swipe_detail import judge
 
 
 class Failed(Exception):
@@ -130,6 +131,47 @@ def swipes(root):
                 raise Failed(f'{name}-{result}')
 
 
+def swipe_detail(root):
+    rows = []
+    failures = []
+    input('Note Swipe between pages in System Settings > Trackpad > More Gestures. '
+          'Set it to two fingers, then press Return here. ')
+    try:
+        with window(root, 'A', trace=True) as (_, ui, log):
+            input('Select demo, click Board then List. Wait for it to load. Press Return here. ')
+            if 'docket gesture: enabled' not in log.read_text(errors='replace'):
+                raise Failed('trace')
+            print('For each prompt, focus the window without clicking a tab. Use two fingers. '
+                  'Wait for motion to stop before returning here. No navigation expected.')
+
+            def sample(name, instruction, back_sign=None):
+                before = ui('state')
+                with log.open('rb') as stream:
+                    stream.seek(0, os.SEEK_END)
+                    input(f'{instruction}. Wait, then press Return here. ')
+                    after = ui('state')
+                    lines = stream.read().decode(errors='replace').splitlines()
+                row, error, sign = judge(name, lines, before, after, back_sign)
+                rows.append(row)
+                if error:
+                    failures.append(f'{name}-{error}')
+                return sign
+
+            back = sample('back', 'Swipe Back briskly beside the tabs, over empty space')
+            sample('forward', 'Swipe Forward in the same spot', back)
+            sample('reverse', 'Start Back there, reverse direction before lifting')
+            input('Open Graph and choose an epic with visible nodes. Press Return here. ')
+            sample('graph', 'Flick horizontally over the nodes to pan with momentum')
+            input('Click List, turn Swipe between pages off, then press Return here. ')
+            sample('off', 'Swipe Back beside the tabs over empty space', back)
+    finally:
+        print('Restore the original Swipe between pages setting.')
+    print('Send these six lines (PASS means usable trace, not working navigation):')
+    print(*rows, sep='\n')
+    if failures:
+        raise Failed(failures[0])
+
+
 def interrupted(signum, frame):
     raise KeyboardInterrupt
 
@@ -153,6 +195,8 @@ def main():
             stage = 'window'
             if sys.argv[1] == 'control':
                 control(root)
+            elif sys.argv[1] == 'detail':
+                swipe_detail(root)
             else:
                 swipes(root)
     except Failed as error:
