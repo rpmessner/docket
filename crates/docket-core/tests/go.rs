@@ -146,6 +146,38 @@ mod tests {
         }
         dir
     }
+    #[test]
+    fn instruction_hold_keeps_work_and_dependants_out_of_stalled() {
+        use docket_core::stalled::{Accounted, Evidence, account_at};
+        let dir = batch_fixture();
+        let mut repo = Repository::load(dir.path()).unwrap();
+        for id in ["test-1", "test-4"] {
+            repo.edit_go(id, true, Some(docket_core::Role::Owner))
+                .unwrap();
+        }
+        let hold = repo
+            .hold("test-1", "Pause", "instruction:f960114c3a07", "t1", &[])
+            .unwrap();
+        let repo = Repository::load(dir.path()).unwrap();
+        let holds = repo.observed_holds(&[]);
+        let evidence = Evidence {
+            holds: Some(&holds),
+            ..Evidence::default()
+        };
+        let later = hold
+            .at
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .checked_add(jiff::SignedDuration::from_hours(2))
+            .unwrap();
+        let rows = account_at(&repo, &evidence, later);
+        assert!(matches!(&rows["test-1"], Accounted::Held { reason } if reason == "Pause"));
+        assert!(
+            matches!(&rows["test-4"], Accounted::BlockedBy { ticket, .. } if ticket == "test-1")
+        );
+        assert!(rows["test-4"].problem("test-4").is_none());
+    }
+
     fn rewrite(path: &Path, text: &str) {
         fs::File::create(path)
             .expect("replace")

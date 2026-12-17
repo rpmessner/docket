@@ -65,6 +65,41 @@ esac
         let message = String::from_utf8(out.stderr).unwrap();
         assert!(message.contains(expected), "{message}");
     }
+    #[test]
+    fn instruction_hold_checks_the_id_and_round_trips_without_a_step() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
+            .unwrap()
+            .id;
+        run(&["go", &id, "--owner"]);
+        for target in [
+            "instruction:",
+            "instruction:f960114c3a0",
+            "instruction:f960114c3a070",
+            "instruction:F960114c3a07",
+            "instruction:g960114c3a07",
+        ] {
+            refused_command(
+                root,
+                &["hold", &id, "--waits-on", target, "--reason", "Stopped"],
+                "expected a valid wait target",
+            );
+        }
+        let target = "instruction:f960114c3a07";
+        run(&["hold", &id, "--waits-on", target, "--reason", "Stopped"]);
+        run(&["check"]);
+        let holds: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
+            serde_json::from_slice(&run(&["hold", "--list"])).unwrap();
+        assert_eq!(holds[&id].waits_on, target);
+        assert_eq!(run(&["step", "list"]), b"[]\n");
+        run(&["release", &id]);
+        assert_eq!(run(&["hold", "--list"]), b"{}\n");
+    }
+
     const PULL: &str = "https://github.com/demo/app/pull/12";
 
     #[test]
