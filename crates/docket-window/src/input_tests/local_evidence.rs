@@ -151,7 +151,18 @@ fn wait_visible(s: &mut Session, label: &str) {
         std::thread::sleep(std::time::Duration::from_millis(15));
     }
     s.draw();
-    assert!(s.visible(label), "expected visible: {label}");
+    if !s.visible(label) {
+        let mut shown: Vec<String> = s
+            .app
+            .update(|cx| cx.global::<super::Targets>().0.keys().cloned().collect());
+        shown.retain(|name| {
+            ["ready", "Not ready", "missing", "Missing", "picture", "Before", "After"]
+                .iter()
+                .any(|word| name.contains(word))
+        });
+        shown.sort();
+        panic!("expected visible: {label}\nshown: {shown:#?}");
+    }
 }
 
 #[test]
