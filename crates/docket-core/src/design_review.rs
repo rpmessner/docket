@@ -26,6 +26,8 @@ struct Pick {
 pub struct Designs {
     marked: BTreeMap<String, Option<Pick>>,
     known: BTreeSet<String>,
+    specified: BTreeMap<String, String>,
+    origin: Option<forge::Repo>,
     unreadable: bool,
 }
 
@@ -85,7 +87,11 @@ fn branch_ids(branch: &str) -> BTreeSet<String> {
 impl Designs {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.marked.is_empty()
+        self.marked.is_empty() && self.specified.is_empty()
+    }
+
+    fn requires_review(&self, id: &str) -> bool {
+        self.marked.contains_key(id) || self.specified.contains_key(id)
     }
 
     /// Load main-checkout labels. A question read failure affects only marked pulls.
@@ -99,9 +105,19 @@ impl Designs {
             designs.known.insert(t.id.clone());
             if t.labels.iter().any(|l| l == "design") {
                 designs.marked.insert(t.id.clone(), None);
+            } else if let Some(crate::work_approval::Visual::Specified(quote)) =
+                crate::work_approval::check(t).visual
+            {
+                designs.specified.insert(t.id.clone(), quote);
             }
         }
-        if !designs.is_empty() && designs.read_picks(&main).is_err() {
+        // An unavailable origin must block specified evidence, not unrelated pulls.
+        if !designs.specified.is_empty()
+            && let Ok(origin) = Questions::origin(&main)
+        {
+            designs.origin = Some(origin);
+        }
+        if !designs.marked.is_empty() && designs.read_picks(&main).is_err() {
             designs.unreadable = true;
         }
         Ok(designs)
@@ -141,10 +157,17 @@ impl Designs {
     /// Only the Summary ticket declarations and exact branch IDs identify work.
     #[must_use]
     pub fn check(&self, source: &str, branch: &str, slug: &str, base: &str, head: &str) -> Review {
-        if self.is_empty() {
-            return Review::default();
+        let body = Body::parse(source);
+        let mut result = self.review(&body, branch_ids(branch), slug, base, head);
+        if result
+            .tickets
+            .iter()
+            .any(|id| self.specified.contains_key(id))
+            && !result.unreadable
+        {
+            result.check_rows(&body);
         }
-        self.review(&Body::parse(source), branch_ids(branch), slug, base, head)
+        result
     }
 
     fn review(
@@ -158,16 +181,26 @@ impl Designs {
         let mut result = Review::default();
         let listed: BTreeSet<_> = body.tickets.iter().flatten().cloned().collect();
         ids.extend(listed.iter().cloned());
-        let marked: Vec<_> = ids
+        let marked: Vec<_> = ids.iter().filter(|id| self.requires_review(id)).collect();
+        let specified = ids
             .iter()
-            .filter_map(|id| Some((id, self.marked.get(id)?)))
-            .collect();
+            .filter(|id| self.specified.contains_key(*id))
+            .count();
+        // The marker has no ticket ID. Closeout emits one per specified ticket.
+        if body.specified > specified {
+            result.gap("", "Design", "unexpected Specified");
+        } else if body.specified < specified {
+            result.gap("", "Design", "missing Specified");
+        }
         if marked.is_empty() {
+            if body.specified > 0 {
+                result.tickets.extend(ids);
+            }
             return result;
         }
-        if self.unreadable {
+        if self.unreadable && marked.len() > specified {
             result.unreadable = true;
-            result.tickets = marked.into_iter().map(|(id, _)| id.clone()).collect();
+            result.tickets = marked.into_iter().cloned().collect();
             result.gap("", "Design", "cannot read");
             return result;
         }
@@ -179,7 +212,7 @@ impl Designs {
         }
         for id in ids
             .intersection(&self.known)
-            .filter(|id| !self.marked.contains_key(*id) && !listed.contains(*id))
+            .filter(|id| !self.requires_review(id) && !listed.contains(*id))
         {
             result.gap(id, "Tickets", "missing");
         }
@@ -192,14 +225,29 @@ impl Designs {
         let tickets_ok = matches!(body.tickets.as_slice(), [line]
             if line.len() == listed.len() && line.iter().all(|id| crate::valid_id(id)));
         let mut seen = BTreeSet::new();
-        for (id, pick) in marked {
+        for id in marked {
             result.tickets.push(id.clone());
             if !listed.contains(id) {
                 result.gap(id, "Tickets", "missing");
             } else if !tickets_ok {
                 result.gap(id, "Tickets", "duplicate or invalid");
             }
-            let Some(pick) = pick else {
+            if let Some(quote) = self.specified.get(id) {
+                result.identities.push((quote.clone(), None));
+                if self
+                    .origin
+                    .as_ref()
+                    .is_none_or(|repo| !repo.slug().eq_ignore_ascii_case(slug))
+                {
+                    result.gap(id, "Design", "missing or mismatched GitHub origin for");
+                }
+                if body.designs.contains_key(id) {
+                    result.gap(id, "Design", "unexpected");
+                }
+                result.specified_changes(body, id, slug, &mut seen);
+                continue;
+            }
+            let Some(Some(pick)) = self.marked.get(id) else {
                 result.gap(id, "Design", "missing current approval for");
                 continue;
             };
@@ -214,7 +262,7 @@ impl Designs {
                 result.gap(id, "Design", "missing");
             }
             for name in &pick.changes {
-                result.change(body, id, name, slug, pick, &mut seen);
+                result.change(body, id, name, slug, &pick.proposal_images, &mut seen);
             }
         }
         if body
@@ -224,17 +272,7 @@ impl Designs {
         {
             result.gap("", "Visual change", "unapproved name in");
         }
-        if body.captures.is_empty() {
-            result.gap("", "Captured", "missing");
-        } else if !crate::pull::valid_head(base)
-            || !crate::pull::valid_head(head)
-            || !matches!(body.captures.as_slice(), [s] if s == &format!("{base} {head}"))
-        {
-            result.gap("", "Captured", "stale or duplicate");
-        }
-        if result.images.len() > 16 {
-            result.gap("", "screenshots", "more than 16");
-        }
+        result.check_captures(body, base, head);
         result
     }
 }
@@ -251,13 +289,58 @@ impl Review {
             reason: reason.into(),
         });
     }
+
+    fn check_captures(&mut self, body: &Body, base: &str, head: &str) {
+        if body.captures.is_empty() {
+            self.gap("", "Captured", "missing");
+        } else if !crate::pull::valid_head(base)
+            || !crate::pull::valid_head(head)
+            || !matches!(body.captures.as_slice(), [s] if s == &format!("{base} {head}"))
+        {
+            self.gap("", "Captured", "stale or duplicate");
+        }
+        if self.images.len() > 16 {
+            self.gap("", "screenshots", "more than 16");
+        }
+    }
+
+    fn check_rows(&mut self, body: &Body) {
+        for key in body.rows.keys() {
+            if !self.changes.iter().any(|change| &change.key == key) {
+                self.gap(key, "Evidence", "unapproved name in");
+            }
+        }
+    }
+
+    fn specified_changes(
+        &mut self,
+        body: &Body,
+        id: &str,
+        slug: &str,
+        seen: &mut BTreeSet<String>,
+    ) {
+        let prefix = format!("{id}/");
+        let mut names = body
+            .changes
+            .keys()
+            .filter_map(|key| key.strip_prefix(&prefix))
+            .filter(|name| crate::question::design::segment(name))
+            .peekable();
+        if names.peek().is_none() {
+            self.gap(id, "Visual change", "missing");
+        }
+        for name in names {
+            self.change(body, id, name, slug, &[], seen);
+        }
+    }
+
     fn change(
         &mut self,
         body: &Body,
         id: &str,
         name: &str,
         slug: &str,
-        pick: &Pick,
+        proposal_images: &[String],
         seen: &mut BTreeSet<String>,
     ) {
         let key = format!("{id}/{name}");
@@ -295,8 +378,7 @@ impl Review {
                         "invalid"
                     }
                     [url]
-                        if pick
-                            .proposal_images
+                        if proposal_images
                             .iter()
                             .any(|proposal| asset_key(proposal) == asset_key(url)) =>
                     {

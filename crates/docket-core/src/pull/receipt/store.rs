@@ -165,14 +165,21 @@ impl<'a> Store<'a> {
     /// claim must not be ignored just because the live file sorted first.
     #[must_use]
     pub fn check(&self, head: &str) -> Verdict {
+        self.approved_at(head)
+            .map_or_else(|reason| reason, |_| Verdict::OwnerApproved)
+    }
+
+    /// Return the validated approval time for this exact head.
+    /// # Errors
+    /// Returns the same refusal as `check` if the head is not approved.
+    pub fn approved_at(&self, head: &str) -> Result<jiff::Timestamp, Verdict> {
         if !valid_head(head) {
-            return Verdict::Unavailable;
+            return Err(Verdict::Unavailable);
         }
-        match self.for_display(head) {
-            Ok(Some(key)) if key == head => Verdict::OwnerApproved,
-            Ok(Some(_)) => Verdict::Stale,
-            Ok(None) => Verdict::Missing,
-            Err(reason) => reason,
+        match self.best(head)? {
+            Some((key, at)) if key == head => Ok(at),
+            Some(_) => Err(Verdict::Stale),
+            None => Err(Verdict::Missing),
         }
     }
 
@@ -180,6 +187,10 @@ impl<'a> Store<'a> {
     /// # Errors
     /// Any malformed or unreadable entry invalidates the entire listing.
     pub fn for_display(&self, head: &str) -> Result<Option<String>, Verdict> {
+        Ok(self.best(head)?.map(|(key, _)| key))
+    }
+
+    fn best(&self, head: &str) -> Result<Option<(String, jiff::Timestamp)>, Verdict> {
         let dir = match self.directory(false) {
             Err(Verdict::Missing) => return Ok(None),
             other => other?,
@@ -206,7 +217,7 @@ impl<'a> Store<'a> {
             };
             best = best.max(Some((key == head, at, key.to_owned())));
         }
-        Ok(best.map(|(_, _, key)| key))
+        Ok(best.map(|(_, at, key)| (key, at)))
     }
 
     /// Publish the displayed head once, before notifying. The per-pull directory

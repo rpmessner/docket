@@ -78,6 +78,18 @@ pub(super) fn matches_query(lowercase_query: &str, id: &str, title: &str) -> boo
 }
 
 impl Filters {
+    pub(crate) fn select_remote(
+        &self,
+        items: &mut Vec<&docket_core::remote::TicketRow>,
+        state: impl Fn(&docket_core::remote::TicketRow) -> State,
+    ) {
+        items.retain(|item| self.status.contains(&state(item)));
+        match self.sort {
+            Sort::Priority => items.sort_by_key(|r| r.priority),
+            Sort::Age => items.sort_by_key(|r| Reverse(r.age_days)),
+            Sort::Changed => items.sort_by_key(|r| r.effective_idle_days.unwrap_or(i32::MAX)),
+        }
+    }
     pub(super) fn includes_closed(&self) -> bool {
         self.status.contains(&State::Closed)
     }

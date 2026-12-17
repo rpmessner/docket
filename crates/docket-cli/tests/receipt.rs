@@ -12,6 +12,7 @@ mod tests {
         pull: String,
         head: Option<String>,
         approved: bool,
+        approved_at: Option<String>,
         reason: String,
     }
 
@@ -81,7 +82,14 @@ mod tests {
             serde_json::from_slice(&output.stdout).expect("object");
         assert_eq!(
             fields.keys().collect::<Vec<_>>(),
-            ["approved", "head", "pull", "reason", "version"]
+            [
+                "approved",
+                "approved_at",
+                "head",
+                "pull",
+                "reason",
+                "version"
+            ]
         );
         serde_json::from_slice(&output.stdout).expect("json")
     }
@@ -148,10 +156,16 @@ mod tests {
     }
 
     fn receipt(root: &Path, key: &str, head: &str) {
+        // A later receipt for another head must not supply the live approval time.
+        let at = if head == HEAD {
+            "2026-12-14T01:00:00.123+01:00"
+        } else {
+            "2026-12-15T00:00:00Z"
+        };
         put(
             &root.join(format!("docket/approvals/demo/app/42/{key}.json")),
             &format!(
-                r#"{{"version":1,"pull":"{URL}","head":"{head}","by":"owner","source":"window","at":"2026-12-14T00:00:00Z"}}"#
+                r#"{{"version":1,"pull":"{URL}","head":"{head}","by":"owner","source":"window","at":"{at}"}}"#
             ),
         );
     }
@@ -176,6 +190,7 @@ mod tests {
                     pull: URL.into(),
                     head: Some(HEAD.into()),
                     approved: true,
+                    approved_at: Some("2026-12-14T00:00:00.123Z".into()),
                     reason: "owner_approved".into()
                 }
             );
@@ -185,7 +200,14 @@ mod tests {
     fn refused(root: &Path, success: bool, reason: &str) {
         let verdict = show(root, success);
         assert!(!verdict.approved);
+        assert_eq!(verdict.approved_at, None);
         assert_eq!(verdict.reason, reason);
+    }
+
+    #[test]
+    fn unreviewed_pull_has_no_approval_time() {
+        let dir = setup("repos");
+        refused(dir.path(), true, "missing");
     }
 
     #[test]

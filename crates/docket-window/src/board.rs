@@ -56,7 +56,7 @@ impl Item for Project {
     fn group(&self) -> EpicGroup {
         self.summary.group
     }
-    fn content(&self, t: Theme) -> Div {
+    fn content(&self, t: Theme, badge: Option<Div>) -> Div {
         let row = div().flex().items_center().gap_1();
         let title = if self.id.is_none() {
             "No epic".to_owned()
@@ -66,6 +66,7 @@ impl Item for Project {
         let number = self.id.as_ref().map(|id| {
             div()
                 .flex()
+                .when(badge.is_some(), Styled::flex_wrap)
                 .items_center()
                 .gap_1()
                 .min_w_0()
@@ -79,6 +80,7 @@ impl Item for Project {
                 )
                 .map(crate::hit!(format!("Reveal number {id}")))
                 .child(crate::number::beside_number(id, t))
+                .children(badge)
         });
         if self.group() == EpicGroup::Finished {
             return row
@@ -238,9 +240,19 @@ impl Shell {
                 .size_full()
                 .child(map.map_bar(t, cx))
                 .children(self.epic_message(repo, t, cx))
-                .child(map.tiles(&projects, self.ticket_width(), t, cx, |p| {
-                    self.finished_action(repo, p.id(), t, cx)
-                }))
+                .child(map.tiles(
+                    &projects,
+                    crate::overview::TileSource::Local(None),
+                    self.ticket_width(),
+                    t,
+                    cx,
+                    |p| {
+                        (
+                            self.coverage_chip(repo, p.id(), t),
+                            self.finished_action(repo, p.id(), t, cx),
+                        )
+                    },
+                ))
         } else {
             t.board(&self.dashboard(repo), repo, self, false, cx)
         };
@@ -278,14 +290,11 @@ impl Shell {
                         .child(self.graph.map.group_rows(
                             &tiles,
                             |p| {
-                                div().child(p.content(t)).children(self.finished_action(
-                                    repo,
-                                    p.id(),
-                                    t,
-                                    cx,
-                                ))
+                                div()
+                                    .child(p.content(t, self.coverage_chip(repo, p.id(), t)))
+                                    .children(self.finished_action(repo, p.id(), t, cx))
                             },
-                            &repo.root,
+                            crate::overview::TileSource::Local(Some(&repo.root)),
                             None,
                             t,
                             cx,
@@ -377,7 +386,7 @@ impl Theme {
             .hover(|d| d.underline().border_color(rgb(self.accent)))
             .child(label)
     }
-    fn board_heading(
+    pub(crate) fn board_heading(
         self,
         mode: mode::State,
         done: usize,
@@ -454,6 +463,27 @@ impl Theme {
                 .on_click(cx.listener(move |s, _, _, cx| s.view_all(epic.as_deref(), state, cx))),
         )
     }
+    pub(crate) fn lane_title(self, title: &'static str, count: usize, color: u32) -> Div {
+        #[cfg(test)]
+        let label = format!("{title} ({count})");
+        let heading = column()
+            .map(crate::hit!(label))
+            .items_center()
+            .gap_1()
+            .px_2()
+            .text_color(rgb(color))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child(div().flex_1().min_w_0().child(title))
+            .child(count.to_string());
+        if count == 0 {
+            heading.text_size(px(11.5)).flex_none()
+        } else {
+            heading
+                .min_h(px(29.))
+                .rounded(px(5.))
+                .bg(rgb(self.wash(color, 10)))
+        }
+    }
     fn lane_titles(self, board: &Dashboard<'_>, mode: mode::State, colors: [u32; 4]) -> Div {
         let mut headings = columns();
         let mut legend = columns();
@@ -467,26 +497,11 @@ impl Theme {
             if !mode.visible(header.state) {
                 continue;
             }
-            #[cfg(test)]
-            let label = format!("{} ({})", header.title, header.count);
-            let heading = column()
-                .map(crate::hit!(label))
-                .items_center()
-                .gap_1()
-                .px_2()
-                .text_color(rgb(color))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(div().flex_1().min_w_0().child(header.title))
-                .child(header.count.to_string());
+            let heading = self.lane_title(header.title, header.count, color);
             if header.count == 0 {
-                legend = legend.child(heading.text_size(px(11.5)).flex_none());
+                legend = legend.child(heading);
             } else {
-                headings = headings.child(
-                    heading
-                        .min_h(px(29.))
-                        .rounded(px(5.))
-                        .bg(rgb(self.wash(color, 10))),
-                );
+                headings = headings.child(heading);
             }
         }
         if single {
@@ -576,7 +591,7 @@ impl Theme {
             && row.done != row.total
             && included(&row)
         {
-            board_view = board_view.child(self.project(row, &repo.root, cx));
+            board_view = board_view.child(self.project(row, repo, shell, cx));
         } else {
             rows = rows.children(
                 board
@@ -584,7 +599,7 @@ impl Theme {
                     .iter()
                     .filter(included)
                     .filter(|r| r.done != r.total)
-                    .map(|row| self.project(row, &repo.root, cx)),
+                    .map(|row| self.project(row, repo, shell, cx)),
             );
         }
         board_view.child(headings).child(rows)
@@ -625,7 +640,7 @@ impl Theme {
             .bg(rgb(self.chrome))
             .px_2()
             .mt_2()
-            .child(self.project(row, &repo.root, cx))
+            .child(self.project(row, repo, shell, cx))
             .children(
                 row.epic_id
                     .and_then(|id| shell.finished_action(repo, id, self, cx))
@@ -717,7 +732,13 @@ impl Theme {
         }
     }
 
-    fn project(self, row: &Row<'_>, root: &std::path::Path, cx: &Context<Shell>) -> Div {
+    fn project(
+        self,
+        row: &Row<'_>,
+        repo: &docket_core::Repository,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> Div {
         let mut bar = div()
             .flex()
             .h(px(BAR_HEIGHT))
@@ -764,9 +785,10 @@ impl Theme {
         let mut heading = columns().py_1().items_center();
         if let Some(id) = row.epic_id {
             let id = id.to_owned();
-            let root = root.to_owned();
+            let root = repo.root.clone();
             heading = heading.child(
                 title
+                    .children(shell.coverage_chip(repo, &id, self))
                     .id(SharedString::from(id.clone()))
                     .map(|row| crate::number::rail_reveal(row, &id, self))
                     .cursor_pointer()

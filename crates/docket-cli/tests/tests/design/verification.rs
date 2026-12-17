@@ -74,6 +74,56 @@ fn stage(path: &std::path::Path, text: &str) {
 }
 
 #[test]
+fn specified_posted_body_at_the_screenshot_limit() {
+    use std::fmt::Write as _;
+    let repo = setup();
+    let ticket = repo.cwd.join("tickets/test-1.md");
+    let original = fs::read_to_string(&ticket).unwrap();
+    let specified = format!("{original}\n## Visual change\nSpecified\n> Match the local board.\n");
+    stage(&ticket, &specified);
+    let base = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let head = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut source = String::from(
+        "## Summary\nTickets: test-1\nDesign: Specified: the owner described the look\n",
+    );
+    let mut table = String::from("| Change | Before | After |\n| --- | --- | --- |\n");
+    for n in 1..=8 {
+        let name = format!("far-board-{n}");
+        writeln!(source, "Visual change: test-1/{name}: Match board {n}").unwrap();
+        let image = |side: &str| IMAGE.replace("badge/a.png", &format!("{name}/{side}-{name}.png"));
+        writeln!(
+            table,
+            "| test-1/{name} | ![]({}) | ![]({}) |",
+            image("before"),
+            image("after")
+        )
+        .unwrap();
+    }
+    write!(source, "\n## Evidence\n\n{table}\nCaptured: {base} {head}\n\n## Merge Danger\n\n**Door:** two-way\n").unwrap();
+    let body = repo.cwd.join("linked/pr.md");
+    let args = ["check-body", "pr.md", base, head, "test-1"];
+    stage(&body, &source);
+    verify(&repo, &args, &[]);
+    stage(&body, &source.replacen("Visual change:", "Example:", 1));
+    verify(&repo, &args, &["Evidence"]);
+    stage(&body, &source.replacen("demo/alpha", "demo/beta", 1));
+    verify(&repo, &args, &["Before"]);
+    stage(&body, &source);
+    stage(
+        &ticket,
+        &specified.replace("labels: []", "labels: [design]"),
+    );
+    let rows = &["Evidence"; 8][..];
+    verify(
+        &repo,
+        &args,
+        &[&["Design", "Design", "Visual change"], rows].concat(),
+    );
+    stage(&ticket, &original);
+    verify(&repo, &args, &[&["Design", "design ticket"], rows].concat());
+}
+
+#[test]
 fn linked_checkout_replays_the_current_pick_and_checks_the_body_without_writing() {
     let repo = setup();
     let id = create(&repo, &proposal());

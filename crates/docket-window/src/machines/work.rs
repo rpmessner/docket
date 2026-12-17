@@ -14,6 +14,7 @@ pub(crate) struct Work {
     target: Target,
     reviewed: Reviewed,
     pub(crate) enabled: bool,
+    inline: bool,
 }
 #[derive(Clone, Default)]
 pub(super) struct Tools {
@@ -105,8 +106,10 @@ impl Machines {
         let Some(s) = self.session_mut() else {
             return false;
         };
+        let timeline =
+            s.showing_tickets() && s.prefs.page.tickets.view == Some(super::Finder::Timeline);
         let tools = &mut s.tools;
-        if s.prefs.page.tickets.active() == Some(super::Finder::Timeline) {
+        if timeline {
             let rows = s
                 .data
                 .iter()
@@ -157,7 +160,7 @@ impl Machines {
             }
         }
     }
-    pub(crate) fn work_prompt(&self, id: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
+    fn work_prompt(&self, id: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
         let (target, editor) = self.session()?.tools.prompt.as_ref()?;
         let current = self.work_control(id)?;
         if target.target != current.target {
@@ -293,6 +296,21 @@ impl Machines {
                 && d.pending()
         })
     }
+    // Timeline and Work approvals can show the same ticket side by side.
+    // Only the pane that opened the prompt may mount its editor.
+    pub(crate) fn timeline_control(&self, id: &str) -> Option<Work> {
+        let mut work = self.work_control(id)?;
+        work.inline = true;
+        Some(work)
+    }
+    pub(crate) fn timeline_prompt(&self, id: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
+        let (target, _) = self.session()?.tools.prompt.as_ref()?;
+        if target.inline {
+            self.work_prompt(id, t, cx)
+        } else {
+            None
+        }
+    }
     pub(crate) fn work_control(&self, id: &str) -> Option<Work> {
         let s = self.session()?;
         let a = self.far_approvals()?;
@@ -312,6 +330,7 @@ impl Machines {
             && (matches!(id, "global" | "limit")
                 || a.live.as_ref().is_some_and(|ids| !ids.contains(id)));
         Some(Work {
+            inline: false,
             target,
             reviewed: Reviewed::Work {
                 work_version: version.clone(),
@@ -339,8 +358,8 @@ impl Machines {
     }
     pub(super) fn work_feedback(&self, name: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
         let s = self.session()?;
-        if s.prefs.page.tickets.active() != Some(super::Finder::Timeline)
-            && let Some((target, _)) = &s.tools.prompt
+        if let Some((target, _)) = &s.tools.prompt
+            && !target.inline
             && let Some(id) = target.target.id.strip_prefix("work:")
         {
             return self.work_prompt(id, t, cx);
@@ -455,35 +474,43 @@ impl Machines {
 }
 impl Shell {
     pub(super) fn work_footer(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        self.machines.far_approvals()?.capacity.as_ref()?;
         let s = self.machines.session()?;
-        let section = &s
+        let project = s
             .data
             .as_ref()?
             .projects
             .iter()
-            .find(|p| Some(&p.key) == s.prefs.page.project.as_ref())?
-            .sections
-            .go;
-        let stalled = section
-            .rows
-            .iter()
-            .flatten()
-            .filter(|r| matches!(r.ledger, Some(docket_core::remote::Ledger::Stuck(_))))
-            .count();
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_end()
-                .h(px(44.))
-                .px_3()
-                .border_t_1()
-                .border_color(rgb(t.border))
-                .map(|bar| Self::stalled_chip(bar, stalled, self.compact_footer(), t))
-                .child(div().flex_grow(1.))
-                .children(self.build_indicator(t, cx)),
-        )
+            .find(|p| Some(&p.key) == s.prefs.page.project.as_ref());
+        let status = self.machines.coordinator_line(
+            s,
+            project,
+            self.machines.selected.as_deref()?,
+            self.compact_footer(),
+            t,
+            cx,
+        );
+        if status.is_none()
+            && self
+                .machines
+                .far_approvals()
+                .and_then(|a| a.capacity.as_ref())
+                .is_none()
+        {
+            return None;
+        }
+        let stalled = || {
+            project
+                .and_then(|p| p.sections.go.rows.as_ref())
+                .into_iter()
+                .flatten()
+                .filter(|r| matches!(r.ledger, Some(docket_core::remote::Ledger::Stuck(_))))
+                .count()
+        };
+        let panel = self
+            .footer_panel(t)
+            .h_auto()
+            .min_h(px(44.))
+            .children(status);
+        Some(self.finish_footer(panel, false, stalled, t, cx))
     }
 }

@@ -53,7 +53,7 @@ pub(super) fn checkout(url: &str) -> io::Result<()> {
     }
 }
 
-fn lookup(url: &str) -> Result<(String, Verdict), Verdict> {
+fn lookup(url: &str) -> Result<(String, Verdict, Option<String>), Verdict> {
     let store = resolve(url)?;
     let command = forge::command(&["pr", "view", url, "--json", "url,state,headRefOid"]);
     let started = std::time::SystemTime::now();
@@ -72,16 +72,19 @@ fn lookup(url: &str) -> Result<(String, Verdict), Verdict> {
     if live.url != url {
         return Err(Verdict::WrongPull);
     }
-    let reason = match live.state.as_str() {
-        "OPEN" => store.check(&live.head_ref_oid),
+    let (reason, approved_at) = match live.state.as_str() {
+        "OPEN" => match store.approved_at(&live.head_ref_oid) {
+            Ok(at) => (Verdict::OwnerApproved, Some(at.to_string())),
+            Err(reason) => (reason, None),
+        },
         "CLOSED" | "MERGED" => {
             let _cleanup =
                 docket_core::Repository::retire_pull_holds(store.checkout(), url, started);
-            Verdict::Closed
+            (Verdict::Closed, None)
         }
         _ => return Err(Verdict::Unavailable),
     };
-    Ok((live.head_ref_oid, reason))
+    Ok((live.head_ref_oid, reason, approved_at))
 }
 
 #[derive(Serialize)]
@@ -90,19 +93,21 @@ struct Report<'a> {
     pull: &'a str,
     head: Option<String>,
     approved: bool,
+    approved_at: Option<String>,
     reason: Verdict,
 }
 
 pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
-    let (head, reason) = match lookup(url) {
-        Ok((head, reason)) => (Some(head), reason),
-        Err(reason) => (None, reason),
+    let (head, reason, approved_at) = match lookup(url) {
+        Ok((head, reason, at)) => (Some(head), reason, at),
+        Err(reason) => (None, reason, None),
     };
     let verdict = Report {
         version: 1,
         pull: url,
         head,
         approved: reason == Verdict::OwnerApproved,
+        approved_at,
         reason,
     };
     if json {
