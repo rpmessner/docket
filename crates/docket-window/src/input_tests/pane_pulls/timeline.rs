@@ -251,16 +251,33 @@ fn timeline_captures() {
 // At 1× the native ellipsis ends in three short, separate ink runs. A
 // clipped title or a run into the idle column must not pass on box sizes alone.
 pub(in crate::input_tests) fn check_ellipsis(s: &mut Session, title: gpui::Bounds<gpui::Pixels>) {
+    let theme = s.window_theme();
+    check_dots(s, title, theme.foreground, theme.background);
+}
+
+pub(in crate::input_tests) fn check_dots(
+    s: &mut Session,
+    title: gpui::Bounds<gpui::Pixels>,
+    foreground: u32,
+    background: u32,
+) {
     let png = s.shell.update(&mut s.app, |shell, _| {
         shell.scale = 1.;
         shell.shot().unwrap()
     });
     let frame = image::load_from_memory(&png).unwrap().into_rgb8();
+    // Count the solid part of each dot (over two-thirds ink coverage).
+    // The antialiased fringe can bridge dots; light mode reverses contrast.
+    let paper = background.to_be_bytes()[1];
+    let text = foreground.to_be_bytes()[1];
     let mut dots = 0_u8;
     let mut inside = false;
     for x in (u32::from(title.left())..u32::from(title.right())).rev() {
         let ink = (u32::from(title.top())..u32::from(title.bottom()))
-            .filter(|&y| frame.get_pixel(x, y).0[0] > 128)
+            .filter(|&y| {
+                let value = frame.get_pixel(x, y).0[0];
+                value.abs_diff(text).saturating_mul(2) < value.abs_diff(paper)
+            })
             .count();
         if ink > 4 {
             break;

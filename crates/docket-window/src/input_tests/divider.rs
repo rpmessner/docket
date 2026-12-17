@@ -171,7 +171,7 @@ fn decision_strip_scrolls_without_selecting_and_resize_reveals_selection() {
 #[test]
 fn panel_edges_follow_the_active_side_and_reader() {
     let mut s = Session::sized(1198., 828.);
-    let t = crate::theme::Theme::default();
+    let t = s.window_theme();
     for (hit, right) in [
         ("List", false),
         ("Questions", true),
@@ -269,7 +269,7 @@ impl Session {
             .update_window(self.handle.into(), |_, w, _| w.scale_factor())
             .unwrap();
         let frame = docket_platform::headless_frame(&mut self.app, self.handle.into()).unwrap();
-        let t = crate::theme::Theme::default();
+        let t = self.window_theme();
         let check = |x: gpui::Pixels, ink: u32| {
             let [_, red, green, blue] = ink.to_be_bytes();
             let pixel = frame.get_pixel(x.scale(scale).into(), px(350.).scale(scale).into());

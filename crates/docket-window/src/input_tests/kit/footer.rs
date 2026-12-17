@@ -76,7 +76,6 @@ fn direct_footer() {
     ) {
         return;
     }
-    let t = crate::theme::Theme::default();
     for width in [240_u16, 658, 1198] {
         for (state, labels) in [
             (
@@ -144,6 +143,7 @@ fn direct_footer() {
             }
             let panel = s.bounds("footer panel");
             let mut left = panel.left();
+            let t = s.window_theme();
             let colors = if state == "attention" {
                 [t.colors[0], t.colors[2], t.muted, t.colors[0]]
             } else {
@@ -213,7 +213,7 @@ fn footer_ended_and_full() {
         model.routes = model.routing.links(&snapshot);
     });
     s.draw();
-    let theme = crate::theme::Theme::default();
+    let theme = s.window_theme();
     let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
     for (label, color) in [
         ("Resume coordinator", theme.foreground),
