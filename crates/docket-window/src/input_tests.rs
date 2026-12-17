@@ -1272,10 +1272,43 @@ fn desktop_alerts_suppress_only_while_viewing_that_repo_or_disabled() {
             shell.model.as_mut().expect("model").notifications = Some(enabled);
             shell.repo = repo;
             shell.check_alerts(cx);
+            shell.check_alerts(cx);
         });
         s.draw();
-        assert_eq!(rx.try_iter().count(), count);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec!["Ready?"; count]);
     }
+}
+
+#[test]
+fn desktop_alerts_report_denial_once_and_stop_sending() {
+    let mut s = Session::open();
+    let (tx, rx) = std::sync::mpsc::channel();
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.alerts = crate::alerts::Alerts::new(move |_| {
+            tx.send(()).expect("attempt");
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        });
+        shell.active = false;
+        shell.check_alerts(cx);
+    });
+    s.draw();
+    for _ in 0..2 {
+        s.ask(None);
+        s.shell
+            .update(&mut s.app, |shell, cx| shell.check_alerts(cx));
+        s.draw();
+    }
+    assert_eq!(rx.try_iter().count(), 1);
+    s.shell.update(&mut s.app, |shell, _| {
+        let notices = &shell.model.as_ref().expect("model").notices;
+        assert_eq!(
+            notices
+                .iter()
+                .filter(|n| n.contains("notification permission"))
+                .count(),
+            1
+        );
+    });
 }
 
 #[test]

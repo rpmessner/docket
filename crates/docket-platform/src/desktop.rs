@@ -146,15 +146,23 @@ pub const QUIT_TERMINATES_PROCESS: bool = cfg!(target_os = "macos");
 
 #[must_use]
 pub fn application() -> gpui::Application {
+    gpui_platform::application()
+}
+
+/// Install GPUI's foreground presentation delegate without asking for permission.
+/// Its send API acknowledges queueing only, so delivery uses the native callbacks.
+pub fn prepare_notifications(_cx: &gpui::App) {
     #[cfg(target_os = "macos")]
     {
         use std::io::Write;
-        drop(writeln!(
-            io::stderr(),
+        let message = if crate::notification::mac::installed() {
+            _cx.on_system_notification_response(|_, _| {});
+            "docket: primary selection is unavailable on macOS"
+        } else {
             "docket: desktop notifications and primary selection are unavailable on macOS"
-        ));
+        };
+        drop(writeln!(io::stderr(), "{message}"));
     }
-    gpui_platform::application()
 }
 
 /// Even headless, `MacPlatform` requires the main thread. Test workers need only text.

@@ -40,13 +40,15 @@ docket_fsm::machine! {
     refuse {}
 }
 
-type Backend = dyn Fn(&Notification) -> io::Result<()> + Send + Sync;
+type Delivery = std::pin::Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
+type Backend = dyn Fn(Notification) -> Delivery + Send + Sync;
 
 pub(super) struct Alerts {
     phase: State,
     seen: BTreeSet<String>,
     startup: BTreeSet<String>,
     send: Arc<Backend>,
+    denied: bool,
 }
 
 // Evidence and reopening create a new open revision of the same question.
@@ -58,7 +60,21 @@ impl Alerts {
     pub(super) fn new(
         send: impl Fn(&Notification) -> io::Result<()> + Send + Sync + 'static,
     ) -> Self {
+        Self::with_backend(move |notice| Box::pin(std::future::ready(send(&notice))))
+    }
+
+    pub(super) fn desktop() -> Self {
+        Self::with_backend(|mut notice| {
+            Box::pin(async move {
+                notice.title = format!("Local · {}", notice.title);
+                notice.deliver().await
+            })
+        })
+    }
+
+    fn with_backend(send: impl Fn(Notification) -> Delivery + Send + Sync + 'static) -> Self {
         Self {
+            denied: false,
             phase: State::First,
             seen: BTreeSet::new(),
             startup: BTreeSet::new(),
@@ -150,9 +166,26 @@ impl Alerts {
     }
 
     fn dispatch(&self, notice: Notification, cx: &Context<Shell>) {
+        if self.denied {
+            return;
+        }
         let send = Arc::clone(&self.send);
-        cx.background_spawn(async move {
-            if let Err(error) = send(&notice) {
+        let delivery = cx.background_spawn(async move { send(notice).await });
+        cx.spawn(async move |this, cx| {
+            let Err(error) = delivery.await else { return };
+            if error.kind() == io::ErrorKind::PermissionDenied {
+                drop(this.update(cx, |shell, cx| {
+                    if !shell.alerts.denied
+                        && let Some(model) = &mut shell.model
+                    {
+                        shell.alerts.denied = true;
+                        model
+                            .notices
+                            .push("Desktop notification permission denied.".into());
+                        cx.notify();
+                    }
+                }));
+            } else {
                 drop(writeln!(
                     io::stderr(),
                     "docket desktop notification failed: {error}"
