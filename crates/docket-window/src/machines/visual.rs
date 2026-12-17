@@ -1,6 +1,6 @@
 //! Image slots are scoped to one machine session and one reviewed record.
 use super::{
-    Machines, Session, Shell, State, Tab,
+    Machines, Session, Shell, State as Connection, Tab,
     decisions::{Click, Reviewed, Target},
 };
 use crate::{pulls::images, questions::design::Review};
@@ -10,6 +10,21 @@ use docket_core::{
 };
 use gpui::{RenderImage, prelude::*};
 use std::{collections::BTreeMap, sync::Arc};
+
+docket_fsm::machine! {
+    states { Idle, Fetching }
+    events { Demand, Reply }
+    effects { Fetch, Settle }
+    refusals { Busy, Stale }
+    transitions {
+        Idle + Demand => Fetching / [Fetch];
+        Fetching + Reply => Idle / [Settle];
+    }
+    refuse {
+        Fetching + Demand => Busy;
+        Idle + Reply => Stale;
+    }
+}
 
 pub(crate) type Source = Arc<ImageRequest>;
 type Picture = Result<Arc<RenderImage>, &'static str>;
@@ -25,6 +40,9 @@ pub(crate) struct Gallery {
     pub(crate) first: usize,
     body: Option<String>,
 }
+
+#[cfg(test)]
+mod tests;
 
 fn pull_urls(p: &Pull) -> Vec<String> {
     images::screenshot_urls(&crate::markdown::parse(&p.body))
@@ -97,7 +115,19 @@ impl Gallery {
     pub(crate) fn design(&self, enabled: bool) -> Option<Review> {
         Review::remote(&self.card.as_ref()?.question, self, enabled)
     }
+    fn state(&self) -> State {
+        if self.pending.is_some() {
+            State::Fetching
+        } else {
+            State::Idle
+        }
+    }
     fn next(&mut self) -> Option<Source> {
+        if !step(self.state(), Event::Demand)
+            .is_ok_and(|change| change.effects.contains(&Effect::Fetch))
+        {
+            return None;
+        }
         let url = self
             .urls
             .iter()
@@ -109,7 +139,10 @@ impl Gallery {
         Some(job)
     }
     fn finish(&mut self, job: &Source, result: Picture) {
-        if self.pending.as_ref().is_some_and(|p| Arc::ptr_eq(p, job)) {
+        if self.pending.as_ref().is_some_and(|p| Arc::ptr_eq(p, job))
+            && step(self.state(), Event::Reply)
+                .is_ok_and(|change| change.effects.contains(&Effect::Settle))
+        {
             self.pending = None;
             self.loaded.insert(job.image.clone(), result);
         }
@@ -274,10 +307,10 @@ impl Shell {
                 }
             }
         }
-        let Some(route) = route.filter(|_| s.state == State::Connected) else {
+        let Some(route) = route.filter(|_| s.state == Connection::Connected) else {
             return;
         };
-        if s.galleries.iter().any(|g| g.pending.is_some()) {
+        if s.galleries.iter().any(|g| g.state() == State::Fetching) {
             return;
         }
         for g in &mut s.galleries {

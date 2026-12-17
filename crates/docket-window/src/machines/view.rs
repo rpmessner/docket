@@ -1192,7 +1192,11 @@ impl Shell {
             .relative()
             .child(gallery.visibility(cx));
         if let Some(review) = review {
-            card.child(self.review_body(&review, true, t, cx))
+            let scope = gpui::SharedString::from(format!(
+                "design-{}-{}",
+                gallery.source.project, gallery.source.target
+            ));
+            card.child(self.review_body(&review, true, t, cx).id(scope))
         } else {
             card.child(gallery.previews(t, cx))
         }
