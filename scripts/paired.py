@@ -15,7 +15,6 @@ for retained revisions so recovery can verify the previous generation.
 from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 
@@ -42,6 +41,8 @@ def git(repo, *args):
 
 def extract(repo, revision, files, root):
     # Read blobs, not a worktree, archive filters, symlinks or submodules.
+    if git(repo, 'rev-parse', '--show-prefix') != b'\n':
+        raise ValueError('expected component repository root')
     if git(repo, 'cat-file', '-t', revision) != b'commit\n':
         raise ValueError('not a component commit')
     for item in files:
@@ -123,10 +124,13 @@ class Components:
             if receipt['resolved'][name] != self.resolve(name, plan['pins'][name]):
                 raise ValueError('wrong component revision')
             expected = {item: folder / name / item for item in spec['files']}
-            if name == 'skills' and not os.access(expected[LAUNCHER], os.X_OK):
-                raise ValueError('launcher not executable')
-            capabilities, actual = self.lookup(folder, name)
-            if actual != expected or not set(spec['requires']).issubset(capabilities):
-                raise ValueError('incompatible component lookup')
+            executable = name != 'skills' or os.access(expected[LAUNCHER], os.X_OK)
+            if executable:
+                capabilities, actual = self.lookup(folder, name)
+                if actual == expected and set(spec['requires']).issubset(capabilities):
+                    continue
+            if self.port is not None:
+                raise Waiting('Fork')
+            raise ValueError('incompatible component lookup')
         if self.guard(folder / 'bin/docket') is not True:
             raise Waiting('Hook')

@@ -319,9 +319,12 @@ class PairedRollout(Fixture):
         self.pin('skills', 'new upstream')
         self.target = self.declare(3)
         key = ('skills', self.plan['pins']['skills'])
+        self.pin('skills', 'incompatible port', '#!/bin/sh\necho headless; echo "$1"\n')
+        incompatible = self.plan['pins']['skills']
         self.pin('skills', 'new local')
         fork = self.plan['pins']['skills']
-        for port in (None, Port(fork, False, True), Port(fork, True, False), Port(key[1], True, True)):
+        for port in (None, Port(fork, False, True), Port(fork, True, False),
+                     Port(key[1], True, True), Port(incompatible, True, True)):
             self.ports[key] = port
             self.assertEqual(self.up.poll(), 'Waiting', self.up.failure)
             self.assertEqual(self.up.blocker, 'Fork')
@@ -331,6 +334,19 @@ class PairedRollout(Fixture):
         self.assertEqual(self.up.poll(), 'Current', self.up.failure)
         self.assertEqual((self.active / 'skills/prompts/owner.md').read_text(), 'new local')
         self.assertEqual((self.active / 'dotfiles/docket/install').read_text(), 'local')
+
+    def test_source_must_be_a_repository_root(self):
+        repo = self.repos['dotfiles']
+        nested = repo / 'nested'
+        nested.mkdir()
+        (nested / 'docket').mkdir()
+        for file in ('install', 'prerequisites'):
+            (nested / 'docket' / file).write_text('wrong source')
+        self.pin('dotfiles', 'new')
+        self.target = self.declare(3)
+        self.repos['dotfiles'] = nested
+        self.assertEqual(self.up.poll(), 'Retry')
+        self.assertFalse(self.active.exists())
 
     def test_guard_rechecked_at_click(self):
         self.assertEqual(self.up.poll(), 'Current')
