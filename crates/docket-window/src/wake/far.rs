@@ -126,7 +126,7 @@ impl Track {
                 || p.sections.steps.error.is_some()
                 || p.sections.questions.error.is_some()
                 || p.sections.pulls.error.is_some()
-                || matches!(c.presence, docket_core::remote::Presence::Offline)
+                || c.presence.incomplete()
             {
                 continue;
             }

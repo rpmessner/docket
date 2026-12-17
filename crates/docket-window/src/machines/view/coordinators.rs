@@ -109,7 +109,7 @@ fn summary(c: &Coordinator, role: &str, name: &str, project: &str, age: &str) ->
         Presence::Missing => format!("No {} running on {name}.", role.to_lowercase()),
         Presence::Live { .. } => format!("{role}: {project}"),
         Presence::Ended { .. } => format!("{role} ended · {age} ago"),
-        Presence::Trouble { reason } => format!("{role}: {reason}"),
+        Presence::Trouble { reason, .. } => format!("{role}: {reason}"),
         Presence::Choose => "Choose a coordinator on the Work approvals tab".into(),
     };
     if c.covered.is_some() {

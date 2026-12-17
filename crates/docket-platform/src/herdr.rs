@@ -1,4 +1,4 @@
-//! Dock launches lack the per-user Herdr links and Homebrew directories.
+//! Dock launches and non-login SSH shells may lack the per-user Herdr links.
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -7,11 +7,21 @@ use std::{
 };
 
 /// A search path only for Herdr children requiring passive status probes.
-/// Other hosts keep their existing client and launcher environment.
+/// Linux SSH reads need the same search path, not the macOS app probes.
 /// # Errors
 /// Returns an error if a search directory cannot be encoded in PATH.
 pub fn desktop_path() -> io::Result<Option<OsString>> {
     if !cfg!(target_os = "macos") {
+        return Ok(None);
+    }
+    client_path()
+}
+
+/// Search path for hc and the far coordinator launcher only.
+/// # Errors
+/// Returns an error if a search directory cannot be encoded in PATH.
+pub fn client_path() -> io::Result<Option<OsString>> {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
         return Ok(None);
     }
     search_path(

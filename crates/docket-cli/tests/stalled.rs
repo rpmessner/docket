@@ -520,7 +520,7 @@ esac"#,
     }
 
     #[test]
-    fn dock_finds_the_user_client_only_on_mac() {
+    fn stripped_path_finds_the_user_client_on_linux_and_mac() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
@@ -529,7 +529,7 @@ esac"#,
         fs::rename(root.join("hc"), bin.join("hc")).unwrap();
         fs::File::create(root.join("live")).unwrap();
         let capacity = run(root, &["capacity", "--json"]);
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
             assert!(capacity.contains(r#""running":1"#), "{capacity}");
             assert!(capacity.contains("docket-dnc.37.3"), "{capacity}");
         } else {
