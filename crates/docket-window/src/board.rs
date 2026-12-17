@@ -658,6 +658,7 @@ impl Theme {
                 .id("finished")
                 .when(!inline, |d| d.track_scroll(&shell.scroll.finished))
                 .overflow_x_scroll()
+                .on_scroll(docket_platform::keep_horizontal_scroll)
                 .whitespace_nowrap()
                 .text_xs()
                 .text_color(rgb(self.muted))

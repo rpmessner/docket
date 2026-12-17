@@ -252,6 +252,14 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'s
     }
     cmd.args(["--headless", "--json"]);
     match (&c.presence, r.op.as_str(), &r.args) {
+        (Presence::Live { address }, "start_chat", Args::Address { address: expected })
+            if !r.project.is_empty()
+                && c.chat.is_none()
+                && address == expected
+                && terminal_id(address) =>
+        {
+            cmd.args(["--expect", address]);
+        }
         (Presence::Missing, "start", Args::Empty {}) => (),
         (Presence::Ended { ended }, "resume", Args::Empty {}) if terminal_id(&ended.address) => {
             cmd.args(["--resume-from", &ended.address]);
@@ -325,6 +333,7 @@ pub(super) fn execute(config: &Config, r: &Request) -> Outcome {
         }
     };
     if terminal_id(&address)
+        && !matches!(&c.presence, Presence::Live { address: before } if *before != address)
         && let Ok(latest) = Config::read()
         && let Some(after) = Coordinator::observe(&latest, &herdr::snapshot(), &r.project)
         && after.group == c.group
@@ -335,7 +344,11 @@ pub(super) fn execute(config: &Config, r: &Request) -> Outcome {
             at: now(),
             version: after.version,
             notice: Notice::None,
-            address: Some(address),
+            address: if r.op == "start_chat" {
+                chat
+            } else {
+                Some(address)
+            },
         };
     }
     Outcome::Refused {

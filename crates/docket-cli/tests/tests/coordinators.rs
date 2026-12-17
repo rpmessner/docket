@@ -38,8 +38,9 @@ case "$1 $2" in
  'ls --all') test ! -f offline; if test -f ended && test "$4" = role=coordinator; then echo '{"terminals":[{"address":"t7","state":"finished"}]}'; else echo '{"terminals":[]}'; fi ;;
  'get t7') printf '{"state":"finished","address":"t7","exit_code":129,"finished_ms":123,"cwd":"%s/sample project","labels":{"role":"coordinator"}}' "$HOME" ;;
  'get t9') printf '{"state":"live","address":"t9","cwd":"%s/sample project","labels":{"role":"coordinator"}}' "$HOME" ;;
+ 'get t10') printf '{"state":"live","address":"t10","cwd":"%s/sample project","labels":{"role":"coordinator"},"status":{"app":"pi","state":"idle"},"foreground":{"name":"pi"}}' "$HOME" ;;
  'get t6') printf '{"state":"live","address":"t6","cwd":"%s/sample project","labels":{"role":"owner-chat"}}' "$HOME" ;;
- 'ls --json') if test -f paired; then echo '{"terminals":[{"address":"t8","state":"live"},{"address":"t6","state":"live"}]}'; elif test -f blocked; then echo '{"terminals":[{"address":"t8","state":"live"},{"address":"t9","state":"live"}]}'; elif test -f live; then echo '{"terminals":[{"address":"t8","state":"live"}]}'; else echo '{"terminals":[]}'; fi ;;
+ 'ls --json') if test -f swapped; then echo '{"terminals":[{"address":"t10","state":"live"},{"address":"t6","state":"live"}]}'; elif test -f paired; then echo '{"terminals":[{"address":"t8","state":"live"},{"address":"t6","state":"live"}]}'; elif test -f blocked; then echo '{"terminals":[{"address":"t8","state":"live"},{"address":"t9","state":"live"}]}'; elif test -f live; then echo '{"terminals":[{"address":"t8","state":"live"}]}'; else echo '{"terminals":[]}'; fi ;;
  'get t8'|'label t8')
     if test "$1" = label; then test "$3" = role=coordinator; echo label >> calls; touch chosen; fi
     role=coordinator; dir="$HOME/sample project"
@@ -57,6 +58,9 @@ esac"#,
 if test "$1" = --pair; then touch paired; shift; fi
 test "$1" = --headless && test "$2" = --json || exit 2
 shift 2
+if test -f live; then
+  test "$1" = --expect; test "$2" = t8; shift 2
+fi
 if test -f ended; then
   if test "$1" = --fresh; then shift; else test "$1" = --resume-from; test "$2" = t7; shift 2; fi
 fi
@@ -68,7 +72,9 @@ if test -f global; then test ! -f paired; echo '{"address":"t8"}'; exit 0; fi
 test -f paired || exit 2
 chat=t6
 if test -f mismatch; then chat=t9; fi
-printf '{"coordinator":{"address":"t8","role":"coordinator"},"chat":{"address":"%s","role":"owner-chat"}}' "$chat""#,
+coordinator=t8
+if test -f swap; then touch swapped; coordinator=t10; fi
+printf '{"coordinator":{"address":"%s","role":"coordinator"},"chat":{"address":"%s","role":"owner-chat"}}' "$coordinator" "$chat""#,
     );
 }
 fn request(root: &Path, op: &str, global: bool) -> Request {
@@ -127,6 +133,68 @@ fn start_is_verified_and_never_replayed() {
     req.id = remote::random_id().unwrap();
     assert!(matches!(act(root, &req).outcome, Outcome::Changed { .. }));
     assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "start\n");
+}
+#[test]
+fn start_chat_pins_the_reviewed_coordinator_and_receipts_the_chat_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(root);
+    File::create_new(root.join("live")).unwrap();
+    let mut req = request(root, "start_chat", false);
+    req.args = Args::Address {
+        address: "t9".into(),
+    };
+    assert!(matches!(act(root, &req).outcome, Outcome::Refused { .. }));
+    assert!(!root.join("paired").exists());
+    req.id = remote::random_id().unwrap();
+    req.args = Args::Address {
+        address: "t8".into(),
+    };
+    let receipt = act(root, &req);
+    let Outcome::Confirmed { address, .. } = &receipt.outcome else {
+        panic!("{receipt:?}")
+    };
+    assert_eq!(address.as_deref(), Some("t6"));
+    assert_eq!(
+        act(root, &req).outcome,
+        Outcome::Duplicate {
+            original: Box::new(receipt)
+        }
+    );
+    let mut paired = request(root, "start_chat", false);
+    paired.args = req.args;
+    assert!(matches!(
+        act(root, &paired).outcome,
+        Outcome::Refused { .. }
+    ));
+    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "start\n");
+}
+#[test]
+fn start_chat_cannot_create_or_replace_a_coordinator() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(root);
+    let mut req = request(root, "start_chat", false);
+    req.args = Args::Address {
+        address: "t8".into(),
+    };
+    assert!(matches!(act(root, &req).outcome, Outcome::Refused { .. }));
+    assert!(!root.join("paired").exists());
+    File::create_new(root.join("live")).unwrap();
+    File::create_new(root.join("swap")).unwrap();
+    let mut live = request(root, "start_chat", false);
+    live.args = req.args;
+    assert!(matches!(act(root, &live).outcome, Outcome::Refused { .. }));
+    assert!(root.join("swapped").exists());
+    let observed = read(root, &[]);
+    let c = observed.coordinator(&live.project).unwrap();
+    assert_eq!(
+        c.presence,
+        Presence::Live {
+            address: "t10".into()
+        }
+    );
+    assert_eq!(c.chat.as_deref(), Some("t6"));
 }
 #[test]
 fn mismatched_launch_is_not_confirmed() {
