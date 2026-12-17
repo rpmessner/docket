@@ -157,6 +157,33 @@ fn capture(session: &mut Session, width: u16, name: &str) {
 }
 
 #[test]
+fn far_reader_approval() {
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 920.);
+        let mut repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+        repo.edit_go("test-1", true, Some(docket_core::Role::Owner))
+            .unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.selected = Some("work_mac".into());
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.limit_fixture(&repo);
+        });
+        s.draw();
+        s.hit("Tickets");
+        s.hit("List");
+        s.hit("Open project-a test-1.1");
+        s.hit("Approval");
+        s.hit("Approve separately");
+        let req = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.machines.intent());
+        let req: docket_core::remote::Request = serde_json::from_str(&req).unwrap();
+        assert_eq!(req.op, "mark_go");
+        assert_eq!(req.target, "test-1.1");
+    }
+}
+
+#[test]
 fn far_timeline_tools() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 820.);

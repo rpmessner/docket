@@ -208,12 +208,7 @@ impl Repository {
         undo: Option<&WorkUndo>,
     ) -> Result<Option<Edit>, RepositoryError> {
         let id = r.target.as_str();
-        let bad = || {
-            invalid(
-                store,
-                "Review the ticket and selection before trying again.",
-            )
-        };
+        let bad = || invalid(store, "Review the ticket and selection first.");
         if live.contains(id) {
             return Err(invalid(store, "Build active. Wait for it to finish."));
         }
@@ -269,6 +264,15 @@ impl Repository {
                 if ticket.is_backlogged() && !self.conflicts.contains(id) =>
             {
                 (Triage::MarkGo, "")
+            }
+            ("mark_go", Args::Empty {})
+                if matches!(
+                    ticket.decision(),
+                    crate::Decision::Go(crate::Approval::Inherited { .. })
+                ) && !self.conflicts.contains(id) =>
+            {
+                self.edit_go_locked(store, id, true, Some(crate::Role::Owner))?;
+                return Ok(None);
             }
             ("mark_go", Args::Empty {}) => {
                 return self

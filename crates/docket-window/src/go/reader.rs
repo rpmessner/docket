@@ -14,6 +14,17 @@ pub(super) enum Choice {
     Move,
 }
 
+struct Panel<'a> {
+    id: &'a str,
+    items: &'static [Choice],
+    complete: bool,
+    far: Option<crate::machines::Work>,
+    label: String,
+    color: u32,
+    sign: Option<Icon>,
+    lock: Option<&'static str>,
+    open: bool,
+}
 impl Choice {
     fn label(self) -> &'static str {
         match self {
@@ -147,6 +158,89 @@ impl Shell {
             Some(true) => Some("Both actions are locked during a build."),
             Some(false) => None,
         };
+        let panel = self.approval_panel(
+            Panel {
+                id,
+                items: choices(ticket),
+                complete: docket_core::work_approval::check(ticket).gaps.is_empty(),
+                far: None,
+                label,
+                color,
+                sign,
+                lock,
+                open,
+            },
+            t,
+            cx,
+        );
+        self.reader_feedback(panel, repo, id, t, cx)
+    }
+
+    pub(crate) fn far_reader_approval(
+        &self,
+        row: &docket_core::remote::TicketRow,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        use Choice::{Approve, Move, Remove, Separate};
+        if row.status == "closed" {
+            return None;
+        }
+        let id = &row.id;
+        let target = self.machines.work_control(id)?;
+        let (label, color, sign, items): (String, _, _, &'static [Choice]) =
+            match row.approved_by.as_ref() {
+                Some(source) if source == id => (
+                    "Approved".into(),
+                    t.colors[1],
+                    Some(Icon::Approved),
+                    &[Remove, Move],
+                ),
+                Some(source) => (
+                    format!("Approved through epic {source}"),
+                    t.colors[1],
+                    Some(Icon::Approved),
+                    &[Separate, Move],
+                ),
+                None if row.backlogged? => ("Backlog".into(), t.muted, None, &[Approve]),
+                None => (
+                    "Not decided".into(),
+                    t.needs_you,
+                    Some(Icon::Square),
+                    &[Approve, Move],
+                ),
+            };
+        let lock = (!target.enabled).then_some("Check build state and refresh before acting.");
+        Some(self.approval_panel(
+            Panel {
+                id,
+                items,
+                complete: row.complete?,
+                far: Some(target),
+                label,
+                color,
+                sign,
+                lock,
+                open: self.machines.reader_menu(id),
+            },
+            t,
+            cx,
+        ))
+    }
+
+    fn approval_trigger(panel: &Panel<'_>, t: Theme, cx: &Context<Self>) -> Div {
+        let Panel {
+            id,
+            items,
+            complete,
+            far,
+            lock,
+            open,
+            ..
+        } = panel;
+        let open = *open;
+        let remote = far.is_some();
+        let menu_id = id.to_string();
         let button = kit::control(
             t,
             "reader-approval",
@@ -159,8 +253,15 @@ impl Shell {
         .w(px(132.))
         .justify_between()
         .border_color(rgb(t.accent))
-        .on_click(cx.listener(|s, _, _, cx| s.toggle_approval(cx)));
-        let trigger = div()
+        .on_click(cx.listener(move |s, _, _, cx| {
+            if remote {
+                s.machines.set_reader_menu((!open).then(|| menu_id.clone()));
+                cx.notify();
+            } else {
+                s.toggle_approval(cx);
+            }
+        }));
+        div()
             .relative()
             .flex_none()
             .child(button)
@@ -172,14 +273,39 @@ impl Shell {
                         .bottom_0()
                         .w(px(184.))
                         .pb(px(36.))
-                        .on_mouse_down_out(cx.listener(|s, _, _, cx| {
-                            s.go.menu = None;
+                        .on_mouse_down_out(cx.listener(move |s, _, _, cx| {
+                            if remote {
+                                s.machines.set_reader_menu(None);
+                            } else {
+                                s.go.menu = None;
+                            }
                             cx.notify();
                         }))
-                        .child(Self::approval_items(ticket, lock.is_some(), t, cx)),
+                        .child(Self::approval_items(
+                            id,
+                            items,
+                            *complete,
+                            far.as_ref(),
+                            lock.is_some(),
+                            t,
+                            cx,
+                        )),
                 ))
-            });
-        let panel = div()
+            })
+    }
+    fn approval_panel(&self, panel: Panel<'_>, t: Theme, cx: &Context<Self>) -> Div {
+        let trigger = Self::approval_trigger(&panel, t, cx);
+        let Panel {
+            id,
+            items,
+            far,
+            label,
+            color,
+            sign,
+            lock,
+            ..
+        } = panel;
+        div()
             .flex_none()
             .flex()
             .flex_col()
@@ -220,16 +346,22 @@ impl Shell {
                                 )
                             }),
                     )
-                    .child(if choices(ticket).contains(&Choice::Move) {
-                        Self::reader_actions(id, trigger, lock.is_some(), t, cx)
+                    .child(if items.contains(&Choice::Move) {
+                        Self::reader_actions(id, trigger, lock.is_some(), far, t, cx)
                     } else {
                         trigger
                     }),
-            );
-        self.reader_feedback(panel, repo, id, t, cx)
+            )
     }
 
-    fn reader_actions(id: &str, trigger: Div, locked: bool, t: Theme, cx: &Context<Self>) -> Div {
+    fn reader_actions(
+        id: &str,
+        trigger: Div,
+        locked: bool,
+        far: Option<crate::machines::Work>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let state = if locked {
             kit::State::Disabled
         } else {
@@ -249,7 +381,11 @@ impl Shell {
                 button.map(crate::hit!(Choice::Move.label()))
             } else {
                 button.on_click(cx.listener(move |s, _, w, cx| {
-                    s.choose_approval(id.clone(), Choice::Move, t, w, cx);
+                    if let Some(target) = &far {
+                        target.prompt(s, true, t, w, cx);
+                    } else {
+                        s.choose_approval(id.clone(), Choice::Move, t, w, cx);
+                    }
                 }))
             })
             .child(trigger)
@@ -259,28 +395,56 @@ impl Shell {
         button: gpui::Stateful<Div>,
         id: &str,
         choice: Choice,
+        far: Option<crate::machines::Work>,
         t: Theme,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let click_id = id.to_owned();
-        let key_id = id.to_owned();
+        let id = id.to_owned();
+        let select = move |s: &mut Shell, w: &mut gpui::Window, cx: &mut Context<Shell>| {
+            if let Some(target) = &far {
+                if !s.machines.reader_menu(&id) {
+                    return;
+                }
+                s.machines.set_reader_menu(None);
+                target.send(
+                    s,
+                    if choice == Choice::Remove {
+                        "clear_go"
+                    } else {
+                        "mark_go"
+                    },
+                    docket_core::remote::Args::Empty {},
+                    cx,
+                );
+            } else {
+                s.choose_approval(id.clone(), choice, t, w, cx);
+            }
+        };
+        let click = select.clone();
         button
             .focusable()
             .tab_stop(true)
             .focus_visible(|row| row.bg(rgb(t.border)).text_color(rgb(t.accent)))
             .on_click(cx.listener(move |s, _, w, cx| {
-                s.choose_approval(click_id.clone(), choice, t, w, cx);
+                click(s, w, cx);
             }))
             .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
                 if activate(e) {
-                    s.choose_approval(key_id.clone(), choice, t, w, cx);
+                    select(s, w, cx);
                     cx.stop_propagation();
                 }
             }))
     }
 
-    fn approval_items(ticket: &Ticket, locked: bool, t: Theme, cx: &Context<Self>) -> Div {
-        let complete = docket_core::work_approval::check(ticket).gaps.is_empty();
+    fn approval_items(
+        id: &str,
+        items: &[Choice],
+        complete: bool,
+        far: Option<&crate::machines::Work>,
+        locked: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let mut menu = div()
             .flex()
             .flex_col()
@@ -292,7 +456,7 @@ impl Shell {
             .rounded_md()
             .shadow_lg()
             .map(crate::hit!("approval overlay"));
-        for &choice in choices(ticket) {
+        for &choice in items {
             if choice == Choice::Move {
                 continue;
             }
@@ -310,8 +474,9 @@ impl Shell {
             } else {
                 Self::bind_choice(
                     item.cursor_pointer().hover(|row| row.bg(rgb(t.border))),
-                    &ticket.id,
+                    id,
                     choice,
+                    far.cloned(),
                     t,
                     cx,
                 )

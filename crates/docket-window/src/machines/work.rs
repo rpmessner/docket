@@ -17,6 +17,7 @@ pub(crate) struct Work {
 }
 #[derive(Clone, Default)]
 pub(super) struct Tools {
+    menu: Option<String>,
     groups: std::collections::BTreeMap<String, gpui::FocusHandle>,
     hover: Option<String>,
     focus: Option<String>,
@@ -128,6 +129,15 @@ impl Machines {
             .as_ref()
             .and_then(|(_, e)| e.as_ref())
             .is_some_and(|e| e.read(cx).focus.is_focused(w))
+    }
+    pub(crate) fn reader_menu(&self, id: &str) -> bool {
+        self.session()
+            .is_some_and(|s| s.tools.menu.as_deref() == Some(id))
+    }
+    pub(crate) fn set_reader_menu(&mut self, id: Option<String>) {
+        if let Some(s) = self.session_mut() {
+            s.tools.menu = id;
+        }
     }
     pub(crate) fn tool_focus(&self, id: &str) -> Option<&gpui::FocusHandle> {
         self.session()?.tools.groups.get(id)

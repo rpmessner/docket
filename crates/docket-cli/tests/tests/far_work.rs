@@ -227,6 +227,46 @@ fn epic_reopens_reviewed_children_only() {
 }
 
 #[test]
+fn inherited_work_can_be_approved_separately() {
+    let tmp = machine();
+    let root = tmp.path();
+    let dir = root.join("sample project/tickets");
+    let text = ticket(root);
+    seed(
+        dir.join("app-1.md"),
+        text.replace("type: task", "type: epic"),
+    )
+    .unwrap();
+    seed(
+        dir.join("app-2.md"),
+        text.replace("app-1", "app-2")
+            .replace("parent: null", "parent: app-1"),
+    )
+    .unwrap();
+    docket_core::Repository::load(&root.join("sample project"))
+        .unwrap()
+        .edit_go("app-1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    let data = read(root, &[]);
+    let child = data
+        .projects
+        .first()
+        .unwrap()
+        .sections
+        .go
+        .rows
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|r| r.id == "app-2")
+        .unwrap();
+    assert_eq!(child.approved_by.as_deref(), Some("app-1"));
+    save(root, "mark_go", "app-2", Args::Empty {});
+    save(root, "clear_go", "app-1", Args::Empty {});
+    save(root, "clear_go", "app-2", Args::Empty {});
+}
+
+#[test]
 fn builds_guard_withdrawals_and_undo() {
     let tmp = machine();
     let root = tmp.path();

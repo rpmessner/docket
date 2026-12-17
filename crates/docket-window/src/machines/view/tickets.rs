@@ -206,6 +206,31 @@ impl<'a> View<'a> {
             .id("far-ticket-reader")
             .track_scroll(&self.s.reader_scroll)
             .overflow_y_scroll();
+        let approval = projects
+            .iter()
+            .find(|p| {
+                p.key == sel.project
+                    && Some(&p.key) == self.s.prefs.page.project.as_ref()
+                    && sel.document.is_none()
+            })
+            .and_then(|p| {
+                p.sections
+                    .tickets
+                    .as_ref()?
+                    .rows
+                    .as_ref()?
+                    .iter()
+                    .find(|r| r.id == sel.ticket)
+            })
+            .and_then(|r| self.shell.far_reader_approval(r, self.t, self.cx));
+        let drawer = div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .min_w_0()
+            .flex_1()
+            .child(drawer)
+            .children(approval);
         if wide {
             page.child(
                 div()
@@ -396,6 +421,18 @@ impl<'a> View<'a> {
                             .listener(move |shell, _, _, cx| shell.machine_page(next.clone(), cx)),
                     ),
             );
+            if self.finder == Finder::Backlog
+                && item.backlogged == Some(true)
+                && self.s.prefs.page.project.as_ref() == Some(&p.key)
+                && let Some(target) = self.shell.machines.work_control(&item.id)
+            {
+                cards = cards.child(row().justify_end().child(target.button(
+                    "Bring back",
+                    "bring_back",
+                    self.t,
+                    self.cx,
+                )));
+            }
         }
         cards
     }
