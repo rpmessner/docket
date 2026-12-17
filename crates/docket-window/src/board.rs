@@ -56,7 +56,7 @@ impl Item for Project {
     fn group(&self) -> EpicGroup {
         self.summary.group
     }
-    fn content(&self, t: Theme) -> Div {
+    fn content(&self, t: Theme, badge: Option<Div>) -> Div {
         let row = div().flex().items_center().gap_1();
         let title = if self.id.is_none() {
             "No epic".to_owned()
@@ -79,6 +79,7 @@ impl Item for Project {
                 )
                 .map(crate::hit!(format!("Reveal number {id}")))
                 .child(crate::number::beside_number(id, t))
+                .children(badge)
         });
         if self.group() == EpicGroup::Finished {
             return row
@@ -239,7 +240,10 @@ impl Shell {
                 .child(map.map_bar(t, cx))
                 .children(self.epic_message(repo, t, cx))
                 .child(map.tiles(&projects, self.ticket_width(), t, cx, |p| {
-                    self.finished_action(repo, p.id(), t, cx)
+                    (
+                        self.coverage_chip(repo, p.id(), t),
+                        self.finished_action(repo, p.id(), t, cx),
+                    )
                 }))
         } else {
             t.board(&self.dashboard(repo), repo, self, false, cx)
@@ -278,12 +282,9 @@ impl Shell {
                         .child(self.graph.map.group_rows(
                             &tiles,
                             |p| {
-                                div().child(p.content(t)).children(self.finished_action(
-                                    repo,
-                                    p.id(),
-                                    t,
-                                    cx,
-                                ))
+                                div()
+                                    .child(p.content(t, self.coverage_chip(repo, p.id(), t)))
+                                    .children(self.finished_action(repo, p.id(), t, cx))
                             },
                             &repo.root,
                             None,
@@ -576,7 +577,7 @@ impl Theme {
             && row.done != row.total
             && included(&row)
         {
-            board_view = board_view.child(self.project(row, &repo.root, cx));
+            board_view = board_view.child(self.project(row, repo, shell, cx));
         } else {
             rows = rows.children(
                 board
@@ -584,7 +585,7 @@ impl Theme {
                     .iter()
                     .filter(included)
                     .filter(|r| r.done != r.total)
-                    .map(|row| self.project(row, &repo.root, cx)),
+                    .map(|row| self.project(row, repo, shell, cx)),
             );
         }
         board_view.child(headings).child(rows)
@@ -625,7 +626,7 @@ impl Theme {
             .bg(rgb(self.chrome))
             .px_2()
             .mt_2()
-            .child(self.project(row, &repo.root, cx))
+            .child(self.project(row, repo, shell, cx))
             .children(
                 row.epic_id
                     .and_then(|id| shell.finished_action(repo, id, self, cx))
@@ -716,7 +717,13 @@ impl Theme {
         }
     }
 
-    fn project(self, row: &Row<'_>, root: &std::path::Path, cx: &Context<Shell>) -> Div {
+    fn project(
+        self,
+        row: &Row<'_>,
+        repo: &docket_core::Repository,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> Div {
         let mut bar = div()
             .flex()
             .h(px(BAR_HEIGHT))
@@ -763,9 +770,10 @@ impl Theme {
         let mut heading = columns().py_1().items_center();
         if let Some(id) = row.epic_id {
             let id = id.to_owned();
-            let root = root.to_owned();
+            let root = repo.root.clone();
             heading = heading.child(
                 title
+                    .children(shell.coverage_chip(repo, &id, self))
                     .id(SharedString::from(id.clone()))
                     .map(|row| crate::number::rail_reveal(row, &id, self))
                     .cursor_pointer()

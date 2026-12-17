@@ -165,6 +165,7 @@ pub(super) struct Model {
     pub limits: docket_core::capacity::Limits,
     pub routing: docket_core::coordinator::Config,
     pub routes: BTreeMap<PathBuf, docket_core::coordinator::link::Link>,
+    pub initiatives: BTreeMap<PathBuf, BTreeMap<String, docket_core::coordinator::link::Link>>,
     pub scopes: BTreeMap<PathBuf, BTreeMap<String, docket_core::coordinator::Route>>,
     pub global: docket_core::coordinator::global::Global,
     pub watched_contacts: BTreeMap<PathBuf, docket_core::coordinator::PullContact>,
@@ -228,6 +229,24 @@ impl Model {
         let snapshot = docket_core::herdr::window_snapshot();
         self.global = self.routing.global(&snapshot);
         self.routes = self.routing.links(&snapshot);
+        self.initiatives = self
+            .active_projects()
+            .filter_map(|(_, checkout)| {
+                let repo = checkout.readable()?;
+                let ids = repo
+                    .list(None, Some("epic"))
+                    .into_iter()
+                    .filter(|ticket| {
+                        ticket.parent.is_none() && ticket.status() != docket_core::Status::Closed
+                    })
+                    .map(|ticket| ticket.id.clone())
+                    .collect();
+                Some((
+                    repo.root.clone(),
+                    self.routing.initiative_links(&repo.root, ids, &snapshot),
+                ))
+            })
+            .collect();
         self.scopes = self.routing.notice_scopes(&snapshot);
         self.watched_contacts = self.routing.watched_contacts(&snapshot);
         snapshot

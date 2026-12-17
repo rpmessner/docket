@@ -1,4 +1,5 @@
 mod global;
+mod initiative;
 mod start;
 use crate::{Shell, selection::Pane::Go as GoText, theme::Theme};
 use docket_core::coordinator::link::{Event, Link, Session, State};
@@ -15,6 +16,8 @@ pub(super) struct Actions {
     global_error: Option<String>,
     choosing: BTreeMap<PathBuf, Result<(), String>>,
     pending: BTreeMap<PathBuf, State>,
+    scoped_pending: BTreeMap<(PathBuf, String), State>,
+    scoped_errors: BTreeMap<(PathBuf, String), (docket_core::coordinator::Route, String)>,
     errors: BTreeMap<PathBuf, (Event, String)>,
     visible: Option<PathBuf>,
     checking: Option<gpui::Task<()>>,

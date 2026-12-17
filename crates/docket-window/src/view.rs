@@ -387,6 +387,9 @@ impl Shell {
         }
         let status = if self.all_projects() || self.checkout_root().is_none() {
             self.global_control(t, cx)
+        } else if let Some(line) = self.initiative_line(t, cx) {
+            footer = footer.h(px(58.));
+            Some(line)
         } else {
             self.connection_controls(self.checkout_root()?, t, cx)
         };

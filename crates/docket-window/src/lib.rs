@@ -449,19 +449,32 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
-                let config = match this.update(cx, |shell, _| {
-                    shell.model.as_ref().map(|m| m.routing.clone())
+                let (config, ids) = match this.update(cx, |shell, _| {
+                    shell.model.as_ref().map(|m| {
+                        let ids = m
+                            .initiatives
+                            .iter()
+                            .map(|(root, links)| (root.clone(), links.keys().cloned().collect()))
+                            .collect::<Vec<_>>();
+                        (m.routing.clone(), ids)
+                    })
                 }) {
                     Ok(Some(config)) => config,
                     Ok(None) => continue,
                     Err(_) => break,
                 };
-                let (global, routes, scopes, watched_contacts, builds) = cx
+                let (global, routes, initiatives, scopes, watched_contacts, builds) = cx
                     .background_spawn(async move {
                         let snapshot = docket_core::herdr::window_snapshot();
                         (
                             config.global(&snapshot),
                             config.links(&snapshot),
+                            ids.into_iter()
+                                .map(|(root, ids)| {
+                                    let links = config.initiative_links(&root, ids, &snapshot);
+                                    (root, links)
+                                })
+                                .collect(),
                             config.notice_scopes(&snapshot),
                             config.watched_contacts(&snapshot),
                             snapshot,
@@ -479,11 +492,13 @@ impl Shell {
                             && (changed
                                 || model.global != global
                                 || model.routes != routes
+                                || model.initiatives != initiatives
                                 || model.scopes != scopes
                                 || model.watched_contacts != watched_contacts)
                         {
                             model.global = global;
                             model.routes = routes;
+                            model.initiatives = initiatives;
                             model.scopes = scopes;
                             model.watched_contacts = watched_contacts;
                             shell.wake_ready(cx);
@@ -491,10 +506,12 @@ impl Shell {
                             cx.notify();
                         } else if cleared
                             || !shell.wakes.is_empty()
-                            || shell
-                                .model
-                                .as_ref()
-                                .is_some_and(|m| m.routes.values().any(|l| l.ended.is_some()))
+                            || shell.model.as_ref().is_some_and(|m| {
+                                m.routes
+                                    .values()
+                                    .chain(m.initiatives.values().flat_map(|links| links.values()))
+                                    .any(|l| l.ended.is_some())
+                            })
                         {
                             // Warnings and relative times can change without a route change.
                             cx.notify();

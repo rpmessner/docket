@@ -1,0 +1,290 @@
+use super::{Session, sample_with};
+use crate::pulls::tests::stub;
+use std::{env, fs, io::Write, path::PathBuf, time::SystemTime};
+
+const DATA: [super::Epic<'static>; 6] = {
+    let mut data = super::DATA;
+    data[0].0 = "q4a";
+    data[1].0 = "dnc.37";
+    data[1].1 = "Search archived projects";
+    data[1].2 = "rrbdw";
+    data[1].3[0] = "Include archived notes in offline search results";
+    data[1].3[4] = "Index archived projects in the background";
+    data[3].1 = "Review notifications";
+    data[5].1 =
+        "Keep keyboard focus on the last active project when switching between remote workspaces";
+    data[5].2 = "ddwdd";
+    data
+};
+
+fn proposal(id: &str, text: String) -> String {
+    if id != "docket-dnc.37.17" {
+        return text;
+    }
+    text.replace("Find archived notes.","Find notes from archived projects without reopening them or connecting to the server.")
+        .replace("Search skips them.","Archiving a project removes its notes from search. That hides past decisions when you need them during a review.")
+        .replace("Search index.","Keep archived notes in the local index. Mark each result with the project it came from.")
+        .replace("Sorting.","The project picker still hides archived projects. Search results keep their current order.")
+        .replace("Search for an archived note and see it.","Archive a project, go offline and search for a phrase from one of its notes.")
+        .replace("Larger index.","The local index takes more disk space.")
+}
+
+fn fakes() {
+    let dir = env::temp_dir();
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    writeln!(
+        fs::File::create_new(dir.join("when")).unwrap(),
+        "{}",
+        now.saturating_sub(300_000)
+    )
+    .unwrap();
+    stub(
+        &dir,
+        r#"
+read -r root < "$TMPDIR/root"
+read -r when < "$TMPDIR/when"
+case "$1 $2" in
+ 'ls --all') echo '{"terminals":[{"address":"t38","state":"finished"}]}' ;;
+ 'ls --json')
+   printf '{"terminals":[{"address":"t44","state":"live"}'
+   for n in 41 42 43 45 46; do
+     test "$n" != 42 || test ! -f "$TMPDIR/absent" || continue
+     test "$n" != 46 || test -f "$TMPDIR/started" || continue
+     printf ',{"address":"t%s","state":"live"}' "$n"
+   done
+   echo ']}' ;;
+ 'get t38') echo '{"address":"t38","state":"finished","cwd":"'"$root"'","labels":{"role":"coordinator","scope":"docket-k6f"},"exit_code":129,"finished_ms":'"$when"'}' ;;
+ 'get '*)
+   labels='"role":"coordinator"'
+   case "$2" in
+     t41) labels="$labels,"'"scope":"docket-dnc.37"' ;;
+     t43|t45) labels="$labels,"'"scope":"docket-m8p"' ;;
+     t44) labels='"role":"owner-chat"' ;;
+     t46) read -r scope < "$TMPDIR/started"; labels="$labels,\"scope\":\"$scope\"" ;;
+   esac
+   echo '{"address":"'"$2"'","state":"live","cwd":"'"$root"'","labels":{'"$labels"'},"foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"}}' ;;
+ *) exit 1 ;;
+esac"#,
+    );
+    fs::rename(dir.join("gh"), dir.join("hc")).unwrap();
+    stub(
+        &dir,
+        r#"
+echo "$*" > "$TMPDIR/action"
+test "$1" = --scope && test "$3" = --focus || exit 1
+case "$2" in
+ docket-dnc.37) test "$4 $5" = '--expect t41' || exit 1; echo 'docket: focused t41'; exit 0 ;;
+ docket-k6f) echo 'docket: last coordinator t38 ended by hang-up at 12:34'; echo 'docket: resumed t38 at t46' ;;
+ docket-v2z) echo 'docket: started at t46' ;;
+ *) exit 1 ;;
+esac
+echo "$2" > "$TMPDIR/started""#,
+    );
+    fs::rename(dir.join("gh"), dir.join("launcher")).unwrap();
+}
+
+fn fixture(view: &str, width: f32, selection: usize, before: bool) -> Session {
+    let height = match (view, width, before) {
+        ("line", 658., false) => 748.,
+        ("line", 658., true) => 734.,
+        ("line", _, false) => 777.,
+        ("line", _, true) => 763.,
+        _ => 800.,
+    };
+    let mut data = DATA;
+    data.swap(1, 4);
+    let rows = view == "lanes";
+    let mut s = sample_with(
+        width,
+        rows,
+        if rows { &data[..2] } else { &data },
+        height,
+        proposal,
+    );
+    s.app
+        .simulate_window_scale_factor_change(s.handle.into(), 1.);
+    let root = s.dir.path().join("docket");
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    writeln!(
+        fs::File::create(env::temp_dir().join("root")).unwrap(),
+        "{}",
+        root.display()
+    )
+    .unwrap();
+    if view == "absent" {
+        fs::File::create(env::temp_dir().join("absent")).unwrap();
+    }
+    s.shell.update(&mut s.app, |shell, _| {
+        let model = shell.model.as_mut().unwrap();
+        model.routing.repos = vec![root.clone()];
+        model.routing.coordinator_start = Some("launcher".into());
+        model.refresh_routes().unwrap();
+        assert_eq!(model.routes[&root].chat.as_deref(), Some("t44"));
+        model.routes.get_mut(&root).unwrap().name = Some("docket".into());
+        if before {
+            model.initiatives.clear();
+        }
+        model.limits.global = Some(8);
+        shell.builds = Some(vec![
+            "docket-dnc.37.21".into(),
+            "docket-q4a.19".into(),
+            "docket-h3j.19".into(),
+            "docket-m8p.17".into(),
+        ]);
+        if !rows {
+            shell.graph.map.highlight = Some(format!("docket-{}", DATA[selection].0));
+        }
+        if view == "line" {
+            shell.transition(crate::Event::ShowGo, None).unwrap();
+        }
+    });
+    s.draw();
+    s
+}
+
+fn shot(s: &mut Session, name: &str, width: f32) {
+    let bytes = s.shell.update(&mut s.app, |shell, cx| {
+        shell.scale = 1.;
+        shell.graph.capture_motion = Some(cx.reduce_motion());
+        let (reply, bytes) = shell.request(docket_wire::Request::Shot);
+        shell.graph.capture_motion = None;
+        assert!(!bytes.is_empty(), "{reply:?}");
+        bytes
+    });
+    assert_eq!(
+        f32::from(u16::try_from(image::load_from_memory(&bytes).unwrap().width()).unwrap()),
+        width
+    );
+    if let Some(dir) = env::var_os("INITLINE_OUT") {
+        let file = PathBuf::from(dir).join(format!("{name}.png"));
+        docket_platform::save_capture(&file, &bytes).unwrap();
+    }
+}
+
+#[test]
+fn selection_and_progress() {
+    if !crate::input_tests::wake::isolated_case(
+        "initline-selection",
+        "input_tests::board_lanes::initline::selection_and_progress",
+    ) {
+        return;
+    }
+    fakes();
+    let mut s = fixture("coverage", 658., 1, false);
+    s.hit("tile-docket-v2z");
+    s.draw();
+    assert_eq!(s.state().epic.as_deref(), Some("docket-v2z"));
+    s.bounds("Covered by the repo coordinator");
+    s.shell
+        .update(&mut s.app, |shell, _| shell.start_in_flight());
+    s.draw();
+    s.bounds("Starting coordinator…");
+    assert!(!s.visible("scope action"));
+    shot(&mut s, "starting-658", 658.);
+    s.hit("Epic map");
+    s.draw();
+    assert!(!s.visible("scope name"));
+    s.hit("tile-docket-dnc.37");
+    s.draw();
+    s.bounds("Own coordinator · Live");
+    s.bounds("scope action");
+    assert!(!env::temp_dir().join("action").exists());
+}
+
+#[test]
+fn captures() {
+    if !crate::input_tests::wake::isolated_case(
+        "initline",
+        "input_tests::board_lanes::initline::captures",
+    ) {
+        return;
+    }
+    fakes();
+    for (view, width, i) in [
+        ("line", 658., 1),
+        ("line", 1198., 2),
+        ("coverage", 658., 3),
+        ("coverage", 1198., 4),
+        ("lanes", 658., 0),
+        ("absent", 658., 3),
+    ] {
+        if env::var_os("INITLINE_OUT").is_some() {
+            let mut before = fixture(view, width, i, true);
+            shot(&mut before, &format!("{view}-{width}-before"), width);
+        }
+        let mut s = fixture(view, width, i, false);
+        let footer = s.bounds("footer panel");
+        if view == "lanes" {
+            s.bounds("cover docket-m8p");
+        } else {
+            let name = s.bounds("scope name");
+            let text = s.bounds("scope summary");
+            assert!(name.bottom() <= text.top() && text.bottom() <= footer.bottom());
+            let chip = s.bounds("4 stalled");
+            let indicator = s.bounds("build indicator");
+            assert!(chip.right() <= indicator.left() && indicator.right() <= footer.right());
+            if i == 4 {
+                assert!(!s.visible("scope action"));
+                assert!(text.right() <= chip.left());
+            } else {
+                let action = s.bounds("scope action");
+                assert!(text.right() <= action.left() && action.right() <= chip.left());
+            }
+            if view == "line" {
+                let row = s.bounds("approval row docket-dnc.37.17");
+                let badge = s.bounds("cover docket-dnc.37");
+                assert!(
+                    row.bottom() <= footer.top()
+                        && row.left() <= badge.left()
+                        && badge.right() <= row.right()
+                        && row.top() <= badge.top()
+                        && badge.bottom() <= row.bottom()
+                );
+            } else {
+                for (key, ..) in DATA {
+                    let tile = s.bounds(&format!("tile-docket-{key}"));
+                    let badge = s.bounds(&format!("cover docket-{key}"));
+                    assert!(
+                        tile.left() <= badge.left()
+                            && badge.right() <= tile.right()
+                            && tile.top() <= badge.top()
+                            && badge.bottom() <= tile.bottom()
+                            && tile.bottom() <= footer.top()
+                    );
+                }
+            }
+        }
+        shot(&mut s, &format!("{view}-{width}-after"), width);
+        if view == "absent" {
+            s.bounds("No coordinator");
+        }
+        if matches!(view, "line" | "coverage") && i != 4 {
+            s.hit("scope action");
+            s.draw();
+            let root = s.dir.path().join("docket");
+            let expect = if i == 1 { " --expect t41" } else { "" };
+            assert_eq!(
+                fs::read_to_string(env::temp_dir().join("action")).unwrap(),
+                format!(
+                    "--scope docket-{} --focus{expect} {}\n",
+                    DATA[i].0,
+                    root.display()
+                )
+            );
+            s.bounds("Own coordinator · Live");
+            if i != 1 {
+                fs::remove_file(env::temp_dir().join("started")).unwrap();
+            }
+        }
+    }
+}

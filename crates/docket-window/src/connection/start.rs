@@ -1,4 +1,4 @@
-//! One in-flight owner request per main checkout, including linked worktrees.
+//! One in-flight owner request per main checkout and scope, including linked worktrees.
 use crate::Shell;
 use docket_core::coordinator::{
     Config, Route,
@@ -89,7 +89,7 @@ pub(super) fn invoke(
     expected: Option<&str>,
     fresh: bool,
 ) -> Result<String, String> {
-    let reply = run_launcher(command, root, expected, fresh, false)?;
+    let reply = run_launcher(command, root, expected, fresh, Target::Single)?;
     if root.is_none() && !reply.starts_with("global: ") {
         return Err("Launcher did not confirm the global coordinator.".into());
     }
@@ -102,12 +102,19 @@ pub(super) fn invoke(
         .ok_or_else(|| "Start command did not report a terminal address. Check Herdr.".into())
 }
 
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Single,
+    Pair,
+    Initiative(&'a str),
+}
+
 fn run_launcher(
     command: &Path,
     root: Option<&Path>,
     expected: Option<&str>,
     fresh: bool,
-    pair: bool,
+    target: Target<'_>,
 ) -> Result<String, String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let directory = executable
@@ -123,8 +130,16 @@ fn run_launcher(
     );
     if root.is_none() {
         launcher.arg("--global");
-    } else if pair {
-        launcher.arg("--pair");
+    } else {
+        match target {
+            Target::Single => (),
+            Target::Pair => {
+                launcher.arg("--pair");
+            }
+            Target::Initiative(id) => {
+                launcher.args(["--scope", id]);
+            }
+        }
     }
     launcher.arg("--focus");
     if let Some(address) = expected {
@@ -159,30 +174,43 @@ fn run_launcher(
     String::from_utf8(output.stdout).map_err(|e| e.to_string())
 }
 
+fn confirmation<'a>(lines: &mut std::str::Lines<'a>) -> Option<(&'a str, &'a str)> {
+    let line = lines.next()?;
+    let (name, detail) = line.rsplit_once(": ")?;
+    let address = if let Some(history) = detail
+        .strip_prefix("last coordinator ")
+        .or_else(|| detail.strip_prefix("last chat "))
+    {
+        let (old, ended) = history.split_once(" ended by ")?;
+        if !ended.starts_with("hang-up at ") && !ended.starts_with("termination at ") {
+            return None;
+        }
+        let next = lines.next()?.strip_prefix(name)?.strip_prefix(": ")?;
+        next.strip_prefix(&format!("resumed {old} at "))
+            .or_else(|| next.strip_prefix("started at "))?
+    } else {
+        start_reply(line)?
+    };
+    (!name.is_empty() && docket_core::remote::terminal_id(address)).then_some((name, address))
+}
+
+fn initiative_reply<'a>(reply: &'a str, expected: Option<&'a str>) -> Result<&'a str, String> {
+    if let Some(address) = expected {
+        focus_reply(reply, address)?;
+        return Ok(address);
+    }
+    let mut lines = reply.lines();
+    confirmation(&mut lines)
+        .filter(|_| lines.next().is_none())
+        .map(|(_, address)| address)
+        .ok_or_else(|| "Launcher did not confirm the initiative coordinator.".to_owned())
+}
+
 // Live roles are printed before newly launched ones, so chat may come first.
 fn pair_reply(reply: &str) -> Option<(&str, &str)> {
     let mut lines = reply.lines();
-    let mut confirmation = || {
-        let line = lines.next()?;
-        let (name, detail) = line.rsplit_once(": ")?;
-        let address = if let Some(history) = detail
-            .strip_prefix("last coordinator ")
-            .or_else(|| detail.strip_prefix("last chat "))
-        {
-            let (old, ended) = history.split_once(" ended by ")?;
-            if !ended.starts_with("hang-up at ") && !ended.starts_with("termination at ") {
-                return None;
-            }
-            let next = lines.next()?.strip_prefix(name)?.strip_prefix(": ")?;
-            next.strip_prefix(&format!("resumed {old} at "))
-                .or_else(|| next.strip_prefix("started at "))?
-        } else {
-            start_reply(line)?
-        };
-        (!name.is_empty() && docket_core::remote::terminal_id(address)).then_some((name, address))
-    };
-    let (a, first) = confirmation()?;
-    let (b, second) = confirmation()?;
+    let (a, first) = confirmation(&mut lines)?;
+    let (b, second) = confirmation(&mut lines)?;
     if lines.next().is_some() || first == second {
         return None;
     }
@@ -193,9 +221,23 @@ fn pair_reply(reply: &str) -> Option<(&str, &str)> {
     }
 }
 
-fn launch(
+fn changed_route(before: &Link, original: &Link, expected: Option<&str>) -> Result<(), String> {
+    // A coordinator appearing before Start gets the normal catch-up, not a launch.
+    if let Some(address) = expected {
+        Err(format!(
+            "Terminal {address} is gone or no longer coordinator."
+        ))
+    } else if before.main == original.main && before.route.own_address().is_some() {
+        Ok(())
+    } else {
+        Err("Sessions changed. No start command ran.".into())
+    }
+}
+
+pub(super) fn launch(
     config: &Config,
     root: &Path,
+    initiative: Option<&str>,
     original: &Link,
     command: &Path,
     event: Event,
@@ -204,7 +246,7 @@ fn launch(
         .route
         .own_address()
         .filter(|_| event == Event::Focus);
-    let read = || config.link(root, &docket_core::herdr::window_snapshot());
+    let read = || config.link_for(root, initiative, &docket_core::herdr::window_snapshot());
     let Some(before) = read() else {
         return (None, Err(Route::NotConfigured.to_string()));
     };
@@ -212,16 +254,7 @@ fn launch(
         return (Some(before), Err("Herdr is offline.".into()));
     }
     if before.main != original.main || before.route != original.route {
-        // A coordinator appearing before Start gets the normal catch-up, not a launch.
-        let result = if let Some(address) = expected {
-            Err(format!(
-                "Terminal {address} is gone or no longer coordinator."
-            ))
-        } else if before.main == original.main && before.route.own_address().is_some() {
-            Ok(())
-        } else {
-            Err("Sessions changed. No start command ran.".into())
-        };
+        let result = changed_route(&before, original, expected);
         return (Some(before), result);
     }
     let Ok(confirmed) = step(before.state(false), event) else {
@@ -252,11 +285,20 @@ fn launch(
         }
         (observed, Err(reason))
     };
-    let reply = match run_launcher(command, Some(root), expected, fresh, true) {
+    let target = initiative.map_or(Target::Pair, Target::Initiative);
+    let reply = match run_launcher(command, Some(root), expected, fresh, target) {
         Ok(reply) => reply,
+        Err(reason) if initiative.is_some() => return (read(), Err(reason)),
         Err(reason) => return fallback(reason),
     };
-    let Some((address, chat)) = pair_reply(&reply) else {
+    let (address, chat) = if initiative.is_some() {
+        match initiative_reply(&reply, expected) {
+            Ok(address) => (address, None),
+            Err(reason) => return (read(), Err(reason)),
+        }
+    } else if let Some((address, chat)) = pair_reply(&reply) {
+        (address, Some(chat))
+    } else {
         return fallback(UPDATE.into());
     };
     if expected.is_some_and(|target| target != address) {
@@ -269,7 +311,7 @@ fn launch(
         };
         if link.main == before.main
             && link.route.own_address() == Some(address)
-            && link.chat.as_deref() == Some(chat)
+            && link.chat.as_deref() == chat
             && (expected.is_some() || matches!(link.route, Route::Label { .. }))
         {
             return (Some(link), Ok(()));
@@ -281,7 +323,10 @@ fn launch(
             return (Some(link), Err(format!("Terminal {address} is gone.")));
         }
         if started.elapsed() >= APPEARANCE_TIMEOUT {
-            if link.route.own_address() == Some(address) && link.chat.as_deref() != Some(chat) {
+            if let Some(chat) = chat
+                && link.route.own_address() == Some(address)
+                && link.chat.as_deref() != Some(chat)
+            {
                 return fallback(format!("Terminal {chat} is gone."));
             }
             return (
@@ -331,7 +376,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let (main, root, link, result) = cx
                 .background_spawn(async move {
-                    let (link, result) = launch(&config, &root, &original, &command, event);
+                    let (link, result) = launch(&config, &root, None, &original, &command, event);
                     (original.main, root, link, result)
                 })
                 .await;
