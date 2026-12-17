@@ -337,7 +337,7 @@ fn snapshot_query<T: DeserializeOwned>(hc: &Client, args: &[&str], end: Instant)
         run(hc.command().args(args), end.min(deadline), None)
     };
     match read(500) {
-        Err(err) if err.kind() == io::ErrorKind::TimedOut => read(1500),
+        Err(err) if err.kind() == io::ErrorKind::TimedOut => read(750),
         result => result,
     }
 }
