@@ -1,6 +1,8 @@
 import unittest
 
-from launch import background_pid, retained
+from unittest.mock import Mock, patch
+
+from launch import background_pid, retained, sample_background
 from run import Failed
 
 
@@ -17,6 +19,23 @@ class Launch(unittest.TestCase):
                     background_pid(81, observation)
                 self.assertEqual(str(error.exception), f'not-background {detail}')
         self.assertEqual(background_pid(81, '82 1'), 82)
+
+    @patch('launch.time.sleep')
+    @patch('launch.time.monotonic', side_effect=[0, .02, .2, .4, .6, 3.01])
+    def test_trace_does_not_retry_a_failed_first_read(self, clock, sleep):
+        trace = []
+        observe = Mock(side_effect=['81 1', '81 1', '82 1', '81 1', '81 0'])
+        with self.assertRaisesRegex(Failed, '^not-background front=docket visible=1$'):
+            sample_background(81, observe, trace)
+        self.assertEqual(trace, ['+0.02s front=docket visible=1', '+0.40s front=other visible=1',
+                                 '+0.60s front=docket visible=1', '+3.01s front=docket visible=0'])
+
+    @patch('launch.time.sleep')
+    @patch('launch.time.monotonic', side_effect=[0, .02, 3.01])
+    def test_trace_keeps_original_background_pid(self, clock, sleep):
+        trace = []
+        self.assertEqual(sample_background(81, Mock(side_effect=['82 1', '83 1']), trace), 82)
+        self.assertEqual(trace, ['+0.02s front=other visible=1', '+3.01s front=other-2 visible=1'])
 
     def test_reopen_needs_same_visible_frontmost_session(self):
         state = dict(pid=81, machine='Local', screen='Graph', tickets='Graph',
