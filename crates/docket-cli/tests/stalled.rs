@@ -762,6 +762,8 @@ esac"#,
             ("none", "building", None, 1),
             ("finished", "stalled", Some("unclaimed"), 0),
             ("scratch", "stalled", Some("unclaimed"), 0),
+            ("chat", "stalled", Some("unclaimed"), 0),
+            ("chat working", "building", None, 1),
             ("done scratch", "turn_ended", Some("turn_ended"), 0),
             ("done working", "building", None, 1),
             ("working working", "building", None, 1),
@@ -793,12 +795,17 @@ esac"#,
                 "live"
             };
             let scratch = if state == "scratch" { "1" } else { "0" };
+            let role = if state == "chat" {
+                "issue-chat"
+            } else {
+                "build"
+            };
             let native = match state {
                 "none" => "null".into(),
-                "scratch" | "finished" => r#"{"state":"working"}"#.into(),
+                "scratch" | "finished" | "chat" => r#"{"state":"working"}"#.into(),
                 _ => format!(r#"{{"state":"{state}"}}"#),
             };
-            replies.push(format!(r#"t{i}) echo '{{"state":"{life}","labels":{{"ticket":"{ROOT}","scratch":"{scratch}"}},"status":{native}}}' ;;"#));
+            replies.push(format!(r#"t{i}) echo '{{"state":"{life}","labels":{{"ticket":"{ROOT}","scratch":"{scratch}","role":"{role}"}},"status":{native}}}' ;;"#));
         }
         let script = format!(
             "#!/bin/sh\ncase \"$2\" in\n--json) echo '{{\"terminals\":[{}]}}' ;;\n{}\nesac\n",
