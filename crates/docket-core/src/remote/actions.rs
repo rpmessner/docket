@@ -85,6 +85,9 @@ pub enum Args {
         url: String,
         head: String,
     },
+    OutcomeUrl {
+        url: String,
+    },
     Address {
         address: String,
     },

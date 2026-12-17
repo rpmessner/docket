@@ -5,8 +5,10 @@ mod pulls;
 mod tickets;
 pub use actions::*;
 mod notify;
+mod outcomes;
 pub use coordinators::*;
 pub use notify::{notifications, pickup};
+pub use outcomes::{PullOutcome, outcomes};
 pub use pulls::pulls;
 pub use tickets::{Document, DocumentReply, DocumentRequest, TicketRow, tickets};
 #[cfg(test)]
@@ -64,6 +66,9 @@ pub struct Sections {
     pub step_versions: Option<std::collections::BTreeMap<String, String>>,
     pub go: Section<Work>,
     pub pulls: Section<Pull>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcomes: Option<Section<PullOutcome>>,
+    pub outcome_notifications: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

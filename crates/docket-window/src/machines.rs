@@ -5,6 +5,7 @@ mod add;
 mod decisions;
 mod focus;
 mod link;
+mod outcomes;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -135,6 +136,7 @@ struct Session {
     expanded: BTreeSet<String>,
     tools: work::Tools,
     wakes: crate::wake::far::Track,
+    outcomes: outcomes::Track,
     filtering: bool,
     document: Option<view::Document>,
     reader_scroll: ScrollHandle,
@@ -169,6 +171,7 @@ impl Session {
             expanded: BTreeSet::new(),
             tools: work::Tools::default(),
             wakes: crate::wake::far::Track::default(),
+            outcomes: outcomes::Track::default(),
             filtering: false,
             document: None,
             reader_scroll: ScrollHandle::default(),
@@ -201,6 +204,7 @@ impl Session {
         for effect in change.effects {
             match effect {
                 Effect::Invalidate => {
+                    self.outcomes = outcomes::Track::default();
                     self.invalidate_document();
                     self.generation = self.generation.wrapping_add(1);
                     self.lost.get_or_insert_with(SystemTime::now);
@@ -554,7 +558,7 @@ impl Shell {
         .detach();
     }
 
-    fn notify_ready(machine: Machine, req: docket_core::remote::Request, cx: &Context<Self>) {
+    fn notify_far(machine: Machine, req: docket_core::remote::Request, cx: &Context<Self>) {
         if cfg!(test) {
             return;
         }
@@ -575,6 +579,7 @@ impl Shell {
                 drop(this.update(cx, |shell, _| {
                     if let Some(session) = shell.machines.sessions.get_mut(&key) {
                         session.wakes.finish(&receipt);
+                        session.outcomes.finish(&receipt);
                     }
                 }));
             }
@@ -586,6 +591,7 @@ impl Shell {
             let mut lookup = self.machines.answers.lookup(&route.key);
             if let Some(session) = self.machines.sessions.get(&route.key) {
                 lookup.extend(session.wakes.lookup());
+                lookup.extend(session.outcomes.lookup());
             }
             let tickets = self
                 .machines
@@ -630,10 +636,19 @@ impl Shell {
                             if session.state == State::Connected
                                 && let Some(data) = &session.data
                             {
+                                let alerts = s
+                                    .model
+                                    .as_ref()
+                                    .is_none_or(|m| m.notifications != Some(false));
+                                for req in session.outcomes.observe(data, |row| {
+                                    if alerts {
+                                        s.alerts.far_outcome(&machine.name, row, cx);
+                                    }
+                                }) {
+                                    Self::notify_far(machine.clone(), req, cx);
+                                }
                                 for req in session.wakes.observe(data) {
-                                    if s.model
-                                        .as_ref()
-                                        .is_none_or(|m| m.notifications != Some(false))
+                                    if alerts
                                         && data
                                             .projects
                                             .iter()
@@ -643,7 +658,7 @@ impl Shell {
                                     {
                                         s.alerts.far_ready(&machine.name, &req, cx);
                                     }
-                                    Self::notify_ready(machine.clone(), req, cx);
+                                    Self::notify_far(machine.clone(), req, cx);
                                 }
                             }
                             if s.machines.current() == Some(&key) {

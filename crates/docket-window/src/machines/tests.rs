@@ -32,6 +32,8 @@ fn snapshot(questions: Vec<Question>) -> Overview {
             kind: Kind::Repos,
             coordinator: None,
             sections: Sections {
+                outcomes: Some(Section::new(Ok(vec![]))),
+                outcome_notifications: Some(true),
                 approvals: None,
                 tickets: None,
                 questions: Section::new(Ok(questions
@@ -570,6 +572,93 @@ fn ticket_history_stays_with_the_core_and_session() {
     assert!(restored.go(true));
     assert!(restored.visit(super::Page::default()));
     assert!(!restored.go(false));
+}
+
+#[test]
+fn changed_review_can_catch_up_but_uncertain_delivery_cannot() {
+    let mut track = super::outcomes::Track::default();
+    let mut data = snapshot(vec![]);
+    let mut alerts = vec![];
+    let mut alert = |row: &remote::PullOutcome| alerts.push(row.url.clone());
+    assert!(track.observe(&data, &mut alert).is_empty());
+    let url = "https://github.com/demo/alpha/pull/42";
+    data.projects.first_mut().unwrap().sections.outcomes =
+        Some(Section::new(Ok(vec![remote::PullOutcome {
+            url: url.into(),
+            op: "closed".into(),
+            closed_at: jiff::Timestamp::now().as_second(),
+            version: Some("review".into()),
+        }])));
+    let first = track.observe(&data, &mut alert).pop().unwrap();
+    assert!(track.observe(&data, &mut alert).is_empty());
+    let receipt = |id, outcome| remote::Receipt {
+        v: 1,
+        store: data.store.clone(),
+        id,
+        outcome,
+    };
+    track.finish(&receipt(
+        first.id,
+        remote::Outcome::Changed {
+            reason: "route".into(),
+        },
+    ));
+    let second = track.observe(&data, &mut alert).pop().unwrap();
+    data.receipts.push(receipt(
+        second.id,
+        remote::Outcome::Confirmed {
+            address: Some("t9".into()),
+            at: remote::now(),
+            version: second.version,
+            notice: remote::Notice::Unknown,
+        },
+    ));
+    assert!(track.observe(&data, &mut alert).is_empty());
+    assert!(track.lookup().next().is_none());
+    assert_eq!(alerts, [url]);
+}
+
+#[test]
+fn reconnect_baselines_even_the_outcomes_that_arrived_while_away() {
+    let mut s = super::Session::new(super::Preferences::default());
+    let mut data = snapshot(vec![]);
+    let poll = |s: &mut super::Session, d: &Overview| {
+        assert!(s.apply(Event::Refresh, None));
+        s.finish(s.generation, Ok(d.clone()));
+        s.outcomes.observe(s.data.as_ref().unwrap(), |_| {})
+    };
+    let outcome = |n| remote::PullOutcome {
+        url: format!("https://github.com/demo/alpha/pull/{n}"),
+        op: "merged".into(),
+        closed_at: jiff::Timestamp::now().as_second() + n,
+        version: Some("reviewed".into()),
+    };
+    let add = |data: &mut Overview, n| {
+        data.projects
+            .first_mut()
+            .unwrap()
+            .sections
+            .outcomes
+            .as_mut()
+            .unwrap()
+            .rows
+            .as_mut()
+            .unwrap()
+            .push(outcome(n));
+    };
+    add(&mut data, 1);
+    assert!(poll(&mut s, &data).is_empty());
+    add(&mut data, 2);
+    let requests = poll(&mut s, &data);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests.first().unwrap().target, outcome(2).url);
+    assert!(poll(&mut s, &data).is_empty());
+    s.apply(Event::Lost, None);
+    add(&mut data, 3);
+    assert!(poll(&mut s, &data).is_empty());
+    assert!(poll(&mut s, &data).is_empty());
+    add(&mut data, 4);
+    assert_eq!(poll(&mut s, &data).len(), 1);
 }
 
 #[test]
