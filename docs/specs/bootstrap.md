@@ -1,6 +1,6 @@
 # Get docket on a new machine
 
-Draft for owner review · docket-tzs · **Not install instructions.** Only the two owner rules below are settled. The six numbered proposals await approval.
+Draft for owner review · docket-tzs · **Not install instructions.** The owner requires automatic updates after a successful desktop install (04cdffbb65f8). The one-home and machine permission rules still apply. The six implementation proposals await approval.
 
 ## Goal
 
@@ -18,8 +18,8 @@ The README starts with Cargo and adding a checkout. Neither tells a new Mac user
 | 2. Front door | Dotfiles task, installed subcommand or checkout script | One script in docket. Works before docket, Task or dotfiles exists. Keep the task as a wrapper, not a second installer. |
 | 3. Contents | Bundle the toolchain and skills, require everything everywhere, or check by role | Supply docket and its OS launcher. Check external dependencies where used. A viewer needs no local agent stack. |
 | 4. Pairing | Require both directions at setup or add each direction separately | Connect viewer to home first. Add the reverse only with separate permission for return messages. Avoid opening inbound SSH on a viewer just to read the board. |
-| 5. Updates | Background updates, identical commits everywhere or explicit compatible updates | Rerun setup. Require one local docket build and check capabilities across repos and machines. Independent upgrades can leave individual actions unavailable. |
-| Owner rule: permission | Unattended or owner-controlled | **Settled:** ask first on personal machines. The owner drives work_mac. No unattended changes. |
+| 5. Updates | Desktop push on merge, pull a verified install receipt or download releases | **Revised, pending:** each enrolled machine polls for the last successful desktop install, builds that exact revision and relaunches automatically. No inbound SSH required on viewers. |
+| Owner rule: permission | Unattended or owner-controlled | **Settled:** ask first on personal machines. The owner drives work_mac. Standing permission for a local updater is a separate, pending decision. |
 | 6. Removal | Purge all data, manual deletion or remove verified install outputs | Remove only unchanged files the installer owns. Leave pairing and records for separate owner decisions. |
 
 ### 1–2. One route from the README (proposed)
@@ -46,7 +46,7 @@ Roles describe work, not hardware. A machine can view another home and host unre
 | Pull requests | No local `gh` for desktop work | Authenticated `gh` for GitHub reads/actions on the home. Report missing access separately from ticket health. |
 | Start | No local launcher for far Start | Python, skills checkout and linked dispatch launcher, orient, dispatch instructions and helpers, owner chat and global instructions, selected signed-in Claude Code or pi for each role. Herdr app for local focus. |
 
-Check the launcher actually selected for that project: repo override, then configured default, then local PATH or the [far dispatch default](../../README.md#coordinators-on-another-machine). Check that the instructions it references resolve, not just that a script is executable. The skills coordinator supplies the install/link and update instructions for approved revisions, including fork paths. Never copy a loose script. The README must give the steps to obtain missing tools, not assume private dotfiles. No automatic package installs, logins, settings merges or service restarts. Local offline ticket work still works without Herdr or GitHub.
+Check the launcher actually selected for that project: repo override, then configured default, then local PATH or the [far dispatch default](../../README.md#coordinators-on-another-machine). Check that the instructions it references resolve, not just that a script is executable. The skills coordinator supplies the install/link and update instructions for approved revisions, including fork paths. Never copy a loose script. The README must give the steps to obtain missing tools, not assume private dotfiles. No automatic third-party package installs, logins, settings merges or Herdr restarts. Local offline ticket work still works without Herdr or GitHub.
 
 ### 4. Connect without moving the work (proposed)
 
@@ -59,9 +59,34 @@ Check the launcher actually selected for that project: repo override, then confi
 
 **Permission boundary (settled).** On my_mac ask before any change, including setup, keys, config, updates or removal. The local adoption helper handles only agreed steps. On work_mac the owner runs the steps. No desktop agent writes there. Preserve local forks, work-specific changes, foreman and tmux. Fork updates go through owner-reviewed fork PRs. Keep work identifiers, paths, screenshots and records off public tickets and commits. Follow docket-e7x's final decision, not its earlier migration plan.
 
-### 5. Update and recover (proposed)
+### 5. Follow desktop installs automatically (revised recommendation, pending)
 
-The desktop coordinator records the published SHA after each install. Use the same installer for coordinator installs and owner updates. Fetch, inspect the target, rerun and reopen the window. Do not restart Herdr or interrupt sessions. Update skills through its own approved route when a capability is missing. No background pulls. Different repos do not share a version number.
+**Owner requirement:** after a merge installs on the desktop, every other machine running the docket window, including my_mac and work_mac, should run the same revision without an owner step. This replaces the earlier manual-update proposal. Same version means the same full docket source SHA, not identical Mac and Linux binaries. Local CLI and app still come from one build. Skills updates remain separate.
+
+**Enroll once, locally.** During setup explain the source, automatic execution of new code, relaunch, reporting and revocation. Include an enrollment step for existing installs. Ask first on my_mac. Only the owner on work_mac may enable its local updater, subject to work policy. The proposed standing grant covers fetching and building trusted docket revisions, replacing managed docket outputs, relaunching docket and returning minimal status. It grants no desktop agent write access, package installation, fork edits, skills changes or additional SSH trust. If standing permission is refused or not allowed, show “Automatic updates not enabled” and count the rollout as incomplete. Do not infer permission from pairing or a previous install. Revocation stops pending work before activation. Removal cancels enrollment and its local schedule first.
+
+#### Trigger and rollout
+
+1. **Publish after success, not on merge.** The desktop coordinator verifies the merged integration revision, installs the managed pair, silently relaunches the desktop window and checks its running revision through `docket ui state`. Only then atomically publish a durable last-good receipt with a monotonically increasing generation and full SHA. A merge alone, failed install or failed relaunch leaves the previous target in force. Keep the receipt available through the desktop CLI even when its window closes.
+2. **Pull from each viewer.** A user-level local updater checks at login, wake, reconnect and every five minutes while online over the existing viewer-to-desktop Herdr route. It needs no reverse entry or running window. Pin the enrolled desktop identity and official source locally. Accept only a newer generation from that home and verify the SHA against published integration history. Reject malformed, conflicting or replayed targets. Never take commands, URLs or paths from the receipt. A deliberate desktop rollback needs a new verified generation. Keep receipt and status messages versioned and readable across supported upgrades, independent of the far board protocol. An unknown format stops activation and reports an incompatible updater.
+3. **Build locally.** Use an isolated, unlisted source checkout and the same locked installer, not the owner's working tree. Stage and verify before touching the running pair. Serialize with manual installs and removal. Recheck authorization and the latest target before activation. Skip duplicate work and superseded builds. If offline, keep the last working version and catch up to the latest successful install on reconnect.
+4. **Relaunch safely.** For a running window, preserve its machine, project, drafts and workspace, close only that managed instance and reopen silently without taking focus. Defer and retry automatically if a write is in flight or state cannot be preserved. Never kill a session or replay an action. Check the running revision and CLI before acknowledging success. If the window was deliberately closed, update on disk without opening it and verify the next launch. On activation or relaunch failure restore the previous pair and reopen the prior window if it was running. Report rollback failure separately.
+
+| Current state + event | Next state and effect |
+| --- | --- |
+| Not enrolled + local consent | Checking: read the latest receipt. |
+| Checking + target already verified | Current: acknowledge without reinstalling or relaunching. |
+| Checking + newer target | Building: stage one candidate while the old version runs. |
+| Building + verified, still current and safe | Activating: swap, relaunch if open and check identity. |
+| Building + newer target or busy window | Checking: discard superseded work or retry when safe. |
+| Activating + verified | Current: record the generation and report success. |
+| Check, build or activation fails | Retry: retain or restore the last good pair, report the stage and retry with bounded backoff. |
+| Current or retry + next poll or reconnect | Checking: converge on the latest receipt, not every missed merge. |
+| Any + revoke | Not enrolled: cancel future checks and finish any swap safely. |
+
+**Report back without a reverse connection.** Send status over the same authenticated outbound route to a private desktop update registry, separate from tickets and approvals. Use only an enrolled alias, generation, target and actual revisions, timestamp, running/closed state and a bounded stage/error code. Keep logs, host details, paths and work data local. Persist unsent failures locally and retry on reconnect, even after recovery. Deduplicate by enrollment and attempt, and never let a delayed failure replace newer success. The desktop lists each enrolled machine's last check-in and result, for example “Update failed: build. Still on OLD. Retrying.” Mark missed check-ins stale, not successful. A failed viewer never blocks another viewer or the desktop merge.
+
+**Far tab:** compare the actual running revisions on both machines, not the desired receipt or package number. While different show “Here SHORT · NAME SHORT · Updating” with distinct short SHAs and full revisions in details. Replace the last phrase with “Retrying: STAGE”, “Waiting for reconnect” or “Automatic updates not enabled” as appropriate. If the peer window is closed, label its installed CLI revision instead of claiming it runs. If unreachable, label last-known data and time or show “Version unknown”. Clear the difference only after fresh agreement. Keep compatible actions available during rollout.
 
 Compare the running window's embedded full source revision and build identity with the installed CLI and managed launch target. Package version alone cannot distinguish two builds. Check the actual far endpoint's supported request and feature versions, not equality of desktop and laptop SHAs. Preserve existing per-action checks. A newer optional field cannot grant permission. Skills should expose a non-launching capability check for local pair, focus, fresh, resume and headless JSON, including the referenced skills' readiness. Preserve legacy launch behavior when that probe is absent. Never invoke Start as a setup probe.
 
@@ -72,7 +97,7 @@ At open, refresh, machine or project change and immediately before use, recheck 
 | Check result → state | What the window says | What still works |
 | --- | --- | --- |
 | Required components present and compatible → match | No warning. | Normal actions subject to existing permissions. |
-| Running or installed local builds differ → skewed | “Docket changed. Reopen the window. If versions still differ, rerun setup.” | Keep reading. Block actions that depend on the mismatched binary. |
+| Running or installed local builds differ → skewed | During automatic repair: “Docket is updating.” Outside managed rollout: “Docket changed. Reopen the window. If versions still differ, rerun setup.” | Keep reading. Block actions that depend on the mismatched binary. |
 | Launcher lacks only `--pair` → skewed | “Chat not started: update coordinator-start for paired sessions.” | Preserve docket-fk5: on that specific rejection retry once without pair, verify the coordinator and offer Focus. Clear after paired success. |
 | Required launcher mode unsupported → skewed | “Update coordinator-start on NAME to use this action.” | Keep other actions. No silent replacement for resume or headless launch. Show the diagnostic, not argparse usage. |
 | Far operation incompatible → skewed | “Update docket on NAME to use this action.” Identify the side needing the update when known. | Allow compatible reads. Never send an unsupported mutation or replay it after repair. |
@@ -96,7 +121,9 @@ No implementation, public releases, repo adoption, record sync, automatic trust 
 3. In isolated installer tests on both OSes exercise missing tools, missing checkout, paths with spaces, dirty or moving source, PATH shadowing, unmanaged files, second install, concurrent install, interrupted replacement and failed signing. Compare prior binaries, launch targets, receipt, config and records before and after failure. CLI-only reading must remain possible.
 4. At the window's existing launcher and far-response test seams cover every row above, including equal package versions with different builds, stale responses, an older launcher without the probe, `--pair` rejection versus unrelated exit 2, and recovery. Assert invocation counts and absence of forbidden writes. Check the installed OS launcher as well as terminal launch.
 5. Remove twice in isolation, including an edited launcher and unrelated SSH entry. Compare retained data and access. Only verified managed outputs disappear. Review the work-machine instructions without making changes there.
+6. In isolated desktop and viewer fixtures, merge without installing, then fail desktop relaunch: neither advances the target. Complete an install. Within one poll interval online viewers begin updating without a prompt. Verify identical source SHAs, one silent relaunch per open window, retained draft and selection, and no launch of a closed window. Check both ends of the far tab during skew and after convergence.
+7. Exercise offline catch-up across two installs, revoked consent, a stale target, failed build, failed relaunch and delayed status delivery. Confirm rollback, sanitized failure and recovery on the desktop, no duplicate activation and no changes on an unenrolled work fixture. Final rollout requires both Macs enrolled under approved rules and a successful automatic update observed on each.
 
 ## Follow-up ownership
 
-After approval, docket owns the README, installer, build identity, diagnostics and compatibility checks. Dotfiles owns task delegation and platform prerequisites. Skills owns launcher readiness, capability reporting and link instructions. Each coordinator verifies their own change before the joint README trial. Leave receipt encoding, probe transport, package lists validated on each OS and window layout to those builds. No change to the current install route until its replacement passes the trial.
+After approval, docket owns the README, installer, build identity, desktop receipt, local updater, relaunch, status reporting and compatibility checks. Dotfiles owns task delegation and platform prerequisites, including how to run the per-user schedule on each OS. Skills owns launcher readiness, capability reporting and link instructions. Each coordinator verifies their own change before the joint README trial. Leave receipt encoding, probe transport, package lists validated on each OS and window layout to those builds. No change to the current install route until its replacement passes the trial.
