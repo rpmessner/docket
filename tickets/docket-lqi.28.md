@@ -39,3 +39,4 @@ No
 
 ## Notes
 - 2026-12-17 user: 2026-12-17 work_mac also saw stalled build_turns_agree_across_commands fail one-at-a-time on main 1f3b796e every run, and far_work mark_remove_and_park fail in parallel; check whether these are the same cause.
+- 2026-12-17 user: 2026-12-17 docket-lqi.28-mac-1 (work_mac, 96cee0b8, three full runs): CLI tests pass 3/3 under load 37-72; window tests fail on issue_chat (every run, also alone) and once on global_controls; filed as docket-lqi.30.
