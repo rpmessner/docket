@@ -169,13 +169,6 @@ pub(super) fn render(shell: &Shell, p: &Pull, t: Theme, cx: &Context<Shell>, pan
     let [missing, good, bad] = t.colors;
     let local = r.source.is_local();
     let heading = heading(p, problems.len(), ready);
-    // Remote evidence keeps naming the banner by its full title (changes and
-    // pictures), as the wake tests read it; local evidence names what it shows.
-    let name = if local {
-        heading.clone()
-    } else {
-        title(p, problems.len())
-    };
     let mut top = div()
         .flex()
         .items_center()
@@ -191,7 +184,18 @@ pub(super) fn render(shell: &Shell, p: &Pull, t: Theme, cx: &Context<Shell>, pan
                 .flex_wrap()
                 .gap_2()
                 .min_w_0()
-                .child(div().min_w_0().map(crate::hit!(name)).child(heading))
+                .child(
+                    div()
+                        .min_w_0()
+                        // Remote evidence keeps its full title (changes and pictures) as the
+                        // test name, which the wake tests read; local evidence uses its heading.
+                        .map(crate::hit!(if local {
+                            heading.clone()
+                        } else {
+                            title(p, problems.len())
+                        }))
+                        .child(heading),
+                )
                 .when(local, |d| d.child(crate::local_evidence_pill(t))),
         );
     if ready {
