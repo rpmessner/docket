@@ -2,7 +2,7 @@
 id: docket-hkf
 title: "Coordinator test flakes with Text file busy"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Merged as pull request 279 at d69ef956; 0 of 100 runs failed after (2 of 50 before); tests only."
 ---
 
 ## For you
