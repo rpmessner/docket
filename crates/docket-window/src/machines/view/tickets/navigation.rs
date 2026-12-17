@@ -103,6 +103,7 @@ impl Shell {
         s.preview = crate::go::Preview::Off;
         s.expanded.clear();
         s.proposal = None;
+        s.linked = None;
         s.scroll = ScrollHandle::default();
         s.reader_scroll = ScrollHandle::default();
         let missing = s.needs_tickets();

@@ -430,6 +430,21 @@ impl Machines {
 impl Shell {
     pub(super) fn work_footer(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         self.machines.far_approvals()?.capacity.as_ref()?;
+        let s = self.machines.session()?;
+        let section = &s
+            .data
+            .as_ref()?
+            .projects
+            .iter()
+            .find(|p| Some(&p.key) == s.prefs.page.project.as_ref())?
+            .sections
+            .go;
+        let stalled = section
+            .rows
+            .iter()
+            .flatten()
+            .filter(|r| matches!(r.ledger, Some(docket_core::remote::Ledger::Stuck(_))))
+            .count();
         Some(
             div()
                 .flex()
@@ -440,6 +455,8 @@ impl Shell {
                 .px_3()
                 .border_t_1()
                 .border_color(rgb(t.border))
+                .map(|bar| Self::stalled_chip(bar, stalled, self.compact_footer(), t))
+                .child(div().flex_grow(1.))
                 .children(self.build_indicator(t, cx)),
         )
     }

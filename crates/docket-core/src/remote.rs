@@ -128,7 +128,39 @@ impl<T> Section<T> {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Ledger {
+    Owner(crate::stalled::ledger::Target),
+    InHand(String, Option<String>),
+    Waiting(String, String),
+    Stuck(String),
+}
+
+pub fn ledger(
+    repo: &Repository,
+    evidence: &crate::stalled::Evidence<'_>,
+    live: Option<&BTreeSet<String>>,
+    rows: &mut [Work],
+) {
+    use crate::stalled::ledger::Row;
+    let accounts = crate::stalled::account(repo, evidence);
+    for row in rows.iter_mut().filter(|row| row.approved_by.is_some()) {
+        let Some(ticket) = repo.get(&row.id) else {
+            continue;
+        };
+        row.ledger = Some(
+            match evidence.ledger_row(ticket, accounts.get(&row.id), live, false) {
+                Row::Owner(target) => Ledger::Owner(target),
+                Row::InHand(label, why) => Ledger::InHand(label.into(), why),
+                Row::Waiting(root, why) => Ledger::Waiting(root, why),
+                Row::Stuck(why) => Ledger::Stuck(why),
+            },
+        );
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Work {
+    pub ledger: Option<Ledger>,
     ticket: Option<WorkTicket>,
     pub excluded: Option<usize>,
     pub id: String,
@@ -171,6 +203,7 @@ pub fn work(repo: &Repository, roots: &[PathBuf], live: Option<&BTreeSet<String>
         .chain(repo.waiting_go(live))
         .chain(repo.approved_work())
         .map(|t| Work {
+            ledger: None,
             ticket: Some(WorkTicket(t.clone())),
             excluded: (t.ticket_type == crate::TicketType::Epic && repo.needs_decision(t))
                 .then(|| repo.preview_new_epic(&t.id).1),

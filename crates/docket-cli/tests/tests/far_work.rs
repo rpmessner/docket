@@ -345,6 +345,12 @@ esac
     let p = data.projects.first().unwrap();
     let a = p.sections.approvals.as_ref().unwrap();
     assert!(a.pickup.as_ref().unwrap().contains("app-1"));
+    let row = p.sections.go.rows.as_ref().unwrap().first().unwrap();
+    assert!(
+        matches!(row.ledger, Some(remote::Ledger::Stuck(_))),
+        "{:?}",
+        row.ledger
+    );
     let mut req = request(
         root,
         "ready",

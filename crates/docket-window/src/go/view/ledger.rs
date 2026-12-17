@@ -77,13 +77,7 @@ impl Shell {
             out.push(group("In hand", in_hand, Icon::Layers, t.muted, t));
             out.extend(quiet);
             for (root, rows) in waiting {
-                let key = format!("{} waiting on {root}", rows.len());
-                let (summary, open) = self.disclose(
-                    key.clone(),
-                    div().min_w_0().text_color(rgb(t.muted)).child(key),
-                    t,
-                    cx,
-                );
+                let (summary, open) = self.waiting_group(&root, rows.len(), t, cx);
                 out.push(summary);
                 if open {
                     out.extend(rows.into_iter().map(|(ticket, why)| {
@@ -110,6 +104,21 @@ impl Shell {
         }
         out
     }
+    pub(super) fn waiting_group(
+        &self,
+        root: &str,
+        count: usize,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Div, bool) {
+        let key = format!("{count} waiting on {root}");
+        self.disclose(
+            key.clone(),
+            div().min_w_0().text_color(rgb(t.muted)).child(key),
+            t,
+            cx,
+        )
+    }
     fn quiet_row(
         &self,
         repo: &Repository,
@@ -126,7 +135,7 @@ impl Shell {
     pub(super) fn work_summary(
         &self,
         ticket: &Ticket,
-        (state, why): (&'static str, Option<String>),
+        (state, why): (&str, Option<String>),
         t: Theme,
         cx: &Context<Self>,
         details: impl FnOnce(Div) -> Div,
@@ -142,7 +151,7 @@ impl Shell {
                 t.muted
             }))
             .map(crate::hit!(format!("{state} {id}")))
-            .child(state);
+            .child(state.to_owned());
         let content = div()
             .flex()
             .items_center()

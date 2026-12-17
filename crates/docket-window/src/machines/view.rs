@@ -267,6 +267,32 @@ impl Shell {
             }));
         self.add_button(kit::group(t).flex_none().child(tabs), t, cx)
     }
+    pub(crate) fn far_work_link(
+        target: &docket_core::stalled::ledger::Target,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        use docket_core::stalled::ledger::Target as Link;
+        let (tab, id, label) = match target {
+            Link::Question(id) => (Tab::Questions, id.clone(), "Open question".into()),
+            Link::Options(id) => (Tab::Questions, id.clone(), "View options".into()),
+            Link::Step(id) => (Tab::Steps, id.clone(), "Open step".into()),
+            Link::Pull(n) => (Tab::Pulls, n.to_string(), format!("Open pull request #{n}")),
+        };
+        kit::secondary(t, "work-link", label, kit::State::Rest).on_click(cx.listener(
+            move |shell, _, _, cx| {
+                let Some(s) = shell.machines.session() else {
+                    return;
+                };
+                let mut page = s.prefs.page.clone();
+                page.tab = tab.clone();
+                shell.machine_page(page, cx);
+                if let Some(s) = shell.machines.session_mut() {
+                    s.linked = Some(id.clone());
+                }
+            },
+        ))
+    }
     pub(crate) fn open_far_work(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(s) = self.machines.session() else {
             return;
@@ -1137,7 +1163,9 @@ fn section(
             let Some(machine) = m.current() else {
                 return list;
             };
-            for q in data.rows.iter().flatten() {
+            let mut rows: Vec<_> = data.rows.iter().flatten().collect();
+            rows.sort_by_key(|q| s.linked.as_ref() != Some(&q.question.header.id));
+            for q in rows {
                 let key = Target {
                     machine: machine.clone(),
                     project: p.key.clone(),
@@ -1165,7 +1193,9 @@ fn section(
                     "No open GitHub pull requests for this selection on {name}."
                 )));
             }
-            for pull in data.rows.iter().flatten() {
+            let mut rows: Vec<_> = data.rows.iter().flatten().collect();
+            rows.sort_by_key(|p| s.linked.as_ref() != Some(&p.number.to_string()));
+            for pull in rows {
                 list = list.child(m.pull_card(p, pull, name, t, cx));
             }
         }

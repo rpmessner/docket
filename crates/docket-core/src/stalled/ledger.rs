@@ -5,7 +5,7 @@ use crate::{
     question::{Kind, State, design_wait},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Target {
     Question(String),
     Options(String),

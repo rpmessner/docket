@@ -393,33 +393,34 @@ impl Shell {
         footer = footer.children(status);
         if let Some(indicator) = self.build_indicator(t, cx) {
             let count = self.repo().map_or(0, |repo| self.stalled(repo).len());
-            footer = footer
-                .when(count > 0, |bar| {
-                    let label = format!("{count} stalled");
-                    let chip = t
-                        .pill(t.colors[2])
-                        .id("stalled")
-                        .flex_none()
-                        .h(px(26.))
-                        .text_size(px(11.5))
-                        .px(px(if compact { 2. } else { 8. }))
-                        .map(crate::hit!(label.clone()));
-                    #[cfg(test)]
-                    let (chip, label) = {
-                        let text = gpui::StyledText::new(label);
-                        let probe =
-                            crate::input_tests::text_target("stalled label", text.layout().clone());
-                        (chip.child(probe), text)
-                    };
-                    bar.child(chip.child(label).tooltip(move |_, cx| {
-                        cx.new(|_| crate::connection::Tip(STALLED_TIP.into(), t))
-                            .into()
-                    }))
-                })
+            footer = Self::stalled_chip(footer, count, compact, t)
                 .child(div().flex_grow(1.))
                 .child(indicator);
         }
         Some(t.frame(footer, false))
+    }
+    pub(crate) fn stalled_chip(footer: Div, count: usize, compact: bool, t: Theme) -> Div {
+        footer.when(count > 0, |bar| {
+            let label = format!("{count} stalled");
+            let chip = t
+                .pill(t.colors[2])
+                .id("stalled")
+                .flex_none()
+                .h(px(26.))
+                .text_size(px(11.5))
+                .px(px(if compact { 2. } else { 8. }))
+                .map(crate::hit!(label.clone()));
+            #[cfg(test)]
+            let (chip, label) = {
+                let text = gpui::StyledText::new(label);
+                let probe = crate::input_tests::text_target("stalled label", text.layout().clone());
+                (chip.child(probe), text)
+            };
+            bar.child(chip.child(label).tooltip(move |_, cx| {
+                cx.new(|_| crate::connection::Tip(STALLED_TIP.into(), t))
+                    .into()
+            }))
+        })
     }
 }
 impl Render for Shell {
