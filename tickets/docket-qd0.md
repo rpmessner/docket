@@ -2,7 +2,7 @@
 id: docket-qd0
 title: "docket pull show --json exposes the owner's approval time"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 293 (owner approved; after dotfiles dot-td7 went live); installing."
 ---
 
 ## For you

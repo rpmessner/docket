@@ -15,7 +15,7 @@ fn published(source: &str, ticket: &str, identity: &str, names: &[&str], base: &
     let designs = Designs {
         marked: BTreeMap::from([(ticket.into(), Some(pick))]),
         known: BTreeSet::from([ticket.into()]),
-        unreadable: false,
+        ..Designs::default()
     };
     let line = designs.verify_design(&format!("{ticket} {identity}"));
     assert!(line.gaps.is_empty(), "{line:?}");
