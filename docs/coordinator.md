@@ -88,9 +88,14 @@ wait for a fresh Approve on the tab. Never ask for approval or file a question a
 2. Merge with `gh pr merge <url> --merge --match-head-commit <approved-sha>`, alone, with literal
    values. If the branch moves between lookup and merge, stop. Never retry with a substituted SHA.
 3. Fetch, fast-forward the integration worktree, confirm it equals the remote.
-4. Install: `cargo install --path crates/docket-cli --locked` from the integration worktree.
+4. In the clean integration worktree, save the verified commit with `sha=$(git rev-parse HEAD)`.
+   Install with `DOCKET_SOURCE_SHA="$sha" cargo install --path crates/docket-cli --locked`.
+   Stop if the install fails, HEAD moves or the worktree becomes dirty.
 5. Relaunch the owner's window so it runs the new build: end the running `docket ui` on his docket
-   workspace and start it again there, silently, from his home folder. Confirm with `docket ui state`.
+   workspace if open and start it there, silently, from his home folder. Confirm the new PID and
+   `source_sha` with `docket ui state`. Only after success, use the installed CLI in the same shell
+   as step 4: `docket install-receipt publish "$sha"`. It checks the CLI and live window again.
+   `docket install-receipt --json` reads the last verified generation even with the window closed.
    This is the only time the coordinator touches his window. Never drive, capture or close it for a test.
 6. Remove the build's terminal and worktree.
 7. Launch whatever the merge unblocked.
