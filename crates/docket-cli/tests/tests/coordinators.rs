@@ -1,12 +1,8 @@
 use super::{Args, Command, File, Outcome, Path, Request, Write, act, fs, read, remote};
 use remote::Presence;
-use std::os::unix::fs::PermissionsExt;
 
 fn script(path: &Path, body: &str) {
-    let mut f = File::create_new(path).unwrap();
-    writeln!(f, "#!/bin/sh\nset -eu\n{body}").unwrap();
-    f.set_permissions(fs::Permissions::from_mode(0o700))
-        .unwrap();
+    crate::executable::install(path, &format!("#!/bin/sh\nset -eu\n{body}\n"), 0o700);
 }
 fn project(root: &Path, client: &str) {
     let repo = root.join("sample project");

@@ -1,10 +1,11 @@
+mod executable;
 mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
     use super::fixtures::proposal;
     use serde::Deserialize;
-    use std::{fs, io::Write, os::unix::fs::PermissionsExt, process::Command};
+    use std::{fs, io::Write, process::Command};
     #[derive(Deserialize)]
     struct Item {
         id: String,
@@ -31,14 +32,17 @@ mod tests {
         )
         .unwrap();
         let hc = root.join("hc");
-        fs::File::create_new(&hc).unwrap().write_all(br#"#!/bin/sh
+        crate::executable::install(
+            &hc,
+            r#"#!/bin/sh
 case "$1" in
 ls) echo '{"terminals":[{"address":"t8","labels":{},"name":"desk","foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"},"state":"live"}]}';;
 get) echo '{"address":"t8","labels":{},"name":"desk","foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"},"state":"live"}';;
 send) echo "$*" >> messages; test ! -f fail || exit 1; echo '{}';;
 esac
-"#).unwrap();
-        fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).unwrap();
+"#,
+            0o700,
+        );
     }
     fn refused(root: &std::path::Path, id: &str, reason: &str, expected: &str) {
         refused_command(
@@ -83,11 +87,7 @@ esac
                 .success()
         );
         let gh = root.join("gh");
-        fs::File::create_new(&gh)
-            .unwrap()
-            .write_all(b"#!/bin/sh\necho called >> calls\ncat reply\n")
-            .unwrap();
-        fs::set_permissions(gh, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::executable::install(&gh, "#!/bin/sh\necho called >> calls\ncat reply\n", 0o700);
         let reply = |state: &str| {
             writeln!(fs::File::create(root.join("reply")).unwrap(),
                 r#"{{"url":"{PULL}","state":"{state}","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#).unwrap();

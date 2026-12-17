@@ -1,3 +1,5 @@
+#[cfg(unix)]
+mod executable;
 mod fixtures;
 mod support;
 #[cfg(test)]
@@ -437,7 +439,6 @@ mod tests {
 
     #[test]
     fn far_pull_reads_only_the_selected_v1_store() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let checkout = root.join("demo");
@@ -471,12 +472,13 @@ mod tests {
         );
         let fixture_file =
             |path: &Path, text: String| File::create(path).unwrap().write_all(text.as_bytes());
-        fixture_file(
+        crate::executable::install(
             &gh,
-            format!("#!/bin/sh\nif [ \"$1\" = api ]; then printf 'abcd'; exit; fi\n[ \"$1 $2\" = 'pr list' ] || exit 1\necho '[{row}]'\n"),
-        )
-        .unwrap();
-        fs::set_permissions(gh, fs::Permissions::from_mode(0o755)).unwrap();
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = api ]; then printf 'abcd'; exit; fi\n[ \"$1 $2\" = 'pr list' ] || exit 1\necho '[{row}]'\n"
+            ),
+            0o755,
+        );
         let legacy = root.join("docket/pulls/demo/alpha/7");
         fs::create_dir_all(&legacy).unwrap();
         fixture_file(&legacy.join(format!("{head}.json")), format!(r#"{{"pull":"{url}","head":"{head}","kind":"confirm","status":"answered","answer":"accept","evidence":["{url}"],"by":"owner","source":"window","approved":true,"at":"2026-12-14T15:00:03Z"}}"#)).unwrap();
@@ -528,18 +530,14 @@ mod tests {
     fn check_send_back(root: &Path) {
         let gh = root.join("gh");
         let listing = fs::read_to_string(&gh).unwrap();
-        File::create(gh)
-            .unwrap()
-            .write_all(
-                listing
-                    .replace("SUCCESS", "FAILURE")
-                    .replace(
-                        "\"name\":\"test\"",
-                        "\"status\":\"COMPLETED\",\"name\":\"test\"",
-                    )
-                    .as_bytes(),
-            )
-            .unwrap();
+        crate::executable::install(
+            &gh,
+            &listing.replace("SUCCESS", "FAILURE").replace(
+                "\"name\":\"test\"",
+                "\"status\":\"COMPLETED\",\"name\":\"test\"",
+            ),
+            0o755,
+        );
         let request = |op: &str| {
             let data = read(root, &[]);
             let project = data.projects.first().unwrap();

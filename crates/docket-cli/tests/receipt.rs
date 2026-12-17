@@ -1,14 +1,9 @@
+mod executable;
 mod support;
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
-    use std::{
-        fs,
-        io::Write,
-        os::unix::fs::{PermissionsExt, symlink},
-        path::Path,
-        process::Command,
-    };
+    use std::{fs, io::Write, os::unix::fs::symlink, path::Path, process::Command};
 
     #[derive(Deserialize, Debug, PartialEq)]
     #[serde(deny_unknown_fields)]
@@ -60,13 +55,13 @@ mod tests {
             &root.join("docket/config.toml"),
             &format!("{mode} = [{root:?}]"),
         );
-        put(
+        crate::executable::install(
             &root.join("gh"),
             &format!(
                 "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\"}}'\n"
             ),
+            0o755,
         );
-        fs::set_permissions(root.join("gh"), fs::Permissions::from_mode(0o755)).expect("gh");
         dir
     }
 
@@ -295,13 +290,13 @@ mod tests {
         receipt(root, HEAD, HEAD);
         let gh = root.join("gh");
         let script = fs::read_to_string(&gh).expect("script");
-        put(&gh, &script.replace("OPEN", "MERGED"));
+        crate::executable::install(&gh, &script.replace("OPEN", "MERGED"), 0o755);
         refused(root, true, "closed");
-        put(&gh, &script.replace("42\",", "420\","));
+        crate::executable::install(&gh, &script.replace("42\",", "420\","), 0o755);
         refused(root, false, "wrong_pull");
-        put(&gh, &script.replace(HEAD, "abc"));
+        crate::executable::install(&gh, &script.replace(HEAD, "abc"), 0o755);
         refused(root, false, "unavailable");
-        put(&gh, "#!/bin/sh\nexit 1\n");
+        crate::executable::install(&gh, "#!/bin/sh\nexit 1\n", 0o755);
         refused(root, false, "unavailable");
     }
 

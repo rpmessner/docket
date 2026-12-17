@@ -1,3 +1,4 @@
+mod executable;
 mod fixtures;
 mod support;
 #[cfg(test)]
@@ -155,23 +156,14 @@ mod tests {
         let path =
             std::env::join_paths([root, std::path::Path::new("/usr/bin")]).expect("fixture path");
         let hc = root.join("hc");
-        fs::File::create_new(&hc)
-            .unwrap()
-            .write_all(
-                br#"#!/bin/sh
+        crate::executable::install(
+            &hc,
+            r#"#!/bin/sh
 echo "$*" >> "$XDG_RUNTIME_DIR/calls"
 test "$1" = ls || exit 1
 echo '{"terminals":[]}'
 "#,
-            )
-            .unwrap();
-        assert!(
-            Command::new("chmod")
-                .arg("700")
-                .arg(hc)
-                .status()
-                .unwrap()
-                .success()
+            0o700,
         );
         for args in [
             &["note", id, "Saved once"][..],
