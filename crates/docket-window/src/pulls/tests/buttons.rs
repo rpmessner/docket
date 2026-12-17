@@ -9,13 +9,13 @@ use docket_core::{
 
 use std::sync::Arc;
 
-fn pull(state: &str, index: usize) -> crate::pulls::Pull {
+fn pull(state: &str, index: usize, ticket: &str) -> crate::pulls::Pull {
     let mut data = SAMPLE
         .replace(
             "Rebuild index",
             "Restore the selected album when switching displays",
         )
-        .replace("test-1.1-index", "docket-dnc.37.17-album");
+        .replace("test-1.1-index", &format!("{ticket}-album"));
     if matches!(
         state,
         "failed" | "conflict" | "sending" | "telling" | "sent" | "retry" | "error"
@@ -34,7 +34,7 @@ fn pull(state: &str, index: usize) -> crate::pulls::Pull {
     p.url.push_str(&index.to_string());
     if state != "loading" {
         let r = Arc::make_mut(&mut p.review);
-        r.tickets.push("docket-dnc.37.17".into());
+        r.tickets.push(ticket.into());
         r.changes.push(Change {
             key: "album".into(),
             description: Some("Remember selection".into()),
@@ -74,7 +74,14 @@ pub(crate) fn seed(
     feed.receipts.clear();
     feed.sending.clear();
     feed.fix_errors.clear();
-    seed_rows(feed, root, states.iter().map(|s| (None, *s)), long, now);
+    seed_rows(
+        feed,
+        root,
+        states.iter().map(|s| (None, *s)),
+        long,
+        now,
+        "docket-dnc.37.17",
+    );
 }
 
 pub(crate) fn album(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
@@ -101,7 +108,22 @@ pub(crate) fn numbered(
         rows.iter().map(|&(n, s)| (Some(n), s)),
         false,
         now,
+        "docket-dnc.37.17",
     );
+}
+
+pub(crate) fn linked(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
+    seed_rows(
+        feed,
+        root,
+        [(Some(3), "checking")].into_iter(),
+        false,
+        now,
+        "photo-kit.37.17",
+    );
+    let cache = feed.listings.get_mut(root).unwrap();
+    let row = cache.rows.as_mut().unwrap().first_mut().unwrap();
+    row.url = cache.remote.repo().unwrap().pull(3);
 }
 
 pub(crate) fn focused(feed: &Feed, w: &gpui::Window, cx: &gpui::App) -> bool {
@@ -122,12 +144,13 @@ fn seed_rows<'a>(
     states: impl Iterator<Item = (Option<u64>, &'a str)>,
     long: bool,
     now: crate::pulls::Instant,
+    ticket: &str,
 ) {
     let cache = feed.listings.get_mut(root).unwrap();
     cache.approvals.clear();
     let mut rows = Vec::new();
     for (index, (number, state)) in states.enumerate() {
-        let mut p = pull(state, index);
+        let mut p = pull(state, index, ticket);
         if let Some(n) = number {
             p.number = n;
             p.url = super::fixture_url(&crate::model::name(root), n);

@@ -461,6 +461,39 @@ impl Shell {
         })
     }
 }
+fn code_header(link: &docket_core::CodeLink, t: Theme) -> Div {
+    let path = &link.configured;
+    let header = row().flex_wrap().text_sm().px_3().py_1();
+    let label = |s| div().text_color(rgb(t.muted)).child(s);
+    if let Err(reason) = link.checkout {
+        let (message, hint) = if reason == docket_core::LinkError::Unreadable {
+            (
+                format!("Can’t read code repo: {path}"),
+                "Check folder permissions.",
+            )
+        } else {
+            (
+                format!("Code repo not found: {path}"),
+                "Check the path in docket.toml.",
+            )
+        };
+        return header
+            .map(crate::hit!(message.clone()))
+            .child(div().text_color(rgb(t.needs_you)).child(message))
+            .child(label(hint));
+    }
+    header
+        .map(crate::hit!(format!(
+            "Code repo {path} · Work branch {}",
+            link.branch
+        )))
+        .child(label("Code repo"))
+        .child(path.clone())
+        .child(label("·"))
+        .child(label("Work branch"))
+        .child(link.branch.clone())
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui_font = crate::theme::font(cx);
@@ -524,6 +557,12 @@ impl Render for Shell {
                 },
             ));
             header = self.project_header(header, model, window, cx);
+            if !self.all_projects()
+                && let Some(repo) = model.repos.get(self.repo)
+                && let Some(link) = model.links.get(&repo.root)
+            {
+                header = stack().gap_0().child(header).child(code_header(link, t));
+            }
             notices = notices.children(
                 model
                     .routing

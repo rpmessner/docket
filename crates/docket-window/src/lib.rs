@@ -361,9 +361,24 @@ impl Shell {
             {
                 return result;
             }
-            if this
-                .update(cx, |shell, _| shell.pending_ready())
-                .unwrap_or(true)
+            // An ignored or external checkout can vanish or recover without
+            // generating a file event in the ticket project.
+            let Ok(Some(links)) = this.update(cx, |shell, _| {
+                if shell.pending_ready() {
+                    return None;
+                }
+                Some(shell.model.as_ref()?.links.clone())
+            }) else {
+                return Ok(());
+            };
+            if !links.is_empty()
+                && cx
+                    .background_spawn(async move {
+                        links.iter().any(|(root, old)| {
+                            docket_core::Repository::code_link(root).as_ref() != Some(old)
+                        })
+                    })
+                    .await
             {
                 return Ok(());
             }
