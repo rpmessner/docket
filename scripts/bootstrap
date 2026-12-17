@@ -1,13 +1,36 @@
 #!/usr/bin/env python3
 """Local update enrollment for a viewer. This does not install docket."""
 import argparse
+import json
+import subprocess
 import sys
 
-from enrollment import SOURCE, enroll, grant, review_cli, revoke, update_root
+from enrollment import SOURCE, enroll, grant, review_cli, revoke, update_root, valid_desktop
 from removal import remove_install
+import schedule_os
 
 
 DISABLED = 'Automatic updates not enabled'
+
+
+def resolve_desktop(name, desktop_id=None, *, hc='hc'):
+    if desktop_id is not None:
+        desktop = dict(name=name, id=desktop_id)
+        if not valid_desktop(desktop):
+            raise ValueError('invalid desktop identity')
+        return desktop
+    try:
+        output = subprocess.check_output([hc, 'machine', 'ls', '--json'], text=True, timeout=5)
+        machines = json.loads(output)['machines']
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ValueError(f'Could not resolve desktop {name!r} from Herdr') from error
+    matches = [m for m in machines if isinstance(m, dict) and m.get('name') == name]
+    if len(matches) != 1 or not isinstance(matches[0].get('id'), str):
+        raise ValueError(f'Desktop {name!r} not uniquely listed in Herdr')
+    desktop = dict(name=name, id=matches[0]['id'])
+    if not valid_desktop(desktop):
+        raise ValueError('invalid desktop identity')
+    return desktop
 
 
 def confirm(word):
@@ -24,7 +47,13 @@ def main():
     actions = parser.add_mutually_exclusive_group(required=True)
     for action in ('enroll', 'check', 'revoke', 'remove'):
         actions.add_argument('--' + action, action='store_true')
+    parser.add_argument('--desktop', help='Herdr machine alias to pin during enrollment')
+    parser.add_argument('--desktop-id', help='Pinned Herdr machine ID (otherwise resolved via hc)')
     args = parser.parse_args()
+    if (args.desktop or args.desktop_id) and not args.enroll:
+        parser.error('--desktop and --desktop-id are only valid with --enroll')
+    if args.desktop_id and not args.desktop:
+        parser.error('--desktop-id requires --desktop')
     root = update_root()
     if args.remove:
         return remove_install(root, confirm)
@@ -33,6 +62,7 @@ def main():
         print(DISABLED)
         return 0
     if args.enroll and not grant(root):
+        desktop = resolve_desktop(args.desktop, args.desktop_id) if args.desktop else None
         print('Only the local owner may enroll, and only if work policy allows it.\n'
               f'Follow verified desktop installs from {SOURCE}.\n'
               'This automatically fetches, builds and runs new code, activates only declared\n'
@@ -41,16 +71,22 @@ def main():
               'No desktop writes here, package installs, fork edits, shared skill changes or new SSH trust.\n'
               'Review existing entry points before consenting. Matching installs will be backed up\n'
               'before replacement. Revoke locally with scripts/bootstrap --revoke.')
+        if desktop:
+            print(f"Pin desktop {desktop['name']} ({desktop['id']}) over the existing Herdr route.")
         reviewed = review_cli()
         if reviewed:
             print(f'Confirm you trust ~/.cargo/bin/docket for the identity check (SHA256 {reviewed[1]}).')
             if sys.platform == 'darwin':
                 print('Also review ~/Applications/Docket.app before switching the pair.')
         if confirm('enroll'):
-            enroll(root, reviewed)
+            enroll(root, reviewed, desktop=desktop)
+            schedule_os.install(root)
     if grant(root):
+        if args.enroll:
+            schedule_os.install(root)
         print('Enrolled for automatic updates')
         return 0
+    schedule_os.withdraw()
     print(DISABLED)
     return 1
 

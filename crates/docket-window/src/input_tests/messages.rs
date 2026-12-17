@@ -176,6 +176,62 @@ fn message_actions() {
     assert_eq!(s.state().stalled_by_repo, stalled);
 }
 #[test]
+fn inbox_folder_reselect() {
+    for (layout, width) in [
+        (crate::desk::State::NarrowDecisions, 658.),
+        (crate::desk::State::SplitDecisions, 1198.),
+    ] {
+        let (mut shell, dir) = fixture();
+        shell.desk.layout = layout;
+        let mut s = Session::with_shell(shell, dir, width, 960.);
+        let tab_bounds = s.bounds("Inbox");
+        s.hit("Inbox");
+        let saved_bounds = s.bounds("Saved");
+        let folder_inbox_bounds = s.bounds("Inbox");
+        assert_ne!(
+            folder_inbox_bounds.origin.y, tab_bounds.origin.y,
+            "expected Inbox folder button below tab row"
+        );
+        assert_eq!(
+            folder_inbox_bounds.origin.y, saved_bounds.origin.y,
+            "expected Inbox folder button in the same row as Saved"
+        );
+        assert!(s.visible("mail Search now includes archived notes"));
+
+        s.hit("Saved");
+        assert!(
+            s.shell
+                .read_with(&s.app, |shell, _| shell.desk.mail.folder == Folder::Saved)
+        );
+        assert!(!s.visible("mail Search now includes archived notes"));
+        assert!(s.visible("mail Where the draft goes on restart"));
+
+        let p = s.bounds("Inbox").center();
+        s.click(p.x.into(), p.y.into());
+        assert!(
+            s.shell
+                .read_with(&s.app, |shell, _| shell.desk.mail.folder == Folder::Inbox),
+            "clicking Inbox folder after Saved should return to Folder::Inbox"
+        );
+        assert!(s.visible("mail Search now includes archived notes"));
+
+        s.hit("Dismissed");
+        assert!(s.shell.read_with(&s.app, |shell, _| {
+            shell.desk.mail.folder == Folder::Dismissed
+        }));
+        assert!(!s.visible("mail Search now includes archived notes"));
+
+        let p = s.bounds("Inbox").center();
+        s.click(p.x.into(), p.y.into());
+        assert!(
+            s.shell
+                .read_with(&s.app, |shell, _| shell.desk.mail.folder == Folder::Inbox),
+            "clicking Inbox folder after Dismissed should return to Folder::Inbox"
+        );
+        assert!(s.visible("mail Search now includes archived notes"));
+    }
+}
+#[test]
 fn message_keyboard_and_scroll() {
     let (mut shell, dir) = fixture();
     shell.desk.layout = crate::desk::State::NarrowDecisions;

@@ -1,0 +1,240 @@
+"""User-level OS schedule registration for the local updater. No root required.
+
+Linux uses systemd user units (timer, login oneshot, wake/reconnect watcher).
+macOS uses a per-user LaunchAgent with RunAtLoad, StartInterval and WatchPaths.
+Live service managers are never called when HOME is a scratch directory unless a
+test supplies an explicit runner.
+"""
+import os
+from pathlib import Path
+import plistlib
+import pwd
+import subprocess
+import sys
+import tempfile
+
+LABEL = 'org.docketapp.docket-updater'
+LINUX_UNITS = (
+    'docket-updater.service',
+    'docket-updater.timer',
+    'docket-updater-login.service',
+    'docket-updater-watch.service',
+)
+LINUX_ENABLED = (
+    'docket-updater.timer',
+    'docket-updater-login.service',
+    'docket-updater-watch.service',
+)
+MARKER = '# managed by docket updater schedule'
+POLL_SECONDS = 300
+
+
+def is_real_home():
+    try:
+        return Path.home().resolve() == Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+    except KeyError:
+        return False
+
+
+def _platform(platform):
+    return sys.platform if platform is None else platform
+
+
+def _systemd_dir():
+    config = Path(os.getenv('XDG_CONFIG_HOME', ''))
+    if not config.is_absolute():
+        config = Path.home() / '.config'
+    return config / 'systemd/user'
+
+
+def _launch_agent_path():
+    return Path.home() / 'Library/LaunchAgents' / f'{LABEL}.plist'
+
+
+def job_paths(*, platform=None):
+    if _platform(platform) == 'darwin':
+        return [_launch_agent_path()]
+    directory = _systemd_dir()
+    return [directory / name for name in LINUX_UNITS]
+
+
+def _safe_dir(path):
+    path.mkdir(parents=True, exist_ok=True)
+    if path.resolve() != path or path.is_symlink():
+        raise ValueError(f'redirected schedule directory: {path}')
+
+
+def _atomic_write_text(path, text):
+    if path.is_symlink():
+        raise ValueError(f'refusing to overwrite symlink: {path}')
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', delete=False) as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(handle.name, path)
+
+
+def _atomic_write_bytes(path, data):
+    if path.is_symlink():
+        raise ValueError(f'refusing to overwrite symlink: {path}')
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode='wb', delete=False) as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(handle.name, path)
+
+
+def _run_os(argv, runner):
+    if runner is not None:
+        runner(argv)
+    elif is_real_home():
+        subprocess.run(argv, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _systemd_quote(value):
+    text = str(value)
+    if any(ch.isspace() or ch in '"\\\'' for ch in text):
+        return '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
+    return text
+
+
+def _systemd_exec(python_exe, script, *extra):
+    return ' '.join(_systemd_quote(part) for part in (python_exe, script, *extra))
+
+
+def linux_units(python_exe, script):
+    timer_exec = _systemd_exec(python_exe, script, '--trigger', 'timer')
+    login_exec = _systemd_exec(python_exe, script, '--trigger', 'login')
+    watch_exec = _systemd_exec(python_exe, script, '--watch')
+    return {
+        'docket-updater.service': (
+            f'{MARKER}\n'
+            '[Unit]\n'
+            'Description=Docket local updater poll\n'
+            'After=network-online.target\n'
+            'Wants=network-online.target\n\n'
+            '[Service]\n'
+            'Type=oneshot\n'
+            f'ExecStart={timer_exec}\n'
+        ),
+        'docket-updater.timer': (
+            f'{MARKER}\n'
+            '[Unit]\n'
+            'Description=Poll desktop docket install receipt every five minutes\n\n'
+            '[Timer]\n'
+            'OnStartupSec=0\n'
+            f'OnUnitActiveSec={POLL_SECONDS}s\n'
+            'Unit=docket-updater.service\n\n'
+            '[Install]\n'
+            'WantedBy=timers.target\n'
+        ),
+        'docket-updater-login.service': (
+            f'{MARKER}\n'
+            '[Unit]\n'
+            'Description=Poll desktop docket install receipt at login\n'
+            'After=network-online.target\n'
+            'Wants=network-online.target\n\n'
+            '[Service]\n'
+            'Type=oneshot\n'
+            f'ExecStart={login_exec}\n\n'
+            '[Install]\n'
+            'WantedBy=default.target\n'
+        ),
+        'docket-updater-watch.service': (
+            f'{MARKER}\n'
+            '[Unit]\n'
+            'Description=Watch wake and reconnect events for docket local updater\n'
+            'After=default.target\n\n'
+            '[Service]\n'
+            'Type=simple\n'
+            f'ExecStart={watch_exec}\n'
+            'Restart=on-failure\n'
+            'RestartSec=30\n\n'
+            '[Install]\n'
+            'WantedBy=default.target\n'
+        ),
+    }
+
+
+def mac_plist(root, python_exe, script):
+    return {
+        'Label': LABEL,
+        'ProgramArguments': [str(python_exe), str(script), '--trigger', 'timer'],
+        'RunAtLoad': True,
+        'StartInterval': POLL_SECONDS,
+        'WatchPaths': ['/Library/Preferences/SystemConfiguration'],
+        'LimitLoadToSessionType': 'Aqua',
+        'ProcessType': 'Background',
+        'StandardOutPath': str(root / 'schedule.out.log'),
+        'StandardErrorPath': str(root / 'schedule.err.log'),
+    }
+
+
+def install(root, *, script=None, python_exe=None, platform=None, runner=None):
+    from enrollment import grant
+    if grant(root) is None:
+        raise ValueError('cannot install schedule without enrollment grant')
+    script = Path(__file__).resolve().with_name('updater_schedule.py') if script is None else Path(script).resolve()
+    python_exe = Path(sys.executable) if python_exe is None else Path(python_exe)
+    plat = _platform(platform)
+    if plat == 'darwin':
+        plist_path = _launch_agent_path()
+        _safe_dir(plist_path.parent)
+        payload = plistlib.dumps(mac_plist(root, python_exe, script))
+        if plist_path.is_file() and not plist_path.is_symlink() and plist_path.read_bytes() == payload:
+            return [plist_path]
+        _atomic_write_bytes(plist_path, payload)
+        domain = f'gui/{os.getuid()}'
+        _run_os(['launchctl', 'bootout', domain, str(plist_path)], runner)
+        _run_os(['launchctl', 'bootstrap', domain, str(plist_path)], runner)
+        return [plist_path]
+    directory = _systemd_dir()
+    _safe_dir(directory)
+    written = []
+    changed = False
+    for name, body in linux_units(python_exe, script).items():
+        path = directory / name
+        if not (path.is_file() and not path.is_symlink() and path.read_text() == body):
+            _atomic_write_text(path, body)
+            changed = True
+        written.append(path)
+    if changed:
+        _run_os(['systemctl', '--user', 'daemon-reload'], runner)
+        _run_os(['systemctl', '--user', 'enable', '--now', *LINUX_ENABLED], runner)
+    return written
+
+
+def _is_managed_file(path, plat):
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        if plat == 'darwin':
+            data = plistlib.loads(path.read_bytes())
+            return isinstance(data, dict) and data.get('Label') == LABEL
+        return path.read_text().startswith(MARKER + '\n')
+    except (OSError, ValueError, plistlib.InvalidFileException, UnicodeError):
+        return False
+
+
+def withdraw(*, platform=None, runner=None):
+    plat = _platform(platform)
+    removed = []
+    if plat == 'darwin':
+        plist_path = _launch_agent_path()
+        if plist_path.parent.exists() and plist_path.parent.resolve() == plist_path.parent:
+            if _is_managed_file(plist_path, plat):
+                domain = f'gui/{os.getuid()}'
+                _run_os(['launchctl', 'bootout', domain, str(plist_path)], runner)
+                plist_path.unlink(missing_ok=True)
+                removed.append(plist_path)
+        return removed
+    directory = _systemd_dir()
+    if directory.exists() and directory.resolve() == directory:
+        managed = [directory / name for name in LINUX_UNITS if _is_managed_file(directory / name, plat)]
+        if managed:
+            _run_os(['systemctl', '--user', 'disable', '--now', *LINUX_ENABLED], runner)
+            for path in managed:
+                path.unlink(missing_ok=True)
+                removed.append(path)
+            _run_os(['systemctl', '--user', 'daemon-reload'], runner)
+    return removed

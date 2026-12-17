@@ -111,14 +111,21 @@ impl Repository {
         root: &Path,
         action: impl FnOnce(&Path) -> Result<T, RepositoryError>,
     ) -> Result<T, RepositoryError> {
-        Self::with_write_lock(root, || {
-            let common = Self::common_dir(root)?;
-            let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
-            lock.lock().map_err(|e| io(&common, e))?;
-            let dir = common.join(paths::ROOT);
-            directory(&dir)?;
-            action(&dir)
-        })
+        Self::with_write_lock(root, || Self::with_common_store_lock(root, action))
+    }
+
+    // Receipt writes touch only the common store. They must wait for other
+    // writers rather than fail the checkout lock after a successful paste.
+    fn with_common_store_lock<T>(
+        root: &Path,
+        action: impl FnOnce(&Path) -> Result<T, RepositoryError>,
+    ) -> Result<T, RepositoryError> {
+        let common = Self::common_dir(root)?;
+        let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
+        lock.lock().map_err(|e| io(&common, e))?;
+        let dir = common.join(paths::ROOT);
+        directory(&dir)?;
+        action(&dir)
     }
 
     pub(super) fn join_store(

@@ -5,7 +5,12 @@ mod support;
 mod tests {
     use super::fixtures::proposal;
     use serde::Deserialize;
-    use std::{fs, io::Write, process::Command};
+    use std::{
+        fs,
+        io::Write,
+        os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+        process::Command,
+    };
     #[derive(Deserialize)]
     struct Item {
         id: String,
@@ -25,7 +30,10 @@ mod tests {
                 .unwrap()
                 .success()
         );
-        fs::create_dir(root.join("docket")).unwrap();
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(root.join("docket"))
+            .unwrap();
         writeln!(
             fs::File::create_new(root.join("docket/config.toml")).unwrap(),
             "repos = [{root:?}]\ncoordinator = 't8'"
@@ -58,6 +66,7 @@ esac
             .env("HOME", root)
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .env("HC_TERMINAL_ID", "t42")
+            .env_remove("DOCKET_WINDOW_PID")
             .args(args)
             .output()
             .unwrap();
@@ -104,7 +113,10 @@ esac
 
     #[test]
     fn pull_hold_names_the_pull_without_a_step_until_merged_or_closed() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
         let root = temp.path();
         setup(root);
         let run = |args: &[&str]| invoke(root, "t42", args, true);
@@ -153,7 +165,8 @@ esac
             assert_eq!(holds[&id].waits_on, PULL);
             reply(state);
             let runtime = root.join("docket");
-            fs::create_dir_all(&runtime).unwrap();
+            assert_eq!(root.symlink_metadata().unwrap().mode() & 0o7777, 0o700);
+            assert_eq!(runtime.symlink_metadata().unwrap().mode() & 0o7777, 0o700);
             let path = runtime.join("123.sock");
             let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
             listener.set_nonblocking(true).unwrap();
@@ -388,6 +401,7 @@ esac
             .env("HOME", root)
             .env("XDG_DATA_HOME", root)
             .env("HC_TERMINAL_ID", who)
+            .env_remove("DOCKET_WINDOW_PID")
             .args(args)
             .arg("--json")
             .output()
