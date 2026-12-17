@@ -545,6 +545,45 @@ fn foreign_blocker_opens_from_go_and_ticket_reader() {
     }
 }
 
+#[test]
+fn journal_failures_do_not_stop_ticket_selection() {
+    use docket_wire::{Action, Reply};
+    use std::os::unix::fs::PermissionsExt;
+
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("log");
+    shell.request(Request::Send(Action::List));
+    shell.journal = Some(Journal(root.clone()));
+    let select = |shell: &mut Shell, id: &str| {
+        let (reply, _) = shell.request(Request::Send(Action::Select(id.into())));
+        let Reply::State(state) = reply else {
+            panic!("selection failed: {reply:?}");
+        };
+        assert_eq!(state.ticket_selection.as_deref(), Some(id));
+    };
+    fs::create_dir(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o500)).unwrap();
+    select(&mut shell, "test-1.1");
+    assert!(!root.join("events.lock").exists());
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::remove_dir(&root).unwrap();
+    select(&mut shell, "test-1");
+    assert!(!root.exists());
+    fs::create_dir(&root).unwrap();
+    let full = root.join("simulate-full-disk");
+    fs::File::create_new(&full).unwrap();
+    select(&mut shell, "test-1.1");
+    assert_eq!(root.join("events.jsonl").metadata().unwrap().len(), 0);
+    fs::remove_file(full).unwrap();
+    select(&mut shell, "test-1");
+    let (reply, body) = shell.request(Request::Events {
+        since: 0,
+        cursor: None,
+    });
+    assert!(matches!(reply, Reply::Events(_)));
+    assert_ne!(body, b"");
+}
+
 struct Session {
     app: HeadlessAppContext,
     handle: WindowHandle<Shell>,
