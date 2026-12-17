@@ -10,7 +10,8 @@ arguments. Replace the sample IDs below with IDs from command output.
 With the owner's permission, run `docket init --prefix app` in a new Git repo.
 If `tickets/` exists without `docket.toml`, use `docket init --adopt` instead.
 Run `docket check`, then `docket repo request` in the main checkout. The owner
-sees Review <name> in the window's repo row and can click Add or Decline.
+sees Review <name> on the window's Local tab, right of the machine tabs, and can
+click Add or Decline.
 Check `docket repo status [--json]`: none, Requested, Added (listed in config),
 Declined or Withdrawn. After Declined the owner can still add the repo by hand.
 `docket ui state` lists pending requests under `requests`. Never edit the owner's

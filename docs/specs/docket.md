@@ -148,7 +148,8 @@ Never infer membership from the request file. The config watch reloads the repo.
 | Added or Declined | refuse | refuse | refuse | refuse |
 
 `docket repo request` prints Requested, then tells the caller the owner sees
-Review <name> in the window's repo row and to check `docket repo status`.
+Review <name> on the window's Local tab, right of the machine tabs, and to check
+`docket repo status`.
 `docket repo status` reads only: it reports Added if config lists the repo,
 otherwise Requested, Declined, Withdrawn or none (including a stale Added record).
 Withdrawal retains the snapshot as Withdrawn. Declined explains that the owner
