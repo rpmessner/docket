@@ -107,7 +107,7 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
                 .unwrap_or(main.as_os_str())
                 .to_string_lossy();
             let next = format!(
-                "The owner sees 'Review {name}' in the docket window's repo row. Check with docket repo status."
+                "The owner sees 'Review {name}' in the docket window, right of the machine tabs on the Local tab. Check with docket repo status."
             );
             return output::repo_status("Requested", Some(&next), args.json)
                 .map_err(CliError::Stdout);
