@@ -636,6 +636,7 @@ impl Shell {
                     InteractiveElement::track_focus,
                 )
                 .map(crate::hit!(label.to_owned()))
+                .map(crate::hit!(format!("Project shortcut {label}")))
                 .max_w(px(180.))
                 .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
                 .when(project.is_some(), |b| b.child(t.mark(label)))
@@ -823,8 +824,8 @@ impl Shell {
             }
             Some(s) if state == State::Connected => row().flex_1().child(
                 t.pill(t.identity)
+                    .map(crate::hit!("read pill"))
                     .min_w(px(128.))
-                    .justify_center()
                     .whitespace_nowrap()
                     .child(age(now, s.received)),
             ),

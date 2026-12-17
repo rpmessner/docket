@@ -76,7 +76,6 @@ pub(super) fn source(s: &Session, t: Theme, now: std::time::SystemTime) -> Div {
                 t.pill(ink)
                     .map(crate::hit!(text.clone()))
                     .min_w(px(168.))
-                    .justify_center()
                     .whitespace_nowrap()
                     .child(text),
             )

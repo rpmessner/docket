@@ -58,10 +58,14 @@ impl Render for Tip {
 }
 
 pub(super) fn age(start: Option<u64>) -> String {
+    age_at(start, SystemTime::now())
+}
+
+pub(super) fn age_at(start: Option<u64>, now: SystemTime) -> String {
     let Some(start) = start else {
         return "age unknown".into();
     };
-    let Ok(now) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else {
+    let Ok(now) = now.duration_since(SystemTime::UNIX_EPOCH) else {
         return "age unknown".into();
     };
     let minutes = now.as_millis().saturating_sub(u128::from(start)) / 60_000;

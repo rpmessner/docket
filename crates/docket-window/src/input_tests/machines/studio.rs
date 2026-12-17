@@ -247,6 +247,65 @@ fn capture(s: &mut Session, path: &std::path::Path) {
 }
 
 #[test]
+fn connected_timer_bounds() {
+    let folder = std::env::var_os("DOCKET_CONNECTED_SHOTS").map(PathBuf::from);
+    for width in [658_u16, 820, 880, 1198, 1440, 1728] {
+        for page in ["board", "go"] {
+            let mut s = Session::sized(f32::from(width), 900.);
+            fixture(&mut s, page);
+            s.shell.update(&mut s.app, |shell, _| {
+                shell.machines.studio_footer(page == "go");
+            });
+            let mut baseline = None;
+            for seconds in [1, 9, 10, 59, 60, 600, 3600, 36_000] {
+                s.shell.update(&mut s.app, |shell, _| {
+                    shell.machines.studio_elapsed(seconds, false);
+                });
+                s.draw();
+                let ticket = format!("Tickets read {} ago", crate::view::elapsed_label(seconds));
+                let mut labels = vec![
+                    "machine strip",
+                    "machine desk",
+                    "Refresh",
+                    "footer panel",
+                    "coordinator group",
+                    "build indicator",
+                    "Project shortcut docket",
+                ];
+                if s.visible("read pill") {
+                    labels.push("read pill");
+                } else {
+                    labels.extend([ticket.as_str(), "Ticket scope docket"]);
+                }
+                labels.extend(if page == "board" {
+                    ["Resume coordinator", "Start a new one"]
+                } else {
+                    ["candidate label", "Use this one"]
+                });
+                let bounds = labels
+                    .iter()
+                    .map(|label| s.bounds(label))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    baseline.get_or_insert_with(|| bounds.clone()),
+                    &bounds,
+                    "{page} {width} at {seconds}s: {labels:?}"
+                );
+                if let Some(folder) = &folder
+                    && matches!(seconds, 9 | 3600)
+                    && matches!((width, page), (658 | 880, "go") | (820 | 1198, "board"))
+                {
+                    capture(
+                        &mut s,
+                        &folder.join(format!("{page}-{width}-{seconds}.png")),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn machine_strip_stays_put_as_timers_tick() {
     for width in [658_u16, 1198] {
         for offline in [false, true] {

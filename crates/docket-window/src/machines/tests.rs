@@ -320,6 +320,38 @@ fn examples(
 }
 
 impl Machines {
+    pub(crate) fn studio_footer(&mut self, choose: bool) {
+        let s = self.session_mut().unwrap();
+        let c = s
+            .data
+            .as_mut()
+            .unwrap()
+            .projects
+            .first_mut()
+            .unwrap()
+            .coordinator
+            .as_mut()
+            .unwrap();
+        if choose {
+            c.presence = remote::Presence::Choose;
+            c.candidates.push(docket_core::coordinator::link::Session {
+                address: "t7".into(),
+                name: "docket".into(),
+                program: "pi".into(),
+                created_ms: Some(0),
+                labelled: true,
+            });
+        } else {
+            c.presence = remote::Presence::Ended {
+                ended: docket_core::coordinator::link::Ended {
+                    address: "t7".into(),
+                    exit: 0,
+                    when: 0,
+                },
+            };
+        }
+    }
+
     pub(crate) fn studio_elapsed(&mut self, seconds: u64, offline: bool) {
         self.routes.first_mut().unwrap().name = "desktop".into();
         self.selected = Some("desktop".into());
