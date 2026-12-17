@@ -36,6 +36,10 @@ fn offline_restart() {
     restart(&mut s);
     reload(&mut s, None);
     restart(&mut s);
+    fs::remove_file(env::temp_dir().join("scoped")).unwrap();
+    restart(&mut s);
+    scoped(&s);
+    reload(&mut s, None);
     assert_eq!(
         messages(),
         "send --json --if working t41 [docket] ready: test-1.1\n"

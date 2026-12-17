@@ -410,7 +410,7 @@ impl Shell {
             };
             let waits = self.slot_waits(repo);
             let receipts = self.wakes.entry(root.clone()).or_default();
-            if !receipts.restore(repo, queue) {
+            if !receipts.restore(repo, queue, model) {
                 continue;
             }
             receipts.sync(queue);
@@ -725,7 +725,7 @@ impl Shell {
                     if action == Some(Action::Clear) {
                         for (id, entry) in &mut receipts.ids {
                             if receipts.destinations.get(id) == address.as_ref()
-                                && matches!(entry.state, Receipt::Failed | Receipt::Uncertain)
+                                && entry.state == Receipt::Failed
                             {
                                 entry.apply(Response::Retire);
                             }

@@ -18,6 +18,7 @@ pub(super) struct Ready {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) enum Outcome {
     Waiting,
+    Delivered,
     // Written before the paste: a crash cannot prove non-delivery.
     Uncertain,
     Dropped(String),
@@ -71,6 +72,7 @@ impl Receipts {
         &mut self,
         repo: &Repository,
         queue: &std::collections::BTreeSet<String>,
+        model: &crate::model::Model,
     ) -> bool {
         if self.saved.is_some() {
             return true;
@@ -89,9 +91,14 @@ impl Receipts {
             {
                 continue;
             }
+            // A live startup still takes the normal destination baseline. Offline,
+            // do not manufacture a fresh pending notice from a confirmed paste.
+            if ready.outcome == Outcome::Delivered && model.ready_coordinator(repo, id).is_some() {
+                continue;
+            }
             let Some(ticket) = repo.get(id) else { continue };
             let mut entry = Entry::new(ticket.status(), &std::sync::Arc::default(), true, false);
-            if !ready.current(repo, id) {
+            if !ready.current(repo, id) || ready.outcome == Outcome::Delivered {
                 entry.apply(Response::Retire);
             } else if ready.outcome == Outcome::Uncertain {
                 entry.apply(Response::Reachable);
@@ -111,6 +118,9 @@ impl Receipts {
         };
         let mut after = before.clone();
         for (id, ready) in &mut after.ready {
+            if ready.outcome == Outcome::Delivered && self.ids.contains_key(id) {
+                continue;
+            }
             if !matches!(ready.outcome, Outcome::Dropped(_))
                 && self
                     .ids
@@ -132,10 +142,7 @@ impl Receipts {
             let outcome = match entry.state {
                 Receipt::Sending | Receipt::Uncertain => Outcome::Uncertain,
                 Receipt::Waiting | Receipt::Retrying | Receipt::Failed => Outcome::Waiting,
-                Receipt::Delivered => {
-                    after.ready.remove(id);
-                    continue;
-                }
+                Receipt::Delivered => Outcome::Delivered,
                 Receipt::Retired | Receipt::Baseline => continue,
             };
             if let Some(mut ready) = Ready::new(repo, id) {
