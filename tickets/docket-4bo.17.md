@@ -2,7 +2,7 @@
 id: docket-4bo.17
 title: "Far pull outcomes: merged and closed wakes"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-4bo
 blocked_by: ["docket-4bo.16"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Merged as pull request 285 at d04e9625; 24 remote tests with a fake far machine (merged and closed wakes once, reconnect baselines, uncertain sends not retried); installed here. Not tried on work_mac: no real project using docket there yet."
 ---
 
 ## For you

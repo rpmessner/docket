@@ -416,6 +416,26 @@ fn only_added_local_paths_can_supply_an_unmerged_ticket() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn pull_list_command_includes_both_homebrew_locations() {
+    let remote = super::Remote::parse("git@github.com:demo/alpha.git");
+    let cmd = docket_core::forge::open_pulls(remote.repo().expect("repo"));
+    let (_, path) = cmd
+        .get_envs()
+        .find(|(key, _)| *key == "PATH")
+        .expect("child PATH");
+    let dirs: Vec<_> = std::env::split_paths(path.expect("search path")).collect();
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        assert_eq!(
+            dirs.iter()
+                .filter(|p| p.as_path() == Path::new(dir))
+                .count(),
+            1
+        );
+    }
+}
+
 #[test]
 fn gh_failures_are_bounded_and_redacted() {
     let dir = tempfile::tempdir().expect("dir");
@@ -445,7 +465,9 @@ fn gh_failures_are_bounded_and_redacted() {
 
     stub(root, "exit 4");
     assert_eq!(run(NO_DEADLINE), Some("Sign in with gh auth login"));
-    // Keep the pipes open until the runner kills the stub, even on a busy host.
-    stub(root, "kill -STOP $$");
-    assert_eq!(run(Duration::ZERO), Some("GitHub timed out"));
+    stub(root, "exec /bin/dd if=/dev/zero bs=1048576 count=17");
+    assert_eq!(run(NO_DEADLINE), Some("gh response too large"));
+    // Keep the pipes open past a nonzero budget, without a descendant holding them.
+    stub(root, "exec /bin/sleep 10");
+    assert_eq!(run(Duration::from_millis(100)), Some("GitHub timed out"));
 }

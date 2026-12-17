@@ -74,9 +74,9 @@ pub(in crate::pulls) fn immutable(url: &str) -> bool {
 }
 
 fn local(root: &std::path::Path, sha: &str, file: &str, limit: u64) -> Option<Vec<u8>> {
-    use std::{process::Command, time::Duration};
+    use std::time::Duration;
     let git = |args: &[&str]| {
-        let mut cmd = Command::new("git");
+        let mut cmd = super::checkout::forge_command("git");
         cmd.args([
             "--no-replace-objects",
             "--no-lazy-fetch",

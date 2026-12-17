@@ -1,4 +1,4 @@
-//! Focus is navigation. A fresh, matching read can open only a qualified terminal.
+//! A fresh, matching read can open only a qualified terminal.
 use super::{
     Identity, Machine, Machines, Shell,
     action::{self, Effect, Event, State},
@@ -72,56 +72,136 @@ impl Machines {
         }
     }
 }
-impl Shell {
-    pub(super) fn focus_far(&mut self, key: &Target, reviewed: &Reviewed, cx: &mut Context<Self>) {
+struct Focus {
+    machine: Machine,
+    project: String,
+    store: String,
+    version: String,
+    group: String,
+    expected: (String, String),
+}
+impl Focus {
+    fn command(
+        &self,
+        observed: &Overview,
+        send: impl FnOnce(&remote::Request) -> Option<remote::Receipt>,
+    ) -> Option<Command> {
+        let address = qualified(
+            &self.machine,
+            observed,
+            &self.project,
+            &self.store,
+            &self.version,
+        )?;
+        if address != self.expected {
+            return None;
+        }
+        let coordinator = observed.coordinator(&self.project)?;
+        if !self.project.is_empty()
+            && coordinator.chat.is_none()
+            && coordinator.launch_enabled
+            && let Some(chat) = self.start_chat(send)
+        {
+            return Some(show(&format!("{}/{chat}", self.machine.name)));
+        }
+        Some(show(&address.1))
+    }
+
+    // A lost receipt is not permission to retry. Keep the verified coordinator
+    // and its missing-chat warning until the next snapshot.
+    fn start_chat(
+        &self,
+        send: impl FnOnce(&remote::Request) -> Option<remote::Receipt>,
+    ) -> Option<String> {
+        let Ok(id) = remote::random_id() else {
+            return None;
+        };
+        let request = remote::Request {
+            v: 1,
+            id,
+            store: self.store.clone(),
+            project: self.project.clone(),
+            target: "coordinator".into(),
+            version: self.version.clone(),
+            op: "start_chat".into(),
+            args: remote::Args::Address {
+                address: self.expected.0.clone(),
+            },
+        };
+        let receipt = send(&request)?;
+        let remote::Outcome::Confirmed {
+            address: Some(chat),
+            ..
+        } = receipt.outcome
+        else {
+            return None;
+        };
+        (receipt.v == request.v
+            && receipt.store == request.store
+            && receipt.id == request.id
+            && remote::terminal_id(&chat)
+            && chat != self.expected.0)
+            .then_some(chat)
+    }
+}
+impl Machines {
+    fn begin_focus(&mut self, key: &Target, reviewed: &Reviewed) -> Option<Focus> {
         let Reviewed::Coordinator {
             coordinator_version,
             group,
         } = reviewed
         else {
-            return;
+            return None;
         };
-        let m = &mut self.machines;
-        if m.current() != Some(&key.machine) || m.busy_coordinator(key, group) {
-            return;
+        if self.current() != Some(&key.machine) || self.busy_coordinator(key, group) {
+            return None;
         }
-        let Some(machine) = m
+        let machine = self
             .routes
             .iter()
-            .find(|r| r.key == key.machine && r.state == "connected")
-            .cloned()
-        else {
-            return;
-        };
-        let Some(s) = m
+            .find(|r| r.key == key.machine && r.state == "connected")?
+            .clone();
+        let s = self
             .session_mut()
-            .filter(|s| s.fresh(key, coordinator_version))
-        else {
-            return;
-        };
-        let Some(data) = &s.data else { return };
+            .filter(|s| s.fresh(key, coordinator_version))?;
+        let data = s.data.as_ref()?;
         let store = data.store.clone();
         let project = key.project.clone();
         let version = coordinator_version.clone();
         let group = group.clone();
-        let Some(expected) = qualified(&machine, data, &project, &store, &version) else {
-            return;
-        };
-        let verify = move |route: &Machine, observed: &Overview| {
-            let address = qualified(route, observed, &project, &store, &version)?;
-            (address == expected).then(|| show(&address.1))
-        };
+        let expected = qualified(&machine, data, &project, &store, &version)?;
         let Ok(action) = action::step(State::Draft, Event::Focus) else {
-            return;
+            return None;
         };
         if !action.effects.contains(&Effect::Navigate) {
-            return;
+            return None;
         }
         s.navigation.insert(group.clone(), action.to);
+        Some(Focus {
+            machine,
+            project,
+            store,
+            version,
+            group,
+            expected,
+        })
+    }
+}
+impl Shell {
+    pub(super) fn focus_far(&mut self, key: &Target, reviewed: &Reviewed, cx: &mut Context<Self>) {
+        let m = &mut self.machines;
+        let Some(focus) = m.begin_focus(key, reviewed) else {
+            return;
+        };
+        let group = focus.group.clone();
         cx.notify();
         #[cfg(test)]
         if cfg!(test) {
-            let command = verify(&machine, s.focus_observed.as_ref().unwrap_or(data));
+            let s = m.session_mut().unwrap();
+            let command = focus.command(
+                s.focus_observed.as_ref().or(s.data.as_ref()).unwrap(),
+                |_| None,
+            );
             let ok = command.is_some() && !s.focus_failure;
             if let Some(command) = command {
                 s.focus_calls
@@ -131,13 +211,15 @@ impl Shell {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let identity = machine.key.clone();
+            let identity = focus.machine.key.clone();
             let ok = cx
                 .background_spawn(async move {
-                    let Ok(data) = super::transport::fetch(&machine, &[]) else {
+                    let Ok(data) = super::transport::fetch(&focus.machine, &[]) else {
                         return false;
                     };
-                    let Some(command) = verify(&machine, &data) else {
+                    let Some(command) = focus.command(&data, |req| {
+                        super::transport::send(&focus.machine, docket_core::herdr::Far::Act(req))
+                    }) else {
                         return false;
                     };
                     docket_platform::checkout::run(
