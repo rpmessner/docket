@@ -58,7 +58,10 @@ pub(super) fn source(s: &Session, machine: &str, t: Theme) -> Div {
     let ink = if failed { t.needs_you } else { t.identity };
     row()
         .child(line(format!("{machine} · {scope}")).text_color(rgb(ink)))
-        .child(t.pill(t.accent).child(line("Read only".into())))
+        .when(
+            focus.is_none_or(|p| p.sections.approvals.is_none()) || s.prefs.page.project.is_none(),
+            |bar| bar.child(t.pill(t.accent).child(line("Read only".into()))),
+        )
         .when_some(oldest, |bar, time| {
             bar.child(t.pill(ink).child(format!("Tickets {}", age(Some(time)))))
         })
@@ -89,6 +92,7 @@ pub(super) fn panes(root: Div, s: &Session, t: Theme, cx: &Context<Shell>) -> Di
 }
 
 pub(super) struct View<'a> {
+    shell: &'a Shell,
     s: &'a Session,
     machine: &'a str,
     t: Theme,
@@ -98,6 +102,7 @@ pub(super) struct View<'a> {
 
 impl<'a> View<'a> {
     pub(super) fn new(
+        shell: &'a Shell,
         s: &'a Session,
         machine: &'a str,
         t: Theme,
@@ -105,6 +110,7 @@ impl<'a> View<'a> {
         cx: &'a Context<'a, Shell>,
     ) -> Self {
         Self {
+            shell,
             s,
             machine,
             t,
@@ -170,6 +176,22 @@ impl<'a> View<'a> {
                 )));
             }
         }
+        if self.finder == Finder::Timeline
+            && selected.is_none()
+            && self.s.prefs.page.project.is_some()
+            && let Some(project) = projects.first()
+            && project.sections.approvals.is_some()
+            && let Some(rows) = project
+                .sections
+                .tickets
+                .as_ref()
+                .and_then(|section| section.rows.as_ref())
+        {
+            return page.child(
+                self.shell
+                    .far_timeline(rows, &self.s.scroll, self.t, self.cx),
+            );
+        }
         let list = || {
             self.results(&projects)
                 .id("far-ticket-results")
@@ -184,6 +206,31 @@ impl<'a> View<'a> {
             .id("far-ticket-reader")
             .track_scroll(&self.s.reader_scroll)
             .overflow_y_scroll();
+        let approval = projects
+            .iter()
+            .find(|p| {
+                p.key == sel.project
+                    && Some(&p.key) == self.s.prefs.page.project.as_ref()
+                    && sel.document.is_none()
+            })
+            .and_then(|p| {
+                p.sections
+                    .tickets
+                    .as_ref()?
+                    .rows
+                    .as_ref()?
+                    .iter()
+                    .find(|r| r.id == sel.ticket)
+            })
+            .and_then(|r| self.shell.far_reader_approval(r, self.t, self.cx));
+        let drawer = div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .min_w_0()
+            .flex_1()
+            .child(drawer)
+            .children(approval);
         if wide {
             page.child(
                 div()
@@ -374,6 +421,18 @@ impl<'a> View<'a> {
                             .listener(move |shell, _, _, cx| shell.machine_page(next.clone(), cx)),
                     ),
             );
+            if self.finder == Finder::Backlog
+                && item.backlogged == Some(true)
+                && self.s.prefs.page.project.as_ref() == Some(&p.key)
+                && let Some(target) = self.shell.machines.work_control(&item.id)
+            {
+                cards = cards.child(row().justify_end().child(target.button(
+                    "Bring back",
+                    "bring_back",
+                    self.t,
+                    self.cx,
+                )));
+            }
         }
         cards
     }

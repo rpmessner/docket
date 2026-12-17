@@ -222,6 +222,7 @@ fn row_reflow() {
     ];
     for width in [1198., 658.] {
         proposal_reflow(width);
+        crate::input_tests::machines::studio::row_reflow(width);
         for (folder, index, presses) in inbox_rows {
             mail_reflow(width, folder, index, presses);
         }

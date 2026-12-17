@@ -151,17 +151,20 @@ impl Shell {
     }
 
     pub(super) fn go_marker(repo: &Repository, id: &str, t: Theme) -> Option<Div> {
-        let label = crate::go::wording(repo.get(id)?).label?;
-        Some(
-            div()
-                .min_w_0()
-                .truncate()
-                .px_1()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(t.foreground))
-                .child(label),
-        )
+        Some(Self::approval_marker(
+            crate::go::wording(repo.get(id)?).label?,
+            t,
+        ))
+    }
+    pub(super) fn approval_marker(label: String, t: Theme) -> Div {
+        div()
+            .min_w_0()
+            .truncate()
+            .px_1()
+            .text_xs()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(t.foreground))
+            .child(label)
     }
 
     pub(super) fn reader_gutter(&self) -> gpui::Pixels {
