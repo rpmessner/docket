@@ -4,7 +4,7 @@ Tickets: docket-tzs
 
 Design: None: nothing a user sees changes.
 
-Follow-up to pull request 303, which merged before this commit reached it: the spec still says skills updates remain separate. This adds the paired skills and dotfiles updates you decided in docket-q-a1219f68ee32ddfe.
+Follow-up to pull request 303, which merged before this commit reached it: the spec still says skills updates remain separate. This adds the paired skills and dotfiles updates you decided in docket-q-a1219f68ee32ddfe. It also records your answer on docket-iim (docket-q-64921f1ae64ea5c5): a running window no longer relaunches by itself; it shows an update indicator and relaunches only when you click it, like Chrome and Firefox. The indicator's look comes later, from pictures on docket-iim.
 
 The spec covers how a new Mac or Linux box gets docket: one route from a fresh machine to a working window, CLI, Herdr link and (where it coordinates) the launcher, and how the pieces stay compatible afterwards. Nothing is built from it yet.
 
@@ -14,7 +14,8 @@ docs/specs/bootstrap.md
   setup        README -> one script in the checkout (dotfiles task calls it)
                checks tools by role; never sets up credentials
   pairing      viewer -> home first; home -> viewer only if you allow it
-  updates      automatic: other machines poll the desktop's install receipt, build that SHA, relaunch
+  updates      other machines poll the desktop's install receipt and build that SHA in the background;
+               a running window shows an update indicator and relaunches only on your click; a closed one updates on disk
                work_mac enrolled once by the owner; failures report back; far tab shows both versions
   paired       each docket revision declares the skills and dotfiles revisions it was tested with, per role;
                the whole set is checked before switching, the old set kept on failure; nothing else follows
