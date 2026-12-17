@@ -18,13 +18,18 @@ impl Session {
 
     /// Check the actual element, not another use of the same colour elsewhere on screen.
     pub(super) fn assert_ink(&mut self, name: &str, role: impl FnOnce(Theme) -> u32) {
-        let bounds = self.bounds(name);
         let theme = self.window_theme();
-        let (png, width) = self.shell.update(&mut self.app, |s, _| {
-            (s.shot().unwrap(), u32::from(s.size.width))
-        });
-        let frame = image::load_from_memory(&png).unwrap().into_rgb8();
-        let [_, r, g, b] = role(theme).to_be_bytes();
+        let png = self.shell.update(&mut self.app, |s, _| s.shot().unwrap());
+        let frame = image::load_from_memory(&png).unwrap().into_rgba8();
+        self.assert_frame_ink(name, &frame, role(theme));
+    }
+
+    pub(super) fn assert_frame_ink(&mut self, name: &str, frame: &image::RgbaImage, color: u32) {
+        let bounds = self.bounds(name);
+        let width = self
+            .shell
+            .update(&mut self.app, |s, _| u32::from(s.size.width));
+        let [_, r, g, b] = color.to_be_bytes();
         let pixel = |p: gpui::Pixels| {
             u32::from(p)
                 .saturating_mul(frame.width())
@@ -34,7 +39,9 @@ impl Session {
         let xs = pixel(bounds.left())..pixel(bounds.right()).min(frame.width());
         let mut ys = pixel(bounds.top())..pixel(bounds.bottom()).min(frame.height());
         assert!(
-            ys.any(|y| xs.clone().any(|x| frame.get_pixel(x, y).0 == [r, g, b])),
+            ys.any(|y| xs
+                .clone()
+                .any(|x| frame.get_pixel(x, y).0[..3] == [r, g, b])),
             "{name} missing {r:02x}{g:02x}{b:02x} at {bounds:?}"
         );
     }
