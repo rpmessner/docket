@@ -540,7 +540,10 @@ impl Shell {
                             if let gpui::MouseButton::Navigate(direction) = e.button {
                                 cx.stop_propagation();
                                 if remote {
-                                    s.history_move(direction == gpui::NavigationDirection::Back, cx);
+                                    s.history_move(
+                                        direction == gpui::NavigationDirection::Back,
+                                        cx,
+                                    );
                                 } else {
                                     s.travel(direction, cx);
                                 }

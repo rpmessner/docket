@@ -8,6 +8,8 @@ use std::{
     sync::Arc,
 };
 
+mod swipes;
+pub use swipes::swipe_log;
 mod gestures;
 pub use gestures::{keep_horizontal_scroll, trace_gestures, track_history_swipe};
 mod shortcuts;
