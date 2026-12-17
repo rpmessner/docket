@@ -31,13 +31,13 @@ Visual change: docket-3tw/viewer-light-658: viewer shows the local path, single
 
 ## Evidence
 
-Captured: f6b8c4e641655e3f460219efac7112562e2883a9 4f22f64e8a5c1ca73d0b2507e1fd8ada6b328005
+Captured: f6b8c4e641655e3f460219efac7112562e2883a9 39c13b27eda1184611c8f1960d07e752a94eae5a
 
 Made-up linked project `alpha` (code repo `./darkroom`, work branch `develop`); each Before is the same screen for an unlinked project.
 
 - **Before:** linked projects could only show pictures uploaded to `pr-assets`.
 - **After:** core path tests (escapes refused), window tests for loading, the viewer, a missing file blocking approval and Check again recovering. `scripts/gate.sh` passed at this head.
-- The build stopped (model allowance) before its gate. The coordinator merged the tip and fixed a 6 px jump of Send back and Approve between checking and ready, a renamed test target and a lint error; see `report-r2.md`.
+- The build stopped (model allowance) before its gate. The coordinator merged the tip and fixed a 6 px jump of Send back and Approve between checking and ready, a renamed test target, a lint error and a Mac-only test stub (/usr/bin/cat); see `report-r2.md`.
 - **Not verified:** the Mac run and a real linked repo on work_mac.
 
 ## Merge Danger
