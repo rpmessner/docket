@@ -1088,7 +1088,11 @@ Screen states and their words:
     Fill the Board bar by the fraction done, not by lane. Keep finished open epics visible
     for closure (decision 41). Under **Outside epics**, group tickets without an active
     epic in one **No epic** tile (`@none` in the control interface). Apply the same filters but never
-    count that tile as a finished epic. It has no Graph page;
+    count that tile as a finished epic. Below it, show up to three in-flight tickets as
+    separate tiles, **Needs you** first (owner questions, steps or holds), then **Building**,
+    then **In review** (open pull requests). Show the title and ID on the left and state
+    on the right. Each tile opens its ticket. If more than three qualify, **View all N in
+    flight** opens List. Never name Done or Backlog tickets here. No epic has no Graph page;
     switching to Graph there uses decision 41 for three or more pages and the map
     for fewer. Focus shows just the chosen project's
     Board, including its lane totals, filters and **View all** links. **Epic map** or

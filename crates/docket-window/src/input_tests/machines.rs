@@ -569,7 +569,7 @@ fn coordinator_reply(s: &mut Session, op: &str, success: bool) {
     s.draw();
 }
 
-fn example_step() -> docket_core::steps::OwnerStep {
+pub(super) fn example_step() -> docket_core::steps::OwnerStep {
     use docket_core::steps::{OwnerStep, State};
     OwnerStep {
         id: "app-s-1".into(),
