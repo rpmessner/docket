@@ -113,9 +113,10 @@ Approve saves a receipt for the displayed head and notifies the coordinator:
 
     [docket pull] Approved. Verify: docket pull show <url> --json
 
-Run `docket pull show <url> --json`. Require exit zero and exactly five keys:
+Run `docket pull show <url> --json`. Require exit zero and exactly six keys:
 version=1, pull matching the exact URL, head equal to the full current GitHub
-commit ID, approved=true and reason=owner_approved. Otherwise stop. Old answers,
+commit ID, approved=true, reason=owner_approved and approved_at (the UTC
+approval time in RFC 3339 format). Otherwise stop. Old answers,
 legacy receipts and notices never authorize a merge. A changed head needs a
 fresh click. Use one literal --match-head-commit pin for that head. Never defer.
 Stop during cutover. Do not merge watch-only pulls until both guards have
