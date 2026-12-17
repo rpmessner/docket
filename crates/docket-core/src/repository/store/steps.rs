@@ -1,9 +1,11 @@
 //! Durable owner requests and a read-through view of active owner holds.
+mod delivery;
 mod details;
 use super::records::Records;
 use super::{Repository, RepositoryError, Role, Status, directory, invalid, io, read};
 use crate::pickup::retention::Event as HoldEvent;
 use crate::question::delivery::DeliveryError;
+pub use delivery::{Delivery, State as DeliveryState};
 pub use details::{Context, Details, Instruction};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -182,6 +184,7 @@ pub(super) fn parse(path: &Path, prefix: &str, text: &str) -> Result<OwnerStep, 
 #[derive(Debug)]
 pub struct Notice {
     root: PathBuf,
+    previous: Option<Delivery>,
     ticket: Option<String>,
     id: String,
     state: State,
@@ -192,20 +195,35 @@ impl Notice {
     /// # Errors
     /// Only a proven refusal is retryable. Never repeat an ambiguous paste.
     pub fn attempt(&self) -> Result<(), DeliveryError> {
-        let config = crate::coordinator::Config::read()
-            .map_err(|_error| DeliveryError::Invalid("cannot read coordinator config".into()))?;
+        self.attempt_recorded()
+            .map_err(|e| DeliveryError::Uncertain(e.to_string()))?
+            .1
+    }
+
+    /// # Errors
+    /// The outer error means no reliable receipt; never retry it. The inner
+    /// result describes the paste and is paired with its exact saved receipt.
+    pub fn attempt_recorded(
+        &self,
+    ) -> Result<(Delivery, Result<(), DeliveryError>), RepositoryError> {
+        let Ok(config) = crate::coordinator::Config::read() else {
+            let error = || DeliveryError::Invalid("cannot read coordinator config".into());
+            return self.dispatch(Err(error()), |_| Err(error()));
+        };
         let routes = config.notices(&self.root, &crate::herdr::snapshot());
         let route = routes.ticket(self.ticket.as_deref());
         let address = route
             .address()
-            .ok_or_else(|| DeliveryError::Invalid(route.to_string()))?;
-        crate::question::delivery::owner_step(
-            address,
-            &self.id,
-            self.state,
-            self.result.as_deref(),
-            route.notice_suffix(),
-        )
+            .ok_or_else(|| DeliveryError::Invalid(route.to_string()));
+        self.dispatch(address, |target| {
+            crate::question::delivery::owner_step(
+                target,
+                &self.id,
+                self.state,
+                self.result.as_deref(),
+                route.notice_suffix(),
+            )
+        })
     }
 }
 
@@ -504,13 +522,7 @@ impl Steps {
             }
             Ok((record, next.effects.contains(&Effect::Notify)))
         })?;
-        let notice = notify.then(|| Notice {
-            root: self.root.clone(),
-            ticket: record.ticket.clone(),
-            id: record.id.clone(),
-            state: record.state,
-            result: record.result.clone(),
-        });
+        let notice = notify.then(|| self.notice(&record, None));
         Ok((record, notice))
     }
 }
