@@ -385,8 +385,13 @@ impl Shell {
                 false,
             ));
         }
+        let initiative = self.initiative_line(t, cx);
+        let scoped = initiative.is_some();
         let status = if self.all_projects() || self.checkout_root().is_none() {
             self.global_control(t, cx)
+        } else if let Some(line) = initiative {
+            footer = footer.h(px(58.));
+            Some(line)
         } else {
             self.connection_controls(self.checkout_root()?, t, cx)
         };
@@ -395,7 +400,7 @@ impl Shell {
             let count = self.repo().map_or(0, |repo| self.stalled(repo).len());
             footer = Self::stalled_chip(footer, count, compact, t)
                 .child(div().flex_grow(1.))
-                .child(indicator);
+                .child(indicator.when(scoped, Styled::flex_none));
         }
         Some(t.frame(footer, false))
     }

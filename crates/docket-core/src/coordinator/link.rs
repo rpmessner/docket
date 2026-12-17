@@ -159,6 +159,17 @@ fn session(address: &str, t: &Terminal) -> Option<Session> {
     })
 }
 
+fn initiative_route(routes: Option<&BTreeMap<String, Route>>, id: &str) -> Route {
+    match routes {
+        Some(routes) => routes.get(id).cloned().unwrap_or(Route::Unreachable {
+            reason: "No coordinator is running",
+        }),
+        None => Route::Unreachable {
+            reason: "Cannot verify Herdr sessions",
+        },
+    }
+}
+
 impl Config {
     #[must_use]
     pub fn links(&self, snapshot: &io::Result<Snapshot>) -> BTreeMap<PathBuf, Link> {
@@ -175,6 +186,44 @@ impl Config {
         self.link_for(root, None, snapshot)
     }
 
+    /// Observe the window's initiatives without running Git once per epic.
+    #[must_use]
+    pub fn initiative_links(
+        &self,
+        root: &Path,
+        ids: Vec<String>,
+        snapshot: &io::Result<Snapshot>,
+    ) -> BTreeMap<String, Link> {
+        let Some(scope) = self.scope(root) else {
+            return BTreeMap::new();
+        };
+        if scope
+            .main
+            .as_ref()
+            .is_some_and(|main| self.parked.contains(main))
+        {
+            return BTreeMap::new();
+        }
+        let routes = self.scope_routes(&scope, snapshot);
+        ids.into_iter()
+            .filter(|id| crate::valid_id(id))
+            .map(|id| {
+                let route = initiative_route(routes.as_ref(), &id);
+                let link = self.observe_link(root, &scope, Some(&id), snapshot, route);
+                (id, link)
+            })
+            .collect()
+    }
+
+    fn scope_routes(
+        &self,
+        scope: &super::Scope<'_>,
+        snapshot: &io::Result<Snapshot>,
+    ) -> Option<BTreeMap<String, Route>> {
+        let Ok(live) = snapshot else { return None };
+        Some(self.initiatives(scope.main.as_deref()?, live))
+    }
+
     /// Focus and recovery must match the same identity as live lookup.
     #[must_use]
     pub fn link_for(
@@ -185,7 +234,7 @@ impl Config {
     ) -> Option<Link> {
         let scope = self.scope(root)?;
         let route = self.route_for(&scope, initiative, snapshot)?;
-        Some(self.observe_link(root, scope, initiative, snapshot, route))
+        Some(self.observe_link(root, &scope, initiative, snapshot, route))
     }
 
     fn route_for(
@@ -205,18 +254,7 @@ impl Config {
             if !crate::valid_id(id) {
                 return None;
             }
-            match (scope.main.as_deref(), snapshot) {
-                (Some(main), Ok(live)) => {
-                    self.initiatives(main, live)
-                        .remove(id)
-                        .unwrap_or(Route::Unreachable {
-                            reason: "No coordinator is running",
-                        })
-                }
-                _ => Route::Unreachable {
-                    reason: "Cannot verify Herdr sessions",
-                },
-            }
+            initiative_route(self.scope_routes(scope, snapshot).as_ref(), id)
         } else {
             self.resolve_at(scope, snapshot)
         })
@@ -225,12 +263,12 @@ impl Config {
     fn observe_link(
         &self,
         root: &Path,
-        scope: super::Scope<'_>,
+        scope: &super::Scope<'_>,
         initiative: Option<&str>,
         snapshot: &io::Result<Snapshot>,
         route: Route,
     ) -> Link {
-        let main = scope.main;
+        let main = &scope.main;
         let mut link = Link {
             main: main.as_deref().unwrap_or(root).to_owned(),
             route,

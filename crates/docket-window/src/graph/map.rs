@@ -267,7 +267,7 @@ impl Item for Diagram {
     fn group(&self) -> EpicGroup {
         self.summary.group
     }
-    fn content(&self, t: Theme) -> Div {
+    fn content(&self, t: Theme, _: Option<Div>) -> Div {
         graph_tile(&self.summary, self.title.clone(), self.light, t)
     }
 }
