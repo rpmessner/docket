@@ -72,7 +72,10 @@ pub fn open(root: &Path, id: &str, launcher: Option<&Path>) -> Result<Chat, &'st
             .map(|s| s.issue_chats().remove(&key))
     };
     let existing = read()?;
-    if !Repository::load(root).is_ok_and(|repo| repo.open_ticket(id).is_some()) {
+    if !Repository::load(root).is_ok_and(|repo| {
+        repo.get(id)
+            .is_some_and(|ticket| ticket.status() != crate::Status::Closed)
+    }) {
         return Err("Chat didn’t start. Check that the ticket is still open.");
     }
     if let Some(chat) = existing {

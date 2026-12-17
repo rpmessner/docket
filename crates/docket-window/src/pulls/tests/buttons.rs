@@ -77,6 +77,18 @@ pub(crate) fn seed(
     seed_rows(feed, root, states.iter().map(|s| (None, *s)), long, now);
 }
 
+pub(crate) fn album(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
+    use jiff::ToSpan;
+    seed(feed, root, &["ready"], false, now);
+    let day = docket_core::status::today()
+        .parse::<jiff::civil::Date>()
+        .unwrap()
+        .checked_sub(3.days())
+        .unwrap();
+    let rows = feed.listings.get_mut(root).unwrap().rows.as_mut().unwrap();
+    rows.first_mut().unwrap().created_at = format!("{day}T11:24:38Z");
+}
+
 pub(crate) fn numbered(
     feed: &mut Feed,
     root: &std::path::Path,

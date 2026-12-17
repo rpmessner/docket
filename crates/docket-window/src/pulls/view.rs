@@ -807,6 +807,8 @@ impl Shell {
             .readable()
             .and_then(|r| p.ticket_hint(r))
             .and_then(|id| self.local_chat(id, t, cx));
-        block.child(self.pull_actions(repo, p, state, row.children(chat), t, cx))
+        // Chat follows the existing decision controls in keyboard order.
+        let row = row.children(chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()));
+        block.child(self.pull_actions(repo, p, state, row, t, cx))
     }
 }

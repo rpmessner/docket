@@ -40,7 +40,8 @@ fn list(width: u16, body: &str) -> Session {
     s.hit("Pull requests");
     s.draw();
     s.shell.update(&mut s.app, |shell, _| {
-        shell.scroll.pulls.set_offset(point(px(0.), px(-180.)));
+        // The action row wraps in a narrow pane. Reveal the last card at either width.
+        shell.scroll.pulls.scroll_to_bottom();
     });
     s.draw();
     s

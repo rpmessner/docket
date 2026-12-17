@@ -70,7 +70,7 @@ fn fixture(page: &str, width: u16, height: f32) -> Session {
         let question=&mut shell.model.as_mut().unwrap().questions.get_mut(&root).unwrap()[0];
         question.header.id="docket-q-c98388d8c306c4a1".into();
         question.ask="When the external display reconnects, should the library restore the old selection even if you’ve moved to a different album on the laptop?".into();
-        buttons::seed(&mut shell.pulls,&root,&["ready"],false,cx.background_executor().now());
+        buttons::album(&mut shell.pulls, &root, cx.background_executor().now());
     });
     s.draw();
     if !page.starts_with("reader") && width == 1198 {
@@ -135,14 +135,30 @@ echo '{"chat":{"address":"t7","role":"issue-chat","ticket":"docket-dnc.37.17"}}'
         fs::rename(bin.join("gh"), bin.join(name)).unwrap();
     }
     save(bin.join("offline"), "").unwrap();
-    s.hit("Chat about this");
+    s.bounds("Chat about this");
+    // Keep the existing keyboard order (Close, Move, Approval), then Chat.
+    for _ in 0..4 {
+        super::kit::key(&mut s, "tab");
+    }
+    super::kit::key(&mut s, "enter");
     s.draw();
     s.bounds("Retry chat");
     s.bounds(docket_core::issue_chat::OFFLINE);
     assert!(!bin.join("calls").exists());
     fs::remove_file(bin.join("offline")).unwrap();
+    // An older launcher or a reply for the owner chat must never focus anything.
+    for reply in [
+        "exit 2",
+        r#"echo '{"chat":{"address":"t1","role":"owner-chat","ticket":"docket-dnc.37.17"}}'"#,
+    ] {
+        stub(&bin, reply);
+        let path = bin.join("gh");
+        assert!(docket_core::issue_chat::open(&root, ID, Some(&path)).is_err());
+        assert!(!bin.join("calls").exists());
+    }
     s.hit("Retry chat");
     s.draw();
+    s.bounds("Open chat");
     s.hit("Open chat");
     s.draw();
     assert_eq!(
@@ -151,9 +167,11 @@ echo '{"chat":{"address":"t7","role":"issue-chat","ticket":"docket-dnc.37.17"}}'
     );
 }
 #[test]
-#[ignore = "writes seven PNGs to a fresh CHAT_SHOTS directory"]
 fn chat_round() {
-    let dir = std::path::PathBuf::from(std::env::var_os("CHAT_SHOTS").unwrap());
+    let Some(folder) = std::env::var_os("CHAT_SHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(folder);
     for (page, width, height) in [
         ("reader-658", 658, 1200.),
         ("reader-1198", 1198, 1158.),

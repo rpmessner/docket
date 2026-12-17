@@ -141,9 +141,9 @@ impl Machines {
             };
             card = card.child(line(format!("Sent back · {delivery}")));
         }
-        card = card.children(self.far_chat(&project.key, d.issue_ticket.as_deref(), t, cx));
+        let chat = self.far_chat(&project.key, d.issue_ticket.as_deref(), t, cx);
         let Some(version) = &d.fix_version else {
-            return card;
+            return card.children(chat);
         };
         let online = s.fresh(&key, version);
         let reviewed = Reviewed::Pull {
@@ -157,11 +157,11 @@ impl Machines {
             card = card.child(line(status(decision)));
             retry = decision.phase == Phase::Retryable && decision.reviewed.version() == version;
             if (decision.pending() && !retry) || decision.phase == Phase::Confirmed {
-                return card;
+                return card.children(chat);
             }
         }
         let Some(op) = p.fix_op().filter(|_| online) else {
-            return card;
+            return card.children(chat);
         };
         let (label, click) = if retry {
             ("Send again", Click::Retry)
@@ -171,9 +171,14 @@ impl Machines {
             ("Retry notice", Click::Fix(op))
         };
         let id = SharedString::from(format!("fix-{}-{}", key.project, key.id));
-        card.child(row().child(t.button(id, label.into(), true).on_click(
-            cx.listener(move |shell, _, _, cx| shell.far_click(&key, &reviewed, click.clone(), cx)),
-        )))
+        card.child(
+            row()
+                .flex_wrap()
+                .children(chat)
+                .child(t.button(id, label.into(), true).on_click(cx.listener(
+                    move |shell, _, _, cx| shell.far_click(&key, &reviewed, click.clone(), cx),
+                ))),
+        )
     }
 
     fn picture_row(&self, key: &Target, req: ImageRequest, t: Theme, cx: &Context<Shell>) -> Div {

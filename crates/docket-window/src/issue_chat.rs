@@ -56,18 +56,25 @@ impl Chats {
         open
     }
 }
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Request {
-    phase: Option<State>,
+    phase: State,
     error: Option<String>,
+}
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            phase: State::Ready,
+            error: None,
+        }
+    }
 }
 impl Request {
     pub(crate) fn advance(&mut self, event: Event, error: Option<String>) -> bool {
-        let from = self.phase.unwrap_or(State::Ready);
-        let Ok(result) = step(from, event) else {
+        let Ok(result) = step(self.phase, event) else {
             return false;
         };
-        self.phase = Some(result.to);
+        self.phase = result.to;
         self.error = error;
         result.effects.contains(&Effect::Open)
     }
@@ -124,7 +131,8 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Option<(Div, Option<Div>)> {
         let repo = self.repo()?;
-        repo.open_ticket(id)?;
+        repo.get(id)
+            .filter(|ticket| ticket.status() != docket_core::Status::Closed)?;
         let key = (repo.root.clone(), id.to_owned());
         Some(control(
             self.chats.requests.get(&key),
@@ -151,7 +159,7 @@ pub(crate) fn control(
     open: impl Fn(&mut Shell, &mut Context<Shell>) + 'static,
 ) -> (Div, Option<Div>) {
     let row = div().flex().flex_none().items_center().gap_2();
-    if request.is_some_and(|r| r.phase == Some(State::Starting)) {
+    if request.is_some_and(|r| r.phase == State::Starting) {
         return (
             row.child(kit::secondary(
                 t,
