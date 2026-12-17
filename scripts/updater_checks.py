@@ -2,6 +2,7 @@
 import fcntl
 import os
 import pty
+import plistlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 from enrollment import enroll, grant, review_cli, revoke, update_root
 from mac.install import install_lock
+from managed import bind, check_bindings, prepare, rollback_bindings
 from updater import RollbackFailed, Target, Updater, Waiting
 
 
@@ -117,6 +119,42 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
         self.assertEqual(self.cli.read_text(), legacy)
         self.assertFalse(self.menu.exists())
 
+    def test_mac_migration_checks_the_pair_and_restores_it(self):
+        binary = self.home / 'Applications/Docket.app/Contents/MacOS/Docket'
+        binary.parent.mkdir(parents=True)
+        plist = binary.parents[1] / 'Info.plist'
+        info = dict(CFBundleIdentifier='org.docketapp.Docket', CFBundleExecutable='Docket',
+                    DocketManaged=True, DocketCommit='a' * 40)
+        plist.write_bytes(plistlib.dumps(info))
+        for path in (binary, self.cli):
+            path.write_text('''#!/bin/sh
+echo '{"version":1,"window":true,"revision":null,"build":null}'
+''')
+            path.chmod(0o755)
+        root = self.up.root
+        revoke(root)
+        enroll(root, review_cli())
+        execute = subprocess.run
+
+        def signed(args, **kwargs):
+            if args[0] == '/usr/bin/codesign':
+                self.assertEqual(args[1:], ['--verify', '--strict', binary.parents[2]])
+                return subprocess.CompletedProcess(args, 0)
+            return execute(args, **kwargs)
+
+        with patch('sys.platform', 'darwin'), patch('subprocess.run', side_effect=signed):
+            plan, content = prepare(root, root / 'candidate')
+            bind(root, plan, content)
+            check_bindings(root, plan)
+            self.assertEqual(binary.parents[2].readlink(), self.active / 'Docket.app')
+            rollback_bindings(root, plan)
+            self.assertFalse(self.cli.is_symlink())
+            self.assertEqual(binary.read_bytes(), self.cli.read_bytes())
+            plist.write_bytes(plistlib.dumps(dict(info, CFBundleIdentifier='another')))
+            with self.assertRaisesRegex(ValueError, 'Unmanaged install at .*Docket.app'):
+                prepare(root, root / 'candidate')
+            self.assertFalse(self.cli.is_symlink())
+
     def test_unmanaged_collision(self):
         self.cli.write_text('other')
         self.assertEqual(self.up.poll(), 'Retry')
@@ -171,6 +209,26 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
         self.assertEqual(self.cli.readlink(), self.source)
         self.assertEqual(self.menu.read_text(), 'edited')
         self.assertEqual((active / 'skills').read_text(), 'edited')
+
+    @unittest.skipUnless(os.uname().sysname == 'Linux', 'Linux installer fixture')
+    def test_remove_keeps_new_directories(self):
+        self.assertEqual(self.up.poll(), 'Current')
+        active = self.active.resolve()
+        extra = active / 'private'
+        extra.mkdir()
+        result = self.remove()
+        self.assertTrue(extra.is_dir(), result.stdout)
+        self.assertIn(f'Keep for review: {active}', result.stdout)
+
+    def test_ready_receipt_cannot_redefine_owned_files(self):
+        self.window = 'Open'
+        self.assertEqual(self.up.poll(), 'Ready')
+        folder = self.up.candidate
+        receipt = folder / 'receipt.json'
+        receipt.write_bytes(receipt.read_bytes() + b' ')
+        self.window = 'Closed'
+        self.assertEqual(self.up.poll(), 'Retry')
+        self.assertFalse(self.active.is_symlink())
 
     def test_failed_build_and_failed_relaunch(self):
         self.assertEqual(self.up.poll(), 'Current')

@@ -20,7 +20,7 @@ import sys
 import tempfile
 import uuid
 
-from enrollment import consent_lock, grant, locked_install, read, validate, write
+from enrollment import consent_lock, grant, identity, locked_install, read, validate, write
 from mac.install import install, installed_cli
 from managed import bind, check_bindings, inventory, manifest, prepare, register, rollback_bindings
 
@@ -134,6 +134,8 @@ class Updater:
     def verify(self, folder, target):
         if self.generation(folder.name) != folder:
             raise ValueError('redirected generation')
+        if identity(folder / 'receipt.json') != manifest(self.root)['builds'].get(folder.name):
+            raise ValueError('generation receipt changed')
         receipt = read(folder / 'receipt.json')
         if receipt['target'] != vars(target) or inventory(folder) != receipt['files']:
             raise ValueError('generation changed')
@@ -328,6 +330,9 @@ class Updater:
             self.stage(latest, self.step('Newer'))
             return
         observed = self.window.observe()
+        if not self.authorized():
+            self.step('Revoke')
+            return
         migration = None
         if self.active() is None and (observed == 'Closed' or (click and observed == 'Open')):
             migration = prepare(self.root, self.candidate)

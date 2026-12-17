@@ -12,15 +12,21 @@ from enrollment import identity, read, write
 from mac.install import check_destination
 
 
-def inventory(folder):
+def inventory(folder, *, generation=True):
     files = {}
     for path in folder.rglob('*'):
         if path.is_symlink():
             raise ValueError('linked component')
-        if path.is_dir() or path == folder / 'receipt.json':
+        if generation and path == folder / 'receipt.json':
             continue
-        files[str(path.relative_to(folder))] = identity(path)
+        files[str(path.relative_to(folder))] = [path.stat().st_mode] if path.is_dir() else identity(path)
     return files
+
+
+def original_identity(path):
+    if path.is_symlink():
+        raise unmanaged(path)
+    return inventory(path, generation=False) if path.is_dir() else identity(path)
 
 
 def manifest(root):
@@ -82,7 +88,7 @@ def legacy(root):
     if app:
         try:
             check_destination(app)
-            previous['Docket.app'] = inventory(app)
+            previous['Docket.app'] = original_identity(app)
             info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
             if (info['CFBundleExecutable'] != 'Docket'
                     or not re.fullmatch('[0-9a-f]{40}', info['DocketCommit'])):
@@ -136,8 +142,8 @@ def bind(root, plan, content):
             backup = root / 'previous' / name
             safe_parent(backup)
             backup.parent.mkdir(parents=True, exist_ok=True)
-            if (path.is_symlink() or backup.exists() or backup.is_symlink()
-                    or (inventory(path) if path.is_dir() else identity(path)) != plan['previous'][name]):
+            if (backup.exists() or backup.is_symlink()
+                    or original_identity(path) != plan['previous'][name]):
                 raise unmanaged(path)
             path.rename(backup)
         path.symlink_to(root / 'current' / name)
@@ -179,7 +185,7 @@ def rollback_bindings(root, plan):
             backup = root / 'previous' / name
             safe_parent(backup)
             original = backup if backup.exists() else path
-            if original.is_symlink() or (inventory(original) if original.is_dir() else identity(original)) != plan['previous'][name]:
+            if original_identity(original) != plan['previous'][name]:
                 raise unmanaged(original)
             if original == backup:
                 if path.exists() or path.is_symlink():

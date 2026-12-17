@@ -8,7 +8,7 @@ import sys
 
 from enrollment import consent_lock, grant, identity, locked_install, read, revoke, validate
 from mac.install import install_lock
-from managed import inventory, links, manifest, menu_path
+from managed import inventory, links, manifest, menu_path, original_identity
 
 
 @contextmanager
@@ -52,12 +52,13 @@ def preview(root):
             check(path, lambda: plan['links'].get(str(path)) == str(target) and path.readlink() == target)
             if name in plan['previous']:
                 backup = root / 'previous' / name
-                check(backup, lambda: not backup.is_symlink() and
-                      (inventory(backup) if backup.is_dir() else identity(backup)) == plan['previous'][name])
+                check(backup, lambda: original_identity(backup) == plan['previous'][name])
         menu = plan['menu']
         if menu and menu['created']:
             path = menu_path()
-            check(path, lambda: menu['path'] == str(path) and identity(path) == menu['identity'])
+            if menu['path'] != str(path):
+                raise ValueError('Restore the original XDG_DATA_HOME before removing the menu')
+            check(path, lambda: identity(path) == menu['identity'])
     current = root / 'current'
     check(current, lambda: data['current'] in data['builds'] and os.readlink(current) == data['current'])
     for name, receipt in data['builds'].items():
