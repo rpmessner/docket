@@ -18,7 +18,7 @@ pub const LIST_LIMIT: u64 = 16 * 1024 * 1024;
 
 #[must_use]
 pub fn command(args: &[&str]) -> Command {
-    let mut cmd = Command::new("gh");
+    let mut cmd = docket_platform::checkout::forge_command("gh");
     cmd.env_remove("GH_REPO")
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
@@ -73,6 +73,38 @@ pub fn image_endpoint(pull: &str, body: &str, image: &str) -> Option<String> {
         .split_once('/')?;
     (safe(branch) && file.split('/').all(safe))
         .then(|| format!("repos/{slug}/contents/{file}?ref={branch}"))
+}
+
+const OUTCOME_FIELDS: &str =
+    "number,title,url,headRefName,headRefOid,baseRefName,isDraft,body,files,state,closedAt";
+
+pub(crate) fn recent_outcomes(repo: &Repo) -> Command {
+    command(&[
+        "pr",
+        "list",
+        "--repo",
+        &format!("github.com/{}", repo.slug()),
+        "--state",
+        "closed",
+        "--search",
+        "sort:updated-desc",
+        "--limit",
+        "50",
+        "--json",
+        OUTCOME_FIELDS,
+    ])
+}
+
+pub(crate) fn pull_outcome(repo: &Repo, number: u64) -> Command {
+    command(&[
+        "pr",
+        "view",
+        &number.to_string(),
+        "--repo",
+        &format!("github.com/{}", repo.slug()),
+        "--json",
+        OUTCOME_FIELDS,
+    ])
 }
 
 #[must_use]

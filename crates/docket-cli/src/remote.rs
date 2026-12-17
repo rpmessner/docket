@@ -136,8 +136,9 @@ fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Ove
     let limits = docket_platform::window_config()
         .and_then(|path| docket_core::capacity::Limits::read(&path));
     let live = Builds {
+        config: &config,
+        snapshot: &snapshot,
         notifications: remote::notifications(),
-        snapshot: snapshot.as_ref().into_iter().next(),
         ids: builds
             .as_ref()
             .map(|labels| herdr::building_ids(labels))
@@ -188,7 +189,8 @@ fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Ove
 }
 
 struct Builds<'a> {
-    snapshot: Option<&'a herdr::Snapshot>,
+    config: &'a coordinator::Config,
+    snapshot: &'a io::Result<herdr::Snapshot>,
     notifications: bool,
     ids: Option<BTreeSet<String>>,
     labels: Option<&'a [String]>,
@@ -214,7 +216,12 @@ fn ledger(
         steps,
         holds: Some(&holds),
         capacity: a.capacity.clone(),
-        terminals: live.snapshot.map(herdr::Snapshot::ticket_terminals),
+        terminals: live
+            .snapshot
+            .as_ref()
+            .into_iter()
+            .next()
+            .map(herdr::Snapshot::ticket_terminals),
         pulls: pulls
             .iter()
             .flat_map(|pull| {
@@ -313,14 +320,12 @@ fn project(
             std::collections::BTreeMap::new(),
         ),
     };
+    let outcomes = remote::outcomes(root, live.config, live.snapshot);
+    let name = root.file_name().unwrap_or_default();
     Project {
         coordinator: None,
         key: root.to_string_lossy().into_owned(),
-        name: root
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned(),
+        name: name.to_string_lossy().into_owned(),
         kind,
         sections: Sections {
             approvals,
@@ -330,6 +335,8 @@ fn project(
             steps,
             go,
             pulls,
+            outcomes: Some(Section::new(outcomes)),
+            outcome_notifications: Some(live.notifications),
         },
     }
 }

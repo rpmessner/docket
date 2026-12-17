@@ -154,6 +154,26 @@ impl Alerts {
             );
         }
     }
+    pub(super) fn far_outcome(
+        &self,
+        machine: &str,
+        row: &docket_core::remote::PullOutcome,
+        cx: &Context<Shell>,
+    ) {
+        let body = match row.op.as_str() {
+            "merged" => format!("Merged: {}", row.url),
+            "closed" => format!("Closed: {}", row.url),
+            _ => return,
+        };
+        self.dispatch(
+            Notification {
+                key: format!("far-pull:{machine}:{}:{}", row.url, row.closed_at),
+                title: format!("docket · {machine}"),
+                body,
+            },
+            cx,
+        );
+    }
     pub(super) fn far_ended(
         &mut self,
         machine: &str,

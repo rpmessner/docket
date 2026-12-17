@@ -119,6 +119,7 @@ impl Shell {
             .max_w(px(210.))
             .track_scroll(&self.scroll.repos)
             .overflow_x_scroll()
+            .on_scroll(docket_platform::keep_horizontal_scroll)
             .children(
                 model
                     .requests

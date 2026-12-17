@@ -60,6 +60,7 @@ impl Shell {
         let path = div()
             .id("request-path")
             .overflow_x_scroll()
+            .on_scroll(docket_platform::keep_horizontal_scroll)
             .whitespace_nowrap()
             .text_color(rgb(t.foreground))
             .child(shown.root.display().to_string());
