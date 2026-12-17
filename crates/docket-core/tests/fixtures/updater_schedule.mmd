@@ -1,0 +1,32 @@
+stateDiagram-v2
+    Unscheduled --> Scheduled: Register / InstallJob, ResetWorker
+    Scheduled --> Scheduled: Register / InstallJob
+    Offline --> Offline: Register / InstallJob
+    Incompatible --> Incompatible: Register / InstallJob
+    Scheduled --> Reading: Login / ReadReceipt
+    Offline --> Reading: Login / ReadReceipt
+    Incompatible --> Reading: Login / ReadReceipt
+    Scheduled --> Reading: Wake / ReadReceipt
+    Offline --> Reading: Wake / ReadReceipt
+    Incompatible --> Reading: Wake / ReadReceipt
+    Scheduled --> Reading: Reconnect / ReadReceipt
+    Offline --> Reading: Reconnect / ReadReceipt
+    Incompatible --> Reading: Reconnect / ReadReceipt
+    Scheduled --> Reading: Timer / ReadReceipt
+    Offline --> Reading: Timer / ReadReceipt
+    Incompatible --> Reading: Timer / ReadReceipt
+    Scheduled --> Scheduled: TokenChanged / InstallJob, ResetWorker
+    Reading --> Scheduled: TokenChanged / InstallJob, ResetWorker
+    Offline --> Scheduled: TokenChanged / InstallJob, ResetWorker
+    Incompatible --> Scheduled: TokenChanged / InstallJob, ResetWorker
+    Unscheduled --> Unscheduled: Revoke / WithdrawJob
+    Scheduled --> Unscheduled: Revoke / WithdrawJob
+    Reading --> Unscheduled: Revoke / WithdrawJob
+    Offline --> Unscheduled: Revoke / WithdrawJob
+    Incompatible --> Unscheduled: Revoke / WithdrawJob
+    Reading --> Offline: Unreachable / KeepCurrent
+    Reading --> Scheduled: Malformed / KeepCurrent
+    Reading --> Scheduled: Replayed / KeepCurrent
+    Reading --> Incompatible: Incompatible / ReportIncompatible
+    Reading --> Scheduled: Current / HandOff
+    Reading --> Scheduled: Newer / HandOff
