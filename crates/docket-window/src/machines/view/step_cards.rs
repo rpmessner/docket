@@ -185,7 +185,26 @@ impl Shell {
                 step: true,
             };
             let body = if step.state == State::Open {
-                let mut body = description(step, &source, t, cx);
+                let mut body = if let Some(gallery) = s.gallery(&p.key, &step.id) {
+                    let mut heading = stack()
+                        .child(line(source.clone()))
+                        .child(step.instruction.clone());
+                    for text in step
+                        .ticket
+                        .iter()
+                        .chain(&step.evidence)
+                        .filter(|u| !gallery.contains(u))
+                    {
+                        heading = heading.child(line(text.clone()));
+                    }
+                    let details = step.details.clone().unwrap_or_default();
+                    let extra = gallery.previews_except(details.images(), t, cx);
+                    self.rich_content(step, (&details, Some(gallery)), heading, Some(extra), t, cx)
+                        .relative()
+                        .child(gallery.visibility(cx))
+                } else {
+                    description(step, &source, t, cx)
+                };
                 if let Some(text) = &step.copy {
                     body = body.child(self.copy_line(
                         &format!("far-{}-{}", machine.id, step.id),

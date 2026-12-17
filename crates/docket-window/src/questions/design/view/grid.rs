@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 impl Shell {
     fn column_controls(
+        source: Option<&crate::machines::Source>,
         first: usize,
         capacity: usize,
         total: usize,
@@ -22,6 +23,7 @@ impl Shell {
             } else {
                 crate::kit::State::Rest
             };
+            let source = source.cloned();
             crate::kit::icon_button(
                 t,
                 name,
@@ -30,7 +32,12 @@ impl Shell {
                 32.,
                 state,
                 cx.listener(move |s, _, _, cx| {
-                    if let Some(r) = &mut s.inbox.design {
+                    if let Some(source) = &source {
+                        if let Some(g) = s.machines.gallery_mut(source) {
+                            g.first = target;
+                            cx.notify();
+                        }
+                    } else if let Some(r) = &mut s.inbox.design {
                         r.first_column = target;
                         cx.notify();
                     }
@@ -141,7 +148,14 @@ impl Shell {
         }
         let body = stack()
             .when(total > capacity, |b| {
-                b.child(Self::column_controls(first, capacity, total, t, cx))
+                b.child(Self::column_controls(
+                    review.source().as_ref(),
+                    first,
+                    capacity,
+                    total,
+                    t,
+                    cx,
+                ))
             })
             .child(table.child(picks));
         let mut body = Self::grid_retries(body, review, t, cx);
@@ -162,6 +176,7 @@ impl Shell {
         for (n, p) in review.pictures.iter().enumerate() {
             if let Some(Err(reason)) = p.result {
                 let id = q.header.id.clone();
+                let source = p.source.clone();
                 let url = p.url.clone();
                 body = body.child(
                     row()
@@ -177,7 +192,11 @@ impl Shell {
                             )
                             .on_click(cx.listener(
                                 move |s, _, _, cx| {
-                                    s.load_design(&id, false, Some(&url), cx);
+                                    if let Some(source) = &source {
+                                        s.machines.retry_images(source, Some(&url));
+                                    } else {
+                                        s.load_design(&id, false, Some(&url), cx);
+                                    }
                                     cx.notify();
                                 },
                             )),

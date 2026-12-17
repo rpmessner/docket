@@ -949,6 +949,49 @@ fn command_and_swipe_history_stay_on_the_remote_machine() {
 }
 
 #[test]
+fn local_pull_reference() {
+    use crate::pulls::tests::{SAMPLE, stub};
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 1040.);
+        super::design::charts(s.dir.path());
+        let body = "Restore the last selection when the window opens.\n![Chart preview](https://github.com/user-attachments/assets/abc)";
+        let data = SAMPLE.replace(
+            r#""body":"""#,
+            &format!(r#""body":{}"#, serde_json::to_string(body).unwrap()),
+        );
+        stub(
+            s.dir.path(),
+            &format!(
+                "if [ \"$1\" = api ]; then exec /bin/cat '{}/peak.png'; fi\nprintf '%s' '{data}'",
+                s.dir.path().display()
+            ),
+        );
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.pulls.path = Some(s.dir.path().into());
+        });
+        if width == 658 {
+            s.hit("Decisions");
+        }
+        s.hit("Pull requests");
+        s.draw();
+        let row = s.bounds("pull row");
+        s.click(
+            (row.left() + gpui::px(12.)).into(),
+            (row.top() + gpui::px(12.)).into(),
+        );
+        s.draw();
+        s.draw();
+        assert!(s.visible("Chart preview"));
+        capture(&mut s, width, "local-pull");
+        s.hit("Chart preview");
+        assert_eq!(
+            s.state().viewer.as_deref(),
+            Some("https://github.com/user-attachments/assets/abc")
+        );
+    }
+}
+
+#[test]
 fn far_pull_card() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 1040.);
@@ -958,17 +1001,25 @@ fn far_pull_card() {
         });
         s.draw();
         s.hit("work_mac");
-        s.shell
-            .update(&mut s.app, |shell, _| shell.machines.pull_fixture(false));
+        super::design::charts(s.dir.path());
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.image_fixture.insert(
+                "https://github.com/user-attachments/assets/abc".into(),
+                std::fs::read(s.dir.path().join("peak.png")).unwrap(),
+            );
+            shell.machines.pull_fixture(false);
+        });
         s.draw();
         s.hit("Pull requests");
         assert!(s.visible("Read only on work_mac"));
         assert!(s.visible("src/selection.rs   +18 −4"));
         assert!(!s.visible("Approve") && !s.visible("Send back for a fix"));
         capture(&mut s, width, "pull-details");
-        s.hit("Load image");
-        assert!(s.visible("Pull image"));
+        assert!(!s.visible("Load image"));
+        s.hit("Chart preview");
+        assert!(s.visible("Close"));
         capture(&mut s, width, "pull-image");
+        s.hit("Close");
         s.shell
             .update(&mut s.app, |shell, _| shell.machines.pull_fixture(true));
         s.draw();

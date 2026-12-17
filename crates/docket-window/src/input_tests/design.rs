@@ -286,6 +286,85 @@ impl Card {
 
 mod grid;
 
+#[test]
+fn far_design_review() {
+    for width in [658, 1198] {
+        let mut card = Card::new(width);
+        card.click("Review options");
+        card.capture("local-design");
+        card.click("Trend/peaks-after.png");
+        card.capture("local-viewer");
+        card.click("Paired");
+        card.capture("local-compare");
+        card.click("Single");
+        card.click("Close");
+        let rows = card.store.list().unwrap();
+        let s = &mut card.s;
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.fixture("list", vec![]);
+        });
+        s.draw();
+        s.hit("work_mac");
+        let urls = rows.first().unwrap().evidence.clone();
+        let last = urls.last().unwrap().clone();
+        s.shell.update(&mut s.app, |shell, _| {
+            for (url, name) in urls
+                .iter()
+                .zip(["base", "peak", "plain", "notice", "base", "bars", "plain"])
+            {
+                shell.machines.image_fixture.insert(
+                    url.clone(),
+                    fs::read(s.dir.path().join(format!("{name}.png"))).unwrap(),
+                );
+            }
+            shell.machines.fixture("connected", rows);
+        });
+        s.draw();
+        s.draw();
+        assert!(s.visible("Retry"));
+        assert!(!s.visible("Pick Peaks"));
+        card.capture("far-failed");
+        let s = &mut card.s;
+        s.shell.update(&mut s.app, |shell, _| {
+            shell
+                .machines
+                .image_fixture
+                .insert(last, fs::read(s.dir.path().join("warning.png")).unwrap());
+        });
+        s.hit("Retry");
+        s.draw();
+        s.draw();
+        card.capture("far-design");
+        assert!(card.s.visible("Trend/peaks-after.png"));
+        card.click("Trend/peaks-after.png");
+        assert!(
+            !card
+                .s
+                .shell
+                .update(&mut card.s.app, |shell, _| shell.showing_pairs())
+        );
+        card.capture("far-viewer");
+        card.click("Paired");
+        assert!(
+            card.s
+                .shell
+                .update(&mut card.s.app, |shell, _| shell.showing_pairs())
+        );
+        card.capture("far-compare");
+        card.click("Close");
+        card.click("Pick Peaks");
+        assert!(card.s.visible("Sent"));
+        let request: docket_core::remote::Request = card.s.shell.update(&mut card.s.app, |s, _| {
+            serde_json::from_str(&s.machines.intent()).unwrap()
+        });
+        assert_eq!(request.target, card.id);
+        assert_eq!(request.op, "answer");
+        assert!(matches!(request.args,docket_core::remote::Args::Pick{pick} if pick == ["Peaks"]));
+        card.check(None);
+    }
+}
+
 fn assert_after(card: &mut Card, option: &str) {
     let png = card
         .s

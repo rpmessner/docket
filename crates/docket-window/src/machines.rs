@@ -10,6 +10,8 @@ mod outcomes;
 mod tests;
 mod transport;
 mod view;
+mod visual;
+pub(crate) use visual::{Gallery, Source};
 mod work;
 use crate::Shell;
 use docket_core::remote::{Overview, Project, Section};
@@ -145,7 +147,8 @@ struct Session {
     filters: crate::list::Filters,
     decision_scroll: ScrollHandle,
     reader_scroll: ScrollHandle,
-    picture: Option<view::Picture>,
+    galleries: Vec<Gallery>,
+    viewing: Option<Source>,
     navigation: BTreeMap<String, action::State>,
     #[cfg(test)]
     focus_calls: Vec<String>,
@@ -185,7 +188,8 @@ impl Session {
             filters: crate::list::Filters::default(),
             decision_scroll: ScrollHandle::default(),
             reader_scroll: ScrollHandle::default(),
-            picture: None,
+            galleries: Vec::new(),
+            viewing: None,
             navigation: BTreeMap::new(),
             #[cfg(test)]
             focus_calls: vec![],
@@ -362,6 +366,8 @@ fn retain<T: Clone>(new: &mut Section<T>, prev: Option<&Section<T>>) -> bool {
 
 #[derive(Clone, Default)]
 pub(super) struct Machines {
+    #[cfg(test)]
+    pub(crate) image_fixture: BTreeMap<String, Vec<u8>>,
     answers: decisions::Answers,
     add: add::Form,
     available: bool,
@@ -385,6 +391,9 @@ impl Machines {
         // The capture renderer owns a different GPUI entity map.
         copy.answers.editors.clear();
         for session in copy.sessions.values_mut() {
+            for gallery in &mut session.galleries {
+                gallery.visible = crate::pulls::images::Visibility::default();
+            }
             session.tools.detach();
             session.map = session.map.snapshot();
         }

@@ -172,7 +172,9 @@ fn unpack_document(reply: &Reply, store: &str) -> Result<String, String> {
 pub(super) fn picture(
     machine: &Machine,
     req: &docket_core::remote::ImageRequest,
-) -> Option<Vec<u8>> {
+) -> Result<Vec<u8>, &'static str> {
+    const OFFLINE: &str = "Machine unavailable";
+    const INVALID: &str = "Invalid image reply";
     let connected = || {
         directory().is_some_and(|list| {
             list.iter()
@@ -180,28 +182,42 @@ pub(super) fn picture(
         })
     };
     if !connected() {
-        return None;
+        return Err(OFFLINE);
     }
-    let deadline = Instant::now().checked_add(Duration::from_secs(15))?;
-    let Ok(reply) = herdr::far::<Reply>(&machine.name, deadline, herdr::Far::Image(req)) else {
-        return None;
-    };
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(15))
+        .ok_or(OFFLINE)?;
+    let reply = herdr::far::<Reply>(&machine.name, deadline, herdr::Far::Image(req))
+        .map_err(|_error| OFFLINE)?;
     if reply.code != 0 || reply.truncated || reply.timed_out || !connected() {
-        return None;
+        return Err(OFFLINE);
     }
-    let Ok(data) =
-        serde_json::from_slice::<docket_core::remote::ImageReply>(&decode(&reply.stdout)?)
-    else {
-        return None;
-    };
-    if data.v != 1
-        || data.store != req.store
-        || data.detail.kind != "image"
-        || data.detail.error.is_some()
-    {
-        return None;
+    let data = serde_json::from_slice::<docket_core::remote::ImageReply>(
+        &decode(&reply.stdout).ok_or(INVALID)?,
+    )
+    .map_err(|_error| INVALID)?;
+    if data.v != 1 || data.store != req.store || data.detail.kind != "image" {
+        return Err(INVALID);
     }
-    decode(data.detail.bytes.as_deref()?).filter(|v| v.len() <= 4_000_000)
+    if let Some(error) = data.detail.error {
+        // Never paint arbitrary text supplied by a remote executable.
+        return Err([
+            "GitHub unavailable or offline",
+            "GitHub timed out",
+            "gh not installed",
+            "gh response too large",
+            "Pull changed",
+            "Empty image",
+            "Project unavailable",
+            "Sign in with gh auth login",
+        ]
+        .into_iter()
+        .find(|message| *message == error)
+        .unwrap_or("Image unavailable"));
+    }
+    decode(data.detail.bytes.as_deref().ok_or(INVALID)?)
+        .filter(|v| v.len() <= 4_000_000)
+        .ok_or(INVALID)
 }
 
 fn valid_coordinator(c: &docket_core::remote::Coordinator) -> bool {

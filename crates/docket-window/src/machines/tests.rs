@@ -92,7 +92,7 @@ impl Machines {
             .unwrap();
         p.oid = "a41bc27".repeat(6).chars().take(40).collect();
         p.body
-            .push_str("\n![Project picker](https://github.com/user-attachments/assets/abc)");
+            .push_str("\n![Chart preview](https://github.com/user-attachments/assets/abc)");
         p.details.image_version = Some(p.image_version().unwrap());
         p.details.fix_version = Some(if conflict { "blocked" } else { "clean" }.into());
         p.details.mergeable = Some(if conflict { "CONFLICTING" } else { "MERGEABLE" }.into());

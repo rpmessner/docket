@@ -487,6 +487,7 @@ impl Render for Shell {
             window.set_window_title(&format!("docket · {name}"));
             return self
                 .machine_screen(&name, t, window, cx)
+                .children(self.modal(t, window, cx))
                 .on_scroll(cx.listener(Self::history_swipe))
                 .font_family(ui_font);
         }

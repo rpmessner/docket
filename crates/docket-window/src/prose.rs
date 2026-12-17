@@ -100,6 +100,7 @@ pub(super) struct Prose<'a> {
     body: &'static str,
     source: String,
     remote: bool,
+    far: Option<(crate::machines::Source, crate::pulls::images::Description)>,
     step_document: bool,
     pane: crate::selection::Pane,
     question: Option<String>,
@@ -116,6 +117,7 @@ impl<'a> Prose<'a> {
             body,
             source: String::new(),
             remote: false,
+            far: None,
             step_document: false,
             pane: crate::selection::Pane::Reader,
             question: None,
@@ -126,6 +128,10 @@ impl<'a> Prose<'a> {
         self.remote = true;
         self.pane = crate::selection::Pane::PullCard;
         self
+    }
+    pub(super) fn far_pull(mut self, gallery: &crate::machines::Gallery) -> Self {
+        self.far = Some((Arc::clone(&gallery.source), gallery.description()));
+        self.pull()
     }
     pub(super) fn document(mut self, source: &str, blocks: &[Block]) -> Self {
         self.source = source.into();
@@ -170,6 +176,10 @@ impl<'a> Prose<'a> {
         )
     }
     fn targets(&self, span: &Span) -> Vec<(std::ops::Range<usize>, String)> {
+        // Far markdown must never dispatch a link into the local checkout.
+        if self.far.is_some() {
+            return Vec::new();
+        }
         if self.remote {
             return span
                 .style
@@ -188,6 +198,23 @@ impl<'a> Prose<'a> {
             plain(root, &self.source, &span.text)
         }
     }
+    fn image(&self, key: String, span: &Span) -> Div {
+        let url = span.style.link.as_deref().unwrap_or_default();
+        if let Some((source, description)) = &self.far {
+            Shell::picture_tile(
+                description,
+                format!("{}-{}-{key}", source.project, source.target),
+                url,
+                &span.text,
+                self.theme,
+                self.cx,
+                Some(Arc::clone(source)),
+            )
+        } else {
+            self.shell
+                .screenshot(key, url, &span.text, self.theme, self.cx)
+        }
+    }
     fn prose(&self, id: String, spans: &[Span], bold: bool) -> AnyElement {
         if self.remote && spans.iter().any(|s| s.image) {
             let mut items = div().w_full().flex().flex_col().gap_1();
@@ -196,13 +223,7 @@ impl<'a> Prose<'a> {
                 if let [span] = group
                     && span.image
                 {
-                    items = items.child(self.shell.screenshot(
-                        key,
-                        span.style.link.as_deref().unwrap_or_default(),
-                        &span.text,
-                        self.theme,
-                        self.cx,
-                    ));
+                    items = items.child(self.image(key, span));
                 } else {
                     items = items.child(self.prose(key, group, bold));
                 }
