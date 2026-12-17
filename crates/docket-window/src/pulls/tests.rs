@@ -8,6 +8,16 @@ use std::{fs, os::unix::fs::PermissionsExt};
 pub(crate) const HEAD: &str = "abcdef1234567890abcdef1234567890abcdef12";
 pub(crate) mod buttons;
 
+pub(crate) fn seed_reviews(feed: &mut super::Feed, root: &Path, ids: &[&str]) {
+    let mut cache = super::Cache::new(super::Instant::now());
+    cache.rows = Some(
+        ids.iter()
+            .flat_map(|id| parse(SAMPLE.replace("test-1.1", id).as_bytes()).unwrap())
+            .collect(),
+    );
+    feed.listings.insert(root.to_owned(), cache);
+}
+
 pub(crate) const SAMPLE: &str = r#"[{"number":7,"body":"","files":[],"title":"Rebuild index","headRefName":"feat/test-1.1-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Tests","detailsUrl":"https://example.org/tests","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
 
 #[test]

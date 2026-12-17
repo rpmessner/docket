@@ -96,6 +96,51 @@ fn request(root: &Path, op: &str, global: bool) -> Request {
         version: c.version.clone(),
     }
 }
+#[test]
+fn reviewed_issue_chat_has_its_own_address_and_receipt() {
+    let tmp = super::sample();
+    let root = tmp.path();
+    script(
+        &root.join("hc"),
+        r#"
+case "$1 $2" in
+'ls --all') echo '{"terminals":[]}' ;;
+'ls --json') if test -f issue; then echo '{"terminals":[{"address":"t7","state":"live"}]}'; else echo '{"terminals":[]}'; fi ;;
+'get t7') printf '{"address":"t7","state":"live","cwd":"%s/sample project","labels":{"ticket":"app-1","role":"issue-chat","herdr.space":"sample"},"status":{"state":"idle","app":"pi"},"foreground":{"name":"pi"}}' "$HOME" ;;
+*) exit 2 ;; esac"#,
+    );
+    let dir = root.join(".claude/skills/dispatch/scripts");
+    fs::create_dir_all(&dir).unwrap();
+    script(
+        &dir.join("coordinator-start"),
+        r#"
+test "$1" = "$HOME/sample project"
+test "$*" = "$1 --issue app-1 --headless --json"
+echo start >> calls
+touch issue
+echo '{"chat":{"address":"t7","role":"issue-chat","ticket":"app-1"}}'"#,
+    );
+    let mut req = request(root, "issue_chat", false);
+    req.target = "app-1".into();
+    let mut stale = req.clone();
+    stale.id = remote::random_id().unwrap();
+    stale.version = "stale".into();
+    assert!(matches!(act(root, &stale).outcome, Outcome::Changed { .. }));
+    assert!(!root.join("calls").exists());
+    for _ in 0..2 {
+        let outcome = act(root, &req).outcome;
+        assert!(
+            matches!(&outcome,Outcome::Confirmed{address:Some(a),..} if a=="t7"),
+            "{outcome:?}"
+        );
+        assert!(matches!(act(root, &req).outcome, Outcome::Duplicate { .. }));
+        req.id = remote::random_id().unwrap();
+    }
+    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "start\n");
+    let data = read(root, &[]);
+    let c = data.coordinator(&req.project).unwrap();
+    assert!(c.chat.is_none() && c.candidates.is_empty());
+}
 fn verified(outcome: Outcome) {
     let Outcome::Confirmed { address, .. } = outcome else {
         panic!("{outcome:?}")

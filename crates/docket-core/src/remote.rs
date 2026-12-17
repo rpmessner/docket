@@ -245,6 +245,8 @@ pub struct Pull {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PullDetails {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_ticket: Option<String>,
     #[serde(rename = "createdAt")]
     pub created: Option<String>,
     pub mergeable: Option<String>,

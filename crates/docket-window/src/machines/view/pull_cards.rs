@@ -42,10 +42,20 @@ impl Shell {
         cx: &Context<Shell>,
     ) -> Div {
         let source = format!("{name} · {}", project.name);
+        let (mut details, mut fix) = self.pull_details(project, p, t, cx);
+        let chat = self
+            .machines
+            .far_chat(&project.key, p.details.issue_ticket.as_deref(), t, cx);
+        // Leave the original far layout alone on pulls without a linked ticket.
+        if chat.is_none()
+            && let Some(button) = fix.take()
+        {
+            details = details.child(row().child(button));
+        }
         Shell::read_only_pull(t, &source, name, p)
-            .child(self.pull_details(project, p, t, cx))
+            .child(details)
             .child(
-                row().flex_wrap().child(
+                row().flex_wrap().children(chat).children(fix).child(
                     crate::kit::primary(
                         t,
                         SharedString::from(format!("far-approve-{}-{}", project.key, p.number)),
@@ -67,10 +77,16 @@ impl Shell {
                 card.child(t.read_only_note(name))
             })
     }
-    fn pull_details(&self, project: &Project, p: &Pull, t: Theme, cx: &Context<Shell>) -> Div {
+    fn pull_details(
+        &self,
+        project: &Project,
+        p: &Pull,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> (Div, Option<gpui::Stateful<Div>>) {
         let d = &p.details;
         let (Some(s), Some(machine)) = (self.machines.session(), self.machines.current()) else {
-            return stack();
+            return (stack(), None);
         };
         let mut card = stack();
         if let Some(g) = s.gallery(&project.key, &p.url) {
@@ -99,7 +115,7 @@ impl Shell {
             card = card.child(line(format!("Sent back · {delivery}")));
         }
         let Some(version) = &d.fix_version else {
-            return card;
+            return (card, None);
         };
         let online = s.fresh(&key, version);
         let reviewed = Reviewed::Pull {
@@ -113,11 +129,11 @@ impl Shell {
             card = card.child(line(status(decision)));
             retry = decision.phase == Phase::Retryable && decision.reviewed.version() == version;
             if (decision.pending() && !retry) || decision.phase == Phase::Confirmed {
-                return card;
+                return (card, None);
             }
         }
         let Some(op) = p.fix_op().filter(|_| online) else {
-            return card;
+            return (card, None);
         };
         let (label, click) = if retry {
             ("Send again", Click::Retry)
@@ -127,8 +143,11 @@ impl Shell {
             ("Retry notice", Click::Fix(op))
         };
         let id = SharedString::from(format!("fix-{}-{}", key.project, key.id));
-        card.child(row().child(t.button(id, label.into(), true).on_click(
-            cx.listener(move |shell, _, _, cx| shell.far_click(&key, &reviewed, click.clone(), cx)),
-        )))
+        let fix = t
+            .button(id, label.into(), true)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.far_click(&key, &reviewed, click.clone(), cx);
+            }));
+        (card, Some(fix))
     }
 }

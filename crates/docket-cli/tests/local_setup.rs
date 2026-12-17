@@ -17,9 +17,9 @@ mod tests {
     fn run(home: &Path, cwd: &Path, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(cwd)
+            .envs(super::support::sandbox(&home.join("config")))
             .env("HOME", home)
             .env("XDG_DATA_HOME", home.join("data"))
-            .envs(super::support::sandbox(&home.join("config")))
             .args(args)
             .output()
             .unwrap()

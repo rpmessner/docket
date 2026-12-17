@@ -224,6 +224,7 @@ impl Machines {
             launch_enabled: true,
             presence,
             chat: None,
+            issue_chats: Some(std::collections::BTreeMap::new()),
             covered: None,
             warning: None,
             candidates,
@@ -320,6 +321,54 @@ fn examples(
 }
 
 impl Machines {
+    pub(crate) fn studio_footer(&mut self, choose: bool) {
+        let s = self.session_mut().unwrap();
+        let c = s
+            .data
+            .as_mut()
+            .unwrap()
+            .projects
+            .first_mut()
+            .unwrap()
+            .coordinator
+            .as_mut()
+            .unwrap();
+        if choose {
+            c.presence = remote::Presence::Choose;
+            c.candidates.push(docket_core::coordinator::link::Session {
+                address: "t7".into(),
+                name: "docket".into(),
+                program: "pi".into(),
+                created_ms: Some(0),
+                labelled: true,
+            });
+        } else {
+            c.presence = remote::Presence::Ended {
+                ended: docket_core::coordinator::link::Ended {
+                    address: "t7".into(),
+                    exit: 0,
+                    when: 0,
+                },
+            };
+        }
+    }
+
+    pub(crate) fn studio_elapsed(&mut self, seconds: u64, offline: bool) {
+        self.routes.first_mut().unwrap().name = "desktop".into();
+        self.selected = Some("desktop".into());
+        let s = self.session_mut().unwrap();
+        let then = SystemTime::UNIX_EPOCH;
+        s.strip_clock = Some(then.checked_add(Duration::from_secs(seconds)).unwrap());
+        s.received = Some(then);
+        for time in s.ages.values_mut() {
+            *time = then;
+        }
+        if offline {
+            s.state = State::Offline;
+            s.lost = Some(then);
+        }
+    }
+
     pub(crate) fn studio_groups(&mut self) {
         let session = self.session_mut().unwrap();
         let project = session.data.as_mut().unwrap().projects.first_mut().unwrap();
@@ -462,6 +511,45 @@ impl Machines {
         });
         s.install(data);
         assert!(self.reconcile(&key).is_empty());
+    }
+    pub(crate) fn chat_cards(
+        &mut self,
+        repo: &docket_core::Repository,
+        mut question: Question,
+        mut step: docket_core::steps::OwnerStep,
+    ) {
+        self.limit_fixture(repo);
+        let s = self.session_mut().unwrap();
+        let project = s.data.as_mut().unwrap().projects.first_mut().unwrap();
+        let id = "test-1.1";
+        question.header.ticket = Some(id.into());
+        step.ticket = Some(id.into());
+        let sections = &mut project.sections;
+        sections.questions = Section::new(Ok(vec![remote::Card::new(question).unwrap()]));
+        sections.step_versions = Some(std::collections::BTreeMap::from([(
+            step.id.clone(),
+            remote::step_version(&step).unwrap(),
+        )]));
+        sections.steps = Section::new(Ok(vec![step]));
+        let pull = sections.pulls.rows.as_mut().unwrap().first_mut().unwrap();
+        pull.details.issue_ticket = Some(id.into());
+        project.coordinator = Some(remote::Coordinator {
+            version: "sessions".into(),
+            group: "alpha".into(),
+            launch_enabled: true,
+            presence: remote::Presence::Missing,
+            chat: None,
+            issue_chats: Some(std::collections::BTreeMap::from([(
+                id.into(),
+                docket_core::issue_chat::Chat {
+                    address: "t9".into(),
+                    idle: true,
+                },
+            )])),
+            covered: None,
+            warning: None,
+            candidates: vec![],
+        });
     }
     pub(crate) fn limit_fixture(&mut self, repo: &docket_core::Repository) {
         self.fixture("connected", vec![]);

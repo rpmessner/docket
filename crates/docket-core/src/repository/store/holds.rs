@@ -24,6 +24,7 @@ use asks::Asks;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WaitTarget {
     Owner,
+    Instruction,
     Rescope,
     Ticket,
     Ask,
@@ -32,6 +33,10 @@ enum WaitTarget {
 
 impl WaitTarget {
     fn parse(text: &str) -> Option<Self> {
+        if let Some(id) = text.strip_prefix("instruction:") {
+            return (id.len() == 12 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+                .then_some(Self::Instruction);
+        }
         match text {
             "owner" => Some(Self::Owner),
             "rescope" => Some(Self::Rescope),
@@ -134,7 +139,10 @@ impl Repository {
         let id = &hold.waits_on;
         match WaitTarget::parse(id)? {
             WaitTarget::Ticket => return self.target(id, roots),
-            WaitTarget::Owner | WaitTarget::Rescope | WaitTarget::Pull => return None,
+            WaitTarget::Owner
+            | WaitTarget::Instruction
+            | WaitTarget::Rescope
+            | WaitTarget::Pull => return None,
             WaitTarget::Ask => {}
         }
         let root = Self::configured_ask_root(id, roots)?;
@@ -207,7 +215,10 @@ impl Repository {
         let mut external = None;
         let asks = match target {
             WaitTarget::Owner => Some(Asks::open(&self.root)?),
-            WaitTarget::Ticket | WaitTarget::Rescope | WaitTarget::Pull => None,
+            WaitTarget::Ticket
+            | WaitTarget::Instruction
+            | WaitTarget::Rescope
+            | WaitTarget::Pull => None,
             WaitTarget::Ask => {
                 let root = Self::configured_ask_root(waits_on, roots).ok_or_else(ask_error)?;
                 let store = Asks::open(&root)?;

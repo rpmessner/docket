@@ -234,6 +234,13 @@ fn ledger(
     remote::ledger(repo, &evidence, a.live.as_ref(), rows);
 }
 
+fn project_pulls(root: &Path, kind: Kind, checkout: Option<&Repository>) -> Section<remote::Pull> {
+    let mut section = Section::new(pulls(root, kind));
+    for pull in section.rows.iter_mut().flatten() {
+        pull.details.issue_ticket = checkout.and_then(|repo| pull.ticket_hint(repo));
+    }
+    section
+}
 fn project(
     root: &Path,
     kind: Kind,
@@ -282,7 +289,7 @@ fn project(
             ),
         )
     };
-    let pulls = Section::new(pulls(root, kind));
+    let pulls = project_pulls(root, kind, checkout.as_ref());
     if let (Some(repo), Some(a), Some(q), Some(s), Some(p)) = (
         checkout,
         approvals.as_mut(),

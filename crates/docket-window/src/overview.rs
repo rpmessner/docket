@@ -320,7 +320,7 @@ impl Overview {
         width: u32,
         t: Theme,
         cx: &Context<Shell>,
-        extras: impl Fn(&I) -> (Option<Div>, Option<Div>),
+        extras: impl Fn(&I) -> (Option<Div>, Option<Div>, Option<Div>),
     ) -> Div {
         let columns = columns(width, I::BOARD);
         let mut list = div()
@@ -357,11 +357,11 @@ impl Overview {
                     .gap_2()
                     .flex_none();
                 for d in chunk {
-                    let (badge, links) = extras(d);
-                    line = line.child(
-                        self.tile(*d, source, d.content(t, badge), I::BOARD, t, cx)
-                            .when_some(links, |tile, needs| tile.gap_1().child(needs)),
-                    );
+                    let (badge, links, below) = extras(d);
+                    let summary = self
+                        .tile(*d, source, d.content(t, badge), I::BOARD, t, cx)
+                        .when_some(links, |tile, needs| tile.gap_1().child(needs));
+                    line = line.child(summary).children(below);
                 }
                 list = list.child(line);
             }
@@ -379,7 +379,7 @@ impl Overview {
     ) -> Div {
         self.group_rows(
             items,
-            content,
+            |item| (content(item), None),
             TileSource::Local(Some(root)),
             Some(width),
             t,
@@ -390,7 +390,7 @@ impl Overview {
     pub(crate) fn group_rows(
         &self,
         items: &[crate::board::Project],
-        content: impl Fn(&crate::board::Project) -> Div,
+        content: impl Fn(&crate::board::Project) -> (Div, Option<Div>),
         source: TileSource<'_>,
         graph_width: Option<u32>,
         t: Theme,
@@ -413,7 +413,8 @@ impl Overview {
                         .grid_cols(u16::try_from(columns).unwrap_or(1))
                         .gap_2()
                         .children(chunk.iter().map(|d| {
-                            let mut tile = self.tile(*d, source, content(d), board, t, cx);
+                            let (body, below) = content(d);
+                            let mut tile = self.tile(*d, source, body, board, t, cx);
                             for blocker in &d.summary.blockers {
                                 let prefix = blocker
                                     .repo
@@ -426,7 +427,17 @@ impl Overview {
                                     ),
                                 ));
                             }
-                            tile
+                            if let Some(rows) = below {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(tile)
+                                    .child(rows)
+                                    .into_any_element()
+                            } else {
+                                tile.into_any_element()
+                            }
                         })),
                 );
             }

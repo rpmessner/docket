@@ -2,7 +2,7 @@
 id: docket-4xg
 title: "Pull request check accepts looks the owner described (Specified)"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 294 (owner approved at 50eb60f9)."
 ---
 
 ## For you

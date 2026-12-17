@@ -20,6 +20,8 @@ fn trace_start() -> Option<Instant> {
 /// Install during paint, before input consumers. Observe GPUI delivery, not
 /// inferred gestures: a Navigate down alone cannot identify a trackpad.
 pub fn trace_gestures(window: &mut Window) {
+    #[cfg(target_os = "macos")]
+    observe_swipes(window);
     let Some(start) = trace_start() else {
         return;
     };
@@ -76,14 +78,67 @@ fn phase(value: NSEventPhase) -> char {
     }
 }
 
+#[cfg(target_os = "macos")]
+use super::swipes::record::{Entry, send};
+#[cfg(target_os = "macos")]
+use std::sync::atomic::AtomicUsize;
+#[cfg(any(test, target_os = "macos"))]
+use std::sync::atomic::Ordering;
+
+#[cfg(target_os = "macos")]
+fn current_event() -> Option<objc2::rc::Retained<NSEvent>> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    MainThreadMarker::new().and_then(|mtm| NSApplication::sharedApplication(mtm).currentEvent())
+}
+
 // GPUI collapses MayBegin and Began, and omits momentumPhase.
 #[cfg(target_os = "macos")]
 fn current_scroll() -> Option<objc2::rc::Retained<NSEvent>> {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSEventType};
-    MainThreadMarker::new()
-        .and_then(|mtm| NSApplication::sharedApplication(mtm).currentEvent())
-        .filter(|e| e.r#type() == NSEventType::ScrollWheel)
+    current_event().filter(|e| e.r#type() == objc2_app_kit::NSEventType::ScrollWheel)
+}
+
+// Capture and bubble are synchronous on the main thread. Only the completion
+// escapes dispatch; it keeps its own copy of the sequence number.
+#[cfg(target_os = "macos")]
+static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(target_os = "macos")]
+fn observe_swipes(window: &mut Window) {
+    window.on_mouse_event(|e: &MouseDownEvent, dispatch, _, _| {
+        if dispatch == DispatchPhase::Capture
+            && let MouseButton::Navigate(direction) = e.button
+            && let Some(event) = current_event()
+            && event.r#type() == objc2_app_kit::NSEventType::Swipe
+        {
+            let id = SEQUENCE.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+            send(Entry::Start(
+                id,
+                format!("swipe phase={} {direction:?}", phase(event.phase())),
+            ));
+        }
+    });
+    window.on_mouse_event(|e: &ScrollEvent, dispatch, _, _| {
+        if dispatch != DispatchPhase::Capture || e.touch_phase != gpui::TouchPhase::Started {
+            return;
+        }
+        let id = SEQUENCE.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        let event = current_scroll();
+        let (x, y) = match e.delta {
+            gpui::ScrollDelta::Pixels(d) => (f32::from(d.x), f32::from(d.y)),
+            gpui::ScrollDelta::Lines(d) => (d.x, d.y),
+        };
+        let direct = event.as_ref().map_or('?', |n| phase(n.phase()));
+        if y.abs() > x.abs() || (direct == 'P' && x == 0.) {
+            return;
+        }
+        let momentum = event.as_ref().map_or('?', |n| phase(n.momentumPhase()));
+        let precise = event.as_ref().is_some_and(|n| n.hasPreciseScrollingDeltas());
+        let enabled = NSEvent::isSwipeTrackingFromScrollEventsEnabled();
+        let inverted = event.as_ref().is_some_and(|n| n.isDirectionInvertedFromDevice());
+        send(Entry::Start(id, format!("scroll phase={direct} momentum={momentum} precise={precise} x={x} y={y} inverted={inverted} enabled={enabled}")));
+        send(Entry::Outcome(id, " no-root tracker=no".into()));
+    });
 }
 
 #[cfg(target_os = "macos")]
@@ -131,7 +186,6 @@ fn trace_native(start: Instant, scroll: &ScrollEvent) {
         )
     {
         use objc2::runtime::Bool;
-        use std::sync::atomic::{AtomicUsize, Ordering};
 
         // Callbacks can outlive dispatch and overlap another begin. Never capture GPUI state.
         static NEXT: AtomicUsize = AtomicUsize::new(1);
@@ -165,8 +219,15 @@ fn history_start(
     momentum: char,
     x: f32,
     y: f32,
-) -> bool {
-    probe_start(x.abs() > y.abs(), enabled, precise, direct, momentum)
+) -> Result<(), &'static str> {
+    match (enabled, precise, direct, momentum) {
+        (false, ..) => Err("disabled"),
+        (_, false, ..) => Err("imprecise"),
+        (_, _, _, m) if m != '-' => Err("momentum"),
+        (_, _, 'B', _) if x.abs() > y.abs() => Ok(()),
+        (_, _, 'B', _) => Err("not-horizontal"),
+        _ => Err("not-began"),
+    }
 }
 
 /// GPUI applies built-in horizontal scrolling before custom bubble listeners,
@@ -190,17 +251,25 @@ pub fn track_history_swipe(
     travel: impl Fn(gpui::NavigationDirection) + 'static,
 ) {
     use objc2::runtime::Bool;
-    let gpui::ScrollDelta::Pixels(delta) = scroll.delta else {
-        return;
-    };
-    // Diagnostic modes own the stream, including the paired tracker.
-    if scroll.touch_phase != gpui::TouchPhase::Started || trace_start().is_some() {
+    if scroll.touch_phase != gpui::TouchPhase::Started {
         return;
     }
-    let Some(event) = current_scroll() else {
+    if matches!(scroll.delta, gpui::ScrollDelta::Pixels(d) if d.y.abs() > d.x.abs()) {
         return;
+    }
+    let id = SEQUENCE.load(Ordering::Relaxed);
+    let reject = |reason: &str| send(Entry::Outcome(id, format!(" {reason} tracker=no")));
+    let gpui::ScrollDelta::Pixels(delta) = scroll.delta else {
+        return reject("lines");
     };
-    if !history_start(
+    // Diagnostic modes own the stream, including the paired tracker.
+    if trace_start().is_some() {
+        return reject("trace-mode");
+    }
+    let Some(event) = current_scroll() else {
+        return reject("no-native-scroll");
+    };
+    if let Err(reason) = history_start(
         NSEvent::isSwipeTrackingFromScrollEventsEnabled(),
         event.hasPreciseScrollingDeltas(),
         phase(event.phase()),
@@ -208,18 +277,29 @@ pub fn track_history_swipe(
         delta.x.into(),
         delta.y.into(),
     ) {
-        return;
+        return reject(reason);
     }
     let page = page_handler();
     let handler = block2::RcBlock::new(
         move |amount: f64, physical: NSEventPhase, done: Bool, _: std::ptr::NonNull<Bool>| {
-            if let Some(direction) =
-                page(amount, physical == NSEventPhase::Cancelled, done.as_bool())
-            {
+            let cancelled = physical == NSEventPhase::Cancelled;
+            let direction = page(amount, cancelled, done.as_bool());
+            if cancelled || done.as_bool() {
+                send(Entry::Outcome(
+                    id,
+                    format!(
+                        " eligible tracker=yes phase={} done={} amount={amount} page={direction:?}",
+                        phase(physical),
+                        done.as_bool()
+                    ),
+                ));
+            }
+            if let Some(direction) = direction {
                 travel(direction);
             }
         },
     );
+    send(Entry::Outcome(id, " eligible tracker=yes pending".into()));
     event.trackSwipeEventWithOptions_dampenAmountThresholdMin_max_usingHandler(
         objc2_app_kit::NSEventSwipeTrackingOptions::empty(),
         -1.0,
@@ -244,7 +324,7 @@ fn progress(id: usize, phase: char, amount: f64, done: bool) -> impl fmt::Displa
 #[cfg(any(test, target_os = "macos"))]
 fn page_handler() -> impl Fn(f64, bool, bool) -> Option<gpui::NavigationDirection> {
     use gpui::NavigationDirection::{Back, Forward};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
     // One latch per AppKit block. Cancellation can precede animation completion.
     let finished = AtomicBool::new(false);
     move |amount, cancelled, done| {
@@ -255,8 +335,9 @@ fn page_handler() -> impl Fn(f64, bool, bool) -> Option<gpui::NavigationDirectio
             return None;
         }
         match amount {
-            -1.0 => Some(Back),
-            1.0 => Some(Forward),
+            // AppKit already applied the user's scroll direction preference.
+            1.0 => Some(Back),
+            -1.0 => Some(Forward),
             _ => None,
         }
     }
@@ -268,8 +349,10 @@ mod tests {
     use gpui::NavigationDirection::{Back, Forward};
 
     #[test]
-    fn only_the_completed_page_travels_once() {
-        for (amount, direction) in [(-1., Back), (1., Forward)] {
+    fn completed_page_travels_once_in_webkit_ltr_direction() {
+        // WebKit ViewGestureControllerMac.mm: trackSwipeGesture gives Back
+        // [0, +1] and Forward [-1, 0] (isPhysicallySwipingLeft in LTR).
+        for (amount, direction) in [(1., Back), (-1., Forward)] {
             let tracker = super::page_handler();
             assert_eq!(tracker(amount, false, false), None);
             assert_eq!(tracker(amount, false, true), Some(direction));
@@ -300,16 +383,28 @@ mod tests {
     fn history_requires_enabled_precise_horizontal_direct_begin() {
         use super::history_start;
         for x in [-1., 1.] {
-            assert!(history_start(true, true, 'B', '-', x, 0.5));
+            assert_eq!(history_start(true, true, 'B', '-', x, 0.5), Ok(()));
         }
-        assert!(!history_start(false, true, 'B', '-', 1., 0.));
-        assert!(!history_start(true, false, 'B', '-', 1., 0.));
-        assert!(!history_start(true, true, 'B', 'C', 1., 0.));
+        assert_eq!(
+            history_start(false, true, 'B', '-', 1., 0.),
+            Err("disabled")
+        );
+        assert_eq!(
+            history_start(true, false, 'B', '-', 1., 0.),
+            Err("imprecise")
+        );
+        assert_eq!(history_start(true, true, 'B', 'C', 1., 0.), Err("momentum"));
         for phase in "PCSEX-?".chars() {
-            assert!(!history_start(true, true, phase, '-', 1., 0.));
+            assert_eq!(
+                history_start(true, true, phase, '-', 1., 0.),
+                Err("not-began")
+            );
         }
         for (x, y) in [(0., 0.), (1., -2.), (-1., 1.)] {
-            assert!(!history_start(true, true, 'B', '-', x, y));
+            assert_eq!(
+                history_start(true, true, 'B', '-', x, y),
+                Err("not-horizontal")
+            );
         }
     }
 

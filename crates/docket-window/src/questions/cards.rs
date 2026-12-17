@@ -823,13 +823,19 @@ impl Shell {
                     n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
                 }),
             };
-        Self::answer_controls(q, t, cx, inputs, self.reply_to(id))
+        let chat = q
+            .header
+            .ticket
+            .as_deref()
+            .and_then(|ticket| self.local_chat(ticket, t, cx));
+        Self::answer_controls(q, t, cx, inputs, chat, self.reply_to(id))
     }
     pub(crate) fn answer_controls(
         q: &Question,
         t: Theme,
         cx: &Context<Self>,
         inputs: Inputs<'_>,
+        mut chat: Option<Div>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
         let h = &q.header;
@@ -853,7 +859,11 @@ impl Shell {
         let mut actions = row().justify_between();
         if waiting(q) {
             if inputs.online && h.kind == Kind::Confirm {
-                body = body.child(row().child(button("accept", "Accept", true, Response::Accept)));
+                body = body.child(
+                    row()
+                        .child(button("accept", "Accept", true, Response::Accept))
+                        .children(chat.take()),
+                );
             }
             if inputs.online && matches!(h.kind, Kind::Choice | Kind::Multi) {
                 body = body.child(Self::options(q, t, cx, inputs.marked, reply.clone()));
@@ -919,7 +929,7 @@ impl Shell {
         if inputs.online && inputs.resend {
             actions = actions.child(button("retry", "Resend", false, Response::Resend));
         }
-        body.child(actions)
+        body.child(actions.children(chat))
     }
     fn options(
         q: &Question,

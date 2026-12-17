@@ -122,7 +122,12 @@ impl Controls {
         }
         actions = actions
             .child(self.edit("Add result", Some(Field::Result), t, cx))
-            .child(self.edit("Cannot do", Some(Field::Reason), t, cx));
+            .child(self.edit("Cannot do", Some(Field::Reason), t, cx))
+            .children(
+                shell
+                    .machines
+                    .far_chat(&self.key.project, step.ticket.as_deref(), t, cx),
+            );
         if self.online {
             actions = actions.child(self.send("Done", Click::Complete, t, cx));
         }

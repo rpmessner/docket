@@ -182,6 +182,27 @@ fn split_far_desk_keeps_machine_controls_isolated() {
 }
 
 #[test]
+fn far_issue_chat_cards() {
+    for tab in ["Questions", "Your steps", "Pull requests", "List"] {
+        let mut s = Session::sized(1198., 1040.);
+        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+        let (store, id) = s.ask(None);
+        let question = store.show(&id).unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.selected = Some("work_mac".into());
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.chat_cards(&repo, question, example_step());
+        });
+        s.draw();
+        s.hit(tab);
+        if tab == "List" {
+            s.hit("Open project-a test-1.1");
+        }
+        s.draw();
+        assert!(s.visible("Open chat"), "{tab}");
+    }
+}
+#[test]
 fn far_reader_approval() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 920.);
@@ -397,7 +418,14 @@ fn far_ticket_views() {
             s.hit("Choose beta");
             s.draw();
             assert!(!s.visible("Ticket scope alpha"));
-            assert!(s.visible("Ticket scope beta") && s.visible("docs-1"));
+            assert!(s.visible("Ticket scope beta"));
+            if state == "board" {
+                // This fixture clones an epic with no children for every row.
+                assert!(s.visible("No open work."));
+                assert!(!s.visible("Search tickets"));
+            } else {
+                assert!(s.visible("docs-1"));
+            }
             assert!(!s.visible("test-1"));
             s.hit("Project picker");
             s.hit("Choose All projects");
@@ -569,7 +597,7 @@ fn coordinator_reply(s: &mut Session, op: &str, success: bool) {
     s.draw();
 }
 
-fn example_step() -> docket_core::steps::OwnerStep {
+pub(super) fn example_step() -> docket_core::steps::OwnerStep {
     use docket_core::steps::{OwnerStep, State};
     OwnerStep {
         id: "app-s-1".into(),
@@ -941,6 +969,20 @@ fn command_and_swipe_history_stay_on_the_remote_machine() {
     s.list_key("cmd-]");
     assert_eq!(s.state().screen, "Go");
     assert_eq!(s.state().machine, "work_mac");
+    // GPUI emits just Navigate down for a three-finger swipe.
+    for (direction, screen) in [
+        (gpui::NavigationDirection::Back, "Questions"),
+        (gpui::NavigationDirection::Forward, "Go"),
+    ] {
+        s.dispatch(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Navigate(direction),
+            click_count: 1,
+            ..Default::default()
+        }));
+        s.draw();
+        assert_eq!(s.state().screen, screen);
+        assert_eq!(s.state().machine, "work_mac");
+    }
     s.swipe(gpui::NavigationDirection::Back);
     assert_eq!(s.state().screen, "Questions");
     s.swipe(gpui::NavigationDirection::Forward);
