@@ -407,6 +407,23 @@ impl Machines {
     fn session(&self) -> Option<&Session> {
         self.sessions.get(self.current()?)
     }
+    pub(super) fn selection_scroll(&self, pane: crate::selection::Pane) -> Option<&ScrollHandle> {
+        use crate::selection::Pane;
+        let session = self.session()?;
+        match pane {
+            Pane::Reader => Some(&session.reader_scroll),
+            Pane::Board | Pane::Backlog | Pane::List => Some(&session.scroll),
+            Pane::Questions | Pane::Pulls | Pane::Go | Pane::Steps => {
+                Some(&session.decision_scroll)
+            }
+            Pane::Title
+            | Pane::Answers
+            | Pane::Status
+            | Pane::Notices
+            | Pane::PullCard
+            | Pane::Preview => None,
+        }
+    }
     fn session_mut(&mut self) -> Option<&mut Session> {
         let key = self.current()?.clone();
         self.sessions.get_mut(&key)
