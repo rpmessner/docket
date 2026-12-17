@@ -66,6 +66,21 @@ pub fn watched_pull(address: &crate::coordinator::Route, url: &str) -> Result<()
     pull_notice(address, &line)
 }
 
+/// Inform the build owner without delegating a merge.
+/// # Errors
+/// Reject malformed URLs and report guarded delivery failures.
+pub fn approval_copy(route: &crate::coordinator::Route, url: &str) -> Result<(), String> {
+    if crate::forge::pull_identity(url).is_none() || url.len() > 4000 {
+        return Err("Invalid pull URL".into());
+    }
+    pull_notice(
+        route,
+        &format!(
+            "[docket pull] For information only: {url} approved. The repo coordinator handles the merge."
+        ),
+    )
+}
+
 fn pull_notice(route: &crate::coordinator::Route, line: &str) -> Result<(), String> {
     let address = route.address().ok_or_else(|| route.to_string())?.to_owned();
     let line = format!("{line}{}", route.notice_suffix());

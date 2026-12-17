@@ -598,10 +598,11 @@ impl Book {
         };
         let version = version(&q)?;
         let notice = if let Some(message) = message {
-            let route = config.resolve(root, &herdr::window_snapshot());
+            let routes = config.notices(root, &herdr::window_snapshot());
+            let route = routes.ticket(q.header.ticket.as_deref());
             let (_, sent) = delivery::answer_result(
                 q.header.asked_by.as_ref(),
-                Some(&route),
+                Some(route),
                 &r.target,
                 q.header.status,
                 &message,

@@ -1,10 +1,11 @@
 //! One receipt per ready ID and destination. Only proven non-delivery arms a timer.
 docket_fsm::machine! {
     states { Waiting, Baseline, Sending, Retrying, Delivered, Failed, Uncertain, Retired }
-    events { Reachable, Offline, Success, Failure, Ambiguous, Refused, Due, Retire }
-    effects { Send, Schedule, Clear }
+    events { Reachable, Offline, Success, Failure, Ambiguous, Refused, Due, Retire, Redirect }
+    effects { Send, Schedule, Clear, Rebatch }
     refusals { NotSending, NotDue, KeepReceipt }
     transitions {
+        Waiting | Baseline | Retrying | Delivered | Failed + Redirect => Waiting / [Rebatch];
         Waiting + Reachable => Sending / [Send];
         Baseline + Reachable => Baseline;
         Sending + Reachable => Sending;
@@ -22,6 +23,7 @@ docket_fsm::machine! {
         Waiting | Baseline | Sending | Retrying | Delivered | Failed | Uncertain | Retired + Retire => Retired;
     }
     refuse {
+        Sending | Uncertain | Retired + Redirect => KeepReceipt;
         Waiting | Baseline | Sending | Delivered | Failed | Uncertain | Retired + Offline => KeepReceipt;
         Waiting | Baseline | Retrying | Delivered | Failed | Uncertain | Retired + Success => NotSending;
         Waiting | Baseline | Retrying | Delivered | Failed | Uncertain | Retired + Failure => NotSending;

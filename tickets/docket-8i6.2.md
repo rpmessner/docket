@@ -2,7 +2,7 @@
 id: docket-8i6.2
 title: "Notices go to the initiative's coordinator"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-8i6
 blocked_by: ["docket-8i6.1"]

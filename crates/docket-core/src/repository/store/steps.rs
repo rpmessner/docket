@@ -182,6 +182,7 @@ pub(super) fn parse(path: &Path, prefix: &str, text: &str) -> Result<OwnerStep, 
 #[derive(Debug)]
 pub struct Notice {
     root: PathBuf,
+    ticket: Option<String>,
     id: String,
     state: State,
     result: Option<String>,
@@ -193,7 +194,8 @@ impl Notice {
     pub fn attempt(&self) -> Result<(), DeliveryError> {
         let config = crate::coordinator::Config::read()
             .map_err(|_error| DeliveryError::Invalid("cannot read coordinator config".into()))?;
-        let route = config.resolve(&self.root, &crate::herdr::snapshot());
+        let routes = config.notices(&self.root, &crate::herdr::snapshot());
+        let route = routes.ticket(self.ticket.as_deref());
         let address = route
             .address()
             .ok_or_else(|| DeliveryError::Invalid(route.to_string()))?;
@@ -504,6 +506,7 @@ impl Steps {
         })?;
         let notice = notify.then(|| Notice {
             root: self.root.clone(),
+            ticket: record.ticket.clone(),
             id: record.id.clone(),
             state: record.state,
             result: record.result.clone(),
