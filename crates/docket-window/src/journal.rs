@@ -83,6 +83,10 @@ impl Journal {
             fs::rename(&path, self.0.join(OLD))?;
             file = options().create_new(true).append(true).open(path)?;
         }
+        #[cfg(test)]
+        if self.0.join("simulate-full-disk").exists() {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
         file.write_all(record.as_bytes())
     }
     pub(super) fn events(
@@ -139,7 +143,10 @@ impl Journal {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod record_tests {
     use super::*;
     #[test]
     fn empty_click_is_timestamped_and_escaped() {
