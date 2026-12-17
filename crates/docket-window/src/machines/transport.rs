@@ -208,6 +208,15 @@ fn valid_coordinator(c: &docket_core::remote::Coordinator) -> bool {
     use docket_core::remote::{Presence, terminal_id};
     let mut seen = BTreeSet::new();
     !c.version.is_empty()
+        && c.issue_chats.as_ref().is_none_or(|chats| {
+            chats.iter().all(|(id, chat)| {
+                !id.is_empty()
+                    && terminal_id(&chat.address)
+                    && seen.insert(&chat.address)
+                    && c.chat.as_ref() != Some(&chat.address)
+                    && !matches!(&c.presence, Presence::Live{address} if address==&chat.address)
+            })
+        })
         && c.chat.as_ref().is_none_or(|chat| {
             terminal_id(chat)
                 && matches!(&c.presence, Presence::Live { address } if address != chat)

@@ -182,6 +182,27 @@ fn split_far_desk_keeps_machine_controls_isolated() {
 }
 
 #[test]
+fn far_issue_chat_cards() {
+    for tab in ["Questions", "Your steps", "Pull requests", "List"] {
+        let mut s = Session::sized(1198., 1040.);
+        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+        let (store, id) = s.ask(None);
+        let question = store.show(&id).unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.selected = Some("work_mac".into());
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.chat_cards(&repo, question, example_step());
+        });
+        s.draw();
+        s.hit(tab);
+        if tab == "List" {
+            s.hit("Open project-a test-1.1");
+        }
+        s.draw();
+        assert!(s.visible("Open chat"), "{tab}");
+    }
+}
+#[test]
 fn far_reader_approval() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 920.);

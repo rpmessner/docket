@@ -96,25 +96,32 @@ impl Notices {
         let Some(repo) = &self.tickets else {
             return &self.repo;
         };
-        let files = pull.details.files.iter().flatten().filter_map(|f| {
+        self.ticket(pull.ticket_hint(repo).as_deref())
+    }
+}
+impl crate::remote::Pull {
+    #[must_use]
+    pub fn ticket_hint(&self, repo: &Repository) -> Option<String> {
+        let files = self.details.files.iter().flatten().filter_map(|f| {
             f.path
                 .strip_prefix("tickets/")?
                 .strip_suffix(".md")
                 .map(str::to_owned)
         });
-        for source in [&pull.head, &pull.title, &pull.body]
+        for source in [&self.head, &self.title, &self.body]
             .into_iter()
             .map(|s| crate::forge::mentions(s))
             .chain(std::iter::once(files.collect()))
         {
             let mut ids = source.iter().filter(|id| repo.open_ticket(id).is_some());
             if let Some(first) = ids.next() {
-                return self.ticket(ids.all(|id| id == first).then_some(first.as_str()));
+                return ids.all(|id| id == first).then(|| first.clone());
             }
         }
-        &self.repo
+        None
     }
-
+}
+impl Notices {
     fn owner(&self, address: &str) -> Option<&Route> {
         std::iter::once(&self.repo)
             .chain(self.scopes.values())

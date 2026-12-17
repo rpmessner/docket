@@ -117,7 +117,12 @@ mod tests {
             stale_claim: bool,
         }
         let repo = Fixture::new("claim");
-        repo.fake_hc(r#"echo '{"terminals":[]}'"#);
+        repo.fake_hc(
+            r#"case "$1" in
+ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
+get) echo '{"state":"live","labels":{"ticket":"x-a.1","role":"issue-chat"}}' ;;
+esac"#,
+        );
         let waiting = ["ready", "--unmarked", "--json"];
         let rows: Vec<Ready> = serde_json::from_slice(&repo.run(&waiting)).unwrap();
         assert_eq!(

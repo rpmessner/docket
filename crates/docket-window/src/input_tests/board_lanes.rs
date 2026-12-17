@@ -96,6 +96,25 @@ fn sample_with(
 ) -> Session {
     let sandbox = tempfile::tempdir().unwrap();
     let root = sandbox.path().join("docket");
+    seed(&root, data, proposal);
+    session(sandbox, width, height, rows)
+}
+
+pub(super) fn albums(root: &std::path::Path) {
+    let mut data = DATA;
+    data[1].1 = "Make offline search work across archived projects even when a shared drive is unavailable.";
+    data[0].2 = "rrwbd";
+    data[0].3 = [
+        "Restore the selected album",
+        "Keep the toolbar on screen",
+        "Follow the active display",
+        "Restore the zoom level",
+        "Save the library layout",
+    ];
+    seed(root, &data, |_, text| text);
+}
+
+fn seed(root: &std::path::Path, data: &[Epic<'_>], proposal: impl Fn(&str, String) -> String) {
     let tickets = root.join("tickets");
     fs::create_dir_all(&tickets).unwrap();
     for (i, (key, title, states, names)) in data.iter().enumerate() {
@@ -142,6 +161,9 @@ fn sample_with(
                 .unwrap();
         }
     }
+}
+fn session(sandbox: tempfile::TempDir, width: f32, height: f32, rows: bool) -> Session {
+    let root = sandbox.path().join("docket");
     let mut shell = Shell::empty(None);
     let mut model = Model::default();
     model.add_repo(Repository::load(&root).unwrap());

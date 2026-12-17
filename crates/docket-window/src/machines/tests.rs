@@ -224,6 +224,7 @@ impl Machines {
             launch_enabled: true,
             presence,
             chat: None,
+            issue_chats: Some(std::collections::BTreeMap::new()),
             covered: None,
             warning: None,
             candidates,
@@ -462,6 +463,45 @@ impl Machines {
         });
         s.install(data);
         assert!(self.reconcile(&key).is_empty());
+    }
+    pub(crate) fn chat_cards(
+        &mut self,
+        repo: &docket_core::Repository,
+        mut question: Question,
+        mut step: docket_core::steps::OwnerStep,
+    ) {
+        self.limit_fixture(repo);
+        let s = self.session_mut().unwrap();
+        let project = s.data.as_mut().unwrap().projects.first_mut().unwrap();
+        let id = "test-1.1";
+        question.header.ticket = Some(id.into());
+        step.ticket = Some(id.into());
+        let sections = &mut project.sections;
+        sections.questions = Section::new(Ok(vec![remote::Card::new(question).unwrap()]));
+        sections.step_versions = Some(std::collections::BTreeMap::from([(
+            step.id.clone(),
+            remote::step_version(&step).unwrap(),
+        )]));
+        sections.steps = Section::new(Ok(vec![step]));
+        let pull = sections.pulls.rows.as_mut().unwrap().first_mut().unwrap();
+        pull.details.issue_ticket = Some(id.into());
+        project.coordinator = Some(remote::Coordinator {
+            version: "sessions".into(),
+            group: "alpha".into(),
+            launch_enabled: true,
+            presence: remote::Presence::Missing,
+            chat: None,
+            issue_chats: Some(std::collections::BTreeMap::from([(
+                id.into(),
+                docket_core::issue_chat::Chat {
+                    address: "t9".into(),
+                    idle: true,
+                },
+            )])),
+            covered: None,
+            warning: None,
+            candidates: vec![],
+        });
     }
     pub(crate) fn limit_fixture(&mut self, repo: &docket_core::Repository) {
         self.fixture("connected", vec![]);
