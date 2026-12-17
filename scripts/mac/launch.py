@@ -56,6 +56,16 @@ def refusal(root, env, state):
                     process.terminate()
 
 
+def background_pid(pid, observation):
+    if observation == 'gone':
+        raise Failed('not-background gone')
+    front, visible = map(int, observation.split())
+    if front not in (pid, -1) and visible == 1:
+        return front
+    app = {pid: 'docket', -1: 'none'}.get(front, 'other')
+    raise Failed(f'not-background front={app} visible={visible}')
+
+
 def exercise(root, probe):
     env = dict(HOME=str(root), PATH='/usr/bin:/bin', XDG_RUNTIME_DIR=str(root),
                XDG_CONFIG_HOME=str(root / 'config'), XDG_DATA_HOME=str(root / 'data'),
@@ -109,7 +119,7 @@ def exercise(root, probe):
             if shell.poll() is None:
                 shell.terminate()
 
-    print('Starting the installed app. Wait for the Graph, then return to this terminal.', flush=True)
+    print('Starting Docket. When Graph appears, click back into this terminal.', flush=True)
     subprocess.run(launch, check=True, timeout=15)
     pid = wait_for('cold', ready)['pid']
     try:
@@ -117,11 +127,10 @@ def exercise(root, probe):
         before = json.loads(ui('send', 'graph'))
         if before['pid'] != pid or before['machine'] != 'Local' or before['tickets'] != 'Graph':
             raise Failed('setup')
-        input('Press Return here to test focus. Then minimize Docket with its yellow button, '
+        input('Keep one Docket window visible. Click back into this terminal and press Return. '
+              'When Docket comes forward, minimize it with its yellow button, '
               'wait two seconds and click its Dock icon. ')
-        background, visible = map(int, observe(pid).split())
-        if background == pid or visible != 1:
-            raise Failed('not-background')
+        background = background_pid(pid, observe(pid))
         if ui('--machine', 'other') != b'Choose the machine in the open docket window.':
             raise Failed('machine')
         if observe(pid) != f'{background} 1' or ui():
@@ -159,6 +168,8 @@ def main():
             command('/usr/bin/xcrun', 'swiftc', 'scripts/mac/launch-probe.swift', '-o', probe)
             if command(probe, 'running', IDENTIFIER) != '0':
                 raise Failed('quit-Docket-first')
+            print('Keep this terminal and Docket on the same desktop, neither in full screen. '
+                  'When Graph appears, click back into this terminal before pressing Return.', flush=True)
             for stage in ('install', 'reinstall-1', 'reinstall-2'):
                 print(install(APP, CARGO_ROOT), flush=True)
             stage = 'launch'

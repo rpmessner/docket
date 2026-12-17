@@ -2,7 +2,7 @@
 id: docket-lqi.24
 title: "Mac runner: 21 window tests fail (divider, dock, footer, rail, colours, menu, timeline, one wake test)"
 type: bug
-status: in_progress
+status: closed
 priority: 3
 parent: docket-lqi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Merged as pull request 272 at 7bf3993; GitHub's full macOS run passed with no failures (21 before); Linux gate passed on the current base."
 ---
 
 ## For you
