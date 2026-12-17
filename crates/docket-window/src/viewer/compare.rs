@@ -89,12 +89,17 @@ impl Shell {
             if state == State::Paired
                 && let Some(why) = reason
             {
-                return kit::choice(t, label, kit::State::Disabled, false, true)
-                    .map(crate::hit!(label))
-                    .cursor_default()
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| crate::connection::Tip(why.into(), t)).into()
-                    });
+                return kit::choice(
+                    t,
+                    "compare-mode-paired",
+                    label,
+                    kit::State::Disabled,
+                    false,
+                    true,
+                )
+                .map(crate::hit!(label))
+                .cursor_default()
+                .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(why.into(), t)).into());
             }
             segment(t, label, label.into(), active == state).when(
                 reason.is_none() && active != state,
