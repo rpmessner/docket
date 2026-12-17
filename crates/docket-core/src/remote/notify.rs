@@ -132,7 +132,16 @@ fn recheck(r: &Request, ids: &[String]) -> std::io::Result<crate::coordinator::R
 }
 
 pub(super) fn execute(r: &Request) -> Outcome {
-    let ids = match (r.op.as_str(), &r.args) {
+    let (route, result) = match (r.op.as_str(), &r.args) {
+        ("merged" | "closed", Args::OutcomeUrl { url }) if r.target == *url => {
+            let Ok(route) = super::outcomes::recheck(r, url) else {
+                return Outcome::Changed {
+                    reason: "Refresh pull and coordinator".into(),
+                };
+            };
+            let result = crate::question::delivery::pull_outcome(&route, &r.op, url);
+            (route, result)
+        }
         ("ready", Args::Ready { ids })
             if r.target == "ready"
                 && !ids.is_empty()
@@ -140,7 +149,13 @@ pub(super) fn execute(r: &Request) -> Outcome {
                 && ids.iter().all(|id| crate::valid_id(id))
                 && ids.windows(2).all(|pair| pair.first() < pair.last()) =>
         {
-            ids
+            let Ok(route) = recheck(r, ids) else {
+                return Outcome::Changed {
+                    reason: "Refresh work and coordinator".into(),
+                };
+            };
+            let result = Wake::Ready(ids.clone()).attempt(&route);
+            (route, result)
         }
         _ => {
             return Outcome::Refused {
@@ -148,12 +163,7 @@ pub(super) fn execute(r: &Request) -> Outcome {
             };
         }
     };
-    let Ok(route) = recheck(r, ids) else {
-        return Outcome::Changed {
-            reason: "Refresh work and coordinator".into(),
-        };
-    };
-    let notice = match Wake::Ready(ids.clone()).attempt(&route) {
+    let notice = match result {
         Ok(()) => Notice::Delivered,
         Err(DeliveryError::Uncertain(_)) => Notice::Unknown,
         Err(DeliveryError::Refused(_) | DeliveryError::Invalid(_)) => Notice::Failed,

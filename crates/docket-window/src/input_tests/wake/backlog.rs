@@ -207,6 +207,9 @@ fn unreachable() {
         return;
     }
     for width in [658., 1198.] {
+        let before = messages()
+            .matches("Backlog: owner tried to approve at-4f2.6")
+            .count();
         let mut s = Session::sized(width, 800.);
         incomplete(&s);
         reload(&mut s, None);
@@ -219,6 +222,20 @@ fn unreachable() {
         s.draw();
         assert!(s.visible("Coordinator unreachable"), "{width}");
         assert!(!s.visible("Coordinator notified"));
-        assert!(!messages().contains("at-4f2.6"));
+        assert_eq!(
+            messages()
+                .matches("Backlog: owner tried to approve at-4f2.6")
+                .count(),
+            before
+        );
+        reload(&mut s, Some("t99"));
+        reload(&mut s, Some("t99"));
+        assert!(s.visible("Coordinator notified"), "{}", messages());
+        assert_eq!(
+            messages()
+                .matches("Backlog: owner tried to approve at-4f2.6")
+                .count(),
+            before + 1
+        );
     }
 }
