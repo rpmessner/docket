@@ -80,6 +80,7 @@ pub(super) struct Theme {
     pub muted: u32,
     pub closed: u32,
     pub colors: [u32; 3],
+    pinned: bool,
 }
 impl Default for Theme {
     fn default() -> Self {
@@ -96,13 +97,41 @@ impl Default for Theme {
             muted: 0,
             closed: 0,
             colors: [0x00f9_e2af, 0x00a6_e3a1, 0x00f3_8ba8],
+            pinned: false,
         }
         .with_hierarchy()
     }
 }
 impl Theme {
+    /// Keep this palette in offscreen snapshots and appearance tests even when
+    /// `HeadlessAppContext` reports macOS's default `WindowAppearance::Light`.
+    pub(super) fn pinned(mut self) -> Self {
+        self.pinned = true;
+        self
+    }
+
+    pub(super) fn is_pinned(self) -> bool {
+        self.pinned
+    }
+
     pub(super) fn for_window(self, window: &gpui::Window) -> Self {
-        self.resolve(docket_platform::THEME_SOURCE.appearance(window.appearance()))
+        self.for_source(docket_platform::THEME_SOURCE, window.appearance())
+    }
+
+    pub(super) fn for_source(
+        self,
+        source: docket_platform::ThemeSource,
+        appearance: gpui::WindowAppearance,
+    ) -> Self {
+        self.for_appearance(source.appearance(appearance))
+    }
+
+    pub(super) fn for_appearance(self, appearance: Option<docket_platform::Appearance>) -> Self {
+        if self.pinned {
+            self
+        } else {
+            self.resolve(appearance)
+        }
     }
 
     pub(super) fn resolve(self, appearance: Option<docket_platform::Appearance>) -> Self {
@@ -125,6 +154,7 @@ impl Theme {
                 muted: 0,
                 closed: 0,
                 colors: [0x0083_4800, 0x0019_612d, 0x00ac_173c],
+                pinned: false,
             }
             .with_hierarchy()
         });
@@ -290,6 +320,22 @@ fn contrast(a: u32, b: u32, minimum: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pinned_theme_survives_system_appearance_in_headless_windows() {
+        use docket_platform::{Appearance::Dark, ThemeSource::System};
+        use gpui::WindowAppearance;
+        let dark = Theme::default().resolve(Some(Dark));
+        // Unpinned dark is replaced by LIGHT under macOS's ThemeSource::System when
+        // HeadlessAppContext reports WindowAppearance::Light (chrome = 0xe6e9ef,
+        // inset_fill = 0xeff1f5).
+        let unpinned = dark.for_source(System, WindowAppearance::Light);
+        assert_eq!(unpinned.chrome, 0x00e6_e9ef);
+        assert_eq!(unpinned.inset_fill(), unpinned.background);
+        let pinned = dark.pinned().for_source(System, WindowAppearance::Light);
+        assert_eq!(pinned.chrome, dark.chrome);
+        assert_eq!(pinned.inset_fill(), dark.chrome);
+    }
+
     #[test]
     fn live_appearance_replaces_cached_colors_but_file_themes_stay_put() {
         use docket_platform::Appearance::{Dark, Light};

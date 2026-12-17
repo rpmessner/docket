@@ -15,6 +15,15 @@ impl Shell {
             .borrow()
             .base_handle
             .set_offset(self.list_scroll.0.borrow().base_handle.offset());
+        let saved_theme = self
+            .model
+            .as_mut()
+            .filter(|m| !m.theme.is_pinned() && self.appearance.is_some())
+            .map(|m| {
+                let saved = m.theme;
+                m.theme = saved.resolve(self.appearance).pinned();
+                saved
+            });
         let snapshot = Self {
             // This is the same viewport, not a resize that should dismiss a menu.
             size: self.size,
@@ -68,6 +77,9 @@ impl Shell {
             |snapshot| {
                 self.inbox.restore_exits(&mut snapshot.inbox);
                 self.model = snapshot.model.take();
+                if let (Some(model), Some(saved)) = (self.model.as_mut(), saved_theme) {
+                    model.theme = saved;
+                }
                 self.scope = std::mem::replace(&mut snapshot.scope, crate::scope::Scope::Project);
                 self.views = std::mem::take(&mut snapshot.views);
                 self.drawer = std::mem::take(&mut snapshot.drawer);

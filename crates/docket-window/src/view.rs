@@ -508,6 +508,7 @@ impl Render for Shell {
             });
         }
         self.scale = window.scale_factor();
+        self.appearance = docket_platform::THEME_SOURCE.appearance(window.appearance());
         self.picker.prepare_tabs(cx);
         let t = self
             .model
