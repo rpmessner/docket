@@ -6,12 +6,22 @@ use std::{
     path::Path,
 };
 
-/// A search path only for Herdr children and the coordinator launcher.
-/// Other hosts keep their existing client and launcher environment.
+/// A search path only for Herdr children requiring passive status probes.
+/// Linux SSH reads need the same search path, not the macOS app probes.
 /// # Errors
 /// Returns an error if a search directory cannot be encoded in PATH.
 pub fn desktop_path() -> io::Result<Option<OsString>> {
-    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+    if !cfg!(target_os = "macos") {
+        return Ok(None);
+    }
+    client_path()
+}
+
+/// Search path for hc and the far coordinator launcher only.
+/// # Errors
+/// Returns an error if a search directory cannot be encoded in PATH.
+pub fn client_path() -> io::Result<Option<OsString>> {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
         return Ok(None);
     }
     search_path(

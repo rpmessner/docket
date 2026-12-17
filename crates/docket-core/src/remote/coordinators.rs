@@ -311,7 +311,7 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'s
         &r.project
     });
     let exe = std::env::current_exe().map_err(|_error| "Cannot locate docket")?;
-    let path = docket_platform::herdr::desktop_path()
+    let path = docket_platform::herdr::client_path()
         .map_err(|_error| "Invalid launcher path")?
         .or_else(|| std::env::var_os("PATH"))
         .unwrap_or_default();

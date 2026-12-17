@@ -10,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod mac;
+
 #[derive(Deserialize)]
 struct Listing {
     terminals: Vec<Summary>,
@@ -305,8 +307,15 @@ pub fn stopped_addresses() -> io::Result<BTreeSet<String>> {
 /// # Errors
 /// Reject incomplete listings rather than guessing which agent is unique.
 pub fn snapshot() -> io::Result<Snapshot> {
+    // A pinned recorder spawns a shell for ls and every get. Scheduling those
+    // under parallel test load is not a measurement of the live client.
+    let budget = if matches!(FIXTURE.get(), Some(Some(_))) {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_millis(250)
+    };
     let deadline = Instant::now()
-        .checked_add(Duration::from_millis(250))
+        .checked_add(budget)
         .ok_or_else(|| io::Error::other("invalid deadline"))?;
     let listing: Listing = query(&["ls", "--json"], deadline)?;
     let mut result = Snapshot::default();
@@ -342,17 +351,32 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
 
 // Integration tests link a non-cfg(test) copy of core. Pin the client once for
 // the entire process, including GPUI's background workers. Never fall back to PATH.
-static FIXTURE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+#[derive(PartialEq, Eq)]
+enum Recording {
+    Direct(PathBuf),
+    Mac(PathBuf),
+}
+static FIXTURE: std::sync::OnceLock<Option<Recording>> = std::sync::OnceLock::new();
 
 /// Restrict this process to one recording client, or disable Herdr entirely.
 /// # Errors
 /// A process cannot change its client after isolation.
 #[doc(hidden)]
 pub fn isolate_client(client: Option<&std::path::Path>) -> io::Result<()> {
-    if FIXTURE
-        .get_or_init(|| client.map(std::path::Path::to_owned))
-        .as_deref()
-        != client
+    pin(client.map(|path| Recording::Direct(path.to_owned())))
+}
+
+/// Exercise the macOS preflight against the same pinned recorder on any host.
+/// # Errors
+/// A process cannot change its client or probe policy after isolation.
+#[doc(hidden)]
+pub fn isolate_mac_client(client: &std::path::Path) -> io::Result<()> {
+    pin(Some(Recording::Mac(client.to_owned())))
+}
+
+fn pin(client: Option<Recording>) -> io::Result<()> {
+    if let Err(requested) = FIXTURE.set(client)
+        && FIXTURE.get() != Some(&requested)
     {
         return Err(io::Error::other("Herdr fixture changed"));
     }
@@ -369,12 +393,19 @@ pub fn missing_client(snapshot: &io::Result<Snapshot>) -> Option<&'static str> {
         .map(|_| "Herdr's hc not found at ~/.local/bin/hc or on PATH")
 }
 
-fn client() -> io::Result<Command> {
+fn client(deadline: Instant) -> io::Result<Command> {
+    remaining(deadline)?;
     match FIXTURE.get() {
-        Some(Some(path)) if path.is_absolute() => Ok(Command::new(path)),
+        Some(Some(Recording::Direct(path))) if path.is_absolute() => Ok(Command::new(path)),
+        Some(Some(Recording::Mac(path))) if path.is_absolute() => {
+            mac::checked_client(|| Command::new(path), deadline)
+        }
         None if !cfg!(test) => {
-            let mut hc = Command::new("hc");
             if let Some(path) = docket_platform::herdr::desktop_path()? {
+                return mac::client(&path, deadline);
+            }
+            let mut hc = Command::new("hc");
+            if let Some(path) = docket_platform::herdr::client_path()? {
                 hc.env("PATH", path);
             }
             Ok(hc)
@@ -387,7 +418,7 @@ fn client() -> io::Result<Command> {
 /// # Errors
 /// Returns an error on failed execution, timeout, oversized or invalid JSON.
 pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Result<T> {
-    run(client()?.args(args), deadline, None)
+    run(client(deadline)?.args(args), deadline, None)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -405,7 +436,7 @@ pub enum Far<'a> {
 /// # Errors
 /// Refuses invalid names, failed commands, oversize replies and timeouts.
 pub fn far<T: DeserializeOwned>(name: &str, deadline: Instant, op: Far<'_>) -> io::Result<T> {
-    far_command(&mut client()?, name, deadline, op)
+    far_command(&mut client(deadline)?, name, deadline, op)
 }
 
 fn far_command<T: DeserializeOwned>(
@@ -470,7 +501,7 @@ pub fn add_machine(name: &str, target: &str) -> io::Result<()> {
     let end = Instant::now()
         .checked_add(Duration::from_secs(20))
         .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
-    add_with(client()?, name, target, end)
+    add_with(client(end)?, name, target, end)
 }
 
 fn add_with(mut command: Command, name: &str, target: &str, deadline: Instant) -> io::Result<()> {
