@@ -87,7 +87,7 @@ pub(crate) fn segment(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
-pub(crate) fn image(url: &str, ticket: &str, change: &str) -> bool {
+pub(crate) fn pr_assets_image(url: &str, ticket: &str, change: &str) -> bool {
     crate::forge::design_asset(url)
         .and_then(|(_, stem)| stem.strip_prefix(&format!("{ticket}/{change}/")))
         .is_some_and(segment)
@@ -156,6 +156,16 @@ impl DesignOptions {
             })
         })
     }
+    pub(super) fn all_local(&self) -> bool {
+        let Self(mapping) = self;
+        mapping.0.iter().all(|(_, changes)| {
+            changes.0.iter().all(|(_, urls)| {
+                urls.filed()
+                    .into_iter()
+                    .all(crate::evidence::valid_local_path)
+            })
+        })
+    }
     fn images(&self, q: &Question) -> io::Result<usize> {
         let h = &q.header;
         let ticket = h
@@ -169,6 +179,7 @@ impl DesignOptions {
         let mut evidence = q.evidence.iter();
         let mut seen = BTreeSet::new();
         let mut named = None;
+        let mut source = None;
         let mut shared = BTreeSet::new();
         for option in &h.options {
             let changes = mapping
@@ -206,7 +217,18 @@ impl DesignOptions {
                     return Err(Error::other("name each pictured change in the ask"));
                 }
                 for url in urls {
-                    if !image(url, ticket, name)
+                    let kind = if pr_assets_image(url, ticket, name) {
+                        crate::evidence::Source::PrAssets
+                    } else if crate::evidence::valid_local_path(url) {
+                        crate::evidence::Source::Local
+                    } else {
+                        return Err(Error::other(
+                            "expected unique immutable design images in evidence order",
+                        ));
+                    };
+                    if source
+                        .replace(kind)
+                        .is_some_and(|previous| previous != kind)
                         || evidence.next().map(String::as_str) != Some(url)
                         || !seen.insert(url)
                     {
