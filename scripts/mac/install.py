@@ -79,9 +79,13 @@ def install(app, cargo_root, run=command):
         binary = contents / 'MacOS/Docket'
         binary.parent.mkdir(parents=True)
         shutil.copy2(cli, binary)
+        resources = contents / 'Resources'
+        resources.mkdir()
+        shutil.copyfile(Path(__file__).with_name('Docket.icns'), resources / 'Docket.icns')
         number = version.removeprefix('docket ')
         info = dict(CFBundleIdentifier=IDENTIFIER, CFBundleName='Docket', CFBundlePackageType='APPL',
-                    CFBundleExecutable='Docket', CFBundleShortVersionString=number,
+                    CFBundleExecutable='Docket', CFBundleIconFile='Docket.icns',
+                    CFBundleShortVersionString=number,
                     CFBundleVersion=number, NSHighResolutionCapable=True,
                     DocketManaged=True, DocketCommit=commit)
         (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
@@ -94,6 +98,7 @@ def install(app, cargo_root, run=command):
             app.rename(previous)
         try:
             stage.rename(app)
+            os.utime(app)  # Refresh Finder's cached bundle metadata.
             run('/usr/bin/codesign', '--verify', '--strict', app)
         except BaseException:
             if app.exists():

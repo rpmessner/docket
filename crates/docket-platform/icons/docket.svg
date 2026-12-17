@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><defs><linearGradient id="night" x2="0" y2="1"><stop stop-color="#373950"/><stop offset="1" stop-color="#161622"/></linearGradient><linearGradient id="ice" x2="0" y2="1"><stop stop-color="#adf4e2"/><stop offset="1" stop-color="#94e2d5"/></linearGradient><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#b8d9ff"/><stop offset="1" stop-color="#89b4fa"/></linearGradient><linearGradient id="lagoon" x2="0" y2="1"><stop stop-color="#94e2d5"/><stop offset="1" stop-color="#89b4fa"/></linearGradient></defs><g transform="translate(0 0) scale(1.0)">
+        <rect x="13" y="15" width="102" height="102" rx="24" fill="#101019" opacity=".22"/>
+        <rect x="13" y="13" width="102" height="102" rx="24" fill="url(#night)" stroke="#101019" stroke-opacity=".2"/>
+        <rect x="14" y="14" width="100" height="100" rx="23" fill="none" stroke="white" stroke-opacity=".25"/>
+        <path fill="url(#lagoon)" fill-rule="evenodd" d="
+            M37 30H62C111 30 111 98 62 98H37Q32 98 32 93V72
+            C43 72 43 56 32 56V35Q32 30 37 30Z
+            M56 48V80H62C86 80 86 48 62 48Z"/><circle cx="48" cy="38" r="1.6" fill="#1e1e2e"/><circle cx="48" cy="47" r="1.6" fill="#1e1e2e"/><circle cx="48" cy="56" r="1.6" fill="#1e1e2e"/><circle cx="48" cy="65" r="1.6" fill="#1e1e2e"/><circle cx="48" cy="74" r="1.6" fill="#1e1e2e"/><circle cx="48" cy="83" r="1.6" fill="#1e1e2e"/><circle cx="48" cy="92" r="1.6" fill="#1e1e2e"/></g></svg>
