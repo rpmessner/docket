@@ -14,6 +14,19 @@ use std::{
 struct Listing {
     terminals: Vec<Summary>,
 }
+impl Listing {
+    fn local_terminals(self) -> impl Iterator<Item = Summary> {
+        self.terminals
+            .into_iter()
+            .filter(|entry| local_address(&entry.address))
+    }
+}
+
+fn local_address(address: &str) -> bool {
+    // Herdr qualifies remote addresses with a machine name and slash.
+    !address.contains('/')
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum State {
@@ -220,7 +233,7 @@ fn coordinator_history() -> io::Result<BTreeMap<String, Terminal>> {
     let mut finished = BTreeMap::new();
     for label in ["role=coordinator", "role=global-coordinator"] {
         let listing: Listing = query(&["ls", "--all", "--label", label, "--json"], deadline)?;
-        for entry in listing.terminals {
+        for entry in listing.local_terminals() {
             if matches!(entry.state, State::Finished) {
                 let t: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
                 if !t.live() && t.address.as_ref() == Some(&entry.address) {
@@ -232,7 +245,7 @@ fn coordinator_history() -> io::Result<BTreeMap<String, Terminal>> {
     Ok(finished)
 }
 
-/// Addresses from build loops include terminals no longer in the live snapshot.
+/// Local addresses from build loops include terminals no longer in the live snapshot.
 /// # Errors
 /// A failed history read must not look like an empty list of stopped builds.
 pub fn stopped_addresses() -> io::Result<BTreeSet<String>> {
@@ -253,6 +266,7 @@ pub fn stopped_addresses() -> io::Result<BTreeSet<String>> {
     Ok(history
         .terminals
         .into_iter()
+        .filter(|row| local_address(&row.address))
         .filter(|row| {
             matches!(row.state, State::Finished)
                 || matches!(
@@ -264,7 +278,7 @@ pub fn stopped_addresses() -> io::Result<BTreeSet<String>> {
         .collect())
 }
 
-/// Read build labels and coordinator candidates under one deadline.
+/// Read local build labels and coordinator candidates under one deadline.
 /// # Errors
 /// Reject incomplete listings rather than guessing which agent is unique.
 pub fn snapshot() -> io::Result<Snapshot> {
@@ -275,7 +289,7 @@ pub fn snapshot() -> io::Result<Snapshot> {
     let mut result = Snapshot::default();
     // `ls` omits labels. Query per live terminal, not per ticket; recheck
     // state because a build may have finished since listing.
-    for entry in listing.terminals {
+    for entry in listing.local_terminals() {
         if matches!(entry.state, State::Live) {
             let terminal: Terminal = query(&["get", &entry.address, "--json"], deadline)?;
             if terminal.live() {
