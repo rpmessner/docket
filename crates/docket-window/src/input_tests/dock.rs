@@ -111,7 +111,8 @@ fn portrait() -> image::RgbImage {
     })
 }
 fn pictures(s: &mut Session, path: String) {
-    let root = s.dir.path().join("atlas");
+    // Match open_target even when TMPDIR goes through a symlink.
+    let root = s.dir.path().join("atlas").canonicalize().unwrap();
     let names = vec!["overview.png".into(), path, "map.png".into()];
     let image = portrait();
     for name in &names {
