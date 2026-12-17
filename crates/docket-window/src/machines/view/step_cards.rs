@@ -163,7 +163,13 @@ impl Shell {
         };
         let source = format!("{name} · {}", p.name);
         let mut rows: Vec<_> = data.rows.iter().flatten().collect();
-        rows.sort_by_key(|r| (r.state != State::Open, std::cmp::Reverse(&r.resolved)));
+        rows.sort_by_key(|r| {
+            (
+                r.state != State::Open,
+                Some(&r.id) != s.linked.as_ref(),
+                std::cmp::Reverse(&r.resolved),
+            )
+        });
         if data.error.is_none() && rows.first().is_none_or(|r| r.state != State::Open) {
             list = list.child(line("Nothing needs you here.".into()));
         }

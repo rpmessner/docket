@@ -85,6 +85,7 @@ impl Receipts {
         self.ids.remove(id).is_some() || !self.known.contains(target)
     }
 }
+pub(crate) mod far;
 mod pending;
 pub(super) mod receipt;
 use pending::{Event as Notice, State as Pending};

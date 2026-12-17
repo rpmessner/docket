@@ -86,8 +86,14 @@ docket_fsm::machine! {
     }
 }
 
-#[derive(Default)]
-enum Preview {
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'a> {
+    Local(&'a Repository),
+    Far(&'a docket_core::remote::Work),
+}
+
+#[derive(Clone, Default)]
+pub(crate) enum Preview {
     #[default]
     Off,
     Hover,
@@ -151,6 +157,37 @@ impl Shell {
             })
     }
 
+    fn routed_go(
+        &mut self,
+        far: Option<&crate::machines::Work>,
+        action: &Action,
+        cx: &mut Context<Self>,
+    ) {
+        use docket_core::remote::Args;
+        if let Some(target) = far {
+            let (op, args) = match action {
+                Action::Mark(_) | Action::Approve(_) => ("mark_go", Args::Empty {}),
+                Action::All(ids) | Action::Epic(_, ids) => (
+                    "batch_go",
+                    Args::Batch {
+                        scope: if matches!(action, Action::All(_)) {
+                            "ready"
+                        } else {
+                            "epic"
+                        }
+                        .into(),
+                        ids: ids.iter().cloned().collect(),
+                    },
+                ),
+                Action::Remove(_) => ("clear_go", Args::Empty {}),
+                Action::Park(_) => ("park_ticket", Args::Empty {}),
+                Action::Keep(_) | Action::UndoRequest(_) | Action::Undo(_) => return,
+            };
+            target.send(self, op, args, cx);
+        } else if self.machines.selected.is_none() {
+            self.go_action(action, cx);
+        }
+    }
     fn go_action(&mut self, action: &Action, cx: &mut Context<Self>) {
         if matches!(action, Action::Undo(_))
             && self.desk.layout.reading()

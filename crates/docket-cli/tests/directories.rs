@@ -1,11 +1,10 @@
+mod executable;
 mod support;
 
 #[cfg(test)]
 mod tests {
     use docket_core::{coordinator::Config, pull::receipt::Store};
-    use std::{
-        env, fs, io::Write as _, os::unix::fs::PermissionsExt, path::PathBuf, process::Command,
-    };
+    use std::{env, fs, io::Write as _, path::PathBuf, process::Command};
 
     const URL: &str = "https://github.com/demo/app/pull/42";
     const HEAD: &str = "1234567890123456789012345678901234567890";
@@ -74,12 +73,13 @@ mod tests {
         )
         .unwrap();
         let gh = root.join("gh");
-        writeln!(
-            fs::File::create_new(&gh).unwrap(),
-            "#!/bin/sh\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\"}}'"
-        )
-        .unwrap();
-        fs::set_permissions(gh, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::executable::install(
+            &gh,
+            &format!(
+                "#!/bin/sh\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\"}}'\n"
+            ),
+            0o755,
+        );
         // Only the window writes watched receipts. Use its publisher in a fresh process.
         let published = command(env::current_exe().unwrap())
             .env("DOCKET_TEST_APPROVAL_REPO", &repo)

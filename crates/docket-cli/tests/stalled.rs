@@ -1,8 +1,9 @@
+mod executable;
 mod support;
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
-    use std::{fs, io::Write, os::unix::fs::PermissionsExt, path::Path, process::Command};
+    use std::{fs, io::Write, path::Path, process::Command};
 
     const ROOT: &str = "docket-dnc.37.3";
     const LONE: &str = "docket-dnc.38";
@@ -113,11 +114,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             ),
         ] {
             let path = root.join(name);
-            fs::File::create_new(&path)
-                .unwrap()
-                .write_all(script.as_bytes())
-                .unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            crate::executable::install(&path, script, 0o700);
         }
         assert!(
             Command::new("git")
@@ -455,12 +452,16 @@ esac"#).unwrap();
         };
         write_loop("feat/unpublished", "t8");
         fs::File::create(folder.join("report.md")).unwrap();
-        fs::File::create(root.join("hc")).unwrap().write_all(br#"#!/bin/sh
+        crate::executable::install(
+            &root.join("hc"),
+            r#"#!/bin/sh
 case "$2" in
 --json) echo '{"terminals":[{"address":"t8","state":"live"}]}' ;;
 --all) echo '{"terminals":[{"address":"t8","state":"finished"},{"address":"peer/t8","state":"live","status":"idle"}]}' ;;
 t8) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"},"status":{"state":"done"}}' ;;
-esac"#).unwrap();
+esac"#,
+            0o700,
+        );
         let failed = board();
         assert!(failed.needs_attention.is_empty());
         assert_eq!(
@@ -665,10 +666,11 @@ esac"#).unwrap();
             Some("waiting_for_undo"),
             "offline"
         );
-        fs::File::create(root.join("hc"))
-            .unwrap()
-            .write_all(b"#!/bin/sh\necho '{\"terminals\":[]}'\n")
-            .unwrap();
+        crate::executable::install(
+            &root.join("hc"),
+            "#!/bin/sh\necho '{\"terminals\":[]}'\n",
+            0o700,
+        );
         let report = observe();
         for row in &report.tickets {
             if row.id == LONE || row.id == ROOT {
@@ -803,10 +805,7 @@ esac"#).unwrap();
             entries.join(","),
             replies.join("\n")
         );
-        fs::File::create(root.join("hc"))
-            .unwrap()
-            .write_all(script.as_bytes())
-            .unwrap();
+        crate::executable::install(&root.join("hc"), &script, 0o700);
         let report: Report = serde_json::from_str(&run(root, &["stalled", "--json"])).unwrap();
         for row in report.tickets {
             let expected = if row.id == ROOT {
@@ -920,10 +919,11 @@ esac"#).unwrap();
         assert!(!flagged());
         fs::File::create_new(root.join("live")).unwrap();
         assert!(!flagged());
-        fs::File::create(root.join("hc"))
-            .unwrap()
-            .write_all(b"#!/bin/sh\necho '{\"terminals\":[]}'\n")
-            .unwrap();
+        crate::executable::install(
+            &root.join("hc"),
+            "#!/bin/sh\necho '{\"terminals\":[]}'\n",
+            0o700,
+        );
         report(root, "asked");
         assert!(flagged());
     }

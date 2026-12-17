@@ -33,6 +33,14 @@ pub(super) struct Target {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(super) enum Reviewed {
+    Work {
+        work_version: String,
+        store: String,
+        #[serde(skip)]
+        here: bool,
+        #[serde(skip)]
+        was_approved: bool,
+    },
     Pull {
         pull_version: String,
         head: String,
@@ -54,6 +62,7 @@ impl Reviewed {
                 coordinator_version,
                 ..
             } => coordinator_version,
+            Self::Work { work_version, .. } => work_version,
             Self::Pull { pull_version, .. } => pull_version,
             Self::Question(q) => &q.version,
             Self::Step { version, .. } => version,
@@ -105,7 +114,9 @@ impl Decision {
         for effect in change.effects {
             match effect {
                 Effect::Clear => {
-                    self.request = None;
+                    if !matches!(self.reviewed, Reviewed::Work { .. }) {
+                        self.request = None;
+                    }
                     self.text.clear();
                     self.field = None;
                     self.marked.clear();
@@ -176,7 +187,13 @@ impl Decision {
         let unique = matches.next().is_none();
         self.resolve(
             if unique { reply } else { None },
-            comparison.map(|same| if same { Event::Absent } else { Event::Missing }),
+            comparison.map(|same| {
+                if same && !matches!(self.reviewed, Reviewed::Work { .. }) {
+                    Event::Absent
+                } else {
+                    Event::Missing
+                }
+            }),
         )
     }
     fn respond(&mut self, response: Response) -> Option<Effect> {
@@ -231,8 +248,16 @@ impl Decision {
             v: 1,
             store: self.store.clone(),
             id,
-            project: self.target.project.clone(),
-            target: self.target.id.clone(),
+            project: if self.target.id == "work:global" {
+                String::new()
+            } else {
+                self.target.project.clone()
+            },
+            target: match self.target.id.strip_prefix("work:") {
+                Some("global") => "limit".into(),
+                Some(target) => target.to_owned(),
+                None => self.target.id.clone(),
+            },
             version: self.reviewed.version().into(),
             op: op.into(),
             args,
@@ -252,6 +277,23 @@ impl Session {
         let Some(p) = data.projects.iter().find(|p| p.key == key.project) else {
             return Some(false);
         };
+        if let Some(id) = key.id.strip_prefix("work:") {
+            if p.sections.go.error.is_some()
+                || (self.prefs.page.tickets.active().is_some()
+                    && p.sections
+                        .tickets
+                        .as_ref()
+                        .is_none_or(|section| section.error.is_some() || section.rows.is_none()))
+            {
+                return None;
+            }
+            let work = p.sections.approvals.as_ref()?;
+            return Some(match id {
+                "global" => work.global.as_ref()?.version == version,
+                "limit" => work.repo.version == version,
+                _ => work.version == version,
+            });
+        }
         if docket_core::forge::pull_identity(&key.id).is_some() {
             let section = &p.sections.pulls;
             if section.error.is_some() {
@@ -342,6 +384,12 @@ impl Answers {
     }
 }
 impl Machines {
+    fn work_route(&self, key: &Target) -> Option<Machine> {
+        self.routes
+            .iter()
+            .find(|r| r.key == key.machine && r.state == "connected")
+            .cloned()
+    }
     pub(super) fn reconcile(&mut self, key: &Identity) -> Vec<Request> {
         let Some(s) = self.sessions.get(key) else {
             return vec![];
@@ -384,6 +432,7 @@ impl Machines {
 
 #[derive(Clone)]
 pub(super) enum Click {
+    Work(&'static str, Args),
     Fix(&'static str),
     Coordinator(&'static str, Args),
     Reply(Response),
@@ -570,12 +619,7 @@ impl Shell {
         let Some(data) = &s.data else {
             return;
         };
-        let Some(route) = m
-            .routes
-            .iter()
-            .find(|r| r.key == key.machine && r.state == "connected")
-            .cloned()
-        else {
+        let Some(route) = m.work_route(key) else {
             return;
         };
         let fresh = || Decision::draft(key.clone(), data.store.clone(), q.clone());
@@ -598,6 +642,19 @@ impl Shell {
                 if key.step && d.phase == State::Draft && d.reviewed.version() == q.version() =>
             {
                 d.submit_step()
+            }
+            Click::Work(op, args) => {
+                let Reviewed::Work { store, .. } = q else {
+                    return;
+                };
+                if store != &data.store
+                    || s.prefs.page.project.as_ref() != Some(&key.project)
+                    || m.work_busy()
+                {
+                    return;
+                }
+                d = fresh();
+                d.submit(op, args)
             }
             Click::Fix(op) => {
                 let Reviewed::Pull { head, .. } = q else {

@@ -62,6 +62,8 @@ pub struct Link {
     pub ended: Option<Ended>,
     pub main: PathBuf,
     pub route: Route,
+    /// Navigation only; never a notice destination or coordinator candidate.
+    pub chat: Option<String>,
     pub sessions: Vec<Session>,
     pub name: Option<String>,
     pub stale: Vec<String>,
@@ -115,6 +117,26 @@ pub(super) fn belongs(t: &Terminal, main: &Path) -> bool {
     // The launcher binds the label to launch cwd. Don't lose it during a foreground command.
     current.or(t.cwd.as_ref()).is_some_and(matches)
         || (super::role(t) != super::Role::Neither && t.cwd.as_ref().is_some_and(matches))
+}
+
+pub(super) fn owner_chat(t: &Terminal) -> bool {
+    t.labels.as_ref().and_then(|l| l.role.as_deref()) == Some("owner-chat")
+}
+
+fn chat_address(snapshot: &Snapshot, main: &Path) -> Option<String> {
+    let mut chats = snapshot.terminals.iter().filter(|(_, t)| {
+        owner_chat(t)
+            && t.scope().is_none()
+            && t.live()
+            && t.labels
+                .as_ref()
+                .is_some_and(|l| l.ticket.is_none() && l.scratch.is_none())
+            && t.cwd.as_ref().is_some_and(|p| {
+                p.is_absolute() && (p == main || p.canonicalize().is_ok_and(|dir| dir == main))
+            })
+    });
+    let (address, _) = chats.next()?;
+    chats.next().is_none().then(|| address.clone())
 }
 
 fn session(address: &str, t: &Terminal) -> Option<Session> {
@@ -212,6 +234,7 @@ impl Config {
         let mut link = Link {
             main: main.as_deref().unwrap_or(root).to_owned(),
             route,
+            chat: None,
             sessions: Vec::new(),
             name: None,
             stale: Vec::new(),
@@ -222,8 +245,12 @@ impl Config {
             return link;
         };
         let terminals = &snapshot.terminals;
+        if initiative.is_none() {
+            link.chat = main.as_deref().and_then(|m| chat_address(snapshot, m));
+        }
         for (address, t) in terminals {
             if t.scope() == initiative
+                && !owner_chat(t)
                 && main.as_ref().is_some_and(|m| {
                     belongs(t, m)
                         || t.cwd

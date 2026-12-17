@@ -147,19 +147,27 @@ impl Shell {
         )
     }
 
-    pub(crate) fn new_actions(
-        repo: &Repository,
+    fn proposal_action(
+        &self,
+        source: super::Source<'_>,
         ticket: &Ticket,
-        backlog: bool,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> (Div, Option<String>, Option<usize>) {
+    ) -> (String, Action, Option<String>, Option<usize>) {
         let id = &ticket.id;
         let epic = ticket.ticket_type == TicketType::Epic;
         let mut note = None;
         let mut included = None;
         let (label, approve) = if epic {
-            let (ids, excluded) = repo.preview_new_epic(id);
+            let (ids, excluded) = match source {
+                super::Source::Local(repo) => repo.preview_new_epic(id),
+                super::Source::Far(row) => (
+                    self.machines
+                        .far_approvals()
+                        .and_then(|a| a.proposals.get(id))
+                        .cloned()
+                        .unwrap_or_default(),
+                    row.excluded.unwrap_or_default(),
+                ),
+            };
             let count = ids.len();
             included = Some(count);
             if excluded > 0 {
@@ -174,6 +182,19 @@ impl Shell {
         } else {
             ("Approve".to_owned(), Action::Approve(id.clone()))
         };
+        (label, approve, note, included)
+    }
+    pub(crate) fn new_actions(
+        &self,
+        source: super::Source<'_>,
+        ticket: &Ticket,
+        backlog: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Div, Option<String>, Option<usize>) {
+        let id = &ticket.id;
+        let epic = ticket.ticket_type == TicketType::Epic;
+        let (label, approve, note, included) = self.proposal_action(source, ticket);
         let eligible = docket_core::work_approval::incomplete(ticket).is_none();
         let actions = div()
             .flex()
@@ -188,7 +209,18 @@ impl Shell {
                 .into_iter()
                 .filter(|(_, _, primary)| !primary || eligible)
                 .map(|(label, action, primary)| {
-                    let root = repo.root.clone();
+                    let root = match source {
+                        super::Source::Local(repo) => Some(repo.root.clone()),
+                        super::Source::Far(_) => None,
+                    };
+                    let remote = self.machines.work_control(id);
+                    let disabled =
+                        root.is_none() && (!primary || remote.as_ref().is_none_or(|w| !w.enabled));
+                    let state = if disabled {
+                        kit::State::Disabled
+                    } else {
+                        kit::State::Rest
+                    };
                     let active = primary && (!backlog || epic);
                     let key = SharedString::from(format!("{label}-{id}"));
                     let accessible = format!("{label} {id}");
@@ -197,10 +229,13 @@ impl Shell {
                     let button = if backlog {
                         t.button_frame(key, active).child(label)
                     } else if active {
-                        kit::primary(t, key, label, kit::State::Rest)
+                        kit::primary(t, key, label, state)
                     } else {
-                        kit::secondary(t, key, label, kit::State::Rest)
+                        kit::secondary(t, key, label, state)
                     };
+                    if disabled {
+                        return button;
+                    }
                     button
                         .when(primary && epic, |b| {
                             b.map(crate::hit!(format!("Approve {id}")))
@@ -219,19 +254,28 @@ impl Shell {
                         .when(!backlog, |button| {
                             let keyboard = action.clone();
                             let path = root.clone();
+                            let target = remote.clone();
                             button
                                 .key_context(if primary { "NewApprove" } else { "NewKeep" })
                                 .on_key_down(cx.listener(
                                     move |s, e: &gpui::KeyDownEvent, _, cx| {
                                         if super::approved::activate(e) {
-                                            s.new_action_at(&path, &keyboard, false, cx);
+                                            if let Some(path) = &path {
+                                                s.new_action_at(path, &keyboard, false, cx);
+                                            } else if target.is_some() {
+                                                s.routed_go(target.as_ref(), &keyboard, cx);
+                                            }
                                             cx.stop_propagation();
                                         }
                                     },
                                 ))
                         })
                         .on_click(cx.listener(move |s, _, _, cx| {
-                            s.new_action_at(&root, &action, backlog, cx);
+                            if let Some(root) = &root {
+                                s.new_action_at(root, &action, backlog, cx);
+                            } else if remote.is_some() {
+                                s.routed_go(remote.as_ref(), &action, cx);
+                            }
                         }))
                 }),
             );
@@ -281,19 +325,31 @@ impl Shell {
             .items_center()
             .child(title)
             .child(invoke(toggle, cx, move |s, cx| {
-                let from = if s.go.proposal.as_ref() == Some(&id) {
+                let from = if s.open_proposal() == Some(&id) {
                     State::Expanded
                 } else {
                     State::Collapsed
                 };
-                s.go.proposal = proposal_after(from, Event::Toggle, &id);
+                let proposal = proposal_after(from, Event::Toggle, &id);
+                if s.machines.selected.is_some() {
+                    s.machines.set_proposal(proposal);
+                } else {
+                    s.go.proposal = proposal;
+                }
                 cx.notify();
             }))
     }
 
+    fn open_proposal(&self) -> Option<&String> {
+        if self.machines.selected.is_some() {
+            self.machines.proposal()
+        } else {
+            self.go.proposal.as_ref()
+        }
+    }
     pub(super) fn new_row(
         &self,
-        repo: &Repository,
+        source: super::Source<'_>,
         ticket: &Ticket,
         t: Theme,
         cx: &Context<Self>,
@@ -301,6 +357,7 @@ impl Shell {
         let id = &ticket.id;
         let mut meta = String::from("New");
         if ticket.ticket_type == TicketType::Epic
+            && let super::Source::Local(repo) = source
             && let Some(tree) = repo.tree(id)
         {
             let count = descendants(&tree);
@@ -308,9 +365,9 @@ impl Shell {
             meta = format!("{meta} · {count} open {noun}");
         }
         let proposal = docket_core::work_approval::check(ticket);
-        let (actions, note, _) = Self::new_actions(repo, ticket, false, t, cx);
+        let (actions, note, _) = self.new_actions(source, ticket, false, t, cx);
         let complete = proposal.gaps.is_empty();
-        let open = complete && self.go.proposal.as_ref() == Some(id);
+        let open = complete && self.open_proposal() == Some(id);
         self.decision_row((ticket, complete.then_some(open)), meta, actions, t, cx)
             .children(note)
             .when(open, |d| d.bg(rgb(t.wash(t.accent, 7))))

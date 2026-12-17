@@ -90,11 +90,15 @@ if test -f "$TMPDIR/ended"; then
   esac
 fi
 case "$1" in
-ls) if test -f "$TMPDIR/parallel"; then echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/two"; then echo '{"terminals":[{"address":"t42","state":"live"},{"address":"t43","state":"live"}]}'; elif test -f "$TMPDIR/root"; then echo '{"terminals":[{"address":"t99","state":"finished"},{"address":"t42","state":"live"}]}'; elif test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/offline"; then exit 1; else echo '{"terminals":[{"address":"t99","state":"live"}]}'; fi ;;
+ls) if test -f "$TMPDIR/parallel"; then echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/two"; then echo '{"terminals":[{"address":"t42","state":"live"},{"address":"t43","state":"live"}]}'; elif test -f "$TMPDIR/root" && test -f "$TMPDIR/chat"; then echo '{"terminals":[{"address":"t44","state":"live"},{"address":"t42","state":"live"}]}'; elif test -f "$TMPDIR/root"; then echo '{"terminals":[{"address":"t99","state":"finished"},{"address":"t42","state":"live"}]}'; elif test -f "$TMPDIR/build"; then echo '{"terminals":[{"address":"t55","state":"live"}]}'; elif test -f "$TMPDIR/offline"; then exit 1; else echo '{"terminals":[{"address":"t99","state":"live"}]}'; fi ;;
 label) echo "$*" >> "$TMPDIR/labels"; if test "$3" = role=; then touch "$TMPDIR/unlabelled-$2"; else touch "$TMPDIR/selected-$2"; fi; exec "$0" get "$2" --json ;;
 get) if test -f "$TMPDIR/root"; then
-  test "$2" = t42 || test "$2" = t43 || exit 11
   read -r root < "$TMPDIR/root"
+  if test "$2" = t44; then
+    echo '{"address":"t44","state":"live","cwd":"'"$root"'","labels":{"role":"owner-chat"},"status":{"app":"pi","state":"idle"}}'
+    exit 0
+  fi
+  test "$2" = t42 || test "$2" = t43 || exit 11
   labels='{"role":"coordinator"}'
   test ! -f "$TMPDIR/unlabelled-$2" || test -f "$TMPDIR/selected-$2" || labels='{}'
   echo '{"address":"'"$2"'","state":"live","labels":'"$labels"',"foreground":{"cwd":"'"$root"'","name":"pi"},"status":{"app":"pi","state":"done"}}'
@@ -2350,13 +2354,12 @@ fn ended_coordinator() {
     stub(
         &bin,
         r#"printf '%s\n' "$@" >> "$TMPDIR/calls"
-if test "$2" = --expect; then
-  echo "alpha: focused $3"
-else
-  echo "$2" > "$TMPDIR/root"
-  echo 'alpha: last coordinator t38 ended by hang-up at 12:34'
-  echo 'alpha: resumed t38 at t42'
-fi"#,
+test "$1" = --pair || exit 2
+echo "$3" > "$TMPDIR/root"
+echo 'alpha: last coordinator t38 ended by hang-up at 12:34'
+echo 'alpha: resumed t38 at t42'
+: > "$TMPDIR/chat"
+echo 'alpha-chat: started at t44'"#,
     );
     fs::rename(bin.join("gh"), bin.join("coordinator-start")).expect("launcher");
     for width in [658., 1198.] {
@@ -2417,7 +2420,10 @@ fi"#,
         assert!(rx.try_recv().is_err());
         assert_eq!(
             fs::read_to_string(bin.join("calls")).unwrap(),
-            format!("--focus\n{0}\n--focus\n{0}\n", root.display())
+            format!(
+                "--pair\n--focus\n{0}\n--pair\n--focus\n{0}\n",
+                root.display()
+            )
         );
         fs::remove_file(bin.join("root")).unwrap();
         fs::File::create(bin.join("other")).unwrap();
@@ -2566,15 +2572,21 @@ fn coordinator_controls() {
     stub(
         &bin,
         r#"printf '%s\n' "$@" >> "$TMPDIR/calls"
+test "$1" = --pair || exit 2
+shift
 test "$1" = --focus || exit 2
 printf '%s\n' "$PATH" "$(command -v docket)" > "$TMPDIR/path"
 if test "$2" = --expect; then
   test "$#" = 4 || exit 2
-  if test "$3" = t99; then echo "alpha: already running at $3"; else echo "alpha: focused $3"; fi
+  echo "alpha: already running at $3"
 else
   test "$#" = 2 || exit 2
   echo "$2" > "$TMPDIR/root"
   echo 'alpha: started at t42'
+fi
+if test -f "$TMPDIR/chat"; then echo 'alpha-chat: already running at t44'; else
+  : > "$TMPDIR/chat"
+  echo 'alpha-chat: started at t44'
 fi"#,
     );
     fs::rename(bin.join("gh"), bin.join("coordinator-start")).expect("launcher");
@@ -2586,6 +2598,7 @@ fi"#,
         watch_shot(&mut s, &format!("none-{width}"));
         s.hit("Start coordinator");
         watch_shot(&mut s, &format!("connected-{width}"));
+        fs::remove_file(bin.join("chat")).expect("chat started");
         s.hit("Focus");
         assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
         let exe = env::current_exe().unwrap();
@@ -2611,11 +2624,11 @@ fi"#,
         assert_eq!(
             fs::read_to_string(bin.join("calls")).expect("calls"),
             format!(
-                "--focus\n{0}\n--focus\n--expect\nt42\n{0}\n--focus\n{0}\n--focus\n--expect\nt42\n{0}\n",
+                "--pair\n--focus\n{0}\n--pair\n--focus\n--expect\nt42\n{0}\n--pair\n--focus\n{0}\n--pair\n--focus\n--expect\nt42\n{0}\n",
                 root.display()
             )
         );
-        for file in ["calls", "root"] {
+        for file in ["calls", "root", "chat"] {
             fs::remove_file(bin.join(file)).expect("reset");
         }
     }
@@ -2643,7 +2656,10 @@ fn coordinator_failures() {
     stub(
         &bin,
         r#"echo "$*" >> "$TMPDIR/calls"
+if test "$1" = --pair; then shift; elif test -f "$TMPDIR/chat-failed" || test -f "$TMPDIR/incomplete"; then echo 'alpha: focused t42'; exit 0; fi
+if test -f "$TMPDIR/incomplete"; then echo 'alpha: already running at t42'; exit 0; fi
 test "$2" = --expect || exit 1
+if test -f "$TMPDIR/chat-failed"; then echo 'cannot start chat' >&2; exit 1; fi
 if test -f "$TMPDIR/old"; then
   echo 'usage: coordinator-start [--focus] [repo]' >&2
   echo 'unrecognized arguments: --expect' >&2
@@ -2663,6 +2679,14 @@ exit 1"#,
     install(&mut s, Model::read(config.path()));
     assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
     fs::remove_file(bin.join("old")).expect("updated");
+    fs::File::create_new(bin.join("chat-failed")).unwrap();
+    s.hit("Focus");
+    s.bounds("cannot start chat");
+    fs::remove_file(bin.join("chat-failed")).unwrap();
+    fs::File::create_new(bin.join("incomplete")).unwrap();
+    s.hit("Focus");
+    s.bounds("This launcher cannot focus: update coordinator-start");
+    fs::remove_file(bin.join("incomplete")).unwrap();
     s.hit("Focus");
     s.bounds("Terminal t42 is gone.");
     s.bounds("Start coordinator");
@@ -2677,9 +2701,11 @@ exit 1"#,
     assert_eq!(
         fs::read_to_string(bin.join("calls")).expect("calls"),
         format!(
-            "--focus --expect t42 {0}\n--focus --expect t42 {0}\n",
+            "--pair --focus --expect t42 {0}\n--focus --expect t42 {0}\n",
             root.display()
         )
+        .repeat(3)
+            + &format!("--pair --focus --expect t42 {}\n", root.display())
     );
 }
 
@@ -2693,11 +2719,15 @@ fn start_live_session() {
     let bin = env::temp_dir();
     stub(
         &bin,
-        r#"test "$1" = --focus || exit 2
+        r#"test "$1" = --pair || exit 2
+shift
+test "$1" = --focus || exit 2
 echo "$2" >> "$TMPDIR/launches"
 if test -f "$TMPDIR/fail-start"; then echo 'cannot start probe' >&2; exit 1; fi
 echo "$2" > "$TMPDIR/root"
-echo 'alpha: started at t42'"#,
+echo 'alpha: started at t42'
+: > "$TMPDIR/chat"
+echo 'alpha-chat: started at t44'"#,
     );
     let launcher = bin.join("launch probe");
     fs::rename(bin.join("gh"), &launcher).expect("launcher");

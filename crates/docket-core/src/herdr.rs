@@ -381,6 +381,7 @@ pub enum Far<'a> {
     Document(&'a crate::remote::DocumentRequest),
     Image(&'a crate::remote::ImageRequest),
     Act(&'a crate::remote::Request),
+    Notify(&'a crate::remote::Request),
     Retire(&'a crate::remote::Key),
 }
 
@@ -420,6 +421,7 @@ fn far_command<T: DeserializeOwned>(
         Far::Document(request) => (&["snapshot"], serde_json::to_vec(request)?),
         Far::Image(request) => (&["snapshot"], serde_json::to_vec(request)?),
         Far::Act(request) => (&["act", "--owner"], serde_json::to_vec(request)?),
+        Far::Notify(request) => (&["notify"], serde_json::to_vec(request)?),
         Far::Retire(key) => (&["retire"], serde_json::to_vec(key)?),
     };
     run(
@@ -620,7 +622,7 @@ exit 1"#,
     }
 
     #[test]
-    fn far_client_enumerates_only_three_verbs() {
+    fn far_client_enumerates_only_four_verbs() {
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let hc = dir.path().join("hc");
@@ -673,11 +675,13 @@ printf true
             Far::Document(&document),
             Far::Image(&image),
             Far::Act(&request),
+            Far::Notify(&request),
             Far::Retire(&key),
         ] {
             let verb = match op {
                 Far::Snapshot(_) | Far::Image(_) | Far::Tickets(_) | Far::Document(_) => "snapshot",
                 Far::Act(_) => "act --owner",
+                Far::Notify(_) => "notify",
                 Far::Retire(_) => "retire",
             };
             let mut fake = Command::new("sh");

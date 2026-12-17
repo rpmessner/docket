@@ -8,23 +8,29 @@ use docket_core::remote::{self, Overview, Presence};
 use gpui::prelude::*;
 use std::{process::Command, time::Instant};
 
+#[cfg(test)]
+mod paired;
+
 fn qualified(
     machine: &Machine,
     data: &Overview,
     project: &str,
     store: &str,
     version: &str,
-) -> Option<String> {
+) -> Option<(String, String)> {
     let c = data.coordinator(project)?;
     let Presence::Live { address } = &c.presence else {
         return None;
     };
+    let target = c.chat.as_deref().unwrap_or(address);
     (data.config == remote::Config::Ok
+        && remote::terminal_id(target)
+        && (!project.is_empty() || c.chat.is_none())
         && data.store == store
         && c.version == version
         && remote::terminal_id(address)
         && !machine.name.contains('/'))
-    .then(|| format!("{}/{address}", machine.name))
+    .then(|| (address.clone(), format!("{}/{target}", machine.name)))
 }
 fn show(address: &str) -> Command {
     let mut cmd = Command::new("herdr-app");
@@ -103,7 +109,7 @@ impl Shell {
         };
         let verify = move |route: &Machine, observed: &Overview| {
             let address = qualified(route, observed, &project, &store, &version)?;
-            (address == expected).then(|| show(&address))
+            (address == expected).then(|| show(&address.1))
         };
         let Ok(action) = action::step(State::Draft, Event::Focus) else {
             return;

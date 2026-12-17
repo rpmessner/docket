@@ -1,3 +1,5 @@
+#[cfg(unix)]
+mod executable;
 mod support;
 #[cfg(test)]
 mod tests {
@@ -417,11 +419,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn answer_delivery_requires_a_configured_common_directory() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::fs::symlink;
         let repo = Repo::new();
         let other = Repo::new();
         let hc = repo.cwd.join("hc");
-        seed(
+        crate::executable::install(
             &hc,
             r#"#!/bin/sh
 case "$1" in
@@ -430,8 +432,8 @@ case "$1" in
  send) echo "$*" >> "$HOME/messages"; echo '{}' ;;
 esac
 "#,
+            0o700,
         );
-        fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).expect("mode");
         let run = |cwd: &Path, args: &[&str]| {
             repo.cmd(args)
                 .current_dir(cwd)
@@ -492,14 +494,13 @@ esac
     #[cfg(unix)]
     #[test]
     fn answer_prefers_same_asker_then_falls_back_without_private_text() {
-        use std::os::unix::fs::PermissionsExt;
         #[derive(serde::Deserialize)]
         struct Outcome {
             delivered: bool,
         }
         let repo = Repo::new();
         let hc = repo.cwd.join("hc");
-        seed(
+        crate::executable::install(
             &hc,
             r#"#!/bin/sh
 case "$1" in
@@ -508,8 +509,8 @@ case "$1" in
  send) echo "$*" > message; echo '{}' ;;
 esac
 "#,
+            0o700,
         );
-        fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).expect("mode");
         fs::create_dir(repo.cwd.join("docket")).expect("config");
         seed(
             &repo.cwd.join("docket/config.toml"),
@@ -571,7 +572,6 @@ esac
     #[cfg(unix)]
     #[test]
     fn sends_only_after_publication_and_notifies_on_reopen() {
-        use std::os::unix::fs::PermissionsExt;
         let repo = Repo::new();
         fs::create_dir(repo.cwd.join("docket")).expect("config");
         seed(
@@ -579,7 +579,7 @@ esac
             &format!("repos = ['{}']", repo.cwd.display()),
         );
         let hc = repo.cwd.join("hc");
-        seed(
+        crate::executable::install(
             &hc,
             r#"#!/bin/sh
 case "$1" in
@@ -587,8 +587,8 @@ case "$1" in
   send) /bin/cp .git/docket/questions/*.md delivered; echo "$*" > message; exit 1 ;;
 esac
 "#,
+            0o755,
         );
-        fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).expect("mode");
         let path =
             std::env::join_paths([repo.cwd.as_path(), Path::new("/usr/bin")]).expect("paths");
         let run = |args: &[&str]| {
@@ -738,11 +738,12 @@ esac
     #[cfg(unix)]
     #[test]
     fn unavailable_herdr_does_not_hold_creation() {
-        use std::os::unix::fs::PermissionsExt;
         let repo = Repo::new();
-        let hc = repo.cwd.join("hc");
-        seed(&hc, "#!/bin/sh\nexec /bin/sleep 3\n");
-        fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).expect("mode");
+        crate::executable::install(
+            &repo.cwd.join("hc"),
+            "#!/bin/sh\nexec /bin/sleep 3\n",
+            0o755,
+        );
         let path =
             std::env::join_paths([repo.cwd.as_path(), Path::new("/usr/bin")]).expect("paths");
         let start = std::time::Instant::now();

@@ -422,6 +422,7 @@ impl Config {
         }
         if let Some(address) = scope.hint
             && let Some(t) = snapshot.terminals.get(address)
+            && !link::owner_chat(t)
             && t.agent().is_ok()
         {
             if self.coordinator.as_ref() == Some(address)
@@ -551,6 +552,12 @@ mod tests {
             t.labels.as_mut().unwrap().scope = scope.map(str::to_owned);
             snapshot.terminals.insert(address.into(), t);
         }
+        for (address, scope) in [("t5", None), ("t6", Some("app-a")), ("t7", Some(""))] {
+            let mut chat: crate::herdr::Terminal = serde_json::from_str(r#"{"state":"live","labels":{"role":"owner-chat"},"foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"}}"#).unwrap();
+            chat.cwd = Some(root.clone());
+            chat.labels.as_mut().unwrap().scope = scope.map(str::to_owned);
+            snapshot.terminals.insert(address.into(), chat);
+        }
         let mut live = Ok(snapshot);
         let link = |scope, snapshot: &io::Result<Snapshot>| {
             config.link_for(&root, scope, snapshot).unwrap()
@@ -558,10 +565,16 @@ mod tests {
         let a = link(Some("app-a"), &live);
         assert!(matches!(a.route, Route::Ambiguous { .. }));
         assert_eq!(a.sessions.len(), 2);
+        assert!(a.chat.is_none());
         assert_eq!(link(Some("app-b"), &live).route.own_address(), Some("t3"));
         let repo = link(None, &live);
         assert_eq!(repo.route.own_address(), Some("t1"));
         assert_eq!(repo.sessions.len(), 1);
+        assert_eq!(repo.chat.as_deref(), Some("t5"));
+        live.as_mut().unwrap().terminals.remove("t1");
+        let mut legacy = config.clone();
+        legacy.coordinators.insert(root.clone(), "t5".into());
+        assert!(legacy.resolve(&root, &live).address().is_none());
         let observed = live.as_mut().unwrap();
         observed.terminals.clear();
         for (address, scope, when, exit) in [

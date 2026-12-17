@@ -45,6 +45,7 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
         remote::Book::open(&docket_platform::data_dir()?.join(docket_core::store_paths::REMOTE))?;
     let bytes = match verb {
         ACT => serde_json::to_vec(&book.act(&serde_json::from_slice(&bytes)?)?)?,
+        "notify" => serde_json::to_vec(&book.notify(&serde_json::from_slice(&bytes)?)?)?,
         "retire" => serde_json::to_vec(&book.retire(&serde_json::from_slice(&bytes)?)?)?,
         "snapshot" if version.read.as_deref() == Some("detail") => {
             #[derive(serde::Deserialize)]
@@ -130,7 +131,21 @@ fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Ove
     };
     let watch = config.watched_roots();
     let roots: Vec<_> = config.repos.iter().cloned().map(expand_home).collect();
-    let live = herdr::live_tickets();
+    let snapshot = herdr::snapshot();
+    let builds = snapshot.as_ref().map(|s| &s.builds);
+    let limits = docket_platform::window_config()
+        .and_then(|path| docket_core::capacity::Limits::read(&path));
+    let live = Builds {
+        notifications: remote::notifications(),
+        snapshot: snapshot.as_ref().into_iter().next(),
+        ids: builds
+            .as_ref()
+            .map(|labels| herdr::building_ids(labels))
+            .into_iter()
+            .next(),
+        labels: builds.into_iter().next().map(Vec::as_slice),
+        limits: limits.as_ref().into_iter().next(),
+    };
     let mut seen = BTreeSet::new();
     let projects: Vec<_> = roots
         .iter()
@@ -172,16 +187,58 @@ fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Ove
     result
 }
 
+struct Builds<'a> {
+    snapshot: Option<&'a herdr::Snapshot>,
+    notifications: bool,
+    ids: Option<BTreeSet<String>>,
+    labels: Option<&'a [String]>,
+    limits: Option<&'a docket_core::capacity::Limits>,
+}
+
+fn ledger(
+    repo: &Repository,
+    roots: &[PathBuf],
+    live: &Builds<'_>,
+    a: &remote::Approvals,
+    rows: &mut [remote::Work],
+    inputs: (
+        &[docket_core::question::Question],
+        &[docket_core::steps::OwnerStep],
+        &[remote::Pull],
+    ),
+) {
+    let (questions, steps, pulls) = inputs;
+    let holds = repo.observed_holds(roots);
+    let evidence = docket_core::stalled::Evidence {
+        questions,
+        steps,
+        holds: Some(&holds),
+        capacity: a.capacity.clone(),
+        terminals: live.snapshot.map(herdr::Snapshot::ticket_terminals),
+        pulls: pulls
+            .iter()
+            .flat_map(|pull| {
+                docket_core::forge::mentions(&pull.head)
+                    .into_iter()
+                    .map(move |id| (id, pull.number))
+            })
+            .collect(),
+    };
+    remote::ledger(repo, &evidence, a.live.as_ref(), rows);
+}
+
 fn project(
     root: &Path,
     kind: Kind,
     roots: &[PathBuf],
-    live: &io::Result<BTreeSet<String>>,
+    live: &Builds<'_>,
     include_tickets: bool,
 ) -> Project {
+    let mut approvals = None;
+    let mut checkout = None;
     let mut tickets = (include_tickets && kind == Kind::Repos)
         .then(|| Section::new(Err("Check the checkout and ticket files")));
-    let (questions, steps, go) = if kind == Kind::Watch {
+    let (questions, steps, mut go) = if kind == Kind::Watch {
         (
             Section::new(Ok(vec![])),
             Section::new(Ok(vec![])),
@@ -202,17 +259,36 @@ fn project(
             Section::new(
                 Repository::load_with(root, Some(roots))
                     .map(|repo| {
-                        let labels = live.iter().next();
+                        let labels = live.ids.as_ref();
+                        approvals = repo
+                            .remote_approvals(labels, live.labels, live.limits)
+                            .into_iter()
+                            .next();
                         if include_tickets {
                             tickets = Some(remote::tickets(&repo, labels));
                         }
-                        remote::work(&repo, roots, labels)
+                        let rows = remote::work(&repo, roots, labels);
+                        checkout = Some(repo);
+                        rows
                     })
                     .map_err(|_error| "Check the checkout and ticket files"),
             ),
         )
     };
     let pulls = Section::new(pulls(root, kind));
+    if let (Some(repo), Some(a), Some(q), Some(s), Some(p)) = (
+        checkout,
+        approvals.as_mut(),
+        questions.rows.as_ref(),
+        steps.rows.as_ref(),
+        pulls.rows.as_ref(),
+    ) {
+        a.notifications = Some(live.notifications);
+        a.pickup = remote::pickup(&repo, roots, a, q, s, p);
+        if let Some(rows) = go.rows.as_mut() {
+            ledger(&repo, roots, live, a, rows, (q, s, p));
+        }
+    }
     let questions = Section::new(
         questions
             .rows
@@ -247,6 +323,7 @@ fn project(
             .into_owned(),
         kind,
         sections: Sections {
+            approvals,
             tickets,
             questions,
             step_versions: Some(step_versions),

@@ -94,10 +94,16 @@ impl Session {
 
 impl Shell {
     pub(in crate::machines::view) fn enter_machine_page(&mut self, cx: &mut Context<Self>) {
+        self.machines.set_reader_menu(None);
         let Some(s) = self.machines.session_mut() else {
             return;
         };
         s.filtering = false;
+        s.tools = super::super::super::work::Tools::default();
+        s.preview = crate::go::Preview::Off;
+        s.expanded.clear();
+        s.proposal = None;
+        s.linked = None;
         s.scroll = ScrollHandle::default();
         s.reader_scroll = ScrollHandle::default();
         let missing = s.needs_tickets();

@@ -4,37 +4,35 @@ Tickets: docket-lqi.14
 
 Design: None: nothing a user sees changes.
 
-Part 2 of swiping through history on the Mac, diagnosis only. Your first trace showed every two-finger swipe arriving as an ordinary scroll. It could not say which direction, which phase (began, moved, ended, cancelled), whether momentum followed, or which view received it, and the spec forbids guessing a distance threshold. This adds a second trace that records those facts. It does not change how the window handles swipes.
+A third swipe trace for the owner to run on work_mac. The detailed trace could not settle how to turn a two-finger swipe into Back: its Back row replays the same way whether the second leftward run was a second swipe or the coast after the first. The new `pair` mode records one Back and one reversed Back separately, and asks macOS itself whether each finished a page turn.
 
 ```text
-scripts/mac/run.py detail       (your check on the Mac)
-  you swipe: back, forward, back then reverse, over the Graph, with the system setting off
-  for each: macOS's own scroll phases + the window's, peak and net distance,
-            which views saw it, history change
-  → five short rows + RESULT
+scripts/mac/run.py pair
+  isolated demo window, Swipe between pages on
+  prompt 1: one brisk Back over empty space, Return
+  prompt 2: start Back, reverse before lifting, Return
+  per half: ordered native phases with signed X, momentum marks,
+            AppKit tracker start and its final amount (-1/1 page, 0 back to origin)
+  RESULT: PASS = both samples complete and usable (not a navigation verdict)
 ```
 
-`scroll/+2` in your first trace meant the history position moved by two during that prompt, not two scrolls.
+The AppKit tracker runs only in `pair` mode; ordinary scrolling and navigation are unchanged. No translation yet: that waits for this trace.
 
 ## Try it
 
-After this is merged, on the Mac, in the docket checkout: `git pull`, then `python3 -B scripts/mac/run.py detail`. It opens a demo window with made-up data and asks you to swipe. One prompt asks you to turn off "Swipe between pages" in System Settings: turn it back on afterwards. Report the last six lines even if it says FAIL. PASS here means the trace is usable, not that swiping works.
+Owner only, on work_mac, after the merge; I file it as a step with one command per line.
 
 ## Evidence
 
-- A replayed gesture through the prompt loop prints five rows plus RESULT, for example `back 11 BCE/SMEM+BCE x41:41 y-2 b2/2 h+0`.
-- Review found that a missing macOS event threw away the window's own measurements; a test failed before the fix and passes after.
-- `scripts/gate.sh` exited 0: 589 window tests and 9 Mac script tests passed.
-- GitHub's full macOS run on this branch: https://github.com/rpmessner/docket/actions/runs/49949384143. I will not merge until it passes.
-
-**Not verified:** on a real trackpad (that is your step). This machine cannot compile the window for the Mac; the new macOS code was checked here alone against the Mac libraries.
+- The build replayed two different gesture streams through the detail judge and got the exact Back row both times: the reason the old trace cannot decide.
+- New Python replay tests cover signed reversal, momentum boundaries, overlapping tracker IDs, missing completion, malformed input and the Return separator; Rust tests cover when tracking starts and physical end versus completion.
+- `scripts/gate.sh` exited 0 on Linux (40 platform and 592 window tests).
+- Mac build and tests: GitHub's full macOS run on this branch, https://github.com/rpmessner/docket/actions/runs/49957451389. The Mac-only tracker code could not link on Linux; I will not merge until this run passes.
 
 ## Merge Danger
 
 **Door:** two-way
 
-**Blast Radius:** diagnostics
-
-The Mac window build now names two libraries it already used through another one. The trace writes extra lines only while it runs.
+**Blast Radius:** Mac trace mode (new dependency `block2`, already in the lock file)
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

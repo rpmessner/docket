@@ -1,4 +1,5 @@
 #![cfg(unix)]
+mod executable;
 mod fixtures;
 #[cfg(test)]
 mod tests {
@@ -98,12 +99,11 @@ mod tests {
         }
 
         fn fake_hc(&self, script: &str) {
-            use std::os::unix::fs::PermissionsExt;
-            let path = self.0.join("hc");
-            let mut file = fs::File::create(&path).unwrap();
-            writeln!(file, "#!/bin/sh\n{script}").unwrap();
-            file.set_permissions(fs::Permissions::from_mode(0o700))
-                .unwrap();
+            crate::executable::install(
+                &self.0.join("hc"),
+                &format!("#!/bin/sh\n{script}\n"),
+                0o700,
+            );
         }
     }
 

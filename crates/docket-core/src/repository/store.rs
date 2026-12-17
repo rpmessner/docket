@@ -334,48 +334,54 @@ impl Repository {
             *self = Self::load(&root)?;
             return Ok(());
         }
-        Self::with_store(&root, |dir| {
-            let mut sources = std::collections::BTreeMap::new();
-            let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(dir))?;
-            let affected = repo.affected(Some(id));
-            let ticket = repo
-                .tickets
-                .get_mut(id)
-                .ok_or_else(|| invalid(&root, "ticket not found"))?;
-            if self.get(id) != Some(ticket)
-                || (enabled && self.hashes.get(id) != repo.hashes.get(id))
-            {
-                return Err(invalid(
-                    &root,
-                    "Ticket changed. Review it before changing go.",
-                ));
+        Self::with_store(&root, |dir| self.edit_go_locked(dir, id, enabled, role))
+    }
+
+    pub(super) fn edit_go_locked(
+        &mut self,
+        dir: &Path,
+        id: &str,
+        enabled: bool,
+        role: Option<Role>,
+    ) -> Result<(), RepositoryError> {
+        let root = self.root.clone();
+        let mut sources = std::collections::BTreeMap::new();
+        let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(dir))?;
+        let affected = repo.affected(Some(id));
+        let ticket = repo
+            .tickets
+            .get_mut(id)
+            .ok_or_else(|| invalid(&root, "ticket not found"))?;
+        if self.get(id) != Some(ticket) || (enabled && self.hashes.get(id) != repo.hashes.get(id)) {
+            return Err(invalid(
+                &root,
+                "Ticket changed. Review it before changing go.",
+            ));
+        }
+        ticket.set_go(enabled, role).map_err(|e| io(&root, e))?;
+        let path = dir.join(paths::GO).join(id);
+        if let Some(mark) = ticket.own_go() {
+            let mut current = std::collections::BTreeMap::new();
+            Self::load_snapshot(&root, Some(&mut current), Some(dir))?;
+            if current != sources {
+                return Err(invalid(&root, "tickets changed since read"));
             }
-            ticket.set_go(enabled, role).map_err(|e| io(&root, e))?;
-            let path = dir.join(paths::GO).join(id);
-            if let Some(mark) = ticket.own_go() {
-                let mut current = std::collections::BTreeMap::new();
-                Self::load_snapshot(&root, Some(&mut current), Some(dir))?;
-                if current != sources {
-                    return Err(invalid(&root, "tickets changed since read"));
-                }
-                save(&path, &encode(&path, mark)?)?;
-            }
-            let parked = if enabled {
-                Vec::new()
-            } else {
-                repo.reconcile(affected, &format!("Go removed from {id}"))
-            };
-            let saved = repo.save_parking(&parked, &sources)?;
-            if let Some(old) = repo.legacy.get(id) {
-                save(&dir.join(paths::MIGRATED).join(id), &old.at)
-                    .map_err(|e| saved.rollback(e))?;
-            }
-            if !enabled {
-                remove(&path).map_err(|e| saved.rollback(e))?;
-            }
-            *self = Self::load_snapshot(&root, None, Some(dir))?;
-            Ok(())
-        })
+            save(&path, &encode(&path, mark)?)?;
+        }
+        let parked = if enabled {
+            Vec::new()
+        } else {
+            repo.reconcile(affected, &format!("Go removed from {id}"))
+        };
+        let saved = repo.save_parking(&parked, &sources)?;
+        if let Some(old) = repo.legacy.get(id) {
+            save(&dir.join(paths::MIGRATED).join(id), &old.at).map_err(|e| saved.rollback(e))?;
+        }
+        if !enabled {
+            remove(&path).map_err(|e| saved.rollback(e))?;
+        }
+        *self = Self::load_snapshot(&root, None, Some(dir))?;
+        Ok(())
     }
 
     /// # Errors
@@ -386,14 +392,16 @@ impl Repository {
         role: Option<Role>,
     ) -> Result<(), RepositoryError> {
         owner(&self.root, role)?;
-        Self::with_store(&self.root, |dir| {
-            let path = dir.join(paths::BUILD_LIMIT);
-            match value {
-                Some(n) => save(&path, &n.to_string()),
-                None => remove(&path),
-            }
-        })?;
+        Self::with_store(&self.root, |dir| Self::limit_locked(dir, value))?;
         self.repo_limit = value;
         Ok(())
+    }
+
+    pub(super) fn limit_locked(dir: &Path, value: Option<u32>) -> Result<(), RepositoryError> {
+        let path = dir.join(paths::BUILD_LIMIT);
+        match value {
+            Some(n) => save(&path, &n.to_string()),
+            None => remove(&path),
+        }
     }
 }

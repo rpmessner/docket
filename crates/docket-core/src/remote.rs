@@ -4,7 +4,9 @@ mod coordinators;
 mod pulls;
 mod tickets;
 pub use actions::*;
+mod notify;
 pub use coordinators::*;
+pub use notify::{notifications, pickup};
 pub use pulls::pulls;
 pub use tickets::{Document, DocumentReply, DocumentRequest, TicketRow, tickets};
 #[cfg(test)]
@@ -54,12 +56,43 @@ pub struct Project {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sections {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub approvals: Option<Approvals>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tickets: Option<Section<TicketRow>>,
     pub questions: Section<Card>,
     pub steps: Section<OwnerStep>,
     pub step_versions: Option<std::collections::BTreeMap<String, String>>,
     pub go: Section<Work>,
     pub pulls: Section<Pull>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Approvals {
+    pub pickup: Option<BTreeSet<String>>,
+    pub notifications: Option<bool>,
+    pub version: String,
+    pub prefix: Option<String>,
+    pub capacity: Option<crate::capacity::Capacity>,
+    pub ready: BTreeSet<String>,
+    pub proposals: std::collections::BTreeMap<String, BTreeSet<String>>,
+    pub live: Option<BTreeSet<String>>,
+    pub repo: Limit,
+    pub global: Option<Limit>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Limit {
+    pub value: Option<u32>,
+    pub version: String,
+}
+
+impl Limit {
+    pub(crate) fn new(project: &str, value: Option<u32>) -> std::io::Result<Self> {
+        Ok(Self {
+            value,
+            version: digest(&("limit", project, value))?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -95,7 +128,41 @@ impl<T> Section<T> {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Ledger {
+    Owner(crate::stalled::ledger::Target),
+    InHand(String, Option<String>),
+    Waiting(String, String),
+    Stuck(String),
+}
+
+pub fn ledger(
+    repo: &Repository,
+    evidence: &crate::stalled::Evidence<'_>,
+    live: Option<&BTreeSet<String>>,
+    rows: &mut [Work],
+) {
+    use crate::stalled::ledger::Row;
+    let accounts = crate::stalled::account(repo, evidence);
+    for row in rows.iter_mut().filter(|row| row.approved_by.is_some()) {
+        let Some(ticket) = repo.get(&row.id) else {
+            continue;
+        };
+        row.ledger = Some(
+            match evidence.ledger_row(ticket, accounts.get(&row.id), live, false) {
+                Row::Owner(target) => Ledger::Owner(target),
+                Row::InHand(label, why) => Ledger::InHand(label.into(), why),
+                Row::Waiting(root, why) => Ledger::Waiting(root, why),
+                Row::Stuck(why) => Ledger::Stuck(why),
+            },
+        );
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Work {
+    pub ledger: Option<Ledger>,
+    ticket: Option<WorkTicket>,
+    pub excluded: Option<usize>,
     pub id: String,
     pub title: String,
     pub priority: u8,
@@ -105,13 +172,41 @@ pub struct Work {
     pub hold: Option<String>,
 }
 
+// Use the existing ticket codec for the proposal, not a second parser in the
+// window. The grant source and build status are separate snapshot facts.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct WorkTicket(#[serde(with = "proposal")] crate::Ticket);
+impl Work {
+    #[must_use]
+    pub fn ticket(&self) -> Option<&crate::Ticket> {
+        self.ticket.as_ref().map(|t| &t.0)
+    }
+}
+mod proposal {
+    use serde::{Deserialize, Deserializer, Serializer};
+    pub(super) fn serialize<S: Serializer>(
+        ticket: &crate::Ticket,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&crate::print(ticket).map_err(serde::ser::Error::custom)?)
+    }
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<crate::Ticket, D::Error> {
+        crate::parse(&String::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
+}
+
 #[must_use]
 pub fn work(repo: &Repository, roots: &[PathBuf], live: Option<&BTreeSet<String>>) -> Vec<Work> {
     let holds = repo.observed_holds(roots);
-    repo.waiting_go(live)
+    repo.new_tickets()
         .into_iter()
+        .chain(repo.waiting_go(live))
         .chain(repo.approved_work())
         .map(|t| Work {
+            ledger: None,
+            ticket: Some(WorkTicket(t.clone())),
+            excluded: (t.ticket_type == crate::TicketType::Epic && repo.needs_decision(t))
+                .then(|| repo.preview_new_epic(&t.id).1),
             id: t.id.clone(),
             title: t.title.clone(),
             priority: t.priority,
