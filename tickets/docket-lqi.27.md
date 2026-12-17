@@ -2,7 +2,7 @@
 id: docket-lqi.27
 title: "Stop running the hosted macOS workflow on pull requests"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-lqi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 313 (owner merged); installed and relaunched on the desktop at 22dd73b3."
 ---
 
 ## For you
