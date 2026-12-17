@@ -1,4 +1,5 @@
-//! Owner requests are records. Drafts, disclosure and notice receipts live in this window.
+//! Owner steps and delivery receipts are durable. Drafts and disclosure are local.
+mod results;
 mod rich;
 use crate::{
     Shell,
@@ -15,6 +16,7 @@ use docket_core::{
     steps::{Action, Notice, OwnerStep, State, Steps},
 };
 use gpui::{Div, Entity, ScrollHandle, SharedString, div, prelude::*, px, rgb};
+use results::Attempt;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -26,6 +28,7 @@ struct Line {
     root: PathBuf,
     id: String,
     outcome: String,
+    destination: Option<String>,
     state: Delivery,
     reason: Option<String>,
 }
@@ -46,6 +49,9 @@ impl Line {
             Delivery::Failed | Delivery::Retired => ("Failed", t.colors[2]),
         };
         let mut text = format!("{} · {status}", self.outcome);
+        if let Some(target) = &self.destination {
+            text.push_str(target);
+        }
         if let Some(why) = self
             .reason
             .as_deref()
@@ -56,23 +62,10 @@ impl Line {
         }
         div()
             .relative()
-            .when(
-                matches!(self.state, Delivery::Failed | Delivery::Retired),
-                |d| {
-                    d.flex()
-                        .items_center()
-                        .gap_2()
-                        .mt_2()
-                        .px_2()
-                        .rounded_md()
-                        .bg(rgb(t.wash(color, 10)))
-                        .text_size(px(13.))
-                        .child(Icon::Error.draw(16., color))
-                },
-            )
+            .text_size(px(13.))
             .map(crate::hit!(status))
             .map(crate::hit!(format!("receipt {text}")))
-            .py_2()
+            .py_1()
             .text_color(rgb(color))
             .child(div().min_w_0().child(text))
     }
@@ -161,6 +154,7 @@ pub(super) struct Panel {
     copies: Option<String>,
     copy_timer: Option<gpui::Task<()>>,
     notices: Vec<Line>,
+    selected_result: Option<(PathBuf, String)>,
 }
 impl Panel {
     pub(super) fn focus(&mut self, id: Option<String>) {
@@ -182,6 +176,7 @@ impl Panel {
             errors: self.errors.clone(),
             copies: self.copies.clone(),
             notices: self.notices.clone(),
+            selected_result: self.selected_result.clone(),
             ..Self::default()
         }
     }
@@ -306,13 +301,9 @@ impl Shell {
             .and_then(|m| m.routes.get(&root))
             .filter(|link| link.route.address().is_none())
             .map(|link| link.route.to_string());
-        list = list.children(
-            self.steps
-                .notices
-                .iter()
-                .filter(|l| l.root == root)
-                .map(|l| l.render(t, route_problem.as_deref())),
-        );
+        if let Some(results) = self.result_list(&root, route_problem.as_deref(), t, cx) {
+            list = list.child(results);
+        }
         let (mut open, mut done): (Vec<_>, Vec<_>) = self
             .owner_rows(self.repo)
             .iter()
@@ -812,10 +803,7 @@ impl Shell {
                             s.steps.cancel();
                         }
                         s.steps.errors.remove(&id);
-                        let label = record.ticket.as_ref().map_or_else(
-                            || outcome(record.state).into(),
-                            |ticket| format!("{ticket} · {}", outcome(record.state)),
-                        );
+                        let label = results::label(&record);
                         if let Some(model) = s.model.as_mut() {
                             // One step can account for tickets in several checkouts.
                             // Only update the view; the next scan confirms retirement on disk.
@@ -846,7 +834,7 @@ impl Shell {
                             }
                         }
                         if let Some(notice) = notice {
-                            s.send_step(root, id, label, notice, cx);
+                            s.send_step(root, id, label, Attempt::First(notice), cx);
                         }
                     }
                     Err(e) => {
@@ -864,16 +852,18 @@ impl Shell {
         root: PathBuf,
         id: String,
         label: String,
-        notice: Notice,
+        attempt: Attempt,
         cx: &Context<Self>,
     ) {
         self.steps
             .notices
-            .retain(|l| l.root != root || l.state != Delivery::Delivered);
+            .retain(|l| l.root != root || (l.id != id && l.state != Delivery::Delivered));
+        let resent = matches!(attempt, Attempt::Resend(_));
         let mut line = Line {
-            root,
+            root: root.clone(),
             id: id.clone(),
             outcome: label,
+            destination: None,
             state: Delivery::Waiting,
             reason: None,
         };
@@ -882,27 +872,48 @@ impl Shell {
         }
         self.steps.notices.push(line);
         cx.spawn(async move |this, cx| {
-            let mut notice = notice;
+            let mut attempt = attempt;
             let mut delays = wake::BACKOFF.iter();
             loop {
-                let (returned, result) = cx
-                    .background_spawn(async move {
-                        let result = notice.attempt();
-                        (notice, result)
-                    })
+                let target = root.clone();
+                let (saved, result) = cx
+                    .background_spawn(async move { attempt.run(&target) })
                     .await;
-                notice = returned;
                 let event = wake::response(&result, delays.len() > 0);
                 let Ok(Some(Effect::Schedule)) = this.update(cx, |s, cx| {
-                    let line = s.steps.notices.iter_mut().find(|l| l.id == id)?;
+                    cx.notify();
+                    if let (Some(model), Some(receipt)) = (&mut s.model, &saved) {
+                        s.last_write = Some(std::time::Instant::now());
+                        model
+                            .step_results
+                            .insert((root.clone(), id.clone()), receipt.clone());
+                    }
+                    let line = s
+                        .steps
+                        .notices
+                        .iter_mut()
+                        .find(|l| l.root == root && l.id == id)?;
                     line.reason = result
                         .err()
                         .map(docket_core::question::delivery::DeliveryError::reason);
-                    cx.notify();
-                    line.apply(event)
+                    let effect = line.apply(event);
+                    if line.state == Delivery::Delivered
+                        && let Some(address) = saved.as_ref().and_then(|r| r.address.as_ref())
+                    {
+                        if resent {
+                            line.outcome.push_str(" · Resent");
+                            line.destination = Some(format!(" to coordinator {address}"));
+                        } else {
+                            line.destination = Some(format!(" to current coordinator {address}"));
+                        }
+                    }
+                    s.steps.notices.retain(|l| l.state != Delivery::Failed);
+                    effect
                 }) else {
                     break;
                 };
+                let Some(failed) = saved else { break };
+                attempt = Attempt::Resend(failed);
                 let Some(&delay) = delays.next() else {
                     break;
                 };
@@ -914,7 +925,7 @@ impl Shell {
                         .steps
                         .notices
                         .iter_mut()
-                        .find(|l| l.id == id)?
+                        .find(|l| l.root == root && l.id == id)?
                         .apply(Event::Due)),
                     Ok(Some(Effect::Send))
                 ) {

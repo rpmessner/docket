@@ -300,6 +300,10 @@ fn step_checkbox() {
                         s.list_key("tab");
                     }
                 }
+                // A failed result adds a disclosure before the open steps.
+                if s.visible(&format!("Expand result {}", rich.id)) {
+                    s.list_key("tab");
+                }
                 s.list_key("tab");
                 for row in [&plain, &report] {
                     if row.id == step.id {

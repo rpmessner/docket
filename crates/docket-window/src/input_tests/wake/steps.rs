@@ -492,7 +492,7 @@ fn offline_receipt_leaves_connection_detail_to_footer() {
     let first = &store.list().unwrap()[0];
     s.hit(&format!("Done {}", first.id));
     s.draw();
-    s.assert_ink("receipt test-2 · Done · Failed", |t| t.colors[2]);
+    s.assert_ink("1 result not delivered", |t| t.colors[2]);
     s.shell.update(&mut s.app, |shell, _| {
         let root = shell.checkout_root().unwrap();
         assert!(shell.connection_text(root, false).is_some());
@@ -512,6 +512,8 @@ fn receipts() {
     s.hit(&format!("Done {}", rows[0].id));
     s.draw();
     s.bounds("Retrying");
+    assert!(!s.visible("Resend"));
+    assert!(!s.visible("Clear"));
     fs::remove_file(&busy).unwrap();
     s.wait(1100);
     s.draw();
@@ -524,13 +526,20 @@ fn receipts() {
         s.wait(delay);
         s.draw();
     }
-    s.bounds("Failed");
+    s.bounds("1 result not delivered");
+    s.hit(&format!("Expand result {}", rows[1].id));
+    s.bounds("Resend");
+    s.hit("Clear");
+    s.draw();
+    assert!(!s.visible("1 result not delivered"));
     assert_eq!(store.list().unwrap()[1].state, State::Done);
     fs::remove_file(busy).unwrap();
     fs::File::create_new(env::temp_dir().join("fail")).unwrap();
     s.hit(&format!("Done {}", rows[2].id));
     s.draw();
     s.bounds("Delivery uncertain");
+    assert!(!s.visible("Resend"));
+    assert!(!s.visible("Clear"));
     s.wait(10000);
     assert_eq!(
         messages()
