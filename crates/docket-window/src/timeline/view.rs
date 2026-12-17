@@ -334,14 +334,14 @@ impl Row {
             (
                 shell.machines.show_tools(&id),
                 shell.machines.tool_focus(&id),
-                shell.machines.work_prompt(&id, t, cx),
+                shell.machines.timeline_prompt(&id, t, cx),
             )
         };
         let hover_id = id.clone();
         let actions = feedback.is_none().then(|| {
             self.actions(
                 repo,
-                shell.machines.work_control(&id).as_ref(),
+                shell.machines.timeline_control(&id).as_ref(),
                 t,
                 shown,
                 cx,

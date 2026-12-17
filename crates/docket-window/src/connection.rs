@@ -123,7 +123,7 @@ fn summary_label(id: &'static str, text: String, cx: &Context<Shell>) -> gpui::S
         .child(crate::selection::Pane::Status.plain(cx, text))
 }
 
-fn coordinator_row(t: Theme, compact: bool) -> Div {
+pub(crate) fn coordinator_row(t: Theme, compact: bool) -> Div {
     div()
         .flex()
         .items_center()

@@ -504,7 +504,7 @@ impl Shell {
         }
     }
     pub(super) fn resize_desk(&mut self) {
-        self.layout(if self.size.width < px(860.) {
+        self.layout(if self.narrow_window() {
             Event::Narrow
         } else {
             Event::Wide
@@ -523,7 +523,13 @@ impl Shell {
     pub(super) fn tickets_visible(&self) -> bool {
         !self.watched() && self.desk.layout != State::NarrowDecisions
     }
+    pub(super) fn narrow_window(&self) -> bool {
+        self.size.width < px(860.)
+    }
     pub(super) fn split_visible(&self) -> bool {
+        if self.machines.selected.is_some() {
+            return !self.narrow_window() && self.machines.split();
+        }
         !self.watched() && self.desk.layout.split()
     }
     pub(super) fn current(&self) -> navigation::State {
