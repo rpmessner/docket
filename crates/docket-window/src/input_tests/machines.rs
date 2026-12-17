@@ -880,7 +880,7 @@ fn a_lost_send_is_retired_only_after_a_complete_changed_read() {
 }
 
 #[test]
-fn command_history_stays_on_the_remote_machine() {
+fn command_and_swipe_history_stay_on_the_remote_machine() {
     let mut s = Session::open();
     s.app
         .update(|cx| cx.set_global(docket_platform::KeyMap::Command));
@@ -899,6 +899,11 @@ fn command_history_stays_on_the_remote_machine() {
     s.list_key("cmd-[");
     assert_eq!(s.state().screen, "Questions");
     s.list_key("cmd-]");
+    assert_eq!(s.state().screen, "Go");
+    assert_eq!(s.state().machine, "work_mac");
+    s.swipe(gpui::NavigationDirection::Back);
+    assert_eq!(s.state().screen, "Questions");
+    s.swipe(gpui::NavigationDirection::Forward);
     assert_eq!(s.state().screen, "Go");
     assert_eq!(s.state().machine, "work_mac");
 }

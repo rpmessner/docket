@@ -75,6 +75,9 @@ fn scratch_homes(dir: &std::path::Path) -> [(&'static str, std::path::PathBuf); 
     ]
 }
 
+pub(super) struct Page(pub gpui::NavigationDirection);
+impl gpui::Global for Page {}
+
 #[derive(Default)]
 pub(super) struct Targets(
     std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>>,
@@ -785,6 +788,22 @@ impl Session {
             })
             .expect("draw");
         self.app.run_until_parked();
+    }
+    // Complete a page only if the scroll reaches the root tracker.
+    fn swipe(&mut self, direction: gpui::NavigationDirection) {
+        self.app.update(|cx| cx.set_global(Page(direction)));
+        let position = point(px(210.), px(350.));
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        self.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(-400.), px(0.))),
+            touch_phase: gpui::TouchPhase::Started,
+            ..Default::default()
+        }));
+        self.draw();
     }
     fn dispatch(&mut self, event: PlatformInput) {
         self.app
