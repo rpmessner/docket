@@ -2,7 +2,7 @@
 id: docket-lqi.26
 title: "Docket.app has no icon on macOS"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-lqi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 312 (owner merged); installed and relaunched on the desktop at 22dd73b3."
 ---
 
 ## For you
@@ -26,3 +26,4 @@ Yes
 
 ## Notes
 - 2026-12-17 user: 2026-12-17: design round retired; the icon render script with original vector artwork is kept on local branch design/docket-lqi.26-art (a660a81f, builds/docket-lqi.26/render.py). The build after the pick starts from it.
+- 2026-12-17 user: 2026-12-17 docket-lqi.26-mac-1 on work_mac at c1a4db96 (after merge): builds, platform, core and window suites pass; disposable install passes (Docket.icns present and identical, CFBundleIconFile set, codesign --verify --strict passes, Finder icon API returns Ticket D). CLI suite failures match main and docket-lqi.28 (fake hc first-launch delay). Not checked: Launchpad, Dock, replacing an old-icon app.

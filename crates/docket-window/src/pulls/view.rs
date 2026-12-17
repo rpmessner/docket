@@ -170,7 +170,7 @@ impl Shell {
             let Some(cache) = self.pulls.listings.get(&repo.root) else {
                 continue;
             };
-            if let Some(reason) = cache.error {
+            if let Some(reason) = &cache.error {
                 list = list.child(div().text_color(rgb(t.needs_you)).child(format!(
                     "{} · Stale · {reason}",
                     crate::model::name(&repo.root)
@@ -251,7 +251,7 @@ impl Shell {
             .min_h(gpui::px(30.))
             .gap_2()
             .when(compact, Styled::gap_1);
-        if let Some(reason) = cache.and_then(|c| c.error) {
+        if let Some(reason) = cache.and_then(|c| c.error.as_ref()) {
             header = header.child(
                 div()
                     .text_sm()

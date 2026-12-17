@@ -2,7 +2,7 @@
 id: docket-v2q.1
 title: "Far Board with few or no epics still shows the old far screen"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-v2q
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 300 after the owner's Approve; installed and relaunched on the desktop at 4f201419."
 ---
 
 ## For you
