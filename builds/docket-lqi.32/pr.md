@@ -1,6 +1,6 @@
 ## Summary
 
-Tickets: docket-lqi.32
+Tickets: docket-lqi.32, docket-lqi.33
 
 Design: None: nothing a user sees changes.
 
@@ -19,11 +19,16 @@ Two Mac-only test failures, each traced to a product cause as well as a test cau
 +  delivery::get 5 s (asker()'s name lookup keeps 500 ms, so `question new` stays under 2 s)
 +  herdr-app status 5 s
 +  test recorders get a 30 s scan budget; production and Mac budgets unchanged
+
+ updater schedule CLI test (docket-lqi.33, found by work_mac's check of this pull request)
+-  updater_schedule.py subprocess saw darwin and tried to build Docket.app with the fake cargo
++  runs the entry point as Linux, like the in-process tests that patch sys.platform
 ```
 
 ## Evidence
 
 - **Before:** `theme::tests::pinned_theme_survives_system_appearance_in_headless_windows` reproduced the exact `0xe6e9ef` vs `0xeff1f5` mismatch on Linux under the Mac theme source; `tests/herdr_snapshot.rs` with 300 ms per `hc` call failed with "hc timed out".
+- **docket-lqi.33:** forcing the subprocess to darwin on Linux reproduces work_mac's `FileNotFoundError` for `current/receipt.json`; as Linux, all 32 updater checks pass.
 - **After:** both pass; `scripts/gate.sh` passed.
 - **Not verified here:** the Mac run; the coordinator asks the work_mac docket session for the four tests alone and `check.sh --full` at this head.
 
