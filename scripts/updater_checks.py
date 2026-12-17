@@ -1,4 +1,5 @@
 """Run by the CLI integration suite against the actual policy export."""
+import fcntl
 import os
 from pathlib import Path
 import subprocess
@@ -146,6 +147,33 @@ chmod +x "$6/bin/docket"
         self.assertFalse(self.starts)
         self.assertEqual(self.active.resolve(), old)
         self.assertIsNone(self.up.candidate)
+
+    def test_unenrolled_and_manual_cargo_lock(self):
+        metadata = self.home / '.cargo/.crates.toml'
+        with patch.object(self.up, 'latest', return_value=None):
+            self.assertEqual(self.up.poll(), 'NotEnrolled')
+        self.assertFalse(metadata.exists())
+        self.assertFalse(self.up.root.exists())
+        with metadata.open('w') as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                self.up.poll()
+        self.assertFalse(self.builds)
+        self.assertEqual(self.up.poll(), 'Current')
+
+    def test_retry_offline_and_repair_drift(self):
+        self.assertEqual(self.up.poll(), 'Current')
+        old = self.active.resolve()
+        with patch.object(self.up, 'latest', side_effect=OSError('offline')):
+            for seconds in [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300]:
+                self.assertEqual(self.up.poll(), 'Retry')
+                self.assertEqual(self.up.retry_seconds, seconds)
+        self.assertEqual(self.active.resolve(), old)
+        (self.active / 'tasks').write_text('drift')
+        self.assertEqual(self.up.poll(), 'Current')
+        self.assertEqual(self.up.retry_seconds, 0)
+        self.assertNotEqual(self.active.resolve(), old)
+        self.verify(self.active, self.target)
 
     def test_prerequisite_and_binding_fail_closed(self):
         with install_lock(self.cli.parent):

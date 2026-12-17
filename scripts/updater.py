@@ -8,7 +8,9 @@ running take a pinned generation directory and must raise on failure. A click
 handler owns preservation and exclusive access to its managed window throughout
 click(). Call launched() on the first launch following an on-disk activation.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
+import fcntl
 import hashlib
 import json
 import os
@@ -128,6 +130,24 @@ class Updater:
                 self.candidate = None
         return effects
 
+    @contextmanager
+    def locked(self):
+        # Mac manual installs lock bin. Raw Linux `cargo install` locks the
+        # live root's crate metadata. Staged Cargo writes a different root.
+        if self.cli.parent.resolve() != self.cli.parent:
+            raise ValueError('redirected cargo root')
+        with install_lock(self.cli.parent):
+            metadata = self.cli.parent.parent / '.crates.toml'
+            if sys.platform == 'darwin':
+                yield
+                return
+            fd = os.open(metadata, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                yield
+            finally:
+                os.close(fd)
+
     def bindings(self):
         links = {self.cli: self.current / 'bin/docket'}
         if sys.platform == 'darwin':
@@ -152,6 +172,8 @@ class Updater:
         return None
 
     def verify(self, folder, target):
+        if self.generation(folder.name) != folder:
+            raise ValueError('redirected generation')
         receipt = read(folder / 'receipt.json')
         if receipt['target'] != vars(target) or inventory(folder) != receipt['files']:
             raise ValueError('generation changed')
@@ -177,6 +199,8 @@ class Updater:
         try:
             txn = read(self.pending)
             old = self.generation(txn['previous'])
+            if self.active() not in (old, self.generation(txn['next'])):
+                raise ValueError('unexpected active generation')
             self.select(old)
             if old is not None:
                 self.bindings()
@@ -189,7 +213,8 @@ class Updater:
             raise RollbackFailed('rollback failed') from error
 
     def launched(self):
-        with install_lock(self.cli.parent):
+        with self.locked():
+            self.validate_root()
             if self.pending.exists():
                 try:
                     txn = read(self.pending)
@@ -236,12 +261,23 @@ class Updater:
         return self.run(True)
 
     def run(self, click):
-        with install_lock(self.cli.parent):
-            self.failure = self.blocker = None
-            if self.candidate is None:
-                self.step('Consent' if self.state == 'NotEnrolled' else 'Poll')
+        self.failure = self.blocker = None
+        # The local adapter returns None without polling if consent is absent.
+        # A failed receipt read is retryable, including on the very first poll.
+        if self.candidate is None:
+            self.step('Consent' if self.state == 'NotEnrolled' else 'Poll')
+        try:
+            target = self.latest()
+        except Exception as error:
+            self.failure = (self.state, error)
+            self.step('Failed')
+            return self.state
+        if target is None:
+            self.step('Revoke')
+            return self.state
+        with self.locked():
             try:
-                self.check(click)
+                self.check(click, target)
             except RollbackFailed:
                 self.step('Failed')
                 raise
@@ -256,15 +292,14 @@ class Updater:
                         self.restore(reopen=click)
             return self.state
 
-    def check(self, click):
-        target = self.latest()
-        if target is None:
-            self.step('Revoke')
-            return
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    def validate_root(self):
         if (self.root.resolve() != self.root or self.root.stat().st_mode & 0o077
                 or self.root.stat().st_uid != os.getuid() or self.pending.is_symlink()):
             raise ValueError('unsafe generation root')
+
+    def check(self, click, target):
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.validate_root()
         self.bindings()
         if self.pending.exists() and not read(self.pending)['on_disk']:
             self.restore()
@@ -313,6 +348,8 @@ class Updater:
             self.stage(latest, self.step('Newer'))
             return
         observed = self.window.observe()
+        if click and observed == 'Open' and self.active() is None:
+            raise ValueError('no managed running generation')
         if observed == 'Closed':
             self.activate(self.step('Closed'), target)
         elif observed == 'Busy':
