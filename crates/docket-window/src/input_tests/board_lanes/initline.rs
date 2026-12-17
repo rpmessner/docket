@@ -75,14 +75,16 @@ esac"#,
         &dir,
         r#"
 echo "$*" > "$TMPDIR/action"
-test "$1" = --scope && test "$3" = --focus || exit 1
-case "$2" in
- docket-dnc.37) test "$4 $5" = '--expect t41' || exit 1; echo 'docket: focused t41'; exit 0 ;;
- docket-k6f) echo 'docket: last coordinator t38 ended by hang-up at 12:34'; echo 'docket: resumed t38 at t46' ;;
- docket-v2z) echo 'docket: started at t46' ;;
+read -r root < "$TMPDIR/root"
+test "$1" = "$root" && test "$2" = --scope && test "$4" = --focus || exit 1
+name="${root##*/}-$3"
+case "$3:$#" in
+ docket-dnc.37:6) test "$5 $6" = '--expect t41' || exit 1; echo "$name: focused t41"; exit 0 ;;
+ docket-k6f:4) echo "$name: last coordinator t38 ended by hang-up at 2026-12-16T21:22:00-05:00"; echo "$name: resumed t38 at t46" ;;
+ docket-v2z:4) echo "$name: started at t46" ;;
  *) exit 1 ;;
 esac
-echo "$2" > "$TMPDIR/started""#,
+echo "$3" > "$TMPDIR/started""#,
     );
     fs::rename(dir.join("gh"), dir.join("launcher")).unwrap();
 }
@@ -304,9 +306,9 @@ fn verify_action(s: &mut Session, i: usize) {
     assert_eq!(
         fs::read_to_string(env::temp_dir().join("action")).unwrap(),
         format!(
-            "--scope docket-{} --focus{expect} {}\n",
-            DATA[i].0,
-            root.display()
+            "{} --scope docket-{} --focus{expect}\n",
+            root.display(),
+            DATA[i].0
         )
     );
     s.bounds("shown Own coordinator · Live");

@@ -128,18 +128,18 @@ fn run_launcher(
         "PATH",
         std::env::join_paths(paths).map_err(|e| e.to_string())?,
     );
-    if root.is_none() {
-        launcher.arg("--global");
-    } else {
+    if let Some(repo) = root {
         match target {
             Target::Single => (),
             Target::Pair => {
                 launcher.arg("--pair");
             }
             Target::Initiative(id) => {
-                launcher.args(["--scope", id]);
+                launcher.arg(repo).args(["--scope", id]);
             }
         }
+    } else {
+        launcher.arg("--global");
     }
     launcher.arg("--focus");
     if let Some(address) = expected {
@@ -147,7 +147,9 @@ fn run_launcher(
     } else if fresh {
         launcher.arg("--fresh");
     }
-    if let Some(repo) = root {
+    if let Some(repo) = root
+        && !matches!(target, Target::Initiative(_))
+    {
         launcher.arg(repo);
     }
     let output = run(launcher, COMMAND_TIMEOUT)?;
@@ -422,6 +424,39 @@ mod tests {
             assert_eq!(start_reply(&format!("{first}\n{suffix}")), None);
         }
         assert_eq!(start_reply("noise\nalpha: started at t2"), None);
+    }
+
+    #[test]
+    fn scoped_window_launcher_uses_interactive_start_resume_and_pinned_focus() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::pulls::tests::stub(
+            dir.path(),
+            r#"
+[ "$1" = 'demo repo' ] && [ "$2" = --scope ] && [ "$4" = --focus ] || exit 1
+case "$3:$#" in
+  demo-a:4) echo 'demo repo-demo-a: started at t1' ;;
+  demo-b:4) echo 'demo repo-demo-b: last coordinator t4 ended by termination at 2026-12-16T21:22:00-05:00'
+            echo 'demo repo-demo-b: resumed t4 at t2' ;;
+  demo-c:6) [ "$5" = --expect ] && [ "$6" = t3 ] || exit 1
+            echo 'demo repo-demo-c: focused t3' ;;
+  *) exit 1 ;;
+esac"#,
+        );
+        for (id, expected, address) in [
+            ("demo-a", None, "t1"),
+            ("demo-b", None, "t2"),
+            ("demo-c", Some("t3"), "t3"),
+        ] {
+            let reply = run_launcher(
+                &dir.path().join("gh"),
+                Some(Path::new("demo repo")),
+                expected,
+                false,
+                Target::Initiative(id),
+            )
+            .unwrap();
+            assert_eq!(initiative_reply(&reply, expected).unwrap(), address);
+        }
     }
 
     #[test]
