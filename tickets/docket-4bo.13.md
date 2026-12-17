@@ -2,7 +2,7 @@
 id: docket-4bo.13
 title: "Remote slice 6: far coordinators (choose, start, focus, resume)"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-4bo
 blocked_by: ["docket-4bo.14"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Owner trial 2026-12-17 (step docket-s-1c9aa4c7261ee838): Start on work_mac from this window connected the far coordinator. The far tab's layout differs from the local tab; filed as docket-21m."
 ---
 
 Slice 6 (R13, R13a). Launch a far coordinator headless on the far machine returning a verified address; Focus shows its terminal in this Herdr; no fallback launch on Focus failure; the window never starts the far Herdr. Needs launcher support in the skills repo: report what, the coordinator asks skills. Acceptance: tested with a fake Herdr; owner trial.

@@ -2,7 +2,7 @@
 id: docket-lqi.4
 title: "macOS C: address one window from the CLI"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-lqi
 blocked_by: ["docket-lqi.3"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Owner ran scripts/mac/check-control.sh on work_mac at the integration branch on 2026-12-17 (step docket-s-22865821c9050da7): A ok, B ok, RESULT: PASS."
 ---
 
 M4. Claim before bind, bounded I/O, stale and ambiguous peers tested. Owner verifies state, send and events in isolated runtimes.
