@@ -30,13 +30,8 @@ impl Item {
         } else {
             tab(t, self.label, selected)
                 .flex_none()
-                .when(self.count > 0, |d| {
-                    d.child(
-                        t.pill(t.muted)
-                            .bg(gpui::rgb(t.surface))
-                            .child(format!("({})", self.count)),
-                    )
-                })
+                // History shows the exact total, not the pending tabs' 9+ cap.
+                .when(self.count > 0, |d| d.child(t.dot(self.count.to_string())))
         }
     }
 }

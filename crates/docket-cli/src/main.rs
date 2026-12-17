@@ -85,6 +85,14 @@ fn run() -> Result<ExitCode, CliError> {
         install_receipt::run(args)?;
         return Ok(ExitCode::SUCCESS);
     }
+    if input == ["updater", "table", "--json"] {
+        output::updater_table()?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if input == ["updater", "identity", "--json"] {
+        output::updater_identity()?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if input == ["guard", "paths", "--json"] {
         guard::paths()?;
         return Ok(ExitCode::SUCCESS);

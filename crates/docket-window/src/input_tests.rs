@@ -692,10 +692,11 @@ impl Session {
     }
     fn save_offscreen_fixture(&mut self, dir: impl AsRef<std::path::Path>, name: &str) {
         let path = dir.as_ref().join(format!("offscreen-fixture-{name}.png"));
-        let png = self
-            .shell
-            .update(&mut self.app, |shell, _| shell.shot())
-            .expect("render offscreen fixture");
+        let png = self.shell.update(&mut self.app, |shell, _| {
+            let (reply, bytes) = shell.request(Request::Shot);
+            assert!(!bytes.is_empty(), "{reply:?}");
+            bytes
+        });
         docket_platform::save_capture(&path, &png).expect("write new offscreen fixture");
     }
     fn with_shell(shell: Shell, dir: tempfile::TempDir, width: f32, height: f32) -> Self {

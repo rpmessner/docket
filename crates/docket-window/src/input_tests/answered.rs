@@ -43,6 +43,19 @@ impl Session {
 }
 
 #[test]
+fn answered_tab_shows_a_count_pill() {
+    let mut s = Session::sized(1198., 720.);
+    let (store, id) = s.ask(None);
+    let answer = store
+        .respond(&store.show(&id).unwrap(), Action::Accept)
+        .unwrap()
+        .question;
+    s.reload_answers(&[answer]);
+    s.reveal("Answered", "›");
+    s.assert_ink("Answered", |t| t.wash(t.needs_you, 15));
+}
+
+#[test]
 fn answer_filter_clicks() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 689.);

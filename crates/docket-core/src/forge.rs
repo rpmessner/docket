@@ -28,15 +28,39 @@ pub fn command(args: &[&str]) -> Command {
 
 #[must_use]
 pub fn pull_image(pull: &str, body: &str, image: &str) -> Option<Command> {
-    let endpoint = image_endpoint(pull, body, image)?;
-    Some(command(&[
+    image_endpoint(pull, body, image).map(|endpoint| image_command(&endpoint))
+}
+
+/// Only canonical, commit-pinned proposal and step PNGs from a reviewed record.
+#[must_use]
+pub fn approval_image(root: &std::path::Path, image: &str) -> Option<Command> {
+    let repo = image_repo(image)?;
+    let Ok(origin) = crate::question::Questions::origin(root) else {
+        return None;
+    };
+    if !origin.slug().eq_ignore_ascii_case(repo) {
+        return None;
+    }
+    let (sha, file) = image
+        .strip_prefix(WEB)?
+        .strip_prefix(repo)?
+        .strip_prefix("/blob/")?
+        .strip_suffix("?raw=true")?
+        .split_once('/')?;
+    Some(image_command(&format!(
+        "repos/{repo}/contents/{file}?ref={sha}"
+    )))
+}
+
+fn image_command(endpoint: &str) -> Command {
+    command(&[
         "api",
         "-H",
         "Accept: application/vnd.github.raw",
-        &endpoint,
+        endpoint,
         "--hostname",
         "github.com",
-    ]))
+    ])
 }
 
 // Only attachments or files in the pull's repository. Never arbitrary API routes.
@@ -295,7 +319,8 @@ pub(crate) const IMAGE_FORMAT: &str =
     "https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true";
 
 /// Return the repository slug only for an immutable asset URL.
-pub(crate) fn image_repo(url: &str) -> Option<&str> {
+#[must_use]
+pub fn image_repo(url: &str) -> Option<&str> {
     let path = url.strip_prefix(WEB)?.strip_suffix("?raw=true")?;
     let asset = path.splitn(3, '/').nth(2)?;
     let slug = path.strip_suffix(asset)?.strip_suffix('/')?;

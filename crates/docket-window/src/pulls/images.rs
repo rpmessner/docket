@@ -264,7 +264,7 @@ use queue::{Queue, turn};
 pub(crate) use queue::{Visibility, prioritize};
 
 #[derive(Default, Clone)]
-pub(super) struct Description {
+pub(crate) struct Description {
     source: Arc<str>,
     pub(super) blocks: Arc<[Block]>,
     pictures: Vec<(String, Option<Arc<RenderImage>>)>,
@@ -272,6 +272,26 @@ pub(super) struct Description {
     tasks: Vec<Arc<gpui::Task<()>>>,
     // Only a resting-card request should open the viewer on completion.
     card: Option<(String, String)>,
+}
+
+impl Description {
+    pub(crate) fn remote(urls: &[String], gallery: &crate::machines::Gallery) -> Self {
+        let mut description = Self::default();
+        for (i, url) in urls.iter().enumerate() {
+            let picture = gallery.loaded.get(url);
+            if picture.is_none() {
+                description.pending.insert(i, Visibility::default());
+            }
+            description.pictures.push((
+                url.clone(),
+                match picture {
+                    Some(Ok(image)) => Some(Arc::clone(image)),
+                    _ => None,
+                },
+            ));
+        }
+        description
+    }
 }
 
 pub(crate) fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
@@ -392,8 +412,19 @@ impl Shell {
         t: crate::theme::Theme,
         cx: &Context<Self>,
     ) -> gpui::Div {
+        Self::picture_tile(&self.pulls.description, id, url, alt, t, cx, None)
+    }
+
+    pub(crate) fn picture_tile(
+        description: &Description,
+        id: String,
+        url: &str,
+        alt: &str,
+        t: crate::theme::Theme,
+        cx: &Context<Self>,
+        far: Option<crate::machines::Source>,
+    ) -> gpui::Div {
         use gpui::{SharedString, div, img, rgb};
-        let description = &self.pulls.description;
         let tile = div().w_full().min_w_0().py_1();
         let key = SharedString::from(id);
         if let Some((i, (_, picture))) = description
@@ -439,7 +470,11 @@ impl Shell {
                     )
                     .map(crate::hit!(alt.to_owned()))
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        s.open_screenshots(&name);
+                        if let Some(source) = &far {
+                            s.open_far_image(source, Some(&name));
+                        } else {
+                            s.open_screenshots(&name);
+                        }
                         cx.notify();
                     })),
                 );
@@ -454,6 +489,19 @@ impl Shell {
             }
         }
         let name = url.to_owned();
+        if let Some(source) = far {
+            return tile
+                .p_2()
+                .text_sm()
+                .bg(rgb(t.background))
+                .child(format!("Image unavailable · {alt}"))
+                .child(t.button(key, "Retry".into(), false).on_click(cx.listener(
+                    move |s, _, _, cx| {
+                        s.machines.retry_images(&source, Some(&name));
+                        cx.notify();
+                    },
+                )));
+        }
         let link = div()
             .id(key)
             .map(crate::hit!("failed image"))

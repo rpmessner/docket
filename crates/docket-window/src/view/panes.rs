@@ -141,6 +141,7 @@ impl Shell {
             }),
         )
         .trailing(20., badge)
+        .tip_below()
     }
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut tabs = tab_row(t);
