@@ -147,8 +147,9 @@ class Setup(unittest.TestCase):
             mac_cmds = []
             mac_written = schedule_os.install(root, platform='darwin', runner=mac_cmds.append)
             self.assertEqual(len(mac_written), 1)
+            self.assertEqual(mac_written[0].name, 'org.docketapp.docket-updater.plist')
             plist = plistlib.loads(mac_written[0].read_bytes())
-            self.assertEqual(plist['Label'], schedule_os.LABEL)
+            self.assertEqual(plist['Label'], 'org.docketapp.docket-updater')
             self.assertTrue(plist['RunAtLoad'])
             self.assertEqual(plist['StartInterval'], 300)
             self.assertEqual(plist['WatchPaths'], ['/Library/Preferences/SystemConfiguration'])

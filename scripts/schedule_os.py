@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-LABEL = 'com.rpmessner.docket.updater'
+LABEL = 'org.docketapp.docket-updater'
 LINUX_UNITS = (
     'docket-updater.service',
     'docket-updater.timer',
