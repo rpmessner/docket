@@ -172,7 +172,10 @@ impl View<'_> {
         let page = self.s.prefs.page.clone();
         tiles(candidates, self.t, self.cx, move |shell, id, cx| {
             let mut next = page.clone();
+            // The split Board remains visible even when Decisions owns focus.
+            next.tickets.decisions = false;
             if let Some(id) = id {
+                next.tickets.view = Some(super::Finder::Board);
                 next.tickets.selection = Some(super::Selection {
                     project: key.clone(),
                     ticket: id.to_owned(),

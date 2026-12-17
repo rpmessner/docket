@@ -109,9 +109,16 @@ fn standalone_actions() {
     });
 
     let mut s = fixture(1198., 2, true);
+    s.hit("Work approvals");
     s.hit("standalone-docket-21m");
     assert_eq!(s.state().machine, "studio_mac");
     assert!(s.visible("Back to board"));
+
+    let mut s = fixture(1198., 7, true);
+    s.hit("Work approvals");
+    s.hit("standalone-all");
+    assert!(s.visible("Search tickets"));
+    assert!(s.visible("Open project-a docket-21m"));
 }
 
 #[test]
