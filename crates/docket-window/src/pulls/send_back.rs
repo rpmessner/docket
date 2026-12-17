@@ -178,7 +178,7 @@ impl Shell {
                                 docket_wire::Detail::SentBack { number },
                             );
                         }
-                        shell.tell_pull(&root, key.0, number, notice, cx);
+                        shell.tell_pull(&root, key.0, notice, cx);
                     }
                     Err(error) => {
                         shell.pulls.sending.remove(&key);

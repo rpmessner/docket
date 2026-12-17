@@ -71,6 +71,8 @@ pub(super) struct Feed {
     disclosures: BTreeMap<String, checklist::State>,
     requested: Option<Trigger>,
     receipts: BTreeMap<String, Receipt>,
+    approved_notices: std::collections::BTreeSet<(String, String)>,
+    scoped_approvals: BTreeMap<String, Option<String>>,
     sending: BTreeMap<(String, String), Receipt>,
     fix_errors: BTreeMap<(String, String), String>,
     fixes: BTreeMap<(String, String), docket_core::pull::sent_back::Record>,
@@ -327,12 +329,55 @@ impl Shell {
             .collect()
     }
 
+    fn pull_ticket(&self, root: &Path, pull: &Pull) -> Option<String> {
+        let repo = self
+            .model
+            .as_ref()?
+            .repos
+            .iter()
+            .find(|r| r.root == root)?
+            .readable()?;
+        pull.ticket_hint(repo).map(str::to_owned)
+    }
+
+    fn listed_ticket(&self, root: &Path, url: &str) -> Option<String> {
+        let pull = self
+            .pulls
+            .listings
+            .get(root)?
+            .rows
+            .as_ref()?
+            .iter()
+            .find(|row| row.url == url)?;
+        self.pull_ticket(root, pull)
+    }
+
+    fn merged_notice(
+        &self,
+        root: &Path,
+        url: &str,
+        target: &str,
+        holder: Option<&str>,
+        cx: &Context<Self>,
+    ) {
+        let Some((slug, number)) = docket_core::forge::pull_identity(url) else {
+            return;
+        };
+        let Some((_, repo)) = slug.split_once('/') else {
+            return;
+        };
+        let wake = delivery::Wake::Merged(repo.to_owned(), number);
+        match self.pulls.scoped_approvals.get(url) {
+            Some(Some(id)) => Self::wake_pull(root, Some(target), wake, Some(id.clone()), cx),
+            None if holder != Some(target) => Self::wake(root, Some(target), wake, cx),
+            _ => (),
+        }
+    }
+
     fn confirmed_merge(
         &mut self,
         root: &Path,
         url: String,
-        repo: String,
-        number: u64,
         tickets: Option<&Repository>,
         cx: &Context<Self>,
     ) {
@@ -351,10 +396,8 @@ impl Shell {
                 cache.holders.get(&url),
             )
         });
-        if let Some(Receipt::Sent(target)) = self.pulls.receipts.get(&url)
-            && holder.as_ref() != Some(target)
-        {
-            Self::wake(root, Some(target), delivery::Wake::Merged(repo, number), cx);
+        if let Some(Receipt::Sent(target)) = self.pulls.receipts.get(&url) {
+            self.merged_notice(root, &url, target, holder.as_deref(), cx);
         }
         self.pulls.merged.insert(url, holder);
     }
@@ -434,7 +477,7 @@ impl Shell {
                     let notice = match state {
                         Ok(forge::Outcome::Open) => continue,
                         Ok(forge::Outcome::Merged) => {
-                            shell.confirmed_merge(&root, url, repo, n, tickets.as_ref(), cx);
+                            shell.confirmed_merge(&root, url, tickets.as_ref(), cx);
                             continue;
                         }
                         Ok(forge::Outcome::Closed) => delivery::Wake::Closed(repo, n),
@@ -444,7 +487,7 @@ impl Shell {
                         }
                     };
                     let address = shell.model.as_ref().and_then(|m| m.pull_coordinator(&root));
-                    Self::wake(&root, address, notice, cx);
+                    Self::wake_pull(&root, address, notice, shell.listed_ticket(&root, &url), cx);
                 }
                 if let Some(cache) = shell.pulls.listings.get_mut(&root) {
                     if let Ok(rows) = &result {
@@ -484,10 +527,11 @@ impl Shell {
                 {
                     entry.insert(false);
                     let (pull, head, check) = key;
-                    Self::wake(
+                    Self::wake_pull(
                         root,
                         address,
                         delivery::Wake::Advisory { pull, head, check },
+                        self.pull_ticket(root, p),
                         cx,
                     );
                 }
@@ -505,6 +549,10 @@ impl Shell {
         if !self.decisions_visible()
             || !self.desk.decision.pulls()
             || matches!(self.pulls.receipts.get(&p.url), Some(Receipt::Saving))
+            || self
+                .pulls
+                .approved_notices
+                .contains(&(p.url.to_ascii_lowercase(), p.head_ref_oid.clone()))
             || !self.pull_target(root, &p.url)
             || !self
                 .pulls
@@ -584,6 +632,13 @@ impl Shell {
         watched: bool,
         cx: &Context<Self>,
     ) {
+        if !self
+            .pulls
+            .approved_notices
+            .insert((url.to_ascii_lowercase(), head.clone()))
+        {
+            return;
+        }
         self.last_write = Some(Instant::now());
         if let Some(log) = &self.journal {
             log.record(
@@ -605,30 +660,29 @@ impl Shell {
                 .approvals
                 .insert(url.clone(), approval::Saved::Receipt(head));
         }
-        self.tell_pull(root, url, number, Notice::Approval(watched), cx);
+        self.tell_pull(root, url, Notice::Approval(watched), cx);
     }
 
-    fn tell_pull(
-        &mut self,
-        root: &Path,
-        url: String,
-        number: u64,
-        notice: Notice,
-        cx: &Context<Self>,
-    ) {
+    fn tell_pull(&mut self, root: &Path, url: String, notice: Notice, cx: &Context<Self>) {
+        let ticket = self.listed_ticket(root, &url);
         let config = self.model.as_ref().map_or_default(|m| m.routing.clone());
         let root = root.to_owned();
         cx.spawn(async move |this, cx| {
             let watched = notice.watched();
             let checkout = root.clone();
             let fix = matches!(notice, Notice::Fix { .. });
+            let subject = ticket.clone();
             let target = cx
                 .background_spawn(async move {
                     let snapshot = docket_core::herdr::snapshot();
+                    let routes = config.notices(&checkout, &snapshot);
+                    let owner = routes.ticket(subject.as_deref());
                     let route = if watched {
                         config.resolve_pull(&checkout, &snapshot)
+                    } else if fix {
+                        owner.clone()
                     } else {
-                        config.resolve(&checkout, &snapshot)
+                        routes.repo.clone()
                     };
                     let address = route.address()?;
                     // Approval receipts also route merge wakes, so retain their address.
@@ -637,15 +691,30 @@ impl Shell {
                     } else {
                         address
                     };
-                    Some((route.clone(), name.to_owned()))
+                    let copy = (!fix
+                        && !watched
+                        && owner.own_address().is_some()
+                        && owner.address() != Some(address))
+                    .then(|| owner.clone());
+                    Some((
+                        route.clone(),
+                        name.to_owned(),
+                        copy,
+                        !watched && routes.scoped(),
+                    ))
                 })
                 .await;
-            if let Some((_, name)) = &target
+            if let Some((_, name, _, scoped)) = &target
                 && this
                     .update(cx, |shell, cx| {
                         let telling = Receipt::Telling(name.clone());
                         match &notice {
                             Notice::Approval(_) => {
+                                if *scoped {
+                                    shell.pulls.scoped_approvals.insert(url.clone(), ticket);
+                                } else {
+                                    shell.pulls.scoped_approvals.remove(&url);
+                                }
                                 shell.pulls.receipts.insert(url.clone(), telling);
                             }
                             Notice::Fix { record, .. } => {
@@ -664,10 +733,13 @@ impl Shell {
                 .background_spawn(async move {
                     let receipt = match target {
                         None => Receipt::Local,
-                        Some((route, name)) if notice.send(&route, &pull).is_ok() => {
+                        Some((route, name, copy, _)) if notice.send(&route, &pull).is_ok() => {
+                            if let Some(owner) = copy {
+                                drop(delivery::approval_copy(&owner, &pull));
+                            }
                             Receipt::Sent(name)
                         }
-                        Some((_, name)) => Receipt::Failed(name),
+                        Some((_, name, _, _)) => Receipt::Failed(name),
                     };
                     let fix = notice.finish(&receipt);
                     (receipt, fix)
@@ -681,15 +753,8 @@ impl Shell {
                 }
                 if let Receipt::Sent(target) = &receipt
                     && let Some(holder) = shell.pulls.merged.get(&url)
-                    && holder.as_ref() != Some(target)
-                    && let Some(repo) = forge::repository_name(&url)
                 {
-                    Self::wake(
-                        &root,
-                        Some(target),
-                        delivery::Wake::Merged(repo.to_owned(), number),
-                        cx,
-                    );
+                    shell.merged_notice(&root, &url, target, holder.as_deref(), cx);
                 }
                 shell.pulls.receipts.insert(url, receipt);
                 cx.notify();

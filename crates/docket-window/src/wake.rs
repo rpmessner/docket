@@ -15,20 +15,59 @@ use std::{
 pub(super) type Ledger = BTreeMap<PathBuf, Receipts>;
 #[derive(Clone, Default)]
 pub(super) struct Receipts {
-    address: Option<String>,
+    known: std::collections::BTreeSet<String>,
+    destinations: BTreeMap<String, String>,
     ids: BTreeMap<String, Entry>,
     unclaimed: BTreeMap<String, jiff::Timestamp>,
 }
 impl Receipts {
-    fn sync(&mut self, address: Option<&str>, queue: &std::collections::BTreeSet<String>) -> bool {
-        let catch_up = address.is_some() && self.address.as_deref() != address;
-        if catch_up {
-            self.address = address.map(str::to_owned);
-            self.ids.clear();
-        }
+    fn sync(&mut self, queue: &std::collections::BTreeSet<String>) {
         self.ids.retain(|id, _| queue.contains(id));
+        self.destinations.retain(|id, _| queue.contains(id));
         self.unclaimed.retain(|id, _| queue.contains(id));
-        catch_up
+    }
+
+    fn observe(&mut self, model: &model::Model, root: &Path) {
+        self.known = model
+            .coordinator(root)
+            .into_iter()
+            .chain(
+                model
+                    .scopes
+                    .get(root)
+                    .into_iter()
+                    .flat_map(|scopes| scopes.values())
+                    .filter_map(docket_core::coordinator::Route::own_address),
+            )
+            .map(str::to_owned)
+            .collect();
+    }
+
+    fn withdraw(&mut self, id: &str, building: bool) {
+        self.unclaimed.remove(id);
+        if let Some(entry) = self.ids.get_mut(id) {
+            entry.advance(Notice::Withdraw);
+            if building {
+                entry.apply(Response::Retire);
+            } else {
+                // Releasing the last wait starts a new ready interval.
+                self.ids.remove(id);
+            }
+        }
+    }
+
+    fn changed(&mut self, id: &str, address: Option<&str>) -> bool {
+        let Some(target) = address else { return false };
+        if self.destinations.get(id).is_some_and(|a| a == target)
+            || self
+                .ids
+                .get_mut(id)
+                .is_some_and(|entry| entry.apply(Response::Redirect) != Some(Action::Rebatch))
+        {
+            return false;
+        }
+        self.destinations.insert(id.to_owned(), target.to_owned());
+        self.ids.remove(id).is_some() || !self.known.contains(target)
     }
 }
 mod pending;
@@ -148,7 +187,7 @@ impl Shell {
             return None;
         }
         let entry = receipts.ids.get(id)?;
-        if let (Some(at), Some(address)) = (&entry.delivered, &receipts.address) {
+        if let (Some(at), Some(address)) = (&entry.delivered, receipts.destinations.get(id)) {
             return Some(format!(
                 "Told {address} at {}",
                 at.strftime("%Y-%m-%d %H:%M")
@@ -280,7 +319,6 @@ impl Shell {
             if self.silent(model, root) {
                 continue;
             }
-            let address = model.coordinator(root);
             let Some(repo) = model
                 .repos
                 .iter()
@@ -291,36 +329,29 @@ impl Shell {
             };
             let waits = self.slot_waits(repo);
             let receipts = self.wakes.entry(root.clone()).or_default();
-            let catch_up = receipts.sync(address, queue);
-            let batch = Arc::new(());
-            let mut ids = Vec::new();
-            let mut retries = Vec::new();
+            receipts.sync(queue);
+            let mut tokens = BTreeMap::<_, Arc<()>>::new();
+            let mut batches = BTreeMap::<_, Vec<String>>::new();
             for id in queue {
                 let Some(ticket) = repo.get(id) else { continue };
                 let building = docket_core::graph::building(ticket, self.live.as_ref());
                 let row = model.pickup(&self.pulls, root, ticket, building, self.terminals.get(id));
                 if row.state != Pickup::Unclaimed || waits.contains_key(id) {
-                    receipts.unclaimed.remove(id);
-                    if let Some(entry) = receipts.ids.get_mut(id) {
-                        entry.advance(Notice::Withdraw);
-                        if building {
-                            entry.apply(Response::Retire);
-                        } else {
-                            // Releasing the last wait starts a new ready interval.
-                            receipts.ids.remove(id);
-                        }
-                    }
+                    receipts.withdraw(id, building);
                     continue;
                 }
                 receipts
                     .unclaimed
                     .entry(id.clone())
                     .or_insert_with(|| unclaimed_since(repo, id, startup));
+                let address = model.ready_coordinator(repo, id);
+                let batch = tokens.entry(address).or_default();
+                let catch_up = receipts.changed(id, address);
                 let fresh = !receipts.ids.contains_key(id);
                 let entry = receipts
                     .ids
                     .entry(id.clone())
-                    .or_insert_with(|| Entry::new(ticket.status(), &batch, startup, catch_up));
+                    .or_insert_with(|| Entry::new(ticket.status(), batch, startup, catch_up));
                 // Keep startup baselines, but defer a new paste until the first PR read.
                 if model.unreadable_steps.contains(root)
                     || model.unreadable_questions.contains(root)
@@ -344,30 +375,36 @@ impl Shell {
                     entry.apply(Response::Retire);
                 } else if address.is_none() {
                     if fresh && !startup {
-                        ids.push(id.clone());
+                        batches
+                            .entry((address, false))
+                            .or_default()
+                            .push(id.clone());
                     }
                     entry.apply(Response::Offline);
                 } else if offer && entry.apply(Response::Reachable) == Some(Action::Send) {
                     entry.advance(Notice::Dispatch);
-                    entry.batch = Arc::clone(&batch);
-                    ids.push(id.clone());
+                    entry.batch = Arc::clone(batch);
+                    batches
+                        .entry((address, false))
+                        .or_default()
+                        .push(id.clone());
                 } else if due.is_some_and(|(token, _)| Arc::ptr_eq(token, &entry.batch))
                     && entry.apply(Response::Due) == Some(Action::Send)
                 {
                     entry.advance(Notice::Dispatch);
-                    retries.push(id.clone());
+                    batches.entry((address, true)).or_default().push(id.clone());
                 }
             }
-            if !ids.is_empty() {
-                Self::dispatch(root, address, Wake::Ready(ids), batch, BACKOFF, cx);
-            }
-            if let Some((token, delays)) = due
-                && !retries.is_empty()
-            {
+            receipts.observe(model, root);
+            for ((address, retry), ids) in batches {
+                let (token, delays) = due
+                    .filter(|_| retry)
+                    .unwrap_or((tokens.entry(address).or_default(), BACKOFF));
                 Self::dispatch(
                     root,
                     address,
-                    Wake::Ready(retries),
+                    Wake::Ready(ids),
+                    None,
                     Arc::clone(token),
                     delays,
                     cx,
@@ -377,7 +414,17 @@ impl Shell {
     }
 
     pub(super) fn wake(root: &Path, address: Option<&str>, notice: Wake, cx: &Context<Self>) {
-        Self::dispatch(root, address, notice, Arc::new(()), &[], cx);
+        Self::dispatch(root, address, notice, None, Arc::new(()), &[], cx);
+    }
+
+    pub(super) fn wake_pull(
+        root: &Path,
+        address: Option<&str>,
+        notice: Wake,
+        ticket: Option<String>,
+        cx: &Context<Self>,
+    ) {
+        Self::dispatch(root, address, notice, ticket, Arc::new(()), &[], cx);
     }
 
     fn attempt_wake(
@@ -409,28 +456,77 @@ impl Shell {
         })
     }
 
-    fn live_route(
+    fn send_wake(
         config: &docket_core::coordinator::Config,
         checkout: &Path,
         notice: &Wake,
-    ) -> docket_core::coordinator::Route {
+        address: Option<&str>,
+        ticket: Option<&str>,
+    ) -> Option<Result<(), DeliveryError>> {
         let snapshot = docket_core::herdr::snapshot();
-        match notice {
-            Wake::Merged(..) | Wake::Closed(..) | Wake::Advisory { .. } => {
-                config.resolve_pull(checkout, &snapshot)
+        let routes = config.notices(checkout, &snapshot);
+        let live = match notice {
+            Wake::NewTickets(ids) => {
+                let mut batches = BTreeMap::<_, Vec<_>>::new();
+                for id in ids {
+                    batches
+                        .entry(routes.ticket(Some(id)).address())
+                        .or_default()
+                        .push(id.clone());
+                }
+                let mut result = None;
+                for (target, mut batch) in batches {
+                    docket_core::Repository::filter_decision_notice(checkout, &mut batch, target);
+                    if let Some(id) = batch.first() {
+                        let route = routes.ticket(Some(id));
+                        let sent = Self::attempt_wake(&Wake::NewTickets(batch), target, route);
+                        if !matches!(result, Some(Err(_))) {
+                            result = sent;
+                        }
+                    }
+                }
+                return result;
             }
-            Wake::Ready(_)
-            | Wake::NewTickets(_)
-            | Wake::Triage(..)
-            | Wake::RemovedGo(_)
-            | Wake::Proposal(_) => config.resolve(checkout, &snapshot),
-        }
+            Wake::Ready(ids) => {
+                let first = routes.ticket(Some(ids.first()?));
+                if ids
+                    .iter()
+                    .any(|id| routes.ticket(Some(id)).address() != first.address())
+                {
+                    return Some(Err(DeliveryError::Refused(
+                        "Coordinator changed or unavailable".into(),
+                    )));
+                }
+                first
+            }
+            Wake::Merged(..) | Wake::Closed(..) | Wake::Advisory { .. } if ticket.is_none() => {
+                return Self::attempt_wake(
+                    notice,
+                    address,
+                    &config.resolve_pull(checkout, &snapshot),
+                );
+            }
+            Wake::Merged(..) => {
+                let route = routes.ticket(ticket);
+                // The actionable approval recipient merges and takes over retirement if needed.
+                let target = route.own_address()?;
+                if Some(target) == address || Some(target) == routes.repo.address() {
+                    return None;
+                }
+                return Self::attempt_wake(notice, Some(target), route);
+            }
+            Wake::Closed(..) | Wake::Advisory { .. } => routes.ticket(ticket),
+            Wake::Triage(id, _) | Wake::RemovedGo(id) => routes.ticket(Some(id)),
+            Wake::Proposal(problem) => routes.ticket(Some(&problem.id)),
+        };
+        Self::attempt_wake(notice, address, live)
     }
 
     fn dispatch(
         root: &Path,
         address: Option<&str>,
         notice: Wake,
+        ticket: Option<String>,
         token: Arc<()>,
         delays: &'static [u64],
         cx: &Context<Self>,
@@ -453,19 +549,13 @@ impl Shell {
             let checkout = root.clone();
             let Some((notice, address, result)) = cx
                 .background_spawn(async move {
-                    let live = Self::live_route(&config, &checkout, &notice);
-                    let mut notice = notice;
-                    if let Wake::NewTickets(ids) = &mut notice {
-                        docket_core::Repository::filter_decision_notice(
-                            &checkout,
-                            ids,
-                            live.address(),
-                        );
-                        if ids.is_empty() {
-                            return None;
-                        }
-                    }
-                    let result = Self::attempt_wake(&notice, address.as_deref(), &live)?;
+                    let result = Self::send_wake(
+                        &config,
+                        &checkout,
+                        &notice,
+                        address.as_deref(),
+                        ticket.as_deref(),
+                    )?;
                     Some((notice, address, result))
                 })
                 .await
@@ -490,9 +580,7 @@ impl Shell {
                 if let Wake::Ready(batch) = notice
                     && address.is_some()
                 {
-                    let Some(receipts) =
-                        shell.wakes.get_mut(&root).filter(|r| r.address == address)
-                    else {
+                    let Some(receipts) = shell.wakes.get_mut(&root) else {
                         return;
                     };
                     let mut action = None;
@@ -515,12 +603,12 @@ impl Shell {
                     }
                     cx.notify();
                     if action == Some(Action::Clear) {
-                        for entry in receipts
-                            .ids
-                            .values_mut()
-                            .filter(|e| matches!(e.state, Receipt::Failed | Receipt::Uncertain))
-                        {
-                            entry.apply(Response::Retire);
+                        for (id, entry) in &mut receipts.ids {
+                            if receipts.destinations.get(id) == address.as_ref()
+                                && matches!(entry.state, Receipt::Failed | Receipt::Uncertain)
+                            {
+                                entry.apply(Response::Retire);
+                            }
                         }
                     } else if action == Some(Action::Schedule)
                         && let Some((&delay, remaining)) = delays.split_first()
@@ -548,10 +636,15 @@ impl Shell {
             else {
                 return;
             };
-            let (global, routes, builds) = cx
+            let (global, routes, scopes, builds) = cx
                 .background_spawn(async move {
                     let snapshot = docket_core::herdr::window_snapshot();
-                    (config.global(&snapshot), config.links(&snapshot), snapshot)
+                    (
+                        config.global(&snapshot),
+                        config.links(&snapshot),
+                        config.notice_scopes(&snapshot),
+                        snapshot,
+                    )
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
@@ -560,6 +653,7 @@ impl Shell {
                         shell.connections.observe(&routes);
                         model.global = global;
                         model.routes = routes;
+                        model.scopes = scopes;
                     }
                     shell.check_ended(cx);
                     shell.set_builds(builds);
