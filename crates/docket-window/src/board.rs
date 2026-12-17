@@ -1,4 +1,5 @@
 //! One scrolling board, with fixed headings aligned to the nonempty state lanes.
+pub(crate) mod standalone;
 use crate::theme::Icon;
 use crate::{Event, Shell, list::mode, overview::Item, theme::Theme};
 use docket_core::graph::{
@@ -250,6 +251,7 @@ impl Shell {
                         (
                             self.coverage_chip(repo, p.id(), t),
                             self.finished_action(repo, p.id(), t, cx),
+                            self.standalone_tiles(repo, p, t, cx),
                         )
                     },
                 ))
@@ -290,9 +292,10 @@ impl Shell {
                         .child(self.graph.map.group_rows(
                             &tiles,
                             |p| {
-                                div()
+                                let body = div()
                                     .child(p.content(t, self.coverage_chip(repo, p.id(), t)))
-                                    .children(self.finished_action(repo, p.id(), t, cx))
+                                    .children(self.finished_action(repo, p.id(), t, cx));
+                                (body, self.standalone_tiles(repo, p, t, cx))
                             },
                             crate::overview::TileSource::Local(Some(&repo.root)),
                             None,
@@ -484,20 +487,23 @@ impl Theme {
                 .bg(rgb(self.wash(color, 10)))
         }
     }
-    fn lane_titles(self, board: &Dashboard<'_>, mode: mode::State, colors: [u32; 4]) -> Div {
+    fn lane_titles(
+        self,
+        headers: &[docket_core::graph::dashboard::Header; 4],
+        mode: mode::State,
+    ) -> Div {
         let mut headings = columns();
         let mut legend = columns();
-        let single = board
-            .headers
+        let single = headers
             .iter()
             .filter(|h| mode.visible(h.state) && h.count > 0)
             .count()
             == 1;
-        for (header, color) in board.headers.iter().zip(colors) {
+        for header in headers {
             if !mode.visible(header.state) {
                 continue;
             }
-            let heading = self.lane_title(header.title, header.count, color);
+            let heading = self.lane_title(header.title, header.count, self.color(header.state));
             if header.count == 0 {
                 legend = legend.child(heading);
             } else {
@@ -521,6 +527,53 @@ impl Theme {
             .child(legend)
             .child(headings)
     }
+    pub(crate) fn empty_board(self, mode: mode::State, cx: &Context<Shell>) -> Div {
+        let mut titles = STATES.into_iter();
+        let headers = crate::list::COLUMNS.map(|state| docket_core::graph::dashboard::Header {
+            state,
+            title: titles.next().unwrap_or_default(),
+            count: 0,
+        });
+        Self::board_frame()
+            .size_full()
+            .px_4()
+            .child(self.board_heading(mode, 0, false, cx))
+            .child(self.lane_titles(&headers, mode))
+            .children(self.board_notice(mode, 0, Some("No open work."), cx))
+    }
+
+    fn board_frame() -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .text_size(px(13.))
+            .line_height(px(LINE_HEIGHT))
+    }
+
+    fn board_notice(
+        self,
+        mode: mode::State,
+        blocked: usize,
+        empty: Option<&'static str>,
+        cx: &Context<Shell>,
+    ) -> Option<Div> {
+        if !mode.visible(State::Ready) && blocked == 0 {
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .py_3()
+                    .child("Nothing is blocked.")
+                    .child(self.filter("Clear filters", false).on_click(
+                        cx.listener(|s, _, _, cx| s.board_filter(mode::Event::Clear, cx)),
+                    )),
+            )
+        } else {
+            empty.map(|text| div().map(crate::hit!(text)).py_3().child(text))
+        }
+    }
+
     fn board(
         self,
         board: &Dashboard<'_>,
@@ -532,8 +585,7 @@ impl Theme {
         let mode = shell.filters().board;
         let [blocked, _, _, done] = &board.headers;
         let scroll = &shell.scroll;
-        let colors = board.headers.each_ref().map(|h| self.color(h.state));
-        let headings = self.lane_titles(board, mode, colors);
+        let headings = self.lane_titles(&board.headers, mode);
         let mut rows = div()
             .id("projects")
             .when(!inline, |d| {
@@ -543,21 +595,7 @@ impl Theme {
                     .overflow_y_scroll()
             })
             .pb_4();
-        if !mode.visible(State::Ready) && blocked.count == 0 {
-            rows = rows.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .py_3()
-                    .child("Nothing is blocked.")
-                    .child(self.filter("Clear filters", false).on_click(
-                        cx.listener(|s, _, _, cx| s.board_filter(mode::Event::Clear, cx)),
-                    )),
-            );
-        } else if let Some(text) = board.empty {
-            rows = rows.child(div().py_3().child(text));
-        }
+        rows = rows.children(self.board_notice(mode, blocked.count, board.empty, cx));
         rows = rows.child(self.lanes(board, repo, shell, cx));
         let included = |row: &&Row<'_>| {
             mode.visible(State::Ready) || row.cells.first().is_some_and(|cell| cell.count > 0)
@@ -573,11 +611,7 @@ impl Theme {
         if mode.visible(State::Ready) {
             rows = rows.children(self.finished_summary(board, repo, shell, inline));
         }
-        let mut board_view = div()
-            .flex()
-            .flex_col()
-            .text_size(px(13.))
-            .line_height(px(LINE_HEIGHT))
+        let mut board_view = Self::board_frame()
             .when(!inline, |d| {
                 d.size_full().px_4().child(self.board_heading(
                     mode,

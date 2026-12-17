@@ -31,6 +31,7 @@ impl PullSubject {
 #[derive(Clone, Default)]
 pub(super) struct Receipts {
     saved: Option<store::Book>,
+    replay: round::Replay,
     problem: Option<String>,
     known: std::collections::BTreeSet<String>,
     destinations: BTreeMap<String, String>,
@@ -60,7 +61,7 @@ impl Receipts {
             return false;
         }
         if refresh {
-            self.resume(repo, model, pulls, cx);
+            self.resume(repo, model, pulls, BACKOFF, cx);
         }
         true
     }
@@ -130,6 +131,7 @@ mod deferred;
 pub(crate) mod far;
 mod pending;
 pub(super) mod receipt;
+mod round;
 mod store;
 use pending::{Event as Notice, State as Pending};
 use receipt::{Effect as Action, Event as Response, State as Receipt};

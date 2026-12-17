@@ -684,7 +684,14 @@ impl Shell {
                 );
             }
         }
-        row.child(actions)
+        row.child(
+            actions.children(
+                record
+                    .ticket
+                    .as_deref()
+                    .and_then(|id| self.local_chat(id, t, cx)),
+            ),
+        )
     }
     fn step_heading(&self, step: &OwnerStep, text: Div, t: Theme, cx: &Context<Self>) -> Div {
         div()

@@ -561,6 +561,15 @@ from the footer. It runs outside all repos with `role=global-coordinator`.
 Use **Focus** there to visit it or **Resume** after a hang-up. A missing global coordinator doesn't stop
 repo coordinators from working.
 
+To give a large epic its own coordinator, focus that epic on the Board or Graph. The
+footer then names the epic; use **Start coordinator** there. That session carries
+`role=coordinator` and `scope=<epic id>`. It launches, reviews and publishes the epic's
+work, and notices about tickets under the epic go to it. Everything else stays with the
+repo coordinator, including every merge, install and relaunch. Builds share the global
+and repo limits. `docket ready --go --json --scope <epic id>` lists one epic's queue and
+`--scope repo` the rest. A second coordinator for the same epic is a conflict; that epic's
+notices fall back to the repo coordinator.
+
 For a repo, use **Start coordinator** in the footer (**Start** when space is short). The session runs in the
 **main checkout** with `role=coordinator`. Start with `docket capacity --json`. `next` lists the IDs that fit, in priority then ticket order. `excluded` counts otherwise ready
 approvals by reason: `held`, `waiting_on_you`, `building` or `waiting_for_slot`, plus
@@ -712,6 +721,10 @@ Docket waits up to 75 seconds for Herdr to acknowledge a send. If a check fails
 before the paste or Herdr explicitly refuses it, the window retries a ready Go
 notice after 1, 2 and 4 seconds. If the paste might have happened, Docket won’t
 repeat it. Ask the coordinator to run `docket capacity --json` to see the queue.
+
+When no coordinator can receive a notice, Docket keeps it in the checkout and shows it
+as waiting. It survives a restart and goes once to the next coordinator that comes up
+for that epic or repo.
 
 ### Where approvals and steps live
 

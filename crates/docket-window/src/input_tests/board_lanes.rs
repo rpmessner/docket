@@ -77,6 +77,7 @@ const DATA: [(&str, &str, &str, [&str; 5]); 6] = [
 ];
 mod breadcrumb;
 mod initline;
+mod standalone;
 
 fn fixture(width: f32, rows: bool) -> Session {
     sample(width, rows, &DATA, if width > 800. { 987. } else { 894. })
@@ -94,10 +95,41 @@ fn sample_with(
     height: f32,
     proposal: impl Fn(&str, String) -> String,
 ) -> Session {
+    sample_seeded(width, rows, data, height, proposal, |_| {})
+}
+
+fn sample_seeded(
+    width: f32,
+    rows: bool,
+    data: &[Epic<'_>],
+    height: f32,
+    proposal: impl Fn(&str, String) -> String,
+    seed: impl FnOnce(&std::path::Path),
+) -> Session {
     let sandbox = tempfile::tempdir().unwrap();
     let root = sandbox.path().join("docket");
+    seed(&root, data, proposal);
+    session(sandbox, width, height, rows)
+}
+
+pub(super) fn albums(root: &std::path::Path) {
+    let mut data = DATA;
+    data[1].1 = "Make offline search work across archived projects even when a shared drive is unavailable.";
+    data[0].2 = "rrwbd";
+    data[0].3 = [
+        "Restore the selected album",
+        "Keep the toolbar on screen",
+        "Follow the active display",
+        "Restore the zoom level",
+        "Save the library layout",
+    ];
+    seed(root, &data, |_, text| text);
+}
+
+fn seed(root: &std::path::Path, data: &[Epic<'_>], proposal: impl Fn(&str, String) -> String) {
     let tickets = root.join("tickets");
     fs::create_dir_all(&tickets).unwrap();
+    seed(&tickets);
     for (i, (key, title, states, names)) in data.iter().enumerate() {
         let epic = format!("docket-{key}");
         for (j, name) in std::iter::once(title).chain(names).enumerate() {
@@ -142,6 +174,9 @@ fn sample_with(
                 .unwrap();
         }
     }
+}
+fn session(sandbox: tempfile::TempDir, width: f32, height: f32, rows: bool) -> Session {
+    let root = sandbox.path().join("docket");
     let mut shell = Shell::empty(None);
     let mut model = Model::default();
     model.add_repo(Repository::load(&root).unwrap());

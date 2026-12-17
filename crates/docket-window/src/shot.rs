@@ -52,6 +52,7 @@ impl Shell {
             live: self.live.clone(),
             terminals: self.terminals.clone(),
             builds: self.builds.clone(),
+            chats: self.chats.clone(),
             wakes: self.wakes.clone(),
             connections: std::mem::take(&mut self.connections),
             limits: self.limits,

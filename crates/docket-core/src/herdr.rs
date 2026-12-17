@@ -68,6 +68,8 @@ pub(crate) struct Labels {
     pub(crate) ticket: Option<String>,
     pub(crate) scratch: Option<String>,
     pub(crate) role: Option<String>,
+    #[serde(rename = "herdr.space")]
+    pub(crate) space: Option<String>,
     #[serde(default, deserialize_with = "present_scope")]
     pub(crate) scope: Option<String>,
 }
@@ -108,9 +110,13 @@ pub struct Build {
 }
 
 impl Terminal {
+    pub(crate) fn issue_chat(&self) -> bool {
+        self.labels.as_ref().and_then(|l| l.role.as_deref()) == Some("issue-chat")
+    }
+
     fn build(&self) -> Option<(&str, Turn)> {
         let labels = self.labels.as_ref()?;
-        if !self.live() || labels.scratch.as_deref() == Some("1") {
+        if !self.live() || labels.scratch.as_deref() == Some("1") || self.issue_chat() {
             return None;
         }
         let label = labels.ticket.as_deref()?;

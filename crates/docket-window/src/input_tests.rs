@@ -601,6 +601,7 @@ struct Session {
 }
 mod approved_work;
 mod card_titles;
+mod chat;
 mod choose_project;
 mod ledger;
 mod list_sign;

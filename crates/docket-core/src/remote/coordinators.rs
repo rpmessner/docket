@@ -77,6 +77,9 @@ pub struct Coordinator {
     pub presence: Presence,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
+    /// Absent on older peers. Navigation only; not coordinator authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_chats: Option<std::collections::BTreeMap<String, crate::issue_chat::Chat>>,
     pub covered: Option<String>,
     pub warning: Option<String>,
     pub candidates: Vec<Session>,
@@ -126,6 +129,7 @@ impl Coordinator {
             group: String::new(),
             launch_enabled: false,
             presence: Presence::Offline,
+            issue_chats: None,
             chat: None,
             covered: None,
             warning: None,
@@ -187,6 +191,16 @@ impl Coordinator {
             return None;
         };
         c.version = version;
+        // Turn changes must not stale unrelated coordinator actions.
+        if !key.is_empty() {
+            c.issue_chats = Some(
+                snapshot
+                    .iter()
+                    .flat_map(herdr::Snapshot::issue_chats)
+                    .filter_map(|((root, id), chat)| (root == Path::new(key)).then_some((id, chat)))
+                    .collect(),
+            );
+        }
         Some(c)
     }
     fn project(&mut self, link: link::Link) {
@@ -310,6 +324,13 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'s
     } else {
         &r.project
     });
+    let output = run_launcher(cmd)?;
+    if !output.status.success() {
+        return Err("Coordinator launch failed. Check coordinator-start on that machine.");
+    }
+    launch_reply(&output.stdout, r.project.is_empty())
+}
+pub(crate) fn run_launcher(cmd: Command) -> Result<std::process::Output, &'static str> {
     let exe = std::env::current_exe().map_err(|_error| "Cannot locate docket")?;
     let path = docket_platform::herdr::client_path()
         .map_err(|_error| "Invalid launcher path")?
@@ -322,18 +343,14 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'s
             .chain(std::env::split_paths(&path)),
     )
     .map_err(|_error| "Invalid launcher path")?;
-    let output = checkout::run(
+    checkout::run(
         Path::new("."),
         Some(&paths),
         Duration::from_secs(10),
         4096,
         cmd,
     )
-    .map_err(|_error| "Cannot confirm launch. Check coordinator-start and Herdr.")?;
-    if !output.status.success() {
-        return Err("Coordinator launch failed. Check coordinator-start on that machine.");
-    }
-    launch_reply(&output.stdout, r.project.is_empty())
+    .map_err(|_error| "Cannot confirm launch. Check coordinator-start and Herdr.")
 }
 fn perform(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'static str> {
     if let ("choose_coordinator", Args::Address { address }) = (r.op.as_str(), &r.args) {
@@ -361,6 +378,28 @@ pub(super) fn execute(config: &Config, r: &Request) -> Outcome {
     if r.version != c.version {
         return Outcome::Changed {
             reason: "Coordinator changed. Review the current sessions.".into(),
+        };
+    }
+    if r.op == "issue_chat" {
+        if r.project.is_empty() || !matches!(r.args, Args::Empty {}) || r.target == "coordinator" {
+            return Outcome::Refused {
+                reason: "Expected a project ticket".into(),
+            };
+        }
+        return match crate::issue_chat::open(
+            Path::new(&r.project),
+            &r.target,
+            launcher(config, &r.project).as_deref(),
+        ) {
+            Ok(chat) => Outcome::Confirmed {
+                at: now(),
+                version: c.version,
+                notice: Notice::None,
+                address: Some(chat.address),
+            },
+            Err(reason) => Outcome::Refused {
+                reason: reason.into(),
+            },
         };
     }
     let Launched { address, chat } = match perform(config, r, &c) {

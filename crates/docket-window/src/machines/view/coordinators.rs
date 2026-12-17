@@ -3,9 +3,22 @@ use super::{
     status,
 };
 use docket_core::remote::{Args, Coordinator, Outcome, Presence};
-use gpui::{Div, SharedString, prelude::*};
+use gpui::{Div, SharedString, div, prelude::*};
+
+// Size the flex item with the same font and variable-length names as the
+// painted label. Otherwise a wider age can wrap the adjacent actions.
+const AGE_SAMPLE: &str = "88888 h 88 min";
+
+fn timed_label(sample: String, label: impl IntoElement) -> Div {
+    div()
+        .relative()
+        .min_w_0()
+        .child(div().invisible().child(sample))
+        .child(div().absolute().inset_0().child(label))
+}
 
 struct Controls {
+    now: std::time::SystemTime,
     target: Target,
     reviewed: Reviewed,
 }
@@ -65,16 +78,23 @@ impl Controls {
                         address: address.clone(),
                     },
                 );
-                let label = format!(
-                    "{} · {address} · {} · {}",
-                    candidate.name,
-                    candidate.program,
-                    crate::connection::age(candidate.created_ms)
-                );
+                let label = |age: &str| {
+                    format!(
+                        "{} · {address} · {} · {age}",
+                        candidate.name, candidate.program
+                    )
+                };
+                let age = crate::connection::age_at(candidate.created_ms, self.now);
+                let text = line(label(&age));
+                let text = if candidate.created_ms.is_some() {
+                    timed_label(label(AGE_SAMPLE), text)
+                } else {
+                    text
+                };
                 body = body.child(
                     row()
                         .id(SharedString::from(address))
-                        .child(line(label).flex_1().min_w_0())
+                        .child(text.map(crate::hit!("candidate label")).flex_1().min_w_0())
                         .child(self.button("Use this one", Some(click), t, cx)),
                 );
             }
@@ -82,16 +102,13 @@ impl Controls {
         body
     }
 }
-fn summary(c: &Coordinator, role: &str, name: &str, project: &str) -> String {
+fn summary(c: &Coordinator, role: &str, name: &str, project: &str, age: &str) -> String {
     let mut text = match &c.presence {
         Presence::Offline => format!("{role} unavailable · Cannot verify Herdr on {name}"),
         Presence::Missing if c.covered.is_some() => "No project coordinator".into(),
         Presence::Missing => format!("No {} running on {name}.", role.to_lowercase()),
         Presence::Live { .. } => format!("{role}: {project}"),
-        Presence::Ended { ended } => format!(
-            "{role} ended · {} ago",
-            crate::connection::age(Some(ended.when))
-        ),
+        Presence::Ended { .. } => format!("{role} ended · {age} ago"),
         Presence::Trouble { reason, .. } => format!("{role}: {reason}"),
         Presence::Choose => "Choose a coordinator on the Work approvals tab".into(),
     };
@@ -123,22 +140,35 @@ impl Machines {
             id: "coordinator".into(),
             step: false,
         };
+        let now = std::time::SystemTime::now();
+        #[cfg(test)]
+        let now = s.strip_clock.unwrap_or(now);
         let label = selected.map_or(name, |p| p.name.as_str());
-        let text = summary(c, role, name, label);
-        let mut body = crate::connection::coordinator_row(t, compact)
-            .when(
-                !matches!(c.presence, Presence::Live { .. })
-                    || c.warning.is_some()
-                    || self.answers.find(&target).is_some()
-                    || s.navigation.contains_key(&c.group),
-                |d| d.flex_wrap().whitespace_normal(),
+        let message = |age: &str| {
+            crate::connection::message("far-connection", summary(c, role, name, label, age), t, cx)
+        };
+        let mut body = crate::connection::coordinator_row(t, compact).when(
+            !matches!(c.presence, Presence::Live { .. })
+                || c.warning.is_some()
+                || self.answers.find(&target).is_some()
+                || s.navigation.contains_key(&c.group),
+            |d| d.flex_wrap().whitespace_normal(),
+        );
+        body = if let Presence::Ended { ended } = &c.presence {
+            let age = crate::connection::age_at(Some(ended.when), now);
+            body.child(
+                timed_label(summary(c, role, name, label, AGE_SAMPLE), message(&age))
+                    .whitespace_nowrap(),
             )
-            .child(crate::connection::message("far-connection", text, t, cx));
+        } else {
+            body.child(message(""))
+        };
         if let Some(warning) = &c.warning {
             body = body.child(line(warning.clone()));
         }
         let online = s.fresh(&target, &c.version);
         let controls = Controls {
+            now,
             target: target.clone(),
             reviewed: Reviewed::Coordinator {
                 coordinator_version: c.version.clone(),
