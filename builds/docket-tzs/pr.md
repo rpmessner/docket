@@ -4,7 +4,9 @@ Tickets: docket-tzs
 
 Design: None: nothing a user sees changes.
 
-A spec, for review, of how a new Mac or Linux box gets docket: one route from a fresh machine to a working window, CLI, Herdr link and (where it coordinates) the launcher, and how the pieces stay compatible afterwards. Nothing is built from it yet.
+Follow-up to pull request 303, which merged before this commit reached it: the spec still says skills updates remain separate. This adds the paired skills and dotfiles updates you decided in docket-q-a1219f68ee32ddfe.
+
+The spec covers how a new Mac or Linux box gets docket: one route from a fresh machine to a working window, CLI, Herdr link and (where it coordinates) the launcher, and how the pieces stay compatible afterwards. Nothing is built from it yet.
 
 ```text
 docs/specs/bootstrap.md
@@ -14,10 +16,13 @@ docs/specs/bootstrap.md
   pairing      viewer -> home first; home -> viewer only if you allow it
   updates      automatic: other machines poll the desktop's install receipt, build that SHA, relaunch
                work_mac enrolled once by the owner; failures report back; far tab shows both versions
+  paired       each docket revision declares the skills and dotfiles revisions it was tested with, per role;
+               the whole set is checked before switching, the old set kept on failure; nothing else follows
+               work_mac uses owner-reviewed fork versions, waits "for fork" until they exist; no shell/config relinking
   removal      removes only what the script installed; unpairing is separate
 ```
 
-The owner answered all eight choices yes (docket-q-3569b000cf910f25), including automatic updates; the spec records them as decided.
+The owner answered all eight choices yes (docket-q-3569b000cf910f25), including automatic updates, and the four on paired skills and dotfiles updates (docket-q-a1219f68ee32ddfe); the spec records them as decided.
 
 ## Evidence
 

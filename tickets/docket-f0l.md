@@ -2,7 +2,7 @@
 id: docket-f0l
 title: "Waiting decision notices pile up and fail with too many open files"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 307 after the owner's Approve; installed and relaunched on the desktop at 4f201419."
 ---
 
 ## For you
