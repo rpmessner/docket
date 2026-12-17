@@ -2,7 +2,7 @@
 id: docket-tzs
 title: "Spec: bootstrapping docket on a new machine (install, pairing, updates)"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Spec merged: pull request 303 and the follow-up 317 (paired skills and dotfiles updates, relaunch only on the owner's click)."
 ---
 
 ## For you
