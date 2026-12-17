@@ -68,7 +68,7 @@ fn advance(
     event: Event,
     address: Option<&str>,
 ) -> Result<Delivery, RepositoryError> {
-    Repository::with_store(root, |store| {
+    Repository::with_common_store_lock(root, |store| {
         let dir = store.join(crate::store_paths::STEPS);
         directory(&dir)?;
         let path = dir.join(format!("{id}.receipt"));
@@ -239,6 +239,43 @@ mod tests {
             State::Cleared
         );
         assert_eq!(store.list().unwrap(), [done]);
+    }
+
+    #[test]
+    fn racing_sender_cannot_block_the_winners_final_write() {
+        let (temp, row, notice) = outcome();
+        let (pasted, wait_for_paste) = std::sync::mpsc::channel();
+        let winner = std::thread::scope(|scope| {
+            let (ack, wait_for_ack) = std::sync::mpsc::channel();
+            let first = &notice;
+            let sender = scope.spawn(move || {
+                first.dispatch(Ok("t42"), |target| {
+                    pasted.send(target.to_owned()).unwrap();
+                    wait_for_ack.recv().unwrap();
+                    Ok(())
+                })
+            });
+            assert_eq!(wait_for_paste.recv().unwrap(), "t42");
+            // Hold the checkout lock through the acknowledgement, reproducing
+            // the interval between a competing writer's mkdir and rmdir.
+            Repository::with_write_lock(temp.path(), || {
+                let mut duplicate = false;
+                let second = notice.dispatch(Ok("t99"), |_| {
+                    duplicate = true;
+                    Ok(())
+                });
+                ack.send(()).unwrap();
+                let result = sender.join().unwrap();
+                assert!(second.is_err());
+                assert!(!duplicate);
+                result
+            })
+        });
+        let reopened = Steps::open(temp.path()).unwrap();
+        let saved = reopened.delivery(&row).unwrap().unwrap();
+        assert_eq!(saved.state, State::Delivered, "{winner:?}");
+        assert_eq!(saved.address.as_deref(), Some("t42"));
+        assert_eq!(winner.unwrap().0, saved);
     }
 
     #[test]
