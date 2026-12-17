@@ -1,5 +1,6 @@
 use super::Session;
 
+pub(super) mod studio;
 fn type_machine(s: &mut Session, address: bool, text: &str) {
     use gpui::EntityInputHandler;
     let editor = s
@@ -152,6 +153,142 @@ fn inline_machine() {
 fn capture(session: &mut Session, width: u16, name: &str) {
     if let Some(dir) = std::env::var_os("DOCKET_MACHINE_SHOTS") {
         session.save_offscreen_fixture(dir, &format!("{width}-{name}"));
+    }
+}
+
+#[test]
+fn far_reader_approval() {
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 920.);
+        let mut repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+        repo.edit_go("test-1", true, Some(docket_core::Role::Owner))
+            .unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.selected = Some("work_mac".into());
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.limit_fixture(&repo);
+        });
+        s.draw();
+        s.hit("Tickets");
+        s.hit("List");
+        s.hit("Open project-a test-1.1");
+        s.hit("Approval");
+        s.hit("Approve separately");
+        let req = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.machines.intent());
+        let req: docket_core::remote::Request = serde_json::from_str(&req).unwrap();
+        assert_eq!(req.op, "mark_go");
+        assert_eq!(req.target, "test-1.1");
+    }
+}
+
+#[test]
+fn far_timeline_tools() {
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 820.);
+        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.selected = Some("work_mac".into());
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.limit_fixture(&repo);
+        });
+        s.draw();
+        s.hit("Tickets");
+        s.hit("Timeline");
+        let row = s.bounds("test-1.1");
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: row.center(),
+            ..Default::default()
+        }));
+        s.draw();
+        assert!(row.contains(&s.bounds("test-1.1 Still wanted").center()));
+        s.hit("test-1.1 Close as stale");
+        s.hit("test-1.1 Cancel");
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: row.center(),
+            ..Default::default()
+        }));
+        s.draw();
+        s.hit("test-1.1 Close as stale");
+        s.hit("test-1.1 Confirm close");
+        let req = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.machines.intent());
+        let req: docket_core::remote::Request = serde_json::from_str(&req).unwrap();
+        assert_eq!(req.op, "close_stale");
+        assert_eq!(req.target, "test-1.1");
+    }
+}
+
+#[test]
+fn far_approval_preview() {
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 920.);
+        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.selected = Some("work_mac".into());
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.limit_fixture(&repo);
+        });
+        s.draw();
+        s.hit("Work approvals");
+        s.hit("Approve all ready");
+        s.hit("Cancel");
+        s.hit("Approve all ready");
+        s.hit("Confirm");
+        let request = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.machines.intent());
+        let r: docket_core::remote::Request = serde_json::from_str(&request).unwrap();
+        assert_eq!(r.project, "project-a");
+        assert_eq!(r.op, "batch_go");
+        assert!(
+            matches!(r.args,docket_core::remote::Args::Batch{scope,ids} if scope=="ready" && ids==["test-1.1"])
+        );
+        s.shell
+            .update(&mut s.app, |shell, _| shell.machines.confirm_work());
+        s.draw();
+        assert!(s.visible("Approved 1 on work_mac"));
+        s.hit("Undo Go");
+        let undo = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.machines.intent());
+        let undo: docket_core::remote::Request = serde_json::from_str(&undo).unwrap();
+        assert_eq!(undo.op, "undo");
+        assert_eq!(undo.version, "post-version");
+        assert!(matches!(undo.args,docket_core::remote::Args::Undo{receipt} if receipt==r.id));
+        assert!(!s.dir.path().join("alpha/.git/docket/go/test-1.1").exists());
+    }
+}
+
+#[test]
+fn far_build_limits() {
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 820.);
+        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.selected = Some("work_mac".into());
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.limit_fixture(&repo);
+        });
+        s.draw();
+        assert!(s.visible("Actions apply to work_mac only."));
+        s.hit("build indicator");
+        s.draw();
+        assert!(s.visible("Global: 10"));
+        s.hit("Global-+");
+        let request = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.machines.intent());
+        let r: docket_core::remote::Request = serde_json::from_str(&request).unwrap();
+        assert_eq!(r.project, "");
+        assert_eq!(r.op, "set_limit");
+        assert_eq!(r.version, "global-token");
+        assert!(matches!(
+            r.args,
+            docket_core::remote::Args::Limit { limit: Some(11) }
+        ));
     }
 }
 

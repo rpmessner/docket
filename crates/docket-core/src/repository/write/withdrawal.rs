@@ -98,96 +98,110 @@ impl Repository {
         Role::Owner: Role,
     ) -> Result<Withdrawal, RepositoryError> {
         let root = self.root.clone();
-        Self::with_store(&root, |dir| {
-            let mut sources = BTreeMap::new();
-            let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(dir))?;
-            let affected = repo.affected(Some(id));
-            let ticket = repo
-                .get(id)
-                .ok_or_else(|| invalid(&root, "Missing ticket"))?;
-            if repo.go_source(id).is_none()
-                || (!park && ticket.own_go().is_none())
-                || self.get(id) != Some(ticket)
-                || self.hashes.get(id) != repo.hashes.get(id)
-            {
-                return Err(invalid(&root, "Approval changed. Review the ticket."));
-            }
-            let park = park || ticket.owner_request().is_some();
-            let inherited = repo.go_source(id).filter(|source| source.id != id).cloned();
-            if inherited
-                .as_ref()
-                .is_some_and(|source| self.get(&source.id) != Some(source))
-            {
-                return Err(invalid(&root, "Epic approval changed. Review the ticket."));
-            }
-            let path = dir.join(crate::store_paths::GO).join(id);
-            let mark = if ticket.owner_request().is_some() {
-                Some(Restore::Reapprove(Box::new(ticket.clone())))
-            } else {
-                ticket
-                    .own_go()
-                    .map(|m| store::encode(&path, m).map(Restore::Original))
-                    .transpose()?
-            };
-            let ticket = repo
-                .tickets
-                .get_mut(id)
-                .ok_or_else(|| invalid(&root, "Missing ticket"))?;
+        Self::with_store(&root, |dir| self.withdraw_locked(dir, id, park, live, ""))
+    }
+
+    pub(super) fn withdraw_locked(
+        &mut self,
+        dir: &std::path::Path,
+        id: &str,
+        park: bool,
+        live: Option<&BTreeSet<String>>,
+        reason: &str,
+    ) -> Result<Withdrawal, RepositoryError> {
+        let root = self.root.clone();
+        let mut sources = BTreeMap::new();
+        let mut repo = Self::load_snapshot(&root, Some(&mut sources), Some(dir))?;
+        let affected = repo.affected(Some(id));
+        let ticket = repo
+            .get(id)
+            .ok_or_else(|| invalid(&root, "Missing ticket"))?;
+        if repo.go_source(id).is_none()
+            || (!park && ticket.own_go().is_none())
+            || self.get(id) != Some(ticket)
+            || self.hashes.get(id) != repo.hashes.get(id)
+        {
+            return Err(invalid(&root, "Approval changed. Review the ticket."));
+        }
+        let park = park || ticket.owner_request().is_some();
+        let inherited = repo.go_source(id).filter(|source| source.id != id).cloned();
+        if inherited
+            .as_ref()
+            .is_some_and(|source| self.get(&source.id) != Some(source))
+        {
+            return Err(invalid(&root, "Epic approval changed. Review the ticket."));
+        }
+        let path = dir.join(crate::store_paths::GO).join(id);
+        let mark = if ticket.owner_request().is_some() {
+            Some(Restore::Reapprove(Box::new(ticket.clone())))
+        } else {
             ticket
-                .set_go(false, Some(Role::Owner))
-                .map_err(|e| io(&root, e))?;
-            if park {
+                .own_go()
+                .map(|m| store::encode(&path, m).map(Restore::Original))
+                .transpose()?
+        };
+        let ticket = repo
+            .tickets
+            .get_mut(id)
+            .ok_or_else(|| invalid(&root, "Missing ticket"))?;
+        ticket
+            .set_go(false, Some(Role::Owner))
+            .map_err(|e| io(&root, e))?;
+        if park {
+            if reason.is_empty() {
                 ticket.add_note("owner", "Backlog");
-                ticket.transition(crate::status::Event::Defer, &crate::status::today());
+            } else {
+                ticket.add_note("owner", &format!("Backlog: {reason}"));
             }
-            let mut changed = repo.reconcile(affected, &format!("Go removed from {id}"));
-            if park {
-                changed.push(id.to_owned());
+            ticket.transition(crate::status::Event::Defer, &crate::status::today());
+        }
+        let mut changed = repo.reconcile(affected, &format!("Go removed from {id}"));
+        if park {
+            changed.push(id.to_owned());
+        }
+        let mut before = BTreeMap::new();
+        for key in &changed {
+            let file = root.join("tickets").join(format!("{key}.md"));
+            let text = sources
+                .get(&file)
+                .ok_or_else(|| invalid(&file, "Missing ticket"))?;
+            before.insert(file, text.clone());
+        }
+        let mut reviewed = changed.clone();
+        if !reviewed.iter().any(|key| key == id) {
+            reviewed.push(id.to_owned());
+        }
+        for key in &reviewed {
+            let seen = self
+                .get(key)
+                .ok_or_else(|| invalid(&root, "Review changed work."))?;
+            available(seen, live)?;
+            if self.hashes.get(key) != repo.hashes.get(key) {
+                return Err(invalid(&root, "Review changed work."));
             }
-            let mut before = BTreeMap::new();
-            for key in &changed {
-                let file = root.join("tickets").join(format!("{key}.md"));
-                let text = sources
-                    .get(&file)
-                    .ok_or_else(|| invalid(&file, "Missing ticket"))?;
-                before.insert(file, text.clone());
-            }
-            let mut reviewed = changed.clone();
-            if !reviewed.iter().any(|key| key == id) {
-                reviewed.push(id.to_owned());
-            }
-            for key in &reviewed {
-                let seen = self
-                    .get(key)
-                    .ok_or_else(|| invalid(&root, "Review changed work."))?;
-                available(seen, live)?;
-                if self.hashes.get(key) != repo.hashes.get(key) {
-                    return Err(invalid(&root, "Review changed work."));
-                }
-            }
-            let saved = repo.save_parking(&changed, &sources)?;
-            if let Some(old) = repo.legacy.get(id) {
-                store::save(&dir.join(crate::store_paths::MIGRATED).join(id), &old.at)
-                    .map_err(|e| saved.rollback(e))?;
-            }
-            store::remove(&path).map_err(|e| saved.rollback(e))?;
-            *self = Self::load_snapshot(&root, None, Some(dir))?;
-            let mark_directory = mark_revision(dir)?;
-            let mut after = Vec::new();
-            if let Some(source) = inherited {
-                reviewed.push(source.id);
-            }
-            for key in reviewed {
-                after.push(self.reviewed_work(&key)?);
-            }
-            Ok(Withdrawal {
-                id: id.to_owned(),
-                root: root.clone(),
-                mark,
-                mark_directory,
-                before,
-                after,
-            })
+        }
+        let saved = repo.save_parking(&changed, &sources)?;
+        if let Some(old) = repo.legacy.get(id) {
+            store::save(&dir.join(crate::store_paths::MIGRATED).join(id), &old.at)
+                .map_err(|e| saved.rollback(e))?;
+        }
+        store::remove(&path).map_err(|e| saved.rollback(e))?;
+        *self = Self::load_snapshot(&root, None, Some(dir))?;
+        let mark_directory = mark_revision(dir)?;
+        let mut after = Vec::new();
+        if let Some(source) = inherited {
+            reviewed.push(source.id);
+        }
+        for key in reviewed {
+            after.push(self.reviewed_work(&key)?);
+        }
+        Ok(Withdrawal {
+            id: id.to_owned(),
+            root: root.clone(),
+            mark,
+            mark_directory,
+            before,
+            after,
         })
     }
 

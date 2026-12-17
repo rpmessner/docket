@@ -190,7 +190,7 @@ pub(super) fn execute(config: &Config, r: &Request) -> Outcome {
     let route = if kind == Kind::Watch {
         config.resolve_pull(root, &snapshot)
     } else {
-        config.resolve(root, &snapshot)
+        config.notices(root, &snapshot).repair(&p).clone()
     };
     let (delivery, notice) = match route.address() {
         None => (Delivery::Local, Notice::None),

@@ -6,6 +6,9 @@ use std::{collections::BTreeSet, io::Read, path::Path};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TicketRow {
+    pub approved_by: Option<String>,
+    pub backlogged: Option<bool>,
+    pub complete: Option<bool>,
     pub id: String,
     pub title: String,
     pub body: String,
@@ -168,6 +171,9 @@ pub fn tickets(repo: &Repository, live: Option<&BTreeSet<String>>) -> Section<Ti
                 )
             });
             TicketRow {
+                approved_by: repo.go_source(&t.id).map(|source| source.id.clone()),
+                backlogged: Some(t.is_backlogged()),
+                complete: Some(crate::work_approval::check(t).gaps.is_empty()),
                 id: t.id.clone(),
                 title: t.title.clone(),
                 body: t.body.clone(),

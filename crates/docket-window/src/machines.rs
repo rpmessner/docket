@@ -9,6 +9,7 @@ mod link;
 mod tests;
 mod transport;
 mod view;
+mod work;
 use crate::Shell;
 use docket_core::remote::{Overview, Project, Section};
 use gpui::{ScrollHandle, prelude::*};
@@ -20,6 +21,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use transport::{Identity, Machine, Problem};
+pub(crate) use work::Work;
 
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq, Debug)]
 enum Tab {
@@ -126,6 +128,13 @@ impl Preferences {
 
 #[derive(Clone)]
 struct Session {
+    limits: crate::builds::State,
+    preview: crate::go::Preview,
+    proposal: Option<String>,
+    linked: Option<String>,
+    expanded: BTreeSet<String>,
+    tools: work::Tools,
+    wakes: crate::wake::far::Track,
     filtering: bool,
     document: Option<view::Document>,
     reader_scroll: ScrollHandle,
@@ -153,6 +162,13 @@ struct Session {
 impl Session {
     fn new(prefs: Preferences) -> Self {
         Self {
+            limits: crate::builds::State::Closed,
+            preview: crate::go::Preview::Off,
+            proposal: None,
+            linked: None,
+            expanded: BTreeSet::new(),
+            tools: work::Tools::default(),
+            wakes: crate::wake::far::Track::default(),
             filtering: false,
             document: None,
             reader_scroll: ScrollHandle::default(),
@@ -243,6 +259,24 @@ impl Session {
 
     fn install(&mut self, mut data: Overview) {
         let now = SystemTime::now();
+        if let Some(key) = &self.prefs.page.project {
+            let version = |d: &Overview| {
+                d.projects
+                    .iter()
+                    .find(|p| &p.key == key)?
+                    .sections
+                    .approvals
+                    .as_ref()
+                    .map(|a| a.version.clone())
+            };
+            if self
+                .data
+                .as_ref()
+                .is_none_or(|old| old.store != data.store || version(old) != version(&data))
+            {
+                self.preview = crate::go::Preview::Off;
+            }
+        }
         self.navigation
             .retain(|_, phase| *phase == action::State::Sent);
         for project in &mut data.projects {
@@ -328,6 +362,9 @@ impl Machines {
         let mut copy = self.clone();
         // The capture renderer owns a different GPUI entity map.
         copy.answers.editors.clear();
+        for session in copy.sessions.values_mut() {
+            session.tools.detach();
+        }
         copy.add.controls = None;
         copy
     }
@@ -517,9 +554,39 @@ impl Shell {
         .detach();
     }
 
+    fn notify_ready(machine: Machine, req: docket_core::remote::Request, cx: &Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let key = machine.key.clone();
+            let id = req.id.clone();
+            let store = req.store.clone();
+            let result = cx
+                .background_spawn(async move {
+                    transport::send(&machine, docket_core::herdr::Far::Notify(&req))
+                })
+                .await;
+            if let Some(receipt) = result
+                && receipt.v == 1
+                && receipt.id == id
+                && receipt.store == store
+            {
+                drop(this.update(cx, |shell, _| {
+                    if let Some(session) = shell.machines.sessions.get_mut(&key) {
+                        session.wakes.finish(&receipt);
+                    }
+                }));
+            }
+        })
+        .detach();
+    }
     fn install_directory(&mut self, routes: Option<Vec<Machine>>, cx: &mut Context<Self>) {
         for (route, generation) in self.machines.observe(routes) {
-            let lookup = self.machines.answers.lookup(&route.key);
+            let mut lookup = self.machines.answers.lookup(&route.key);
+            if let Some(session) = self.machines.sessions.get(&route.key) {
+                lookup.extend(session.wakes.lookup());
+            }
             let tickets = self
                 .machines
                 .sessions
@@ -559,6 +626,25 @@ impl Shell {
                                     data,
                                     cx,
                                 );
+                            }
+                            if session.state == State::Connected
+                                && let Some(data) = &session.data
+                            {
+                                for req in session.wakes.observe(data) {
+                                    if s.model
+                                        .as_ref()
+                                        .is_none_or(|m| m.notifications != Some(false))
+                                        && data
+                                            .projects
+                                            .iter()
+                                            .find(|p| p.key == req.project)
+                                            .and_then(|p| p.sections.approvals.as_ref())
+                                            .is_some_and(|a| a.notifications == Some(true))
+                                    {
+                                        s.alerts.far_ready(&machine.name, &req, cx);
+                                    }
+                                    Self::notify_ready(machine.clone(), req, cx);
+                                }
                             }
                             if s.machines.current() == Some(&key) {
                                 s.load_document(cx);

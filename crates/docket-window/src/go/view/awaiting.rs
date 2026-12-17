@@ -142,6 +142,16 @@ impl Shell {
         })
     }
 
+    fn go_preview(&self) -> &Preview {
+        self.machines.preview().unwrap_or(&self.go.preview)
+    }
+    fn set_preview(&mut self, preview: Preview) {
+        if let Some(slot) = self.machines.preview_mut() {
+            *slot = preview;
+        } else if self.machines.selected.is_none() {
+            self.go.preview = preview;
+        }
+    }
     pub(super) fn go_bar(
         &self,
         t: Theme,
@@ -150,7 +160,13 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let mut actions = line().gap_2();
-        if let Preview::Confirm(preview) = &self.go.preview
+        let target = self.machines.work_control("ready");
+        let state = if target.as_ref().is_some_and(|w| !w.enabled) {
+            kit::State::Disabled
+        } else {
+            kit::State::Rest
+        };
+        if let Preview::Confirm(preview) = self.go_preview()
             && preview == &ids
         {
             let all = Action::All(ids.clone());
@@ -161,37 +177,40 @@ impl Shell {
                     format!("Approve {} ready tickets?", ids.len())
                 })
                 .child(invoke(
-                    kit::primary(t, "confirm-go", "Confirm".into(), kit::State::Rest),
+                    kit::primary(t, "confirm-go", "Confirm".into(), state),
                     cx,
-                    move |s, cx| s.go_action(&all, cx),
+                    move |s, cx| s.routed_go(target.as_ref(), &all, cx),
                 ))
                 .child(invoke(
                     kit::secondary(t, "cancel-go", "Cancel".into(), kit::State::Rest),
                     cx,
                     |s, cx| {
-                        s.go.preview = Preview::Off;
+                        s.set_preview(Preview::Off);
                         cx.notify();
                     },
                 ));
         } else if !ids.is_empty() {
             let selection = ids.clone();
             actions = actions.child(invoke(
-                kit::secondary(t, "all-go", "Approve all ready".into(), kit::State::Rest).on_hover(
+                kit::secondary(t, "all-go", "Approve all ready".into(), state).on_hover(
                     cx.listener(|s, over: &bool, _, cx| {
-                        if !matches!(s.go.preview, Preview::Confirm(_)) {
-                            s.go.preview = if *over { Preview::Hover } else { Preview::Off };
+                        if !matches!(s.go_preview(), Preview::Confirm(_)) {
+                            s.set_preview(if *over { Preview::Hover } else { Preview::Off });
                             cx.notify();
                         }
                     }),
                 ),
                 cx,
                 move |s, cx| {
-                    s.go.preview = Preview::Confirm(selection.clone());
+                    if target.as_ref().is_some_and(|w| !w.enabled) {
+                        return;
+                    }
+                    s.set_preview(Preview::Confirm(selection.clone()));
                     cx.notify();
                 },
             ));
         }
-        if !matches!(&self.go.preview, Preview::Confirm(preview) if preview == &ids) {
+        if !matches!(self.go_preview(), Preview::Confirm(preview) if preview == &ids) {
             let counts = format!(
                 "{} ready · {} not ready",
                 ids.len(),
@@ -206,7 +225,7 @@ impl Shell {
             );
         }
         let mut bar = column().flex_none().px_3().pt_2().child(actions);
-        if !matches!(self.go.preview, Preview::Off) && !ids.is_empty() {
+        if !matches!(self.go_preview(), Preview::Off) && !ids.is_empty() {
             bar = bar.child(
                 div()
                     .id("go-preview")
@@ -238,6 +257,10 @@ impl Shell {
             .hover(Styled::underline)
             .child(GoText.plain(cx, ticket.title.clone()));
         invoke(title, cx, move |s, cx| {
+            if s.machines.selected.is_some() {
+                s.open_far_work(&target, cx);
+                return;
+            }
             if s.decision_transition(Event::Pick, Some(target.clone()))
                 .is_ok()
             {
@@ -247,17 +270,57 @@ impl Shell {
     }
     pub(super) fn go_row(
         &self,
-        repo: &Repository,
+        source: crate::go::Source<'_>,
         (ticket, proposal): (&Ticket, Verdict),
         age: &str,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let id = &ticket.id;
         let go = crate::go::wording(ticket);
 
-        let state = graph::state(repo, ticket, self.live.as_ref());
+        let (repo, state, wait, live) = match source {
+            crate::go::Source::Local(repo) => {
+                let state = graph::state(repo, ticket, self.live.as_ref());
+                (
+                    Some(repo),
+                    state,
+                    wait_line(repo, ticket, state),
+                    self.live.as_ref(),
+                )
+            }
+            crate::go::Source::Far(row) => (
+                None,
+                match row.progress.as_str() {
+                    "Building" => State::Building,
+                    "Ready" => State::Ready,
+                    _ => State::Blocked,
+                },
+                row.hold.clone(),
+                self.machines.far_approvals().and_then(|a| a.live.as_ref()),
+            ),
+        };
         let eligible = go.label.is_none() && proposal.gaps.is_empty();
+        let actions = self.approval_buttons(repo, ticket, eligible, t, cx);
+        self.approval_card(
+            (ticket, proposal),
+            age,
+            (repo, state, wait, live),
+            actions,
+            t,
+            cx,
+        )
+    }
+    fn approval_buttons(
+        &self,
+        repo: Option<&Repository>,
+        ticket: &Ticket,
+        eligible: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let target = self.machines.work_control(&ticket.id);
+        let go = crate::go::wording(ticket);
+        let id = &ticket.id;
         let mut actions = div().flex().flex_wrap().items_center().gap_2();
         if let Some(label) = go.label {
             actions = actions
@@ -272,15 +335,42 @@ impl Shell {
                             t,
                             SharedString::from(format!("mark-{id}")),
                             go.action.into(),
-                            kit::State::Rest,
+                            if target.as_ref().is_some_and(|w| !w.enabled) {
+                                kit::State::Disabled
+                            } else {
+                                kit::State::Rest
+                            },
                         )
                         .map(crate::hit!(format!("mark go {id}"))),
                         cx,
-                        move |s, cx| s.go_action(&mark, cx),
+                        move |s, cx| s.routed_go(target.as_ref(), &mark, cx),
                     ))
                 })
-                .child(Self::park_button(id, (&repo.root, Go), t, cx));
+                .when_some(repo, |d, repo| {
+                    d.child(Self::park_button(id, (&repo.root, Go), t, cx))
+                })
+                .when_some(self.machines.work_control(id), |d, w| {
+                    d.child(w.button("Move to Backlog", "park_ticket", t, cx))
+                });
         }
+        actions
+    }
+    fn approval_card(
+        &self,
+        (ticket, proposal): (&Ticket, Verdict),
+        age: &str,
+        (repo, state, wait, live): (
+            Option<&Repository>,
+            State,
+            Option<String>,
+            Option<&BTreeSet<String>>,
+        ),
+        actions: Div,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let id = &ticket.id;
+        let eligible = crate::go::wording(ticket).label.is_none() && proposal.gaps.is_empty();
         let title = Self::go_title(ticket, t, cx);
         let meta = line()
             .text_xs()
@@ -291,7 +381,7 @@ impl Shell {
                 cx,
                 format!("{id} · {} · {age}", ticket.ticket_type.as_str()),
             ))
-            .when(stale_claim(ticket, self.live.as_ref()), |m| {
+            .when(stale_claim(ticket, live), |m| {
                 m.child(
                     div()
                         .text_color(rgb(t.needs_you))
@@ -306,7 +396,7 @@ impl Shell {
                 card::header(meta, &proposal, t)
             })
             .child(title)
-            .when_some(wait_line(repo, ticket, state), |c, wait| {
+            .when_some(wait, |c, wait| {
                 c.child(
                     div()
                         .truncate()
@@ -317,12 +407,12 @@ impl Shell {
                         }))
                         .text_size(px(11.5))
                         .child(GoText.plain(cx, wait))
-                        .when(state == State::Blocked, |line| {
+                        .when_some(repo.filter(|_| state == State::Blocked), |line, repo| {
                             wait_numbers(line, repo, ticket, t)
                         }),
                 )
             })
-            .when_some(epic(repo, ticket), |c, parent| {
+            .when_some(repo.and_then(|r| epic(r, ticket)), |c, parent| {
                 c.child(
                     div()
                         .truncate()
@@ -339,19 +429,15 @@ impl Shell {
             .py(px(6.))
             .rounded(px(7.))
             .when(
-                eligible && state == State::Ready && !matches!(self.go.preview, Preview::Off),
+                eligible && state == State::Ready && !matches!(self.go_preview(), Preview::Off),
                 |r| r.bg(rgb(t.wash(t.accent, 9))),
             )
             .gap_2()
             .child(detail)
             .child(actions);
-        column()
-            .px_2()
-            .pt_1()
-            .pb_2()
-            .child(row)
-            .when_some(self.park_field(id, (&repo.root, Go), t, cx), |d, f| {
-                d.child(f.px_3().pb_2())
-            })
+        column().px_2().pt_1().pb_2().child(row).when_some(
+            repo.and_then(|r| self.park_field(id, (&r.root, Go), t, cx)),
+            |d, f| d.child(f.px_3().pb_2()),
+        )
     }
 }

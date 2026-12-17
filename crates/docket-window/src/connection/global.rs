@@ -65,7 +65,7 @@ impl Shell {
         self.connections.global_error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (error, global, routes, contacts, config) = cx
+            let (error, global, routes, scopes, contacts, config) = cx
                 .background_spawn(async move {
                     let error = launch(&config, &original, event).err();
                     let snapshot = herdr::window_snapshot();
@@ -73,6 +73,7 @@ impl Shell {
                         error,
                         config.global(&snapshot),
                         config.links(&snapshot),
+                        config.notice_scopes(&snapshot),
                         config.watched_contacts(&snapshot),
                         config,
                     )
@@ -86,6 +87,7 @@ impl Shell {
                     shell.connections.global_error = error;
                     model.global = global;
                     model.routes = routes;
+                    model.scopes = scopes;
                     model.watched_contacts = contacts;
                     shell.wake_ready(cx);
                 }

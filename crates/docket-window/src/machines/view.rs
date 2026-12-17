@@ -268,6 +268,49 @@ impl Shell {
             }));
         self.add_button(kit::group(t).flex_none().child(tabs), t, cx)
     }
+    pub(crate) fn far_work_link(
+        target: &docket_core::stalled::ledger::Target,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        use docket_core::stalled::ledger::Target as Link;
+        let (tab, id, label) = match target {
+            Link::Question(id) => (Tab::Questions, id.clone(), "Open question".into()),
+            Link::Options(id) => (Tab::Questions, id.clone(), "View options".into()),
+            Link::Step(id) => (Tab::Steps, id.clone(), "Open step".into()),
+            Link::Pull(n) => (Tab::Pulls, n.to_string(), format!("Open pull request #{n}")),
+        };
+        kit::secondary(t, "work-link", label, kit::State::Rest).on_click(cx.listener(
+            move |shell, _, _, cx| {
+                let Some(s) = shell.machines.session() else {
+                    return;
+                };
+                let mut page = s.prefs.page.clone();
+                page.tab = tab.clone();
+                shell.machine_page(page, cx);
+                if let Some(s) = shell.machines.session_mut() {
+                    s.linked = Some(id.clone());
+                }
+            },
+        ))
+    }
+    pub(crate) fn open_far_work(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(s) = self.machines.session() else {
+            return;
+        };
+        let mut page = s.prefs.page.clone();
+        let Some(project) = page.project.clone() else {
+            return;
+        };
+        page.tickets.view = Some(super::Finder::List);
+        page.tickets.decisions = false;
+        page.tickets.selection = Some(super::Selection {
+            project,
+            ticket: id.into(),
+            document: None,
+        });
+        self.machine_page(page, cx);
+    }
     fn machine_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.machines.menu = false;
         if let Some(s) = self.machines.session_mut()
@@ -594,9 +637,10 @@ impl Shell {
     }
     fn machine_root(&mut self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.far_editors(t, cx);
-        let editing = self.machines.answers.editors.iter().any(|(k, (_, e))| {
-            Some(&k.machine) == self.machines.current() && e.read(cx).focus.is_focused(window)
-        });
+        let editing = self.machines.prepare_tools(window, cx)
+            || self.machines.answers.editors.iter().any(|(k, (_, e))| {
+                Some(&k.machine) == self.machines.current() && e.read(cx).focus.is_focused(window)
+            });
         let adding = self.machine_form_focused(window, cx);
         let focus = self.desk_focus.get_or_insert_with(|| cx.focus_handle());
         if !editing
@@ -611,10 +655,12 @@ impl Shell {
             focus.focus(window, cx);
         }
         stack()
+            .gap_0()
             .track_focus(focus)
             .capture_key_down(Self::window_key)
             .when(!adding, |root| {
                 root.capture_key_down(cx.listener(Self::machine_key))
+                    .on_key_down(kit::tab_key)
             })
             .size_full()
             .bg(rgb(t.background))
@@ -653,8 +699,26 @@ impl Shell {
         root = root
             .child(header)
             .children(self.machine_form(t, window, cx))
-            .child(self.machine_strip(name, t, cx));
-        self.machine_body(root, name, t, window, cx)
+            .child(self.machine_strip(name, t, cx))
+            .child(
+                line(format!("Actions apply to {name} only."))
+                    .px_3()
+                    .py_1()
+                    .bg(rgb(t.wash(t.identity, 12)))
+                    .text_color(rgb(t.identity)),
+            );
+        let body = self.machine_body(root, name, t, window, cx);
+        if self.machines.menu {
+            return body;
+        }
+        body.when(
+            !self.machines.session().is_some_and(|s| {
+                s.prefs.page.tab == Tab::Go && s.prefs.page.tickets.active().is_none()
+            }),
+            |body| body.children(self.machines.work_feedback(name, t, cx)),
+        )
+        .children(self.work_footer(t, cx))
+        .children(self.limit_controls(t, cx))
     }
 
     fn machine_strip(&self, name: &str, t: Theme, cx: &Context<Self>) -> Div {
@@ -740,7 +804,7 @@ impl Shell {
         }
         root = tickets::panes(root, s, t, cx);
         if let Some(finder) = s.prefs.page.tickets.active() {
-            return tickets::View::new(s, name, t, finder, cx)
+            return tickets::View::new(self, s, name, t, finder, cx)
                 .render(root, window.viewport_size().width >= px(900.));
         }
         self.machine_list(root, s, name, t, cx)
@@ -789,6 +853,9 @@ impl Shell {
             .coordinator_line(s, project.copied(), name, t, cx)
         {
             list = list.child(control);
+        }
+        if s.prefs.page.tab == Tab::Go {
+            list = list.children(self.machines.work_feedback(name, t, cx));
         }
         if matches!(s.prefs.page.tab, Tab::Questions | Tab::Steps) {
             list = list.child(self.machines.unlisted(s, name, t, cx));
@@ -972,7 +1039,9 @@ impl Machines {
                 continue;
             }
             let card = match &d.reviewed {
-                Reviewed::Coordinator { .. } | Reviewed::Pull { .. } => continue,
+                Reviewed::Work { .. } | Reviewed::Coordinator { .. } | Reviewed::Pull { .. } => {
+                    continue;
+                }
                 Reviewed::Question(q) => Shell::far_question(&q.question, name, t, false)
                     .child("Last reviewed · Current question unavailable"),
                 Reviewed::Step { step, .. } => card(
@@ -1131,7 +1200,9 @@ fn section(
             let Some(machine) = m.current() else {
                 return list;
             };
-            for q in data.rows.iter().flatten() {
+            let mut rows: Vec<_> = data.rows.iter().flatten().collect();
+            rows.sort_by_key(|q| s.linked.as_ref() != Some(&q.question.header.id));
+            for q in rows {
                 let key = Target {
                     machine: machine.clone(),
                     project: p.key.clone(),
@@ -1159,51 +1230,68 @@ fn section(
                     "No open GitHub pull requests for this selection on {name}."
                 )));
             }
-            for pull in data.rows.iter().flatten() {
+            let mut rows: Vec<_> = data.rows.iter().flatten().collect();
+            rows.sort_by_key(|p| s.linked.as_ref() != Some(&p.number.to_string()));
+            for pull in rows {
                 list = list.child(m.pull_card(p, pull, name, t, cx));
             }
         }
         Tab::Go => {
             let data = &sections.go;
             list = list.children(failure(s, p, name, "Work approvals", data));
-            for approved in [false, true] {
-                list = list.child(Shell::go_heading(if approved {
-                    "Approved"
-                } else {
-                    "Awaiting approval"
-                }));
-                let mut empty = true;
-                for work in data
-                    .rows
+            if let (Some(a), Some(rows)) = (&sections.approvals, &data.rows)
+                && rows
                     .iter()
-                    .flatten()
-                    .filter(|r| r.approved_by.is_some() == approved)
-                {
-                    empty = false;
-                    let mut item = card(t, &source, format!("{} · {}", work.id, work.title))
-                        .child(format!("P{} · {}", work.priority, work.progress));
-                    if let Some(id) = &work.approved_by {
-                        item = item.child(format!("Approved via {id}"));
-                    }
-                    if let Some(reason) = &work.hold {
-                        item = item.child(format!("Held: {reason}"));
-                    }
-                    if !work.blocked_by.is_empty() {
-                        item = item.child(format!("Blockers: {}", work.blocked_by.join(", ")));
-                    }
-                    list = list.child(item);
-                }
-                if empty && data.error.is_none() {
-                    let message = if approved {
-                        format!("No approved work on {name}. Approvals stay on each machine.")
-                    } else {
-                        format!(
-                            "No tickets need approval on {name}. Questions are on the Questions tab."
-                        )
-                    };
-                    list = list.child(line(message).px_3().text_color(rgb(t.muted)));
-                }
+                    .all(|row| row.ticket().is_some_and(|ticket| ticket.id == row.id))
+            {
+                return list.children(shell.far_go_rows(a, rows, t, cx));
             }
+            return read_only_work(list, data, name, &source, t);
+        }
+    }
+    list
+}
+fn read_only_work(
+    mut list: Div,
+    data: &Section<docket_core::remote::Work>,
+    name: &str,
+    source: &str,
+    t: Theme,
+) -> Div {
+    for approved in [false, true] {
+        list = list.child(Shell::go_heading(if approved {
+            "Approved"
+        } else {
+            "Awaiting approval"
+        }));
+        let mut empty = true;
+        for work in data
+            .rows
+            .iter()
+            .flatten()
+            .filter(|r| r.approved_by.is_some() == approved)
+        {
+            empty = false;
+            let mut item = card(t, source, format!("{} · {}", work.id, work.title))
+                .child(format!("P{} · {}", work.priority, work.progress));
+            if let Some(id) = &work.approved_by {
+                item = item.child(format!("Approved via {id}"));
+            }
+            if let Some(reason) = &work.hold {
+                item = item.child(format!("Held: {reason}"));
+            }
+            if !work.blocked_by.is_empty() {
+                item = item.child(format!("Blockers: {}", work.blocked_by.join(", ")));
+            }
+            list = list.child(item);
+        }
+        if empty && data.error.is_none() {
+            let message = if approved {
+                format!("No approved work on {name}. Approvals stay on each machine.")
+            } else {
+                format!("No tickets need approval on {name}. Questions are on the Questions tab.")
+            };
+            list = list.child(line(message).px_3().text_color(rgb(t.muted)));
         }
     }
     list

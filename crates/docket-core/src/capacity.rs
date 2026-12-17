@@ -23,7 +23,7 @@ pub struct Limits {
     _legacy: BTreeMap<String, u32>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Capacity {
     pub limit: Option<u32>,
     pub running: Option<usize>,
@@ -144,16 +144,31 @@ impl Limits {
     /// # Errors
     /// Refuses malformed config, competing writers and failed publication.
     pub fn set_global(path: &Path, limit: Option<u32>) -> io::Result<Self> {
+        edit_config(path, |doc| Self::write_global(doc, limit)).map(|(limits, _)| limits)
+    }
+
+    pub(crate) fn set_checked(
+        path: &Path,
+        limit: Option<u32>,
+        check: impl FnOnce(Option<u32>) -> io::Result<bool>,
+    ) -> io::Result<(Self, bool)> {
         edit_config(path, |doc| {
-            let builds = table(doc.as_table_mut(), "builds")?;
-            if let Some(value) = limit {
-                builds.insert("global", toml_edit::value(i64::from(value)));
-            } else {
-                builds.remove("global");
+            let prior = toml::from_str::<Settings>(&doc.to_string()).map_err(io::Error::other)?;
+            if !check(prior.builds.global)? {
+                return Ok(false);
             }
-            Ok(true)
+            Self::write_global(doc, limit)
         })
-        .map(|(limits, _)| limits)
+    }
+
+    fn write_global(doc: &mut DocumentMut, limit: Option<u32>) -> io::Result<bool> {
+        let builds = table(doc.as_table_mut(), "builds")?;
+        if let Some(value) = limit {
+            builds.insert("global", toml_edit::value(i64::from(value)));
+        } else {
+            builds.remove("global");
+        }
+        Ok(true)
     }
 }
 

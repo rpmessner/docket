@@ -77,13 +77,7 @@ impl Shell {
             out.push(group("In hand", in_hand, Icon::Layers, t.muted, t));
             out.extend(quiet);
             for (root, rows) in waiting {
-                let key = format!("{} waiting on {root}", rows.len());
-                let (summary, open) = self.disclose(
-                    key.clone(),
-                    div().min_w_0().text_color(rgb(t.muted)).child(key),
-                    t,
-                    cx,
-                );
+                let (summary, open) = self.waiting_group(&root, rows.len(), t, cx);
                 out.push(summary);
                 if open {
                     out.extend(rows.into_iter().map(|(ticket, why)| {
@@ -110,6 +104,21 @@ impl Shell {
         }
         out
     }
+    pub(super) fn waiting_group(
+        &self,
+        root: &str,
+        count: usize,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Div, bool) {
+        let key = format!("{count} waiting on {root}");
+        self.disclose(
+            key.clone(),
+            div().min_w_0().text_color(rgb(t.muted)).child(key),
+            t,
+            cx,
+        )
+    }
     fn quiet_row(
         &self,
         repo: &Repository,
@@ -117,6 +126,19 @@ impl Shell {
         (state, why): (&'static str, Option<String>),
         t: Theme,
         cx: &Context<Self>,
+    ) -> Div {
+        self.work_summary(ticket, (state, why), t, cx, |d| {
+            d.children(self.trial_card(&ticket.id, GoText, t, cx))
+                .child(self.withdrawal_controls(repo, ticket, t, cx))
+        })
+    }
+    pub(super) fn work_summary(
+        &self,
+        ticket: &Ticket,
+        (state, why): (&str, Option<String>),
+        t: Theme,
+        cx: &Context<Self>,
+        details: impl FnOnce(Div) -> Div,
     ) -> Div {
         let small = self.compact_work();
         let id = &ticket.id;
@@ -129,7 +151,7 @@ impl Shell {
                 t.muted
             }))
             .map(crate::hit!(format!("{state} {id}")))
-            .child(state);
+            .child(state.to_owned());
         let content = div()
             .flex()
             .items_center()
@@ -157,8 +179,7 @@ impl Shell {
                     .p_2()
                     .child(Self::go_title(ticket, t, cx))
                     .children(why)
-                    .children(self.trial_card(id, GoText, t, cx))
-                    .child(self.withdrawal_controls(repo, ticket, t, cx)),
+                    .map(details),
             )
         })
     }

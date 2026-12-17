@@ -30,6 +30,20 @@ enum Adjustment {
 struct Disabled;
 
 impl Adjustment {
+    fn context(self) -> &'static str {
+        match self {
+            Self::Decrease => "LimitDecrease",
+            Self::Increase => "LimitIncrease",
+            Self::Clear => "LimitClear",
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Decrease => "Decrease",
+            Self::Increase => "Increase",
+            Self::Clear => "Clear",
+        }
+    }
     fn apply(self, limit: Option<u32>) -> Result<Option<u32>, Disabled> {
         match self {
             Self::Decrease => limit.and_then(|n| n.checked_sub(1)).map(Some),
@@ -58,12 +72,22 @@ fn label(capacity: &Capacity) -> String {
 
 impl Shell {
     pub(super) fn build_indicator(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        let model = self.model.as_ref()?;
-        let repo = self.repo()?;
-        let capacity =
-            model
-                .limits
-                .capacity(repo.prefix(), repo.repo_limit, self.builds.as_deref());
+        let far = self.machines.selected.is_some();
+        let (capacity, state) = if far {
+            (
+                self.machines.far_approvals()?.capacity.clone()?,
+                self.machines.far_limits()?,
+            )
+        } else {
+            let model = self.model.as_ref()?;
+            let repo = self.repo()?;
+            (
+                model
+                    .limits
+                    .capacity(repo.prefix(), repo.repo_limit, self.builds.as_deref()),
+                self.limits,
+            )
+        };
         let text = label(&capacity);
         let compact = self.compact_footer();
         let title = capacity
@@ -80,15 +104,20 @@ impl Shell {
             },
             kit::Kind::Menu,
             t.accent,
-            (self.limits == State::Open).into(),
+            (state == State::Open).into(),
         )
         .map(crate::hit!("build indicator"))
         .aria_label(title)
         .when(compact, |b| b.px(px(3.)))
         .when(capacity.limit.is_none(), |b| b.text_color(rgb(t.colors[0])))
         .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(detail.clone(), t)).into())
-        .on_click(cx.listener(|shell, _, _, cx| {
-            shell.change_limit(Event::Toggle, None, None, cx);
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            if far {
+                shell.machines.toggle_limits();
+                cx.notify();
+            } else {
+                shell.change_limit(Event::Toggle, None, None, cx);
+            }
         }));
         let waiting = capacity.running.is_none() || capacity.remaining == Some(0);
         Some(
@@ -117,6 +146,9 @@ impl Shell {
         value: Option<u32>,
         cx: &mut Context<Self>,
     ) {
+        if self.machines.selected.is_some() {
+            return;
+        }
         let Ok(next) = step(self.limits, event) else {
             return;
         };
@@ -170,6 +202,14 @@ impl Shell {
     }
 
     fn build_limit(&self, prefix: Option<&str>) -> Option<u32> {
+        if self.machines.selected.is_some() {
+            let work = self.machines.far_approvals()?;
+            return if prefix.is_some() {
+                work.repo.value
+            } else {
+                work.global.as_ref()?.value
+            };
+        }
         match prefix {
             Some(_) => self.repo()?.repo_limit,
             None => self.model.as_ref()?.limits.global,
@@ -177,10 +217,19 @@ impl Shell {
     }
 
     pub(super) fn limit_controls(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        if self.limits == State::Closed {
-            return None;
-        }
-        let prefix = self.repo()?.prefix();
+        let prefix = if self.machines.selected.is_some() {
+            if self.machines.far_limits()? == State::Closed {
+                return None;
+            }
+            let work = self.machines.far_approvals()?;
+            work.capacity.as_ref()?;
+            work.prefix.as_deref()
+        } else {
+            if self.limits == State::Closed {
+                return None;
+            }
+            self.repo()?.prefix()
+        };
         // The rows contain independent controls, not a single menu_row action.
         let mut row = kit::menu_panel(t)
             .tab_group()
@@ -234,12 +283,13 @@ impl Shell {
             ("Clear", Adjustment::Clear),
         ] {
             let prefix = key.map(str::to_owned);
-            let enabled = change.apply(limit).is_ok();
-            let action = match change {
-                Adjustment::Decrease => "Decrease",
-                Adjustment::Increase => "Increase",
-                Adjustment::Clear => "Clear",
-            };
+            let far = self.machines.selected.is_some();
+            let target = self
+                .machines
+                .work_control(if key.is_some() { "limit" } else { "global" });
+            let enabled =
+                change.apply(limit).is_ok() && (!far || target.as_ref().is_some_and(|w| w.enabled));
+            let action = change.label();
             let name = format!("{action} {scope} build limit");
             let button = kit::secondary(
                 t,
@@ -254,11 +304,26 @@ impl Shell {
             .px(px(7.))
             .min_w(px(32.))
             .map(crate::hit!(format!("{scope}-{title}")))
+            .key_context(change.context())
             .aria_label(name.clone())
             .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(name.clone(), t)).into());
             group = group.child(if enabled {
                 button.on_click(
                     cx.listener(move |shell, click: &gpui::ClickEvent, window, cx| {
+                        if far {
+                            if let Some(target) = &target
+                                && shell.machines.far_limits() == Some(State::Open)
+                                && let Ok(value) = change.apply(limit)
+                            {
+                                target.send(
+                                    shell,
+                                    "set_limit",
+                                    docket_core::remote::Args::Limit { limit: value },
+                                    cx,
+                                );
+                            }
+                            return;
+                        }
                         // Several clicks can use the same frame's listener.
                         let prefix = prefix.as_deref();
                         if let Ok(value) = change.apply(shell.build_limit(prefix)) {
@@ -282,7 +347,8 @@ impl Shell {
             });
         }
         let mut row = div().child(group);
-        if let Some((failed, message)) = &self.limit_error
+        if self.machines.selected.is_none()
+            && let Some((failed, message)) = &self.limit_error
             && failed.as_deref() == key
         {
             row = row.child(

@@ -456,12 +456,13 @@ impl Shell {
                     Ok(None) => continue,
                     Err(_) => break,
                 };
-                let (global, routes, watched_contacts, builds) = cx
+                let (global, routes, scopes, watched_contacts, builds) = cx
                     .background_spawn(async move {
                         let snapshot = docket_core::herdr::window_snapshot();
                         (
                             config.global(&snapshot),
                             config.links(&snapshot),
+                            config.notice_scopes(&snapshot),
                             config.watched_contacts(&snapshot),
                             snapshot,
                         )
@@ -478,10 +479,12 @@ impl Shell {
                             && (changed
                                 || model.global != global
                                 || model.routes != routes
+                                || model.scopes != scopes
                                 || model.watched_contacts != watched_contacts)
                         {
                             model.global = global;
                             model.routes = routes;
+                            model.scopes = scopes;
                             model.watched_contacts = watched_contacts;
                             shell.wake_ready(cx);
                             shell.check_ended(cx);
