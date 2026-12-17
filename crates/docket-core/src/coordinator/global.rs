@@ -148,6 +148,11 @@ impl Config {
                     ),
                 };
             }
+            if t.scope().is_some() {
+                return Global::Conflict {
+                    fix: format!("{address} has a scope. Remove it from the global coordinator."),
+                };
+            }
             if !legacy
                 && self
                     .repos
@@ -180,10 +185,14 @@ impl Config {
                 };
             }
         }
+        Self::global_history(snapshot)
+    }
+
+    fn global_history(snapshot: &Snapshot) -> Global {
         if let Some((address, t)) = snapshot
             .finished
             .iter()
-            .filter(|(_, t)| role(t) == Role::Global)
+            .filter(|(_, t)| role(t) == Role::Global && t.scope().is_none())
             .max_by_key(|(_, t)| t.finished_ms)
             && let (Some(exit @ (129 | 143)), Some(when)) = (t.exit_code, t.finished_ms)
         {
