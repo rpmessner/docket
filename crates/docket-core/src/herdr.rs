@@ -10,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod mac;
+
 #[derive(Deserialize)]
 struct Listing {
     terminals: Vec<Summary>,
@@ -359,10 +361,14 @@ pub fn isolate_client(client: Option<&std::path::Path>) -> io::Result<()> {
     Ok(())
 }
 
-fn client() -> io::Result<Command> {
+fn client(deadline: Instant) -> io::Result<Command> {
+    remaining(deadline)?;
     match FIXTURE.get() {
         Some(Some(path)) if path.is_absolute() => Ok(Command::new(path)),
-        None if !cfg!(test) => Ok(Command::new("hc")),
+        None if !cfg!(test) => match docket_platform::herdr::desktop_path()? {
+            Some(path) => mac::client(&path, deadline),
+            None => Ok(Command::new("hc")),
+        },
         _ => Err(io::ErrorKind::PermissionDenied.into()),
     }
 }
@@ -371,7 +377,7 @@ fn client() -> io::Result<Command> {
 /// # Errors
 /// Returns an error on failed execution, timeout, oversized or invalid JSON.
 pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Result<T> {
-    run(client()?.args(args), deadline, None)
+    run(client(deadline)?.args(args), deadline, None)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -389,7 +395,7 @@ pub enum Far<'a> {
 /// # Errors
 /// Refuses invalid names, failed commands, oversize replies and timeouts.
 pub fn far<T: DeserializeOwned>(name: &str, deadline: Instant, op: Far<'_>) -> io::Result<T> {
-    far_command(&mut client()?, name, deadline, op)
+    far_command(&mut client(deadline)?, name, deadline, op)
 }
 
 fn far_command<T: DeserializeOwned>(
@@ -454,7 +460,7 @@ pub fn add_machine(name: &str, target: &str) -> io::Result<()> {
     let end = Instant::now()
         .checked_add(Duration::from_secs(20))
         .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
-    add_with(client()?, name, target, end)
+    add_with(client(end)?, name, target, end)
 }
 
 fn add_with(mut command: Command, name: &str, target: &str, deadline: Instant) -> io::Result<()> {
