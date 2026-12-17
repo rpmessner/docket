@@ -48,6 +48,25 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn proposal_replayed(
+        &mut self,
+        root: &Path,
+        problem: &Arc<Incomplete>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (root.to_owned(), problem.id.clone());
+        let request = self.backlog.requests.entry(key).or_insert_with(|| Request {
+            problem: Arc::clone(problem),
+            state: State::Unreachable,
+        });
+        if request.problem == *problem
+            && let Ok(next) = step(request.state, Event::Delivered)
+        {
+            request.state = next.to;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn proposal_result(
         &mut self,
         root: PathBuf,

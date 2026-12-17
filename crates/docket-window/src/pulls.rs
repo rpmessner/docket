@@ -136,6 +136,20 @@ pub(super) struct Feed {
     pub(super) path: Option<OsString>,
 }
 impl Feed {
+    pub(super) fn current_advisory(&self, root: &Path, url: &str, head: &str, check: &str) -> bool {
+        self.listings
+            .get(root)
+            .and_then(|c| c.rows.as_ref())
+            .is_some_and(|rows| {
+                rows.iter().any(|p| {
+                    p.url == url && {
+                        p.head_ref_oid == head
+                            && p.issues()
+                                .any(|c| c.advisory && c.failure().is_some() && c.label() == check)
+                    }
+                })
+            })
+    }
     pub(super) fn advisory_sent(&mut self, key: (String, String, String)) {
         self.advisory.insert(key, true);
     }
@@ -579,6 +593,13 @@ impl Shell {
                     self.pulls.advisory.entry(key.clone())
                 {
                     entry.insert(false);
+                    if self
+                        .wakes
+                        .get(root)
+                        .is_some_and(|r| r.reserved_advisory(&key))
+                    {
+                        continue;
+                    }
                     let (pull, head, check) = key;
                     Self::wake_pull(
                         root,
