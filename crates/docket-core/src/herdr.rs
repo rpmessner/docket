@@ -288,10 +288,11 @@ pub fn stopped_addresses() -> io::Result<BTreeSet<String>> {
         state: State,
         status: Option<String>,
     }
+    let hc = snapshot_client()?;
     let deadline = Instant::now()
-        .checked_add(Duration::from_millis(250))
+        .checked_add(Duration::from_secs(2))
         .ok_or(io::ErrorKind::TimedOut)?;
-    let history: History = query(&["ls", "--all", "--json"], deadline)?;
+    let history: History = snapshot_query(&hc, &["ls", "--all", "--json"], deadline)?;
     Ok(history
         .terminals
         .into_iter()
