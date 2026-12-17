@@ -1,17 +1,15 @@
 """Local executor for `docket updater table --json`. No scheduler or network.
 
-The enrollment adapter provisions stable links through root/current and supplies
-latest() (authenticated Target, None on revocation, raise if offline). Components
+Each worker captures one local grant. The polling adapter supplies latest()
+(authenticated Target, None on revocation, raise if offline). Components
 stage(checkout, generation) and verify(generation, target) include role-specific
 bindings and probes. Window.observe() returns Open, Closed or Busy; relaunch and
-running take a pinned generation directory and must raise on failure. A click
+running take a pinned generation directory (None for restored legacy entry
+points) and must raise on failure. A click
 handler owns preservation and exclusive access to its managed window throughout
 click(). Call launched() on the first launch following an on-disk activation.
 """
-from contextlib import contextmanager
 from dataclasses import dataclass
-import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,7 +20,9 @@ import sys
 import tempfile
 import uuid
 
-from mac.install import install, install_lock, installed_cli
+from enrollment import consent_lock, grant, identity, locked_install, read, validate, write
+from mac.install import install, installed_cli
+from managed import bind, check_bindings, inventory, manifest, prepare, register, rollback_bindings
 
 
 @dataclass(frozen=True)
@@ -43,35 +43,6 @@ class Waiting(Exception):
 
 class RollbackFailed(Exception):
     pass
-
-
-def read(path):
-    return json.loads(path.read_text())
-
-
-def write(path, data):
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', delete=False) as file:
-        json.dump(data, file)
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(file.name, path)
-
-
-def inventory(folder):
-    files = {}
-    for path in folder.rglob('*'):
-        if path.is_symlink():
-            raise ValueError('linked component')
-        if path.is_dir() or path == folder / 'receipt.json':
-            continue
-        if not path.is_file():
-            raise ValueError('invalid component')
-        digest = hashlib.sha256()
-        with path.open('rb') as file:
-            for chunk in iter(lambda: file.read(1024 * 1024), b''):
-                digest.update(chunk)
-        files[str(path.relative_to(folder))] = [path.stat().st_mode, digest.hexdigest()]
-    return files
 
 
 def build(source, folder, target, components):
@@ -109,9 +80,9 @@ class Updater:
         self.components, self.window = components, window
         if not root.is_absolute() or not source.is_absolute():
             raise ValueError('absolute local paths required')
+        self.token = grant(root)
         self.current = root / 'current'
         self.pending = root / 'pending.json'
-        self.cli = Path.home() / '.cargo/bin/docket'
         self.state = 'NotEnrolled'
         self.candidate = None
         self.failure = None
@@ -126,35 +97,24 @@ class Updater:
             self.retry_seconds = 0
         if 'Discard' in effects or 'Cancel' in effects:
             if self.candidate is not None:
-                shutil.rmtree(self.candidate)
+                if self.candidate.exists():
+                    shutil.rmtree(self.candidate)
                 self.candidate = None
         return effects
 
-    @contextmanager
-    def locked(self):
-        # Mac manual installs lock bin. Raw Linux `cargo install` locks the
-        # live root's crate metadata. Staged Cargo writes a different root.
-        if self.cli.parent.resolve() != self.cli.parent:
-            raise ValueError('redirected cargo root')
-        with install_lock(self.cli.parent):
-            metadata = self.cli.parent.parent / '.crates.toml'
-            if sys.platform == 'darwin':
-                yield
-                return
-            fd = os.open(metadata, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                yield
-            finally:
-                os.close(fd)
+    def authorized(self):
+        return self.token is not None and grant(self.root) == self.token
 
     def bindings(self):
-        links = {self.cli: self.current / 'bin/docket'}
-        if sys.platform == 'darwin':
-            links[Path.home() / 'Applications/Docket.app'] = self.current / 'Docket.app'
-        for link, destination in links.items():
-            if link.parent.resolve() != link.parent or not link.is_symlink() or link.readlink() != destination:
-                raise ValueError('unsafe install binding')
+        data = manifest(self.root)
+        active = self.active()
+        if active is None:
+            if data['bindings'] or data['current']:
+                raise ValueError('missing selector')
+            return
+        if active.name != data['current'] or not data['bindings'] or active.name not in data['builds']:
+            raise ValueError('unmanaged selector')
+        check_bindings(self.root, data['bindings'])
 
     def generation(self, name):
         if name is None:
@@ -174,6 +134,8 @@ class Updater:
     def verify(self, folder, target):
         if self.generation(folder.name) != folder:
             raise ValueError('redirected generation')
+        if identity(folder / 'receipt.json') != manifest(self.root)['builds'].get(folder.name):
+            raise ValueError('generation receipt changed')
         receipt = read(folder / 'receipt.json')
         if receipt['target'] != vars(target) or inventory(folder) != receipt['files']:
             raise ValueError('generation changed')
@@ -201,19 +163,25 @@ class Updater:
             old = self.generation(txn['previous'])
             if self.active() not in (old, self.generation(txn['next'])):
                 raise ValueError('unexpected active generation')
+            data = manifest(self.root)
+            if txn.get('migration'):
+                rollback_bindings(self.root, txn['migration'])
+                data['bindings'] = None
             self.select(old)
+            data['current'] = txn['previous']
+            write(self.root / 'install.json', data)
             if old is not None:
                 self.bindings()
                 self.verify(old, Target(**read(old / 'receipt.json')['target']))
-                if reopen and txn['relaunch']:
-                    self.window.relaunch(old)
-                    self.window.running(old)
+            if reopen and txn['relaunch']:
+                self.window.relaunch(old)
+                self.window.running(old)
             self.pending.unlink()
         except Exception as error:
             raise RollbackFailed('rollback failed') from error
 
     def launched(self):
-        with self.locked():
+        with locked_install():
             self.validate_root()
             if self.pending.exists():
                 try:
@@ -229,16 +197,24 @@ class Updater:
                     self.restore()
                     raise
 
-    def activate(self, effects, target):
+    def activate(self, effects, target, migration):
         old = self.active()
         if 'Swap' not in effects or 'Verify' not in effects:
             raise ValueError('incompatible activation')
         folder = self.candidate
         txn = dict(previous=old.name if old else None, next=folder.name, target=vars(target),
                    relaunch='Relaunch' in effects, on_disk=False)
+        data = manifest(self.root)
+        if old is None:
+            txn['migration'], content = migration
         write(self.pending, txn)
         self.candidate = None
         self.select(folder)
+        if old is None:
+            data['bindings'] = txn['migration']
+            bind(self.root, data['bindings'], content)
+        data['current'] = folder.name
+        write(self.root / 'install.json', data)
         if txn['relaunch']:
             self.window.relaunch(folder)
         self.bindings()
@@ -262,7 +238,9 @@ class Updater:
 
     def run(self, click):
         self.failure = self.blocker = None
-        # The local adapter returns None without polling if consent is absent.
+        if not self.authorized():
+            self.step('Revoke')
+            return self.state
         # A failed receipt read is retryable, including on the very first poll.
         if self.candidate is None:
             self.step('Consent' if self.state == 'NotEnrolled' else 'Poll')
@@ -275,9 +253,12 @@ class Updater:
         if target is None:
             self.step('Revoke')
             return self.state
-        with self.locked():
+        with locked_install():
             try:
-                self.check(click, target)
+                if not self.authorized():
+                    self.step('Revoke')
+                else:
+                    self.check(click, target)
             except RollbackFailed:
                 self.step('Failed')
                 raise
@@ -293,16 +274,16 @@ class Updater:
             return self.state
 
     def validate_root(self):
-        if (self.root.resolve() != self.root or self.root.stat().st_mode & 0o077
-                or self.root.stat().st_uid != os.getuid() or self.pending.is_symlink()):
+        validate(self.root)
+        if self.pending.is_symlink():
             raise ValueError('unsafe generation root')
 
     def check(self, click, target):
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.validate_root()
-        self.bindings()
         if self.pending.exists() and not read(self.pending)['on_disk']:
             self.restore()
+        self.bindings()
         old = self.active()
         event = 'Newer'
         if old is not None:
@@ -333,12 +314,13 @@ class Updater:
             self.candidate = self.root / ('build-' + uuid.uuid4().hex)
             self.candidate.mkdir(mode=0o700)
             build(self.source, self.candidate, target, self.components)
+            register(self.candidate)
             self.finish(target, False)
 
     def finish(self, target, click):
         self.verify(self.candidate, target)
         self.bindings()
-        latest = self.latest()
+        latest = self.latest() if self.authorized() else None
         if latest is None:
             self.step('Revoke')
             return
@@ -348,16 +330,25 @@ class Updater:
             self.stage(latest, self.step('Newer'))
             return
         observed = self.window.observe()
-        if click and observed == 'Open' and self.active() is None:
-            raise ValueError('no managed running generation')
-        if observed == 'Closed':
-            self.activate(self.step('Closed'), target)
-        elif observed == 'Busy':
-            self.step('Busy')
-        elif observed == 'Open':
-            if click:
-                self.activate(self.step('Click'), target)
-            elif self.state == 'Building':
-                self.step('Open')
-        else:
-            raise ValueError('unknown window state')
+        if not self.authorized():
+            self.step('Revoke')
+            return
+        migration = None
+        if self.active() is None and (observed == 'Closed' or (click and observed == 'Open')):
+            migration = prepare(self.root, self.candidate)
+            if observed == 'Open' and not migration[0]['previous']:
+                raise ValueError('no managed running generation')
+        with consent_lock(self.root):
+            if not self.authorized():
+                self.step('Revoke')
+            elif observed == 'Closed':
+                self.activate(self.step('Closed'), target, migration)
+            elif observed == 'Busy':
+                self.step('Busy')
+            elif observed == 'Open':
+                if click:
+                    self.activate(self.step('Click'), target, migration)
+                elif self.state == 'Building':
+                    self.step('Open')
+            else:
+                raise ValueError('unknown window state')
