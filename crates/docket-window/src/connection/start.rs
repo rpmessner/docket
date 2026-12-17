@@ -153,6 +153,9 @@ fn run_launcher(
     let output = run(launcher, COMMAND_TIMEOUT)?;
     let stderr = std::str::from_utf8(&output.stderr).unwrap_or("Launcher returned invalid UTF-8");
     if !output.status.success() {
+        if matches!(target, Target::Initiative(_)) && output.status.code() == Some(2) {
+            return Err("Update coordinator-start to manage initiatives.".into());
+        }
         if root.is_none() && output.status.code() == Some(2) {
             return Err("Update coordinator-start to manage the global coordinator.".into());
         }

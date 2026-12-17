@@ -51,6 +51,7 @@ case "$1 $2" in
  'ls --json')
    printf '{"terminals":[{"address":"t44","state":"live"}'
    for n in 41 42 43 45 46; do
+     test "$n" != 41 || test ! -f "$TMPDIR/lost" || continue
      test "$n" != 42 || test ! -f "$TMPDIR/absent" || continue
      test "$n" != 46 || test -f "$TMPDIR/started" || continue
      printf ',{"address":"t%s","state":"live"}' "$n"
@@ -184,7 +185,7 @@ fn selection_and_progress() {
     s.hit("tile-docket-v2z");
     s.draw();
     assert_eq!(s.state().epic.as_deref(), Some("docket-v2z"));
-    s.bounds("Covered by the repo coordinator");
+    s.bounds("shown Covered by the repo coordinator");
     s.shell
         .update(&mut s.app, |shell, _| shell.start_in_flight());
     s.draw();
@@ -196,8 +197,12 @@ fn selection_and_progress() {
     assert!(!s.visible("scope name"));
     s.hit("tile-docket-dnc.37");
     s.draw();
-    s.bounds("Own coordinator · Live");
+    s.bounds("shown Own coordinator · Live");
     s.bounds("scope action");
+    fs::File::create_new(env::temp_dir().join("lost")).unwrap();
+    s.hit("scope action");
+    s.draw();
+    s.bounds("Coordinator changed. Check Herdr.");
     assert!(!env::temp_dir().join("action").exists());
 }
 
@@ -215,14 +220,32 @@ fn captures() {
         ("line", 1198., 2),
         ("coverage", 658., 3),
         ("coverage", 1198., 4),
+        ("line", 658., 2),
+        ("line", 1198., 1),
+        ("coverage", 658., 4),
+        ("coverage", 1198., 3),
+        ("compact", 480., 4),
         ("lanes", 658., 0),
         ("absent", 658., 3),
     ] {
+        let name = match (view, width, i) {
+            ("line", 658., 2) => "ended",
+            ("line", 1198., 1) => "live",
+            ("coverage", 658., 4) => "conflict",
+            ("coverage", 1198., 3) => "start",
+            _ => view,
+        };
         if env::var_os("INITLINE_OUT").is_some() {
             let mut before = fixture(view, width, i, true);
-            shot(&mut before, &format!("{view}-{width}-before"), width);
+            shot(&mut before, &format!("{name}-{width}-before"), width);
         }
         let mut s = fixture(view, width, i, false);
+        shot(&mut s, &format!("{name}-{width}-after"), width);
+        if view == "compact" {
+            for label in ["Own coordinator", "Ended", "Two coordinators", "Covered"] {
+                s.bounds(&format!("shown {label}"));
+            }
+        }
         let footer = s.bounds("footer panel");
         if view == "lanes" {
             s.bounds("cover docket-m8p");
@@ -259,32 +282,35 @@ fn captures() {
                             && badge.right() <= tile.right()
                             && tile.top() <= badge.top()
                             && badge.bottom() <= tile.bottom()
-                            && tile.bottom() <= footer.top()
+                            && (view == "compact" || tile.bottom() <= footer.top())
                     );
                 }
             }
         }
-        shot(&mut s, &format!("{view}-{width}-after"), width);
         if view == "absent" {
-            s.bounds("No coordinator");
+            s.bounds("shown No coordinator");
         }
         if matches!(view, "line" | "coverage") && i != 4 {
-            s.hit("scope action");
-            s.draw();
-            let root = s.dir.path().join("docket");
-            let expect = if i == 1 { " --expect t41" } else { "" };
-            assert_eq!(
-                fs::read_to_string(env::temp_dir().join("action")).unwrap(),
-                format!(
-                    "--scope docket-{} --focus{expect} {}\n",
-                    DATA[i].0,
-                    root.display()
-                )
-            );
-            s.bounds("Own coordinator · Live");
-            if i != 1 {
-                fs::remove_file(env::temp_dir().join("started")).unwrap();
-            }
+            verify_action(&mut s, i);
         }
+    }
+}
+
+fn verify_action(s: &mut Session, i: usize) {
+    s.hit("scope action");
+    s.draw();
+    let root = s.dir.path().join("docket");
+    let expect = if i == 1 { " --expect t41" } else { "" };
+    assert_eq!(
+        fs::read_to_string(env::temp_dir().join("action")).unwrap(),
+        format!(
+            "--scope docket-{} --focus{expect} {}\n",
+            DATA[i].0,
+            root.display()
+        )
+    );
+    s.bounds("shown Own coordinator · Live");
+    if i != 1 {
+        fs::remove_file(env::temp_dir().join("started")).unwrap();
     }
 }

@@ -66,6 +66,7 @@ impl Item for Project {
         let number = self.id.as_ref().map(|id| {
             div()
                 .flex()
+                .when(badge.is_some(), Styled::flex_wrap)
                 .items_center()
                 .gap_1()
                 .min_w_0()

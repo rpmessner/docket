@@ -450,14 +450,10 @@ impl Shell {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
                 let (config, ids) = match this.update(cx, |shell, _| {
-                    shell.model.as_ref().map(|m| {
-                        let ids = m
-                            .initiatives
-                            .iter()
-                            .map(|(root, links)| (root.clone(), links.keys().cloned().collect()))
-                            .collect::<Vec<_>>();
-                        (m.routing.clone(), ids)
-                    })
+                    shell
+                        .model
+                        .as_ref()
+                        .map(|m| (m.routing.clone(), m.initiative_ids.clone()))
                 }) {
                     Ok(Some(config)) => config,
                     Ok(None) => continue,
@@ -469,12 +465,7 @@ impl Shell {
                         (
                             config.global(&snapshot),
                             config.links(&snapshot),
-                            ids.into_iter()
-                                .map(|(root, ids)| {
-                                    let links = config.initiative_links(&root, ids, &snapshot);
-                                    (root, links)
-                                })
-                                .collect(),
+                            ids.observe(&config, &snapshot),
                             config.notice_scopes(&snapshot),
                             config.watched_contacts(&snapshot),
                             snapshot,

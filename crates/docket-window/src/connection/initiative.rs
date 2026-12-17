@@ -6,7 +6,7 @@ use docket_core::{
     Repository,
     coordinator::{
         Route,
-        link::{Event, Link, State, step},
+        link::{Effect, Event, Link, State, step},
     },
 };
 use gpui::{Div, div, prelude::*, px, rgb};
@@ -60,7 +60,68 @@ fn coverage(route: &Route, state: State, repo: bool) -> Coverage {
     Coverage { label, action }
 }
 
+// Keep the full label's intrinsic width for flex layout. Only the final slot knows
+// what remains after the ticket number, counts, action and build controls.
+fn fitted(
+    id: impl Into<gpui::ElementId>,
+    full: String,
+    short: &'static str,
+    t: Theme,
+) -> gpui::Stateful<Div> {
+    let tip = full.clone();
+    let measure = div().opacity(0.).child(full.clone());
+    let text = gpui::canvas(
+        move |bounds, window, cx| {
+            let style = window.text_style();
+            let line = window.text_system().shape_line(
+                full.clone().into(),
+                style.font_size.to_pixels(window.rem_size()),
+                &[style.to_run(full.len())],
+                None,
+            );
+            let shown = if line.width <= bounds.size.width {
+                full
+            } else {
+                short.to_owned()
+            };
+            let mut label = div()
+                .w(bounds.size.width)
+                .truncate()
+                .map(crate::hit!(format!("shown {shown}")))
+                .child(shown)
+                .into_any_element();
+            label.prepaint_as_root(
+                bounds.origin,
+                bounds.size.map(gpui::AvailableSpace::Definite),
+                window,
+                cx,
+            );
+            label
+        },
+        |_, mut label, window, cx| label.paint(window, cx),
+    )
+    .absolute()
+    .inset_0();
+    div()
+        .id(id)
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .aria_label(tip.clone())
+        .tooltip(move |_, cx| cx.new(|_| super::Tip(tip.clone(), t)).into())
+        .child(measure)
+        .child(text)
+}
+
 impl Coverage {
+    fn short(&self) -> &'static str {
+        match self.label {
+            "Covered by the repo coordinator" => "Covered",
+            "Own coordinator · Live" => "Own coordinator",
+            label => label.split_once(" · ").map_or(label, |(short, _)| short),
+        }
+    }
+
     fn color(&self, t: Theme) -> u32 {
         match self.action.map(|(_, event)| event) {
             Some(Event::Focus) => t.colors[1],
@@ -93,7 +154,8 @@ impl Shell {
         Some(
             div()
                 .flex()
-                .flex_none()
+                .min_w_0()
+                .max_w_full()
                 .items_center()
                 .gap_1()
                 .px(px(6.))
@@ -104,7 +166,12 @@ impl Shell {
                 .line_height(px(19.))
                 .whitespace_nowrap()
                 .child(Icon::Terminal.draw(13., color))
-                .child(coverage.label)
+                .child(fitted(
+                    gpui::SharedString::from(format!("coverage-{ticket}")),
+                    coverage.label.into(),
+                    coverage.short(),
+                    t,
+                ))
                 .map(crate::hit!(format!("cover {id}"))),
         )
     }
@@ -135,8 +202,10 @@ impl Shell {
         let key = (link.main.clone(), id.to_owned());
         let mut action = coverage.action;
         let mut summary = coverage.label.to_owned();
+        let mut fit = true;
         if let Some(pending) = self.connections.scoped_pending.get(&key) {
             action = None;
+            fit = false;
             summary = if *pending == State::Starting {
                 "Starting coordinator…"
             } else {
@@ -148,6 +217,7 @@ impl Shell {
         } else if let Some((route, error)) = self.connections.scoped_errors.get(&key)
             && route == &link.route
         {
+            fit = false;
             summary.clone_from(error);
         } else if let Some(ended) = &link.ended {
             summary = summary.replacen(
@@ -160,6 +230,11 @@ impl Shell {
             action = None;
             summary.push_str(" · Launcher needed. Set coordinator_start.");
         }
+        let summary = if fit {
+            fitted("scope-summary", summary, coverage.short(), t)
+        } else {
+            super::message("scope-summary", summary, t, cx)
+        };
         let root = root.to_owned();
         let id = id.to_owned();
         let original = link.clone();
@@ -181,7 +256,7 @@ impl Shell {
                                 .map(crate::hit!("scope name")),
                         )
                         .child(
-                            super::message("scope-summary", summary, t, cx)
+                            summary
                                 .text_color(rgb(coverage.color(t)))
                                 .map(crate::hit!("scope summary")),
                         ),
@@ -225,6 +300,9 @@ impl Shell {
             .copied()
             .unwrap_or_else(|| link.state(false));
         let Ok(next) = step(state, event) else { return };
+        if !matches!(next.effects, [Effect::Launch | Effect::FocusTerminal]) {
+            return;
+        }
         let Some(command) = model.routing.launcher(root) else {
             return;
         };
@@ -256,11 +334,9 @@ impl Shell {
                         *current = observed;
                     }
                     if let Err(reason) = result {
-                        let message = if reason.split_whitespace().any(|word| {
-                            docket_core::remote::terminal_id(
-                                word.trim_matches(|c: char| !c.is_ascii_alphanumeric()),
-                            ) && word.chars().any(|c| c.is_ascii_digit())
-                        }) {
+                        let message = if reason.starts_with("Terminal ")
+                            || reason.starts_with("Herdr did not confirm ")
+                        {
                             "Coordinator changed. Check Herdr.".into()
                         } else {
                             reason
