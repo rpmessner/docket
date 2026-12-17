@@ -1,4 +1,6 @@
+use super::super::text_line;
 use super::{Project, Selection, View, line, row, stack, status};
+use crate::selection::Pane::{Reader, Title};
 use docket_core::remote::TicketRow;
 use gpui::{Div, prelude::*, px, rgb};
 
@@ -43,19 +45,20 @@ impl View<'_> {
         drawer = drawer
             .child(
                 row()
-                    .child(line(ticket.id.clone()).text_color(rgb(t.accent)))
+                    .child(text_line(Title, self.cx, ticket.id.clone()).text_color(rgb(t.accent)))
                     .child(t.pill(t.color(ink)).child(state))
-                    .child(format!("P{}", ticket.priority))
+                    .child(Title.plain(self.cx, format!("P{}", ticket.priority)))
                     .child(gpui::div().flex_1())
                     .child(button),
             )
             .child(
-                line(ticket.title.clone())
+                text_line(Title, self.cx, ticket.title.clone())
                     .text_size(px(20.))
                     .font_weight(gpui::FontWeight::SEMIBOLD),
             );
         if let Some((name, version)) = &sel.document {
-            drawer = drawer.child(line(name.clone()).text_color(rgb(t.identity)));
+            drawer =
+                drawer.child(text_line(Reader, self.cx, name.clone()).text_color(rgb(t.identity)));
             if !ticket
                 .documents
                 .iter()
@@ -69,7 +72,7 @@ impl View<'_> {
             }
             let doc = self.s.document.as_ref().filter(|d| d.matches(self.s, sel));
             return match doc.and_then(|d| d.result.as_ref()) {
-                Some(Ok(text)) => prose(drawer, text),
+                Some(Ok(text)) => self.prose(drawer, text),
                 Some(Err(reason)) => {
                     drawer.child(self.warning(format!("Unavailable on {}: {reason}", self.machine)))
                 }
@@ -81,7 +84,10 @@ impl View<'_> {
             };
         }
         if !ticket.blocked_by.is_empty() {
-            drawer = drawer.child(format!("Blocked by {}", ticket.blocked_by.join(", ")));
+            drawer = drawer.child(Reader.plain(
+                self.cx,
+                format!("Blocked by {}", ticket.blocked_by.join(", ")),
+            ));
         }
         for value in [
             ticket.parent.as_ref(),
@@ -91,9 +97,10 @@ impl View<'_> {
         .into_iter()
         .flatten()
         {
-            drawer = drawer.child(line(value.clone()).text_color(rgb(t.muted)));
+            drawer =
+                drawer.child(text_line(Reader, self.cx, value.clone()).text_color(rgb(t.muted)));
         }
-        prose(drawer.child(self.documents(ticket, sel)), &ticket.body)
+        self.prose(drawer.child(self.documents(ticket, sel)), &ticket.body)
     }
 
     fn documents(&self, ticket: &TicketRow, sel: &Selection) -> Div {
@@ -131,18 +138,18 @@ impl View<'_> {
         }
         links
     }
-}
 
-// Deliberately inert: the local prose component resolves relative paths locally.
-fn prose(mut drawer: Div, text: &str) -> Div {
-    for paragraph in text.split("\n\n") {
-        drawer = drawer.child(
-            line(paragraph.to_owned())
-                .text_size(px(16.))
-                .line_height(px(26.))
-                .mt_2()
-                .flex_none(),
-        );
+    // Deliberately inert: the local prose component resolves relative paths locally.
+    fn prose(&self, mut drawer: Div, text: &str) -> Div {
+        for paragraph in text.split("\n\n") {
+            drawer = drawer.child(
+                text_line(Reader, self.cx, paragraph.to_owned())
+                    .text_size(px(16.))
+                    .line_height(px(26.))
+                    .mt_2()
+                    .flex_none(),
+            );
+        }
+        drawer
     }
-    drawer
 }
