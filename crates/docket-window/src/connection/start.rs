@@ -89,6 +89,26 @@ pub(super) fn invoke(
     expected: Option<&str>,
     fresh: bool,
 ) -> Result<String, String> {
+    let reply = run_launcher(command, root, expected, fresh, false)?;
+    if root.is_none() && !reply.starts_with("global: ") {
+        return Err("Launcher did not confirm the global coordinator.".into());
+    }
+    if let Some(target) = expected {
+        return focus_reply(&reply, target);
+    }
+    start_reply(&reply)
+        .filter(|_| !fresh || reply.lines().count() == 1)
+        .map(str::to_owned)
+        .ok_or_else(|| "Start command did not report a terminal address. Check Herdr.".into())
+}
+
+fn run_launcher(
+    command: &Path,
+    root: Option<&Path>,
+    expected: Option<&str>,
+    fresh: bool,
+    pair: bool,
+) -> Result<String, String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let directory = executable
         .parent()
@@ -103,6 +123,8 @@ pub(super) fn invoke(
     );
     if root.is_none() {
         launcher.arg("--global");
+    } else if pair {
+        launcher.arg("--pair");
     }
     launcher.arg("--focus");
     if let Some(address) = expected {
@@ -134,17 +156,41 @@ pub(super) fn invoke(
     if stderr.contains("herdr-app unavailable") {
         return Err("Herdr app unavailable. Check the terminal in Herdr.".into());
     }
-    let reply = std::str::from_utf8(&output.stdout).map_err(|e| e.to_string())?;
-    if root.is_none() && !reply.starts_with("global: ") {
-        return Err("Launcher did not confirm the global coordinator.".into());
+    String::from_utf8(output.stdout).map_err(|e| e.to_string())
+}
+
+// Live roles are printed before newly launched ones, so chat may come first.
+fn pair_reply(reply: &str) -> Option<(&str, &str)> {
+    let mut lines = reply.lines();
+    let mut confirmation = || {
+        let line = lines.next()?;
+        let (name, detail) = line.rsplit_once(": ")?;
+        let address = if let Some(history) = detail
+            .strip_prefix("last coordinator ")
+            .or_else(|| detail.strip_prefix("last chat "))
+        {
+            let (old, ended) = history.split_once(" ended by ")?;
+            if !ended.starts_with("hang-up at ") && !ended.starts_with("termination at ") {
+                return None;
+            }
+            let next = lines.next()?.strip_prefix(name)?.strip_prefix(": ")?;
+            next.strip_prefix(&format!("resumed {old} at "))
+                .or_else(|| next.strip_prefix("started at "))?
+        } else {
+            start_reply(line)?
+        };
+        (!name.is_empty() && docket_core::remote::terminal_id(address)).then_some((name, address))
+    };
+    let (a, first) = confirmation()?;
+    let (b, second) = confirmation()?;
+    if lines.next().is_some() || first == second {
+        return None;
     }
-    if let Some(target) = expected {
-        return focus_reply(reply, target);
+    if b.strip_suffix("-chat") == Some(a) {
+        Some((first, second))
+    } else {
+        (a.strip_suffix("-chat") == Some(b)).then_some((second, first))
     }
-    start_reply(reply)
-        .filter(|_| !fresh || reply.lines().count() == 1)
-        .map(str::to_owned)
-        .ok_or_else(|| "Start command did not report a terminal address. Check Herdr.".into())
 }
 
 fn launch(
@@ -191,16 +237,39 @@ fn launch(
         );
     }
     let fresh = confirmed.effects.contains(&Effect::LaunchFresh);
-    let address = match invoke(command, Some(root), expected, fresh) {
-        Ok(a) => a,
-        Err(e) => return (read(), Err(e)),
+    // A partial launch may have left a usable coordinator. Never start a
+    // second one or follow a replacement for the one the owner selected.
+    let fallback = |reason: String| {
+        let observed = read();
+        if let Some(link) = &observed
+            && link.main == before.main
+            && let Some(address) = link.route.own_address()
+            && expected.is_none_or(|target| target == address)
+            && let Err(error) = invoke(command, Some(root), Some(address), false)
+            && error != reason
+        {
+            return (read(), Err(format!("{reason} · {error}")));
+        }
+        (observed, Err(reason))
     };
+    let reply = match run_launcher(command, Some(root), expected, fresh, true) {
+        Ok(reply) => reply,
+        Err(reason) => return fallback(reason),
+    };
+    let Some((address, chat)) = pair_reply(&reply) else {
+        return fallback(UPDATE.into());
+    };
+    if expected.is_some_and(|target| target != address) {
+        return (read(), Err("Coordinator changed. Check Herdr.".into()));
+    }
     let started = Instant::now();
     loop {
         let Some(link) = read() else {
             return (None, Err(Route::NotConfigured.to_string()));
         };
-        if link.route.own_address() == Some(&address)
+        if link.main == before.main
+            && link.route.own_address() == Some(address)
+            && link.chat.as_deref() == Some(chat)
             && (expected.is_some() || matches!(link.route, Route::Label { .. }))
         {
             return (Some(link), Ok(()));
@@ -212,6 +281,9 @@ fn launch(
             return (Some(link), Err(format!("Terminal {address} is gone.")));
         }
         if started.elapsed() >= APPEARANCE_TIMEOUT {
+            if link.route.own_address() == Some(address) && link.chat.as_deref() != Some(chat) {
+                return fallback(format!("Terminal {chat} is gone."));
+            }
             return (
                 Some(link),
                 Err(format!(
@@ -302,6 +374,25 @@ mod tests {
             assert_eq!(start_reply(&format!("{first}\n{suffix}")), None);
         }
         assert_eq!(start_reply("noise\nalpha: started at t2"), None);
+    }
+
+    #[test]
+    fn pair_matches_roles_even_when_only_chat_survived() {
+        for reply in [
+            "alpha-chat: already running at t2\nalpha: started at t1",
+            "alpha: already running at t1\nalpha-chat: last chat t8 ended by termination at 12:34\nalpha-chat: resumed t8 at t2",
+        ] {
+            assert_eq!(pair_reply(reply), Some(("t1", "t2")));
+        }
+        for suffix in [
+            "",
+            "beta-chat: started at t2",
+            "alpha-chat: started at t1",
+            "alpha-chat: started at peer/t2",
+            "alpha-chat: started at t2\nextra",
+        ] {
+            assert_eq!(pair_reply(&format!("alpha: started at t1\n{suffix}")), None);
+        }
     }
 
     #[test]

@@ -213,6 +213,7 @@ impl Machines {
             group: "alpha".into(),
             launch_enabled: true,
             presence,
+            chat: None,
             covered: None,
             warning: None,
             candidates,
