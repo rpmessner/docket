@@ -303,8 +303,7 @@ fn incomplete_proposal_is_refused_not_pending() {
     assert_eq!(ticket(root), text);
 }
 
-#[test]
-fn ready_delivery_rechecks_route_and_membership_and_pastes_once() {
+fn notice_machine() -> tempfile::TempDir {
     let tmp = machine();
     let root = tmp.path();
     let checkout = root.join("sample project");
@@ -322,15 +321,25 @@ fn ready_delivery_rechecks_route_and_membership_and_pastes_once() {
     )
     .unwrap();
     for (name, script) in [
-        ("gh", "#!/bin/sh\necho '[]'\n"),
+        (
+            "gh",
+            r#"#!/bin/sh
+case "$*" in
+'pr view '*) cat "$HOME/result" ;;
+*'--state closed'*) if test -f "$HOME/result"; then echo '['; cat "$HOME/result"; echo ']'; else echo '[]'; fi ;;
+*) echo '[]' ;;
+esac
+"#,
+        ),
         (
             "hc",
             r#"#!/bin/sh
 case "$1 $2" in
 'ls --all') echo '{"terminals":[]}' ;;
-'ls --json') echo '{"terminals":[{"address":"t9","state":"live"}]}' ;;
+'ls --json') if test -f "$HOME/scoped"; then echo '{"terminals":[{"address":"t9","state":"live"},{"address":"t8","state":"live"}]}'; else echo '{"terminals":[{"address":"t9","state":"live"}]}'; fi ;;
+'get t8') printf '{"address":"t8","name":"initiative","state":"live","cwd":"%s/sample project","labels":{"role":"coordinator","scope":"app-1"},"status":{"app":"pi","state":"idle"},"foreground":{"name":"pi"}}' "$HOME" ;;
 'get t9') printf '{"address":"t9","name":"desk","state":"live","cwd":"%s/sample project","labels":{"role":"coordinator"},"status":{"app":"pi","state":"idle"},"foreground":{"name":"pi"}}' "$HOME" ;;
-'send --json') echo "$*" >> "$HOME/pastes"; echo '{}' ;;
+'send --json') echo "$*" >> "$HOME/pastes"; test ! -f "$HOME/uncertain" || exit 1; echo '{}' ;;
 *) exit 1 ;;
 esac
 "#,
@@ -340,6 +349,157 @@ esac
         seed(&path, script).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     }
+    tmp
+}
+
+const URL: &str = "https://github.com/demo/sample/pull/42";
+
+fn outcome_request(root: &Path, op: &str) -> Request {
+    seed(root.join("result"), format!(r#"{{
+        "url":"{URL}","number":42,"headRefName":"feat/app-1","headRefOid":"abc","baseRefName":"main",
+        "title":"Fix","body":"","isDraft":false,"files":[],"state":"{}","closedAt":"2026-12-18T12:00:00Z"
+    }}"#, op.to_uppercase())).unwrap();
+    let data = read(root, &[]);
+    let project = data.projects.first().unwrap();
+    let rows = project
+        .sections
+        .outcomes
+        .as_ref()
+        .unwrap()
+        .rows
+        .as_ref()
+        .unwrap();
+    let row = rows.first().unwrap();
+    assert_eq!(row.url, URL);
+    assert_eq!(row.op, op);
+    Request {
+        v: 1,
+        store: data.store,
+        project: project.key.clone(),
+        id: remote::random_id().unwrap(),
+        version: row.version.clone().unwrap(),
+        target: URL.into(),
+        op: op.into(),
+        args: Args::OutcomeUrl { url: URL.into() },
+    }
+}
+
+fn notify(root: &Path, req: &Request) -> Outcome {
+    let send = || -> remote::Receipt {
+        serde_json::from_slice(&super::run(
+            root,
+            "notify",
+            &serde_json::to_vec(req).unwrap(),
+        ))
+        .unwrap()
+    };
+    let reply = send();
+    assert_eq!(
+        send().outcome,
+        Outcome::Duplicate {
+            original: Box::new(reply.clone())
+        }
+    );
+    reply.outcome
+}
+
+#[test]
+fn merged_wakes_once_with_url() {
+    let tmp = notice_machine();
+    let root = tmp.path();
+    let req = outcome_request(root, "merged");
+    assert!(matches!(
+        notify(root, &req),
+        Outcome::Confirmed {
+            notice: remote::Notice::Delivered,
+            ..
+        }
+    ));
+    assert_eq!(
+        fs::read_to_string(root.join("pastes")).unwrap(),
+        format!("send --json --if idle t9 [docket] merged: {URL}\n")
+    );
+}
+
+#[test]
+fn closed_rechecks_github_and_sends_closed() {
+    let tmp = notice_machine();
+    let root = tmp.path();
+    let stale = outcome_request(root, "merged");
+    let closed = outcome_request(root, "closed");
+    assert!(matches!(notify(root, &stale), Outcome::Changed { .. }));
+    assert!(matches!(
+        notify(root, &closed),
+        Outcome::Confirmed {
+            notice: remote::Notice::Delivered,
+            ..
+        }
+    ));
+    assert_eq!(
+        fs::read_to_string(root.join("pastes")).unwrap(),
+        format!("send --json --if idle t9 [docket] closed: {URL}\n")
+    );
+}
+
+#[test]
+fn uncertain_outcome_is_not_retried() {
+    let tmp = notice_machine();
+    let root = tmp.path();
+    let req = outcome_request(root, "merged");
+    seed(root.join("uncertain"), "").unwrap();
+    let result = notify(root, &req);
+    assert!(
+        matches!(
+            result,
+            Outcome::Confirmed {
+                notice: remote::Notice::Unknown,
+                ..
+            }
+        ),
+        "{result:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("pastes"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn merged_rechecks_initiative_route_without_pasting_to_merger() {
+    let tmp = notice_machine();
+    let root = tmp.path();
+    let path = root.join("sample project/tickets/app-1.md");
+    seed(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("type: task", "type: epic"),
+    )
+    .unwrap();
+    let stale = outcome_request(root, "merged");
+    seed(root.join("scoped"), "").unwrap();
+    assert!(matches!(notify(root, &stale), Outcome::Changed { .. }));
+    let fresh = outcome_request(root, "merged");
+    assert!(matches!(
+        notify(root, &fresh),
+        Outcome::Confirmed {
+            notice: remote::Notice::Delivered,
+            ..
+        }
+    ));
+    assert_eq!(
+        fs::read_to_string(root.join("pastes")).unwrap(),
+        format!("send --json --if idle t8 [docket] merged: {URL}\n")
+    );
+}
+
+#[test]
+fn ready_delivery_rechecks_route_and_membership_and_pastes_once() {
+    let tmp = notice_machine();
+    let root = tmp.path();
     save(root, "mark_go", "app-1", Args::Empty {});
     let data = read(root, &[]);
     let p = data.projects.first().unwrap();

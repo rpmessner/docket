@@ -2,7 +2,7 @@
 id: docket-8i6.3
 title: "Notices are never dropped"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-8i6
 blocked_by: ["docket-8i6.2"]

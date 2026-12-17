@@ -10,6 +10,69 @@ fn scoped(s: &Session) {
     .unwrap();
 }
 
+fn restart(s: &mut Session) {
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model = None;
+        shell.wakes.clear();
+    });
+    reload(s, None);
+}
+
+#[test]
+fn offline_restart() {
+    if !isolated("scoped::offline_restart") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    reload(&mut s, None);
+    let root = s.dir.path().join("alpha");
+    approve_epic(&root);
+    reload(&mut s, None);
+    reload(&mut s, None);
+    assert!(s.state().coordinator_warnings[&root].contains("waiting"));
+    assert_eq!(messages(), "");
+    scoped(&s);
+    restart(&mut s);
+    reload(&mut s, None);
+    restart(&mut s);
+    fs::remove_file(env::temp_dir().join("scoped")).unwrap();
+    restart(&mut s);
+    scoped(&s);
+    reload(&mut s, None);
+    assert_eq!(
+        messages(),
+        "send --json --if working t41 [docket] ready: test-1.1\n"
+    );
+}
+
+#[test]
+fn offline_claim() {
+    if !isolated("scoped::offline_claim") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    reload(&mut s, None);
+    let root = s.dir.path().join("alpha");
+    approve_epic(&root);
+    reload(&mut s, None);
+    restart(&mut s);
+    assert!(s.state().coordinator_warnings[&root].contains("waiting"));
+    docket_core::Repository::write(&root, |repo| {
+        let mut ticket = repo.get("test-1.1").unwrap().clone();
+        ticket.transition(docket_core::status::Event::Start, "");
+        Ok(ticket)
+    })
+    .unwrap();
+    scoped(&s);
+    restart(&mut s);
+    reload(&mut s, None);
+    assert_eq!(messages(), "");
+    let receipt = fs::read_to_string(root.join(".git/docket/notices.json")).unwrap();
+    assert!(receipt.contains("ticket already claimed"), "{receipt}");
+}
+
 #[test]
 fn ready_and_exit() {
     if !isolated("scoped::ready_and_exit") {
@@ -102,9 +165,40 @@ fn uncertain_is_not_retried_at_repo() {
     reload(&mut s, None);
     fs::File::create(env::temp_dir().join("ended-a")).unwrap();
     reload(&mut s, None);
+    restart(&mut s);
+    fs::remove_file(env::temp_dir().join("ended-a")).unwrap();
     reload(&mut s, None);
     assert_eq!(messages().lines().count(), 1);
     assert!(messages().contains("t41 [docket] ready: test-1.1"));
+}
+
+#[test]
+fn offline_decisions() {
+    if !isolated("scoped::offline_decisions") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    reload(&mut s, None);
+    let root = s.dir.path().join("alpha");
+    for parent in [Some("test-1".into()), None] {
+        docket_core::Repository::write(&root, |repo| {
+            super::super::proposed_task(repo, "Remember tab".into(), parent)
+        })
+        .unwrap();
+    }
+    reload(&mut s, None);
+    restart(&mut s);
+    assert_eq!(messages(), "");
+    assert!(s.state().coordinator_warnings[&root].contains("waiting"));
+    scoped(&s);
+    reload(&mut s, None);
+    reload(&mut s, None);
+    restart(&mut s);
+    let sent = messages();
+    assert!(sent.contains("t41 [docket] needs your decision"), "{sent}");
+    assert!(sent.contains("t99 [docket] needs your decision"));
+    assert_eq!(sent.lines().count(), 2);
 }
 
 #[test]
