@@ -125,6 +125,8 @@ if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi;
 esac"#,
     );
     fs::rename(bin.join("gh"), bin.join("hc")).expect("hc");
+    stub(bin, r#"test "$*" = status && test ! -f "$TMPDIR/app-down""#);
+    fs::rename(bin.join("gh"), bin.join("herdr-app")).expect("app");
 }
 
 fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
@@ -2599,6 +2601,21 @@ fi"#,
         s.hit("Start coordinator");
         watch_shot(&mut s, &format!("connected-{width}"));
         fs::remove_file(bin.join("chat")).expect("chat started");
+        let mut expected_path = env::var("PATH").unwrap();
+        if docket_platform::herdr::desktop_path().unwrap().is_some() {
+            use std::fmt::Write as _;
+            write!(
+                expected_path,
+                ":{}/.local/bin:/opt/homebrew/bin:/usr/local/bin",
+                bin.display()
+            )
+            .unwrap();
+            fs::File::create(bin.join("app-down")).unwrap();
+            s.hit("Focus");
+            s.bounds("Herdr app unavailable. Check the terminal in Herdr.");
+            assert!(!bin.join("chat").exists());
+            fs::remove_file(bin.join("app-down")).unwrap();
+        }
         s.hit("Focus");
         assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
         let exe = env::current_exe().unwrap();
@@ -2607,7 +2624,7 @@ fi"#,
             format!(
                 "{}:{}\n{}\n",
                 exe.parent().unwrap().display(),
-                env::var("PATH").unwrap(),
+                expected_path,
                 exe.display()
             )
         );

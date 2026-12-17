@@ -19,6 +19,63 @@ fn restart(s: &mut Session) {
 }
 
 #[test]
+fn mac_focus_is_independent_of_live_labels_and_wake() {
+    if !isolated("scoped::mac_focus_is_independent_of_live_labels_and_wake") {
+        return;
+    }
+    let mut s = Session::open();
+    scoped(&s);
+    let bin = env::temp_dir();
+    let path = bin.as_os_str();
+    assert!(crate::connection::app_running(path));
+    fs::File::create(bin.join("app-down")).unwrap();
+    assert!(!crate::connection::app_running(path));
+    stub(s.dir.path(), "echo '[]'");
+    reload(&mut s, None);
+    approve_epic(&s.dir.path().join("alpha"));
+    reload(&mut s, None);
+    reload(&mut s, None);
+    assert_eq!(
+        messages(),
+        "send --json --if working t41 [docket] ready: test-1.1\n"
+    );
+    fs::File::create(bin.join("build")).unwrap();
+    let snapshot = docket_core::herdr::snapshot().unwrap();
+    assert!(docket_core::herdr::building_ids(&snapshot.builds).contains("test-1.1"));
+    fs::remove_file(bin.join("app-down")).unwrap();
+    assert!(crate::connection::app_running(path));
+    restart(&mut s);
+    assert_eq!(
+        messages(),
+        "send --json --if working t41 [docket] ready: test-1.1\n"
+    );
+}
+
+#[test]
+fn missing_hc_keeps_local_answer_after_restart() {
+    if !isolated("scoped::missing_hc_keeps_local_answer_after_restart") {
+        return;
+    }
+    let mut s = Session::open();
+    fs::remove_file(env::temp_dir().join("hc")).unwrap();
+    assert_eq!(
+        docket_core::herdr::snapshot().unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    let (store, id) = s.ask(None);
+    s.hit("Questions");
+    s.hit("Accept");
+    s.app.run_until_parked();
+    restart(&mut s);
+    assert_eq!(s.state().machine, "Local");
+    assert_eq!(
+        store.show(&id).unwrap().header.answer,
+        Some(docket_core::question::Action::Accept)
+    );
+    assert_eq!(messages(), "");
+}
+
+#[test]
 fn offline_restart() {
     if !isolated("scoped::offline_restart") {
         return;
