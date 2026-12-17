@@ -86,6 +86,94 @@ fn board_filters_survive_install_and_more_opens_all_closed_children() {
     assert_eq!(s.state().selection.as_deref(), Some("test-1.7"));
 }
 #[test]
+fn command_window_shortcuts_work_with_nothing_focused() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static HID: AtomicBool = AtomicBool::new(false);
+    static MINIMIZED: AtomicBool = AtomicBool::new(false);
+    HID.store(false, Ordering::SeqCst);
+    MINIMIZED.store(false, Ordering::SeqCst);
+
+    let mut s = Session::sized(1200., 800.);
+    // GPUI's TestPlatform leaves hide() and minimize() unimplemented!();
+    // overriding those two hooks confirms cmd-h and cmd-m reach the window interceptor without focus.
+    s.app.update(|cx| {
+        cx.set_global(docket_platform::KeyMap::Command);
+        cx.set_global(crate::view::WindowOps {
+            hide: |_| HID.store(true, Ordering::SeqCst),
+            minimize: |_| MINIMIZED.store(true, Ordering::SeqCst),
+            ..crate::view::WindowOps::default()
+        });
+    });
+    // Focus an unmounted handle so dispatch_path collapses to [root_node_id()]
+    // (the same state after closing a focused editor/popover or when no view holds focus).
+    let _detached = s
+        .app
+        .update_window(s.handle.into(), |_, w, cx| {
+            let detached = cx.focus_handle();
+            detached.focus(w, cx);
+            detached
+        })
+        .expect("focus");
+    for key in ["cmd-q", "cmd-h", "cmd-m", "cmd-w"] {
+        let result = s
+            .app
+            .update_window(s.handle.into(), |_, w, cx| {
+                w.dispatch_event(
+                    PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke: Keystroke::parse(key).expect("key"),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                )
+            })
+            .expect("event");
+        assert!(!result.propagate, "{key} should be handled without focus");
+        assert!(result.default_prevented, "{key} should prevent default");
+    }
+    assert!(HID.load(Ordering::SeqCst), "cmd-h should hide");
+    assert!(MINIMIZED.load(Ordering::SeqCst), "cmd-m should minimize");
+    assert!(s.app.update(|cx| cx.windows().is_empty()));
+}
+
+#[test]
+fn command_history_and_selection_copy_work_without_focus() {
+    let mut s = Session::sized(1200., 800.);
+    s.app.update(|cx| {
+        cx.set_global(docket_platform::KeyMap::Command);
+        docket_platform::copy_text(cx, "before");
+    });
+    let start = s.text_at("Read me", 0);
+    let end = s.text_at("Read me", 6);
+    s.select_text(start, end);
+    // Focus an unmounted handle so dispatch_path collapses to [root_node_id()].
+    let _detached = s
+        .app
+        .update_window(s.handle.into(), |_, w, cx| {
+            let detached = cx.focus_handle();
+            detached.focus(w, cx);
+            detached
+        })
+        .expect("focus");
+    s.list_key("cmd-c");
+    assert_eq!(s.clipboard().as_deref(), Some("Read m"));
+    s.hit("Timeline");
+    let _detached = s
+        .app
+        .update_window(s.handle.into(), |_, w, cx| {
+            let detached = cx.focus_handle();
+            detached.focus(w, cx);
+            detached
+        })
+        .expect("focus");
+    s.list_key("cmd-[");
+    assert_eq!(s.state().tickets, "Dashboard");
+    s.list_key("cmd-]");
+    assert_eq!(s.state().tickets, "Timeline");
+}
+
+#[test]
 fn command_close_and_quit_reach_the_window_from_search() {
     let mut s = Session::open();
     s.hit("List");

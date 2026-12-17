@@ -62,7 +62,7 @@ pub(super) struct Form {
 }
 
 impl Form {
-    fn open(&self) -> bool {
+    pub(super) fn open(&self) -> bool {
         matches!(self.state, State::Editing | State::Failed | State::Checking)
     }
     fn ready(&self) -> bool {

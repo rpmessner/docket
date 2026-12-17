@@ -11,6 +11,33 @@ pub(super) use strip::Strip;
 
 pub(super) const STALLED_TIP: &str = "See Decisions → Work approvals → Stuck.";
 
+#[derive(Clone, Copy)]
+pub(crate) struct WindowOps {
+    pub(crate) close: fn(&mut Window),
+    pub(crate) quit: fn(&gpui::App),
+    pub(crate) hide: fn(&gpui::App),
+    pub(crate) minimize: fn(&Window),
+}
+
+impl gpui::Global for WindowOps {}
+
+impl Default for WindowOps {
+    fn default() -> Self {
+        Self {
+            close: Window::remove_window,
+            quit: gpui::App::quit,
+            hide: gpui::App::hide,
+            minimize: Window::minimize_window,
+        }
+    }
+}
+
+impl WindowOps {
+    fn current(cx: &gpui::App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+}
+
 fn row() -> Div {
     div().flex().items_center().gap_2()
 }
@@ -671,14 +698,71 @@ impl Shell {
         )
         .absolute()
     }
+    pub(crate) fn bind_shortcuts(shell: gpui::WeakEntity<Self>, cx: &mut gpui::App) {
+        cx.intercept_keystrokes(|e, w, cx| {
+            let Some(shortcut) = docket_platform::shortcut(cx, &e.keystroke) else {
+                return;
+            };
+            let ops = WindowOps::current(cx);
+            match shortcut {
+                docket_platform::Shortcut::Close => (ops.close)(w),
+                docket_platform::Shortcut::Quit => (ops.quit)(cx),
+                docket_platform::Shortcut::Hide => (ops.hide)(cx),
+                docket_platform::Shortcut::Minimize => (ops.minimize)(w),
+                docket_platform::Shortcut::SelectAll
+                | docket_platform::Shortcut::Copy
+                | docket_platform::Shortcut::Cut
+                | docket_platform::Shortcut::Paste
+                | docket_platform::Shortcut::History(_) => return,
+            }
+            cx.stop_propagation();
+            w.prevent_default();
+        })
+        .detach();
+        cx.observe_keystrokes(move |e, w, cx| {
+            if docket_platform::KeyMap::current(cx) != docket_platform::KeyMap::Command {
+                return;
+            }
+            let handled = shell
+                .update(cx, |s, cx| {
+                    let shortcut = if s.machines.selected.is_some() {
+                        docket_platform::remote_shortcut(cx, &e.keystroke)
+                    } else {
+                        docket_platform::shortcut(cx, &e.keystroke)
+                    };
+                    match shortcut {
+                        Some(docket_platform::Shortcut::Copy) => s.copy_selection_action(cx),
+                        Some(docket_platform::Shortcut::History(direction)) => {
+                            s.history_action(direction, cx)
+                        }
+                        Some(
+                            docket_platform::Shortcut::SelectAll
+                            | docket_platform::Shortcut::Cut
+                            | docket_platform::Shortcut::Paste
+                            | docket_platform::Shortcut::Close
+                            | docket_platform::Shortcut::Quit
+                            | docket_platform::Shortcut::Hide
+                            | docket_platform::Shortcut::Minimize,
+                        )
+                        | None => false,
+                    }
+                })
+                .unwrap_or(false);
+            if handled {
+                cx.stop_propagation();
+                w.prevent_default();
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn window_key(e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut gpui::App) {
-        match docket_platform::shortcut(cx, &e.keystroke) {
-            Some(docket_platform::Shortcut::Close) => w.remove_window(),
-            Some(docket_platform::Shortcut::Quit) => cx.quit(),
-            _ => return,
+        if docket_platform::shortcut(cx, &e.keystroke)
+            .is_some_and(docket_platform::Shortcut::is_window)
+        {
+            cx.stop_propagation();
+            w.prevent_default();
         }
-        cx.stop_propagation();
-        w.prevent_default();
     }
 
     fn rail_decision(&self) -> bool {

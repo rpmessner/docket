@@ -512,6 +512,20 @@ impl Shell {
         cx.stop_propagation();
         true
     }
+    pub(super) fn copy_selection_action(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.machines.add_open()
+            || self.picker.open()
+            || self.popup.open()
+            || self.selection.span.is_none()
+        {
+            return false;
+        }
+        if let Some(text) = self.selection.text() {
+            docket_platform::copy_text(cx, &text);
+        }
+        cx.notify();
+        true
+    }
     pub(super) fn text_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if self.selection.span.is_none() {
             return;

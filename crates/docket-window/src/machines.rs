@@ -406,6 +406,9 @@ impl Machines {
         copy.add.controls = None;
         copy
     }
+    pub(crate) fn add_open(&self) -> bool {
+        self.add.open()
+    }
     fn current(&self) -> Option<&Identity> {
         let selected = self.selected.as_ref()?;
         self.routes

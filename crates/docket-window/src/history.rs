@@ -501,6 +501,24 @@ impl Shell {
         }
         self.history = history;
     }
+    pub(super) fn history_action(
+        &mut self,
+        direction: NavigationDirection,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.machines.add_open() || self.picker.open() || self.popup.open() {
+            return false;
+        }
+        if self.machines.selected.is_some() {
+            if self.viewer.is_some() {
+                return false;
+            }
+            self.history_move(direction == NavigationDirection::Back, cx);
+        } else {
+            self.travel(direction, cx);
+        }
+        true
+    }
     pub(super) fn history_key(
         &mut self,
         e: &gpui::KeyDownEvent,

@@ -551,11 +551,13 @@ pub fn run_on(initial: Option<String>) -> io::Result<()> {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = docket_platform::window_options(WindowBounds::Windowed(bounds));
         let opening = cx.open_window(options, move |window, cx| {
-            cx.new(|cx| {
+            let shell = cx.new(|cx| {
                 let mut shell = Shell::new(path, window, cx);
                 shell.start_machines(initial, cx);
                 shell
-            })
+            });
+            Shell::bind_shortcuts(shell.downgrade(), cx);
+            shell
         });
         cx.spawn(async move |cx| {
             if let Err(e) = opening.await {

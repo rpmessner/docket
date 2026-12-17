@@ -116,11 +116,55 @@ impl Editor {
         }
         start
     }
+    fn edit_shortcut(
+        &mut self,
+        shortcut: Shortcut,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.marked.is_some() {
+            return false;
+        }
+        match shortcut {
+            Shortcut::SelectAll => self.selection = 0..self.text.len(),
+            Shortcut::Paste => {
+                if let Some(item) = docket_platform::paste_item(cx) {
+                    self.paste(item, w, cx);
+                }
+            }
+            action @ (Shortcut::Copy | Shortcut::Cut) => {
+                if let Some(s) = self
+                    .text
+                    .get(self.selection.clone())
+                    .filter(|s| !s.is_empty())
+                {
+                    docket_platform::copy_text(cx, s);
+                    if action == Shortcut::Cut {
+                        self.insert(None, "", cx);
+                    }
+                }
+            }
+            Shortcut::History(_)
+            | Shortcut::Close
+            | Shortcut::Quit
+            | Shortcut::Hide
+            | Shortcut::Minimize => return false,
+        }
+        w.prevent_default();
+        cx.notify();
+        true
+    }
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if self.marked.is_some() {
             return;
         }
         let k = &e.keystroke;
+        if let Some(shortcut) = docket_platform::shortcut(cx, k)
+            && self.edit_shortcut(shortcut, w, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
         let prev = self
             .text
             .get(..self.selection.start)
@@ -133,29 +177,11 @@ impl Editor {
             .map_or(self.text.len(), |c| {
                 self.selection.end.saturating_add(c.len_utf8())
             });
-        match (docket_platform::shortcut(cx, k), k.key.as_str()) {
-            (Some(Shortcut::SelectAll), _) => self.selection = 0..self.text.len(),
-            (Some(Shortcut::Paste), _) => {
-                if let Some(item) = docket_platform::paste_item(cx) {
-                    self.paste(item, w, cx);
-                }
-            }
-            (Some(action @ (Shortcut::Copy | Shortcut::Cut)), _) => {
-                if let Some(s) = self
-                    .text
-                    .get(self.selection.clone())
-                    .filter(|s| !s.is_empty())
-                {
-                    docket_platform::copy_text(cx, s);
-                    if action == Shortcut::Cut {
-                        self.insert(None, "", cx);
-                    }
-                }
-            }
-            (_, "enter") if !self.search => {
+        match k.key.as_str() {
+            "enter" if !self.search => {
                 self.insert(None, "\n", cx);
             }
-            (_, "backspace" | "delete") => {
+            "backspace" | "delete" => {
                 if self.selection.is_empty() {
                     if k.key == "delete" {
                         self.selection.end = next;
@@ -165,10 +191,10 @@ impl Editor {
                 }
                 self.insert(None, "", cx);
             }
-            (_, "left") => self.selection = prev..prev,
-            (_, "right") => self.selection = next..next,
-            (_, "home") => self.selection = 0..0,
-            (_, "end") => self.selection = self.text.len()..self.text.len(),
+            "left" => self.selection = prev..prev,
+            "right" => self.selection = next..next,
+            "home" => self.selection = 0..0,
+            "end" => self.selection = self.text.len()..self.text.len(),
             _ => return,
         }
         cx.stop_propagation();
