@@ -1,8 +1,9 @@
+import subprocess
 import unittest
 
 from unittest.mock import Mock, patch
 
-from launch import background_pid, retained, sample_background
+from launch import background_pid, check_reuse, retained, sample_background
 from run import Failed
 
 
@@ -36,6 +37,35 @@ class Launch(unittest.TestCase):
         trace = []
         self.assertEqual(sample_background(81, Mock(side_effect=['82 1', '83 1']), trace), 82)
         self.assertEqual(trace, ['+0.02s front=other visible=1', '+3.01s front=other-2 visible=1'])
+
+    def test_changed_focus_after_machine_stops_before_reuse(self):
+        for observation, detail in [('81 1', 'front=docket visible=1'),
+                                    ('83 1', 'front=other visible=1'),
+                                    ('82 0', 'front=other visible=0'),
+                                    ('-1 1', 'front=none visible=1'),
+                                    ('gone', 'gone')]:
+            with self.subTest(observation=observation):
+                ui = Mock(return_value=b'Choose the machine in the open docket window.')
+                with self.assertRaises(Failed) as error:
+                    check_reuse(81, 82, Mock(return_value=observation), ui)
+                self.assertEqual(str(error.exception), f'focus-after-machine {detail}')
+                ui.assert_called_once_with('--machine', 'other')
+
+    def test_plain_reuse_reports_stdout_or_exit(self):
+        for reply, detail in [(b'A docket window is already open.', 'A docket window is already open.'),
+                              (b'x' * 81, 'x' * 80),
+                              (subprocess.CalledProcessError(2, 'ui'), 'exit 2')]:
+            with self.subTest(reply=reply):
+                ui = Mock(side_effect=[b'Choose the machine in the open docket window.', reply])
+                with self.assertRaises(Failed) as error:
+                    check_reuse(81, 82, Mock(return_value='82 1'), ui)
+                self.assertEqual(str(error.exception), f'reuse-output {detail}')
+                ui.assert_called_with()
+
+    def test_silent_reuse_passes_after_unchanged_observation(self):
+        ui = Mock(side_effect=[b'Choose the machine in the open docket window.', b''])
+        check_reuse(81, 82, Mock(return_value='82 1'), ui)
+        ui.assert_called_with()
 
     def test_reopen_needs_same_visible_frontmost_session(self):
         state = dict(pid=81, machine='Local', screen='Graph', tickets='Graph',
