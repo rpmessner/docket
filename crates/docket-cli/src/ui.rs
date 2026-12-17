@@ -96,8 +96,8 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
             return launch(machine.map(ToString::to_string));
         }
         "ui install-launcher" => {
-            let message = if !docket_platform::launcher::SUPPORTED {
-                String::from("The app launcher is available only on Linux.")
+            let message = if let Some(hint) = docket_platform::launcher::install_hint() {
+                String::from(hint)
             } else if cfg!(feature = "window") {
                 format!(
                     "Installed {}",
@@ -225,7 +225,7 @@ fn launch(initial: Option<String>) -> Result<(), CliError> {
             Launch::Reuse(_) if initial.is_some() => {
                 "Choose the machine in the open docket window."
             }
-            Launch::Reuse(pid) if launcher::SUPPORTED && launcher::focus(pid) => return Ok(()),
+            Launch::Reuse(pid) if launcher::focus(pid) => return Ok(()),
             Launch::Reuse(_) => "A docket window is already open.",
             Launch::Opening => "A docket window is already opening.",
         };

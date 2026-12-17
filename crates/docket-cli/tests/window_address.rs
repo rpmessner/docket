@@ -28,6 +28,53 @@ mod tests {
         command
     }
 
+    #[cfg(feature = "window")]
+    #[test]
+    fn reuse_reports_focus_refusal_and_never_switches_machine() {
+        let dir = runtime();
+        let config = dir.path().join("docket/config.toml");
+        std::fs::File::create_new(config).expect("config");
+        let pid = u32::MAX;
+        let listener =
+            UnixListener::bind(dir.path().join(format!("docket/{pid}.sock"))).expect("bind");
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let socket = listener.accept().expect("accept").0.into();
+                assert!(matches!(
+                    docket_wire::read::<Request>(&socket).expect("request").0,
+                    Request::State
+                ));
+                docket_wire::write(
+                    &socket,
+                    &Reply::State(Box::new(WindowState {
+                        pid,
+                        machine: "Local".into(),
+                        ..WindowState::default()
+                    })),
+                    &[],
+                )
+                .expect("state");
+            }
+        });
+        for (args, message) in [
+            (vec![], "A docket window is already open.\n"),
+            (
+                vec!["--machine", "other"],
+                "Choose the machine in the open docket window.\n",
+            ),
+        ] {
+            let result = ui(&dir)
+                .env("XDG_CONFIG_HOME", dir.path())
+                .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+                .args(args)
+                .output()
+                .expect("launch");
+            assert!(result.status.success(), "{:?}", result.stderr);
+            assert_eq!(result.stdout, message.as_bytes());
+        }
+        server.join().expect("server");
+    }
+
     #[test]
     fn rejects_state_from_another_pid() {
         let dir = runtime();

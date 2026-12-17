@@ -2,7 +2,7 @@
 id: docket-lqi.5
 title: "macOS D: launch Docket.app from the Dock"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-lqi
 blocked_by: ["docket-lqi.4"]

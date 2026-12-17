@@ -63,6 +63,13 @@ pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
             "--" if current.is_some_and(|cmd| cmd.job == Job::Write) => prefix.push(word),
             _ if current.is_some_and(|cmd| cmd.flags.iter().any(|(key, _, _)| *key == word)) => {
                 prefix.push(word);
+                // The machine name belongs to ui, not its subcommand lookup.
+                if word == "--machine"
+                    && current.is_some_and(|cmd| cmd.path == "ui")
+                    && args.peek().is_some_and(|name| !name.starts_with("--"))
+                {
+                    break;
+                }
             }
             "--version"
                 if current.is_none()

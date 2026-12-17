@@ -279,20 +279,20 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
         let folder = root.canonicalize().unwrap().join("builds").join(ROOT);
         fs::create_dir_all(&folder).unwrap();
         let report = folder.join("report-r2.md");
-        let write_loop = |branch: &str| {
+        let write_loop = |branch: &str, terminal: &str| {
             writeln!(
                 fs::File::create(folder.join("loop.md")).unwrap(),
-                "- Branch: {branch}\n- Terminal: t8\n- Report: {}",
+                "- Branch: {branch}\n- Terminal: {terminal}\n- Report: {}",
                 report.display()
             )
             .unwrap();
         };
-        write_loop("feat/unpublished");
+        write_loop("feat/unpublished", "t8");
         fs::File::create(folder.join("report.md")).unwrap();
         fs::File::create(root.join("hc")).unwrap().write_all(br#"#!/bin/sh
 case "$2" in
 --json) echo '{"terminals":[{"address":"t8","state":"live"}]}' ;;
---all) echo '{"terminals":[{"address":"t8","state":"finished"}]}' ;;
+--all) echo '{"terminals":[{"address":"t8","state":"finished"},{"address":"peer/t8","state":"live","status":"idle"}]}' ;;
 t8) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"},"status":{"state":"done"}}' ;;
 esac"#).unwrap();
         let failed = board();
@@ -320,7 +320,9 @@ esac"#).unwrap();
         assert!(board().unreported.unwrap().is_empty());
         fs::remove_file(&report).unwrap();
         fs::File::create(&report).unwrap();
-        write_loop("feat/docket-dnc.380-index");
+        write_loop("feat/unpublished", "peer/t8");
+        assert!(board().unreported.unwrap().is_empty());
+        write_loop("feat/docket-dnc.380-index", "t8");
         fs::File::create(root.join("pull")).unwrap();
         assert!(board().unreported.unwrap().is_empty());
     }

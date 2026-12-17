@@ -1,0 +1,110 @@
+"""Install a single locked build. Keep both destinations here, not in PATH lookup."""
+from contextlib import contextmanager
+import fcntl
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+APP = Path.home() / 'Applications/Docket.app'
+CARGO_ROOT = Path.home() / '.cargo'
+IDENTIFIER = 'org.docketapp.Docket'
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def check_destination(app):
+    if not app.is_symlink():
+        if not app.exists():
+            return
+        contents = app / 'Contents'
+        plist = contents / 'Info.plist'
+        if not contents.is_symlink() and not plist.is_symlink() and plist.is_file():
+            info = plistlib.loads(plist.read_bytes())
+            if info.get('DocketManaged') is True and info.get('CFBundleIdentifier') == IDENTIFIER:
+                return
+    raise ValueError(f'Refusing to replace unmanaged {app}')
+
+
+@contextmanager
+def installed_cli(cli, run):
+    # Serialize paired installs and restore the previous executable if signing fails.
+    cli.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(cli.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if cli.is_symlink():
+            raise ValueError(f'Refusing to replace linked {cli}')
+        with tempfile.TemporaryDirectory(dir=cli.parent) as folder:
+            backup = Path(folder) / 'previous'
+            if cli.exists():
+                shutil.copy2(cli, backup)
+            # Explicit root: version managers can otherwise redirect the install.
+            run('cargo', 'install', '--path', 'crates/docket-cli', '--locked',
+                '--root', cli.parent.parent, '--force')
+            try:
+                yield
+            except BaseException:
+                if backup.exists():
+                    backup.replace(cli)
+                else:
+                    cli.unlink(missing_ok=True)
+                raise
+    finally:
+        os.close(fd)
+
+
+def revision(run):
+    if run('git', 'status', '--porcelain', '--', 'Cargo.toml', 'Cargo.lock', 'crates', 'scripts/mac'):
+        raise ValueError('Commit source changes before installing')
+    return run('git', 'rev-parse', 'HEAD')
+
+
+def install(app, cargo_root, run=command):
+    check_destination(app)
+    cli = cargo_root / 'bin/docket'
+    commit = revision(run)
+    app.parent.mkdir(parents=True, exist_ok=True)
+    with installed_cli(cli, run), tempfile.TemporaryDirectory(dir=app.parent) as folder:
+        if revision(run) != commit:
+            raise ValueError('Checkout changed during install')
+        version = run(cli, '--version')
+        stage = Path(folder) / app.name
+        contents = stage / 'Contents'
+        binary = contents / 'MacOS/Docket'
+        binary.parent.mkdir(parents=True)
+        shutil.copy2(cli, binary)
+        number = version.removeprefix('docket ')
+        info = dict(CFBundleIdentifier=IDENTIFIER, CFBundleName='Docket', CFBundlePackageType='APPL',
+                    CFBundleExecutable='Docket', CFBundleShortVersionString=number,
+                    CFBundleVersion=number, NSHighResolutionCapable=True,
+                    DocketManaged=True, DocketCommit=commit)
+        (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
+        run('/usr/bin/codesign', '--force', '--sign', '-', stage)
+        if run(binary, '--version') != version:
+            raise ValueError('Docket versions differ')
+        check_destination(app)
+        previous = Path(folder) / 'previous'
+        if app.exists():
+            app.rename(previous)
+        try:
+            stage.rename(app)
+            run('/usr/bin/codesign', '--verify', '--strict', app)
+        except BaseException:
+            if app.exists():
+                app.rename(stage)
+            if previous.exists():
+                previous.rename(app)
+            raise
+    return f'{commit}\n{cli}\n{app}'
+
+
+if __name__ == '__main__':
+    if sys.platform != 'darwin':
+        sys.exit('Docket.app requires macOS')
+    print(install(APP, CARGO_ROOT))

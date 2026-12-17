@@ -66,14 +66,16 @@ fn require_config() -> io::Result<()> {
 }
 
 fn run() -> Result<ExitCode, CliError> {
-    let input = env::args_os()
+    let mut input = env::args_os()
         .skip(1)
         .map(|arg| {
             arg.into_string()
                 .map_err(|_arg| help::error(None, &"arguments must be valid UTF-8"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if input.is_empty() {
+    if docket_platform::launcher::defaults_to_ui(&input) {
+        input.push(String::from("ui"));
+    } else if input.is_empty() {
         require_config()?;
     }
     if input == ["guard", "paths", "--json"] {
