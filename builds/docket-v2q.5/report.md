@@ -1,6 +1,15 @@
 # docket-v2q.5 — Visual review on another machine
 
-Ready for coordinator review on `fix/docket-v2q.5-far-visual-approvals` at `c7b25098feb27ba8a8613d4455ffb110fbbcc309`. Clean worktree. No push, PR, install, ticket edits, child agents, hc terminals or scratch windows.
+Captured: 1c1937b2ec5bd116ee19a7dfde5bf93d5a3cb497 da1c3e6f24cefff85ef291a32c0a50bb2e7832fd
+
+PR #305 is ready for coordinator republish from `fix/docket-v2q.5-far-visual-approvals` at `da1c3e6f24cefff85ef291a32c0a50bb2e7832fd`. Clean worktree. No push, install, ticket edits, child agents, hc terminals or scratch windows by this build.
+
+## Integration update
+
+- `2d0f6356` merged `origin/feat/docket-dnc.37.3-split-desk` at `7610e467`. Resolved the conflict in `machines/view/pull_cards.rs` by keeping inline markdown previews and the integration branch’s issue chat and Send back row. Corrected the chat receiver in both question and pull cards. Pull approval remains unchanged.
+- `92522278` cherry-picked `ab2f89be3cf96f57cb9cd1f51dead0b8432ae295` after the merge. `board_lanes.rs` matches that fix exactly.
+- `a0c3e4fc` merged `22dd73b3` cleanly.
+- `da1c3e6f` merged `1c1937b2` cleanly. Recaptured all 36 PNGs with separate Cargo targets for baseline and merged head. Seventeen files changed; republish the existing evidence manifest. The viewer still leaves the Board visible at 1198 and the far strip visible at both widths. Wide comparison spans the pane row only.
 
 ## What changed
 
@@ -15,7 +24,7 @@ The existing image detail request now accepts a question or step ID. The far pro
 
 ## Evidence
 
-`builds/docket-v2q.5/evidence/manifest.json`: 8 changes, 36 PNGs. Offscreen `Request::Shot` with fake machines at 658 and 1198, before from 82313335 with the fixtures, after and Local from the build. Local is the first extra on each row. Where widths share a row, the remaining extras are the second width’s before, after and Local. For the viewer, comparison and failure rows, the old far card is the before: links were the only view available.
+`builds/docket-v2q.5/evidence/manifest.json`: 8 changes, 36 PNGs. Offscreen `Request::Shot` with fake machines at 658 and 1198, before from 1c1937b2 with the fixture harness, after and Local from da1c3e6f. Local is the first extra on each row. Where widths share a row, the remaining extras are the second width’s before, after and Local. For the viewer, comparison and failure rows, the old far card is the before: links were the only view available.
 
 - **grid-658:** shared Before and two named After columns, previews and aligned pick buttons match Local. Far keeps its source and freshness strip.
 - **grid-1198:** the narrow decision pane beside the board keeps both options and the same No Before cell as Local. The two boards have different fixture data.
@@ -26,11 +35,11 @@ The existing image detail request now accepts a question or step ID. The far pro
 - **compare-1198:** Before and After side by side across both panes, as on Local. Machine, project and far status bars remain visible.
 - **failed:** the missing Bars capture shows Local’s placeholder, offline reason and Retry, not a URL. Pictured picks stay unavailable until the retry succeeds.
 
-The rendered tests initially failed on missing design previews and step pictures. Seven focused window tests passed after the changes. Two CLI integration tests passed against scratch checkouts: they fetched only attached, current images, rejected other files and stale versions, and read the approved option back from the far store. The window test separately checked the emitted request and unchanged Local verdict.
+The rendered tests initially failed on missing design previews and step pictures. Eight focused window tests passed after integration, including `far_issue_chat_cards`. Four baseline tests passed in the isolated capture build. Two CLI integration tests passed against scratch checkouts: they fetched only attached, current images, rejected other files and stale versions, and read the approved option back from the far store. The window test separately checked the emitted request and unchanged Local verdict.
 
 ## Review notes
 
-Reviewed `8231333585d7a0eda8b82ee639f8e8f96e7611d2...HEAD` in this session.
+Reviewed against the original `82313335` and rechecked the merged changes against `7610e467`, `22dd73b3` and `1c1937b2` in this session.
 
 - **Standards:** fixed implicit request state in `machines/visual.rs` with the declared demand/reply table and refusal tests. Shared the existing views rather than duplicating renderers. No lint exceptions.
 - **Spec:** fixed raw pull markdown, ambiguous preview labels, and a capture that inherited Paired mode. Coordinator review caught the window-level overlay. The regression test failed on `single.top() >= strip.bottom()` before the fix. It now checks the strip boundary, the wide divider and matching narrow bounds. Inspected Single and Paired against Local at both widths. No remaining critical or important finding.
@@ -38,17 +47,17 @@ Reviewed `8231333585d7a0eda8b82ee639f8e8f96e7611d2...HEAD` in this session.
 
 ## Final checks
 
-`nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exited **0** on the final head. Log: `~/dev/utils/docket-farvisual/.pi/pane-gate.log`.
+`nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exited **0** on the final head. Log: `~/dev/utils/docket-farvisual/.pi/1c19-gate.log`.
 
 ```text
-test result: ok. 636 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 657 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 advisories ok, bans ok, licenses ok, sources ok
-text guard ok (1072 tests, 0 expectations)
+text guard ok (1103 tests, 0 expectations)
 Ran 10 tests ... OK
-Ran 23 tests ... OK
+Ran 29 tests ... OK
 ```
 
-The existing CLI text-question fixture prints missing evidence and recommendation warnings. `git diff --check` passed. Main checkout `docket check` returned valid, zero errors and 10 existing tracker warnings. Manifest paths, unique filenames and Local extras verified.
+The existing CLI text-question fixture prints missing evidence and recommendation warnings. `git diff --check` passed. Main checkout `docket check` returned valid, zero errors and three existing tracker warnings. Manifest paths, unique filenames and Local extras verified.
 
 ## Try it
 

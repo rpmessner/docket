@@ -26,7 +26,7 @@ Visual change: docket-v2q.5/failed: a picture that fails to load shows Local's p
 
 ## Evidence
 
-Captured: 8231333585d7a0eda8b82ee639f8e8f96e7611d2 c7b25098feb27ba8a8613d4455ffb110fbbcc309
+Captured: 1c1937b2ec5bd116ee19a7dfde5bf93d5a3cb497 da1c3e6f24cefff85ef291a32c0a50bb2e7832fd
 
 - Offscreen captures with made-up machines and projects at 658 and 1198; each row's first extra is the same card on Local.
 - Two CLI tests on scratch checkouts: the far side returns only attached, current pictures and refuses other files and stale versions.

@@ -16,3 +16,4 @@
 - Startup: state=live status=None turn=0
 - Startup: state=live status=idle turn=0
 - Startup: state=live status=working turn=0
+- Reviewed: ~/dev/utils/docket/builds/docket-v2q.5/report.md at 2026-12-17T18:19:55Z
