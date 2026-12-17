@@ -279,7 +279,7 @@ impl Session {
         };
         if let Some(id) = key.id.strip_prefix("work:") {
             if p.sections.go.error.is_some()
-                || (self.prefs.page.tickets.active().is_some()
+                || (self.showing_tickets()
                     && p.sections
                         .tickets
                         .as_ref()

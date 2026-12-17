@@ -240,12 +240,19 @@ impl Shell {
                 .size_full()
                 .child(map.map_bar(t, cx))
                 .children(self.epic_message(repo, t, cx))
-                .child(map.tiles(&projects, self.ticket_width(), t, cx, |p| {
-                    (
-                        self.coverage_chip(repo, p.id(), t),
-                        self.finished_action(repo, p.id(), t, cx),
-                    )
-                }))
+                .child(map.tiles(
+                    &projects,
+                    crate::overview::TileSource::Local(None),
+                    self.ticket_width(),
+                    t,
+                    cx,
+                    |p| {
+                        (
+                            self.coverage_chip(repo, p.id(), t),
+                            self.finished_action(repo, p.id(), t, cx),
+                        )
+                    },
+                ))
         } else {
             t.board(&self.dashboard(repo), repo, self, false, cx)
         };
@@ -287,7 +294,7 @@ impl Shell {
                                     .child(p.content(t, self.coverage_chip(repo, p.id(), t)))
                                     .children(self.finished_action(repo, p.id(), t, cx))
                             },
-                            &repo.root,
+                            crate::overview::TileSource::Local(Some(&repo.root)),
                             None,
                             t,
                             cx,
@@ -379,7 +386,7 @@ impl Theme {
             .hover(|d| d.underline().border_color(rgb(self.accent)))
             .child(label)
     }
-    fn board_heading(
+    pub(crate) fn board_heading(
         self,
         mode: mode::State,
         done: usize,
@@ -456,6 +463,27 @@ impl Theme {
                 .on_click(cx.listener(move |s, _, _, cx| s.view_all(epic.as_deref(), state, cx))),
         )
     }
+    pub(crate) fn lane_title(self, title: &'static str, count: usize, color: u32) -> Div {
+        #[cfg(test)]
+        let label = format!("{title} ({count})");
+        let heading = column()
+            .map(crate::hit!(label))
+            .items_center()
+            .gap_1()
+            .px_2()
+            .text_color(rgb(color))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child(div().flex_1().min_w_0().child(title))
+            .child(count.to_string());
+        if count == 0 {
+            heading.text_size(px(11.5)).flex_none()
+        } else {
+            heading
+                .min_h(px(29.))
+                .rounded(px(5.))
+                .bg(rgb(self.wash(color, 10)))
+        }
+    }
     fn lane_titles(self, board: &Dashboard<'_>, mode: mode::State, colors: [u32; 4]) -> Div {
         let mut headings = columns();
         let mut legend = columns();
@@ -469,26 +497,11 @@ impl Theme {
             if !mode.visible(header.state) {
                 continue;
             }
-            #[cfg(test)]
-            let label = format!("{} ({})", header.title, header.count);
-            let heading = column()
-                .map(crate::hit!(label))
-                .items_center()
-                .gap_1()
-                .px_2()
-                .text_color(rgb(color))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(div().flex_1().min_w_0().child(header.title))
-                .child(header.count.to_string());
+            let heading = self.lane_title(header.title, header.count, color);
             if header.count == 0 {
-                legend = legend.child(heading.text_size(px(11.5)).flex_none());
+                legend = legend.child(heading);
             } else {
-                headings = headings.child(
-                    heading
-                        .min_h(px(29.))
-                        .rounded(px(5.))
-                        .bg(rgb(self.wash(color, 10))),
-                );
+                headings = headings.child(heading);
             }
         }
         if single {
