@@ -29,7 +29,7 @@ Visual change: docket-uh3/unreadable-light-1198: unreadable code repo above both
 
 ## Evidence
 
-Captured: b110f3eed3c292a56a6ce29b6a77c314c7b2a600 d8ef0880a98300eccd0ff2f8bedec039ce12df59
+Captured: 2747bdf2ef757d830c0b09b307c295a5347b7af2 2314020e7de487aec2b266ef364f915b8c8d037f
 
 - Made-up project. The four working captures match the picked pictures pixel for pixel. The four failure captures differ only in the Local badge: it reads 24+ instead of the mockup's 24, because pull counts are unknown while the code repo is unavailable.
 - **Before:** the CLI refused a ticket repo with no remote, `ready --go` reported unchecked pulls, and no header existed. **After:** 11 CLI tests (nested ignored code repo, different default and work branches, uncommitted settings ignored, missing branch refused, `git worktree list` through the returned path); core tests for missing, empty, permission-denied, restored and a changed remote at the same path; window tests for losing and regaining the checkout.
