@@ -2,7 +2,7 @@
 
 python3 render.py OUTPUT                 # paired comparison sheets
 python3 render.py OUTPUT --export stub   # PNGs and Docket.iconset
-On macOS: iconutil -c icns OUTPUT/Docket.iconset
+python3 builds/docket-lqi.26/render.py --assets  # regenerate committed Ticket D assets
 """
 
 import argparse
@@ -112,18 +112,49 @@ def sheet(option, mac):
     return width * 2, height, ''.join(parts)
 
 
+def svg(width, height, body):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+            f'viewBox="0 0 {width} {height}"><defs>{DEFS}</defs>{body}</svg>')
+
+
 def render(path, width, height, body):
     path.parent.mkdir(parents=True, exist_ok=True)
-    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">'
-           f'<defs>{DEFS}</defs>{body}</svg>')
-    subprocess.run(['rsvg-convert', '-o', path], input=svg.encode(), check=True)
+    subprocess.run(['rsvg-convert', '-o', path], input=svg(width, height, body).encode(), check=True)
+
+
+def chunk(tag, payload):
+    # ICNS lengths include the four-byte type and the length itself.
+    return tag + (8 + len(payload)).to_bytes(4, 'big') + payload
+
+
+def assets():
+    root = Path(__file__).resolve().parents[2]
+    folder = root / 'crates/docket-platform/icons'
+    for size in (16, 32, 48, 64, 128, 256, 512, 1024):
+        render(folder / f'docket-{size}.png', size, size, icon('stub', size))
+    (folder / 'docket.svg').write_text(svg(128, 128, icon('stub', 128)) + '\n')
+
+    # One PNG chunk per iconset slot, including distinct tags for Retina sizes.
+    slots = [(16, b'icp4', b'ic11'), (32, b'icp5', b'ic12'), (128, b'ic07', b'ic13'),
+             (256, b'ic08', b'ic14'), (512, b'ic09', b'ic10')]
+    images = b''.join(chunk(tag, (folder / f'docket-{points * scale}.png').read_bytes())
+                      for points, normal, retina in slots
+                      for scale, tag in [(1, normal), (2, retina)])
+    (root / 'scripts/mac/Docket.icns').write_bytes(chunk(b'icns', images))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('output', type=Path)
+    parser.add_argument('output', type=Path, nargs='?')
+    parser.add_argument('--assets', action='store_true')
     parser.add_argument('--export', choices=OPTIONS)
     args = parser.parse_args()
+    if args.assets:
+        if args.output or args.export:
+            parser.error('--assets takes no other arguments')
+        return assets()
+    if not args.output:
+        parser.error('provide OUTPUT or --assets')
     if args.export:
         for size in (16, 32, 48, 64, 128, 256, 512, 1024):
             render(args.output / f'docket-{size}.png', size, size, icon(args.export, size))
