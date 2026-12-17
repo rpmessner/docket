@@ -2,7 +2,7 @@
 id: docket-lqi.11
 title: "macOS J: route live builds and wakes with optional Herdr"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-lqi
 blocked_by: ["docket-lqi.5","docket-lqi.6"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 296 at e3b64a87 after the owner's Approve; Mac runs passed; installed on the desktop at 1f3b796e. work_mac install follows the Mac routine with the owner's OK."
 ---
 
 M9. Check hc and the app separately. Verify labels, one wake, routing and focus. Simulate absence and check Local, unknown capacity and saved answers.
