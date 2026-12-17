@@ -32,7 +32,6 @@ impl Picture {
             (false, false) => 42.,
             _ => 32.,
         });
-        let url = self.url.clone();
         let crop = div()
             .flex_1()
             .min_w_0()
@@ -68,10 +67,7 @@ impl Picture {
             .hover(|d| d.border_color(rgb(t.accent)))
             .focus(|d| d.border_color(rgb(0x0094_e2d5)))
             .child(crop)
-            .on_click(cx.listener(move |s, _, _, cx| {
-                s.show_design(Some(&url));
-                cx.notify();
-            }));
+            .on_click(self.preview_click(cx));
         Self::tile_frame(tight)
             .bg(rgb(TILE))
             .map(crate::hit!(format!("{}/{}", self.change, self.file())))

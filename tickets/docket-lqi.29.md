@@ -2,7 +2,7 @@
 id: docket-lqi.29
 title: "Mac Retina: check rows, Answered count and toggle tooltip look unfinished"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-lqi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 321."
 ---
 
 ## For you
