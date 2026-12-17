@@ -283,6 +283,7 @@ impl Shell {
             div()
                 .absolute()
                 .inset_0()
+                .map(crate::hit!("Image viewer"))
                 .occlude()
                 .flex()
                 .flex_col()

@@ -6,6 +6,18 @@ use docket_wire::Response;
 use gpui::{Div, MouseButton, ObjectFit, div, img, prelude::*, px, rgb};
 use std::sync::Arc;
 
+fn image_label(count: usize, failed: usize) -> String {
+    if failed == count {
+        "Retry images".into()
+    } else if failed > 0 {
+        format!("View {} of {count} images", count.saturating_sub(failed))
+    } else if count == 1 {
+        "View 1 image".into()
+    } else {
+        format!("View {count} images")
+    }
+}
+
 fn row() -> Div {
     div().flex().items_center().gap_2().min_w_0()
 }
@@ -27,40 +39,53 @@ impl Picture {
             .is_some_and(|(stem, _)| stem.rsplit(['-', '_']).next() == Some(label))
     }
 
-    fn tile(&self, index: usize, tight: bool, t: Theme, cx: &Context<Shell>) -> Div {
-        let tile = div()
+    fn tile_frame(tight: bool) -> Div {
+        div()
             .flex_1()
             .min_w_0()
             .h(px(if tight { 40. } else { 50. }))
             .rounded(px(7.))
-            .bg(rgb(t.well))
-            .overflow_hidden();
-        match &self.result {
-            Some(Ok(image)) => {
-                let url = self.url.clone();
-                tile.child(
-                    div()
-                        .id(("preview", index))
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|d| d.bg(rgb(t.wash(t.accent, 15))))
-                        .map(crate::hit!(format!("{}/{}", self.change, self.file())))
-                        .child(
-                            img(Arc::clone(image))
-                                .w_full()
-                                .h(px(if tight { 38. } else { 48. }))
-                                .max_h(px(if tight { 38. } else { 48. }))
-                                .object_fit(ObjectFit::Contain),
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.show_design(Some(&url));
-                            cx.notify();
-                        })),
-                )
+            .overflow_hidden()
+    }
+
+    fn preview_click(
+        &self,
+        cx: &Context<Shell>,
+    ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+        let url = self.url.clone();
+        let source = self.source.clone();
+        cx.listener(move |s, _, _, cx| {
+            if let Some(source) = &source {
+                s.open_far_image(source, Some(&url));
+            } else {
+                s.show_design(Some(&url));
             }
+            cx.notify();
+        })
+    }
+
+    fn tile(&self, index: usize, tight: bool, t: Theme, cx: &Context<Shell>) -> Div {
+        let tile = Self::tile_frame(tight).bg(rgb(t.well));
+        match &self.result {
+            Some(Ok(image)) => tile.child(
+                div()
+                    .id(("preview", index))
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(t.wash(t.accent, 15))))
+                    .map(crate::hit!(format!("{}/{}", self.change, self.file())))
+                    .child(
+                        img(Arc::clone(image))
+                            .w_full()
+                            .h(px(if tight { 38. } else { 48. }))
+                            .max_h(px(if tight { 38. } else { 48. }))
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .on_click(self.preview_click(cx)),
+            ),
             Some(Err(_)) => tile
                 .p_1()
                 .text_xs()
@@ -116,12 +141,20 @@ impl Shell {
         )
     }
 
-    fn review_body(&self, review: &Review, expanded: bool, t: Theme, cx: &Context<Self>) -> Div {
+    pub(crate) fn review_body(
+        &self,
+        review: &Review,
+        expanded: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let q = &review.card;
         let id = &q.header.id;
         let count = review.pictures.len();
         let mut body = stack().gap_1();
-        if let Some(next) = self.superseded_by(id) {
+        if review.source().is_none()
+            && let Some(next) = self.superseded_by(id)
+        {
             body = body.child(
                 div()
                     .text_color(rgb(t.needs_you))
@@ -130,6 +163,7 @@ impl Shell {
             );
         }
         let key = id.clone();
+        let source = review.source();
         let loading = review.pictures.iter().any(|p| p.state == State::Loading);
         let failed = review
             .pictures
@@ -142,15 +176,7 @@ impl Shell {
                 .text_color(rgb(t.colors[0]))
                 .child(format!("Loading proposal · {count} images"));
         } else {
-            let label = if failed == count {
-                "Retry images".into()
-            } else if failed > 0 {
-                format!("View {} of {count} images", count.saturating_sub(failed))
-            } else if count == 1 {
-                "View 1 image".into()
-            } else {
-                format!("View {count} images")
-            };
+            let label = image_label(count, failed);
             header = header.child(
                 crate::kit::control(
                     t,
@@ -165,7 +191,15 @@ impl Shell {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |s, _, _, cx| {
                     cx.stop_propagation();
-                    s.load_design(&key, true, None, cx);
+                    if let Some(source) = &source {
+                        if failed == count {
+                            s.machines.retry_images(source, None);
+                        } else {
+                            s.open_far_image(source, None);
+                        }
+                    } else {
+                        s.load_design(&key, true, None, cx);
+                    }
                     cx.notify();
                 })),
             );
@@ -222,7 +256,7 @@ impl Shell {
                 .options
                 .iter()
                 .enumerate()
-                .map(|(i, option)| self.design_option(review, option, i, t, cx)),
+                .map(|(i, option)| self.design_option(review, option, i, None, t, cx)),
         )
     }
 
@@ -231,6 +265,7 @@ impl Shell {
         review: &Review,
         option: &str,
         index: usize,
+        letter: Option<&str>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -254,11 +289,14 @@ impl Shell {
                     .child(option.to_owned()),
             );
         }
-        if review.can_pick(q, option) && self.superseded_by(id).is_none() {
+        let source = review.source();
+        if review.can_pick(q, option) && (source.is_some() || self.superseded_by(id).is_none()) {
             let send = self.reply_to(id);
             let painted = q.clone();
             let key = option.to_owned();
-            let label = if pictures.is_empty() {
+            let label = if let Some(letter) = letter {
+                format!("Pick {letter}")
+            } else if pictures.is_empty() {
                 key.clone()
             } else {
                 format!("Pick {option}")
@@ -283,9 +321,15 @@ impl Shell {
                 .max_w_full()
                 .whitespace_normal()
                 .text_center()
-                .when(review.grid && !pictures.is_empty(), Styled::w_full)
+                .when_some(letter, |d, letter| {
+                    d.w_full()
+                        .whitespace_nowrap()
+                        .aria_label(format!("Pick {letter}: {option}"))
+                })
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    if s.question(&painted.header.id) == Some(&painted) {
+                    if let Some(source) = &source {
+                        s.far_pick(source, &key, cx);
+                    } else if s.question(&painted.header.id) == Some(&painted) {
                         send(s, Response::Pick(vec![key.clone()]), cx);
                     }
                 })),
@@ -336,6 +380,7 @@ impl Shell {
                     if let Some(Err(reason)) = p.result {
                         let key = id.to_owned();
                         let url = p.url.clone();
+                        let source = p.source.clone();
                         body = body.child(
                             row()
                                 .text_xs()
@@ -356,7 +401,11 @@ impl Shell {
                                     .flex_none()
                                     .on_click(cx.listener(
                                         move |s, _, _, cx| {
-                                            s.load_design(&key, false, Some(&url), cx);
+                                            if let Some(source) = &source {
+                                                s.machines.retry_images(source, Some(&url));
+                                            } else {
+                                                s.load_design(&key, false, Some(&url), cx);
+                                            }
                                             cx.notify();
                                         },
                                     )),
@@ -375,7 +424,13 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<(Div, String)> {
-        let r = self.inbox.design.as_ref()?;
+        let far;
+        let r = if self.machines.selected.is_some() {
+            far = self.machines.viewing_design()?;
+            &far
+        } else {
+            self.inbox.design.as_ref()?
+        };
         if self.desk.image_question.as_ref() != Some(&r.card.header.id) {
             return None;
         }

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 mod cards;
 pub(crate) use cards::Inputs;
-mod design;
+pub(crate) mod design;
 mod feedback;
 
 #[derive(Clone)]
@@ -46,7 +46,7 @@ pub(super) struct Inbox {
     exits: BTreeMap<String, feedback::Exit>,
     start: Option<(String, Duration)>,
     highlight: Option<Instant>,
-    snapshot: bool,
+    pub(crate) snapshot: bool,
     pub(super) answers: answered::Panel,
 }
 impl Inbox {

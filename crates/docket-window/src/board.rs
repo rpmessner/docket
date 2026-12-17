@@ -118,10 +118,11 @@ impl Item for Project {
                     }
                     let color = t.color(state);
                     cell.bg(rgb(if count == 0 {
-                        t.chrome
+                        t.inset_fill()
                     } else {
                         t.wash(color, 12)
                     }))
+                    .map(crate::hit!(format!("{} {state:?} {count}", self.id())))
                     .text_color(rgb(if count == 0 { t.muted } else { color }))
                     .child(count.to_string())
                 }),

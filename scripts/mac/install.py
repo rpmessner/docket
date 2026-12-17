@@ -32,12 +32,20 @@ def check_destination(app):
 
 
 @contextmanager
-def installed_cli(cli, run):
-    # Serialize paired installs and restore the previous executable if signing fails.
-    cli.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(cli.parent, os.O_RDONLY)
+def install_lock(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    fd = os.open(directory, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def installed_cli(cli, run):
+    # Serialize paired installs and restore the previous executable if signing fails.
+    with install_lock(cli.parent):
         if cli.is_symlink():
             raise ValueError(f'Refusing to replace linked {cli}')
         with tempfile.TemporaryDirectory(dir=cli.parent) as folder:
@@ -55,8 +63,6 @@ def installed_cli(cli, run):
                 else:
                     cli.unlink(missing_ok=True)
                 raise
-    finally:
-        os.close(fd)
 
 
 def revision(run):
@@ -65,7 +71,7 @@ def revision(run):
     return run('git', 'rev-parse', 'HEAD')
 
 
-def install(app, cargo_root, run=command):
+def install(app, cargo_root, run=command, icon=Path(__file__).with_name('Docket.icns')):
     check_destination(app)
     cli = cargo_root / 'bin/docket'
     commit = revision(run)
@@ -81,7 +87,7 @@ def install(app, cargo_root, run=command):
         shutil.copy2(cli, binary)
         resources = contents / 'Resources'
         resources.mkdir()
-        shutil.copyfile(Path(__file__).with_name('Docket.icns'), resources / 'Docket.icns')
+        shutil.copyfile(icon, resources / 'Docket.icns')
         number = version.removeprefix('docket ')
         info = dict(CFBundleIdentifier=IDENTIFIER, CFBundleName='Docket', CFBundlePackageType='APPL',
                     CFBundleExecutable='Docket', CFBundleIconFile='Docket.icns',

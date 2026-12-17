@@ -48,6 +48,23 @@ impl Session {
 }
 
 #[test]
+fn zero_count_has_a_neutral_tile() {
+    use docket_platform::Appearance::{Dark, Light};
+    for appearance in [Light, Dark] {
+        let mut s = Session::sized(1198., 720.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.model.as_mut().unwrap().theme = Theme::default().resolve(Some(appearance));
+        });
+        s.hit("Epic map");
+        s.draw();
+        s.assert_ink("test-1 Blocked 0", |t| match appearance {
+            Light => t.background,
+            Dark => t.chrome,
+        });
+    }
+}
+
+#[test]
 fn decision_tabs_match_board() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 720.);

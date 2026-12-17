@@ -1,0 +1,37 @@
+stateDiagram-v2
+    NotEnrolled --> Checking: Consent / Read
+    Checking --> Checking: Poll / Read
+    Current --> Checking: Poll / Read
+    Retry --> Checking: Poll / Read
+    Waiting --> Checking: Poll / Read
+    Checking --> Current: Match / Discard, Acknowledge
+    Ready --> Current: Match / Discard, Acknowledge
+    Checking --> Building: Drift / Stage
+    Checking --> Building: Newer / Stage
+    Ready --> Building: Newer / Discard, Stage
+    Checking --> Waiting: Fork / Discard, WaitFork
+    Building --> Waiting: Fork / Discard, WaitFork
+    Ready --> Waiting: Fork / Discard, WaitFork
+    Checking --> Waiting: Hook / Discard, WaitHook
+    Building --> Waiting: Hook / Discard, WaitHook
+    Ready --> Waiting: Hook / Discard, WaitHook
+    Building --> Activating: Closed / Swap, Verify
+    Ready --> Activating: Closed / Swap, Verify
+    Building --> Ready: Open / Indicate
+    Ready --> Activating: Click / Swap, Relaunch, Verify
+    Building --> Checking: Newer / Discard, Read
+    Building --> Checking: Busy / Discard, Read
+    Ready --> Ready: Busy / Indicate
+    Activating --> Current: Verified / Record
+    Checking --> Retry: Failed / Discard, Backoff
+    Building --> Retry: Failed / Discard, Backoff
+    Ready --> Retry: Failed / Discard, Backoff
+    Activating --> Retry: Failed / Restore, Backoff
+    NotEnrolled --> NotEnrolled: Revoke / Cancel
+    Checking --> NotEnrolled: Revoke / Cancel
+    Building --> NotEnrolled: Revoke / Cancel
+    Waiting --> NotEnrolled: Revoke / Cancel
+    Ready --> NotEnrolled: Revoke / Cancel
+    Activating --> NotEnrolled: Revoke / Cancel
+    Retry --> NotEnrolled: Revoke / Cancel
+    Current --> NotEnrolled: Revoke / Cancel
