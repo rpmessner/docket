@@ -9,7 +9,7 @@ pub(crate) fn app_running(path: &std::ffi::OsStr) -> bool {
     docket_platform::checkout::run(
         Path::new("."),
         Some(path),
-        std::time::Duration::from_secs(2),
+        std::time::Duration::from_secs(5),
         1_048_576,
         command,
     )

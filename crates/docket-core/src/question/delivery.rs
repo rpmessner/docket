@@ -28,9 +28,10 @@ fn get(address: &str) -> Result<Terminal, String> {
     if address.is_empty() || address.starts_with('-') {
         return Err("invalid terminal address".into());
     }
+    // macOS runs both the passive server status probe and get under this deadline.
     let terminal: Terminal = query(
         &["get", address, "--json"],
-        deadline(Duration::from_millis(500))?,
+        deadline(Duration::from_secs(5))?,
     )
     .map_err(|e| failure(&e))?;
     if terminal.address.as_deref() != Some(address) || !terminal.live() {

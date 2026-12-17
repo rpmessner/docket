@@ -259,11 +259,21 @@ pub fn coordinator_snapshot() -> io::Result<Snapshot> {
     Ok(live)
 }
 
+fn scan_deadline(normal: Duration) -> io::Result<Instant> {
+    // Direct recorders test window behavior, not process startup speed under load.
+    let budget = if matches!(FIXTURE.get(), Some(Some(Recording::Direct(_)))) {
+        Duration::from_secs(30)
+    } else {
+        normal
+    };
+    Instant::now()
+        .checked_add(budget)
+        .ok_or_else(|| io::ErrorKind::TimedOut.into())
+}
+
 fn coordinator_history(hc: &Client) -> io::Result<BTreeMap<String, Terminal>> {
     // History must never spend the live listing's budget.
-    let deadline = Instant::now()
-        .checked_add(Duration::from_secs(2))
-        .ok_or(io::ErrorKind::TimedOut)?;
+    let deadline = scan_deadline(Duration::from_secs(2))?;
     let mut finished = BTreeMap::new();
     for label in ["role=coordinator", "role=global-coordinator"] {
         let listing: Listing =
@@ -295,9 +305,7 @@ pub fn stopped_addresses() -> io::Result<BTreeSet<String>> {
         status: Option<String>,
     }
     let hc = snapshot_client()?;
-    let deadline = Instant::now()
-        .checked_add(Duration::from_secs(2))
-        .ok_or(io::ErrorKind::TimedOut)?;
+    let deadline = scan_deadline(Duration::from_secs(2))?;
     let history: History = snapshot_query(&hc, &["ls", "--all", "--json"], deadline)?;
     Ok(history
         .terminals
@@ -329,7 +337,7 @@ fn snapshot_query<T: DeserializeOwned>(hc: &Client, args: &[&str], end: Instant)
         run(hc.command().args(args), end.min(deadline), None)
     };
     match read(500) {
-        Err(err) if err.kind() == io::ErrorKind::TimedOut => read(750),
+        Err(err) if err.kind() == io::ErrorKind::TimedOut => read(1500),
         result => result,
     }
 }
@@ -350,9 +358,7 @@ pub fn snapshot() -> io::Result<Snapshot> {
 }
 
 fn live_snapshot(hc: &Client) -> io::Result<Snapshot> {
-    let deadline = Instant::now()
-        .checked_add(Duration::from_secs(5))
-        .ok_or(io::ErrorKind::TimedOut)?;
+    let deadline = scan_deadline(Duration::from_secs(5))?;
     let listing: Listing = snapshot_query(hc, &["ls", "--json"], deadline)?;
     let mut result = Snapshot::default();
     // `ls` omits labels. Query per live terminal, not per ticket; recheck
