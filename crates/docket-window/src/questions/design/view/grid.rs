@@ -222,16 +222,7 @@ impl Shell {
                         p.tile(n, tight, t, cx)
                     }
                 } else {
-                    let message = if key.is_none() { "No Before" } else { "—" };
-                    row()
-                        .w_full()
-                        .justify_center()
-                        .h(px(if tight { 40. } else { 50. }))
-                        .rounded(px(7.))
-                        .bg(rgb(t.well))
-                        .text_color(rgb(t.colors[0]))
-                        .map(crate::hit!(message))
-                        .child(message)
+                    Self::missing_picture(key.is_none(), tight, t)
                 };
                 line = line.child(cell().flex().child(content));
             }
@@ -260,6 +251,19 @@ impl Shell {
             );
         }
         body
+    }
+
+    fn missing_picture(before: bool, tight: bool, t: Theme) -> Div {
+        let message = if before { "No Before" } else { "—" };
+        row()
+            .w_full()
+            .justify_center()
+            .h(px(if tight { 40. } else { 50. }))
+            .rounded(px(7.))
+            .bg(rgb(t.well))
+            .text_color(rgb(t.colors[0]))
+            .map(crate::hit!(message))
+            .child(message)
     }
 
     fn grid_retries(mut body: Div, review: &Review, t: Theme, cx: &Context<Self>) -> Div {
