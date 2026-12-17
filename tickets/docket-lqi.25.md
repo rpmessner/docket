@@ -2,7 +2,7 @@
 id: docket-lqi.25
 title: "work_mac window says Herdr is unavailable when its replies are just slow"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-lqi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 309 (owner merged); installed and relaunched on the desktop at 22dd73b3."
 ---
 
 ## For you
@@ -40,3 +40,5 @@ No
 
 ## Notes
 - 2026-12-17 user: 2026-12-17 work_mac (t28): CLI affected too: docket capacity --json returned running=null ('running count unknown') 3/3 at ~0.30 s with 23 live local terminals; another coordinator's go-state reports 'Terminals were not read'. The same hc ls + 23 gets take 182-200 ms without docket; a server status before every call pushes it past 250 ms. t28 offers to retest capacity on a reviewed build.
+- 2026-12-17 user: 2026-12-17 docket-lqi.25-check-1 on work_mac (read-only, debug build of 86a19769, 23 live local terminals): capacity --json running=5 available 5/5 in the docket checkout (591-616 ms after first launch) and 5/5 in a second checkout where the installed build failed 3/3 (420-869 ms); coordinator --json found the global and all 3 repo coordinators 3/3 (444-458 ms). Window not checked.
+- 2026-12-17 user: 2026-12-17 docket-lqi.25-mac-1 on work_mac at 86a19769 (warnings denied): builds, platform and core pass; CLI remote/stalled and one window test fail in parallel runs from macOS first-launch delay of freshly written fake hc scripts (worse on main 1f3b796e, same failing set); with --test-threads=1 remote 26/26 and stalled 18/18 twice; stale_claim_go 5/5 alone. Accepted as the Mac check: no failure is caused by this PR. Test reliability filed separately.

@@ -2,7 +2,7 @@
 id: docket-tn7
 title: "'Chat about this': open a briefed chat for one ticket in its repo's space"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 299 after the owner's Approve; installed and relaunched on the desktop at 4f201419."
 ---
 
 ## For you
@@ -39,3 +39,4 @@ Yes
 ## Notes
 - 2026-12-16 user: 2026-12-17: skills side filed as sk-s2a. Docket's side must also not count a role=issue-chat terminal with ticket=<id> as a build: 'claimed, nothing running', capacity and stalled counts, and any other reader of ticket labels.
 - 2026-12-16 user: 2026-12-17: docket side must exclude role=issue-chat in docket-core herdr.rs Terminal::build (like scratch=1); sk-s2a will not be used before that is installed. Folded into this build.
+- 2026-12-17 user: 2026-12-17: skills sk-s2a merged (skills PR 151, merge 5a0d6ba0); coordinator-start --issue --headless --json is live. Pull request 299 no longer waits on skills; it waits on the owner's Approve at its regated head.
