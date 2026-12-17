@@ -11,6 +11,7 @@ pub(super) mod images;
 pub(crate) use images::load as load_image;
 mod order;
 mod refresh;
+mod throttle;
 use refresh::{Cache, Trigger};
 #[cfg(test)]
 pub(super) mod tests;
@@ -119,7 +120,7 @@ enum Receipt {
 #[derive(Default, Clone)]
 pub(super) struct Feed {
     listings: BTreeMap<PathBuf, Cache>,
-    limit: Arc<refresh::RateLimit>,
+    limit: Arc<throttle::RateLimit>,
     order: order::Order,
     comparisons: BTreeMap<approval::Comparison, Option<u64>>,
     description: images::Description,
@@ -138,6 +139,11 @@ pub(super) struct Feed {
     pub(super) path: Option<OsString>,
 }
 impl Feed {
+    pub(super) fn finished(&mut self, url: &str) {
+        for cache in self.listings.values_mut() {
+            cache.retire(url);
+        }
+    }
     pub(super) fn current_advisory(&self, root: &Path, url: &str, head: &str, check: &str) -> bool {
         self.listings
             .get(root)
@@ -310,7 +316,10 @@ impl Shell {
         let Some(model) = &self.model else { return };
         let now = cx.background_executor().now();
         for (index, repo) in model.repos.iter().enumerate() {
-            if !repo.lists_pulls() || (trigger == Trigger::Switch && index != self.repo) {
+            if !repo.lists_pulls()
+                || (trigger == Trigger::Switch && index != self.repo)
+                || (trigger == Trigger::Manual && self.decision_root() != Some(repo.root.as_path()))
+            {
                 continue;
             }
             let cache = self
@@ -414,9 +423,7 @@ impl Shell {
             .pulls
             .listings
             .get(root)?
-            .rows
-            .as_ref()?
-            .iter()
+            .previous()
             .find(|row| row.url == url)?;
         self.pull_ticket(root, pull)
     }
@@ -456,7 +463,7 @@ impl Shell {
         }
         let holder = tickets.and_then(|repo| {
             let cache = self.pulls.listings.get(root)?;
-            let pull = cache.rows.as_ref()?.iter().find(|p| p.url == url)?;
+            let pull = cache.previous().find(|p| p.url == url)?;
             Self::merge_holder(
                 pull,
                 repo,
@@ -472,9 +479,7 @@ impl Shell {
 
     fn previous_pulls(cache: &Cache) -> Vec<(String, u64)> {
         cache
-            .rows
-            .iter()
-            .flatten()
+            .previous()
             .map(|p| (p.url.clone(), p.number))
             .collect()
     }
@@ -484,6 +489,7 @@ impl Shell {
         };
         let watched = cache.watched;
         let limit = Arc::clone(&cache.limit);
+        let manual = cache.manual;
         let previous = Self::previous_pulls(cache);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
@@ -491,7 +497,8 @@ impl Shell {
                 .background_spawn(async move {
                     let mut approvals = None;
                     let timeout = Duration::from_secs(12);
-                    let result = forge::list(&repo, &dir, path.as_deref(), timeout, Some(&limit))
+                    let budget = Some((&*limit, manual));
+                    let result = forge::list(&repo, &dir, path.as_deref(), timeout, budget)
                         .map(|rows| design::attach(rows, &dir, &repo, watched))
                         .and_then(send_back::restore)
                         .and_then(|rows| {

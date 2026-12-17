@@ -53,6 +53,21 @@ pub(super) fn checkout(url: &str) -> io::Result<()> {
     }
 }
 
+// Best effort, like hold cleanup. Never wait for a window reply or let an
+// absent or older window affect the live approval verdict.
+fn notify_finished(url: &str) {
+    let Ok(pid) = std::env::var_os("DOCKET_WINDOW_PID")
+        .map(|s| s.to_string_lossy().parse())
+        .transpose()
+    else {
+        return;
+    };
+    if let Ok((_, socket)) = docket_platform::control::connect(pid) {
+        let request = docket_wire::Request::PullFinished(url.to_owned());
+        drop(docket_wire::write(&socket, &request, &[]));
+    }
+}
+
 fn lookup(url: &str) -> Result<(String, Verdict, Option<String>), Verdict> {
     let store = resolve(url)?;
     let command = forge::command(&["pr", "view", url, "--json", "url,state,headRefOid"]);
@@ -78,6 +93,7 @@ fn lookup(url: &str) -> Result<(String, Verdict, Option<String>), Verdict> {
             Err(reason) => (reason, None),
         },
         "CLOSED" | "MERGED" => {
+            notify_finished(url);
             let _cleanup =
                 docket_core::Repository::retire_pull_holds(store.checkout(), url, started);
             (Verdict::Closed, None)
