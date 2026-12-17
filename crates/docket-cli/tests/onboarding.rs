@@ -41,7 +41,7 @@ mod tests {
         let request = run(&["repo", "request"]);
         assert_eq!(
             request,
-            r#"{"status":"Requested","next":"The owner sees 'Review demo' in the docket window's repo row. Check with docket repo status."}"#
+            r#"{"status":"Requested","next":"The owner sees 'Review demo' in the docket window, right of the machine tabs on the Local tab. Check with docket repo status."}"#
         );
         assert_eq!(status(), r#"{"status":"Requested"}"#);
         run(&["repo", "withdraw"]);
