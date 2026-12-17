@@ -76,6 +76,7 @@ const DATA: [(&str, &str, &str, [&str; 5]); 6] = [
     ),
 ];
 mod breadcrumb;
+mod initline;
 
 fn fixture(width: f32, rows: bool) -> Session {
     sample(width, rows, &DATA, if width > 800. { 987. } else { 894. })
@@ -83,6 +84,16 @@ fn fixture(width: f32, rows: bool) -> Session {
 
 type Epic<'a> = (&'a str, &'a str, &'a str, [&'a str; 5]);
 fn sample(width: f32, rows: bool, data: &[Epic<'_>], height: f32) -> Session {
+    sample_with(width, rows, data, height, |_, text| text)
+}
+
+fn sample_with(
+    width: f32,
+    rows: bool,
+    data: &[Epic<'_>],
+    height: f32,
+    proposal: impl Fn(&str, String) -> String,
+) -> Session {
     let sandbox = tempfile::tempdir().unwrap();
     let root = sandbox.path().join("docket");
     let tickets = root.join("tickets");
@@ -101,6 +112,7 @@ fn sample(width: f32, rows: bool, data: &[Epic<'_>], height: f32) -> Session {
                 .replace("test-1", &id)
                 .replace("Read me", name)
                 .replace("2026-12-12", &format!("2026-12-{:02}", i.saturating_add(1)));
+            text = proposal(&id, text);
             if j == 0 {
                 text = text.replace("type: task", "type: epic");
             } else {

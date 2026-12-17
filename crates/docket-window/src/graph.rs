@@ -532,10 +532,11 @@ impl Viewport {
                     el.child(
                         self.map
                             .tiles(self.diagrams(), shell.ticket_width(), t, cx, |d| {
-                                shell
+                                let links = shell
                                     .repo()
                                     .and_then(|repo| shell.finished_action(repo, &d.id, t, cx))
-                                    .or_else(|| self.needs(d, t, cx))
+                                    .or_else(|| self.needs(d, t, cx));
+                                (None, links)
                             }),
                     )
                 } else {

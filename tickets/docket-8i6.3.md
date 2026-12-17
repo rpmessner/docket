@@ -2,7 +2,7 @@
 id: docket-8i6.3
 title: "Notices are never dropped"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-8i6
 blocked_by: ["docket-8i6.2"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Merged as pull request 286 at 120a0245: notices no coordinator can receive are kept in the checkout's notice store, shown as waiting, survive restarts, are rechecked and delivered once; tests with fake Herdr cover offline restarts, stale subjects and uncertain sends."
 ---
 
 ## For you

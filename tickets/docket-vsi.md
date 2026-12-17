@@ -2,7 +2,7 @@
 id: docket-vsi
 title: "macOS: docket-platform builds with a warning"
 type: bug
-status: open
+status: in_progress
 priority: 4
 parent: null
 blocked_by: []

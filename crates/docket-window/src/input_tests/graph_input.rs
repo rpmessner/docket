@@ -1,5 +1,21 @@
 use super::*;
 
+#[test]
+fn graph_pan_never_reaches_the_page_tracker() {
+    use gpui::NavigationDirection::Back;
+    let mut s = trackpad();
+    let before = s.state();
+    s.swipe(Back);
+    assert_ne!(s.state().pan, before.pan);
+    assert_eq!(s.state().history_position, before.history_position);
+    s.hit("Timeline");
+    let timeline = s.state().history_position;
+    assert_ne!(timeline, before.history_position);
+    s.swipe(Back);
+    assert_eq!(s.state().history_position, before.history_position);
+    assert_eq!(s.state().screen, "Graph");
+}
+
 fn trackpad() -> Session {
     let mut s = Session::open();
     s.graph();

@@ -385,8 +385,13 @@ impl Shell {
                 false,
             ));
         }
+        let initiative = self.initiative_line(t, cx);
+        let scoped = initiative.is_some();
         let status = if self.all_projects() || self.checkout_root().is_none() {
             self.global_control(t, cx)
+        } else if let Some(line) = initiative {
+            footer = footer.h(px(58.));
+            Some(line)
         } else {
             self.connection_controls(self.checkout_root()?, t, cx)
         };
@@ -395,9 +400,9 @@ impl Shell {
             let count = self.repo().map_or(0, |repo| self.stalled(repo).len());
             footer = Self::stalled_chip(footer, count, compact, t)
                 .child(div().flex_grow(1.))
-                .child(indicator);
+                .child(indicator.when(scoped, Styled::flex_none));
         }
-        if let Some(notice) = self.launch_notice(t, cx) {
+        if !scoped && let Some(notice) = self.launch_notice(t, cx) {
             footer = div()
                 .flex()
                 .flex_col()
@@ -461,6 +466,7 @@ impl Render for Shell {
             window.set_window_title(&format!("docket · {name}"));
             return self
                 .machine_screen(&name, t, window, cx)
+                .on_scroll(cx.listener(Self::history_swipe))
                 .font_family(ui_font);
         }
         window.set_window_title("docket");
@@ -510,6 +516,8 @@ impl Render for Shell {
         }
         let monitor = Self::monitor(cx.entity(), start);
         self.root_keys(window, cx)
+            // Bubble last: Graph and the tab strip stop their own pans first.
+            .on_scroll(cx.listener(Self::history_swipe))
             .size_full()
             .gap_0()
             .map(|root| t.well(root))
