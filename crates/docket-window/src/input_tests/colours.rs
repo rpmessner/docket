@@ -24,7 +24,14 @@ impl Session {
         self.assert_frame_ink(name, &frame, role(theme));
     }
 
-    pub(super) fn assert_frame_ink(&mut self, name: &str, frame: &image::RgbaImage, color: u32) {
+    pub(super) fn assert_no_ink(&mut self, name: &str, role: impl FnOnce(Theme) -> u32) {
+        let theme = self.window_theme();
+        let png = self.shell.update(&mut self.app, |s, _| s.shot().unwrap());
+        let frame = image::load_from_memory(&png).unwrap().into_rgba8();
+        self.assert_frame_no_ink(name, &frame, role(theme));
+    }
+
+    fn frame_has_ink(&mut self, name: &str, frame: &image::RgbaImage, color: u32) -> bool {
         let bounds = self.bounds(name);
         let width = self
             .shell
@@ -38,11 +45,27 @@ impl Session {
         };
         let xs = pixel(bounds.left())..pixel(bounds.right()).min(frame.width());
         let mut ys = pixel(bounds.top())..pixel(bounds.bottom()).min(frame.height());
+        ys.any(|y| {
+            xs.clone()
+                .any(|x| frame.get_pixel(x, y).0[..3] == [r, g, b])
+        })
+    }
+
+    pub(super) fn assert_frame_ink(&mut self, name: &str, frame: &image::RgbaImage, color: u32) {
+        let [_, r, g, b] = color.to_be_bytes();
+        let bounds = self.bounds(name);
         assert!(
-            ys.any(|y| xs
-                .clone()
-                .any(|x| frame.get_pixel(x, y).0[..3] == [r, g, b])),
+            self.frame_has_ink(name, frame, color),
             "{name} missing {r:02x}{g:02x}{b:02x} at {bounds:?}"
+        );
+    }
+
+    pub(super) fn assert_frame_no_ink(&mut self, name: &str, frame: &image::RgbaImage, color: u32) {
+        let [_, r, g, b] = color.to_be_bytes();
+        let bounds = self.bounds(name);
+        assert!(
+            !self.frame_has_ink(name, frame, color),
+            "{name} unexpectedly contains {r:02x}{g:02x}{b:02x} at {bounds:?}"
         );
     }
 }
