@@ -1,18 +1,18 @@
 # Loop: docket-lqi.5
 
-- Build name: docket-launchcheck
+- Build name: docket-focusreturn
 - Tickets: docket-lqi.5
-- Worktree: ~/dev/utils/docket-launchcheck
-- Branch: fix/docket-lqi.5-launch-check
-- Base SHA: 8cc5b271ede83050559e3d2d737efe80f75e5e5e
+- Worktree: ~/dev/utils/docket-focusreturn
+- Branch: fix/docket-lqi.5-focus-return
+- Base SHA: 81d862cccfc388fb61bb1e1334df4da7ceda5a4e
 - Coordinator: t1fx
 - Model: openai-codex/gpt-6.3-astra
-- Brief: ~/dev/utils/docket/builds/docket-lqi.5/brief-r2.md
-- Report: ~/dev/utils/docket/builds/docket-lqi.5/report-r2.md
+- Brief: ~/dev/utils/docket/builds/docket-lqi.5/brief-r3.md
+- Report: ~/dev/utils/docket/builds/docket-lqi.5/report-r3.md
 - Fix rounds: 0
 - Design: None: nothing a user sees changes.
 - Launch: attempted
-- Terminal: t2c3
+- Terminal: t2c6
 - Startup: state=live status=None turn=0
 - Startup: state=live status=idle turn=0
 - Startup: state=live status=working turn=0
