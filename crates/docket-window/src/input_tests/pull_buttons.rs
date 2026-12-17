@@ -1,8 +1,13 @@
+mod linked;
 mod order;
 use super::{COMPLETE, Model, Session, Write, fs};
 use crate::pulls::tests::{buttons, stub};
 
 fn fixture(width: u16, height: f32) -> Session {
+    project(width, height, "docket-dnc", |_| {})
+}
+
+fn project(width: u16, height: f32, prefix: &str, setup: impl FnOnce(&std::path::Path)) -> Session {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
     let mut model = Model::default();
@@ -19,7 +24,7 @@ fn fixture(width: u16, height: f32) -> Session {
     .iter()
     .enumerate()
     {
-        let id = format!("docket-dnc.{}", 37_usize.saturating_add(i));
+        let id = format!("{prefix}.{}", 37_usize.saturating_add(i));
 
         let text = COMPLETE
             .replace("test-1", &id)
@@ -52,6 +57,7 @@ fn fixture(width: u16, height: f32) -> Session {
                 .unwrap();
         }
     }
+    setup(&root);
     model.add_repo(docket_core::Repository::load(&root).unwrap());
     shell.model = Some(model);
     stub(dir.path(), "echo '[]'");

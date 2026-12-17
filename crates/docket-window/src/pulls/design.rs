@@ -105,7 +105,10 @@ impl Pull {
         if designs.is_empty() && self.evidence == Evidence::Unmarked {
             return Ok(());
         }
-        let remote = forge::checkout(root);
+        let remote = docket_core::Repository::code_remote(root)
+            .map_or(docket_core::forge::Remote::Missing, |url| {
+                docket_core::forge::Remote::parse(&url)
+            });
         let repo = remote.repo().ok_or_else(changed)?;
         let mut live = forge::fetch(repo, root, path, Duration::from_secs(12))
             .map_err(io::Error::other)?

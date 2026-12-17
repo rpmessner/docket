@@ -98,6 +98,8 @@ pub(crate) enum Trigger {
 pub(super) struct Cache {
     pub(super) remote: Remote,
     pub(super) watched: bool,
+    link: Option<docket_core::CodeLink>,
+    pub(super) generation: Arc<()>,
     pub(super) approvals: std::collections::BTreeMap<String, super::approval::Saved>,
     state: State,
     started: Instant,
@@ -118,6 +120,8 @@ impl Cache {
         Self {
             remote: Remote::Missing,
             watched: false,
+            link: None,
+            generation: Arc::new(()),
             approvals: std::collections::BTreeMap::new(),
             state: State::Idle,
             started: now,
@@ -131,10 +135,16 @@ impl Cache {
     }
     // A checkout can change upstream while its old reader is still running.
     // Replace the displayed data immediately, not the single-flight guard.
-    pub(super) fn retarget(&mut self, remote: &Remote, watched: bool) {
-        if &self.remote != remote || self.watched != watched {
+    pub(super) fn retarget(
+        &mut self,
+        remote: &Remote,
+        watched: bool,
+        link: Option<&docket_core::CodeLink>,
+    ) {
+        if &self.remote != remote || self.watched != watched || self.link.as_ref() != link {
             *self = Self {
                 remote: remote.clone(),
+                link: link.cloned(),
                 watched,
                 state: self.state,
                 ..Self::with_limit(self.started, Arc::clone(&self.limit))

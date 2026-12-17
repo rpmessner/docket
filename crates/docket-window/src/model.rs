@@ -182,6 +182,7 @@ pub(super) struct Model {
     pub holds: BTreeMap<PathBuf, BTreeMap<String, docket_core::pickup::Hold>>,
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
+    pub links: BTreeMap<PathBuf, docket_core::CodeLink>,
     pub config_path: PathBuf,
     pub parked: std::collections::BTreeSet<PathBuf>,
     pub requests: Vec<docket_core::onboarding::Request>,
@@ -329,9 +330,21 @@ impl Model {
                 .map(|ticket| ticket.id.clone())
                 .collect(),
         );
-        self.remotes
-            .insert(repo.root.clone(), crate::pulls::checkout(&repo.root));
+        self.read_remote(&repo.root);
         self.repos.push(repo.into());
+    }
+
+    fn read_remote(&mut self, root: &Path) {
+        let remote = if let Some(link) = docket_core::Repository::code_link(root) {
+            let remote = link
+                .root()
+                .map_or(docket_core::forge::Remote::Missing, crate::pulls::checkout);
+            self.links.insert(root.to_owned(), link);
+            remote
+        } else {
+            crate::pulls::checkout(root)
+        };
+        self.remotes.insert(root.to_owned(), remote);
     }
 
     fn load_checkout(
@@ -444,9 +457,7 @@ impl Model {
                             // A bare checkout or broken ticket can still have a usable remote.
                             // Never inherit a parent repo's remote from a missing checkout.
                             if root.join(".git").exists() {
-                                model
-                                    .remotes
-                                    .insert(root.clone(), crate::pulls::checkout(&root));
+                                model.read_remote(&root);
                             }
                             model.repos.push(Checkout {
                                 health: Health::Unreadable {

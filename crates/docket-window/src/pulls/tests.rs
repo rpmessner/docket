@@ -54,7 +54,7 @@ fn changing_remote_drops_rows_but_keeps_one_reader() {
     let now = super::Instant::now();
     let mut cache = Cache::new(now);
     let alpha = super::Remote::parse("git@github.com:demo/alpha.git");
-    cache.retarget(&alpha, true);
+    cache.retarget(&alpha, true, None);
     assert!(cache.request(Trigger::Startup, now));
     assert!(!cache.finish(parse(SAMPLE.as_bytes()), now));
     assert!(cache.request(Trigger::Manual, now));
@@ -63,14 +63,18 @@ fn changing_remote_drops_rows_but_keeps_one_reader() {
         "https://github.com/demo/alpha/pull/7".into(),
         super::approval::Saved::Receipt(HEAD.into()),
     );
-    cache.retarget(&alpha, false);
+    cache.retarget(&alpha, false, None);
     assert!(cache.approvals.is_empty());
     assert!(cache.rows.is_none());
-    cache.retarget(&super::Remote::parse("git@github.com:demo/beta.git"), false);
+    cache.retarget(
+        &super::Remote::parse("git@github.com:demo/beta.git"),
+        false,
+        None,
+    );
     assert!(cache.rows.is_none());
     assert!(!cache.request(Trigger::Startup, now));
     assert!(cache.discard(now));
-    cache.retarget(&super::Remote::Missing, false);
+    cache.retarget(&super::Remote::Missing, false, None);
     assert!(!cache.discard(now));
     assert!(!cache.busy());
 }

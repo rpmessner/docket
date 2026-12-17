@@ -240,6 +240,30 @@ impl Shell {
         }
         list
     }
+    fn unavailable_pulls(&self, repo: &Checkout, t: Theme) -> Option<Div> {
+        self.model
+            .as_ref()?
+            .links
+            .get(&repo.root)?
+            .checkout
+            .as_ref()
+            .err()?;
+        let message = "Pull requests are unavailable. You can still read tickets.";
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child("Pull requests")
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(t.muted))
+                        .map(crate::hit!(message))
+                        .child(message),
+                ),
+        )
+    }
     pub(crate) fn pull_cards(&self, repo: &Checkout, t: Theme, cx: &Context<Self>) -> Div {
         let cache = self.pulls.listings.get(&repo.root);
         let busy = cache.is_some_and(super::Cache::busy);
@@ -308,7 +332,11 @@ impl Shell {
                 list.child(div().text_color(rgb(t.muted)).child(
                     crate::selection::Pane::Pulls.plain(cx, "Watched for pull requests only."),
                 ))
-            })
+            });
+        if let Some(unavailable) = self.unavailable_pulls(repo, t) {
+            return list.child(unavailable);
+        }
+        list = list
             .child(Self::pull_heading(cache.map(super::Cache::heading), t, cx))
             .child(header);
         match cache.and_then(|c| c.rows.as_ref()) {
