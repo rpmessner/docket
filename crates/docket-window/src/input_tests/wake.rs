@@ -42,7 +42,8 @@ pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
 fn recording_herdr(bin: &Path) {
     stub(
         bin,
-        r#"if test "$*" = 'server status --json'; then
+        r#"if test "$*" = 'ls --json' && test -f "$TMPDIR/listings"; then echo ls >> "$TMPDIR/listings"; fi
+if test "$*" = 'server status --json'; then
   : > "$TMPDIR/preflight"
   echo '{"pid":123}'
   exit 0
@@ -158,7 +159,15 @@ fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
         stub(bin.path(), "exit 1");
         fs::rename(bin.path().join("gh"), bin.path().join("docket")).unwrap();
     }
-    let mut runner = Command::new(executable);
+    let mut runner = if test == "scoped::decision_backlog" {
+        let mut child = Command::new("/bin/sh");
+        child
+            .args(["-c", r#"ulimit -Sn 256 && exec "$@""#, "backlog"])
+            .arg(executable);
+        child
+    } else {
+        Command::new(executable)
+    };
     if test.starts_with("steps::") {
         runner.env_clear().env("HOME", bin.path());
         if let Some(dir) = env::var_os("DOCKET_STEP_SHOTS") {

@@ -191,9 +191,21 @@ impl Shell {
         }));
         cx.notify();
     }
+    pub(crate) fn view_standalone(&mut self, cx: &mut Context<Self>) {
+        self.open_filtered_list(
+            |f| {
+                f.preset(None, State::Ready);
+                f.status = Filters::default().status;
+            },
+            cx,
+        );
+    }
     pub(crate) fn view_all(&mut self, epic: Option<&str>, state: State, cx: &mut Context<Self>) {
+        self.open_filtered_list(|f| f.preset(epic, state), cx);
+    }
+    fn open_filtered_list(&mut self, preset: impl FnOnce(&mut Filters), cx: &mut Context<Self>) {
         self.begin_visit();
-        self.edit_filters(|f| f.preset(epic, state));
+        self.edit_filters(preset);
         self.search = None;
         self.list_scroll = gpui::UniformListScrollHandle::default();
         self.navigate(Event::ShowList, cx);

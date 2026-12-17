@@ -423,6 +423,7 @@ impl Config {
         if let Some(address) = scope.hint
             && let Some(t) = snapshot.terminals.get(address)
             && !link::owner_chat(t)
+            && !t.issue_chat()
             && t.agent().is_ok()
         {
             if self.coordinator.as_ref() == Some(address)
@@ -621,6 +622,7 @@ mod tests {
                 r#"{"state":"live","foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"}}"#,
             ).expect("terminal");
             t.labels = Some(crate::herdr::Labels {
+                space: None,
                 role: Some(role.into()),
                 ticket: None,
                 scratch: None,

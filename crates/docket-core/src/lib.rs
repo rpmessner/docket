@@ -11,6 +11,7 @@ pub mod doc;
 pub mod forge;
 pub mod graph;
 pub mod herdr;
+pub mod issue_chat;
 mod layout;
 pub mod onboarding;
 pub mod owner_request;

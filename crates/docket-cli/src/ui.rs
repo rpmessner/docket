@@ -83,11 +83,26 @@ fn action(words: &[&str]) -> io::Result<Action> {
     })
 }
 
+fn print_swipes(args: &Args<'_>) -> Result<(), CliError> {
+    if args.options.contains_key("--machine") {
+        return Err(usage("--swipe-log cannot be combined with --machine").into());
+    }
+    #[cfg(feature = "window")]
+    {
+        io::stdout()
+            .write_all(docket_platform::swipe_log()?.as_bytes())
+            .map_err(CliError::Stdout)
+    }
+    #[cfg(not(feature = "window"))]
+    Err(usage("--swipe-log requires the window feature").into())
+}
+
 pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
     if args.json {
         return Err(usage("ui does not support --json").into());
     }
     let mut request = match args.cmd.path {
+        "ui" if args.options.contains_key("--swipe-log") => return print_swipes(args),
         "ui" => {
             let machine = args.options.get("--machine");
             if machine.is_none() {

@@ -30,6 +30,33 @@ mod tests {
 
     #[cfg(feature = "window")]
     #[test]
+    fn swipe_log_reads_private_state_without_a_window_or_config() {
+        use std::io::Write;
+        let dir = runtime();
+        let mut cmd = ui(&dir);
+        cmd.env("XDG_STATE_HOME", dir.path()).arg("--swipe-log");
+        let empty = cmd.output().expect("empty log");
+        assert!(empty.status.success(), "{empty:?}");
+        assert_eq!(empty.stdout, b"");
+        let path = dir.path().join("docket/swipes.log");
+        std::fs::File::create_new(&path)
+            .expect("fixture")
+            .write_all(b"swipe phase=E Back\n")
+            .expect("sample");
+        let result = cmd.output().expect("read log");
+        assert!(result.status.success());
+        assert_eq!(result.stdout, b"swipe phase=E Back\n");
+        assert!(
+            !cmd.args(["--machine", "other"])
+                .output()
+                .expect("conflict")
+                .status
+                .success()
+        );
+    }
+
+    #[cfg(feature = "window")]
+    #[test]
     fn reuse_reports_focus_refusal_and_never_switches_machine() {
         let dir = runtime();
         let config = dir.path().join("docket/config.toml");

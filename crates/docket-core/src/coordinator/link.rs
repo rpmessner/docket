@@ -289,6 +289,7 @@ impl Config {
         for (address, t) in terminals {
             if t.scope() == initiative
                 && !owner_chat(t)
+                && !t.issue_chat()
                 && main.as_ref().is_some_and(|m| {
                     belongs(t, m)
                         || t.cwd
