@@ -158,6 +158,7 @@ impl Shell {
             backlog_by_repo: backlog.iter().map(|(r, v)| (r.clone(), v.len())).collect(),
             backlog,
             pid: std::process::id(),
+            source_sha: docket_wire::SOURCE_SHA.map(str::to_owned),
             history_length: self.history.len(),
             history_position: self.history.position,
             screen: self.screen_name(self.current()),
