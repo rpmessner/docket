@@ -882,11 +882,14 @@ impl Shell {
                 let event = wake::response(&result, delays.len() > 0);
                 let Ok(Some(Effect::Schedule)) = this.update(cx, |s, cx| {
                     cx.notify();
-                    if let (Some(model), Some(receipt)) = (&mut s.model, &saved) {
+                    if let Some(model) = &mut s.model {
                         s.last_write = Some(std::time::Instant::now());
-                        model
-                            .step_results
-                            .insert((root.clone(), id.clone()), receipt.clone());
+                        let key = (root.clone(), id.clone());
+                        if let Some(receipt) = &saved {
+                            model.step_results.insert(key, receipt.clone());
+                        } else {
+                            model.step_results.remove(&key);
+                        }
                     }
                     let line = s
                         .steps

@@ -44,6 +44,22 @@ impl Shell {
             .notices
             .iter()
             .filter(|l| l.root == root)
+            // A concurrent sender can win the claim. Its next definitive
+            // receipt supersedes our local uncertainty about that attempt.
+            .filter(|l| {
+                l.state != Delivery::Uncertain
+                    || !model
+                        .step_results
+                        .get(&(l.root.clone(), l.id.clone()))
+                        .is_some_and(|r| {
+                            matches!(
+                                r.state,
+                                DeliveryState::Delivered
+                                    | DeliveryState::Cleared
+                                    | DeliveryState::Failed
+                            )
+                        })
+            })
             .collect();
         let mut list = div()
             .flex()

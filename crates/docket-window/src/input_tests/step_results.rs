@@ -82,6 +82,44 @@ fn harbor(width: u16) -> (Session, Steps, Vec<String>) {
     (s, store, ids)
 }
 
+#[test]
+fn stale_resend_yields_to_another_windows_clear() {
+    if !wake::isolated_case(
+        "steps::stale_resend",
+        "input_tests::step_results::stale_resend_yields_to_another_windows_clear",
+    ) {
+        return;
+    }
+    fs::File::create(env::temp_dir().join("offline")).unwrap();
+    let (mut s, store, ids) = harbor(658);
+    let id = ids.first().unwrap();
+    s.hit(&format!("Done {id}"));
+    s.draw();
+    s.hit(&format!("Expand result {id}"));
+    let row = store
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|r| &r.id == id)
+        .unwrap();
+    store
+        .clear_delivery(&store.delivery(&row).unwrap().unwrap())
+        .unwrap();
+    s.hit("Resend");
+    s.draw();
+    wake::install(
+        &mut s,
+        Model::read(&docket_platform::window_config().unwrap()),
+    );
+    s.draw();
+    assert!(!s.visible("Delivery uncertain"));
+    assert!(!s.visible("1 result not delivered"));
+    assert_eq!(
+        store.delivery(&row).unwrap().unwrap().state,
+        DeliveryState::Cleared
+    );
+}
+
 fn exercise(width: u16, frame: &str) {
     let offline = env::temp_dir().join("offline");
     let live = env::temp_dir().join("root");
