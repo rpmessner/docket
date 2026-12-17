@@ -158,6 +158,7 @@ impl Shell {
             backlog_by_repo: backlog.iter().map(|(r, v)| (r.clone(), v.len())).collect(),
             backlog,
             pid: std::process::id(),
+            source_sha: docket_wire::SOURCE_SHA.map(str::to_owned),
             history_length: self.history.len(),
             history_position: self.history.position,
             screen: self.screen_name(self.current()),
@@ -784,6 +785,10 @@ impl Shell {
     pub(super) fn request(&mut self, request: Request) -> (Reply, Vec<u8>) {
         let result = match request {
             Request::State => Ok((Reply::State(Box::new(self.state())), Vec::new())),
+            Request::PullFinished(url) => {
+                self.pulls.finished(&url);
+                Ok((Reply::State(Box::new(self.state())), Vec::new()))
+            }
             Request::Send(_) if self.machines.selected.is_some() => {
                 Err("Remote sessions are read only. Switch to Local first.".into())
             }

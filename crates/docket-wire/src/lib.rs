@@ -70,6 +70,7 @@ pub struct Cursor {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     State,
+    PullFinished(String),
     Send(Action),
     Shot,
     Events { since: u64, cursor: Option<Cursor> },
@@ -101,8 +102,13 @@ pub struct StalledTicket {
     pub root: String,
 }
 
+/// Pinned by the installer at compile time, never read from the running environment.
+pub const SOURCE_SHA: Option<&str> = option_env!("DOCKET_SOURCE_SHA");
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct WindowState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_sha: Option<String>,
     #[serde(default = "local")]
     pub machine: String,
     #[serde(default)]
