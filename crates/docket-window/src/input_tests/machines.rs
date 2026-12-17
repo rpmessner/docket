@@ -397,7 +397,14 @@ fn far_ticket_views() {
             s.hit("Choose beta");
             s.draw();
             assert!(!s.visible("Ticket scope alpha"));
-            assert!(s.visible("Ticket scope beta") && s.visible("docs-1"));
+            assert!(s.visible("Ticket scope beta"));
+            if state == "board" {
+                // This fixture clones an epic with no children for every row.
+                assert!(s.visible("No open work."));
+                assert!(!s.visible("Search tickets"));
+            } else {
+                assert!(s.visible("docs-1"));
+            }
             assert!(!s.visible("test-1"));
             s.hit("Project picker");
             s.hit("Choose All projects");

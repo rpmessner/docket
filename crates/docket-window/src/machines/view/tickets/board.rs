@@ -140,13 +140,20 @@ impl View<'_> {
             })
             .collect();
         let many = |items: &[Tile]| items.iter().filter(|p| p.id.is_some()).count() >= 3;
-        if !sections.iter().any(|(_, _, items)| many(items)) {
+        // Only All projects switches between grouped lanes and maps by epic count.
+        if projects.len() != 1 && !sections.iter().any(|(_, _, items)| many(items)) {
             return None;
         }
         let map = &self.s.map;
         let mode = self.s.filters.board;
         let t = self.t;
         let cx = self.cx;
+        if sections.is_empty() {
+            return Some(div()); // The ticket section error is already shown above the Board.
+        }
+        if matches!(sections.as_slice(), [(_, _, items)] if items.is_empty()) {
+            return Some(t.empty_board(mode, cx));
+        }
         let mut board = stack().gap_0().flex_1().min_h_0();
         if !map.on_map()
             && let Some(id) = map.expanded.as_deref()
