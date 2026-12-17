@@ -59,6 +59,10 @@ fn publish(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {
             "running window did not confirm the installed revision",
         ));
     }
+    record_verified(dir, path, sha)
+}
+
+fn record_verified(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {
     let generation = match read(path)? {
         Some(previous) if previous.source_sha == sha => return Ok(previous),
         Some(previous) => previous
@@ -99,4 +103,40 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
         "{}",
         serde_json::to_string(&receipt).map_err(io::Error::other)?
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retries_are_idempotent_but_rollback_is_a_new_generation() {
+        let dir = tempfile::tempdir().expect("data dir");
+        let path = dir.path().join("receipt");
+        let first = "a".repeat(40);
+        let second = "b".repeat(40);
+        for (sha, expected) in [(&first, 1), (&second, 2), (&second, 2), (&first, 3)] {
+            record_verified(dir.path(), &path, sha).expect("publish");
+            let saved = read(&path).expect("read").expect("receipt");
+            assert_eq!(saved.generation, expected);
+            assert_eq!(&saved.source_sha, sha);
+        }
+    }
+
+    #[test]
+    fn generation_cannot_wrap() {
+        let dir = tempfile::tempdir().expect("data dir");
+        let path = dir.path().join("receipt");
+        let last = Receipt {
+            version: 1,
+            generation: u64::MAX,
+            source_sha: "a".repeat(40),
+        };
+        serde_json::to_writer(File::create_new(&path).expect("create"), &last).expect("fixture");
+        assert!(record_verified(dir.path(), &path, &"b".repeat(40)).is_err());
+        assert_eq!(
+            read(&path).expect("read").expect("receipt").generation,
+            u64::MAX
+        );
+    }
 }
