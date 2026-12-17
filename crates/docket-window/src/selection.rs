@@ -541,6 +541,12 @@ impl Shell {
             return;
         };
         let scroll: &ScrollHandle = match s.pane {
+            pane if self.machines.selected.is_some() => {
+                let Some(handle) = self.machines.selection_scroll(pane) else {
+                    return;
+                };
+                handle
+            }
             Pane::Reader => &self.scroll.drawer,
             Pane::Pulls => &self.scroll.pulls,
             Pane::PullCard => &self.scroll.pull_card,

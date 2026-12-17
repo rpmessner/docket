@@ -2,7 +2,7 @@
 id: docket-jy1
 title: "Pull requests: say \"rate limit\" instead of \"GitHub unavailable\" and back off until reset"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 316."
 ---
 
 ## For you
