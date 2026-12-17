@@ -535,6 +535,19 @@ The default there is `~/.claude/skills/dispatch/scripts/coordinator-start`;
 instead of `REPO`) and print only `{"address":"t8"}` on success. Docket checks
 the live label and checkout before confirming. It needs no remote desktop.
 
+On another machine's tab, Work approvals, **Set build limit** and Timeline triage are
+the Local controls, acting on that machine's docket. A line under the machine strip
+says **Actions apply to NAME only.**, and receipts name the machine. **Approve all ready**
+offers **Undo** as on Local. Keep in Backlog is not available from another machine.
+That machine's coordinator is woken once when its work becomes ready and when one of
+its pull requests is merged or closed; the alert here names the machine. Docket never
+merges on another machine.
+
+**Focus** on a project whose chat session is gone starts the chat there, beside the
+coordinator it reported. The launcher on that machine must accept
+`--pair --headless --json --expect ADDRESS REPO`; an older one refuses, and Focus
+shows the coordinator with a warning instead.
+
 ### Start a coordinator
 
 List the repo in [`repos`](#configure) first (or `watch` for pull notices only).

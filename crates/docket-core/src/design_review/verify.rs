@@ -58,12 +58,13 @@ impl Designs {
             .find_map(|pick| {
                 forge::design_asset(pick.proposal_images.first()?).map(|(repo, _)| repo)
             })
+            .or_else(|| self.origin.as_ref().map(forge::Repo::slug))
             .unwrap_or("");
         let mut result = self.review(&body, expected.clone(), slug, base, head);
         if result.unreadable {
             return result;
         }
-        if !expected.iter().any(|id| self.marked.contains_key(id)) {
+        if !expected.iter().any(|id| self.requires_review(id)) {
             result.gap("", "design ticket", "missing");
         }
         if expected.len() != tickets.len() {
@@ -86,18 +87,10 @@ impl Designs {
         {
             result.gap(id, "Tickets", "unexpected ticket in");
         }
-        for id in body
-            .designs
-            .keys()
-            .filter(|id| !self.marked.contains_key(*id))
-        {
+        for id in body.designs.keys().filter(|id| !self.requires_review(id)) {
             result.gap(id, "Design", "unexpected");
         }
-        for key in body.rows.keys() {
-            if !result.changes.iter().any(|change| &change.key == key) {
-                result.gap(key, "Evidence", "unapproved name in");
-            }
-        }
+        result.check_rows(&body);
         result
     }
 }

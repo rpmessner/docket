@@ -80,6 +80,9 @@ fn scratch_homes(dir: &std::path::Path) -> [(&'static str, std::path::PathBuf); 
     ]
 }
 
+pub(super) struct Page(pub gpui::NavigationDirection);
+impl gpui::Global for Page {}
+
 #[derive(Default)]
 pub(super) struct Targets(
     std::collections::BTreeMap<String, gpui::Bounds<gpui::Pixels>>,
@@ -791,6 +794,22 @@ impl Session {
             .expect("draw");
         self.app.run_until_parked();
     }
+    // Complete a page only if the scroll reaches the root tracker.
+    fn swipe(&mut self, direction: gpui::NavigationDirection) {
+        self.app.update(|cx| cx.set_global(Page(direction)));
+        let position = point(px(210.), px(350.));
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        self.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(-400.), px(0.))),
+            touch_phase: gpui::TouchPhase::Started,
+            ..Default::default()
+        }));
+        self.draw();
+    }
     fn dispatch(&mut self, event: PlatformInput) {
         self.app
             .update_window(self.handle.into(), |_, window, cx| {
@@ -1277,10 +1296,43 @@ fn desktop_alerts_suppress_only_while_viewing_that_repo_or_disabled() {
             shell.model.as_mut().expect("model").notifications = Some(enabled);
             shell.repo = repo;
             shell.check_alerts(cx);
+            shell.check_alerts(cx);
         });
         s.draw();
-        assert_eq!(rx.try_iter().count(), count);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec!["Ready?"; count]);
     }
+}
+
+#[test]
+fn desktop_alerts_report_denial_once_and_stop_sending() {
+    let mut s = Session::open();
+    let (tx, rx) = std::sync::mpsc::channel();
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.alerts = crate::alerts::Alerts::new(move |_| {
+            tx.send(()).expect("attempt");
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        });
+        shell.active = false;
+        shell.check_alerts(cx);
+    });
+    s.draw();
+    for _ in 0..2 {
+        s.ask(None);
+        s.shell
+            .update(&mut s.app, |shell, cx| shell.check_alerts(cx));
+        s.draw();
+    }
+    assert_eq!(rx.try_iter().count(), 1);
+    s.shell.update(&mut s.app, |shell, _| {
+        let notices = &shell.model.as_ref().expect("model").notices;
+        assert_eq!(
+            notices
+                .iter()
+                .filter(|n| n.contains("notification permission"))
+                .count(),
+            1
+        );
+    });
 }
 
 #[test]

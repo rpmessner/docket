@@ -161,7 +161,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Only an owner receipt for the exact open URL and current head counts.\nQuestions and legacy watch receipts are history only.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
-        "version, pull, head, approved and reason. Require version 1, exact URL and head, approved true and reason owner_approved."
+        "version, pull, head, approved, approved_at (RFC 3339 UTC or null) and reason. Require version 1, exact URL and head, approved true and reason owner_approved."
     ),
     command!(
         Read,

@@ -1,8 +1,8 @@
 //! No polling, unchecked file opens or clipboard substitution on hosts without these services.
 use crate::Notification;
+use std::io;
 #[cfg(not(target_os = "macos"))]
-use std::fs::File;
-use std::{io, path::Path};
+use std::{fs::File, path::Path};
 
 /// # Errors
 /// Refuse the read until descriptor-relative traversal is available.

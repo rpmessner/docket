@@ -151,11 +151,14 @@ note dates to BSD date on either side of a timezone boundary.
 M9. Git remains required for checkout work. Preserve tracked-remote selection,
 `origin` fallback and bounded `gh` execution, including time and output limits.
 No credentials or missing `gh` means unavailable pull data, not an empty result.
+For forge children only, deduplicate inherited PATH (system defaults if unset),
+then append missing `/opt/homebrew/bin` and `/usr/local/bin` without starting a shell.
+
 For `hc`, `herdr-app` and `coordinator-start` children only, search inherited
 PATH, then `$HOME/.local/bin` (the default `hc` link), `/opt/homebrew/bin` and
-`/usr/local/bin`. Keep the launcher's existing docket directory prefix. Check
-`hc server status --json` before client operations and `herdr-app status` before
-focus. A reachable `work_mac` is not proof
+`/usr/local/bin`. Keep the launcher's existing docket directory prefix.
+Probe `hc` and the Herdr app separately: check `hc server status --json` before
+client operations and `herdr-app status` before focus. A reachable `work_mac` is not proof
 that local GUI focus works. With `hc`, match the correct coordinator, show live
 build labels and send wakes once per eligible transition. Without the app,
 retain CLI routing but report unavailable focus. Without `hc` or a responding

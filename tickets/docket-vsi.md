@@ -2,7 +2,7 @@
 id: docket-vsi
 title: "macOS: docket-platform builds with a warning"
 type: bug
-status: open
+status: closed
 priority: 4
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Merged as pull request 287 at ffde8ddb: the macOS warning is gone and the Mac CI job denies warnings (owner-approved lint change docket-q-cc3effa9b2e14b82); GitHub's full macOS run passed on the branch."
 ---
 
 ## For you

@@ -2582,6 +2582,95 @@ esac"#,
 }
 
 #[test]
+fn old_launcher() {
+    if !isolated("old_launcher") {
+        return;
+    }
+    let bin = env::temp_dir();
+    let launcher = bin.join("coordinator-start");
+    stub(
+        &bin,
+        r#"echo "$*" >> "$TMPDIR/calls"
+if test -f "$TMPDIR/updated"; then
+  test "$1" = --pair || exit 1
+  shift
+  : > "$TMPDIR/chat"
+  echo 'harbor-inventory-chat: started at t44'
+elif test "$1" = --pair; then
+  echo 'usage: coordinator-start [-h] [--global] [--focus] [--expect ADDRESS]' >&2
+  read -r flag < "$TMPDIR/flag"
+  echo "coordinator-start: error: unrecognized arguments: $flag" >&2
+  echo 'extra detail' >&2
+  exit 2
+fi
+test "$1" = --focus && test "$#" = 2 || exit 1
+echo "$2" > "$TMPDIR/root"
+echo 'harbor-inventory: started at t42'"#,
+    );
+    fs::rename(bin.join("gh"), &launcher).unwrap();
+    let notice = "Chat not started: update coordinator-start for paired sessions.";
+    for (width, flag, change) in [
+        (658., "--focus", "other-failure"),
+        (658., "--pair", "footer"),
+        (1198., "--pair", "footer"),
+    ] {
+        writeln!(fs::File::create_new(bin.join("flag")).unwrap(), "{flag}").unwrap();
+        let mut s = Session::sized(width, 689.);
+        s.app
+            .simulate_window_scale_factor_change(s.handle.into(), 1.);
+        stub(s.dir.path(), "echo '[]'");
+        let root = s.dir.path().join("harbor-inventory");
+        fs::rename(s.dir.path().join("alpha"), &root).unwrap();
+        let mut config = tempfile::NamedTempFile::new().unwrap();
+        writeln!(
+            config,
+            "repos = [{root:?}]\ncoordinator_start = {launcher:?}"
+        )
+        .unwrap();
+        install(&mut s, Model::read(config.path()));
+        s.hit("Start coordinator");
+        s.draw();
+        if let Some(folder) = env::var_os("FK5_SHOTS") {
+            let png = s.shell.update(&mut s.app, |shell, cx| {
+                shell.graph.capture_motion = Some(cx.reduce_motion());
+                let (reply, bytes) = shell.request(docket_wire::Request::Shot);
+                shell.graph.capture_motion = None;
+                assert!(!bytes.is_empty(), "{reply:?}");
+                bytes
+            });
+            fs::File::create_new(Path::new(&folder).join(format!("{change}-{width}.png")))
+                .unwrap()
+                .write_all(&png)
+                .unwrap();
+        }
+        let calls = fs::read_to_string(bin.join("calls")).unwrap();
+        fs::remove_file(bin.join("calls")).unwrap();
+        fs::remove_file(bin.join("flag")).unwrap();
+        if flag == "--focus" {
+            s.bounds("coordinator-start: error: unrecognized arguments: --focus");
+            s.bounds("Start coordinator");
+            assert_eq!(calls, format!("--pair --focus {}\n", root.display()));
+            continue;
+        }
+        assert_eq!(
+            calls,
+            format!("--pair --focus {0}\n--focus {0}\n", root.display())
+        );
+        s.bounds("Focus");
+        s.bounds(notice);
+        fs::remove_file(bin.join("root")).unwrap();
+        fs::File::create_new(bin.join("updated")).unwrap();
+        install(&mut s, Model::read(config.path()));
+        s.hit("Start coordinator");
+        s.bounds("Focus");
+        assert!(!s.visible(notice));
+        for file in ["calls", "root", "chat", "updated"] {
+            fs::remove_file(bin.join(file)).unwrap();
+        }
+    }
+}
+
+#[test]
 fn coordinator_controls() {
     if !isolated("coordinator_controls") {
         return;

@@ -412,15 +412,29 @@ impl Shell {
                         }),
                 )
             })
-            .when_some(repo.and_then(|r| epic(r, ticket)), |c, parent| {
-                c.child(
-                    div()
-                        .truncate()
-                        .text_xs()
-                        .text_color(rgb(t.muted))
-                        .child(GoText.plain(cx, parent.title.clone()))
-                        .map(|line| crate::number::rail_line(line, id, &parent.id, t)),
-                )
+            .when_some(repo, |c, repo| {
+                let badge = self.coverage_chip(repo, id, t);
+                let Some(parent) = epic(repo, ticket) else {
+                    return c.children(badge);
+                };
+                let parent_title = div()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(GoText.plain(cx, parent.title.clone()))
+                    .map(|line| crate::number::rail_line(line, id, &parent.id, t));
+                match badge {
+                    Some(badge) => c.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(parent_title)
+                            .child(badge),
+                    ),
+                    None => c.child(parent_title),
+                }
             })
             .child(card::answers(proposal, false, t, cx));
         let row = column()
